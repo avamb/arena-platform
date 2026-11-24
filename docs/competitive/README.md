@@ -34,6 +34,7 @@
 - [social_messenger_selling_2026-10-24_ru.md](social_messenger_selling_2026-10-24_ru.md) — продажи внутри Facebook, Instagram, Messenger, Telegram, WhatsApp: что есть у конкурентов и что разрешают платформы (24.10.2026). Связанный бэклог: `09_autoforge/social_selling_backlog.md`.
 
 ### Отдельные конкуренты
+- [luma_2026-11-24_ru.md](luma_2026-11-24_ru.md) — Luma (luma.com, бывший lu.ma): платформа событий для сообществ, только Stripe организатора, 5 % или Plus $59–69 в месяц, без рассадки и без иврита; что взять в Arena (24.11.2026).
 - [eventfrog_2026-11-12_ru.md](eventfrog_2026-11-12_ru.md) — Eventfrog (Швейцария, DACH): билеты до CHF 50 бесплатно за счёт рекламы в СМИ, деньги до конца события у платформы (12.11.2026).
 - [ticketere_2026-11-20_ru.md](ticketere_2026-11-20_ru.md) — Ticketere (Валенсия): билетёр живой музыки на Laravel и Redsys, сбор платит покупатель, организатору половина сбора по акции (20.11.2026).
 - [fridayticket_2026-11-09_ru.md](fridayticket_2026-11-09_ru.md) — FridayTicket (fridayticket.com): витрина-перепродавец русскоязычных гастролей, организатор скрыт, ретаргетинг в Facebook; как найти организаторов туров (09.11.2026).
