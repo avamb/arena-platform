@@ -114,6 +114,9 @@ type Pass struct {
 	Sessions []MePassSession
 	// Devices are the live devices of the pass, oldest first; never nil.
 	Devices []PassDevice
+	// ShowGuestNames: the devices of the pass see the name on the ticket
+	// card (migration 0230).
+	ShowGuestNames bool
 }
 
 // PassDevice is a live device of a pass.
@@ -173,6 +176,8 @@ func fillPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, rows []gen.Sc
 			CreatedAt: r.CreatedAt, RevokedAt: r.RevokedAt,
 			State:    PassStateActive,
 			Sessions: []MePassSession{}, Devices: []PassDevice{},
+
+			ShowGuestNames: r.ShowGuestNames,
 		})
 		if c, closed := ClosureOf(r.Kind, r.ValidUntil, r.RevokedAt, now); closed {
 			closedAt, upload := c.ClosedAt, c.UploadUntil
@@ -223,6 +228,9 @@ type UpdatePassParams struct {
 	// Sessions, when non-nil, replaces the dates of the pass as a whole; it
 	// must name at least one date.
 	Sessions *[]CreatePassSession
+	// ShowGuestNames, when non-nil, turns the guest names of the pass's
+	// ticket cards on or off (migration 0230).
+	ShowGuestNames *bool
 	// Now is the clock of the change; zero is time.Now.
 	Now time.Time
 }
@@ -323,12 +331,31 @@ func UpdatePass(ctx context.Context, db TxDB, p UpdatePassParams) (revoked []uui
 		if err := q.UpdateScannerPassRow(ctx, row.ID, newLabel, from, until, maxDevices); err != nil {
 			return fmt.Errorf("scannerapp: update pass: %w", err)
 		}
+		if p.ShowGuestNames != nil {
+			if err := SetPassShowGuestNames(ctx, tx, p.OrgID, row.ID, *p.ShowGuestNames); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return revoked, nil
+}
+
+// SetPassShowGuestNames turns the guest names on the ticket cards of a
+// pass of orgID on or off; a pass of another organization is
+// ErrPassNotFound.
+func SetPassShowGuestNames(ctx context.Context, db gen.DBTX, orgID, passID uuid.UUID, show bool) error {
+	n, err := gen.New(db).SetScannerPassShowGuestNames(ctx, passID, orgID, show)
+	if err != nil {
+		return fmt.Errorf("scannerapp: set show_guest_names: %w", err)
+	}
+	if n == 0 {
+		return ErrPassNotFound
+	}
+	return nil
 }
 
 // DisablePass turns a pass of orgID off (revoked_at = now) and deletes its

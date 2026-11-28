@@ -570,11 +570,28 @@ LEFT JOIN tickets t ON t.id = se.ticket_id
 WHERE  se.session_id = ANY($1::uuid[])
   AND  se.result = 'admitted'
   AND  se.org_id = e.org_id
-GROUP  BY se.session_id, se.source`
+GROUP  BY se.session_id, se.source
+UNION ALL
+SELECT ss.session_id, 'arena_app' AS source,
+       (SELECT count(*) FROM scanner_ticket_states st
+        JOIN   tickets x ON x.id = st.ticket_id AND x.status = 'active'
+        WHERE  st.session_id = ss.session_id AND st.first_entry_at IS NOT NULL)::bigint AS tickets,
+       count(*)::bigint AS scans
+FROM   scanner_scans ss
+JOIN   sessions s ON s.id = ss.session_id
+JOIN   events   e ON e.id = s.event_id
+WHERE  ss.session_id = ANY($1::uuid[])
+  AND  ss.verdict = 'admitted'
+  AND  ss.counts_as_entry
+  AND  ss.org_id = e.org_id
+GROUP  BY ss.session_id`
 
 // SessionSummaryAdmissionsRow counts the admitted scans of one session from
-// one source (arena_scanner or macs, migration 0154). Tickets is the number
-// of valid tickets with at least one such scan, Scans every admitted row.
+// one source (arena_scanner or macs, migration 0154; arena_app, the
+// door-control app, migration 0230). Tickets is the number of valid tickets
+// with at least one such scan (for arena_app: whose app state has a first
+// entry), Scans every admitted row (for arena_app: every admitted entry
+// record).
 type SessionSummaryAdmissionsRow struct {
 	SessionID uuid.UUID `json:"session_id"`
 	Source    string    `json:"source"`

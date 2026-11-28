@@ -56,7 +56,7 @@ SET    revoked_at = $3, revoked_by_user_id = $4
 WHERE  id = $1 AND org_id = $2 AND revoked_at IS NULL;
 
 -- name: GetScannerPassOfOrg :one
-SELECT id, label, kind, valid_from, valid_until
+SELECT id, label, kind, valid_from, valid_until, show_guest_names
 FROM   scanner_passes
 WHERE  id = $1 AND org_id = $2;
 
@@ -187,7 +187,8 @@ RETURNING id;
 
 -- name: ListScannerPassesOfOrg :many
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL)
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       p.show_guest_names
 FROM   scanner_passes p
 WHERE  p.org_id = $1
   AND  ($2::uuid IS NULL OR EXISTS (
@@ -201,7 +202,8 @@ LIMIT  $3;
 
 -- name: GetScannerPassFull :one
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL)
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       p.show_guest_names
 FROM   scanner_passes p
 WHERE  p.id = $1 AND p.org_id = $2;
 

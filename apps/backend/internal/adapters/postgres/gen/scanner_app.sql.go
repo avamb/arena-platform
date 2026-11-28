@@ -162,10 +162,13 @@ type ScannerPassRow struct {
 	Kind       string     `json:"kind"`
 	ValidFrom  *time.Time `json:"valid_from"`
 	ValidUntil *time.Time `json:"valid_until"`
+	// ShowGuestNames: the devices of the pass see the name on the ticket
+	// card (migration 0230).
+	ShowGuestNames bool `json:"show_guest_names"`
 }
 
 const getScannerPassOfOrg = `-- name: GetScannerPassOfOrg :one
-SELECT id, label, kind, valid_from, valid_until
+SELECT id, label, kind, valid_from, valid_until, show_guest_names
 FROM   scanner_passes
 WHERE  id = $1 AND org_id = $2
 `
@@ -173,7 +176,7 @@ WHERE  id = $1 AND org_id = $2
 // GetScannerPassOfOrg reads a pass of orgID; a foreign pass is pgx.ErrNoRows.
 func (q *Queries) GetScannerPassOfOrg(ctx context.Context, passID, orgID uuid.UUID) (ScannerPassRow, error) {
 	var r ScannerPassRow
-	err := q.db.QueryRow(ctx, getScannerPassOfOrg, passID, orgID).Scan(&r.ID, &r.Label, &r.Kind, &r.ValidFrom, &r.ValidUntil)
+	err := q.db.QueryRow(ctx, getScannerPassOfOrg, passID, orgID).Scan(&r.ID, &r.Label, &r.Kind, &r.ValidFrom, &r.ValidUntil, &r.ShowGuestNames)
 	return r, err
 }
 
@@ -612,18 +615,22 @@ type ScannerPassFullRow struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
 	Accepted   int64      `json:"accepted"`
+	// ShowGuestNames (migration 0230): the devices of the pass see the name
+	// on the ticket card.
+	ShowGuestNames bool `json:"show_guest_names"`
 }
 
 func scanScannerPassFull(row interface{ Scan(dest ...any) error }) (ScannerPassFullRow, error) {
 	var r ScannerPassFullRow
 	err := row.Scan(&r.ID, &r.OrgID, &r.Label, &r.Kind, &r.ValidFrom, &r.ValidUntil,
-		&r.MaxDevices, &r.CreatedAt, &r.RevokedAt, &r.Accepted)
+		&r.MaxDevices, &r.CreatedAt, &r.RevokedAt, &r.Accepted, &r.ShowGuestNames)
 	return r, err
 }
 
 const listScannerPassesOfOrg = `-- name: ListScannerPassesOfOrg :many
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL)
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       p.show_guest_names
 FROM   scanner_passes p
 WHERE  p.org_id = $1
   AND  ($2::uuid IS NULL OR EXISTS (
@@ -658,7 +665,8 @@ func (q *Queries) ListScannerPassesOfOrg(ctx context.Context, orgID uuid.UUID, e
 
 const getScannerPassFull = `-- name: GetScannerPassFull :one
 SELECT p.id, p.org_id, p.label, p.kind, p.valid_from, p.valid_until, p.max_devices, p.created_at, p.revoked_at,
-       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL)
+       (SELECT count(*) FROM scanner_devices d WHERE d.pass_id = p.id AND d.revoked_at IS NULL),
+       p.show_guest_names
 FROM   scanner_passes p
 WHERE  p.id = $1 AND p.org_id = $2
 `
