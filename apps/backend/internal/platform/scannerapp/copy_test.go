@@ -276,3 +276,24 @@ func TestBuildCopyTicket(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+func TestLagThrottle_OneWarningPerMinutePerDate(t *testing.T) {
+	th := newLagThrottle(time.Minute)
+	a, b := uuid.New(), uuid.New()
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	if !th.allow(a, t0) {
+		t.Fatal("the first warning of a date must pass")
+	}
+	if th.allow(a, t0.Add(59*time.Second)) {
+		t.Fatal("a second warning within a minute must not pass")
+	}
+	if !th.allow(b, t0.Add(time.Second)) {
+		t.Fatal("another date has its own allowance")
+	}
+	if !th.allow(a, t0.Add(time.Minute)) {
+		t.Fatal("after a minute the warning passes again")
+	}
+	if th.allow(a, t0.Add(time.Minute+time.Second)) {
+		t.Fatal("the count restarts from the last warning")
+	}
+}

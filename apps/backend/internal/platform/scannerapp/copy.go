@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -353,6 +354,9 @@ func CopyPage(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, pageT
 		if dl.StartedAt.Before(now.Add(-CopyPageTokenTTL)) || dl.Scope != sc.fingerprint {
 			return Copy{}, ErrCopyStale
 		}
+		if err := checkXidKnown(ctx, q, dl.Horizon); err != nil {
+			return Copy{}, err
+		}
 		cur = changeCursor{Xid: dl.Horizon, Issued: dl.StartedAt, Scope: dl.Scope}
 	}
 
@@ -387,13 +391,6 @@ func CopyPage(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, pageT
 // openDownload checks the download limit and stores a new download with its
 // audit row; it returns the cursor of the download and its id.
 func openDownload(ctx context.Context, db TxDB, d Device, sc copyScope, sessionID uuid.UUID, names bool, now time.Time, sinks ScanSinks) (changeCursor, uuid.UUID, error) {
-	started, err := gen.New(db).ScannerCopyDownloadLimitHit(ctx, d.ID, sessionID, now.Add(-CopyDownloadWindow), CopyDownloadsPerWindow-1)
-	switch {
-	case err == nil:
-		return changeCursor{}, uuid.Nil, &TooManyDownloadsError{RetryAfter: downloadRetryAfter(started, now)}
-	case !errors.Is(err, pgx.ErrNoRows):
-		return changeCursor{}, uuid.Nil, fmt.Errorf("scannerapp: read copy downloads: %w", err)
-	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		return changeCursor{}, uuid.Nil, fmt.Errorf("scannerapp: new download id: %w", err)
@@ -401,7 +398,19 @@ func openDownload(ctx context.Context, db TxDB, d Device, sc copyScope, sessionI
 	var cur changeCursor
 	err = inTx(ctx, db, func(tx pgx.Tx) error {
 		q := gen.New(tx)
-		// The bound first, before this transaction writes anything.
+		// The limit is checked under a lock of the device and the date, so
+		// parallel first pages cannot all pass it.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, d.ID.String()+":"+sessionID.String()); err != nil {
+			return fmt.Errorf("scannerapp: lock copy downloads: %w", err)
+		}
+		started, err := q.ScannerCopyDownloadLimitHit(ctx, d.ID, sessionID, now.Add(-CopyDownloadWindow), CopyDownloadsPerWindow-1)
+		switch {
+		case err == nil:
+			return &TooManyDownloadsError{RetryAfter: downloadRetryAfter(started, now)}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("scannerapp: read copy downloads: %w", err)
+		}
+		// The bound before this transaction writes anything.
 		h, err := q.ScannerCopyHorizon(ctx)
 		if err != nil {
 			return fmt.Errorf("scannerapp: read journal bound: %w", err)
@@ -477,6 +486,9 @@ func Changes(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, after 
 		return ChangeSet{}, ErrCopyStale
 	}
 	q := gen.New(db)
+	if err := checkXidKnown(ctx, q, cur.Xid); err != nil {
+		return ChangeSet{}, err
+	}
 	rows, err := q.ListScannerCopyJournal(ctx, sessionID, cur.Xid, cur.ID, int32(limit+1)) //nolint:gosec // limit is clamped to ChangesMax
 	if err != nil {
 		return ChangeSet{}, fmt.Errorf("scannerapp: read copy journal: %w", err)
@@ -544,13 +556,60 @@ func Changes(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, after 
 		if err != nil {
 			return ChangeSet{}, fmt.Errorf("scannerapp: read journal lag: %w", err)
 		}
-		if oldest != nil && now.Sub(*oldest) > CopyJournalLagWarn {
+		if oldest != nil && now.Sub(*oldest) > CopyJournalLagWarn && lagWarnings.allow(sessionID, now) {
 			logger.Warn("scannerapp: copy journal held back by an open transaction",
 				"session_id", sessionID.String(), "lag_seconds", int64(now.Sub(*oldest)/time.Second))
 		}
 	}
 	return out, nil
 }
+
+// checkXidKnown refuses ErrCopyStale for a transaction id the server has not
+// reached yet: the database was restored from a dump and its counter started
+// again, so the cursor or the download horizon comes from another life.
+func checkXidKnown(ctx context.Context, q *gen.Queries, xid int64) error {
+	next, err := q.ScannerCopyNextXid(ctx)
+	if err != nil {
+		return fmt.Errorf("scannerapp: read next xid: %w", err)
+	}
+	if xid > next {
+		return ErrCopyStale
+	}
+	return nil
+}
+
+// lagThrottle lets one warning per key through each interval (in one
+// process).
+type lagThrottle struct {
+	mu       sync.Mutex
+	interval time.Duration
+	last     map[uuid.UUID]time.Time
+}
+
+func newLagThrottle(interval time.Duration) *lagThrottle {
+	return &lagThrottle{interval: interval, last: map[uuid.UUID]time.Time{}}
+}
+
+// allow reports whether a warning for key at now may be logged, and counts it.
+func (l *lagThrottle) allow(key uuid.UUID, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t, ok := l.last[key]; ok && now.Sub(t) < l.interval && !now.Before(t) {
+		return false
+	}
+	if len(l.last) > 1024 {
+		for k, t := range l.last {
+			if now.Sub(t) >= l.interval {
+				delete(l.last, k)
+			}
+		}
+	}
+	l.last[key] = now
+	return true
+}
+
+// lagWarnings throttles the journal-lag warning to once a minute per date.
+var lagWarnings = newLagThrottle(time.Minute)
 
 func copyCategories(ctx context.Context, q *gen.Queries, sessionID uuid.UUID, sc copyScope) ([]CopyCategory, error) {
 	rows, err := q.ListScannerCopyCategories(ctx, sessionID, sc.allTiers, sc.tierIDs)

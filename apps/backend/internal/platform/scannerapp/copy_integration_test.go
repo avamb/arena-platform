@@ -15,9 +15,11 @@ package scannerapp_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -830,5 +832,177 @@ func TestPurgeCopyJournal_LiveDB(t *testing.T) {
 	}
 	if journal != 1 || downloads != 0 {
 		t.Fatalf("left %d journal rows (want the fresh one) and %d downloads", journal, downloads)
+	}
+}
+
+// forgeCursorXid returns the cursor with its transaction id replaced.
+func forgeCursorXid(t *testing.T, cursor string, xid string) string {
+	t.Helper()
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(string(b), ":")
+	if len(parts) != 5 {
+		t.Fatalf("cursor parts %v", parts)
+	}
+	parts[1] = xid
+	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join(parts, ":")))
+}
+
+func TestCopy_XidFromAnotherLifeIsStale_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	f.ticket(t, f.session, &f.tier, "")
+	f.ticket(t, f.session, &f.tier, "")
+	cp, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 1, now, scannerapp.ScanSinks{})
+	if err != nil || cp.NextPageToken == nil {
+		t.Fatalf("CopyPage: %v", err)
+	}
+	// A cursor of a database restored from a dump: its xid is ahead of the server.
+	forged := forgeCursorXid(t, cp.Cursor, "900000000000")
+	if _, err := scannerapp.Changes(ctx, pool, d, f.session, forged, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
+		t.Fatalf("cursor with a future xid: %v", err)
+	}
+	if _, err := scannerapp.Changes(ctx, pool, d, f.session, cp.Cursor, 0, now, nil); err != nil {
+		t.Fatalf("the honest cursor: %v", err)
+	}
+	// The same for the horizon of the download behind a page token.
+	mustExec(t, pool, `UPDATE scanner_copy_downloads SET horizon = '900000000000'::xid8 WHERE device_id = $1`, d.ID)
+	if _, err := scannerapp.CopyPage(ctx, pool, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
+		t.Fatalf("page token with a future horizon: %v", err)
+	}
+	t.Cleanup(func() { mustExec(t, pool, `DELETE FROM scanner_copy_downloads WHERE device_id = $1`, d.ID) })
+}
+
+func TestCopy_ParallelFirstPagesKeepTheLimit_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	f.ticket(t, f.session, &f.tier, "")
+	t.Cleanup(func() { mustExec(t, pool, `DELETE FROM scanner_copy_downloads WHERE device_id = $1`, d.ID) })
+	const n = 12
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = scannerapp.CopyPage(ctx, pool, d, f.session, "", 0, now, scannerapp.ScanSinks{})
+		}()
+	}
+	wg.Wait()
+	ok, refused := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, scannerapp.ErrTooManyDownloads):
+			refused++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if ok != scannerapp.CopyDownloadsPerWindow || refused != n-ok {
+		t.Fatalf("%d first pages succeeded and %d were refused, want %d and %d", ok, refused, scannerapp.CopyDownloadsPerWindow, n-scannerapp.CopyDownloadsPerWindow)
+	}
+}
+
+func TestCopyJournal_TransactionOpenDuringTheDownload_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	var ids []uuid.UUID
+	for i := 0; i < 3; i++ {
+		id, _ := f.ticket(t, f.session, &f.tier, "")
+		ids = append(ids, id)
+	}
+	t.Cleanup(func() { mustExec(t, pool, `DELETE FROM scanner_copy_downloads WHERE device_id = $1`, d.ID) })
+	// The transaction starts before the first page and ends after the last one.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE tickets SET vip = true WHERE id = $1`, ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 1, now, scannerapp.ScanSinks{})
+	if err != nil {
+		t.Fatalf("CopyPage: %v", err)
+	}
+	seen := len(cp.Tickets)
+	for cp.NextPageToken != nil {
+		next, err := scannerapp.CopyPage(ctx, pool, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{})
+		if err != nil {
+			t.Fatalf("next page: %v", err)
+		}
+		seen += len(next.Tickets)
+		cp.NextPageToken = next.NextPageToken
+	}
+	if seen != 3 {
+		t.Fatalf("the pages gave %d tickets, want 3", seen)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The change committed after the pages is read through the cursor (H, 0).
+	w := newWatch(t, pool, d, f.session, cp.Cursor)
+	w.until("the change of the open transaction", func() bool { return w.tickets[ids[2]].VIP })
+}
+
+func TestCopyJournal_SavepointRollback_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	f := newCopyFix(t, pool)
+	ticket, _ := f.ticket(t, f.session, &f.tier, "")
+	mark := journalMark(t, pool)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows := func() int {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM scanner_copy_journal WHERE ticket_id = $1 AND id > $2`, ticket, mark).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, ticket); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `SAVEPOINT sp`); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE tickets SET vip = true WHERE id = $1`)
+	if rows() != 1 {
+		t.Fatalf("rows after the change: %d, want 1", rows())
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT sp`); err != nil {
+		t.Fatal(err)
+	}
+	if rows() != 0 {
+		t.Fatalf("rows after ROLLBACK TO SAVEPOINT: %d, want 0", rows())
+	}
+	exec(`UPDATE tickets SET vip = true WHERE id = $1`)
+	if rows() != 1 {
+		t.Fatalf("rows after a change following the rollback: %d, want 1", rows())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := journalSince(t, pool, f.session, mark); len(got) != 1 || got[0] != ticket {
+		t.Fatalf("committed rows %v, want one row of %s", got, ticket)
 	}
 }

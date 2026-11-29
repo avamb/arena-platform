@@ -24,6 +24,9 @@ WHERE  p.id = $1 AND p.org_id = $2;
 -- name: ScannerCopyHorizon :one
 SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint;
 
+-- name: ScannerCopyNextXid :one
+SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint;
+
 -- name: ListScannerCopyJournal :many
 SELECT j.xid::text::bigint, j.id, j.ticket_id
 FROM   scanner_copy_journal j

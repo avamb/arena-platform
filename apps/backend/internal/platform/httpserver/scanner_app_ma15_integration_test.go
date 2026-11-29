@@ -493,10 +493,7 @@ func TestScannerAppMA15_Changes(t *testing.T) {
 		t.Fatalf("the copy lacks the ticket sold before it")
 	}
 	if c := feed.read(); len(c.Tickets) != 0 || len(c.RemovedTicketIDs) != 0 || c.HasMore {
-		// An idle read may still repeat rows at or after the horizon, but never invent removals.
-		if len(c.RemovedTicketIDs) != 0 {
-			t.Fatalf("idle changes removed %v", c.RemovedTicketIDs)
-		}
+		t.Fatalf("idle changes: tickets %d, removed %v, has_more %v", len(c.Tickets), c.RemovedTicketIDs, c.HasMore)
 	}
 
 	// A sale reaches the cursor of both devices, in the scope of each.

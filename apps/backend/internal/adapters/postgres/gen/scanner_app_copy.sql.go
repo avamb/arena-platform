@@ -59,6 +59,19 @@ func (q *Queries) ScannerCopyHorizon(ctx context.Context) (int64, error) {
 	return h, err
 }
 
+const scannerCopyNextXid = `-- name: ScannerCopyNextXid :one
+SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint
+`
+
+// ScannerCopyNextXid reads the next transaction id of the server: a cursor or
+// a download horizon above it comes from another life of the database (a
+// restore from a dump restarts the counter).
+func (q *Queries) ScannerCopyNextXid(ctx context.Context) (int64, error) {
+	var x int64
+	err := q.db.QueryRow(ctx, scannerCopyNextXid).Scan(&x)
+	return x, err
+}
+
 // ScannerCopyJournalRow is one row of the journal. TicketID nil: the sample
 // codes of the date changed.
 type ScannerCopyJournalRow struct {
