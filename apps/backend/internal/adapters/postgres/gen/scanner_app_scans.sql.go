@@ -284,7 +284,7 @@ SELECT t.session_id,
        ($4::uuid IS NULL
         OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
                      WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
-        OR (t.tier_id IS NOT NULL AND EXISTS (
+        OR (t.tier_id IS NULL OR EXISTS (
             SELECT 1 FROM scanner_pass_tiers pt
             WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
 FROM   tickets  t
@@ -303,7 +303,8 @@ type ScannerTicketScopeRow struct {
 	SessionID uuid.UUID `json:"session_id"`
 	// TierInPass is true for an organizer device, and for a pass device
 	// whose pass takes the ticket's category on its date (all categories or
-	// the ticket's own).
+	// the ticket's own). A ticket without a category passes every pass of
+	// its date (spec 69 section 5.7, MA-15).
 	TierInPass bool `json:"tier_in_pass"`
 }
 
@@ -497,14 +498,15 @@ type ScannerSessionRulesRow struct {
 	ScanExitEnabled bool       `json:"scan_exit_enabled"`
 	// PassAllTiers is NULL without a pass (or when the pass has no such date).
 	PassAllTiers *bool `json:"pass_all_tiers"`
-	// TierInPass: the category is one of the pass's categories of the date.
+	// TierInPass: the category is one of the pass's categories of the date,
+	// or the ticket has no category (it passes every pass of its date).
 	TierInPass bool `json:"tier_in_pass"`
 }
 
 const scannerSessionRules = `-- name: ScannerSessionRules :one
 SELECT s.doors_open_at, s.scan_exit_enabled,
        (SELECT ps.all_tiers FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
-       ($3::uuid IS NOT NULL AND EXISTS (
+       ($3::uuid IS NULL OR EXISTS (
            SELECT 1 FROM scanner_pass_tiers pt
            WHERE  pt.pass_id = $2::uuid AND pt.session_id = s.id AND pt.tier_id = $3::uuid))
 FROM   sessions s

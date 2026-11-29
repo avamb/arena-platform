@@ -104,7 +104,7 @@ SELECT t.session_id,
        ($4::uuid IS NULL
         OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
                      WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
-        OR (t.tier_id IS NOT NULL AND EXISTS (
+        OR (t.tier_id IS NULL OR EXISTS (
             SELECT 1 FROM scanner_pass_tiers pt
             WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
 FROM   tickets  t
@@ -176,7 +176,7 @@ LIMIT  1;
 -- name: ScannerSessionRules :one
 SELECT s.doors_open_at, s.scan_exit_enabled,
        (SELECT ps.all_tiers FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
-       ($3::uuid IS NOT NULL AND EXISTS (
+       ($3::uuid IS NULL OR EXISTS (
            SELECT 1 FROM scanner_pass_tiers pt
            WHERE  pt.pass_id = $2::uuid AND pt.session_id = s.id AND pt.tier_id = $3::uuid))
 FROM   sessions s

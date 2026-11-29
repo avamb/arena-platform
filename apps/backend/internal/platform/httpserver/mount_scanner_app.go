@@ -136,6 +136,16 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Post("/scanner-app/scans", h.HandleScans)
 	})
 
+	// MA-15: the offline copy and its changes. A device of a closed pass is
+	// 403 here (it only uploads); the audit sink is h.Audit (set above).
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.deviceAuthMiddleware)
+		pr.Use(permissions.RequirePermission(s.perms, "scan.perform", "scanner_app"))
+		pr.Use(hscannerapp.RequireActiveDevice)
+		pr.Get("/scanner-app/sessions/{session_id}/copy", h.HandleCopy)
+		pr.Get("/scanner-app/sessions/{session_id}/changes", h.HandleChanges)
+	})
+
 	// MA-11 / MA-12: the organizer's routes under a person's JWT.
 	if !s.authEnabled() {
 		return

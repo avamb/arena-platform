@@ -339,16 +339,7 @@ func buildCard(r gen.ScannerTicketCardRow, showNames bool) *TicketCard {
 		s := strconv.FormatInt(*r.OrderSystemID, 10)
 		c.OrderNumber = &s
 	}
-	parts := make([]string, 0, 3)
-	for _, p := range []*string{r.SeatSector, r.SeatRow, r.SeatNumber} {
-		if p != nil && strings.TrimSpace(*p) != "" {
-			parts = append(parts, strings.TrimSpace(*p))
-		}
-	}
-	if len(parts) > 0 {
-		s := strings.Join(parts, ", ")
-		c.Seat = &s
-	}
+	c.Seat = seatLine(r.SeatSector, r.SeatRow, r.SeatNumber)
 	if r.OrderID != nil {
 		c.OrderPosition = &OrderPosition{Index: r.OrderIndex, Total: r.OrderTotal}
 		n := r.OrderNotEntered
@@ -359,6 +350,23 @@ func buildCard(r gen.ScannerTicketCardRow, showNames bool) *TicketCard {
 		c.HolderName = &h
 	}
 	return c
+}
+
+// seatLine is the seat of a ticket as one line ("sector, row, seat"), the
+// blank parts left out; nil for a ticket without a seat. The card of a scan
+// answer and the offline copy show the same line.
+func seatLine(sector, row, number *string) *string {
+	parts := make([]string, 0, 3)
+	for _, p := range []*string{sector, row, number} {
+		if p != nil && strings.TrimSpace(*p) != "" {
+			parts = append(parts, strings.TrimSpace(*p))
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	s := strings.Join(parts, ", ")
+	return &s
 }
 
 // gateFacts reads the rules 4 and 5 of a date for the device.
