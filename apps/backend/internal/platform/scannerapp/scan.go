@@ -60,7 +60,10 @@ type OfflineDecision struct {
 }
 
 // ValidateScan checks one record for a device of kind deviceKind
-// (KindOrganizer or KindPass). Any problem is ErrInvalidScan.
+// (KindOrganizer or KindPass). Any problem of the record's structure is
+// ErrInvalidScan. The read code is not checked here: a record whose only
+// fault is its code is stored and answered not_found (StoredScanCode), so
+// one bad read never blocks the queue of a phone.
 func ValidateScan(in ScanInput, deviceKind string) error {
 	bad := func(what string) error { return fmt.Errorf("%w: %s", ErrInvalidScan, what) }
 	if in.ScanID == uuid.Nil {
@@ -79,10 +82,7 @@ func ValidateScan(in ScanInput, deviceKind string) error {
 	}
 	switch in.Kind {
 	case ScanEntry, ScanExit, ScanCheck:
-		c := strings.TrimSpace(in.Code)
-		if c == "" || utf8.RuneCountInString(c) > MaxScanCodeLen || !utf8.ValidString(c) || strings.ContainsRune(c, 0) {
-			return bad("code")
-		}
+		// The code is judged by StoredScanCode when the record is written.
 	case ScanManual:
 		if in.TicketID == nil || *in.TicketID == uuid.Nil {
 			return bad("ticket_id")
@@ -413,13 +413,16 @@ type ticketHistory struct {
 // row (hasState false) tickets.used_at is still the legacy value. With one,
 // a used_at earlier than the app's own projection (least of the legacy entry
 // and appFirst) was written by an old path after the row was made: it joins
-// the legacy entry, and absorb is the legacy_used_at to store.
-func legacyEntry(hasState bool, stored, appFirst, usedAt, firstScanEvent *time.Time) (at, absorb *time.Time) {
+// the legacy entry, and absorb is the legacy_used_at to store. For a ticket
+// that is not active (active false) the app never writes used_at, so a
+// used_at that differs from the projection may be a stale projection of the
+// app from when the ticket was active: it is not absorbed.
+func legacyEntry(hasState, active bool, stored, appFirst, usedAt, firstScanEvent *time.Time) (at, absorb *time.Time) {
 	if !hasState {
 		return earliest(usedAt, firstScanEvent), nil
 	}
 	at = earliest(stored, firstScanEvent)
-	if usedAt != nil {
+	if usedAt != nil && active {
 		if proj := earliest(at, appFirst); proj == nil || usedAt.Before(*proj) {
 			return earliest(at, usedAt), earliest(stored, usedAt)
 		}
@@ -434,7 +437,7 @@ func loadHistory(ctx context.Context, q *gen.Queries, ticketID, orgID uuid.UUID)
 	if err != nil && !noRows(err) {
 		return h, fmt.Errorf("scannerapp: read ticket state: %w", err)
 	}
-	used, err := q.GetScannerTicketUsedAt(ctx, ticketID)
+	used, active, err := q.GetScannerTicketUsedAt(ctx, ticketID)
 	if err != nil {
 		return h, fmt.Errorf("scannerapp: read used_at: %w", err)
 	}
@@ -446,7 +449,7 @@ func loadHistory(ctx context.Context, q *gen.Queries, ticketID, orgID uuid.UUID)
 	case !noRows(err):
 		return h, fmt.Errorf("scannerapp: read legacy entry: %w", err)
 	}
-	h.legacyAt, h.absorbLegacy = legacyEntry(hasState, st.LegacyUsedAt, st.FirstEntryAt, used, seAt)
+	h.legacyAt, h.absorbLegacy = legacyEntry(hasState, active, st.LegacyUsedAt, st.FirstEntryAt, used, seAt)
 	if seAt != nil && h.legacyAt != nil && h.legacyAt.Equal(*seAt) {
 		h.legacyGate = se.Gate
 	}

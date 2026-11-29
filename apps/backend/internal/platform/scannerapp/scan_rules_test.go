@@ -2,8 +2,10 @@ package scannerapp
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/barcodes/ean13"
 )
@@ -35,13 +37,109 @@ func TestRecordTime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			at, suspect := RecordTime(tc.offline, tc.sync, tc.scanned, recv, paired)
+			at, suspect := RecordTime(tc.offline, tc.sync, tc.scanned, recv, paired, nil)
 			if !at.Equal(tc.wantAt) || suspect != tc.wantSuspect {
 				t.Fatalf("RecordTime = %v, %v; want %v, %v", at, suspect, tc.wantAt, tc.wantSuspect)
 			}
 		})
 	}
 }
+
+// The lower bound of a fact is the latest of the pairing, the arrival minus
+// FactMaxAge and the start of the pass window, minus FactTolerance.
+func TestRecordTime_LowerBound(t *testing.T) {
+	recv := time.Date(2026, 11, 29, 20, 0, 0, 0, time.UTC)
+	longAgo := recv.Add(-30 * 24 * time.Hour)
+	validFrom := recv.Add(-3 * time.Hour)
+	future := recv.Add(time.Hour)
+	cases := []struct {
+		name        string
+		paired      time.Time
+		validFrom   *time.Time
+		scanned     time.Time
+		wantAt      time.Time
+		wantSuspect bool
+	}{
+		{name: "old pairing: the 48 hours bound", paired: longAgo, scanned: recv.Add(-72 * time.Hour),
+			wantAt: recv.Add(-FactMaxAge - FactTolerance), wantSuspect: true},
+		{name: "old pairing: inside 48 hours stays", paired: longAgo, scanned: recv.Add(-47 * time.Hour),
+			wantAt: recv.Add(-47 * time.Hour)},
+		{name: "pass window: before it is clamped", paired: longAgo, validFrom: &validFrom, scanned: validFrom.Add(-time.Hour),
+			wantAt: validFrom.Add(-FactTolerance), wantSuspect: true},
+		{name: "pass window: at its tolerance stays", paired: longAgo, validFrom: &validFrom, scanned: validFrom.Add(-FactTolerance),
+			wantAt: validFrom.Add(-FactTolerance)},
+		{name: "pairing later than the pass window wins", paired: recv.Add(-time.Hour), validFrom: &validFrom, scanned: validFrom,
+			wantAt: recv.Add(-time.Hour - FactTolerance), wantSuspect: true},
+		{name: "pass window after the arrival: clamped to the upper bound", paired: longAgo, validFrom: &future, scanned: recv.Add(-time.Hour),
+			wantAt: recv.Add(FactTolerance), wantSuspect: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			at, suspect := RecordTime(true, true, tc.scanned, recv, tc.paired, tc.validFrom)
+			if !at.Equal(tc.wantAt) || suspect != tc.wantSuspect {
+				t.Fatalf("RecordTime = %v, %v; want %v, %v", at, suspect, tc.wantAt, tc.wantSuspect)
+			}
+		})
+	}
+	// A question is ordered by the server time whatever the bounds.
+	if at, _ := RecordTime(false, true, recv, recv, recv, &future); !at.Equal(recv) {
+		t.Fatalf("question = %v, want the server time", at)
+	}
+}
+
+func TestFactAfterPassClosed(t *testing.T) {
+	closed := time.Date(2026, 11, 29, 20, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name    string
+		scanned time.Time
+		closed  *time.Time
+		want    bool
+	}{
+		{name: "before the close", scanned: closed.Add(-time.Hour), closed: &closed},
+		{name: "at the close plus the tolerance", scanned: closed.Add(PassClosedTolerance), closed: &closed},
+		{name: "after the tolerance", scanned: closed.Add(PassClosedTolerance + time.Second), closed: &closed, want: true},
+		{name: "no close time", scanned: closed.Add(time.Hour)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FactAfterPassClosed(tc.scanned, tc.closed); got != tc.want {
+				t.Fatalf("FactAfterPassClosed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStoredScanCode(t *testing.T) {
+	long := strings.Repeat("я", MaxScanCodeLen+10)
+	cases := []struct {
+		name   string
+		in     string
+		want   *string
+		wantOK bool
+	}{
+		{name: "plain", in: " 2100000000015 ", want: strP("2100000000015"), wantOK: true},
+		{name: "at the limit", in: strings.Repeat("я", MaxScanCodeLen), want: strP(strings.Repeat("я", MaxScanCodeLen)), wantOK: true},
+		{name: "too long is cut", in: long, want: strP(strings.Repeat("я", MaxScanCodeLen))},
+		{name: "blank", in: "   "},
+		{name: "NUL", in: "a\x00b"},
+		{name: "control character", in: "a\x1db"},
+		{name: "DEL", in: "a\x7fb"},
+		{name: "not UTF-8", in: "a\xffb"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := StoredScanCode(tc.in)
+			if ok != tc.wantOK || (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("StoredScanCode = %v, %v; want %v, %v", got, ok, tc.want, tc.wantOK)
+			}
+			if got != nil && utf8.RuneCountInString(*got) > MaxScanCodeLen {
+				t.Fatalf("stored code has %d characters", utf8.RuneCountInString(*got))
+			}
+		})
+	}
+}
+
+func strP(s string) *string { return &s }
 
 func TestCodeCandidates(t *testing.T) {
 	cases := []struct {
@@ -166,15 +264,27 @@ func TestGateReason(t *testing.T) {
 }
 
 func TestOverrideAllowed(t *testing.T) {
-	cases := map[string]bool{
-		OfflineNeedsDecision: true,
-		OfflineAdmitted:      false,
-		OfflineRefused:       false,
-		"":                   false, // a question the server answered: red
+	for _, decision := range []string{DecisionAdmit, DecisionDeny} {
+		cases := map[string]bool{
+			OfflineNeedsDecision: true,
+			OfflineAdmitted:      false,
+			OfflineRefused:       false,
+			"":                   false, // a question the server answered: red
+		}
+		for in, want := range cases {
+			if got := OverrideAllowed(in, ScanEntry, decision); got != want {
+				t.Errorf("OverrideAllowed(%q, entry, %s) = %v, want %v", in, decision, got, want)
+			}
+		}
 	}
-	for in, want := range cases {
-		if got := OverrideAllowed(in); got != want {
-			t.Errorf("OverrideAllowed(%q) = %v, want %v", in, got, want)
+	// An admit counts as an entry: only a yellow entry or manual mark.
+	for kind, want := range map[string]bool{ScanEntry: true, ScanManual: true, ScanCheck: false, ScanExit: false,
+		ScanUndo: false, ScanOverride: false} {
+		if got := OverrideAllowed(OfflineNeedsDecision, kind, DecisionAdmit); got != want {
+			t.Errorf("admit of a yellow %s = %v, want %v", kind, got, want)
+		}
+		if !OverrideAllowed(OfflineNeedsDecision, kind, DecisionDeny) {
+			t.Errorf("deny of a yellow %s refused", kind)
 		}
 	}
 }

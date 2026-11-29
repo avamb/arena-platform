@@ -203,8 +203,12 @@ func buildScanResult(res scannerapp.ScanResult) ScanResultBody {
 
 // HandleScans serves POST /v1/scanner-app/scans.
 //
-//	200 ScanBatchResponse (one result per record, request order)
-//	400 scanner_app.invalid_batch (nothing saved)
+//	200 ScanBatchResponse (one result per record, request order; a record
+//	    whose only fault is its code, blank, too long or with control
+//	    characters, is saved and answered not_found)
+//	400 scanner_app.invalid_batch (a fault of the structure: no scan_id, an
+//	    unknown kind, a bad scanned_at, the count of session_ids and the like;
+//	    nothing saved)
 //	500 scanner_app.scan_failed (the records before the failing one are saved
 //	    and are answered as repeats when the phone sends the batch again)
 func (h *Handler) HandleScans(w http.ResponseWriter, r *http.Request) {

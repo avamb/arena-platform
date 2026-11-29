@@ -529,15 +529,47 @@ func TestScannerAppMA13_Undo(t *testing.T) {
 	}
 }
 
+// (undo from the queue) the 15 minutes of a pass undo are counted to the
+// arrival at the server, not to the phone time of the undo.
+func TestScannerAppMA13_OfflineUndoTerm(t *testing.T) {
+	e := newMA13Env(t)
+	a := e.fixture(t, "A")
+	_, dev, tok := e.passDeviceFor(t, a.org, "Gate OU", a.session)
+	// The phone was paired long ago, so its queued times are not clamped.
+	e.exec(t, `UPDATE scanner_devices SET created_at = now() - interval '2 hours' WHERE id = $1`, dev.ID)
+	ticket, code := e.ticket(t, a.org, a.session, a.tier, "OU")
+	entry := ma13Entry(a.session, code)
+	if r := e.one(t, tok, entry); r.Verdict != "admitted" {
+		t.Fatalf("entry: %+v", r)
+	}
+	e.exec(t, `UPDATE scanner_scans SET effective_at = effective_at - interval '20 minutes', received_at = received_at - interval '20 minutes' WHERE scan_id = $1`,
+		uuid.MustParse(entry["scan_id"].(string)))
+	undo := func(at time.Time) ma13Result {
+		rec := ma13Rec{"scan_id": uuid.NewString(), "kind": "undo", "session_ids": []string{a.session.String()},
+			"clock_synced": true, "target_scan_id": entry["scan_id"]}
+		return e.one(t, tok, rec.offline(at, "admitted"))
+	}
+	// Read one minute after the entry by the phone clock, uploaded 20 minutes
+	// after it.
+	if r := undo(time.Now().Add(-19 * time.Minute)); r.Verdict != "refused" || r.reason() != "undo_too_late" || r.Marked {
+		t.Fatalf("queued undo uploaded after the term: %+v, want refused undo_too_late", r)
+	}
+	if e.usedAt(t, ticket) == nil {
+		t.Fatalf("a refused undo cleared used_at")
+	}
+}
+
 // (upload_only) a closed pass: facts are saved, questions are pass_closed,
 // the other routes are 403.
 func TestScannerAppMA13_UploadOnly(t *testing.T) {
 	e := newMA13Env(t)
 	a := e.fixture(t, "A")
-	passID, _, tok := e.passDeviceFor(t, a.org, "Gate Z", a.session)
+	passID, dev, tok := e.passDeviceFor(t, a.org, "Gate Z", a.session)
 	ticket, code := e.ticket(t, a.org, a.session, a.tier, "Z")
 	_, code2 := e.ticket(t, a.org, a.session, a.tier, "Z2")
+	late, lateCode := e.ticket(t, a.org, a.session, a.tier, "Z3")
 	e.exec(t, `UPDATE scanner_passes SET valid_from = now() - interval '3 hours', valid_until = now() - interval '1 hour' WHERE id = $1`, passID)
+	e.exec(t, `UPDATE scanner_devices SET created_at = now() - interval '4 hours' WHERE id = $1`, dev.ID)
 
 	e.want(t, http.StatusOK, "", http.MethodGet, "/v1/scanner-app/me", tok, "")
 	e.want(t, http.StatusForbidden, "scanner_app.pass_closed", http.MethodGet, "/v1/scanner-app/sessions", tok, "")
@@ -550,12 +582,26 @@ func TestScannerAppMA13_UploadOnly(t *testing.T) {
 	if e.count(t, `SELECT count(*) FROM scanner_scans WHERE scan_id = $1`, uuid.MustParse(q.ScanID)) != 1 {
 		t.Fatalf("the refused question was not stored")
 	}
-	f := e.one(t, tok, ma13Entry(a.session, code).offline(time.Now().Add(-2*time.Minute), "admitted"))
-	if f.Verdict != "admitted" || !f.Marked {
-		t.Fatalf("fact of a closed pass: %+v, want accepted", f)
+	// A fact read while the pass was open is saved.
+	f := e.one(t, tok, ma13Entry(a.session, code).offline(time.Now().Add(-70*time.Minute), "admitted"))
+	if f.Verdict != "admitted" || !f.Marked || f.TimeSuspect {
+		t.Fatalf("fact of a closed pass read while it was open: %+v, want accepted", f)
 	}
 	if e.usedAt(t, ticket) == nil {
 		t.Fatalf("the fact did not mark the ticket")
+	}
+	// A fact read more than 5 minutes after the close is a question: refused
+	// pass_closed, stored, no entry.
+	lf := e.one(t, tok, ma13Entry(a.session, lateCode).offline(time.Now().Add(-2*time.Minute), "admitted"))
+	if lf.Verdict != "refused" || lf.reason() != "pass_closed" || lf.Marked || lf.Ticket != nil {
+		t.Fatalf("fact read after the close: %+v, want refused pass_closed", lf)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_scans WHERE scan_id = $1 AND reason = 'pass_closed' AND NOT counts_as_entry AND ticket_id IS NULL`,
+		uuid.MustParse(lf.ScanID)); n != 1 {
+		t.Fatalf("the late fact stored %d matching rows, want 1", n)
+	}
+	if e.usedAt(t, late) != nil {
+		t.Fatalf("a fact read after the close marked the ticket")
 	}
 }
 
@@ -591,6 +637,41 @@ func TestScannerAppMA13_BatchShape(t *testing.T) {
 	}
 	_ = dev
 
+	// A record whose only fault is its code is saved and answered not_found;
+	// the batch goes on.
+	noCode := ma13Entry(a.session, "")
+	delete(noCode, "code")
+	faulty := []ma13Rec{
+		ma13Entry(a.session, strings.Repeat("Z", 600)),
+		ma13Entry(a.session, "MA13\x00NUL"),
+		ma13Entry(a.session, "MA13\x01CTRL"),
+		noCode,
+		ma13Entry(a.session, code2),
+	}
+	fr := e.scan(t, tok, faulty...)
+	for i := 0; i < 4; i++ {
+		if fr[i].Verdict != "refused" || fr[i].reason() != "not_found" || fr[i].Ticket != nil || fr[i].Marked {
+			t.Errorf("faulty code %d: %+v, want refused not_found", i, fr[i])
+		}
+	}
+	if fr[4].Verdict != "admitted" || !fr[4].Marked {
+		t.Errorf("the good record after the faulty ones: %+v", fr[4])
+	}
+	var cut *string
+	if err := e.srv.pgxPool.QueryRow(context.Background(), `SELECT code FROM scanner_scans WHERE scan_id = $1`,
+		uuid.MustParse(fr[0].ScanID)).Scan(&cut); err != nil || cut == nil || *cut != strings.Repeat("Z", scannerapp.MaxScanCodeLen) {
+		t.Errorf("a too long code is stored as %v (%v), want cut to %d characters", cut, err, scannerapp.MaxScanCodeLen)
+	}
+	for i := 1; i < 4; i++ {
+		if n := e.count(t, `SELECT count(*) FROM scanner_scans WHERE scan_id = $1 AND code IS NULL AND reason = 'not_found'`,
+			uuid.MustParse(fr[i].ScanID)); n != 1 {
+			t.Errorf("faulty code %d: %d rows with a NULL code, want 1", i, n)
+		}
+	}
+	if r := e.one(t, tok, faulty[1]); !r.Replayed || r.reason() != "not_found" {
+		t.Errorf("a faulty code sent again: %+v, want the stored not_found", r)
+	}
+
 	// Invalid batches: nothing is saved.
 	before := e.count(t, `SELECT count(*) FROM scanner_scans WHERE org_id = $1`, a.org)
 	good := ma13Entry(a.session, code)
@@ -604,7 +685,7 @@ func TestScannerAppMA13_BatchShape(t *testing.T) {
 	mk("unknown kind", good, ma13Rec{"scan_id": uuid.NewString(), "kind": "bogus", "session_ids": []string{a.session.String()}, "code": code, "scanned_at": time.Now().Format(time.RFC3339)})
 	mk("no sessions", good, ma13Rec{"scan_id": uuid.NewString(), "kind": "entry", "session_ids": []string{}, "code": code, "scanned_at": time.Now().Format(time.RFC3339)})
 	mk("bad time", good, ma13Rec{"scan_id": uuid.NewString(), "kind": "entry", "session_ids": []string{a.session.String()}, "code": code, "scanned_at": "yesterday"})
-	mk("no code", good, ma13Rec{"scan_id": uuid.NewString(), "kind": "entry", "session_ids": []string{a.session.String()}, "scanned_at": time.Now().Format(time.RFC3339)})
+	mk("bad code and no scan_id", good, ma13Rec{"kind": "entry", "session_ids": []string{a.session.String()}, "code": "a\x00b", "scanned_at": time.Now().Format(time.RFC3339)})
 	mk("manual without ticket", good, ma13Rec{"scan_id": uuid.NewString(), "kind": "manual", "session_ids": []string{a.session.String()}, "scanned_at": time.Now().Format(time.RFC3339)})
 	many := make([]ma13Rec, 101)
 	for i := range many {
@@ -822,6 +903,69 @@ func TestScannerAppMA13_Reasons(t *testing.T) {
 	}
 }
 
+// (used_at) the app never changes used_at of a ticket that is not active;
+// its records and its state row are written all the same.
+func TestScannerAppMA13_InactiveUsedAt(t *testing.T) {
+	e := newMA13Env(t)
+	a := e.fixture(t, "A")
+	owner := e.user(t, "owner")
+	e.member(t, owner, a.org, "org_admin")
+	_, orgTok := e.organizerDevice(t, a.org, owner)
+	_, _, tok := e.passDeviceFor(t, a.org, "Gate IU", a.session)
+
+	// A fact of entry about a cancelled ticket counts but does not stamp it.
+	cancelled, code := e.ticket(t, a.org, a.session, a.tier, "IU1")
+	e.exec(t, `UPDATE tickets SET status = 'cancelled' WHERE id = $1`, cancelled)
+	r := e.one(t, tok, ma13Entry(a.session, code).offline(time.Now().Add(-time.Minute), "admitted"))
+	if r.Verdict != "refused" || r.reason() != "cancelled" || !r.Marked {
+		t.Fatalf("fact about a cancelled ticket: %+v, want refused cancelled and marked", r)
+	}
+	if at := e.usedAt(t, cancelled); at != nil {
+		t.Fatalf("a cancelled ticket got used_at %v", at)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_ticket_states WHERE ticket_id = $1 AND first_entry_at IS NOT NULL`, cancelled); n != 1 {
+		t.Fatalf("state rows with a first entry = %d, want 1", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_scans WHERE ticket_id = $1 AND counts_as_entry`, cancelled); n != 1 {
+		t.Fatalf("counted records = %d, want 1", n)
+	}
+
+	// An active ticket let in by the app, then cancelled: an undo is saved,
+	// used_at stays as it was.
+	ticket, code2 := e.ticket(t, a.org, a.session, a.tier, "IU2")
+	if r := e.one(t, tok, ma13Entry(a.session, code2)); r.Verdict != "admitted" {
+		t.Fatalf("entry: %+v", r)
+	}
+	before := e.usedAt(t, ticket)
+	if before == nil {
+		t.Fatalf("the entry did not stamp used_at")
+	}
+	e.exec(t, `UPDATE tickets SET status = 'cancelled' WHERE id = $1`, ticket)
+	undo := ma13Rec{"scan_id": uuid.NewString(), "kind": "undo", "session_ids": []string{a.session.String()},
+		"scanned_at": time.Now().UTC().Format(time.RFC3339Nano), "clock_synced": true, "ticket_id": ticket.String()}
+	if r := e.one(t, orgTok, undo); r.Verdict != "admitted" || !r.Marked {
+		t.Fatalf("organizer undo of a cancelled ticket: %+v", r)
+	}
+	if after := e.usedAt(t, ticket); after == nil || !after.Equal(*before) {
+		t.Fatalf("used_at of a cancelled ticket changed from %v to %v", before, after)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_ticket_states WHERE ticket_id = $1 AND first_entry_at IS NULL`, ticket); n != 1 {
+		t.Fatalf("the state row was not updated by the undo")
+	}
+	// A later fact of the same ticket still sees the stale used_at as no
+	// legacy entry: the state row keeps no legacy value.
+	if n := e.count(t, `SELECT count(*) FROM scanner_ticket_states WHERE ticket_id = $1 AND legacy_used_at IS NULL`, ticket); n != 1 {
+		t.Fatalf("the stale used_at was absorbed as a legacy entry")
+	}
+	r2 := e.one(t, tok, ma13Entry(a.session, code2).offline(time.Now().Add(-30*time.Second), "admitted"))
+	if r2.reason() != "cancelled" || !r2.Marked || r2.Conflict {
+		t.Fatalf("fact after the undo: %+v, want cancelled, marked, no conflict", r2)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_ticket_states WHERE ticket_id = $1 AND legacy_used_at IS NULL`, ticket); n != 1 {
+		t.Fatalf("the stale used_at was absorbed as a legacy entry by the next record")
+	}
+}
+
 // (refund) a ticket marked by the app cannot be refunded; undone it can
 // again.
 func TestScannerAppMA13_RefundGuard(t *testing.T) {
@@ -850,6 +994,7 @@ func TestScannerAppMA13_RefundGuard(t *testing.T) {
 	t.Cleanup(func() {
 		c := context.Background()
 		for _, stmt := range []string{
+			`DELETE FROM refund_scan_exceptions WHERE org_id = $1`,
 			`DELETE FROM scanner_ticket_states WHERE org_id = $1`,
 			`DELETE FROM scanner_scans WHERE org_id = $1`,
 			`DELETE FROM scanner_devices WHERE org_id = $1`,
@@ -932,4 +1077,60 @@ func TestScannerAppMA13_RefundGuard(t *testing.T) {
 	if st, code := refund(1); st != http.StatusConflict || code != "refund.ticket_scanned" {
 		t.Fatalf("refund of the still marked ticket: %d %s", st, code)
 	}
+
+	// A superadmin's exception covers the entry before it; a second pass of
+	// the ticket after the grant (it leaves used_at as it was) voids it.
+	var granted time.Time
+	if err := srv.pgxPool.QueryRow(ctx, `INSERT INTO refund_scan_exceptions (org_id, ticket_id, granted_by, reason, created_at, expires_at)
+		SELECT $1, t.id, 'ma13', 'ma13', g.at, g.at + interval '1 hour'
+		FROM tickets t, LATERAL (SELECT GREATEST(now(), t.used_at + interval '1 second') AS at) g
+		WHERE t.id = $2
+		RETURNING created_at`, org, f.tickets[1]).Scan(&granted); err != nil {
+		t.Fatal(err)
+	}
+	usedBefore := func() *time.Time {
+		var at *time.Time
+		if err := srv.pgxPool.QueryRow(ctx, `SELECT used_at FROM tickets WHERE id = $1`, f.tickets[1]).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}()
+	second := entry(1).offline(granted.Add(2*time.Second), "admitted")
+	if r := send(second); r.reason() != "already_used" || !r.Conflict {
+		t.Fatalf("second pass after the grant: %+v, want already_used with a conflict", r)
+	}
+	var usedNow *time.Time
+	if err := srv.pgxPool.QueryRow(ctx, `SELECT used_at FROM tickets WHERE id = $1`, f.tickets[1]).Scan(&usedNow); err != nil {
+		t.Fatal(err)
+	}
+	if usedBefore == nil || usedNow == nil || !usedNow.Equal(*usedBefore) || !usedNow.Before(granted) {
+		t.Fatalf("used_at %v -> %v, want unchanged and before the grant %v", usedBefore, usedNow, granted)
+	}
+	if st, code := refund(1); st != http.StatusConflict || code != "refund.ticket_scanned" {
+		t.Fatalf("refund after an app pass since the exception: %d %s, want 409 refund.ticket_scanned", st, code)
+	}
+	// The organizer takes the second pass back: the exception holds again.
+	undo1 := ma13Rec{"scan_id": uuid.NewString(), "kind": "undo", "session_ids": []string{sess.String()},
+		"scanned_at": time.Now().UTC().Format(time.RFC3339Nano), "clock_synced": true, "ticket_id": f.tickets[1].String()}
+	if r := send(undo1); r.Verdict != "admitted" {
+		t.Fatalf("undo of the second pass: %+v", r)
+	}
+	if n := ma13CountRows(t, srv, `SELECT count(*) FROM scanner_scans u JOIN scanner_scans s ON s.id = u.target_id
+		WHERE u.kind = 'undo' AND u.verdict = 'admitted' AND s.scan_id = $1`, uuid.MustParse(second["scan_id"].(string))); n != 1 {
+		t.Fatalf("the undo did not take back the second pass")
+	}
+	if st, code := refund(1); code == "refund.ticket_scanned" {
+		t.Fatalf("refund with the exception after the undo: %d %s, want it allowed", st, code)
+	} else {
+		t.Logf("refund on the exception answered %d", st)
+	}
+}
+
+func ma13CountRows(t *testing.T, srv *Server, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := srv.pgxPool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		t.Fatalf("count %q: %v", sql, err)
+	}
+	return n
 }

@@ -55,22 +55,22 @@ func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks S
 
 	offline := in.Offline != nil
 	scannedAt := in.ScannedAt.UTC().Truncate(time.Microsecond)
-	eff, suspect := RecordTime(offline, in.ClockSynced, scannedAt, received, dc.createdAt)
+	eff, suspect := RecordTime(offline, in.ClockSynced, scannedAt, received, dc.createdAt, dc.validFrom)
 	id, err := uuid.NewV7()
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("scannerapp: new record id: %w", err)
 	}
 	rec := gen.ScannerScanRow{
 		ID: id, OrgID: dc.d.OrgID, DeviceID: dc.d.ID, PassID: dc.passID, ScanID: in.ScanID, Kind: in.Kind,
-		Code:      strPtr(strings.TrimSpace(in.Code)),
 		ScannedAt: scannedAt, ReceivedAt: received, EffectiveAt: eff,
 		ClockSynced: in.ClockSynced, TimeSuspect: suspect, Offline: offline,
 		Gate: dc.gate, ControllerName: dc.controller,
 	}
 	// Only the fields the kind reads are stored: a stray decision on an
 	// entry would otherwise break the decision check of the table.
-	if in.Kind != ScanEntry && in.Kind != ScanExit && in.Kind != ScanCheck {
-		rec.Code = nil
+	codeOK := true
+	if in.Kind == ScanEntry || in.Kind == ScanExit || in.Kind == ScanCheck {
+		rec.Code, codeOK = StoredScanCode(in.Code)
 	}
 	if in.Kind == ScanOverride {
 		rec.Decision = strPtr(in.Decision)
@@ -79,12 +79,18 @@ func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks S
 		rec.OfflineVerdict, rec.OfflineReason = &in.Offline.Verdict, strPtr(in.Offline.Reason)
 	}
 
-	// A question of a closed pass is not looked at.
-	if dc.d.State == StateUploadOnly && !offline {
+	// A question of a closed pass is not looked at, nor a fact read after
+	// the close: both change nothing.
+	if dc.d.State == StateUploadOnly && (!offline || FactAfterPassClosed(scannedAt, dc.d.PassClosedAt)) {
 		return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonPassClosed, sinks)
 	}
+	// A code that cannot be looked up is answered not_found; its record is
+	// stored and the batch goes on.
+	if !codeOK {
+		return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonNotFound, sinks)
+	}
 
-	r, reason, err := resolve(ctx, q, dc, in)
+	r, reason, err := resolve(ctx, q, dc, in, received)
 	if err != nil {
 		return ScanResult{}, err
 	}
@@ -93,7 +99,7 @@ func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks S
 	}
 	if in.Kind == ScanOverride {
 		rec.TargetID = &r.target.ID
-		if !OverrideAllowed(deref(r.target.OfflineVerdict)) {
+		if !OverrideAllowed(deref(r.target.OfflineVerdict), r.target.Kind, in.Decision) {
 			rec.TicketID, rec.SessionID = r.target.TicketID, r.target.SessionID
 			return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonOverrideNotAllowed, sinks)
 		}
@@ -107,20 +113,32 @@ func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks S
 }
 
 // resolve finds the ticket (or target) of a record; a non-empty reason is a
-// refusal answered without a ticket lock.
-func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput) (resolved, string, error) {
+// refusal answered without a ticket lock. received is the server time of
+// the record (the dates an organizer device sees end at most
+// OrganizerSessionsPast before it).
+func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput, received time.Time) (resolved, string, error) {
 	var r resolved
-	inScope := func(ticketID uuid.UUID) (bool, error) {
-		s, err := q.ScannerTicketInScope(ctx, ticketID, dc.d.OrgID, in.SessionIDs, dc.passID)
+	scope := func(ticketID uuid.UUID, needTier bool) (bool, error) {
+		s, err := q.ScannerTicketInScope(ctx, ticketID, dc.d.OrgID, in.SessionIDs, dc.passID, received.Add(-OrganizerSessionsPast))
 		if noRows(err) {
 			return false, nil
 		}
 		if err != nil {
 			return false, fmt.Errorf("scannerapp: check ticket scope: %w", err)
 		}
-		r.ticketID, r.sessionID, r.found = ticketID, s, true
+		if needTier && !s.TierInPass {
+			return false, nil
+		}
+		r.ticketID, r.sessionID, r.found = ticketID, s.SessionID, true
 		return true, nil
 	}
+	// An entry, a check and a manual mark of a category the pass does not
+	// take are found and refused wrong_gate by the rules.
+	inScope := func(ticketID uuid.UUID) (bool, error) { return scope(ticketID, false) }
+	// An undo and an override act on a stored record: the ticket of the
+	// record must be in the scope of the device NOW, the category of the
+	// pass included, or the record is not_found.
+	targetInScope := func(ticketID uuid.UUID) (bool, error) { return scope(ticketID, true) }
 	switch in.Kind {
 	case ScanEntry, ScanExit, ScanCheck:
 		tid, revoked, sample, found, err := resolveCode(ctx, q, dc.d.OrgID, in.Code)
@@ -145,7 +163,7 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput) (r
 		}
 	case ScanUndo:
 		if dc.d.Kind != KindPass && in.TicketID != nil && *in.TicketID != uuid.Nil {
-			ok, err := inScope(*in.TicketID)
+			ok, err := targetInScope(*in.TicketID)
 			if err != nil || !ok {
 				return r, ScanReasonNotFound, err
 			}
@@ -170,15 +188,13 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput) (r
 		if t.TicketID == nil || t.SessionID == nil {
 			return r, ScanReasonNothingToUndo, nil
 		}
-		if dc.d.Kind != KindPass {
-			// An organizer device undoes by the ticket of its record, and the
-			// ticket must be in the dates of the request like any other.
-			ok, err := inScope(*t.TicketID)
-			if err != nil || !ok {
-				return r, ScanReasonNotFound, err
-			}
+		// The ticket of the target must be in the dates of the request and of
+		// the device now, like any other.
+		ok, err := targetInScope(*t.TicketID)
+		if err != nil || !ok {
+			return r, ScanReasonNotFound, err
 		}
-		r.target, r.ticketID, r.sessionID, r.found = &t, *t.TicketID, *t.SessionID, true
+		r.target = &t
 	case ScanOverride:
 		t, err := q.GetScannerScan(ctx, dc.d.ID, *in.TargetScanID)
 		if noRows(err) {
@@ -187,10 +203,13 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput) (r
 		if err != nil {
 			return r, "", fmt.Errorf("scannerapp: read override target: %w", err)
 		}
-		r.target = &t
 		if t.TicketID != nil && t.SessionID != nil {
-			r.ticketID, r.sessionID, r.found = *t.TicketID, *t.SessionID, true
+			ok, err := targetInScope(*t.TicketID)
+			if err != nil || !ok {
+				return r, ScanReasonNotFound, err
+			}
 		}
+		r.target = &t
 	}
 	return r, "", nil
 }
@@ -325,8 +344,11 @@ type verdictInput struct {
 	recID  uuid.UUID
 	at     time.Time
 	ruleAt time.Time
-	facts  TicketFacts
-	gate   GateFacts
+	// receivedAt is the server time of the record: the undo term of a pass
+	// is counted to it, also for an undo from the queue.
+	receivedAt time.Time
+	facts      TicketFacts
+	gate       GateFacts
 	// exitMode is sessions.scan_exit_enabled of the ticket's date.
 	exitMode bool
 	isPass   bool
@@ -430,7 +452,7 @@ func decide(v verdictInput) verdictOutput {
 		switch {
 		case target == nil:
 			refuse(ScanReasonNothingToUndo)
-		case v.isPass && v.ruleAt.Sub(target.EffectiveAt) > PassUndoWindow:
+		case v.isPass && v.receivedAt.Sub(target.EffectiveAt) > PassUndoWindow:
 			refuse(ScanReasonUndoTooLate)
 		default:
 			admit(true)
@@ -495,7 +517,7 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	}
 	rec.TicketID, rec.SessionID = &t.ID, &t.SessionID
 	v := verdictInput{
-		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt,
+		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt, receivedAt: rec.ReceivedAt,
 		facts:    TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
 		gate:     gateFactsOf(dc, rules),
 		exitMode: rules.ScanExitEnabled,
@@ -540,9 +562,15 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	if err := q.UpdateScannerTicketState(ctx, t.ID, appFirst, st.AppFirstAt, st.Inside, rec.ReceivedAt); err != nil {
 		return out, fmt.Errorf("scannerapp: write ticket state: %w", err)
 	}
-	used := ProjectUsedAt(h.legacyAt, st)
-	if _, err := q.SetScannerTicketUsedAt(ctx, t.ID, used, rec.ReceivedAt); err != nil {
-		return out, fmt.Errorf("scannerapp: write used_at: %w", err)
+	// Only an active ticket carries the projection: the used_at of a
+	// cancelled, refunded or replaced ticket is never changed by the app
+	// (its records and its state row are written all the same).
+	used := t.UsedAt
+	if t.Status == "active" {
+		used = ProjectUsedAt(h.legacyAt, st)
+		if _, err := q.SetScannerTicketUsedAt(ctx, t.ID, used, rec.ReceivedAt); err != nil {
+			return out, fmt.Errorf("scannerapp: write used_at: %w", err)
+		}
 	}
 
 	if t.Status == "transferred" && (in.Kind == ScanEntry || in.Kind == ScanManual || in.Kind == ScanOverride) {

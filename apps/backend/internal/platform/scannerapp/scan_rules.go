@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/barcodes/ean13"
 )
@@ -19,13 +20,26 @@ const (
 	// time differs from the server time by more than this is marked
 	// time_suspect. Its order time is the server time anyway.
 	QuestionClockSkew = 2 * time.Minute
-	// FactTolerance: a fact from the queue is trusted between the pairing
-	// of the device minus this and the server time plus this; outside it
-	// the time is clamped into the interval and marked time_suspect.
+	// FactTolerance: a fact from the queue is trusted between its lower
+	// bound (see FactMaxAge) minus this and the server time plus this;
+	// outside it the time is clamped into the interval and marked
+	// time_suspect.
 	FactTolerance = 5 * time.Minute
+	// FactMaxAge: a fact from the queue is never older than this at its
+	// arrival. The lower bound of a fact is the latest of the pairing of the
+	// device, the arrival minus FactMaxAge and, for a pass device, the start
+	// of its pass window: a phone cannot have read a code before any of
+	// them, so an earlier time is a wrong clock.
+	FactMaxAge = 48 * time.Hour
 	// PassUndoWindow: a pass device may undo its own entry for this long
-	// after it; an organizer device has no limit.
+	// after it, counted to the arrival of the undo at the server (a queued
+	// undo cannot stretch the term by its phone time); an organizer device
+	// has no limit.
 	PassUndoWindow = 15 * time.Minute
+	// PassClosedTolerance: a device of a closed pass uploads the facts it
+	// took while the pass was open; a fact read later than the close plus
+	// this is refused pass_closed like a question and changes nothing.
+	PassClosedTolerance = 5 * time.Minute
 )
 
 // Limits of a scan batch.
@@ -86,10 +100,12 @@ const (
 // RecordTime is the order time of a record and whether its time is
 // suspect. A question (offline false) is ordered by the server time; its
 // phone time only marks it suspect when it is more than QuestionClockSkew
-// away. A fact is ordered by its phone time clamped into [paired -
-// FactTolerance, received + FactTolerance]; a clamped time is suspect. A
-// phone that never synced its clock (clockSynced false) is always suspect.
-func RecordTime(offline, clockSynced bool, scannedAt, receivedAt, pairedAt time.Time) (effective time.Time, suspect bool) {
+// away. A fact is ordered by its phone time clamped into [lower -
+// FactTolerance, received + FactTolerance], where lower is the latest of
+// pairedAt, received - FactMaxAge and passValidFrom (nil for a device
+// without a pass window); a clamped time is suspect. A phone that never
+// synced its clock (clockSynced false) is always suspect.
+func RecordTime(offline, clockSynced bool, scannedAt, receivedAt, pairedAt time.Time, passValidFrom *time.Time) (effective time.Time, suspect bool) {
 	suspect = !clockSynced
 	if !offline {
 		d := scannedAt.Sub(receivedAt)
@@ -98,7 +114,19 @@ func RecordTime(offline, clockSynced bool, scannedAt, receivedAt, pairedAt time.
 		}
 		return receivedAt, suspect || d > QuestionClockSkew
 	}
-	lo, hi := pairedAt.Add(-FactTolerance), receivedAt.Add(FactTolerance)
+	lower := pairedAt
+	if oldest := receivedAt.Add(-FactMaxAge); oldest.After(lower) {
+		lower = oldest
+	}
+	if passValidFrom != nil && passValidFrom.After(lower) {
+		lower = *passValidFrom
+	}
+	lo, hi := lower.Add(-FactTolerance), receivedAt.Add(FactTolerance)
+	if lo.After(hi) {
+		// A pass window that opens after the arrival: the fact is clamped to
+		// the latest time the server trusts.
+		lo = hi
+	}
 	switch {
 	case scannedAt.Before(lo):
 		return lo, true
@@ -107,6 +135,36 @@ func RecordTime(offline, clockSynced bool, scannedAt, receivedAt, pairedAt time.
 	default:
 		return scannedAt, suspect
 	}
+}
+
+// FactAfterPassClosed reports whether a fact of a device of a closed pass
+// was read (scannedAt, the phone time) later than the close of the pass
+// (closedAt) plus PassClosedTolerance: such a fact is refused pass_closed.
+func FactAfterPassClosed(scannedAt time.Time, closedAt *time.Time) bool {
+	return closedAt != nil && scannedAt.After(closedAt.Add(PassClosedTolerance))
+}
+
+// StoredScanCode is the read code of a record as it is stored, and whether
+// it is a code the server can look up. A code with a fault (blank, not
+// UTF-8, a NUL or another control character, longer than MaxScanCodeLen
+// characters) is not looked up: the record is answered not_found and does
+// not fail its batch. A code that is only too long is stored cut to
+// MaxScanCodeLen characters, one that cannot be stored as text is stored as
+// NULL.
+func StoredScanCode(code string) (stored *string, ok bool) {
+	c := strings.TrimSpace(code)
+	if c == "" {
+		return nil, false
+	}
+	if !utf8.ValidString(c) || strings.IndexFunc(c, unicode.IsControl) >= 0 {
+		return nil, false
+	}
+	if utf8.RuneCountInString(c) > MaxScanCodeLen {
+		cut := []rune(c)[:MaxScanCodeLen]
+		s := string(cut)
+		return &s, false
+	}
+	return &c, true
 }
 
 // CodeCandidates are the forms of a read code the server looks for: the
@@ -226,13 +284,22 @@ func GateReason(g GateFacts, at time.Time) (reason string, opensAt *time.Time) {
 	return "", nil
 }
 
-// OverrideAllowed reports whether an override may act on a target whose
-// offline decision was targetOffline. A "yellow" answer (the phone could not
-// decide: needs_decision) may be overridden by any device. Overriding a "red"
-// answer waits for the owner's decision on question 10 of spec 69 section 9;
-// this is the one place that turns it on.
-func OverrideAllowed(targetOffline string) bool {
-	return targetOffline == OfflineNeedsDecision
+// OverrideAllowed reports whether an override with decision may act on a
+// target of kind targetKind whose offline decision was targetOffline. A
+// "yellow" answer (the phone could not decide: needs_decision) may be
+// overridden by any device. Overriding a "red" answer waits for the owner's
+// decision on question 10 of spec 69 section 9; this is the one place that
+// turns it on. An admit counts as an entry, so it is allowed only on a
+// record of entry or manual; a deny changes nothing and is allowed on any
+// yellow record.
+func OverrideAllowed(targetOffline, targetKind, decision string) bool {
+	if targetOffline != OfflineNeedsDecision {
+		return false
+	}
+	if decision == DecisionAdmit {
+		return targetKind == ScanEntry || targetKind == ScanManual
+	}
+	return true
 }
 
 // salesModeControlOnly is the sales_mode of a "control only" date. The

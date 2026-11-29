@@ -280,23 +280,43 @@ func (q *Queries) ScannerCodeIsSample(ctx context.Context, codes []string, orgID
 }
 
 const scannerTicketInScope = `-- name: ScannerTicketInScope :one
-SELECT t.session_id
+SELECT t.session_id,
+       ($4::uuid IS NULL
+        OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
+                     WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
+        OR (t.tier_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM scanner_pass_tiers pt
+            WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id AND s.deleted_at IS NULL AND s.sales_mode <> 'external'
+                 AND s.status IN ('scheduled', 'completed', 'cancelled')
 JOIN   events   e ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
 WHERE  t.id = $1
   AND  t.session_id = ANY($3::uuid[])
-  AND  ($4::uuid IS NULL OR EXISTS (
-           SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id))
+  AND  (($4::uuid IS NULL AND s.end_at >= $5)
+        OR ($4::uuid IS NOT NULL AND EXISTS (
+            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id)))
 `
 
+// ScannerTicketScopeRow is a ticket found in the dates of a device.
+type ScannerTicketScopeRow struct {
+	SessionID uuid.UUID `json:"session_id"`
+	// TierInPass is true for an organizer device, and for a pass device
+	// whose pass takes the ticket's category on its date (all categories or
+	// the ticket's own).
+	TierInPass bool `json:"tier_in_pass"`
+}
+
 // ScannerTicketInScope returns the session of a ticket when the ticket is of
-// orgID, its live date is one of sessionIDs and, for a pass device (passID
-// non-nil), a date of the pass. Otherwise pgx.ErrNoRows.
-func (q *Queries) ScannerTicketInScope(ctx context.Context, ticketID, orgID uuid.UUID, sessionIDs []uuid.UUID, passID *uuid.UUID) (uuid.UUID, error) {
-	var s uuid.UUID
-	err := q.db.QueryRow(ctx, scannerTicketInScope, ticketID, orgID, sessionIDs, passID).Scan(&s)
-	return s, err
+// orgID and its date is one of sessionIDs and a date the device sees, with
+// the filter of the session list (ListScannerAppSessions): not a draft, not
+// deleted, not sold by a partner, and for an organizer device (passID nil)
+// ended at endedSince or later, for a pass device a date of the pass.
+// Otherwise pgx.ErrNoRows.
+func (q *Queries) ScannerTicketInScope(ctx context.Context, ticketID, orgID uuid.UUID, sessionIDs []uuid.UUID, passID *uuid.UUID, endedSince time.Time) (ScannerTicketScopeRow, error) {
+	var r ScannerTicketScopeRow
+	err := q.db.QueryRow(ctx, scannerTicketInScope, ticketID, orgID, sessionIDs, passID, endedSince).Scan(&r.SessionID, &r.TierInPass)
+	return r, err
 }
 
 // ── the locked ticket ───────────────────────────────────────────────────────
@@ -429,15 +449,17 @@ func (q *Queries) SetScannerTicketUsedAt(ctx context.Context, ticketID uuid.UUID
 }
 
 const getScannerTicketUsedAt = `-- name: GetScannerTicketUsedAt :one
-SELECT used_at FROM tickets WHERE id = $1
+SELECT used_at, (status = 'active') FROM tickets WHERE id = $1
 `
 
-// GetScannerTicketUsedAt reads tickets.used_at of a ticket that has no app
-// state yet (then it is still the value written outside the app).
-func (q *Queries) GetScannerTicketUsedAt(ctx context.Context, ticketID uuid.UUID) (*time.Time, error) {
+// GetScannerTicketUsedAt reads tickets.used_at of a ticket (without app
+// state it is still the value written outside the app) and whether the
+// ticket is active (the app projects used_at of an active ticket only).
+func (q *Queries) GetScannerTicketUsedAt(ctx context.Context, ticketID uuid.UUID) (*time.Time, bool, error) {
 	var at *time.Time
-	err := q.db.QueryRow(ctx, getScannerTicketUsedAt, ticketID).Scan(&at)
-	return at, err
+	var active bool
+	err := q.db.QueryRow(ctx, getScannerTicketUsedAt, ticketID).Scan(&at, &active)
+	return at, active, err
 }
 
 // ScannerLegacyEntryRow is the first admitted scan_events row of a ticket.

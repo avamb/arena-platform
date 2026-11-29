@@ -97,14 +97,25 @@ SELECT EXISTS (
       AND  e.org_id = $2);
 
 -- name: ScannerTicketInScope :one
-SELECT t.session_id
+-- The filter of the session list (ListScannerAppSessions): a device never
+-- scans a date it cannot see. The second column tells whether the pass
+-- takes the ticket's category (always true for an organizer device).
+SELECT t.session_id,
+       ($4::uuid IS NULL
+        OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
+                     WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
+        OR (t.tier_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM scanner_pass_tiers pt
+            WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id AND s.deleted_at IS NULL AND s.sales_mode <> 'external'
+                 AND s.status IN ('scheduled', 'completed', 'cancelled')
 JOIN   events   e ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
 WHERE  t.id = $1
   AND  t.session_id = ANY($3::uuid[])
-  AND  ($4::uuid IS NULL OR EXISTS (
-           SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id));
+  AND  (($4::uuid IS NULL AND s.end_at >= $5)
+        OR ($4::uuid IS NOT NULL AND EXISTS (
+            SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id)));
 
 -- ── the locked ticket ───────────────────────────────────────────────────────
 
@@ -149,7 +160,7 @@ WHERE  id = $1
   AND  used_at IS DISTINCT FROM $2;
 
 -- name: GetScannerTicketUsedAt :one
-SELECT used_at FROM tickets WHERE id = $1;
+SELECT used_at, (status = 'active') FROM tickets WHERE id = $1;
 
 -- name: FirstAdmittedScanEventOfTicket :one
 SELECT se.scanned_at, COALESCE(NULLIF(btrim(se.gate), ''), se.scanner_label)

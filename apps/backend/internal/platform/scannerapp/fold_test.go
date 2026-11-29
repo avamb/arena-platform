@@ -143,7 +143,7 @@ func TestProjectUsedAt_AfterUndo(t *testing.T) {
 func TestLegacyEntry(t *testing.T) {
 	cases := []struct {
 		name                          string
-		hasState                      bool
+		hasState, inactive            bool
 		stored, appFirst, used, event *time.Time
 		wantAt, wantAbsorb            *time.Time
 	}{
@@ -162,6 +162,10 @@ func TestLegacyEntry(t *testing.T) {
 		{name: "state: used_at later than the projection is ignored", hasState: true, appFirst: foldAtP(3), used: foldAtP(9)},
 		{name: "state: scan event with app entry", hasState: true, appFirst: foldAtP(3), used: foldAtP(2), event: foldAtP(2),
 			wantAt: foldAtP(2)},
+		{name: "inactive: a stale projection after an undo is not absorbed", hasState: true, inactive: true, used: foldAtP(7)},
+		{name: "inactive: the stored legacy entry stays", hasState: true, inactive: true, stored: foldAtP(1), used: foldAtP(1),
+			wantAt: foldAtP(1)},
+		{name: "inactive without state: used_at is legacy", inactive: true, used: foldAtP(5), wantAt: foldAtP(5)},
 	}
 	eq := func(x, y *time.Time) bool {
 		if x == nil || y == nil {
@@ -171,7 +175,7 @@ func TestLegacyEntry(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			at, absorb := legacyEntry(tc.hasState, tc.stored, tc.appFirst, tc.used, tc.event)
+			at, absorb := legacyEntry(tc.hasState, !tc.inactive, tc.stored, tc.appFirst, tc.used, tc.event)
 			if !eq(at, tc.wantAt) || !eq(absorb, tc.wantAbsorb) {
 				t.Fatalf("legacyEntry = %v, %v; want %v, %v", at, absorb, tc.wantAt, tc.wantAbsorb)
 			}
