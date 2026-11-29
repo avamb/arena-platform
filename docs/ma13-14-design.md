@@ -1,7 +1,7 @@
 # MA-13 / MA-14 — дизайн (сессия scanner-ma13-ma14, ветка claude/scanner-ma13-ma14 поверх claude/scanner-ma11-ma12)
 
 Контракт: спека 69, приложения Б и В (`git show origin/docs/spec-69-scanner-app:08_architecture/69_scanner_app_on_arena_api_ru.md`, строки 770–971), правила 5.7 (249–303).
-Копия спеки: C:\Users\andre\AppData\Local\Temp\claude\d85ca5174a9fd41c\19b17876-78e3-455e-b22f-0994c8e40aab\scratchpad\spec69.md
+Это рабочий дизайн задачи; что реализовано на самом деле — код и `openapi.yaml` (отличия от него перечислены в PR).
 Пути ниже от apps/backend/internal. Код MA-10..12: platform/scannerapp, platform/httpserver/hscannerapp, httpserver/mount_scanner_app.go,
 adapters/postgres/{queries/scanner_app.sql, gen/scanner_app.sql.go} (gen пишется РУКАМИ, зеркало в queries/ держать в синхроне), миграции 0227, 0229.
 MA-10..12 не переписывать; добавлять можно.
