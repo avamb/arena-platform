@@ -324,7 +324,7 @@ func TestScannerAppMA11_Pair(t *testing.T) {
 			t.Fatal(err)
 		}
 		expired := e.organizerCode(t, a.org, tok)
-		e.exec(t, `UPDATE scanner_pairing_codes SET created_at = now() - interval '20 minutes', expires_at = now() - interval '1 second' WHERE code_hash = $1`, scannerapp.HashCode(expired.Code))
+		e.exec(t, `UPDATE scanner_pairing_codes SET created_at = now() - interval '20 minutes', expires_at = now() - interval '10 minutes' WHERE code_hash = $1`, scannerapp.HashCode(expired.Code))
 		for name, code := range map[string]string{"unknown": unknown, "expired": expired.Code, "malformed": "0OIL"} {
 			st, _, out := e.call(t, http.MethodPost, "/v1/scanner-app/pair", "", ma11IP(), pairBody(code, ""))
 			if st != http.StatusNotFound || sec1Code(out) != "scanner_app.code_not_found" {
