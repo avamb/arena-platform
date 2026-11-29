@@ -247,7 +247,9 @@ func RecordScans(ctx context.Context, db TxDB, d Device, scans []ScanInput, sink
 	}
 	out := make([]ScanResult, 0, len(scans))
 	for _, in := range scans {
-		res, err := recordOne(ctx, db, dc, in, sinks, now().UTC())
+		// Times are kept at the precision of timestamptz, so a time compared
+		// in Go equals the one read back from the database.
+		res, err := recordOne(ctx, db, dc, in, sinks, now().UTC().Truncate(time.Microsecond))
 		if err != nil {
 			return nil, err
 		}
@@ -276,11 +278,16 @@ func replay(ctx context.Context, db gen.DBTX, dc deviceCtx, in ScanInput, prev g
 	if prev.TicketID == nil {
 		return res, nil
 	}
-	ruleAt := prev.ReceivedAt
-	if prev.Offline {
-		ruleAt = prev.EffectiveAt
+	return finishResult(ctx, db, dc, res, *prev.TicketID, ruleTime(prev.Offline, prev.ReceivedAt, prev.EffectiveAt), prev.ReceivedAt)
+}
+
+// ruleTime is the time the rules judge a record at: the server time for a
+// question, the order time for a fact from the queue.
+func ruleTime(offline bool, received, effective time.Time) time.Time {
+	if offline {
+		return effective
 	}
-	return finishResult(ctx, db, dc, res, *prev.TicketID, ruleAt, prev.ReceivedAt)
+	return received
 }
 
 // finishResult adds the card, the counters and the details of the reason
@@ -360,11 +367,16 @@ func gateFacts(ctx context.Context, q *gen.Queries, dc deviceCtx, sessionID uuid
 	if err != nil {
 		return GateFacts{}, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
+	return gateFactsOf(dc, r), nil
+}
+
+// gateFactsOf turns the rules of a date into the facts of rules 4 and 5.
+func gateFactsOf(dc deviceCtx, r gen.ScannerSessionRulesRow) GateFacts {
 	g := GateFacts{IsPass: dc.passID != nil, DoorsOpenAt: r.DoorsOpenAt, TierInPass: r.TierInPass, PassValidFrom: dc.validFrom}
 	if r.PassAllTiers != nil {
 		g.PassAllTiers = *r.PassAllTiers
 	}
-	return g, nil
+	return g
 }
 
 // allowedGates lists the other open passes of the date that take the
@@ -389,33 +401,54 @@ type ticketHistory struct {
 	recs       []gen.ScannerTicketScanRow
 	legacyAt   *time.Time
 	legacyGate string
+	// absorbLegacy is set when tickets.used_at was written outside the app
+	// after the state row was made (an old path stamps an empty used_at, for
+	// example after an undo of the app): the new legacy_used_at to store.
+	absorbLegacy *time.Time
+}
+
+// legacyEntry is the entry of a ticket recorded outside the app, the
+// virtual entry of the fold that no undo takes back: the earliest of the
+// stored legacy_used_at and the first admitted scan event. Without a state
+// row (hasState false) tickets.used_at is still the legacy value. With one,
+// a used_at earlier than the app's own projection (least of the legacy entry
+// and appFirst) was written by an old path after the row was made: it joins
+// the legacy entry, and absorb is the legacy_used_at to store.
+func legacyEntry(hasState bool, stored, appFirst, usedAt, firstScanEvent *time.Time) (at, absorb *time.Time) {
+	if !hasState {
+		return earliest(usedAt, firstScanEvent), nil
+	}
+	at = earliest(stored, firstScanEvent)
+	if usedAt != nil {
+		if proj := earliest(at, appFirst); proj == nil || usedAt.Before(*proj) {
+			return earliest(at, usedAt), earliest(stored, usedAt)
+		}
+	}
+	return at, nil
 }
 
 func loadHistory(ctx context.Context, q *gen.Queries, ticketID, orgID uuid.UUID) (ticketHistory, error) {
 	var h ticketHistory
 	st, err := q.GetScannerTicketState(ctx, ticketID)
-	switch {
-	case err == nil:
-		h.legacyAt = st.LegacyUsedAt
-	case noRows(err):
-		// No app record yet: tickets.used_at is still the legacy value.
-		used, err := q.GetScannerTicketUsedAt(ctx, ticketID)
-		if err != nil {
-			return h, fmt.Errorf("scannerapp: read used_at: %w", err)
-		}
-		h.legacyAt = used
-	default:
+	hasState := err == nil
+	if err != nil && !noRows(err) {
 		return h, fmt.Errorf("scannerapp: read ticket state: %w", err)
 	}
+	used, err := q.GetScannerTicketUsedAt(ctx, ticketID)
+	if err != nil {
+		return h, fmt.Errorf("scannerapp: read used_at: %w", err)
+	}
+	var seAt *time.Time
 	se, err := q.FirstAdmittedScanEventOfTicket(ctx, ticketID, orgID)
 	switch {
 	case err == nil:
-		if h.legacyAt == nil || se.ScannedAt.Before(*h.legacyAt) || se.ScannedAt.Equal(*h.legacyAt) {
-			at := se.ScannedAt
-			h.legacyAt, h.legacyGate = &at, se.Gate
-		}
+		seAt = &se.ScannedAt
 	case !noRows(err):
 		return h, fmt.Errorf("scannerapp: read legacy entry: %w", err)
+	}
+	h.legacyAt, h.absorbLegacy = legacyEntry(hasState, st.LegacyUsedAt, st.FirstEntryAt, used, seAt)
+	if seAt != nil && h.legacyAt != nil && h.legacyAt.Equal(*seAt) {
+		h.legacyGate = se.Gate
 	}
 	if h.recs, err = q.ListScannerScansOfTicket(ctx, ticketID); err != nil {
 		return h, fmt.Errorf("scannerapp: read ticket records: %w", err)
@@ -424,15 +457,22 @@ func loadHistory(ctx context.Context, q *gen.Queries, ticketID, orgID uuid.UUID)
 }
 
 // foldRecords turns the stored records into fold input, leaving out the
-// undone ones and the ones in skip.
-func (h ticketHistory) foldRecords(skip map[uuid.UUID]bool) []FoldRecord {
-	out := make([]FoldRecord, 0, len(h.recs))
-	for _, r := range h.recs {
+// undone ones and the ones in skip. Without the exit mode (exitMode false)
+// exits are left out too: an entry is then once and for all, even when the
+// date had the exit mode earlier.
+func (h ticketHistory) foldRecords(skip map[uuid.UUID]bool, exitMode bool) []FoldRecord {
+	return foldInput(h.recs, skip, exitMode)
+}
+
+// foldInput is foldRecords over plain rows.
+func foldInput(recs []gen.ScannerTicketScanRow, skip map[uuid.UUID]bool, exitMode bool) []FoldRecord {
+	out := make([]FoldRecord, 0, len(recs))
+	for _, r := range recs {
 		if r.Undone || skip[r.ID] {
 			continue
 		}
 		fr := FoldRecord{ID: r.ID, At: r.EffectiveAt, Entry: r.CountsAsEntry,
-			Exit: r.Kind == ScanExit && r.Verdict == VerdictAdmitted}
+			Exit: exitMode && r.Kind == ScanExit && r.Verdict == VerdictAdmitted}
 		if fr.Entry || fr.Exit {
 			out = append(out, fr)
 		}
@@ -469,5 +509,6 @@ func currentFirstEntry(ctx context.Context, q *gen.Queries, ticketID, orgID uuid
 	if err != nil {
 		return nil, err
 	}
-	return h.firstEntry(Fold(h.foldRecords(nil), h.legacyAt), nil), nil
+	// The first entry does not depend on exits.
+	return h.firstEntry(Fold(h.foldRecords(nil, false), h.legacyAt), nil), nil
 }

@@ -136,6 +136,12 @@ SET    first_entry_scan = $2, first_entry_at = $3, inside = $4, updated_at = $5
 WHERE  ticket_id = $1
   AND  (first_entry_scan IS DISTINCT FROM $2 OR first_entry_at IS DISTINCT FROM $3 OR inside IS DISTINCT FROM $4);
 
+-- name: SetScannerTicketLegacyUsedAt :exec
+UPDATE scanner_ticket_states
+SET    legacy_used_at = $2
+WHERE  ticket_id = $1
+  AND  legacy_used_at IS DISTINCT FROM $2;
+
 -- name: SetScannerTicketUsedAt :execrows
 UPDATE tickets
 SET    used_at = $2, updated_at = $3

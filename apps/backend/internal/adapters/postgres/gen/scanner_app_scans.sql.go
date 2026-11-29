@@ -396,6 +396,21 @@ func (q *Queries) UpdateScannerTicketState(ctx context.Context, ticketID uuid.UU
 	return err
 }
 
+const setScannerTicketLegacyUsedAt = `-- name: SetScannerTicketLegacyUsedAt :exec
+UPDATE scanner_ticket_states
+SET    legacy_used_at = $2
+WHERE  ticket_id = $1
+  AND  legacy_used_at IS DISTINCT FROM $2
+`
+
+// SetScannerTicketLegacyUsedAt stores the entry an old path wrote into
+// tickets.used_at after the state row was made, so the next projection keeps
+// it. Called under the ticket lock.
+func (q *Queries) SetScannerTicketLegacyUsedAt(ctx context.Context, ticketID uuid.UUID, legacyUsedAt *time.Time) error {
+	_, err := q.db.Exec(ctx, setScannerTicketLegacyUsedAt, ticketID, legacyUsedAt)
+	return err
+}
+
 const setScannerTicketUsedAt = `-- name: SetScannerTicketUsedAt :execrows
 UPDATE tickets
 SET    used_at = $2, updated_at = $3
