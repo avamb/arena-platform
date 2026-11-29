@@ -34,6 +34,9 @@ type CreatePassRequest struct {
 	MaxDevices *int               `json:"max_devices"`
 	ValidFrom  *time.Time         `json:"valid_from"`
 	ValidUntil *time.Time         `json:"valid_until"`
+	// ShowGuestNames: the ticket cards of the pass's devices carry the
+	// guest name (default false).
+	ShowGuestNames *bool `json:"show_guest_names"`
 }
 
 // PatchPassRequest is the body of PATCH .../scanner/passes/{pass_id}; an
@@ -44,6 +47,8 @@ type PatchPassRequest struct {
 	ValidUntil *time.Time          `json:"valid_until"`
 	MaxDevices *int                `json:"max_devices"`
 	Sessions   *[]PassSessionInput `json:"sessions"`
+	// ShowGuestNames turns the guest name on the ticket cards on or off.
+	ShowGuestNames *bool `json:"show_guest_names"`
 }
 
 // PassBody is a controller pass as the organizer sees it.
@@ -64,6 +69,9 @@ type PassBody struct {
 	UploadUntil *time.Time      `json:"upload_until"`
 	Sessions    []MePassSession `json:"sessions"`
 	Devices     []PassDevice    `json:"devices"`
+	// ShowGuestNames: the ticket cards of the pass's devices carry the
+	// guest name.
+	ShowGuestNames bool `json:"show_guest_names"`
 }
 
 // PassDevice is a live device of a pass.
@@ -91,6 +99,8 @@ func buildPass(p scannerapp.Pass) PassBody {
 		State: p.State, ClosedAt: utcPtr(p.ClosedAt), UploadUntil: utcPtr(p.UploadUntil),
 		Sessions: make([]MePassSession, 0, len(p.Sessions)),
 		Devices:  make([]PassDevice, 0, len(p.Devices)),
+
+		ShowGuestNames: p.ShowGuestNames,
 	}
 	for _, s := range p.Sessions {
 		tiers := s.TierIDs
@@ -263,6 +273,14 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if req.ShowGuestNames != nil && *req.ShowGuestNames {
+		if err := scannerapp.SetPassShowGuestNames(ctx, tx, orgID, id, true); err != nil {
+			if !writePassErr(w, r, err) {
+				h.passFailed(w, r, "create the pass", err)
+			}
+			return
+		}
+	}
 	issued, err := scannerapp.IssuePassCode(ctx, tx, orgID, id, &by, now)
 	if err != nil {
 		if !writePassErr(w, r, err) {
@@ -359,17 +377,21 @@ func (h *Handler) HandlePatchPass(w http.ResponseWriter, r *http.Request) {
 			"the request body is not a JSON object with label, valid_from, valid_until, max_devices or sessions")
 		return
 	}
-	if req.Label == nil && req.ValidFrom == nil && req.ValidUntil == nil && req.MaxDevices == nil && req.Sessions == nil {
+	if req.Label == nil && req.ValidFrom == nil && req.ValidUntil == nil && req.MaxDevices == nil && req.Sessions == nil && req.ShowGuestNames == nil {
 		writeErr(w, r, http.StatusBadRequest, "scanner_pass.invalid_body",
-			"send at least one of label, valid_from, valid_until, max_devices or sessions")
+			"send at least one of label, valid_from, valid_until, max_devices, sessions or show_guest_names")
 		return
 	}
 	params := scannerapp.UpdatePassParams{
 		OrgID: orgID, PassID: id, Label: req.Label,
 		ValidFrom: req.ValidFrom, ValidUntil: req.ValidUntil, MaxDevices: req.MaxDevices,
-		Now: h.now(),
+		ShowGuestNames: req.ShowGuestNames,
+		Now:            h.now(),
 	}
 	changed := []string{}
+	if req.ShowGuestNames != nil {
+		changed = append(changed, "show_guest_names")
+	}
 	if req.Label != nil {
 		changed = append(changed, "label")
 	}

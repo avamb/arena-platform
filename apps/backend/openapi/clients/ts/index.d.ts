@@ -8424,6 +8424,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the dates the device checks
+         * @description Spec 69 appendix B (MA-13). The dates the authenticated device sees,
+         *     by `start_at` then `session_id`, with the door counters of each. The
+         *     organization comes from the device. An organizer device sees the
+         *     `scheduled`, `completed` and `cancelled` dates of its organization
+         *     that ended at most 30 days ago, and every later one; a pass device
+         *     sees the dates of its pass. Drafts, deleted dates and partner dates
+         *     (`sales_mode` external) are never listed. With more than 200 dates
+         *     the 200 nearest to the current time are returned and `has_more` is
+         *     true. The body carries no guest names, orders or prices.
+         *
+         *     The answer carries an `ETag` (a hash of the body without
+         *     `server_time`); a request with the same value in `If-None-Match`
+         *     gets `304` without a body.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.read`. A device of a closed pass ("upload only")
+         *     is `403 scanner_app.pass_closed`.
+         */
+        get: operations["listScannerAppSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - one date of the device
+         * @description Spec 69 appendix B (MA-13). The same object as an item of the list,
+         *     plus `server_time`; the app rereads the counters from it every 30
+         *     seconds. `ETag` and `If-None-Match` work as on the list.
+         *
+         *     `404 scanner_app.session_not_found` is the one answer for a date that
+         *     does not exist, belongs to another organization, is not one of the
+         *     dates the device sees (not in its pass, a draft, a partner date) or
+         *     whose id is not a UUID.
+         */
+        get: operations["getScannerAppSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app - record scans of the door
+         * @description Spec 69 appendix C (MA-14). A batch of 1 to 100 records: an entry, an
+         *     exit, a check without a mark, a manual mark, an undo of a mark or the
+         *     decision of a controller. A record without `offline` is a question:
+         *     the server decides. A record with `offline` is a fact the phone took
+         *     without the server: it is stored always and answered with the server's
+         *     own verdict, but a refusal after the fact is impossible. The key of a
+         *     record is the device plus `scan_id`; a repeat of a stored `scan_id`
+         *     returns the original verdict with `replayed: true`.
+         *
+         *     The whole batch is checked before anything is written (`400
+         *     scanner_app.invalid_batch`); then each record is written in its own
+         *     transaction and answered in request order, always with the `scan_id`
+         *     of the request. A ticket is looked up only in the organization of the
+         *     device, among the `session_ids` of the record and inside the dates of
+         *     the device (an organizer device: the organization's dates, a pass
+         *     device: the dates of its pass); anything else is `not_found` without
+         *     a ticket card. The body is limited to 512 KB.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is allowed
+         *     here: its facts are saved, its questions are answered `refused` with
+         *     reason `pass_closed`.
+         */
+        post: operations["recordScannerAppScans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/scanner/pairing-codes": {
         parameters: {
             query?: never;
@@ -23077,11 +23181,12 @@ export interface components {
              */
             by_source: components["schemas"]["SummaryAdmission"][];
         };
-        /** @description The admitted scans of one source (scan_events.source, migration 0154). */
+        /** @description The admitted scans of one source (scan_events.source, migration 0154, and the records of the door-control app). */
         SummaryAdmission: {
             /**
-             * @description `arena_scanner` (POST /v1/scanner/scan-events) or `macs`
-             *     (POST /v1/macs/scan-events).
+             * @description `arena_scanner` (POST /v1/scanner/scan-events), `macs`
+             *     (POST /v1/macs/scan-events) or `arena_app` (the door-control app,
+             *     POST /v1/scanner-app/scans; counted from its own records).
              */
             source: string;
             /**
@@ -35354,6 +35459,300 @@ export interface components {
             upload_until: string | null;
             /** @description The dates that the pass may check, in date order. */
             sessions: components["schemas"]["ScannerAppPassSession"][];
+            /** @description True when the ticket cards of a scan answer carry the guest name. */
+            show_guest_names: boolean;
+        };
+        /** @description The door counters of a date; they count the whole date, whatever categories a pass takes. */
+        ScannerAppSessionCounters: {
+            /**
+             * Format: int64
+             * @description Active tickets of the date (refunded and cancelled ones are not counted).
+             */
+            tickets_total: number;
+            /**
+             * Format: int64
+             * @description Of them, the tickets that already passed the door.
+             */
+            entered: number;
+        };
+        /** @description One date as the door-control app lists it. */
+        ScannerAppSession: {
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event of the date.
+             */
+            event_id: string;
+            /** @description Name of the event. */
+            title: string;
+            /** @description Name of the venue; null when the date has no venue. */
+            venue_name: string | null;
+            /** @description IANA time zone of the venue; null when the date has no venue. */
+            venue_timezone: string | null;
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True for a date made for control only (uploaded codes, no sales on arena). */
+            control_only: boolean;
+            /** @description True when the date records exits; the app shows the exit mode only then. */
+            exit_enabled: boolean;
+            /** @description The door counters of the date. */
+            counters: components["schemas"]["ScannerAppSessionCounters"];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions`. */
+        ScannerAppSessionList: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC; the phone uses it to notice a wrong clock.
+             */
+            server_time: string;
+            /** @description True when there were more than 200 dates and only the nearest ones are listed. */
+            has_more: boolean;
+            /** @description The dates, by start then id. */
+            sessions: components["schemas"]["ScannerAppSession"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}`, the item of the list plus `server_time`. */
+        ScannerAppSessionOne: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event of the date.
+             */
+            event_id: string;
+            /** @description Name of the event. */
+            title: string;
+            /** @description Name of the venue; null when the date has no venue. */
+            venue_name: string | null;
+            /** @description IANA time zone of the venue; null when the date has no venue. */
+            venue_timezone: string | null;
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True for a date made for control only. */
+            control_only: boolean;
+            /** @description True when the date records exits. */
+            exit_enabled: boolean;
+            /** @description The door counters of the date. */
+            counters: components["schemas"]["ScannerAppSessionCounters"];
+        };
+        /** @description The decision a phone took without the server; its presence makes a record a fact. */
+        ScannerAppScanOffline: {
+            /** @description `admitted`, `refused` or `needs_decision`. */
+            verdict: string;
+            /** @description The reason the phone gave for a refusal or a question. */
+            reason?: string;
+        };
+        /** @description One record of a batch. The fields a kind needs are listed in the description of each field. */
+        ScannerAppScanRecord: {
+            /**
+             * Format: uuid
+             * @description Made by the phone before the first send and never changed; with the device it is the key of the record.
+             */
+            scan_id: string;
+            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`. */
+            kind: string;
+            /** @description The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device. */
+            session_ids: string[];
+            /** @description The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. */
+            code?: string;
+            /**
+             * Format: uuid
+             * @description For `manual`, and for `undo` of an organizer device.
+             */
+            ticket_id?: string;
+            /**
+             * Format: uuid
+             * @description For `undo` (the own entry) and `override` (the record the decision is about).
+             */
+            target_scan_id?: string;
+            /** @description For `override`, `admit` or `deny`. */
+            decision?: string;
+            /**
+             * Format: date-time
+             * @description When the code was read by the clock of the phone, with its correction.
+             */
+            scanned_at: string;
+            /** @description False (or absent) when the phone never synced its clock with the server; the time is then marked `time_suspect`. */
+            clock_synced?: boolean;
+            /** @description Present on a record from the offline queue. */
+            offline?: components["schemas"]["ScannerAppScanOffline"];
+        };
+        /** @description Body of `POST /v1/scanner-app/scans`. */
+        ScannerAppScanBatch: {
+            /** @description The records, in the order they are answered. */
+            scans: components["schemas"]["ScannerAppScanRecord"][];
+        };
+        /** @description Ticket `index` of `total` of the order. */
+        ScannerAppScanOrderPosition: {
+            /**
+             * Format: int64
+             * @description Position of the ticket in the order, from 1.
+             */
+            index: number;
+            /**
+             * Format: int64
+             * @description Tickets of the order.
+             */
+            total: number;
+        };
+        /**
+         * @description The ticket as the controller sees it. `holder_name` is present only
+         *     for an organizer device and for a pass with `show_guest_names`; the
+         *     e-mail and the phone of a guest are never present.
+         */
+        ScannerAppScanTicket: {
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /** @description The number of the ticket for the screen. */
+            number: string;
+            /** @description The number of the order; null for an invitation without an order. */
+            order_number: string | null;
+            /**
+             * Format: uuid
+             * @description The date of the ticket.
+             */
+            session_id: string;
+            /** @description Name of the price category. */
+            category: string | null;
+            /** @description Sector, row and seat joined by a comma; null for a ticket without a seat. */
+            seat: string | null;
+            /** @description True for a VIP ticket. */
+            vip: boolean;
+            /** @description The message to the controller; null for now (reserved). */
+            message: string | null;
+            /** @description Position in the order; null without an order. */
+            order_position: components["schemas"]["ScannerAppScanOrderPosition"] | null;
+            /**
+             * Format: int64
+             * @description Active tickets of the order that have not entered yet; null without an order.
+             */
+            order_not_entered: number | null;
+            /** @description Name of the ticket holder (or the buyer); see the description of the object. */
+            holder_name?: string;
+        };
+        /** @description The first pass of a ticket. */
+        ScannerAppScanFirstEntry: {
+            /**
+             * Format: date-time
+             * @description When the ticket first passed, in UTC.
+             */
+            at: string;
+            /** @description The name of the pass or of the device, or the scanner name of an old entry. */
+            gate: string;
+            /** @description Name of the controller; empty for an old entry. */
+            controller_name: string;
+        };
+        /** @description The counters of the ticket's date after the record. */
+        ScannerAppScanCounters: {
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /**
+             * Format: int64
+             * @description Active tickets of the date.
+             */
+            tickets_total: number;
+            /**
+             * Format: int64
+             * @description Tickets of the date that already passed the door.
+             */
+            entered: number;
+        };
+        /** @description The answer to one record, always with the `scan_id` of the request. */
+        ScannerAppScanResult: {
+            /**
+             * Format: uuid
+             * @description As in the request.
+             */
+            scan_id: string;
+            /** @description As in the request. */
+            kind: string;
+            /** @description `admitted` (the record is accepted and the state changed) or `refused` (see `reason`). */
+            verdict: string;
+            /**
+             * @description Null when admitted. Otherwise one of `not_found`, `already_used`,
+             *     `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
+             *     `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+             *     `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
+             */
+            reason: string | null;
+            /** @description True when the record changed the state of the ticket; always false for `check`. */
+            marked: boolean;
+            /** @description True when the server already stored this `scan_id` and returned the original verdict. */
+            replayed: boolean;
+            /** @description True when the pass turned out not to be the first one in time (facts from the queue). */
+            conflict: boolean;
+            /** @description True when the time of the record is not trusted. */
+            time_suspect: boolean;
+            /** @description The ticket card; null when no ticket was found. */
+            ticket: components["schemas"]["ScannerAppScanTicket"] | null;
+            /** @description For `already_used`, the first pass; otherwise null. */
+            first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
+            /** @description For `wrong_gate`, the names of the other passes that take the category; otherwise null. */
+            allowed_gates: string[] | null;
+            /**
+             * Format: date-time
+             * @description For `doors_not_open`, when the entrance opens, in UTC; otherwise null.
+             */
+            opens_at: string | null;
+            /** @description The counters of the ticket's date after the record; null when no ticket was found. */
+            counters: components["schemas"]["ScannerAppScanCounters"] | null;
+        };
+        /** @description Body of a parsed batch, one result per record in request order. */
+        ScannerAppScanBatchResponse: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /** @description The results. */
+            results: components["schemas"]["ScannerAppScanResult"][];
         };
         /** @description Body of `GET /v1/scanner-app/me`, what the authenticated device is. */
         ScannerAppMeResponse: {
@@ -35536,6 +35935,8 @@ export interface components {
              * @description End of the window, after `valid_from`. Not allowed for a demo pass.
              */
             valid_until?: string;
+            /** @description Show the guest name on the ticket cards of the pass's devices. Default false. */
+            show_guest_names?: boolean;
         };
         /** @description Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one. */
         ScannerPassPatchRequest: {
@@ -35555,6 +35956,8 @@ export interface components {
             max_devices?: number;
             /** @description The new dates of the pass; they replace the old dates as a whole. */
             sessions?: components["schemas"]["ScannerPassSessionInput"][];
+            /** @description Turn the guest name on the ticket cards of the pass's devices on or off. */
+            show_guest_names?: boolean;
         };
         /** @description A live device of a controller pass. */
         ScannerPassDevice: {
@@ -35637,6 +36040,8 @@ export interface components {
             sessions: components["schemas"]["ScannerAppPassSession"][];
             /** @description The live devices of the pass, oldest first. */
             devices: components["schemas"]["ScannerPassDevice"][];
+            /** @description True when the ticket cards of the pass's devices carry the guest name. */
+            show_guest_names: boolean;
         };
         /** @description Controller passes of an organization, newest first, at most 100. */
         ScannerPassList: {
@@ -72813,6 +73218,237 @@ export interface operations {
                 };
             };
             /** @description The device could not be revoked (`scanner_app.unpair_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listScannerAppSessions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the list the app already holds; a match answers `304`. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dates of the device. */
+            200: {
+                headers: {
+                    /** @description Hash of the body without `server_time`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSessionList"];
+                };
+            };
+            /** @description The list did not change since the `ETag` of `If-None-Match`; no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The dates could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the date the app already holds; a match answers `304`. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The date. */
+            200: {
+                headers: {
+                    /** @description Hash of the body without `server_time`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSessionOne"];
+                };
+            };
+            /** @description The date did not change since the `ETag` of `If-None-Match`; no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    recordScannerAppScans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAppScanBatch"];
+            };
+        };
+        responses: {
+            /** @description One result per record, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppScanBatchResponse"];
+                };
+            };
+            /**
+             * @description The body cannot be parsed, is empty, holds more than 100 records or
+             *     a record is not valid (`scanner_app.invalid_batch`); nothing was
+             *     saved.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device lacks `scan.perform` (`permissions.denied`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description A database failure (`scanner_app.scan_failed`). The records before
+             *     the failing one are saved; the phone sends the batch again and
+             *     gets them back as repeats.
+             */
             500: {
                 headers: {
                     [name: string]: unknown;
