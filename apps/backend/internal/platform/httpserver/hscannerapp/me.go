@@ -16,6 +16,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/permissions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
@@ -35,6 +36,8 @@ type Handler struct {
 	// Perms decides, inside the path organization, whether the caller also
 	// holds scanner_pass.manage (all devices of the organization).
 	Perms permissions.Checker
+	// Outbox takes the v1.ticket.scanned event of a first entry; nil skips it.
+	Outbox outbox.Writer
 	// APIBaseURL is the public origin of the API, the host of the pairing
 	// link.
 	APIBaseURL string
@@ -57,6 +60,7 @@ type Deps struct {
 	Pool           scannerapp.TxDB
 	Audit          audit.Writer
 	Perms          permissions.Checker
+	Outbox         outbox.Writer
 	APIBaseURL     string
 	TrustedProxies int
 	Now            func() time.Time
@@ -64,7 +68,7 @@ type Deps struct {
 
 // Configure sets the dependencies of the MA-11 / MA-12 routes and returns h.
 func (h *Handler) Configure(d Deps) *Handler {
-	h.Pool, h.Audit, h.Perms = d.Pool, d.Audit, d.Perms
+	h.Pool, h.Audit, h.Perms, h.Outbox = d.Pool, d.Audit, d.Perms, d.Outbox
 	h.APIBaseURL, h.TrustedProxies, h.Now = d.APIBaseURL, d.TrustedProxies, d.Now
 	return h
 }
@@ -111,6 +115,8 @@ type MePass struct {
 	ClosedAt    *time.Time      `json:"closed_at"`
 	UploadUntil *time.Time      `json:"upload_until"`
 	Sessions    []MePassSession `json:"sessions"`
+	// ShowGuestNames: the ticket cards of a scan answer carry the guest name.
+	ShowGuestNames bool `json:"show_guest_names"`
 }
 
 // MePassSession is one date the pass may check. AllTiers true: every
@@ -163,6 +169,8 @@ func BuildMeResponse(d scannerapp.Device, me scannerapp.Me) MeResponse {
 			ValidFrom: utcPtr(me.Pass.ValidFrom), ValidUntil: utcPtr(me.Pass.ValidUntil),
 			State: me.Pass.State, ClosedAt: utcPtr(me.Pass.ClosedAt), UploadUntil: utcPtr(me.Pass.UploadUntil),
 			Sessions: make([]MePassSession, 0, len(me.Pass.Sessions)),
+
+			ShowGuestNames: me.Pass.ShowGuestNames,
 		}
 		if p.State == "" {
 			p.State = scannerapp.PassStateActive

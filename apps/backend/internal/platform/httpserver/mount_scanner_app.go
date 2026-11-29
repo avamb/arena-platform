@@ -101,7 +101,7 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		trusted = s.cfg.TrustedProxyCount
 	}
 	h.Configure(hscannerapp.Deps{
-		Pool: txdb, Audit: s.audit, Perms: s.perms, APIBaseURL: s.apiPublicURL(),
+		Pool: txdb, Audit: s.audit, Perms: s.perms, APIBaseURL: s.apiPublicURL(), Outbox: s.outboxWriter,
 		TrustedProxies: trusted, Now: s.scannerNow,
 	})
 
@@ -116,6 +116,24 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Use(permissions.RequirePermission(s.perms, "scan.read", "scanner_app"))
 		pr.Get("/scanner-app/me", h.HandleMe)
 		pr.Delete("/scanner-app/device", h.HandleUnpair)
+	})
+
+	// MA-13: the dates of the device. A device of a closed pass is 403.
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.deviceAuthMiddleware)
+		pr.Use(permissions.RequirePermission(s.perms, "scan.read", "scanner_app"))
+		pr.Use(hscannerapp.RequireActiveDevice)
+		pr.Get("/scanner-app/sessions", h.HandleListSessions)
+		pr.Get("/scanner-app/sessions/{session_id}", h.HandleGetSession)
+	})
+
+	// MA-14: the records of the door. WITHOUT RequireActiveDevice: a device
+	// of a closed pass uploads its offline facts, and the store answers its
+	// questions pass_closed.
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.deviceAuthMiddleware)
+		pr.Use(permissions.RequirePermission(s.perms, "scan.perform", "scanner_app"))
+		pr.Post("/scanner-app/scans", h.HandleScans)
 	})
 
 	// MA-11 / MA-12: the organizer's routes under a person's JWT.

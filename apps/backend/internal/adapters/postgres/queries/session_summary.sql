@@ -193,7 +193,12 @@ FROM   unnest($1::uuid[]) AS sid(id);
 -- of that source, `scans` every admitted scan row of it (repeat scans and
 -- scans of tickets cancelled since included). Only scans recorded for the
 -- session's own organization count, the rule refunds/scanned.go uses. A
--- session with no admitted scan has no row.
+-- session with no admitted scan has no row. The door-control app (source
+-- arena_app, migration 0230) writes scanner_scans instead: `tickets` counts
+-- the active tickets of the session whose app state has a first entry,
+-- `scans` every entry record that counts as an entry (an admitted entry, and
+-- a fact from the queue refused after the fact, a double pass included) and
+-- was not taken back by an admitted undo.
 SELECT se.session_id, se.source,
        count(DISTINCT se.ticket_id) FILTER (WHERE t.status = 'active')::bigint AS tickets,
        count(*)::bigint AS scans
@@ -204,7 +209,22 @@ LEFT JOIN tickets t ON t.id = se.ticket_id
 WHERE  se.session_id = ANY($1::uuid[])
   AND  se.result = 'admitted'
   AND  se.org_id = e.org_id
-GROUP  BY se.session_id, se.source;
+GROUP  BY se.session_id, se.source
+UNION ALL
+SELECT ss.session_id, 'arena_app' AS source,
+       (SELECT count(*) FROM scanner_ticket_states st
+        JOIN   tickets x ON x.id = st.ticket_id AND x.status = 'active' AND x.session_id = ss.session_id
+        WHERE  st.first_entry_at IS NOT NULL)::bigint AS tickets,
+       count(*)::bigint AS scans
+FROM   scanner_scans ss
+JOIN   sessions s ON s.id = ss.session_id
+JOIN   events   e ON e.id = s.event_id
+WHERE  ss.session_id = ANY($1::uuid[])
+  AND  ss.counts_as_entry
+  AND  NOT EXISTS (SELECT 1 FROM scanner_scans u
+                   WHERE u.target_id = ss.id AND u.kind = 'undo' AND u.verdict = 'admitted')
+  AND  ss.org_id = e.org_id
+GROUP  BY ss.session_id;
 
 -- name: ListSessionSummarySources :many
 -- The paid orders of one session grouped by where the buyer came from (spec
