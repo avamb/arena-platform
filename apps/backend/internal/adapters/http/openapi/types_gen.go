@@ -19344,7 +19344,7 @@ type ScannerAppScanRecord struct {
 	// ClockSynced False (or absent) when the phone never synced its clock with the server; the time is then marked `time_suspect`.
 	ClockSynced *bool `json:"clock_synced,omitempty"`
 
-	// Code The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13.
+	// Code The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. A code that is blank, longer than 512 characters or holds control characters does not fail the batch; the record is stored and answered `not_found`.
 	Code *string `json:"code,omitempty"`
 
 	// Decision For `override`, `admit` or `deny`.

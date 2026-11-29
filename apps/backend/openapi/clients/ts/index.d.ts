@@ -35594,7 +35594,7 @@ export interface components {
             kind: string;
             /** @description The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device. */
             session_ids: string[];
-            /** @description The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. */
+            /** @description The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. A code that is blank, longer than 512 characters or holds control characters does not fail the batch; the record is stored and answered `not_found`. */
             code?: string;
             /**
              * Format: uuid
@@ -73415,8 +73415,9 @@ export interface operations {
             };
             /**
              * @description The body cannot be parsed, is empty, holds more than 100 records or
-             *     a record is not valid (`scanner_app.invalid_batch`); nothing was
-             *     saved.
+             *     a record has a structural fault: no `scan_id`, an unknown `kind`,
+             *     a bad `scanned_at` or `session_ids` (`scanner_app.invalid_batch`);
+             *     nothing was saved. A faulty code is not a structural fault.
              */
             400: {
                 headers: {
