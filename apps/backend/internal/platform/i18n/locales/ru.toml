@@ -7676,3 +7676,147 @@ other = "Этого тура больше нет в списке. Вот спи�
 
 ["bot.hp.i.ge.series"]
 other = "Привязывает мероприятие к туру или убирает его из тура."
+
+["bot.sk.btn"]
+other = "🔒 Закрытые места"
+
+["bot.sk.head"]
+other = "<b>{{.Name}}</b>\n{{.When}}\n🔒 Закрытые места"
+
+["bot.sk.not_seated"]
+other = "У этой даты нет схемы зала с местами, закрывать нечего."
+
+["bot.sk.totals"]
+other = "Закрыто: {{.Closed}}, свободно: {{.Free}}, продано или в брони: {{.Held}}."
+
+["bot.sk.none_closed"]
+other = "Закрытых мест нет."
+
+["bot.sk.closed_title"]
+other = "Закрыто сейчас:"
+
+["bot.sk.closed_line"]
+other = "• {{.Name}}: {{.Value}}"
+
+["bot.sk.closed_more"]
+other = "…и ещё рядов: {{.Count}}."
+
+["bot.sk.close_btn"]
+other = "🔒 Закрыть ряд или места"
+
+["bot.sk.open_btn"]
+other = "🔓 Открыть закрытое"
+
+["bot.sk.last_batch"]
+other = "Последнее изменение ({{.When}}): мест {{.Count}}. Его можно отменить."
+
+["bot.sk.undo_last_btn"]
+other = "↩️ Отменить последнее"
+
+["bot.sk.gone"]
+other = "Этот экран устарел. Откройте дату заново."
+
+["bot.sk.row_gone"]
+other = "Этого ряда больше нет на схеме. Вот экран сначала."
+
+["bot.sk.no_sector"]
+other = "Без сектора"
+
+["bot.sk.row_word"]
+other = "ряд {{.Label}}"
+
+["bot.sk.row_place"]
+other = "{{.Name}}, {{.Label}}"
+
+["bot.sk.pick_sector"]
+other = "Выберите сектор:"
+
+["bot.sk.pick_row"]
+other = "{{.Name}}. Выберите ряд (страница {{.Page}} из {{.Pages}}):"
+
+["bot.sk.row_card"]
+other = "<b>{{.Name}}</b>\nМест: {{.Seats}}, свободно: {{.Free}}, закрыто: {{.Unavailable}}, продано или в брони: {{.Held}}."
+
+["bot.sk.row_closed"]
+other = "Закрыты места: {{.Value}}"
+
+["bot.sk.close_row_btn"]
+other = "🔒 Закрыть весь ряд ({{.Count}})"
+
+["bot.sk.open_row_btn"]
+other = "🔓 Открыть весь ряд ({{.Count}})"
+
+["bot.sk.seats_btn"]
+other = "✍️ Отдельные места"
+
+["bot.sk.ask_seats"]
+other = "<b>{{.Name}}</b>\nНапишите номера мест, например <code>12</code>, <code>5-8</code> или <code>1, 3, 9-11</code>.\nМеста в ряду: {{.Value}}."
+
+["bot.sk.err_seats"]
+other = "Не удалось прочитать номера. Пишите числа и диапазоны через запятую, например <code>1, 3, 9-11</code>."
+
+["bot.sk.err_seats_many"]
+other = "Слишком много мест за один раз, можно не больше {{.Total}}. Для всего ряда есть кнопка «Закрыть весь ряд»."
+
+["bot.sk.confirm_close"]
+other = "Закрыть места {{.Label}} ({{.Name}}): закроется {{.Count}}, уже закрыто {{.Unavailable}}, продано или в брони {{.Held}} (не трогаю)."
+
+["bot.sk.confirm_close_row"]
+other = "Закрыть весь ряд ({{.Name}}): закроется {{.Count}}, уже закрыто {{.Unavailable}}, продано или в брони {{.Held}} (не трогаю)."
+
+["bot.sk.confirm_open"]
+other = "Открыть места {{.Label}} ({{.Name}}): откроется {{.Count}}, уже открыто {{.Free}}, продано или в брони {{.Held}} (не трогаю)."
+
+["bot.sk.confirm_open_row"]
+other = "Открыть весь ряд ({{.Name}}): откроется {{.Count}}, уже открыто {{.Free}}, продано или в брони {{.Held}} (не трогаю)."
+
+["bot.sk.missing"]
+other = "Таких мест в ряду нет: {{.Value}}."
+
+["bot.sk.nothing"]
+other = "Менять нечего: места уже в нужном состоянии, проданы или в брони."
+
+["bot.sk.do_close_btn"]
+other = "🔒 Закрыть мест: {{.Count}}"
+
+["bot.sk.do_open_btn"]
+other = "🔓 Открыть мест: {{.Count}}"
+
+["bot.sk.seats_again_btn"]
+other = "✍️ Другие номера"
+
+["bot.sk.stale"]
+other = "Пока вы смотрели, места изменились. Вот новый расчёт."
+
+["bot.sk.err_apply"]
+other = "Не удалось изменить места. Посмотрите ряд ещё раз и попробуйте снова."
+
+["bot.sk.done_close"]
+other = "✅ Закрыто мест: {{.Count}}."
+
+["bot.sk.done_open"]
+other = "✅ Открыто мест: {{.Count}}."
+
+["bot.sk.done_skipped"]
+other = "Не тронуто мест: {{.Count}}, их успели продать или взять в бронь."
+
+["bot.sk.undo_hint"]
+other = "Если ошиблись, нажмите «Отменить»: места вернутся, как были."
+
+["bot.sk.undo_btn"]
+other = "↩️ Отменить"
+
+["bot.sk.to_row_btn"]
+other = "« К ряду"
+
+["bot.sk.to_start_btn"]
+other = "🔒 К закрытым местам"
+
+["bot.sk.undone"]
+other = "↩️ Отменено. Вернули мест: {{.Count}}."
+
+["bot.sk.undone_skipped"]
+other = "Не вернули мест: {{.Count}}, они изменились после этого."
+
+["bot.sk.err_undo"]
+other = "Это изменение уже не отменить: его отменили раньше или места изменились."
