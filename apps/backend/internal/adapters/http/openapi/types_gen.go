@@ -18677,6 +18677,9 @@ type SalesChat struct {
 	// OnScanConflict The chat hears that a ticket entered twice (an organization chat only; on by default).
 	OnScanConflict bool `json:"on_scan_conflict"`
 
+	// OnSessionReport The chat hears the entry report after a date (an organization chat only; on by default).
+	OnSessionReport bool `json:"on_session_report"`
+
 	// OnTicketRefunded The chat hears refunds.
 	OnTicketRefunded bool `json:"on_ticket_refunded"`
 
@@ -18751,6 +18754,9 @@ type SalesChatPatchRequest struct {
 
 	// OnScanConflict Switch the "ticket entered twice" message on or off.
 	OnScanConflict *bool `json:"on_scan_conflict,omitempty"`
+
+	// OnSessionReport Switch the entry report after a date on or off.
+	OnSessionReport *bool `json:"on_session_report,omitempty"`
 
 	// OnVipScan Switch the "VIP entered" message on or off.
 	OnVipScan *bool `json:"on_vip_scan,omitempty"`
@@ -28577,6 +28583,12 @@ type GetV1OrganizationsOrgIdSessionsSessionIdSampleTicketParams struct {
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsvParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsv.
+type GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsvParams struct {
+	// Locale Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`.
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdSessionsSessionIdSeatBatchesParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdSeatBatches.
 type GetV1OrganizationsOrgIdSessionsSessionIdSeatBatchesParams struct {
 	// Limit Page size, 1-50 (default 20).
@@ -29065,6 +29077,12 @@ type GetScannerAppSessionCopyParams struct {
 
 	// Limit Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetScannerAppSessionScanLogCsvParams defines parameters for GetScannerAppSessionScanLogCsv.
+type GetScannerAppSessionScanLogCsvParams struct {
+	// Locale Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`.
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
 // OpenScannerAppSocketParams defines parameters for OpenScannerAppSocket.
