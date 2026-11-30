@@ -190,6 +190,10 @@ const (
 	// TicketScannedEventType is the outbox event of a first entry, the one
 	// the old scanner and MACS emit.
 	TicketScannedEventType = "v1.ticket.scanned"
+	// ScanConflictEventType is the outbox event of an entry that is not the
+	// first of its ticket (spec 69 MA-18); one per record that became a
+	// conflict.
+	ScanConflictEventType = "v1.scanner.double_entry"
 	// AuditActionAdmitted is the audit action of a first entry.
 	AuditActionAdmitted = "v1.ticket.admitted"
 	// AuditActionUndo is the audit action of an undo of a mark.

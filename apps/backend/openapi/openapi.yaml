@@ -23121,6 +23121,89 @@ components:
           allOf:
             - $ref: "#/components/schemas/ScannerAppSessionCounters"
 
+    ScannerAppConflictEntry:
+      type: object
+      required: [at, gate, controller_name, device_id, device_label, source, offline, time_suspect]
+      description: One entry of a ticket in a conflict.
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: The corrected time of the entry, in UTC.
+        gate:
+          type: string
+          description: Label of the pass or of the device at the moment of the entry; may be empty.
+        controller_name:
+          type: string
+          description: The controller's name at the moment of the entry; may be empty.
+        device_id:
+          type: [string, "null"]
+          format: uuid
+          description: Id of the app device; null for an entry made outside the app.
+        device_label:
+          type: [string, "null"]
+          description: Label of the app device; null for an entry made outside the app.
+        source:
+          type: string
+          description: "`arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`)."
+        offline:
+          type: boolean
+          description: True when the entry came from a phone's offline queue.
+        time_suspect:
+          type: boolean
+          description: True when the time of the entry is not trustworthy.
+
+    ScannerAppConflict:
+      type: object
+      required: [scan_record_id, ticket_id, ticket_number, holder_name, first, second]
+      description: A ticket that got in twice.
+      properties:
+        scan_record_id:
+          type: string
+          format: uuid
+          description: Id of the conflicting record (the later entry).
+        ticket_id:
+          type: string
+          format: uuid
+          description: Id of the ticket.
+        ticket_number:
+          type: integer
+          format: int64
+          description: The ticket number the guest and the controller see.
+        holder_name:
+          type: [string, "null"]
+          description: The guest's name; null when the ticket has none.
+        first:
+          description: The first entry of the ticket by time; it stays the first.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppConflictEntry"
+        second:
+          description: The later entry, the conflict.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppConflictEntry"
+
+    ScannerAppConflictList:
+      type: object
+      required: [server_time, session_id, has_more, conflicts]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: Id of the date.
+        has_more:
+          type: boolean
+          description: True when the date has more conflicts than the 200 returned.
+        conflicts:
+          type: array
+          description: The conflicting entries, the earliest first.
+          items:
+            $ref: "#/components/schemas/ScannerAppConflict"
+
     ScannerAppCopySession:
       type: object
       required: [start_at, end_at, doors_open_at, status, exit_enabled]
@@ -32714,7 +32797,7 @@ components:
     SalesChat:
       type: object
       description: A Telegram chat of the sales bot (sales_notification_subscriptions), as the admin screen shows it.
-      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, last_error, bot_removed_at, connected_at, created_at, updated_at]
+      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, on_vip_scan, on_scan_conflict, last_error, bot_removed_at, connected_at, created_at, updated_at]
       properties:
         id:
           type: string
@@ -32748,6 +32831,12 @@ components:
         on_ticket_refunded:
           type: boolean
           description: The chat hears refunds.
+        on_vip_scan:
+          type: boolean
+          description: The chat hears that a VIP ticket has entered (an organization chat only; on by default).
+        on_scan_conflict:
+          type: boolean
+          description: The chat hears that a ticket entered twice (an organization chat only; on by default).
         last_error:
           type: [string, "null"]
           description: The last delivery error reported by Telegram, null after a success.
@@ -32843,6 +32932,12 @@ components:
         allowed:
           type: boolean
           description: Switch the chat on or off.
+        on_vip_scan:
+          type: boolean
+          description: Switch the "VIP entered" message on or off.
+        on_scan_conflict:
+          type: boolean
+          description: Switch the "ticket entered twice" message on or off.
 
     SalesChatDeleted:
       type: object
@@ -61951,6 +62046,79 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: The date could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/conflicts:
+    get:
+      operationId: getScannerAppSessionConflicts
+      summary: Scanner app - the double entries of a date
+      description: |
+        Spec 69 sections 5.4 and 5.7 (MA-18). A ticket got in twice: the
+        first entry by the corrected time stays the first, every later entry
+        of the same ticket is a conflict (usually a phone's offline queue
+        uploaded after another device had already let the ticket in; a late
+        earlier entry turns the stored one into the conflict). The list has
+        one item per conflicting entry, by its time, with the first entry of
+        its ticket beside it. Nothing is removed: both entries stay in the
+        journal.
+
+        Only a device of the organizer reads the list: a device of a pass
+        answers `403 scanner_app.organizer_only`. The guest's name
+        (`holder_name`) is in the answer because the device is the
+        organizer's; the e-mail and the phone never are. The same conflict is
+        told once to the organization's Telegram sales chats.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.read`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The conflicts of the date (at most 200, the earliest first).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppConflictList"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.read` (`permissions.denied`), its pass is
+            closed (`scanner_app.pass_closed`), or it is a device of a pass
+            (`scanner_app.organizer_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The conflicts could not be read (`scanner_app.read_failed`).
           content:
             application/json:
               schema:

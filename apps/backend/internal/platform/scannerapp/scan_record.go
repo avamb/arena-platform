@@ -554,6 +554,9 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	if err := q.SetScannerScanConflicts(ctx, t.ID, st.ConflictIDs()); err != nil {
 		return out, fmt.Errorf("scannerapp: write conflicts: %w", err)
 	}
+	if err := appendConflictEvents(ctx, tx, sinks, dc, t, h, st.ConflictIDs()); err != nil {
+		return out, err
+	}
 	var appFirst *uuid.UUID
 	if st.AppFirstAt != nil {
 		id := st.AppFirstID
@@ -673,6 +676,7 @@ func writeFirstEntry(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceC
 				"external_scan_id": rec.ScanID.String(),
 				"system_ticket_id": t.SystemTicketID,
 				"first_admission":  true,
+				"vip":              t.VIP,
 			},
 		}); err != nil {
 			return fmt.Errorf("scannerapp: outbox: %w", err)
@@ -727,6 +731,44 @@ func writeAudit(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceCtx, a
 		Metadata:     md,
 	}); err != nil {
 		return fmt.Errorf("scannerapp: audit: %w", err)
+	}
+	return nil
+}
+
+// appendConflictEvents writes the outbox event of every record that became a
+// conflict with this write: a record that was not flagged before (the new
+// record itself, or an earlier entry that arrived late and pushed a stored
+// one to second place). The Telegram leg sends the message after the commit
+// and claims it once per record, so the scan answer never waits for it.
+func appendConflictEvents(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceCtx, t gen.ScannerLockedTicketRow, h ticketHistory, conflicts []uuid.UUID) error {
+	if sinks.Outbox == nil || len(conflicts) == 0 {
+		return nil
+	}
+	already := map[uuid.UUID]bool{}
+	for _, r := range h.recs {
+		if r.Conflict {
+			already[r.ID] = true
+		}
+	}
+	for _, id := range conflicts {
+		if already[id] {
+			continue
+		}
+		if err := sinks.Outbox.Append(ctx, tx, outbox.Event{
+			AggregateType: "ticket",
+			AggregateID:   t.ID.String(),
+			EventType:     ScanConflictEventType,
+			Payload: map[string]any{
+				"ticket_id":      t.ID.String(),
+				"session_id":     t.SessionID.String(),
+				"event_id":       t.EventID.String(),
+				"org_id":         dc.d.OrgID.String(),
+				"scan_record_id": id.String(),
+				"source":         ScanSource,
+			},
+		}); err != nil {
+			return fmt.Errorf("scannerapp: outbox: %w", err)
+		}
 	}
 	return nil
 }

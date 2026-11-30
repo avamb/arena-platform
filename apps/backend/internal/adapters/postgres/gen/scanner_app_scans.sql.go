@@ -344,10 +344,11 @@ type ScannerLockedTicketRow struct {
 	TierID         *uuid.UUID `json:"tier_id"`
 	UsedAt         *time.Time `json:"used_at"`
 	SystemTicketID int64      `json:"system_ticket_id"`
+	VIP            bool       `json:"vip"`
 }
 
 const lockScannerTicket = `-- name: LockScannerTicket :one
-SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id
+SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 WHERE  t.id = $1
@@ -359,7 +360,7 @@ FOR    NO KEY UPDATE OF t
 func (q *Queries) LockScannerTicket(ctx context.Context, ticketID uuid.UUID) (ScannerLockedTicketRow, error) {
 	var r ScannerLockedTicketRow
 	err := q.db.QueryRow(ctx, lockScannerTicket, ticketID).Scan(&r.ID, &r.SessionID, &r.EventID, &r.Status,
-		&r.Refunded, &r.TierID, &r.UsedAt, &r.SystemTicketID)
+		&r.Refunded, &r.TierID, &r.UsedAt, &r.SystemTicketID, &r.VIP)
 	return r, err
 }
 

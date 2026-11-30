@@ -8487,6 +8487,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/sessions/{session_id}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the double entries of a date
+         * @description Spec 69 sections 5.4 and 5.7 (MA-18). A ticket got in twice: the
+         *     first entry by the corrected time stays the first, every later entry
+         *     of the same ticket is a conflict (usually a phone's offline queue
+         *     uploaded after another device had already let the ticket in; a late
+         *     earlier entry turns the stored one into the conflict). The list has
+         *     one item per conflicting entry, by its time, with the first entry of
+         *     its ticket beside it. Nothing is removed: both entries stay in the
+         *     journal.
+         *
+         *     Only a device of the organizer reads the list: a device of a pass
+         *     answers `403 scanner_app.organizer_only`. The guest's name
+         *     (`holder_name`) is in the answer because the device is the
+         *     organizer's; the e-mail and the phone never are. The same conflict is
+         *     told once to the organization's Telegram sales chats.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.read`.
+         */
+        get: operations["getScannerAppSessionConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scanner-app/sessions/{session_id}/copy": {
         parameters: {
             query?: never;
@@ -35729,6 +35765,72 @@ export interface components {
             /** @description The door counters of the date. */
             counters: components["schemas"]["ScannerAppSessionCounters"];
         };
+        /** @description One entry of a ticket in a conflict. */
+        ScannerAppConflictEntry: {
+            /**
+             * Format: date-time
+             * @description The corrected time of the entry, in UTC.
+             */
+            at: string;
+            /** @description Label of the pass or of the device at the moment of the entry; may be empty. */
+            gate: string;
+            /** @description The controller's name at the moment of the entry; may be empty. */
+            controller_name: string;
+            /**
+             * Format: uuid
+             * @description Id of the app device; null for an entry made outside the app.
+             */
+            device_id: string | null;
+            /** @description Label of the app device; null for an entry made outside the app. */
+            device_label: string | null;
+            /** @description `arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`). */
+            source: string;
+            /** @description True when the entry came from a phone's offline queue. */
+            offline: boolean;
+            /** @description True when the time of the entry is not trustworthy. */
+            time_suspect: boolean;
+        };
+        /** @description A ticket that got in twice. */
+        ScannerAppConflict: {
+            /**
+             * Format: uuid
+             * @description Id of the conflicting record (the later entry).
+             */
+            scan_record_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /**
+             * Format: int64
+             * @description The ticket number the guest and the controller see.
+             */
+            ticket_number: number;
+            /** @description The guest's name; null when the ticket has none. */
+            holder_name: string | null;
+            /** @description The first entry of the ticket by time; it stays the first. */
+            first: components["schemas"]["ScannerAppConflictEntry"];
+            /** @description The later entry, the conflict. */
+            second: components["schemas"]["ScannerAppConflictEntry"];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`. */
+        ScannerAppConflictList: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /** @description True when the date has more conflicts than the 200 returned. */
+            has_more: boolean;
+            /** @description The conflicting entries, the earliest first. */
+            conflicts: components["schemas"]["ScannerAppConflict"][];
+        };
         /** @description The date as the copy describes it. */
         ScannerAppCopySession: {
             /**
@@ -43651,6 +43753,10 @@ export interface components {
             on_order_paid: boolean;
             /** @description The chat hears refunds. */
             on_ticket_refunded: boolean;
+            /** @description The chat hears that a VIP ticket has entered (an organization chat only; on by default). */
+            on_vip_scan: boolean;
+            /** @description The chat hears that a ticket entered twice (an organization chat only; on by default). */
+            on_scan_conflict: boolean;
             /** @description The last delivery error reported by Telegram, null after a success. */
             last_error: string | null;
             /**
@@ -43720,6 +43826,10 @@ export interface components {
             kinds?: string[];
             /** @description Switch the chat on or off. */
             allowed?: boolean;
+            /** @description Switch the "VIP entered" message on or off. */
+            on_vip_scan?: boolean;
+            /** @description Switch the "ticket entered twice" message on or off. */
+            on_scan_conflict?: boolean;
         };
         /** @description The chat was marked deleted. */
         SalesChatDeleted: {
@@ -73706,6 +73816,78 @@ export interface operations {
                 };
             };
             /** @description The date could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionConflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conflicts of the date (at most 200, the earliest first). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppConflictList"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), its pass is
+             *     closed (`scanner_app.pass_closed`), or it is a device of a pass
+             *     (`scanner_app.organizer_only`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The conflicts could not be read (`scanner_app.read_failed`). */
             500: {
                 headers: {
                     [name: string]: unknown;

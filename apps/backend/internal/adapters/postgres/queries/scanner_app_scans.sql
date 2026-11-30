@@ -123,7 +123,7 @@ WHERE  t.id = $1
 SELECT 1 FROM sessions WHERE id = $1 FOR KEY SHARE;
 
 -- name: LockScannerTicket :one
-SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id
+SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 WHERE  t.id = $1

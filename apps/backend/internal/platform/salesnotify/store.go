@@ -21,7 +21,8 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 
 func (s *PGStore) Subscriptions(ctx context.Context) ([]Subscription, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, COALESCE(org_id::text, ''), name, chat_id, on_order_paid, on_ticket_refunded, on_event_changes, kinds
+		SELECT id::text, COALESCE(org_id::text, ''), name, chat_id, on_order_paid, on_ticket_refunded, on_event_changes, kinds,
+		       on_vip_scan, on_scan_conflict
 		  FROM sales_notification_subscriptions
 		 WHERE allowed AND deleted_at IS NULL AND bot_removed_at IS NULL
 		 ORDER BY created_at, id`)
@@ -32,7 +33,7 @@ func (s *PGStore) Subscriptions(ctx context.Context) ([]Subscription, error) {
 	var out []Subscription
 	for rows.Next() {
 		var sub Subscription
-		if err := rows.Scan(&sub.ID, &sub.OrgID, &sub.Name, &sub.ChatID, &sub.OnOrderPaid, &sub.OnTicketRefunded, &sub.OnEventChanges, &sub.Kinds); err != nil {
+		if err := rows.Scan(&sub.ID, &sub.OrgID, &sub.Name, &sub.ChatID, &sub.OnOrderPaid, &sub.OnTicketRefunded, &sub.OnEventChanges, &sub.Kinds, &sub.OnVIPScan, &sub.OnScanConflict); err != nil {
 			return nil, err
 		}
 		out = append(out, sub)
