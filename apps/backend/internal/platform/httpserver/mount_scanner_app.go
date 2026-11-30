@@ -138,6 +138,8 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Use(hscannerapp.RequireActiveDevice)
 		pr.Get("/scanner-app/sessions", h.HandleListSessions)
 		pr.Get("/scanner-app/sessions/{session_id}", h.HandleGetSession)
+		// MA-18: the double entries, organizer devices only.
+		pr.Get("/scanner-app/sessions/{session_id}/conflicts", h.HandleConflicts)
 	})
 
 	// MA-14: the records of the door. WITHOUT RequireActiveDevice: a device

@@ -19131,6 +19131,69 @@ type SalesLinkUpdateRequest struct {
 	Utm *map[string]string `json:"utm"`
 }
 
+// ScannerAppConflict A ticket that got in twice.
+type ScannerAppConflict struct {
+	// First The first entry of the ticket by time; it stays the first.
+	First ScannerAppConflictEntry `json:"first"`
+
+	// HolderName The guest's name; null when the ticket has none.
+	HolderName *string `json:"holder_name"`
+
+	// ScanRecordId Id of the conflicting record (the later entry).
+	ScanRecordId openapi_types.UUID `json:"scan_record_id"`
+
+	// Second The later entry, the conflict.
+	Second ScannerAppConflictEntry `json:"second"`
+
+	// TicketId Id of the ticket.
+	TicketId openapi_types.UUID `json:"ticket_id"`
+
+	// TicketNumber The ticket number the guest and the controller see.
+	TicketNumber int64 `json:"ticket_number"`
+}
+
+// ScannerAppConflictEntry One entry of a ticket in a conflict.
+type ScannerAppConflictEntry struct {
+	// At The corrected time of the entry, in UTC.
+	At time.Time `json:"at"`
+
+	// ControllerName The controller's name at the moment of the entry; may be empty.
+	ControllerName string `json:"controller_name"`
+
+	// DeviceId Id of the app device; null for an entry made outside the app.
+	DeviceId *openapi_types.UUID `json:"device_id"`
+
+	// DeviceLabel Label of the app device; null for an entry made outside the app.
+	DeviceLabel *string `json:"device_label"`
+
+	// Gate Label of the pass or of the device at the moment of the entry; may be empty.
+	Gate string `json:"gate"`
+
+	// Offline True when the entry came from a phone's offline queue.
+	Offline bool `json:"offline"`
+
+	// Source `arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`).
+	Source string `json:"source"`
+
+	// TimeSuspect True when the time of the entry is not trustworthy.
+	TimeSuspect bool `json:"time_suspect"`
+}
+
+// ScannerAppConflictList Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`.
+type ScannerAppConflictList struct {
+	// Conflicts The conflicting entries, the earliest first.
+	Conflicts []ScannerAppConflict `json:"conflicts"`
+
+	// HasMore True when the date has more conflicts than the 200 returned.
+	HasMore bool `json:"has_more"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// SessionId Id of the date.
+	SessionId openapi_types.UUID `json:"session_id"`
+}
+
 // ScannerAppCopyCategory A category of the date that is in the copy of the device.
 type ScannerAppCopyCategory struct {
 	// Name Name of the category.
