@@ -19131,6 +19131,164 @@ type SalesLinkUpdateRequest struct {
 	Utm *map[string]string `json:"utm"`
 }
 
+// ScannerAppCopyCategory A category of the date that is in the copy of the device.
+type ScannerAppCopyCategory struct {
+	// Name Name of the category.
+	Name string `json:"name"`
+
+	// TierId Id of the category.
+	TierId openapi_types.UUID `json:"tier_id"`
+}
+
+// ScannerAppCopyChanges Body of `GET /v1/scanner-app/sessions/{session_id}/changes`.
+type ScannerAppCopyChanges struct {
+	// Categories The categories of the date that are in the copy.
+	Categories []ScannerAppCopyCategory `json:"categories"`
+
+	// Cursor Opaque; the new cursor, the `after` of the next request.
+	Cursor string `json:"cursor"`
+
+	// HasMore True when more rows wait; the phone asks again at once.
+	HasMore bool `json:"has_more"`
+
+	// NamesEraseAt The phone erases the guest names at this time, in UTC.
+	NamesEraseAt time.Time `json:"names_erase_at"`
+
+	// NamesIncluded True when the tickets carry `holder_name`.
+	NamesIncluded bool `json:"names_included"`
+
+	// RemovedTicketIds Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes.
+	RemovedTicketIds []openapi_types.UUID `json:"removed_ticket_ids"`
+
+	// Samples Null when the sample codes did not change, else the full new list.
+	Samples *[]string `json:"samples"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// Session The date.
+	Session ScannerAppCopySession `json:"session"`
+
+	// SessionId The date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// Tickets The current records of the changed tickets; the phone replaces a ticket whole, with its codes.
+	Tickets []ScannerAppCopyTicket `json:"tickets"`
+
+	// ValidUntil End of the life of the copy, in UTC.
+	ValidUntil time.Time `json:"valid_until"`
+}
+
+// ScannerAppCopyCode One code of a ticket.
+type ScannerAppCopyCode struct {
+	// Code The code as the server stores it.
+	Code string `json:"code"`
+
+	// Revoked True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket.
+	Revoked bool `json:"revoked"`
+
+	// Source `barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number).
+	Source string `json:"source"`
+}
+
+// ScannerAppCopyPage Body of `GET /v1/scanner-app/sessions/{session_id}/copy`.
+type ScannerAppCopyPage struct {
+	// Categories The categories of the date that are in the copy.
+	Categories []ScannerAppCopyCategory `json:"categories"`
+
+	// Cursor Opaque; the same on every page of one download; the first `after` of the changes.
+	Cursor string `json:"cursor"`
+
+	// NamesEraseAt The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+	NamesEraseAt time.Time `json:"names_erase_at"`
+
+	// NamesIncluded True when the tickets carry `holder_name`.
+	NamesIncluded bool `json:"names_included"`
+
+	// NextPageToken Opaque; the `page_token` of the next page, null on the last one.
+	NextPageToken *string `json:"next_page_token"`
+
+	// Samples The sample codes of the date; on the first page only, empty on the others.
+	Samples []string `json:"samples"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// Session The date.
+	Session ScannerAppCopySession `json:"session"`
+
+	// SessionId The date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// Tickets The tickets of the page, by ticket id.
+	Tickets []ScannerAppCopyTicket `json:"tickets"`
+
+	// ValidUntil End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+	ValidUntil time.Time `json:"valid_until"`
+}
+
+// ScannerAppCopySession The date as the copy describes it.
+type ScannerAppCopySession struct {
+	// DoorsOpenAt When the doors open, in UTC; null when the organizer set no time.
+	DoorsOpenAt *time.Time `json:"doors_open_at"`
+
+	// EndAt End of the date, in UTC.
+	EndAt time.Time `json:"end_at"`
+
+	// ExitEnabled True when the date records exits.
+	ExitEnabled bool `json:"exit_enabled"`
+
+	// StartAt Start of the date, in UTC.
+	StartAt time.Time `json:"start_at"`
+
+	// Status `scheduled`, `completed` or `cancelled`.
+	Status string `json:"status"`
+}
+
+// ScannerAppCopyTicket A ticket in the copy with all its codes. `holder_name` is present
+// only when `names_included` of the answer is true; the e-mail and the
+// phone of a guest are never present.
+type ScannerAppCopyTicket struct {
+	// Codes The codes of the ticket, in the order barcode, qr, human, number.
+	Codes []ScannerAppCopyCode `json:"codes"`
+
+	// EnteredAt The first pass of the ticket from any source, in UTC; null before it.
+	EnteredAt *time.Time `json:"entered_at"`
+
+	// FirstEntry The first pass; null before it.
+	FirstEntry *ScannerAppScanFirstEntry `json:"first_entry"`
+
+	// HolderName Name of the ticket holder (or the buyer); present only when `names_included` is true.
+	HolderName *string `json:"holder_name,omitempty"`
+
+	// Inside True when the person is inside now (with the exit mode; without it, the same as "passed").
+	Inside bool `json:"inside"`
+
+	// Message The message to the controller; null for now (reserved).
+	Message *string `json:"message"`
+
+	// Number The number of the ticket for the screen.
+	Number string `json:"number"`
+
+	// OrderNumber The number of the order; null for an invitation without an order.
+	OrderNumber *string `json:"order_number"`
+
+	// Seat Sector, row and seat joined by a comma; null for a ticket without a seat.
+	Seat *string `json:"seat"`
+
+	// State `active`, `refunded` or `cancelled`, by the rule of the scan reason.
+	State string `json:"state"`
+
+	// TicketId Id of the ticket.
+	TicketId openapi_types.UUID `json:"ticket_id"`
+
+	// TierId The category; null for a ticket without a category.
+	TierId *openapi_types.UUID `json:"tier_id"`
+
+	// Vip True for a VIP ticket.
+	Vip bool `json:"vip"`
+}
+
 // ScannerAppDevice The scanner device that made the request.
 type ScannerAppDevice struct {
 	// Id Id of the device (scanner_devices.id). It is never a user id.
@@ -28793,6 +28951,24 @@ type ListScannerAppSessionsParams struct {
 type GetScannerAppSessionParams struct {
 	// IfNoneMatch The `ETag` of the date the app already holds; a match answers `304`.
 	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// GetScannerAppSessionChangesParams defines parameters for GetScannerAppSessionChanges.
+type GetScannerAppSessionChangesParams struct {
+	// After The `cursor` of the copy or of the previous answer of changes.
+	After string `form:"after" json:"after"`
+
+	// Limit Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetScannerAppSessionCopyParams defines parameters for GetScannerAppSessionCopy.
+type GetScannerAppSessionCopyParams struct {
+	// PageToken The `next_page_token` of the previous page; absent on the first page.
+	PageToken *string `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// Limit Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // PostV1ServiceAnalyticsContactCodesParams defines parameters for PostV1ServiceAnalyticsContactCodes.

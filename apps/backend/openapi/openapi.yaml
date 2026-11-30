@@ -23121,6 +23121,219 @@ components:
           allOf:
             - $ref: "#/components/schemas/ScannerAppSessionCounters"
 
+    ScannerAppCopySession:
+      type: object
+      required: [start_at, end_at, doors_open_at, status, exit_enabled]
+      description: The date as the copy describes it.
+      properties:
+        start_at:
+          type: string
+          format: date-time
+          description: Start of the date, in UTC.
+        end_at:
+          type: string
+          format: date-time
+          description: End of the date, in UTC.
+        doors_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the doors open, in UTC; null when the organizer set no time.
+        status:
+          type: string
+          description: "`scheduled`, `completed` or `cancelled`."
+        exit_enabled:
+          type: boolean
+          description: True when the date records exits.
+
+    ScannerAppCopyCategory:
+      type: object
+      required: [tier_id, name]
+      description: A category of the date that is in the copy of the device.
+      properties:
+        tier_id:
+          type: string
+          format: uuid
+          description: Id of the category.
+        name:
+          type: string
+          description: Name of the category.
+
+    ScannerAppCopyCode:
+      type: object
+      required: [code, source, revoked]
+      description: One code of a ticket.
+      properties:
+        code:
+          type: string
+          description: The code as the server stores it.
+        source:
+          type: string
+          description: "`barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number)."
+        revoked:
+          type: boolean
+          description: True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket.
+
+    ScannerAppCopyTicket:
+      type: object
+      required: [ticket_id, number, order_number, tier_id, seat, vip, message, state, entered_at, inside, first_entry, codes]
+      description: |
+        A ticket in the copy with all its codes. `holder_name` is present
+        only when `names_included` of the answer is true; the e-mail and the
+        phone of a guest are never present.
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+          description: Id of the ticket.
+        number:
+          type: string
+          description: The number of the ticket for the screen.
+        order_number:
+          type: [string, "null"]
+          description: The number of the order; null for an invitation without an order.
+        tier_id:
+          type: [string, "null"]
+          format: uuid
+          description: The category; null for a ticket without a category.
+        seat:
+          type: [string, "null"]
+          description: Sector, row and seat joined by a comma; null for a ticket without a seat.
+        vip:
+          type: boolean
+          description: True for a VIP ticket.
+        message:
+          type: [string, "null"]
+          description: The message to the controller; null for now (reserved).
+        state:
+          type: string
+          description: "`active`, `refunded` or `cancelled`, by the rule of the scan reason."
+        entered_at:
+          type: [string, "null"]
+          format: date-time
+          description: The first pass of the ticket from any source, in UTC; null before it.
+        inside:
+          type: boolean
+          description: True when the person is inside now (with the exit mode; without it, the same as "passed").
+        first_entry:
+          description: The first pass; null before it.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanFirstEntry"
+            - type: "null"
+        holder_name:
+          type: string
+          description: Name of the ticket holder (or the buyer); present only when `names_included` is true.
+        codes:
+          type: array
+          description: The codes of the ticket, in the order barcode, qr, human, number.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCode"
+
+    ScannerAppCopyPage:
+      type: object
+      required: [server_time, session_id, cursor, next_page_token, valid_until, names_erase_at, names_included, session, categories, samples, tickets]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/copy`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: The date.
+        cursor:
+          type: string
+          description: Opaque; the same on every page of one download; the first `after` of the changes.
+        next_page_token:
+          type: [string, "null"]
+          description: Opaque; the `page_token` of the next page, null on the last one.
+        valid_until:
+          type: string
+          format: date-time
+          description: End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+        names_erase_at:
+          type: string
+          format: date-time
+          description: The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+        names_included:
+          type: boolean
+          description: True when the tickets carry `holder_name`.
+        session:
+          description: The date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppCopySession"
+        categories:
+          type: array
+          description: The categories of the date that are in the copy.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCategory"
+        samples:
+          type: array
+          description: The sample codes of the date; on the first page only, empty on the others.
+          items:
+            type: string
+        tickets:
+          type: array
+          description: The tickets of the page, by ticket id.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyTicket"
+
+    ScannerAppCopyChanges:
+      type: object
+      required: [server_time, session_id, cursor, has_more, valid_until, names_erase_at, names_included, session, categories, tickets, removed_ticket_ids, samples]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/changes`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: The date.
+        cursor:
+          type: string
+          description: Opaque; the new cursor, the `after` of the next request.
+        has_more:
+          type: boolean
+          description: True when more rows wait; the phone asks again at once.
+        valid_until:
+          type: string
+          format: date-time
+          description: End of the life of the copy, in UTC.
+        names_erase_at:
+          type: string
+          format: date-time
+          description: The phone erases the guest names at this time, in UTC.
+        names_included:
+          type: boolean
+          description: True when the tickets carry `holder_name`.
+        session:
+          description: The date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppCopySession"
+        categories:
+          type: array
+          description: The categories of the date that are in the copy.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCategory"
+        tickets:
+          type: array
+          description: The current records of the changed tickets; the phone replaces a ticket whole, with its codes.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyTicket"
+        removed_ticket_ids:
+          type: array
+          description: Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes.
+          items:
+            type: string
+            format: uuid
+        samples:
+          type: [array, "null"]
+          description: Null when the sample codes did not change, else the full new list.
+          items:
+            type: string
+
     ScannerAppScanOffline:
       type: object
       required: [verdict]
@@ -61709,6 +61922,238 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: The date could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/copy:
+    get:
+      operationId: getScannerAppSessionCopy
+      summary: Scanner app - one page of the offline copy of a date
+      description: |
+        Spec 69 appendix D (MA-15). The first page (no `page_token`) opens a
+        download: the server stores it (device, date, journal bound, scope of
+        the device), writes the audit row `v1.scanner_app.copy_downloaded`
+        and answers the `cursor` that every page of the download repeats.
+        The next pages follow `next_page_token`, by ticket id; the last one
+        has `next_page_token` null. What changes during the download comes
+        back through `GET .../changes` with the `cursor`.
+
+        A pass limited to some categories gets the tickets of those
+        categories and the tickets without a category; an organizer device
+        and a pass of every category get the whole date. Tickets of any
+        state are in the copy. `holder_name` is present only when
+        `names_included` is true. The e-mail and the phone of a guest are
+        never present.
+
+        The answer is gzip-compressed (`Content-Encoding: gzip`) when the
+        request sends `Accept-Encoding: gzip`.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: page_token
+          in: query
+          required: false
+          description: The `next_page_token` of the previous page; absent on the first page.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: One page of the copy.
+          headers:
+            Content-Encoding:
+              description: "`gzip` when the request sent `Accept-Encoding: gzip`."
+              schema:
+                type: string
+            Vary:
+              description: "`Accept-Encoding`."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppCopyPage"
+        "400":
+          description: The `page_token` cannot be read, or it is not of a download of this device on this date (`scanner_app.invalid_cursor`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: |
+            The download of the `page_token` is older than one hour, or the
+            scope of the device on the date changed (categories, the right to
+            guest names): download the copy again (`scanner_app.copy_stale`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: |
+            More than 10 downloads of this date by this device in the last
+            hour (`scanner_app.too_many_downloads`). `Retry-After` and
+            `error.details.retry_after_seconds` carry the wait in seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The copy could not be read (`scanner_app.copy_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/changes:
+    get:
+      operationId: getScannerAppSessionChanges
+      summary: Scanner app - the changes of a date after a cursor
+      description: |
+        Spec 69 appendix D (MA-15). The current records of the tickets whose
+        journal rows follow `after`, the tickets that left the copy of this
+        device, the sample codes when they changed, and the new `cursor`.
+        `has_more` true means the phone asks again at once with the new
+        cursor; a request without changes answers empty lists and a new
+        cursor. A cursor lives 24 hours after it was issued. The journal
+        shows a change only after the transaction that made it ended, so a
+        change can arrive a little late, never lost.
+
+        The answer is gzip-compressed when the request sends
+        `Accept-Encoding: gzip`.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: true
+          description: The `cursor` of the copy or of the previous answer of changes.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: The changes after the cursor.
+          headers:
+            Content-Encoding:
+              description: "`gzip` when the request sent `Accept-Encoding: gzip`."
+              schema:
+                type: string
+            Vary:
+              description: "`Accept-Encoding`."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppCopyChanges"
+        "400":
+          description: '`after` is missing or cannot be read (`scanner_app.invalid_cursor`).'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: |
+            The cursor is older than 24 hours, or the scope of the device on
+            the date changed (categories, the right to guest names): download
+            the copy again (`scanner_app.copy_stale`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The changes could not be read (`scanner_app.copy_failed`).
           content:
             application/json:
               schema:

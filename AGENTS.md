@@ -605,6 +605,7 @@ Order lists and cards, resend, invitations (bot and web), MACS and door scan eve
 * The flat barcode and scanner routes (/v1/scan, /v1/scanner/snapshot|validate, /v1/barcodes, /v1/barcodes/{id}) are retired (2026-11-21)
 * Barcode authorities and batches are for a platform superadmin only (403 barcode.superadmin_only), one authority per type (0218); a scan upload resolves only tickets of the token's organization
 * Scanner app scans live in scanner_scans, not scan_events; the derived state is projected into tickets.used_at of an ACTIVE ticket, undo touches only app records (0230)
+* The scanner copy journal is written by DB triggers and read below pg_snapshot_xmin; never add a code path or FK to it (0231)
 
 ### [Web event center: foundations](docs/agents/web-event-center-core.md)
 

@@ -17,9 +17,11 @@ package httpserver
 //     the context.
 
 import (
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -100,9 +102,20 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 	if s.cfg != nil {
 		trusted = s.cfg.TrustedProxyCount
 	}
+	var secret []byte
+	if s.cfg != nil {
+		secret = []byte(s.cfg.JWTSecretStub)
+	}
+	var cursorKey []byte
+	if len(secret) > 0 {
+		cursorKey = scannerapp.CursorKey(secret)
+	} else {
+		cursorKey = processCursorKey()
+		s.logger.Warn("scannerapp: no signing secret, copy cursors are signed with a random key of this process")
+	}
 	h.Configure(hscannerapp.Deps{
 		Pool: txdb, Audit: s.audit, Perms: s.perms, APIBaseURL: s.apiPublicURL(), Outbox: s.outboxWriter,
-		TrustedProxies: trusted, Now: s.scannerNow,
+		TrustedProxies: trusted, Now: s.scannerNow, CursorKey: cursorKey,
 	})
 
 	// MA-11: no authorization at all. The pairing code and the refresh token
@@ -136,6 +149,16 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Post("/scanner-app/scans", h.HandleScans)
 	})
 
+	// MA-15: the offline copy and its changes. A device of a closed pass is
+	// 403 here (it only uploads); the audit sink is h.Audit (set above).
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.deviceAuthMiddleware)
+		pr.Use(permissions.RequirePermission(s.perms, "scan.perform", "scanner_app"))
+		pr.Use(hscannerapp.RequireActiveDevice)
+		pr.Get("/scanner-app/sessions/{session_id}/copy", h.HandleCopy)
+		pr.Get("/scanner-app/sessions/{session_id}/changes", h.HandleChanges)
+	})
+
 	// MA-11 / MA-12: the organizer's routes under a person's JWT.
 	if !s.authEnabled() {
 		return
@@ -156,6 +179,23 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Delete(base+"/passes/{pass_id}", s.orgGated(h.HandleRevokePass))
 		pr.Post(base+"/passes/{pass_id}/link", s.orgGated(h.HandleLinkPass))
 	})
+}
+
+var (
+	processCursorKeyOnce sync.Once
+	processCursorKeyVal  []byte
+)
+
+// processCursorKey is a random copy-cursor key of this process, for a server
+// without a signing secret (development and tests only).
+func processCursorKey() []byte {
+	processCursorKeyOnce.Do(func() {
+		b := make([]byte, 32)
+		// crypto/rand.Read never fails since Go 1.24.
+		_, _ = rand.Read(b)
+		processCursorKeyVal = scannerapp.CursorKey(b)
+	})
+	return processCursorKeyVal
 }
 
 // scannerNow is the clock of the scanner routes.

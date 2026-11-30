@@ -8487,6 +8487,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/sessions/{session_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - one page of the offline copy of a date
+         * @description Spec 69 appendix D (MA-15). The first page (no `page_token`) opens a
+         *     download: the server stores it (device, date, journal bound, scope of
+         *     the device), writes the audit row `v1.scanner_app.copy_downloaded`
+         *     and answers the `cursor` that every page of the download repeats.
+         *     The next pages follow `next_page_token`, by ticket id; the last one
+         *     has `next_page_token` null. What changes during the download comes
+         *     back through `GET .../changes` with the `cursor`.
+         *
+         *     A pass limited to some categories gets the tickets of those
+         *     categories and the tickets without a category; an organizer device
+         *     and a pass of every category get the whole date. Tickets of any
+         *     state are in the copy. `holder_name` is present only when
+         *     `names_included` is true. The e-mail and the phone of a guest are
+         *     never present.
+         *
+         *     The answer is gzip-compressed (`Content-Encoding: gzip`) when the
+         *     request sends `Accept-Encoding: gzip`.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        get: operations["getScannerAppSessionCopy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the changes of a date after a cursor
+         * @description Spec 69 appendix D (MA-15). The current records of the tickets whose
+         *     journal rows follow `after`, the tickets that left the copy of this
+         *     device, the sample codes when they changed, and the new `cursor`.
+         *     `has_more` true means the phone asks again at once with the new
+         *     cursor; a request without changes answers empty lists and a new
+         *     cursor. A cursor lives 24 hours after it was issued. The journal
+         *     shows a change only after the transaction that made it ended, so a
+         *     change can arrive a little late, never lost.
+         *
+         *     The answer is gzip-compressed when the request sends
+         *     `Accept-Encoding: gzip`.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        get: operations["getScannerAppSessionChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scanner-app/scans": {
         parameters: {
             query?: never;
@@ -35575,6 +35649,165 @@ export interface components {
             exit_enabled: boolean;
             /** @description The door counters of the date. */
             counters: components["schemas"]["ScannerAppSessionCounters"];
+        };
+        /** @description The date as the copy describes it. */
+        ScannerAppCopySession: {
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True when the date records exits. */
+            exit_enabled: boolean;
+        };
+        /** @description A category of the date that is in the copy of the device. */
+        ScannerAppCopyCategory: {
+            /**
+             * Format: uuid
+             * @description Id of the category.
+             */
+            tier_id: string;
+            /** @description Name of the category. */
+            name: string;
+        };
+        /** @description One code of a ticket. */
+        ScannerAppCopyCode: {
+            /** @description The code as the server stores it. */
+            code: string;
+            /** @description `barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number). */
+            source: string;
+            /** @description True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket. */
+            revoked: boolean;
+        };
+        /**
+         * @description A ticket in the copy with all its codes. `holder_name` is present
+         *     only when `names_included` of the answer is true; the e-mail and the
+         *     phone of a guest are never present.
+         */
+        ScannerAppCopyTicket: {
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /** @description The number of the ticket for the screen. */
+            number: string;
+            /** @description The number of the order; null for an invitation without an order. */
+            order_number: string | null;
+            /**
+             * Format: uuid
+             * @description The category; null for a ticket without a category.
+             */
+            tier_id: string | null;
+            /** @description Sector, row and seat joined by a comma; null for a ticket without a seat. */
+            seat: string | null;
+            /** @description True for a VIP ticket. */
+            vip: boolean;
+            /** @description The message to the controller; null for now (reserved). */
+            message: string | null;
+            /** @description `active`, `refunded` or `cancelled`, by the rule of the scan reason. */
+            state: string;
+            /**
+             * Format: date-time
+             * @description The first pass of the ticket from any source, in UTC; null before it.
+             */
+            entered_at: string | null;
+            /** @description True when the person is inside now (with the exit mode; without it, the same as "passed"). */
+            inside: boolean;
+            /** @description The first pass; null before it. */
+            first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
+            /** @description Name of the ticket holder (or the buyer); present only when `names_included` is true. */
+            holder_name?: string;
+            /** @description The codes of the ticket, in the order barcode, qr, human, number. */
+            codes: components["schemas"]["ScannerAppCopyCode"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/copy`. */
+        ScannerAppCopyPage: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /** @description Opaque; the same on every page of one download; the first `after` of the changes. */
+            cursor: string;
+            /** @description Opaque; the `page_token` of the next page, null on the last one. */
+            next_page_token: string | null;
+            /**
+             * Format: date-time
+             * @description End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+             */
+            valid_until: string;
+            /**
+             * Format: date-time
+             * @description The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+             */
+            names_erase_at: string;
+            /** @description True when the tickets carry `holder_name`. */
+            names_included: boolean;
+            /** @description The date. */
+            session: components["schemas"]["ScannerAppCopySession"];
+            /** @description The categories of the date that are in the copy. */
+            categories: components["schemas"]["ScannerAppCopyCategory"][];
+            /** @description The sample codes of the date; on the first page only, empty on the others. */
+            samples: string[];
+            /** @description The tickets of the page, by ticket id. */
+            tickets: components["schemas"]["ScannerAppCopyTicket"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/changes`. */
+        ScannerAppCopyChanges: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /** @description Opaque; the new cursor, the `after` of the next request. */
+            cursor: string;
+            /** @description True when more rows wait; the phone asks again at once. */
+            has_more: boolean;
+            /**
+             * Format: date-time
+             * @description End of the life of the copy, in UTC.
+             */
+            valid_until: string;
+            /**
+             * Format: date-time
+             * @description The phone erases the guest names at this time, in UTC.
+             */
+            names_erase_at: string;
+            /** @description True when the tickets carry `holder_name`. */
+            names_included: boolean;
+            /** @description The date. */
+            session: components["schemas"]["ScannerAppCopySession"];
+            /** @description The categories of the date that are in the copy. */
+            categories: components["schemas"]["ScannerAppCopyCategory"][];
+            /** @description The current records of the changed tickets; the phone replaces a ticket whole, with its codes. */
+            tickets: components["schemas"]["ScannerAppCopyTicket"][];
+            /** @description Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes. */
+            removed_ticket_ids: string[];
+            /** @description Null when the sample codes did not change, else the full new list. */
+            samples: string[] | null;
         };
         /** @description The decision a phone took without the server; its presence makes a record a fact. */
         ScannerAppScanOffline: {
@@ -73372,6 +73605,225 @@ export interface operations {
                 };
             };
             /** @description The date could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionCopy: {
+        parameters: {
+            query?: {
+                /** @description The `next_page_token` of the previous page; absent on the first page. */
+                page_token?: string;
+                /** @description Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the copy. */
+            200: {
+                headers: {
+                    /** @description `gzip` when the request sent `Accept-Encoding: gzip`. */
+                    "Content-Encoding"?: string;
+                    /** @description `Accept-Encoding`. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppCopyPage"];
+                };
+            };
+            /** @description The `page_token` cannot be read, or it is not of a download of this device on this date (`scanner_app.invalid_cursor`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The download of the `page_token` is older than one hour, or the
+             *     scope of the device on the date changed (categories, the right to
+             *     guest names): download the copy again (`scanner_app.copy_stale`).
+             */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description More than 10 downloads of this date by this device in the last
+             *     hour (`scanner_app.too_many_downloads`). `Retry-After` and
+             *     `error.details.retry_after_seconds` carry the wait in seconds.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The copy could not be read (`scanner_app.copy_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionChanges: {
+        parameters: {
+            query: {
+                /** @description The `cursor` of the copy or of the previous answer of changes. */
+                after: string;
+                /** @description Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes after the cursor. */
+            200: {
+                headers: {
+                    /** @description `gzip` when the request sent `Accept-Encoding: gzip`. */
+                    "Content-Encoding"?: string;
+                    /** @description `Accept-Encoding`. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppCopyChanges"];
+                };
+            };
+            /** @description `after` is missing or cannot be read (`scanner_app.invalid_cursor`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The cursor is older than 24 hours, or the scope of the device on
+             *     the date changed (categories, the right to guest names): download
+             *     the copy again (`scanner_app.copy_stale`).
+             */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The changes could not be read (`scanner_app.copy_failed`). */
             500: {
                 headers: {
                     [name: string]: unknown;
