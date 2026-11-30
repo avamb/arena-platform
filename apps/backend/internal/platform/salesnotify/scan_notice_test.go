@@ -24,7 +24,11 @@ func TestScanNotice_DispatchKeepsOnlyFirstAdmissions(t *testing.T) {
 	if err := d.Dispatch(context.Background(), plain); err != nil || len(d.queue) != 0 {
 		t.Fatalf("a scan that is not a first admission was queued (%d)", len(d.queue))
 	}
-	first := outbox.Event{EventType: EventTicketScanned, Payload: map[string]any{"result": "admitted", "first_admission": true}}
+	notVIP := outbox.Event{EventType: EventTicketScanned, Payload: map[string]any{"result": "admitted", "first_admission": true, "vip": false}}
+	if err := d.Dispatch(context.Background(), notVIP); err != nil || len(d.queue) != 0 {
+		t.Fatalf("a non-VIP first admission was queued (%d)", len(d.queue))
+	}
+	first := outbox.Event{EventType: EventTicketScanned, Payload: map[string]any{"result": "admitted", "first_admission": true, "vip": true}}
 	_ = d.Dispatch(context.Background(), first)
 	_ = d.Dispatch(context.Background(), outbox.Event{EventType: EventScanConflict})
 	if len(d.queue) != 2 {

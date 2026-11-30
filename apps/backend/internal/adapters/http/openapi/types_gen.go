@@ -18674,8 +18674,14 @@ type SalesChat struct {
 	// OnOrderPaid The chat hears sales.
 	OnOrderPaid bool `json:"on_order_paid"`
 
+	// OnScanConflict The chat hears that a ticket entered twice (an organization chat only; on by default).
+	OnScanConflict bool `json:"on_scan_conflict"`
+
 	// OnTicketRefunded The chat hears refunds.
 	OnTicketRefunded bool `json:"on_ticket_refunded"`
+
+	// OnVipScan The chat hears that a VIP ticket has entered (an organization chat only; on by default).
+	OnVipScan bool `json:"on_vip_scan"`
 
 	// OrgId The organization; null for an operator chat, which hears every organization.
 	OrgId *openapi_types.UUID `json:"org_id"`
@@ -18742,6 +18748,12 @@ type SalesChatPatchRequest struct {
 
 	// Name A new name, 1-200 characters.
 	Name *string `json:"name,omitempty"`
+
+	// OnScanConflict Switch the "ticket entered twice" message on or off.
+	OnScanConflict *bool `json:"on_scan_conflict,omitempty"`
+
+	// OnVipScan Switch the "VIP entered" message on or off.
+	OnVipScan *bool `json:"on_vip_scan,omitempty"`
 }
 
 // SalesFunnelGateway The sites that sell through the Bil24 gateway protocol (WordPress

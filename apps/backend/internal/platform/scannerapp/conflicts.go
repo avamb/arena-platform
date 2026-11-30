@@ -66,9 +66,22 @@ func ListConflicts(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 				Source: ScanSource, Offline: r.Offline, TimeSuspect: r.TimeSuspect,
 			},
 		}
+		// The entry outside the app: the earlier of the stored legacy time
+		// and the first admitted scan event, as the scan decision takes it.
+		var legacyAt *time.Time
+		fromEvent := r.LegacySeAt != nil && (r.LegacyAt == nil || !r.LegacyAt.Before(*r.LegacySeAt))
 		switch {
-		case r.LegacyAt != nil && (r.FirstAt == nil || !r.FirstAt.Before(*r.LegacyAt)):
-			c.First = ConflictEntry{At: *r.LegacyAt, Gate: deref(r.LegacyGate), ControllerName: deref(r.LegacyLabel), Source: deref(r.LegacySource)}
+		case fromEvent:
+			legacyAt = r.LegacySeAt
+		case r.LegacyAt != nil:
+			legacyAt = r.LegacyAt
+		}
+		switch {
+		case legacyAt != nil && (r.FirstAt == nil || !r.FirstAt.Before(*legacyAt)):
+			c.First = ConflictEntry{At: *legacyAt, Source: "legacy"}
+			if fromEvent {
+				c.First.Gate, c.First.ControllerName, c.First.Source = deref(r.LegacyGate), deref(r.LegacyLabel), deref(r.LegacySource)
+			}
 		case r.FirstAt != nil:
 			c.First = ConflictEntry{
 				At: *r.FirstAt, Gate: deref(r.FirstGate), ControllerName: deref(r.FirstCtl),

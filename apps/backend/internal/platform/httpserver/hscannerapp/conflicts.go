@@ -76,7 +76,8 @@ func (h *Handler) HandleConflicts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now().UTC()
-	if _, err := scannerapp.GetSession(r.Context(), h.DB, d, id, now); err != nil {
+	sess, err := scannerapp.GetSession(r.Context(), h.DB, d, id, now)
+	if err != nil {
 		if errors.Is(err, scannerapp.ErrSessionNotFound) {
 			writeSessionNotFound(w, r)
 			return
@@ -89,8 +90,14 @@ func (h *Handler) HandleConflicts(w http.ResponseWriter, r *http.Request) {
 		h.sessionsFailed(w, r, err)
 		return
 	}
+	// The names go away from the organizer's screen when they go away from
+	// the copy: two hours after the end of the date.
+	namesGone := !now.Before(sess.EndAt.Add(scannerapp.NamesEraseAfterEnd))
 	items := make([]ConflictItem, 0, len(list))
 	for _, c := range list {
+		if namesGone {
+			c.HolderName = nil
+		}
 		items = append(items, ConflictItem{
 			ScanRecordID: c.ScanRecordID, TicketID: c.TicketID, TicketNumber: c.TicketNumber, HolderName: c.HolderName,
 			First: conflictEntry(c.First), Second: conflictEntry(c.Second),

@@ -247,6 +247,11 @@ func (d *Dispatcher) Dispatch(_ context.Context, ev outbox.Event) error {
 	if d == nil || d.sender == nil {
 		return nil
 	}
+	// vip is on the event since MA-17; an event without the key (an older
+	// row in the outbox) still goes to the send-time DB check.
+	if v, has := ev.Payload["vip"].(bool); ev.EventType == EventTicketScanned && has && !v {
+		return nil
+	}
 	if ev.EventType == EventTicketScanned && !isVIPAdmission(ev) {
 		return nil // every scan is an event: only a first admission can be a VIP's
 	}

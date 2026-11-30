@@ -34,6 +34,7 @@ type ScannerConflictRow struct {
 	FirstOffline   *bool      `json:"first_offline"`
 	FirstSuspect   *bool      `json:"first_time_suspect"`
 	LegacyAt       *time.Time `json:"legacy_at"`
+	LegacySeAt     *time.Time `json:"legacy_scan_event_at"`
 	LegacyGate     *string    `json:"legacy_gate"`
 	LegacyLabel    *string    `json:"legacy_label"`
 	LegacySource   *string    `json:"legacy_source"`
@@ -44,7 +45,7 @@ SELECT x.id, t.id, t.system_ticket_id,
        x.effective_at, x.gate, x.controller_name, x.device_id, d.label, x.offline, x.time_suspect,
        COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
        f.effective_at, f.gate, f.controller_name, f.device_id, fd.label, f.offline, f.time_suspect,
-       st.legacy_used_at, le.gate, le.scanner_label, le.source
+       st.legacy_used_at, le.scanned_at, le.gate, le.scanner_label, le.source
 FROM   scanner_scans x
 JOIN   tickets t ON t.id = x.ticket_id
 LEFT   JOIN orders o ON o.id = t.order_id
@@ -77,7 +78,7 @@ func (q *Queries) ListScannerConflicts(ctx context.Context, orgID, sessionID uui
 		if err := rows.Scan(&r.ID, &r.TicketID, &r.TicketNumber, &r.At, &r.Gate, &r.ControllerName, &r.DeviceID,
 			&r.DeviceLabel, &r.Offline, &r.TimeSuspect, &r.HolderName,
 			&r.FirstAt, &r.FirstGate, &r.FirstCtl, &r.FirstDeviceID, &r.FirstDevLabel, &r.FirstOffline, &r.FirstSuspect,
-			&r.LegacyAt, &r.LegacyGate, &r.LegacyLabel, &r.LegacySource); err != nil {
+			&r.LegacyAt, &r.LegacySeAt, &r.LegacyGate, &r.LegacyLabel, &r.LegacySource); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

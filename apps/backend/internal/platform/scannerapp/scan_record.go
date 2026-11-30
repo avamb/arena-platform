@@ -676,6 +676,7 @@ func writeFirstEntry(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceC
 				"external_scan_id": rec.ScanID.String(),
 				"system_ticket_id": t.SystemTicketID,
 				"first_admission":  true,
+				"vip":              t.VIP,
 			},
 		}); err != nil {
 			return fmt.Errorf("scannerapp: outbox: %w", err)

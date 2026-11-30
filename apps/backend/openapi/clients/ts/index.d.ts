@@ -43753,6 +43753,10 @@ export interface components {
             on_order_paid: boolean;
             /** @description The chat hears refunds. */
             on_ticket_refunded: boolean;
+            /** @description The chat hears that a VIP ticket has entered (an organization chat only; on by default). */
+            on_vip_scan: boolean;
+            /** @description The chat hears that a ticket entered twice (an organization chat only; on by default). */
+            on_scan_conflict: boolean;
             /** @description The last delivery error reported by Telegram, null after a success. */
             last_error: string | null;
             /**
@@ -43822,6 +43826,10 @@ export interface components {
             kinds?: string[];
             /** @description Switch the chat on or off. */
             allowed?: boolean;
+            /** @description Switch the "VIP entered" message on or off. */
+            on_vip_scan?: boolean;
+            /** @description Switch the "ticket entered twice" message on or off. */
+            on_scan_conflict?: boolean;
         };
         /** @description The chat was marked deleted. */
         SalesChatDeleted: {

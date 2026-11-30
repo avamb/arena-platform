@@ -5,7 +5,7 @@ SELECT x.id, t.id, t.system_ticket_id,
        x.effective_at, x.gate, x.controller_name, x.device_id, d.label, x.offline, x.time_suspect,
        COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
        f.effective_at, f.gate, f.controller_name, f.device_id, fd.label, f.offline, f.time_suspect,
-       st.legacy_used_at, le.gate, le.scanner_label, le.source
+       st.legacy_used_at, le.scanned_at, le.gate, le.scanner_label, le.source
 FROM   scanner_scans x
 JOIN   tickets t ON t.id = x.ticket_id
 LEFT   JOIN orders o ON o.id = t.order_id

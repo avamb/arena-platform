@@ -73,6 +73,7 @@ func newMA17Env(t *testing.T) *ma17Env {
 		}
 		exec(`DELETE FROM sales_notification_deliveries WHERE key IN (SELECT 'scanconflict:' || id FROM scanner_scans WHERE org_id = ANY($1))`, e.orgs)
 		exec(`DELETE FROM sales_notification_deliveries WHERE key IN (SELECT 'vipscan:' || x FROM unnest($1::uuid[]) x)`, e.tickets)
+		exec(`DELETE FROM scan_events WHERE ticket_id = ANY($1)`, e.tickets)
 		exec(`DELETE FROM sales_notification_subscriptions WHERE chat_id = ANY($1)`, e.chats)
 	})
 	return e
@@ -345,4 +346,57 @@ func TestScannerAppMA17_DoubleEntryConflict(t *testing.T) {
 		t.Errorf("organization B sees %d conflicts of its own date, want 0", len(l.Conflicts))
 	}
 	e.want(t, http.StatusUnauthorized, "", http.MethodGet, "/v1/scanner-app/sessions/"+a.session.String()+"/conflicts", "", "")
+}
+
+// (MA-18) the first entry was made outside the app (MACS): the notice and the
+// list name ITS time, gate and source, not a blank legacy entry.
+func TestScannerAppMA17_FirstEntryFromMACS(t *testing.T) {
+	e := newMA17Env(t)
+	a := e.fixture(t, "A")
+	owner := e.user(t, "owner")
+	e.member(t, owner, a.org, "org_admin")
+	_, _, gate := e.passDeviceFor(t, a.org, "Gate A", a.session)
+	_, orgA := e.organizerDevice(t, a.org, owner)
+	e.subscribe(t, &a.org, "ma17-macs")
+	chat := e.lastChat()
+
+	ticket, code := e.ticket(t, a.org, a.session, a.tier, "Macs Guest")
+	// The app only looks at the ticket first: no mark, but a state row.
+	look := ma13Entry(a.session, code)
+	look["kind"] = "check"
+	if r := e.one(t, gate, look); r.Marked {
+		t.Fatalf("check marked: %+v", r)
+	}
+	now := time.Now().UTC()
+	macsAt := now.Add(-6 * time.Minute)
+	e.exec(t, `INSERT INTO scan_events (org_id, session_id, ticket_id, credential_code, scanned_at, gate, result, source, scanner_label)
+	           VALUES ($1, $2, $3, $4, $5, 'MACS Door', 'admitted', 'arena_scanner', 'Ola')`,
+		a.org, a.session, ticket, "ma17-macs-"+uuid.NewString(), macsAt)
+	e.exec(t, `UPDATE tickets SET used_at = $2 WHERE id = $1`, ticket, macsAt)
+
+	r := e.one(t, gate, ma13Entry(a.session, code).offline(now.Add(-1*time.Minute), "admitted"))
+	if r.reason() != "already_used" || !r.Conflict {
+		t.Fatalf("offline entry after MACS: %+v", r)
+	}
+	list := e.conflicts(t, orgA, a.session)
+	if len(list.Conflicts) != 1 {
+		t.Fatalf("conflicts: %+v", list)
+	}
+	f := list.Conflicts[0].First
+	if f.Source != "arena_scanner" || f.Gate != "MACS Door" || f.ControllerName != "Ola" || f.At.Sub(macsAt).Abs() > time.Second || f.DeviceID != nil {
+		t.Errorf("first entry = %+v, want the outside-the-app entry", f)
+	}
+	if list.Conflicts[0].HolderName == nil || *list.Conflicts[0].HolderName != "Macs Guest" {
+		t.Errorf("holder_name before the cutoff = %v", list.Conflicts[0].HolderName)
+	}
+	// Two hours after the end of the date the names are gone, as in the copy.
+	e.exec(t, `UPDATE sessions SET start_at = now() - interval '6 hours', end_at = now() - interval '3 hours' WHERE id = $1`, a.session)
+	if l := e.conflicts(t, orgA, a.session); len(l.Conflicts) != 1 || l.Conflicts[0].HolderName != nil {
+		t.Errorf("holder_name after names_erase_at = %+v, want null", l.Conflicts)
+	}
+	e.drain(t)
+	got := e.sender.to(chat)
+	if len(got) != 1 || !strings.Contains(got[0], "MACS Door") || !strings.Contains(got[0], "Ola") {
+		t.Fatalf("notice = %v, want one message naming the MACS gate", got)
+	}
 }

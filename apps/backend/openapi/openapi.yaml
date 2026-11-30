@@ -32797,7 +32797,7 @@ components:
     SalesChat:
       type: object
       description: A Telegram chat of the sales bot (sales_notification_subscriptions), as the admin screen shows it.
-      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, last_error, bot_removed_at, connected_at, created_at, updated_at]
+      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, on_vip_scan, on_scan_conflict, last_error, bot_removed_at, connected_at, created_at, updated_at]
       properties:
         id:
           type: string
@@ -32831,6 +32831,12 @@ components:
         on_ticket_refunded:
           type: boolean
           description: The chat hears refunds.
+        on_vip_scan:
+          type: boolean
+          description: The chat hears that a VIP ticket has entered (an organization chat only; on by default).
+        on_scan_conflict:
+          type: boolean
+          description: The chat hears that a ticket entered twice (an organization chat only; on by default).
         last_error:
           type: [string, "null"]
           description: The last delivery error reported by Telegram, null after a success.
@@ -32926,6 +32932,12 @@ components:
         allowed:
           type: boolean
           description: Switch the chat on or off.
+        on_vip_scan:
+          type: boolean
+          description: Switch the "VIP entered" message on or off.
+        on_scan_conflict:
+          type: boolean
+          description: Switch the "ticket entered twice" message on or off.
 
     SalesChatDeleted:
       type: object
