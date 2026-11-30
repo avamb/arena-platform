@@ -148,6 +148,8 @@ type patchBody struct {
 	// OnVIPScan / OnScanConflict: the door-control announcements.
 	OnVIPScan      *bool `json:"on_vip_scan"`
 	OnScanConflict *bool `json:"on_scan_conflict"`
+	// OnSessionReport: the report after a date.
+	OnSessionReport *bool `json:"on_session_report"`
 }
 
 // HandlePatch serves PATCH /v1/admin/sales-chats/{id} {name?, kinds?,
@@ -168,8 +170,8 @@ func (h *Handler) HandlePatch(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &b) {
 		return
 	}
-	if b.Name == nil && b.Kinds == nil && b.Allowed == nil && b.OnVIPScan == nil && b.OnScanConflict == nil {
-		writeErr(w, r, http.StatusBadRequest, "sales_chat.invalid_body", "send name, kinds, allowed, on_vip_scan or on_scan_conflict")
+	if b.Name == nil && b.Kinds == nil && b.Allowed == nil && b.OnVIPScan == nil && b.OnScanConflict == nil && b.OnSessionReport == nil {
+		writeErr(w, r, http.StatusBadRequest, "sales_chat.invalid_body", "send name, kinds, allowed, on_vip_scan, on_scan_conflict or on_session_report")
 		return
 	}
 	var out salesnotify.Chat
@@ -179,15 +181,15 @@ func (h *Handler) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		out, err = salesnotify.PatchChat(r.Context(), tx, id, salesnotify.ChatPatch{Name: b.Name, Kinds: b.Kinds, Allowed: b.Allowed,
-			OnVIPScan: b.OnVIPScan, OnScanConflict: b.OnScanConflict})
+			OnVIPScan: b.OnVIPScan, OnScanConflict: b.OnScanConflict, OnSessionReport: b.OnSessionReport})
 		if err != nil {
 			return err
 		}
 		return h.auditTx(r, tx, AuditUpdate, id.String(), out.OrgID, reason, map[string]any{
 			"before": map[string]any{"name": before.Name, "kinds": before.Kinds, "allowed": before.Allowed,
-				"on_vip_scan": before.OnVIPScan, "on_scan_conflict": before.OnScanConflict},
+				"on_vip_scan": before.OnVIPScan, "on_scan_conflict": before.OnScanConflict, "on_session_report": before.OnSessionReport},
 			"after": map[string]any{"name": out.Name, "kinds": out.Kinds, "allowed": out.Allowed,
-				"on_vip_scan": out.OnVIPScan, "on_scan_conflict": out.OnScanConflict},
+				"on_vip_scan": out.OnVIPScan, "on_scan_conflict": out.OnScanConflict, "on_session_report": out.OnSessionReport},
 		})
 	})
 	if err != nil {

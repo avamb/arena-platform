@@ -8523,6 +8523,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/sessions/{session_id}/scan-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the scan log of a date as a CSV file
+         * @description Spec 69 MA-1B. The journal of the door for the date, so the app can
+         *     share it. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+         *     `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+         *     `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+         *     Gate, Controller, Device, Source (`arena_app`, `macs`,
+         *     `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+         *     Besides every record of the app the file has the first admitted scan
+         *     of each ticket that was recorded outside the app. The header is
+         *     localized (`en`, `ru`, `es`); the values stay as the API spells them.
+         *     The e-mail and the phone are never in the file. The Guest column
+         *     (holder name) is present only for a person (never for an API key) and
+         *     only until the names cutoff, two hours after the end of the date;
+         *     after it the column is absent.
+         *
+         *     Only a device of the organizer reads it: a device of a pass answers
+         *     `403 scanner_app.organizer_only`. Authentication: ONLY a scanner
+         *     device token (`scannerDeviceAuth`) and the permission `scan.read`.
+         */
+        get: operations["getScannerAppSessionScanLogCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scanner-app/sessions/{session_id}/copy": {
         parameters: {
             query?: never;
@@ -13404,6 +13440,41 @@ export interface paths {
          *     organization is a 404.
          */
         get: operations["getV1OrganizationsOrgIdSessionsSessionIdGuestListCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/sessions/{session_id}/scan-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scan log of a session as a CSV file
+         * @description Spec 69 MA-1B. The journal of the door for the date, for the web
+         *     event center and the Telegram bot. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+         *     `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+         *     `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+         *     Gate, Controller, Device, Source (`arena_app`, `macs`,
+         *     `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+         *     Besides every record of the app the file has the first admitted scan
+         *     of each ticket that was recorded outside the app. The header is
+         *     localized (`en`, `ru`, `es`); the values stay as the API spells them.
+         *     The e-mail and the phone are never in the file. The Guest column
+         *     (holder name) is present only for a person (never for an API key) and
+         *     only until the names cutoff, two hours after the end of the date;
+         *     after it the column is absent.
+         *
+         *     Requires `scan_event.read` AND `session.read`; a session of another
+         *     organization is a 404.
+         */
+        get: operations["getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv"];
         put?: never;
         post?: never;
         delete?: never;
@@ -43757,6 +43828,8 @@ export interface components {
             on_vip_scan: boolean;
             /** @description The chat hears that a ticket entered twice (an organization chat only; on by default). */
             on_scan_conflict: boolean;
+            /** @description The chat hears the entry report after a date (an organization chat only; on by default). */
+            on_session_report: boolean;
             /** @description The last delivery error reported by Telegram, null after a success. */
             last_error: string | null;
             /**
@@ -43830,6 +43903,8 @@ export interface components {
             on_vip_scan?: boolean;
             /** @description Switch the "ticket entered twice" message on or off. */
             on_scan_conflict?: boolean;
+            /** @description Switch the entry report after a date on or off. */
+            on_session_report?: boolean;
         };
         /** @description The chat was marked deleted. */
         SalesChatDeleted: {
@@ -73907,6 +73982,91 @@ export interface operations {
             };
         };
     };
+    getScannerAppSessionScanLogCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`. */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The CSV attachment, `Content-Disposition: attachment;
+             *     filename="scan-log_<event>_<YYYY-MM-DD>.csv"`.
+             */
+            200: {
+                headers: {
+                    /** @description Number of data rows in the file, the header row not counted. */
+                    "X-Row-Count"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device lacks `scan.read`, its pass is closed (`scanner_app.pass_closed`), or it is a device of a pass (`scanner_app.organizer_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 50 000 lines (`export.too_many_rows`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The log could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getScannerAppSessionCopy: {
         parameters: {
             query?: {
@@ -88492,6 +88652,102 @@ export interface operations {
                 };
             };
             /** @description More than 50 000 active tickets (`export.too_many_rows`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`export.internal`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export queries unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`. */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the organization */
+                org_id: string;
+                /** @description UUIDv7 of the session */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The CSV attachment, `Content-Disposition: attachment;
+             *     filename="scan-log_<event>_<YYYY-MM-DD of the session>.csv"`.
+             */
+            200: {
+                headers: {
+                    /** @description Number of data rows in the file, the header row not counted. */
+                    "X-Row-Count"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description org_id or session_id path parameter is not a valid UUID. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authorization header missing or JWT verification failed. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Actor lacks `scan_event.read` or `session.read`, or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session not found, or not part of this organization (`session.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 50 000 lines (`export.too_many_rows`). */
             413: {
                 headers: {
                     [name: string]: unknown;

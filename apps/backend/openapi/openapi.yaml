@@ -32797,7 +32797,7 @@ components:
     SalesChat:
       type: object
       description: A Telegram chat of the sales bot (sales_notification_subscriptions), as the admin screen shows it.
-      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, on_vip_scan, on_scan_conflict, last_error, bot_removed_at, connected_at, created_at, updated_at]
+      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, on_vip_scan, on_scan_conflict, on_session_report, last_error, bot_removed_at, connected_at, created_at, updated_at]
       properties:
         id:
           type: string
@@ -32837,6 +32837,9 @@ components:
         on_scan_conflict:
           type: boolean
           description: The chat hears that a ticket entered twice (an organization chat only; on by default).
+        on_session_report:
+          type: boolean
+          description: The chat hears the entry report after a date (an organization chat only; on by default).
         last_error:
           type: [string, "null"]
           description: The last delivery error reported by Telegram, null after a success.
@@ -32938,6 +32941,9 @@ components:
         on_scan_conflict:
           type: boolean
           description: Switch the "ticket entered twice" message on or off.
+        on_session_report:
+          type: boolean
+          description: Switch the entry report after a date on or off.
 
     SalesChatDeleted:
       type: object
@@ -62130,6 +62136,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/scanner-app/sessions/{session_id}/scan-log.csv:
+    get:
+      operationId: getScannerAppSessionScanLogCsv
+      summary: Scanner app - the scan log of a date as a CSV file
+      description: |
+        Spec 69 MA-1B. The journal of the door for the date, so the app can
+        share it. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+        `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+        `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+        Gate, Controller, Device, Source (`arena_app`, `macs`,
+        `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+        Besides every record of the app the file has the first admitted scan
+        of each ticket that was recorded outside the app. The header is
+        localized (`en`, `ru`, `es`); the values stay as the API spells them.
+        The e-mail and the phone are never in the file. The Guest column
+        (holder name) is present only for a person (never for an API key) and
+        only until the names cutoff, two hours after the end of the date;
+        after it the column is absent.
+
+        Only a device of the organizer reads it: a device of a pass answers
+        `403 scanner_app.organizer_only`. Authentication: ONLY a scanner
+        device token (`scannerDeviceAuth`) and the permission `scan.read`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: locale
+          in: query
+          required: false
+          description: Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            The CSV attachment, `Content-Disposition: attachment;
+            filename="scan-log_<event>_<YYYY-MM-DD>.csv"`.
+          headers:
+            X-Row-Count:
+              description: Number of data rows in the file, the header row not counted.
+              schema: { type: integer }
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: One line per record.
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The device lacks `scan.read`, its pass is closed (`scanner_app.pass_closed`), or it is a device of a pass (`scanner_app.organizer_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: More than 50 000 lines (`export.too_many_rows`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The log could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/scanner-app/sessions/{session_id}/copy:
     get:
       operationId: getScannerAppSessionCopy
@@ -75969,6 +76063,103 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "413":
           description: More than 50 000 active tickets (`export.too_many_rows`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`export.internal`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Export queries unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/sessions/{session_id}/scan-log.csv:
+    get:
+      operationId: getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv
+      summary: Scan log of a session as a CSV file
+      description: |
+        Spec 69 MA-1B. The journal of the door for the date, for the web
+        event center and the Telegram bot. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+        `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+        `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+        Gate, Controller, Device, Source (`arena_app`, `macs`,
+        `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+        Besides every record of the app the file has the first admitted scan
+        of each ticket that was recorded outside the app. The header is
+        localized (`en`, `ru`, `es`); the values stay as the API spells them.
+        The e-mail and the phone are never in the file. The Guest column
+        (holder name) is present only for a person (never for an API key) and
+        only until the names cutoff, two hours after the end of the date;
+        after it the column is absent.
+
+        Requires `scan_event.read` AND `session.read`; a session of another
+        organization is a 404.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the organization
+          schema: { type: string, format: uuid }
+        - name: session_id
+          in: path
+          required: true
+          description: UUIDv7 of the session
+          schema: { type: string, format: uuid }
+        - name: locale
+          in: query
+          required: false
+          description: Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            The CSV attachment, `Content-Disposition: attachment;
+            filename="scan-log_<event>_<YYYY-MM-DD of the session>.csv"`.
+          headers:
+            X-Row-Count:
+              description: Number of data rows in the file, the header row not counted.
+              schema: { type: integer }
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: One line per record.
+        "400":
+          description: org_id or session_id path parameter is not a valid UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authorization header missing or JWT verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Actor lacks `scan_event.read` or `session.read`, or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session not found, or not part of this organization (`session.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: More than 50 000 lines (`export.too_many_rows`).
           content:
             application/json:
               schema:

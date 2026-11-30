@@ -108,6 +108,8 @@ type Subscription struct {
 	// scan_notice.go (migration 0233); organization chats only.
 	OnVIPScan      bool
 	OnScanConflict bool
+	// OnSessionReport: the report after a date (migration 0234, session_report.go).
+	OnSessionReport bool
 	// Kinds says which announcements the chat hears (KindTickets,
 	// KindShopSale, KindShopDelivery). Empty means tickets only, the meaning of every row created
 	// before migration 0173.
