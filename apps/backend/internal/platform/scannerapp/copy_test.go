@@ -1,6 +1,7 @@
 package scannerapp
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -13,60 +14,188 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/barcodes/ean13"
 )
 
+var testCursorKey = CursorKey([]byte("unit-test-secret"))
+
+func testBinding() cursorBinding {
+	return cursorBinding{key: testCursorKey, deviceID: uuid.New(), sessionID: uuid.New()}
+}
+
+// resign replaces the payload of a signed string and keeps its signature.
+func resign(t *testing.T, s string, edit func(payload string) string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	str := string(raw)
+	i := strings.LastIndexByte(str, ':')
+	return base64.RawURLEncoding.EncodeToString([]byte(edit(str[:i]) + str[i:]))
+}
+
+func TestCursorKey(t *testing.T) {
+	a, b := CursorKey([]byte("one")), CursorKey([]byte("two"))
+	if len(a) != 32 || string(a) == string(b) || string(a) != string(CursorKey([]byte("one"))) {
+		t.Fatalf("CursorKey: %x %x", a, b)
+	}
+}
+
 func TestPageToken_RoundTripAndGarbage(t *testing.T) {
+	b := testBinding()
 	p := pagePos{DownloadID: uuid.New(), LastTicketID: uuid.New()}
-	got, ok := decodePageToken(encodePageToken(p))
-	if !ok || got != p {
-		t.Fatalf("round trip = %+v, %v", got, ok)
+	got, err := decodePageToken(b, encodePageToken(b, p))
+	if err != nil || got != p {
+		t.Fatalf("round trip = %+v, %v", got, err)
 	}
 	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 	for name, s := range map[string]string{
 		"empty":         "",
 		"not base64":    "***",
-		"padded":        base64.URLEncoding.EncodeToString([]byte("p1:" + p.DownloadID.String() + ":" + p.LastTicketID.String() + "x")),
-		"cursor prefix": enc("c1:" + p.DownloadID.String() + ":" + p.LastTicketID.String()),
-		"two parts":     enc("p1:" + p.DownloadID.String()),
-		"four parts":    enc("p1:" + p.DownloadID.String() + ":" + p.LastTicketID.String() + ":x"),
-		"bad uuid":      enc("p1:nope:" + p.LastTicketID.String()),
-		"nil download":  enc("p1:" + uuid.Nil.String() + ":" + p.LastTicketID.String()),
-		"braced uuid":   enc("p1:{" + p.DownloadID.String() + "}:" + p.LastTicketID.String()),
+		"padded":        base64.URLEncoding.EncodeToString([]byte("p2:" + p.DownloadID.String() + ":" + p.LastTicketID.String() + "x")),
+		"unsigned":      enc("p2:" + p.DownloadID.String() + ":" + p.LastTicketID.String()),
+		"cursor prefix": b.sign("c2:" + p.DownloadID.String() + ":" + p.LastTicketID.String()),
+		"two parts":     b.sign("p2:" + p.DownloadID.String()),
+		"four parts":    b.sign("p2:" + p.DownloadID.String() + ":" + p.LastTicketID.String() + ":x"),
+		"bad uuid":      b.sign("p2:nope:" + p.LastTicketID.String()),
+		"nil download":  b.sign("p2:" + uuid.Nil.String() + ":" + p.LastTicketID.String()),
+		"braced uuid":   b.sign("p2:{" + p.DownloadID.String() + "}:" + p.LastTicketID.String()),
 		"too long":      strings.Repeat("A", maxCursorLen+1),
 	} {
-		if _, ok := decodePageToken(s); ok {
-			t.Errorf("%s: decoded %q", name, s)
+		if _, err := decodePageToken(b, s); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %q = %v, want ErrInvalidCursor", name, s, err)
+		}
+	}
+	if _, err := decodePageToken(b, enc("p1:"+p.DownloadID.String()+":"+p.LastTicketID.String())); !errors.Is(err, ErrCopyStale) {
+		t.Errorf("p1 = %v, want ErrCopyStale", err)
+	}
+}
+
+func TestPageToken_Forgery(t *testing.T) {
+	b := testBinding()
+	p := pagePos{DownloadID: uuid.New(), LastTicketID: uuid.New()}
+	tok := encodePageToken(b, p)
+	other := uuid.New().String()
+	for name, s := range map[string]string{
+		"last ticket": resign(t, tok, func(pl string) string { return pl[:len(pl)-36] + other }),
+		"download":    resign(t, tok, func(pl string) string { return "p2:" + other + pl[len("p2:")+36:] }),
+		"other key":   encodePageToken(cursorBinding{key: CursorKey([]byte("x")), deviceID: b.deviceID, sessionID: b.sessionID}, p),
+	} {
+		if _, err := decodePageToken(b, s); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %v, want ErrInvalidCursor", name, err)
+		}
+	}
+	otherDevice := cursorBinding{key: b.key, deviceID: uuid.New(), sessionID: b.sessionID}
+	otherSession := cursorBinding{key: b.key, deviceID: b.deviceID, sessionID: uuid.New()}
+	for name, x := range map[string]cursorBinding{"other device": otherDevice, "other session": otherSession} {
+		if _, err := decodePageToken(x, tok); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %v, want ErrInvalidCursor", name, err)
 		}
 	}
 }
 
 func TestCursor_RoundTripAndGarbage(t *testing.T) {
+	b := testBinding()
 	scope := scopeFingerprint(KindOrganizer, nil, uuid.New(), true, nil, true)
 	c := changeCursor{Xid: 123456789, ID: 42, Issued: time.Unix(1764438000, 0).UTC(), Scope: scope}
-	got, ok := decodeCursor(encodeCursor(c))
-	if !ok || got != c {
-		t.Fatalf("round trip = %+v, %v; want %+v", got, ok, c)
+	got, err := decodeCursor(b, encodeCursor(b, c))
+	if err != nil || got != c {
+		t.Fatalf("round trip = %+v, %v; want %+v", got, err, c)
 	}
 	zero := changeCursor{Xid: 0, ID: 0, Issued: c.Issued, Scope: scope}
-	if got, ok := decodeCursor(encodeCursor(zero)); !ok || got != zero {
-		t.Fatalf("zero position = %+v, %v", got, ok)
+	if got, err := decodeCursor(b, encodeCursor(b, zero)); err != nil || got != zero {
+		t.Fatalf("zero position = %+v, %v", got, err)
+	}
+	if n := len(encodeCursor(b, changeCursor{Xid: 1<<63 - 1, ID: 1<<63 - 1, Issued: c.Issued, Scope: scope})); n > maxCursorLen {
+		t.Fatalf("longest cursor is %d characters, over %d", n, maxCursorLen)
 	}
 	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 	for name, s := range map[string]string{
 		"empty":          "",
-		"page prefix":    enc("p1:1:2:3:" + scope),
-		"negative xid":   enc("c1:-1:2:1764438000:" + scope),
-		"plus sign":      enc("c1:+1:2:1764438000:" + scope),
-		"leading zero":   enc("c1:01:2:1764438000:" + scope),
-		"zero issued":    enc("c1:1:2:0:" + scope),
-		"overflow":       enc("c1:99999999999999999999:2:1764438000:" + scope),
-		"short scope":    enc("c1:1:2:1764438000:abc"),
-		"upper scope":    enc("c1:1:2:1764438000:" + strings.ToUpper(scope)),
-		"missing part":   enc("c1:1:2:" + scope),
-		"extra part":     enc("c1:1:2:1764438000:" + scope + ":x"),
-		"not base64 url": "c1:1:2",
+		"unsigned":       enc("c2:1:2:1764438000:" + scope),
+		"page prefix":    b.sign("p2:1:2:3:" + scope),
+		"negative xid":   b.sign("c2:-1:2:1764438000:" + scope),
+		"plus sign":      b.sign("c2:+1:2:1764438000:" + scope),
+		"leading zero":   b.sign("c2:01:2:1764438000:" + scope),
+		"zero issued":    b.sign("c2:1:2:0:" + scope),
+		"overflow":       b.sign("c2:99999999999999999999:2:1764438000:" + scope),
+		"short scope":    b.sign("c2:1:2:1764438000:abc"),
+		"upper scope":    b.sign("c2:1:2:1764438000:" + strings.ToUpper(scope)),
+		"missing part":   b.sign("c2:1:2:" + scope),
+		"extra part":     b.sign("c2:1:2:1764438000:" + scope + ":x"),
+		"not base64 url": "c2:1:2",
 	} {
-		if _, ok := decodeCursor(s); ok {
-			t.Errorf("%s: decoded %q", name, s)
+		if _, err := decodeCursor(b, s); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %q = %v, want ErrInvalidCursor", name, s, err)
 		}
+	}
+	if _, err := decodeCursor(b, enc("c1:1:2:1764438000:"+scope)); !errors.Is(err, ErrCopyStale) {
+		t.Errorf("c1 = %v, want ErrCopyStale", err)
+	}
+}
+
+func TestCursor_Forgery(t *testing.T) {
+	b := testBinding()
+	scope := scopeFingerprint(KindOrganizer, nil, b.sessionID, true, nil, true)
+	c := changeCursor{Xid: 1000, ID: 42, Issued: time.Unix(1764438000, 0).UTC(), Scope: scope}
+	cur := encodeCursor(b, c)
+	for name, s := range map[string]string{
+		"issued": resign(t, cur, func(string) string { return "c2:1000:42:1764999999:" + scope }),
+		"xid":    resign(t, cur, func(string) string { return "c2:999:42:1764438000:" + scope }),
+		"id":     resign(t, cur, func(string) string { return "c2:1000:1:1764438000:" + scope }),
+	} {
+		if _, err := decodeCursor(b, s); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %v, want ErrInvalidCursor", name, err)
+		}
+	}
+	otherDevice := cursorBinding{key: b.key, deviceID: uuid.New(), sessionID: b.sessionID}
+	otherSession := cursorBinding{key: b.key, deviceID: b.deviceID, sessionID: uuid.New()}
+	for name, x := range map[string]cursorBinding{"other device": otherDevice, "other session": otherSession} {
+		if _, err := decodeCursor(x, cur); !errors.Is(err, ErrInvalidCursor) {
+			t.Errorf("%s: %v, want ErrInvalidCursor", name, err)
+		}
+	}
+}
+
+func TestReadCursor_IssuedInTheFuture(t *testing.T) {
+	b := testBinding()
+	now := time.Unix(1764438000, 0).UTC()
+	scope := scopeFingerprint(KindOrganizer, nil, b.sessionID, true, nil, true)
+	at := func(issued time.Time) string {
+		return encodeCursor(b, changeCursor{Xid: 1, ID: 1, Issued: issued, Scope: scope})
+	}
+	if _, err := readCursor(b, at(now.Add(CopyCursorFutureSkew+time.Second)), now); !errors.Is(err, ErrInvalidCursor) {
+		t.Errorf("issued more than the skew ahead: %v, want ErrInvalidCursor", err)
+	}
+	if _, err := readCursor(b, at(now.Add(CopyCursorFutureSkew)), now); err != nil {
+		t.Errorf("issued exactly the skew ahead: %v", err)
+	}
+	if _, err := readCursor(b, at(now.Add(-time.Hour)), now); err != nil {
+		t.Errorf("issued an hour ago: %v", err)
+	}
+	old := base64.RawURLEncoding.EncodeToString([]byte("c1:1:0:1764438000:" + scope))
+	if _, err := readCursor(b, old, now); !errors.Is(err, ErrCopyStale) {
+		t.Errorf("c1 cursor: %v, want ErrCopyStale", err)
+	}
+}
+
+// The refusals below come before any database read: db is nil.
+func TestCopyAndChanges_RefuseBeforeReading(t *testing.T) {
+	ctx := context.Background()
+	d := Device{ID: uuid.New(), OrgID: uuid.New(), Kind: KindOrganizer}
+	session := uuid.New()
+	now := time.Unix(1764438000, 0).UTC()
+	if _, err := Changes(ctx, nil, nil, d, session, "x", 0, now, nil); err == nil || errors.Is(err, ErrInvalidCursor) {
+		t.Errorf("Changes without a key: %v", err)
+	}
+	if _, err := CopyPage(ctx, nil, nil, d, session, "", 0, now, ScanSinks{}); err == nil {
+		t.Errorf("CopyPage without a key: no error")
+	}
+	tok := encodePageToken(cursorBinding{key: testCursorKey, deviceID: d.ID, sessionID: uuid.New()}, pagePos{DownloadID: uuid.New(), LastTicketID: uuid.New()})
+	if _, err := CopyPage(ctx, nil, testCursorKey, d, session, tok, 0, now, ScanSinks{}); !errors.Is(err, ErrInvalidCursor) {
+		t.Errorf("page token of another session: %v, want ErrInvalidCursor", err)
+	}
+	oldTok := base64.RawURLEncoding.EncodeToString([]byte("p1:" + uuid.New().String() + ":" + uuid.New().String()))
+	if _, err := CopyPage(ctx, nil, testCursorKey, d, session, oldTok, 0, now, ScanSinks{}); !errors.Is(err, ErrCopyStale) {
+		t.Errorf("p1 page token: %v, want ErrCopyStale", err)
 	}
 }
 

@@ -262,7 +262,7 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		RequestID: logging.RequestID(ctx), TraceID: logging.TraceID(ctx),
 		IP: httputil.TrustedClientIP(r, h.TrustedProxies), Logger: h.Logger,
 	}
-	page, err := scannerapp.CopyPage(ctx, h.Pool, d, sessionID, strings.TrimSpace(r.URL.Query().Get("page_token")),
+	page, err := scannerapp.CopyPage(ctx, h.Pool, h.CursorKey, d, sessionID, strings.TrimSpace(r.URL.Query().Get("page_token")),
 		queryLimit(r), h.now(), sinks)
 	if err != nil {
 		if !h.copyRefusal(w, r, err) {
@@ -302,7 +302,7 @@ func (h *Handler) HandleChanges(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, "scanner_app.invalid_cursor", "after is required; download the copy again")
 		return
 	}
-	cs, err := scannerapp.Changes(r.Context(), h.Pool, d, sessionID, after, queryLimit(r), h.now(), h.Logger)
+	cs, err := scannerapp.Changes(r.Context(), h.Pool, h.CursorKey, d, sessionID, after, queryLimit(r), h.now(), h.Logger)
 	if err != nil {
 		if !h.copyRefusal(w, r, err) {
 			h.copyFailed(w, r, err)

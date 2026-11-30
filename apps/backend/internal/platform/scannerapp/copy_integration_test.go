@@ -15,7 +15,6 @@ package scannerapp_test
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"log/slog"
 	"strings"
@@ -180,7 +179,7 @@ func journalSince(t *testing.T, pool *pgxpool.Pool, session uuid.UUID, mark int6
 func drain(t *testing.T, pool *pgxpool.Pool, d scannerapp.Device, session uuid.UUID, cursor string, now time.Time) string {
 	t.Helper()
 	for i := 0; i < 100; i++ {
-		cs, err := scannerapp.Changes(context.Background(), pool, d, session, cursor, 0, now, nil)
+		cs, err := scannerapp.Changes(context.Background(), pool, copyKey, d, session, cursor, 0, now, nil)
 		if err != nil {
 			t.Fatalf("Changes: %v", err)
 		}
@@ -215,7 +214,7 @@ func newWatch(t *testing.T, pool *pgxpool.Pool, d scannerapp.Device, session uui
 
 func (w *changeWatch) read(now time.Time) scannerapp.ChangeSet {
 	w.t.Helper()
-	cs, err := scannerapp.Changes(context.Background(), w.pool, w.d, w.session, w.cursor, 0, now, nil)
+	cs, err := scannerapp.Changes(context.Background(), w.pool, copyKey, w.d, w.session, w.cursor, 0, now, nil)
 	if err != nil {
 		w.t.Fatalf("Changes: %v", err)
 	}
@@ -259,7 +258,7 @@ func TestCopyJournal_OutOfOrderCommits_LiveDB(t *testing.T) {
 	d := f.organizerDev(t, now)
 	t1, _ := f.ticket(t, f.session, &f.tier, "")
 	t2, _ := f.ticket(t, f.session, &f.tier, "")
-	cp, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 0, now, scannerapp.ScanSinks{})
+	cp, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 0, now, scannerapp.ScanSinks{})
 	if err != nil {
 		t.Fatalf("CopyPage: %v", err)
 	}
@@ -308,7 +307,7 @@ func TestCopyJournal_OutOfOrderCommits_LiveDB(t *testing.T) {
 	// The row of B waits behind the open A: a reader two minutes later warns.
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	if _, err := scannerapp.Changes(ctx, pool, d, f.session, w.cursor, 0, testNow().Add(2*time.Minute), logger); err != nil {
+	if _, err := scannerapp.Changes(ctx, pool, copyKey, d, f.session, w.cursor, 0, testNow().Add(2*time.Minute), logger); err != nil {
 		t.Fatalf("Changes later: %v", err)
 	}
 	if !strings.Contains(logs.String(), "held back") || !strings.Contains(logs.String(), f.session.String()) {
@@ -524,7 +523,7 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 	}
 
 	t.Run("pass of one category", func(t *testing.T) {
-		cp, err := scannerapp.CopyPage(ctx, pool, pass, f.session, "", 0, now, sinks)
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, "", 0, now, sinks)
 		if err != nil {
 			t.Fatalf("CopyPage: %v", err)
 		}
@@ -583,7 +582,7 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		}
 	})
 	t.Run("organizer sees the whole date with names", func(t *testing.T) {
-		cp, err := scannerapp.CopyPage(ctx, pool, org, f.session, "", 0, now, scannerapp.ScanSinks{})
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, "", 0, now, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatalf("CopyPage: %v", err)
 		}
@@ -596,7 +595,7 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		}
 		// Names end at names_erase_at.
 		later := cp.NamesEraseAt
-		cp2, err := scannerapp.CopyPage(ctx, pool, org, f.session, "", 0, later, scannerapp.ScanSinks{})
+		cp2, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, "", 0, later, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatalf("CopyPage after names_erase_at: %v", err)
 		}
@@ -608,7 +607,7 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		seen := map[uuid.UUID]bool{}
 		token, cursor := "", ""
 		for page := 0; ; page++ {
-			cp, err := scannerapp.CopyPage(ctx, pool, org, f.session, token, 1, now, scannerapp.ScanSinks{})
+			cp, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, token, 1, now, scannerapp.ScanSinks{})
 			if err != nil {
 				t.Fatalf("page %d: %v", page, err)
 			}
@@ -641,33 +640,33 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 			t.Fatalf("pages gave %d tickets", len(seen))
 		}
 		// A page token of another device, or of another date, is invalid.
-		first, err := scannerapp.CopyPage(ctx, pool, org, f.session, "", 1, now, scannerapp.ScanSinks{})
+		first, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, "", 1, now, scannerapp.ScanSinks{})
 		if err != nil || first.NextPageToken == nil {
 			t.Fatalf("first page: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, pass, f.session, *first.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, *first.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
 			t.Fatalf("token of another device: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, org, f.session2, *first.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session2, *first.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
 			t.Fatalf("token of another date: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, org, f.session, "garbage", 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, "garbage", 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrInvalidCursor) {
 			t.Fatalf("garbage token: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, org, f.session, *first.NextPageToken, 1, now.Add(time.Hour+time.Second), scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, org, f.session, *first.NextPageToken, 1, now.Add(time.Hour+time.Second), scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
 			t.Fatalf("token of a download older than an hour: %v", err)
 		}
 	})
 	t.Run("dates the device does not see", func(t *testing.T) {
-		if _, err := scannerapp.CopyPage(ctx, pool, pass, f.session2, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session2, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
 			t.Fatalf("date not of the pass: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, org, other.session, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, org, other.session, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
 			t.Fatalf("date of another organization: %v", err)
 		}
 	})
 	t.Run("changes arrive by the cursor", func(t *testing.T) {
-		cp, err := scannerapp.CopyPage(ctx, pool, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -708,28 +707,31 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		}
 	})
 	t.Run("stale and invalid cursors", func(t *testing.T) {
-		cp, err := scannerapp.CopyPage(ctx, pool, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := scannerapp.Changes(ctx, pool, pass, f.session, "nope", 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, pass, f.session, "nope", 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
 			t.Fatalf("garbage cursor: %v", err)
 		}
-		if _, err := scannerapp.Changes(ctx, pool, pass, f.session, "", 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, pass, f.session, "", 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
 			t.Fatalf("empty cursor: %v", err)
 		}
-		if _, err := scannerapp.Changes(ctx, pool, pass, f.session, cp.Cursor, 0, now.Add(24*time.Hour+time.Minute), nil); !errors.Is(err, scannerapp.ErrCopyStale) {
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, pass, f.session, cp.Cursor, 0, now.Add(24*time.Hour+time.Minute), nil); !errors.Is(err, scannerapp.ErrCopyStale) {
 			t.Fatalf("cursor older than a day: %v", err)
 		}
-		if _, err := scannerapp.Changes(ctx, pool, org, f.session, cp.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
-			t.Fatalf("cursor of another scope: %v", err)
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, org, f.session, cp.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+			t.Fatalf("cursor of another device: %v", err)
+		}
+		if _, err := scannerapp.Changes(ctx, pool, scannerapp.CursorKey([]byte("another secret")), pass, f.session, cp.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrInvalidCursor) {
+			t.Fatalf("cursor signed with another key: %v", err)
 		}
 		// The pass gets a second category: the scope changed.
 		mustExec(t, pool, `INSERT INTO scanner_pass_tiers (pass_id, session_id, tier_id) VALUES ($1, $2, $3)`, passID, f.session, tier2)
-		if _, err := scannerapp.Changes(ctx, pool, pass, f.session, cp.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, pass, f.session, cp.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
 			t.Fatalf("after a category was added: %v", err)
 		}
-		cp2, err := scannerapp.CopyPage(ctx, pool, pass, f.session, "", 1, now, scannerapp.ScanSinks{})
+		cp2, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, "", 1, now, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -738,16 +740,16 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		}
 		// Names turned on: stale again, the page token too.
 		mustExec(t, pool, `UPDATE scanner_passes SET show_guest_names = true WHERE id = $1`, passID)
-		if _, err := scannerapp.Changes(ctx, pool, pass, f.session, cp2.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
+		if _, err := scannerapp.Changes(ctx, pool, copyKey, pass, f.session, cp2.Cursor, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
 			t.Fatalf("after names were turned on: %v", err)
 		}
 		if cp2.NextPageToken == nil {
 			t.Fatal("no second page")
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, pass, f.session, *cp2.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, *cp2.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
 			t.Fatalf("page token after names were turned on: %v", err)
 		}
-		cp3, err := scannerapp.CopyPage(ctx, pool, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
+		cp3, err := scannerapp.CopyPage(ctx, pool, copyKey, pass, f.session, "", 0, now, scannerapp.ScanSinks{})
 		if err != nil || !cp3.NamesIncluded {
 			t.Fatalf("copy with names: %v, %v", cp3.NamesIncluded, err)
 		}
@@ -757,12 +759,12 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		d := c.organizerDev(t, now)
 		var err error
 		for i := 0; i < scannerapp.CopyDownloadsPerWindow; i++ {
-			if _, err = scannerapp.CopyPage(ctx, pool, d, c.session, "", 0, now.Add(time.Duration(i)*time.Minute), scannerapp.ScanSinks{}); err != nil {
+			if _, err = scannerapp.CopyPage(ctx, pool, copyKey, d, c.session, "", 0, now.Add(time.Duration(i)*time.Minute), scannerapp.ScanSinks{}); err != nil {
 				t.Fatalf("download %d: %v", i+1, err)
 			}
 		}
 		at := now.Add(30 * time.Minute)
-		_, err = scannerapp.CopyPage(ctx, pool, d, c.session, "", 0, at, scannerapp.ScanSinks{})
+		_, err = scannerapp.CopyPage(ctx, pool, copyKey, d, c.session, "", 0, at, scannerapp.ScanSinks{})
 		var tm *scannerapp.TooManyDownloadsError
 		if !errors.As(err, &tm) || !errors.Is(err, scannerapp.ErrTooManyDownloads) {
 			t.Fatalf("download 11: %v", err)
@@ -772,10 +774,10 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 		}
 		// Another date of the same device is not limited; the first download
 		// leaves the window after an hour.
-		if _, err := scannerapp.CopyPage(ctx, pool, d, c.session2, "", 0, at, scannerapp.ScanSinks{}); err != nil {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, d, c.session2, "", 0, at, scannerapp.ScanSinks{}); err != nil {
 			t.Fatalf("another date: %v", err)
 		}
-		if _, err := scannerapp.CopyPage(ctx, pool, d, c.session, "", 0, now.Add(time.Hour+time.Second), scannerapp.ScanSinks{}); err != nil {
+		if _, err := scannerapp.CopyPage(ctx, pool, copyKey, d, c.session, "", 0, now.Add(time.Hour+time.Second), scannerapp.ScanSinks{}); err != nil {
 			t.Fatalf("after the first left the window: %v", err)
 		}
 	})
@@ -812,7 +814,7 @@ func TestPurgeCopyJournal_LiveDB(t *testing.T) {
 	f := newCopyFix(t, pool)
 	d := f.organizerDev(t, now)
 	ticket, _ := f.ticket(t, f.session, nil, "")
-	if _, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 0, now, scannerapp.ScanSinks{}); err != nil {
+	if _, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 0, now, scannerapp.ScanSinks{}); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, pool, `UPDATE scanner_copy_journal SET created_at = now() - interval '8 days' WHERE ticket_id = $1`, ticket)
@@ -835,19 +837,18 @@ func TestPurgeCopyJournal_LiveDB(t *testing.T) {
 	}
 }
 
-// forgeCursorXid returns the cursor with its transaction id replaced.
-func forgeCursorXid(t *testing.T, cursor string, xid string) string {
+// copyKey signs the page tokens and cursors of these tests.
+var copyKey = scannerapp.CursorKey([]byte("integration-test-secret"))
+
+// forgeCursorXid returns the cursor of d on session with its transaction id
+// replaced, signed again with copyKey.
+func forgeCursorXid(t *testing.T, d scannerapp.Device, session uuid.UUID, cursor string, xid int64) string {
 	t.Helper()
-	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	out, err := scannerapp.ResignCursorXidForTest(copyKey, d, session, cursor, xid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parts := strings.Split(string(b), ":")
-	if len(parts) != 5 {
-		t.Fatalf("cursor parts %v", parts)
-	}
-	parts[1] = xid
-	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join(parts, ":")))
+	return out
 }
 
 func TestCopy_XidFromAnotherLifeIsStale_LiveDB(t *testing.T) {
@@ -858,21 +859,21 @@ func TestCopy_XidFromAnotherLifeIsStale_LiveDB(t *testing.T) {
 	d := f.organizerDev(t, now)
 	f.ticket(t, f.session, &f.tier, "")
 	f.ticket(t, f.session, &f.tier, "")
-	cp, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 1, now, scannerapp.ScanSinks{})
+	cp, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 1, now, scannerapp.ScanSinks{})
 	if err != nil || cp.NextPageToken == nil {
 		t.Fatalf("CopyPage: %v", err)
 	}
 	// A cursor of a database restored from a dump: its xid is ahead of the server.
-	forged := forgeCursorXid(t, cp.Cursor, "900000000000")
-	if _, err := scannerapp.Changes(ctx, pool, d, f.session, forged, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
+	forged := forgeCursorXid(t, d, f.session, cp.Cursor, 900000000000)
+	if _, err := scannerapp.Changes(ctx, pool, copyKey, d, f.session, forged, 0, now, nil); !errors.Is(err, scannerapp.ErrCopyStale) {
 		t.Fatalf("cursor with a future xid: %v", err)
 	}
-	if _, err := scannerapp.Changes(ctx, pool, d, f.session, cp.Cursor, 0, now, nil); err != nil {
+	if _, err := scannerapp.Changes(ctx, pool, copyKey, d, f.session, cp.Cursor, 0, now, nil); err != nil {
 		t.Fatalf("the honest cursor: %v", err)
 	}
 	// The same for the horizon of the download behind a page token.
 	mustExec(t, pool, `UPDATE scanner_copy_downloads SET horizon = '900000000000'::xid8 WHERE device_id = $1`, d.ID)
-	if _, err := scannerapp.CopyPage(ctx, pool, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
+	if _, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrCopyStale) {
 		t.Fatalf("page token with a future horizon: %v", err)
 	}
 	t.Cleanup(func() { mustExec(t, pool, `DELETE FROM scanner_copy_downloads WHERE device_id = $1`, d.ID) })
@@ -893,7 +894,7 @@ func TestCopy_ParallelFirstPagesKeepTheLimit_LiveDB(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = scannerapp.CopyPage(ctx, pool, d, f.session, "", 0, now, scannerapp.ScanSinks{})
+			_, errs[i] = scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 0, now, scannerapp.ScanSinks{})
 		}()
 	}
 	wg.Wait()
@@ -934,13 +935,13 @@ func TestCopyJournal_TransactionOpenDuringTheDownload_LiveDB(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE tickets SET vip = true WHERE id = $1`, ids[2]); err != nil {
 		t.Fatal(err)
 	}
-	cp, err := scannerapp.CopyPage(ctx, pool, d, f.session, "", 1, now, scannerapp.ScanSinks{})
+	cp, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 1, now, scannerapp.ScanSinks{})
 	if err != nil {
 		t.Fatalf("CopyPage: %v", err)
 	}
 	seen := len(cp.Tickets)
 	for cp.NextPageToken != nil {
-		next, err := scannerapp.CopyPage(ctx, pool, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{})
+		next, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, *cp.NextPageToken, 1, now, scannerapp.ScanSinks{})
 		if err != nil {
 			t.Fatalf("next page: %v", err)
 		}

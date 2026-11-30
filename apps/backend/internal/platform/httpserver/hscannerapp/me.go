@@ -45,6 +45,9 @@ type Handler struct {
 	TrustedProxies int
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// CursorKey signs the page tokens and cursors of the offline copy
+	// (scannerapp.CursorKey); empty answers the copy routes 500.
+	CursorKey []byte
 }
 
 // New builds a Handler. db may be nil: every route then answers 503.
@@ -64,12 +67,15 @@ type Deps struct {
 	APIBaseURL     string
 	TrustedProxies int
 	Now            func() time.Time
+	// CursorKey signs the page tokens and cursors of the offline copy.
+	CursorKey []byte
 }
 
 // Configure sets the dependencies of the MA-11 / MA-12 routes and returns h.
 func (h *Handler) Configure(d Deps) *Handler {
 	h.Pool, h.Audit, h.Perms, h.Outbox = d.Pool, d.Audit, d.Perms, d.Outbox
 	h.APIBaseURL, h.TrustedProxies, h.Now = d.APIBaseURL, d.TrustedProxies, d.Now
+	h.CursorKey = d.CursorKey
 	return h
 }
 

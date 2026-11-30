@@ -90,12 +90,16 @@ const AuditActionCopyDownloaded = "v1.scanner_app.copy_downloaded"
 
 // Copy refusals.
 var (
-	// ErrInvalidCursor: a page token or a cursor cannot be read, or the page
-	// token is not of a download of this device on this date. The phone
-	// downloads the copy again.
+	// ErrInvalidCursor: a page token or a cursor cannot be read, its
+	// signature does not verify for this device on this date, the page token
+	// is not of a download of this device on this date, or the cursor is
+	// issued later than now plus CopyCursorFutureSkew. The phone downloads
+	// the copy again.
 	ErrInvalidCursor = errors.New("scannerapp: invalid copy cursor")
-	// ErrCopyStale: the cursor is older than CopyCursorTTL, the download of
-	// a page token older than CopyPageTokenTTL, or the scope of the device on
+	// ErrCopyStale: the cursor is older than CopyCursorTTL, the page token
+	// or the cursor is of the unsigned format of an earlier version, the
+	// download of a page token older than CopyPageTokenTTL, or the scope of
+	// the device on
 	// the date changed (categories, the right to names). The phone downloads
 	// the copy again.
 	ErrCopyStale = errors.New("scannerapp: copy is stale")
@@ -318,16 +322,21 @@ func downloadRetryAfter(started, now time.Time) time.Duration {
 // pageToken it opens a download (the limit, then the download row and its
 // audit row in one transaction of db); with it, it continues that download.
 // limit is the number of tickets on the page (see CopyPageDefault). now is
-// the server clock. Refusals: ErrSessionNotFound, ErrInvalidCursor,
-// ErrCopyStale, *TooManyDownloadsError.
-func CopyPage(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, pageToken string, limit int, now time.Time, sinks ScanSinks) (Copy, error) {
+// the server clock. key signs the page tokens and the cursor (see
+// CursorKey); it must not be empty. Refusals: ErrSessionNotFound,
+// ErrInvalidCursor, ErrCopyStale, *TooManyDownloadsError.
+func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.UUID, pageToken string, limit int, now time.Time, sinks ScanSinks) (Copy, error) {
+	if len(key) == 0 {
+		return Copy{}, errNoCursorKey
+	}
+	bind := cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}
 	now = now.UTC().Truncate(time.Microsecond)
 	limit = clampLimit(limit, CopyPageDefault, CopyPageMax)
 	var tok pagePos
 	if pageToken != "" {
-		var ok bool
-		if tok, ok = decodePageToken(pageToken); !ok {
-			return Copy{}, ErrInvalidCursor
+		var err error
+		if tok, err = decodePageToken(bind, pageToken); err != nil {
+			return Copy{}, err
 		}
 	}
 	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
@@ -365,13 +374,13 @@ func CopyPage(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, pageT
 		return Copy{}, fmt.Errorf("scannerapp: read copy tickets: %w", err)
 	}
 	out := Copy{
-		ServerTime: now, SessionID: sessionID, Cursor: encodeCursor(cur),
+		ServerTime: now, SessionID: sessionID, Cursor: encodeCursor(bind, cur),
 		ValidUntil: sc.validUntil(now), NamesEraseAt: sc.namesEraseAt(), NamesIncluded: names,
 		Session: sc.session(), Samples: []string{},
 	}
 	if len(rows) > limit {
 		rows = rows[:limit]
-		next := encodePageToken(pagePos{DownloadID: tok.DownloadID, LastTicketID: rows[len(rows)-1].TicketID})
+		next := encodePageToken(bind, pagePos{DownloadID: tok.DownloadID, LastTicketID: rows[len(rows)-1].TicketID})
 		out.NextPageToken = &next
 	}
 	if out.Tickets, err = loadCopyTickets(ctx, q, d.OrgID, sc, rows); err != nil {
@@ -466,19 +475,29 @@ func openDownload(ctx context.Context, db TxDB, d Device, sc copyScope, sessionI
 // (at most limit rows, see ChangesDefault), the tickets no longer in the
 // copy of d, the sample codes when they changed, and the new cursor. now is
 // the server clock; logger gets the warning of a journal held back (nil:
-// slog.Default()). Refusals: ErrInvalidCursor, ErrSessionNotFound,
+// slog.Default()); key verifies and signs the cursor (see CursorKey) and
+// must not be empty. Refusals: ErrInvalidCursor, ErrSessionNotFound,
 // ErrCopyStale.
-func Changes(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, after string, limit int, now time.Time, logger *slog.Logger) (ChangeSet, error) {
+func Changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.UUID, after string, limit int, now time.Time, logger *slog.Logger) (ChangeSet, error) {
+	if len(key) == 0 {
+		return ChangeSet{}, errNoCursorKey
+	}
+	bind := cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}
 	now = now.UTC().Truncate(time.Microsecond)
 	if logger == nil {
 		logger = slog.Default()
 	}
 	limit = clampLimit(limit, ChangesDefault, ChangesMax)
-	cur, ok := decodeCursor(after)
-	if !ok {
+	if after == "" {
 		return ChangeSet{}, ErrInvalidCursor
 	}
+	// A date the device does not see is ErrSessionNotFound whatever the
+	// cursor is.
 	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	cur, err := readCursor(bind, after, now)
 	if err != nil {
 		return ChangeSet{}, err
 	}
@@ -550,7 +569,7 @@ func Changes(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, after 
 		last := rows[len(rows)-1]
 		next.Xid, next.ID = last.Xid, last.ID
 	}
-	out.Cursor = encodeCursor(next)
+	out.Cursor = encodeCursor(bind, next)
 	if !hasMore {
 		oldest, err := q.ScannerCopyJournalOldestWaiting(ctx, sessionID, next.Xid, next.ID)
 		if err != nil {
@@ -562,6 +581,19 @@ func Changes(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, after 
 		}
 	}
 	return out, nil
+}
+
+// readCursor decodes and verifies the cursor after of bind and refuses one
+// issued later than now plus CopyCursorFutureSkew (ErrInvalidCursor).
+func readCursor(bind cursorBinding, after string, now time.Time) (changeCursor, error) {
+	cur, err := decodeCursor(bind, after)
+	if err != nil {
+		return changeCursor{}, err
+	}
+	if cur.Issued.After(now.Add(CopyCursorFutureSkew)) {
+		return changeCursor{}, ErrInvalidCursor
+	}
+	return cur, nil
 }
 
 // checkXidKnown refuses ErrCopyStale for a transaction id the server has not
