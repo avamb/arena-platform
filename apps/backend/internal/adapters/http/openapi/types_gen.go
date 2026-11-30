@@ -19715,6 +19715,27 @@ type ScannerAppSessionOne struct {
 	VenueTimezone *string `json:"venue_timezone"`
 }
 
+// ScannerAppSocketMessage One message of the hint socket `GET /v1/scanner-app/ws`.
+type ScannerAppSocketMessage struct {
+	// SessionId The date whose changes to ask; only with `type` `changes`.
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// Type `changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone.
+	Type string `json:"type"`
+}
+
+// ScannerAppSocketTicket Body of `POST /v1/scanner-app/ws-ticket`.
+type ScannerAppSocketTicket struct {
+	// ExpiresAt When the ticket stops opening a socket, in UTC.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// ExpiresInSeconds The life of the ticket, in seconds (30).
+	ExpiresInSeconds int `json:"expires_in_seconds"`
+
+	// Ticket The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`.
+	Ticket string `json:"ticket"`
+}
+
 // ScannerAppTokenPair A new token pair of a device. Both tokens replace the old ones.
 type ScannerAppTokenPair struct {
 	// AccessExpiresAt When the new access token stops working, in UTC.
@@ -28969,6 +28990,12 @@ type GetScannerAppSessionCopyParams struct {
 
 	// Limit Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// OpenScannerAppSocketParams defines parameters for OpenScannerAppSocket.
+type OpenScannerAppSocketParams struct {
+	// Ticket The one-time ticket of `POST /v1/scanner-app/ws-ticket`.
+	Ticket string `form:"ticket" json:"ticket"`
 }
 
 // PostV1ServiceAnalyticsContactCodesParams defines parameters for PostV1ServiceAnalyticsContactCodes.

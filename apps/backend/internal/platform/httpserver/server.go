@@ -119,6 +119,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if aerr := s.closeAnalytics(ctx); aerr != nil {
 		s.logger.Warn("analytics: flush at shutdown incomplete", "error", aerr.Error())
 	}
+	// Hijacked sockets are not drained by srv.Shutdown: close them here.
+	s.closeScannerHub()
 	s.logger.Info("shutdown complete")
 	return err
 }

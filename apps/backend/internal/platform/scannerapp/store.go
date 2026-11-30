@@ -160,6 +160,20 @@ func Authenticate(ctx context.Context, db gen.DBTX, raw string, now time.Time) (
 	if err != nil {
 		return Device{}, fmt.Errorf("scannerapp: read device: %w", err)
 	}
+	d, err := deviceFromRow(row, now)
+	if err != nil {
+		return Device{}, err
+	}
+	if !row.AccessExpiresAt.After(now) {
+		return Device{}, ErrExpired
+	}
+	return d, nil
+}
+
+// deviceFromRow is the device of a read row, refused when it is revoked
+// (ErrRevoked) or its right to scan ended (ErrAccessEnded). It does not look
+// at the access token: Authenticate does, the socket (DeviceByID) does not.
+func deviceFromRow(row gen.ScannerDeviceAuthRow, now time.Time) (Device, error) {
 	if row.Revoked {
 		return Device{}, ErrRevoked
 	}
@@ -201,9 +215,6 @@ func Authenticate(ctx context.Context, db gen.DBTX, raw string, now time.Time) (
 		d.Kind = KindPass
 	default:
 		return Device{}, ErrAccessEnded
-	}
-	if !row.AccessExpiresAt.After(now) {
-		return Device{}, ErrExpired
 	}
 	return d, nil
 }

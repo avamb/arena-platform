@@ -319,6 +319,7 @@ defaults to `true` (dev tokens accepted by the api). Each binary then logs a
 | `APP_NAME`, `APP_VERSION`, `APP_COMMIT`, `LOG_LEVEL` | ● | ● | ● | ● |
 | `LOG_FORMAT` (`json` in production) | ● | ● | ● | ● |
 | `DB_POOL_MIN_CONNS`, `DB_POOL_MAX_CONNS`, `DB_POOL_MAX_CONN_LIFETIME`, `DB_POOL_MAX_CONN_IDLE_TIME` | ● | ● | ● | ● |
+| `SCANNER_LISTEN_DATABASE_URL` (direct DSN for the LISTEN of the scanner app hint socket; set it when `DATABASE_URL` goes through a transaction-mode pooler, empty = `DATABASE_URL`) | ● | — | — | — |
 | `DEFAULT_LOCALE`, `ACTIVE_LOCALES` | ● | ● | — | — |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` | ● | ● | — | — |
 | `SHUTDOWN_TIMEOUT` | ● | ● | — | — |

@@ -8602,6 +8602,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/ws-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app - a one-time ticket to open the hint socket
+         * @description Spec 69 section 5.3 (MA-16). Returns a one-time ticket for
+         *     `GET /v1/scanner-app/ws?ticket=...`, so the device token never goes
+         *     into a URL. The ticket lives 30 seconds and opens one socket at most:
+         *     the connect deletes it whatever happens next. Only its SHA-256 is
+         *     stored. A device may hold 10 unused tickets at once.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        post: operations["createScannerAppSocketTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the hint socket (WebSocket)
+         * @description Spec 69 section 5.3 (MA-16). A WebSocket upgrade; the only credential
+         *     is the one-time `ticket` of `POST /v1/scanner-app/ws-ticket` (no
+         *     Authorization header). The socket goes only DOWN; each text frame is
+         *     one `ScannerAppSocketMessage`:
+         *
+         *     - `{"type":"changes","session_id":"..."}` - the change journal of a
+         *       date the device sees got new rows (a scan on another device, a
+         *       ticket sold, cancelled, refunded, reissued...). The phone asks
+         *       `GET /v1/scanner-app/sessions/{session_id}/changes` with its
+         *       cursor. The server reads the journal about once a second and hints
+         *       a change once the change route can return it (the transaction that
+         *       made it ended); at most one hint per date every half second. The
+         *       message never carries a guest name, a code or ticket data.
+         *     - `{"type":"ping"}` - every 25 seconds. The server also sends a
+         *       protocol ping and closes a socket that does not answer it.
+         *     - `{"type":"revoked"}` - the device was revoked or lost the right to
+         *       scan; the socket closes with code 4401. The phone acts as on
+         *       `401 scanner_app.device_revoked`.
+         *     - `{"type":"pass_closed"}` - the pass of the device closed; the
+         *       socket closes with code 4403. The phone acts as on
+         *       `403 scanner_app.pass_closed`.
+         *
+         *     The socket hears only the dates the device sees now (the filter of
+         *     `GET /v1/scanner-app/sessions/{session_id}`); a change of the device
+         *     or of its pass is applied within seconds. A device keeps at most 3
+         *     sockets on one server: a fourth closes the oldest with code 4409.
+         *     Anything the phone sends closes the socket (1008). A server that stops
+         *     closes it with 1001; a re-check of the device that fails on the
+         *     server closes it with 1013. Connects are limited per client address
+         *     (`429`). After any close the phone reconnects with a growing pause
+         *     (a new ticket each time) and asks the changes of its dates by cursor:
+         *     a hint lost while it was away is not sent again.
+         */
+        get: operations["openScannerAppSocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/scanner/pairing-codes": {
         parameters: {
             query?: never;
@@ -36047,6 +36126,28 @@ export interface components {
             refresh_expires_at: string;
             /** @description The same body as `GET /v1/scanner-app/me` for the new device. */
             me: components["schemas"]["ScannerAppMeResponse"];
+        };
+        /** @description Body of `POST /v1/scanner-app/ws-ticket`. */
+        ScannerAppSocketTicket: {
+            /** @description The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`. */
+            ticket: string;
+            /**
+             * Format: date-time
+             * @description When the ticket stops opening a socket, in UTC.
+             */
+            expires_at: string;
+            /** @description The life of the ticket, in seconds (30). */
+            expires_in_seconds: number;
+        };
+        /** @description One message of the hint socket `GET /v1/scanner-app/ws`. */
+        ScannerAppSocketMessage: {
+            /** @description `changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone. */
+            type: string;
+            /**
+             * Format: uuid
+             * @description The date whose changes to ask; only with `type` `changes`.
+             */
+            session_id?: string;
         };
         /** @description Body of `POST /v1/scanner-app/token/refresh`. */
         ScannerAppRefreshRequest: {
@@ -73911,6 +74012,162 @@ export interface operations {
                 };
             };
             /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createScannerAppSocketTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSocketTicket"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device holds 10 unused tickets (`scanner_app.too_many_ws_tickets`); `Retry-After` says when one expires. */
+            429: {
+                headers: {
+                    /** @description Seconds until an unused ticket expires. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket could not be stored (`scanner_app.ws_ticket_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    openScannerAppSocket: {
+        parameters: {
+            query: {
+                /** @description The one-time ticket of `POST /v1/scanner-app/ws-ticket`. */
+                ticket: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The socket is open; every text frame is one message. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSocketMessage"];
+                };
+            };
+            /**
+             * @description The ticket is missing, malformed, unknown, already used or expired,
+             *     or the device was revoked since (`auth.invalid_token`). The phone
+             *     gets a new ticket; a second `401` on the ticket route means the
+             *     device is revoked.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass of the device is closed (`scanner_app.pass_closed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request is not a WebSocket upgrade. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The client address made too many connects, or too many failed
+             *     ones, in the last 15 minutes (`scanner_app.too_many_socket_attempts`);
+             *     the ticket is not used. `Retry-After` says when to try again.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the next connect. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket could not be checked (`scanner_app.socket_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;

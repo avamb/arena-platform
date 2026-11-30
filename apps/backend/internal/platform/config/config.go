@@ -318,6 +318,10 @@ type Config struct {
 	DBPoolMaxConns    int32         `env:"DB_POOL_MAX_CONNS"          required:"false" default:"20"`
 	DBPoolMaxConnLife time.Duration `env:"DB_POOL_MAX_CONN_LIFETIME"  required:"false" default:"1h"`
 	DBPoolMaxConnIdle time.Duration `env:"DB_POOL_MAX_CONN_IDLE_TIME" required:"false" default:"30m"`
+	// ScannerListenDatabaseURL is a DIRECT connection for the LISTEN of the
+	// scanner app's hint socket (spec 69 MA-16). LISTEN does not work through
+	// a transaction-mode pooler; empty uses DATABASE_URL.
+	ScannerListenDatabaseURL string `env:"SCANNER_LISTEN_DATABASE_URL" required:"false" default:""`
 	// DBLogQueries enables per-statement SQL logging. Forbidden in production
 	// because it leaks PII and degrades performance.
 	DBLogQueries bool `env:"DB_LOG_QUERIES" required:"false" default:"false"`
@@ -1011,8 +1015,9 @@ func LoadFor(role Role) (*Config, error) {
 		CORSAllowedOrigins: splitCSV(getenv("CORS_ALLOWED_ORIGINS", "*")),
 		HealthAddr:         getenv("HEALTH_ADDR", ""),
 
-		DatabaseURL: getenv("DATABASE_URL", ""),
-		RedisURL:    getenv("REDIS_URL", ""),
+		DatabaseURL:              getenv("DATABASE_URL", ""),
+		ScannerListenDatabaseURL: getenv("SCANNER_LISTEN_DATABASE_URL", ""),
+		RedisURL:                 getenv("REDIS_URL", ""),
 
 		JWTSecretStub: getenv("JWT_SIGNING_SECRET", ""),
 		JWTIssuer:     getenv("JWT_ISSUER", "arena-dev"),
