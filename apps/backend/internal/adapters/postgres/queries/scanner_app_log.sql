@@ -31,7 +31,7 @@ WITH app AS (
     JOIN   tickets t ON t.id = se.ticket_id
     LEFT   JOIN orders o ON o.id = t.order_id
     LEFT   JOIN ticket_tiers tt ON tt.id = t.tier_id
-    WHERE  se.org_id = $1 AND t.session_id = $2 AND se.result = 'admitted'
+    WHERE  se.org_id = $1 AND COALESCE(se.session_id, t.session_id) = $2 AND se.result = 'admitted'
     ORDER  BY se.ticket_id, se.scanned_at, se.id
 )
 SELECT at, kind, verdict, reason, ticket_number, order_number, category, seat_sector, seat_row, seat_number,
@@ -42,7 +42,7 @@ LIMIT  $4;
 
 -- name: ListScanReportCandidates :many
 -- Dates that ended at least two hours before $1 and at most 48 hours before
--- it, with records of the app, of an organization that has a chat which hears
+-- it, with records of the app or an admitted scan from MACS or the old scanner, of an organization that has a chat which hears
 -- the report, and whose report has not been claimed yet.
 SELECT s.id, e.org_id, o.name, e.name, COALESCE(v.name, ''), s.start_at, COALESCE(v.timezone, '')
 FROM   sessions s
@@ -52,7 +52,9 @@ LEFT   JOIN venues v ON v.id = s.venue_id
 WHERE  s.deleted_at IS NULL AND s.status <> 'cancelled' AND e.deleted_at IS NULL AND o.deleted_at IS NULL
   AND  s.end_at <= $1::timestamptz - interval '2 hours'
   AND  s.end_at >  $1::timestamptz - interval '48 hours'
-  AND  EXISTS (SELECT 1 FROM scanner_scans x WHERE x.session_id = s.id AND x.kind <> 'check')
+  AND  (EXISTS (SELECT 1 FROM scanner_scans x WHERE x.session_id = s.id AND x.kind <> 'check')
+        OR EXISTS (SELECT 1 FROM scan_events se JOIN tickets st ON st.id = se.ticket_id
+                    WHERE se.result = 'admitted' AND COALESCE(se.session_id, st.session_id) = s.id))
   AND  EXISTS (SELECT 1 FROM sales_notification_subscriptions c
                 WHERE c.org_id = e.org_id AND c.allowed AND c.deleted_at IS NULL AND c.bot_removed_at IS NULL
                   AND c.on_session_report AND 'tickets' = ANY(c.kinds))

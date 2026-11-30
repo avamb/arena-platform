@@ -17,6 +17,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/csvexport"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scanlog"
 )
 
@@ -54,7 +55,8 @@ func (h *Handler) HandleSessionScanLog(w http.ResponseWriter, r *http.Request) {
 		WithNames: scanlog.NamesAllowed(person, head.EndAt, time.Now()), MaxRows: h.maxRows,
 	})
 	if errors.Is(err, scanlog.ErrTooManyRows) {
-		h.tooManyRows(w, r, h.maxRows+1)
+		httputil.WriteJSON(w, http.StatusRequestEntityTooLarge, httputil.ErrorEnvelopeWithDetails(
+			"export.too_many_rows", "the scan log exceeds the row limit", r, map[string]any{"max_rows": h.maxRows}))
 		return
 	}
 	if err != nil {

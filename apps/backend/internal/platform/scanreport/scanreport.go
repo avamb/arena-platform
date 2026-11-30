@@ -10,8 +10,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
@@ -30,6 +32,9 @@ const batch = 50
 // Announcer posts a report; salesnotify.Dispatcher implements it.
 type Announcer interface {
 	AnnounceSessionReport(ctx context.Context, r salesnotify.SessionReport) int
+	// SessionReportsEnabled is false without a Telegram sender: the job then
+	// selects and collects nothing.
+	SessionReportsEnabled() bool
 }
 
 // Options configures the job.
@@ -46,7 +51,15 @@ type Job struct {
 	ann      Announcer
 	logger   *slog.Logger
 	interval time.Duration
+	// failures counts failed collections per date; after maxCollectFailures
+	// the date is given up (in memory: a restart tries again).
+	mu       sync.Mutex
+	failures map[uuid.UUID]int
 }
+
+// maxCollectFailures is how many times a date whose numbers cannot be read is
+// tried before it is left alone.
+const maxCollectFailures = 3
 
 // New builds the job.
 func New(o Options) *Job {
@@ -56,7 +69,7 @@ func New(o Options) *Job {
 	if o.Interval <= 0 {
 		o.Interval = DefaultInterval
 	}
-	return &Job{pool: o.Pool, ann: o.Announcer, logger: o.Logger, interval: o.Interval}
+	return &Job{pool: o.Pool, ann: o.Announcer, logger: o.Logger, interval: o.Interval, failures: map[uuid.UUID]int{}}
 }
 
 // ScheduleInitialJob seeds the queue once at worker start.
@@ -121,7 +134,7 @@ func (j *Job) scheduleNext(ctx context.Context, at time.Time) error {
 // RunOnce reports every due date at now and answers how many reports went to
 // at least one chat.
 func (j *Job) RunOnce(ctx context.Context, now time.Time) (int, error) {
-	if j.ann == nil {
+	if j.ann == nil || !j.ann.SessionReportsEnabled() {
 		return 0, nil
 	}
 	q := gen.New(j.pool)
@@ -132,8 +145,12 @@ func (j *Job) RunOnce(ctx context.Context, now time.Time) (int, error) {
 	sent := 0
 	var firstErr error
 	for _, c := range cs {
+		if j.gaveUp(c.SessionID) {
+			continue
+		}
 		r, err := Collect(ctx, q, c)
 		if err != nil {
+			j.noteFailure(c.SessionID, err)
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -144,6 +161,22 @@ func (j *Job) RunOnce(ctx context.Context, now time.Time) (int, error) {
 		}
 	}
 	return sent, firstErr
+}
+
+func (j *Job) gaveUp(id uuid.UUID) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.failures[id] >= maxCollectFailures
+}
+
+func (j *Job) noteFailure(id uuid.UUID, err error) {
+	j.mu.Lock()
+	j.failures[id]++
+	n := j.failures[id]
+	j.mu.Unlock()
+	if n >= maxCollectFailures {
+		j.logger.Error("scanner session report given up", slog.String("session_id", id.String()), slog.String("error", err.Error()))
+	}
 }
 
 // Collect gathers the numbers of one date.

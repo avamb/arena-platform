@@ -19,6 +19,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/apikeys"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scanreport"
 )
 
@@ -157,6 +159,26 @@ func TestScannerAppMA1B_ScanLogCSV(t *testing.T) {
 		"/v1/organizations/"+a.org.String()+"/sessions/"+b.session.String()+"/scan-log.csv", tokA, "")
 	if l := ma1bParse(t, e.want(t, http.StatusOK, "", http.MethodGet, bPath, tokB, "")); len(l) != 1 {
 		t.Errorf("organization B's empty log has %d rows", len(l))
+	}
+
+	// An organization API key with the two scopes reads the log, without names.
+	_, rawKey, err := apikeys.Issue(context.Background(), apikeys.NewStoreFromQueries(gen.New(e.srv.pgxPool)), apikeys.IssueInput{
+		OrgID: a.org, Name: "ma1b-" + uuid.NewString()[:8], Scopes: []string{"scan_event.read", "session.read"}, CreatedBy: owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.srv.pgxPool.Exec(context.Background(), `DELETE FROM api_keys WHERE org_id = $1`, a.org)
+	})
+	kl := ma1bParse(t, e.want(t, http.StatusOK, "", http.MethodGet, path, rawKey, ""))
+	if len(kl) != len(recs) || strings.Contains(strings.Join(kl[0], "|"), "Guest") {
+		t.Errorf("API key log: %d rows, header %v", len(kl), kl[0])
+	}
+	for _, r := range kl {
+		if strings.Contains(strings.Join(r, "|"), "Macs Guest") {
+			t.Errorf("API key log carries a name: %v", r)
+		}
 	}
 
 	// Two hours after the end of the date the names are gone: no column.

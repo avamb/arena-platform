@@ -93,6 +93,10 @@ func percent(part, total int64) string {
 	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
 }
 
+// SessionReportsEnabled says whether a report can go anywhere at all: the
+// dispatcher has a Telegram sender. The job asks before it collects numbers.
+func (d *Dispatcher) SessionReportsEnabled() bool { return d != nil && d.sender != nil }
+
 // AnnounceSessionReport posts the report of one date to the organization's own
 // chats that switched it on, claimed once per date (key scanreport:<session>).
 // It answers how many chats were addressed; 0 means nothing was claimed or
