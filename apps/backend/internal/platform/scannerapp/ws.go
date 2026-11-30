@@ -32,7 +32,19 @@ const WSTicketsPerDevice = 10
 // nearest to now).
 const SocketSessionsLimit = 2000
 
+// The connect limit of the socket, per address (as the pairing limit,
+// counted in the database, so it holds across processes).
+const (
+	SocketAttemptWindow          = 15 * time.Minute
+	MaxSocketConnectsPerIP       = 300
+	MaxFailedSocketConnectsPerIP = 30
+	socketAttemptRetention       = time.Hour
+)
+
 var (
+	// ErrTooManySocketAttempts: the address made too many connects in the
+	// window.
+	ErrTooManySocketAttempts = errors.New("scannerapp: too many socket connects")
 	// ErrTooManyWSTickets: the device already holds WSTicketsPerDevice live
 	// tickets.
 	ErrTooManyWSTickets = errors.New("scannerapp: too many socket tickets")
@@ -51,6 +63,11 @@ func IssueWSTicket(ctx context.Context, db TxDB, d Device, now time.Time) (strin
 	expires := now.Add(WSTicketTTL).UTC()
 	err := inTx(ctx, db, func(tx pgx.Tx) error {
 		q := gen.New(tx)
+		// One issue of the device at a time: the count and the insert below
+		// cannot race with a parallel request.
+		if err := q.LockScannerWsTicketsOfDevice(ctx, d.ID); err != nil {
+			return fmt.Errorf("scannerapp: lock socket tickets: %w", err)
+		}
 		if _, err := q.DeleteExpiredScannerWsTickets(ctx, now); err != nil {
 			return fmt.Errorf("scannerapp: delete expired socket tickets: %w", err)
 		}
@@ -134,4 +151,31 @@ func SocketSessions(ctx context.Context, db gen.DBTX, d Device, now time.Time) (
 		return nil, fmt.Errorf("scannerapp: list socket sessions: %w", err)
 	}
 	return ids, nil
+}
+
+// CheckSocketLimit refuses a connect with ErrTooManySocketAttempts when the
+// address (ipHash = HashIP) made MaxSocketConnectsPerIP connects or
+// MaxFailedSocketConnectsPerIP failed ones in the last SocketAttemptWindow.
+func CheckSocketLimit(ctx context.Context, db gen.DBTX, ipHash string, now time.Time) error {
+	total, failed, err := gen.New(db).CountScannerWsAttemptsByIP(ctx, ipHash, now.Add(-SocketAttemptWindow))
+	if err != nil {
+		return fmt.Errorf("scannerapp: count socket connects: %w", err)
+	}
+	if total >= MaxSocketConnectsPerIP || failed >= MaxFailedSocketConnectsPerIP {
+		return ErrTooManySocketAttempts
+	}
+	return nil
+}
+
+// RecordSocketAttempt records one connect of the address and deletes the
+// connects older than an hour.
+func RecordSocketAttempt(ctx context.Context, db gen.DBTX, ipHash string, failed bool, now time.Time) error {
+	q := gen.New(db)
+	if _, err := q.DeleteOldScannerWsAttempts(ctx, now.Add(-socketAttemptRetention)); err != nil {
+		return fmt.Errorf("scannerapp: delete old socket connects: %w", err)
+	}
+	if err := q.InsertScannerWsAttempt(ctx, ipHash, failed, now); err != nil {
+		return fmt.Errorf("scannerapp: record socket connect: %w", err)
+	}
+	return nil
 }

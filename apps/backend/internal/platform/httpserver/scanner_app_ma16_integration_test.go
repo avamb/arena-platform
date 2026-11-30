@@ -34,10 +34,24 @@ type ma16Env struct {
 func newMA16Env(t *testing.T) *ma16Env {
 	t.Helper()
 	e := &ma16Env{newMA15Env(t)}
-	// Registered last, so it runs FIRST: the sockets and the LISTEN
-	// connection close before the listener and the pool.
+	// The connects of the test client count against the address limit: start
+	// and end with none.
+	e.clearAttempts(t)
+	t.Cleanup(func() { e.clearAttempts(t) })
+	// Registered last, so it runs FIRST: the sockets, the LISTEN connection
+	// and the poller close before the listener and the pool.
 	t.Cleanup(func() { e.srv.closeScannerHub() })
 	return e
+}
+
+func ma16LocalHashes() []string {
+	return []string{scannerapp.HashIP("127.0.0.1"), scannerapp.HashIP("::1")}
+}
+
+func (e *ma16Env) clearAttempts(t *testing.T) {
+	if _, err := e.srv.pgxPool.Exec(context.Background(), `DELETE FROM scanner_ws_attempts WHERE ip_hash = ANY($1)`, ma16LocalHashes()); err != nil {
+		t.Logf("clear socket attempts: %v", err)
+	}
 }
 
 func (e *ma16Env) ticket(t *testing.T, token string) string {
@@ -150,6 +164,13 @@ func ma16Next(s *ma16Sock, within time.Duration) (ma16Msg, error) {
 		return m, nil
 	case err := <-s.end:
 		s.end <- err
+		// The reader queues a message before it reports the close: a
+		// message still queued comes first.
+		select {
+		case m := <-s.msgs:
+			return m, nil
+		default:
+		}
 		return ma16Msg{}, err
 	case <-time.After(within):
 		return ma16Msg{}, errMA16Quiet
@@ -460,4 +481,119 @@ func TestScannerAppMA16_SocketOutlivesServerTimeouts(t *testing.T) {
 	ma16ExpectSilence(t, s, 2*time.Second, "past the server timeouts")
 	e.sell(t, f.org, f.session, &f.tier, "Late Guest")
 	ma16ExpectChanges(t, s, f.session, 2*time.Second)
+}
+
+// Two connects racing with one ticket: exactly one upgrades.
+func TestScannerAppMA16_OneTicketOneSocketUnderRace(t *testing.T) {
+	e := newMA16Env(t)
+	f := e.fix(t, "MA16 race")
+	_, _, token := e.passDeviceFor(t, f.org, "MA16 race", f.session)
+	for round := 0; round < 5; round++ {
+		tk := e.ticket(t, token)
+		type res struct {
+			ok bool
+			st int
+		}
+		out := make(chan res, 2)
+		start := make(chan struct{})
+		for i := 0; i < 2; i++ {
+			go func() {
+				<-start
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				c, resp, err := websocket.Dial(ctx, e.wsURL(tk), nil)
+				if err != nil {
+					st := 0
+					if resp != nil {
+						st = resp.StatusCode
+					}
+					out <- res{false, st}
+					return
+				}
+				_ = c.CloseNow()
+				out <- res{true, http.StatusSwitchingProtocols}
+			}()
+		}
+		close(start)
+		a, b := <-out, <-out
+		if a.ok == b.ok {
+			t.Fatalf("round %d: %+v and %+v, want exactly one upgrade", round, a, b)
+		}
+		if refused := map[bool]res{a.ok: a, b.ok: b}[false]; refused.st != http.StatusUnauthorized {
+			t.Fatalf("round %d: the loser got %d, want 401", round, refused.st)
+		}
+	}
+}
+
+// A demo pass hears its date; a device of another organization, a demo pass
+// too, hears nothing of it.
+func TestScannerAppMA16_DemoPassAndForeignOrganization(t *testing.T) {
+	e := newMA16Env(t)
+	f := e.fix(t, "MA16 demo")
+	g := e.fix(t, "MA16 demo foreign")
+	demo := func(org, session uuid.UUID, label string) string {
+		t.Helper()
+		passID, err := scannerapp.CreatePass(context.Background(), e.srv.pgxPool, scannerapp.CreatePassParams{
+			OrgID: org, Label: label, Kind: scannerapp.PassKindDemo, MaxDevices: 3,
+			Sessions: []scannerapp.CreatePassSession{{SessionID: session}},
+		}, time.Now().UTC())
+		if err != nil {
+			t.Fatalf("CreatePass demo: %v", err)
+		}
+		_, raw := e.moreDevice(t, org, passID, label+" phone")
+		return raw
+	}
+	mine := e.open(t, demo(f.org, f.session, "MA16 demo"))
+	foreign := e.open(t, demo(g.org, g.session, "MA16 demo foreign"))
+	e.sell(t, f.org, f.session, &f.tier, "Demo Guest")
+	ma16ExpectChanges(t, mine, f.session, 3*time.Second, "Demo Guest")
+	ma16ExpectSilence(t, foreign, 1500*time.Millisecond, "device of another organization")
+}
+
+// An organizer device whose person loses the membership is closed as revoked.
+func TestScannerAppMA16_OrganizerLosesMembership(t *testing.T) {
+	e := newMA16Env(t)
+	f := e.fix(t, "MA16 organizer")
+	owner := e.user(t, "ma16owner")
+	e.member(t, owner, f.org, "org_admin")
+	_, token := e.organizerDevice(t, f.org, owner)
+	c := e.open(t, token)
+	e.sell(t, f.org, f.session, &f.tier, "Organizer Guest")
+	ma16ExpectChanges(t, c, f.session, 3*time.Second, "Organizer Guest")
+
+	e.exec(t, `UPDATE memberships SET status = 'revoked' WHERE user_id = $1 AND org_id = $2`, owner, f.org)
+	m, err := ma16Next(c, 5*time.Second)
+	for err == nil && m.typ() == "changes" {
+		m, err = ma16Next(c, 5*time.Second)
+	}
+	if err != nil || m.typ() != "revoked" {
+		t.Fatalf("after the membership was revoked: %s %v, want revoked", m.text, err)
+	}
+	_, err = ma16Next(c, 5*time.Second)
+	if st := websocket.CloseStatus(err); st != 4401 {
+		t.Fatalf("closed with %v (%v), want 4401", st, err)
+	}
+}
+
+// The address limit of GET /ws: past the failed connects of the window the
+// connect is 429 before the ticket is looked at (the ticket survives).
+func TestScannerAppMA16_ConnectLimitPerAddress(t *testing.T) {
+	e := newMA16Env(t)
+	f := e.fix(t, "MA16 address")
+	_, dev, token := e.passDeviceFor(t, f.org, "MA16 address", f.session)
+	tk := e.ticket(t, token)
+	for _, h := range ma16LocalHashes() {
+		e.exec(t, `INSERT INTO scanner_ws_attempts (ip_hash, failed, created_at)
+		           SELECT $1, true, now() FROM generate_series(1, $2::int)`, h, scannerapp.MaxFailedSocketConnectsPerIP)
+	}
+	if c, st := e.dial(t, tk); c != nil || st != http.StatusTooManyRequests {
+		t.Fatalf("connect past the limit: %d", st)
+	}
+	if n := e.count(t, `SELECT count(*) FROM scanner_ws_tickets WHERE device_id = $1`, dev.ID); n != 1 {
+		t.Fatalf("%d tickets left, the refused connect must not take it", n)
+	}
+	e.clearAttempts(t)
+	if c, st := e.dial(t, tk); c == nil {
+		t.Fatalf("connect after the window cleared: %d", st)
+	}
 }

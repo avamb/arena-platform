@@ -13,11 +13,15 @@ package hscannerapp
 //     device revoked since, is 401 before the upgrade; a device of a closed
 //     pass is 403.
 //
+// GET /ws is limited per address in the database (scannerapp.CheckSocketLimit,
+// 429 scanner_app.too_many_socket_attempts).
+//
 // While open, the socket re-reads its device and its dates when the device
 // or its pass changes (a notification) and every socketRecheckEvery anyway:
 // a revoked device gets {"type":"revoked"} and the socket closes (4401), a
 // closed pass gets {"type":"pass_closed"} (4403), a date the device no
-// longer sees is no longer hinted. A ping message goes every socketPingEvery;
+// longer sees is no longer hinted (checked right before every send), and a
+// re-check that fails on the database closes the socket (1013). A ping message goes every socketPingEvery;
 // a protocol ping that is not answered closes the socket. Anything the phone
 // sends closes it (1008): the channel is one-way.
 
@@ -43,6 +47,8 @@ const (
 	socketRecheckEvery = 15 * time.Second
 	socketWriteTimeout = 10 * time.Second
 	socketPongTimeout  = 10 * time.Second
+	// socketRetryAfter is the Retry-After of a refused connect, in seconds.
+	socketRetryAfter = 60
 	// socketReadLimit bounds a frame the phone may send; it may send none
 	// but the control frames.
 	socketReadLimit = 512
@@ -122,7 +128,26 @@ func (h *Handler) HandleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	log := h.Logger
 	now := h.now()
+	// The connect limit of the address, as the pairing limit: counted in the
+	// database, checked before the ticket is looked at.
+	ipHash := scannerapp.HashIP(httputil.TrustedClientIP(r, h.TrustedProxies))
+	if err := scannerapp.CheckSocketLimit(r.Context(), h.Pool, ipHash, now); err != nil {
+		if errors.Is(err, scannerapp.ErrTooManySocketAttempts) {
+			w.Header().Set("Retry-After", strconv.Itoa(socketRetryAfter))
+			writeErr(w, r, http.StatusTooManyRequests, "scanner_app.too_many_socket_attempts",
+				"too many socket connects from this address; wait and try again")
+			return
+		}
+		log.Error("hscannerapp: socket connect limit check failed", "error", err.Error())
+		writeErr(w, r, http.StatusInternalServerError, "scanner_app.socket_failed", "the socket could not be opened")
+		return
+	}
 	d, err := scannerapp.TakeWSTicket(r.Context(), h.Pool, r.URL.Query().Get("ticket"), now)
+	if err == nil || isSocketRejection(err) {
+		if rerr := scannerapp.RecordSocketAttempt(r.Context(), h.Pool, ipHash, err != nil, now); rerr != nil {
+			log.Warn("hscannerapp: socket connect not recorded", "error", rerr.Error())
+		}
+	}
 	if err != nil {
 		if isSocketRejection(err) {
 			log.Warn("hscannerapp: socket refused", "reason", err.Error())
@@ -205,10 +230,11 @@ func (h *Handler) serveSocket(ctx context.Context, c *websocket.Conn, sock *scan
 				return
 			}
 			for _, id := range ev.Sessions {
-				if ev.Recheck && !h.Hub.Subscribed(sock, id) {
+				// Right before every send: the device may have lost the date
+				// since the hint was queued.
+				if !h.Hub.Subscribed(sock, id) {
 					continue
 				}
-				id := id
 				if writeSocket(ctx, c, SocketMessage{Type: SocketMsgChanges, SessionID: &id}) != nil {
 					return
 				}
@@ -243,11 +269,13 @@ func (h *Handler) recheckSocket(ctx context.Context, c *websocket.Conn, sock *sc
 		}
 		return false
 	case err != nil:
-		if ctx.Err() != nil {
-			return false
+		// Fail closed: a socket whose right cannot be checked is not kept on
+		// old subscriptions. The phone reconnects and asks by cursor.
+		if ctx.Err() == nil {
+			log.Warn("hscannerapp: socket re-check failed, closed", "device_id", sock.DeviceID.String(), "error", err.Error())
+			_ = c.Close(websocket.StatusTryAgainLater, "re-check failed")
 		}
-		log.Warn("hscannerapp: socket re-check failed, kept", "device_id", sock.DeviceID.String(), "error", err.Error())
-		return true
+		return false
 	case d.State == scannerapp.StateUploadOnly:
 		if writeSocket(ctx, c, SocketMessage{Type: SocketMsgPassClosed}) == nil {
 			_ = c.Close(SocketClosePassClosed, "pass closed")
@@ -256,11 +284,11 @@ func (h *Handler) recheckSocket(ctx context.Context, c *websocket.Conn, sock *sc
 	}
 	ids, err := scannerapp.SocketSessions(ctx, h.Pool, d, now)
 	if err != nil {
-		if ctx.Err() != nil {
-			return false
+		if ctx.Err() == nil {
+			log.Warn("hscannerapp: socket sessions re-read failed, closed", "device_id", sock.DeviceID.String(), "error", err.Error())
+			_ = c.Close(websocket.StatusTryAgainLater, "re-check failed")
 		}
-		log.Warn("hscannerapp: socket sessions re-read failed, kept", "device_id", sock.DeviceID.String(), "error", err.Error())
-		return true
+		return false
 	}
 	h.Hub.SetSessions(sock, ids)
 	return true

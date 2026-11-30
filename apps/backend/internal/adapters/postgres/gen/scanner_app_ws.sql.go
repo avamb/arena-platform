@@ -139,3 +139,78 @@ func (q *Queries) ListScannerSocketSessionIDs(ctx context.Context, orgID uuid.UU
 	}
 	return out, rows.Err()
 }
+
+const lockScannerWsTicketsOfDevice = `-- name: LockScannerWsTicketsOfDevice :exec
+SELECT pg_advisory_xact_lock(hashtextextended('scanner_ws_tickets:' || $1::text, 0))
+`
+
+// LockScannerWsTicketsOfDevice serializes the ticket issues of one device
+// until the end of the transaction, so the count and the insert of the
+// per-device limit cannot race.
+func (q *Queries) LockScannerWsTicketsOfDevice(ctx context.Context, deviceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockScannerWsTicketsOfDevice, deviceID)
+	return err
+}
+
+// ── socket connect attempts ─────────────────────────────────────────────────
+
+const deleteOldScannerWsAttempts = `-- name: DeleteOldScannerWsAttempts :execrows
+DELETE FROM scanner_ws_attempts WHERE created_at < $1
+`
+
+// DeleteOldScannerWsAttempts deletes the connect attempts made before
+// before. Returns the rows deleted.
+func (q *Queries) DeleteOldScannerWsAttempts(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := q.db.Exec(ctx, deleteOldScannerWsAttempts, before)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+const insertScannerWsAttempt = `-- name: InsertScannerWsAttempt :exec
+INSERT INTO scanner_ws_attempts (ip_hash, failed, created_at) VALUES ($1, $2, $3)
+`
+
+// InsertScannerWsAttempt records one connect of an address.
+func (q *Queries) InsertScannerWsAttempt(ctx context.Context, ipHash string, failed bool, at time.Time) error {
+	_, err := q.db.Exec(ctx, insertScannerWsAttempt, ipHash, failed, at)
+	return err
+}
+
+const countScannerWsAttemptsByIP = `-- name: CountScannerWsAttemptsByIP :one
+SELECT count(*), count(*) FILTER (WHERE failed)
+FROM   scanner_ws_attempts
+WHERE  ip_hash = $1 AND created_at > $2
+`
+
+// CountScannerWsAttemptsByIP counts the connects and the failed connects of
+// an address after since.
+func (q *Queries) CountScannerWsAttemptsByIP(ctx context.Context, ipHash string, since time.Time) (total, failed int64, err error) {
+	err = q.db.QueryRow(ctx, countScannerWsAttemptsByIP, ipHash, since).Scan(&total, &failed)
+	return total, failed, err
+}
+
+// ── the hint poller ─────────────────────────────────────────────────────────
+
+const pollScannerCopyJournalSessions = `-- name: PollScannerCopyJournalSessions :one
+WITH b AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS hi)
+SELECT b.hi::text::bigint,
+       ARRAY(SELECT DISTINCT j.session_id
+             FROM   scanner_copy_journal j
+             WHERE  $1::bigint IS NOT NULL
+               AND  j.xid >= $1::bigint::text::xid8
+               AND  j.xid < b.hi)::uuid[]
+FROM   b
+`
+
+// PollScannerCopyJournalSessions returns the xmin of the current snapshot
+// (the next after) and the dates with journal rows of transactions with xid
+// in [after, that xmin): every such transaction has ended. after nil: only
+// the bound, no dates.
+func (q *Queries) PollScannerCopyJournalSessions(ctx context.Context, after *int64) (int64, []uuid.UUID, error) {
+	var bound int64
+	var ids []uuid.UUID
+	err := q.db.QueryRow(ctx, pollScannerCopyJournalSessions, after).Scan(&bound, &ids)
+	return bound, ids, err
+}

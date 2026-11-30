@@ -160,15 +160,73 @@ func TestHub_DispatchIgnoresGarbage(t *testing.T) {
 	}
 }
 
-func TestHub_ResyncHintsEveryDateAndRechecks(t *testing.T) {
+func TestHub_ResyncSpreadsRechecksAndHintsNoDate(t *testing.T) {
+	const spread = 300 * time.Millisecond
+	h := NewHub(HubOptions{ResyncSpread: spread})
+	defer h.Close()
+	socks := make([]*Socket, 0, 20)
+	for i := 0; i < 20; i++ {
+		socks = append(socks, register(t, h, hubDevice(uuid.New(), nil), uuid.New()))
+	}
+	start := time.Now()
+	h.Resync()
+	var first, last time.Duration
+	for i, s := range socks {
+		ev := waitEvents(s, 2*time.Second)
+		if !ev.Recheck || len(ev.Sessions) != 0 {
+			t.Fatalf("socket %d after resync: %+v, want a recheck and no date", i, ev)
+		}
+		el := time.Since(start)
+		if i == 0 || el < first {
+			first = el
+		}
+		if el > last {
+			last = el
+		}
+	}
+	if last > spread+200*time.Millisecond {
+		t.Fatalf("rechecks took %v, spread is %v", last, spread)
+	}
+}
+
+func TestHub_UserChangedRechecksOrganizerSockets(t *testing.T) {
 	h := NewHub(HubOptions{})
 	defer h.Close()
-	d1, d2 := uuid.New(), uuid.New()
-	s := register(t, h, hubDevice(uuid.New(), nil), d1, d2)
-	h.Resync()
+	user := uuid.New()
+	d := hubDevice(uuid.New(), nil)
+	d.UserID = &user
+	org := register(t, h, d)
+	pass := uuid.New()
+	other := register(t, h, hubDevice(uuid.New(), &pass))
+	h.Dispatch("u:" + user.String())
+	if ev := waitEvents(org, time.Second); !ev.Recheck {
+		t.Fatalf("organizer socket: %+v, want a recheck", ev)
+	}
+	if ev := waitEvents(other, 50*time.Millisecond); ev.Recheck {
+		t.Fatal("a socket of another person was asked to recheck")
+	}
+}
+
+// A hint queued before the device lost the date is dropped, and Subscribed
+// is false for it, so the socket never sends it.
+func TestHub_LeavingADateDropsItsQueuedHint(t *testing.T) {
+	h := NewHub(HubOptions{Debounce: 10 * time.Millisecond})
+	defer h.Close()
+	kept, gone := uuid.New(), uuid.New()
+	s := register(t, h, hubDevice(uuid.New(), nil), kept, gone)
+	h.SessionChanged(gone)
+	h.SessionChanged(kept)
+	h.SetSessions(s, []uuid.UUID{kept})
 	ev := waitEvents(s, time.Second)
-	if !ev.Recheck || len(ev.Sessions) != 2 {
-		t.Fatalf("resync: %+v", ev)
+	if len(ev.Sessions) != 1 || ev.Sessions[0] != kept {
+		t.Fatalf("queued hints after leaving a date: %+v", ev)
+	}
+	if h.Subscribed(s, gone) || !h.Subscribed(s, kept) {
+		t.Fatal("Subscribed does not follow SetSessions")
+	}
+	h.Unregister(s)
+	if h.Subscribed(s, kept) {
+		t.Fatal("an unregistered socket is still subscribed")
 	}
 }
 

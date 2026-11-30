@@ -1,9 +1,10 @@
 //go:build integration
 
-// hub_integration_test.go — the fan-out of the hint socket (migration 0232,
-// spec 69 MA-16) against a migrated database: a journal note is announced
-// only when its transaction commits, and the hub survives a lost LISTEN
-// connection.
+// hub_integration_test.go — the hint hub (spec 69 MA-16) against a migrated
+// database: the journal poller hints a date once the transaction that wrote
+// its row ENDED, a row with a lower xid committed later is not skipped, a
+// rolled back row is never hinted, and the LISTEN connection of the rare
+// writes (0232) survives being killed.
 //
 // Skips when DATABASE_URL is unset.
 package scannerapp_test
@@ -16,32 +17,64 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
 
-func hubWait(s *scannerapp.Socket, d time.Duration) scannerapp.SocketEvents {
-	select {
-	case <-s.Wake():
-		return s.Take()
-	case <-time.After(d):
-		return scannerapp.SocketEvents{}
+// hubCollect gathers what a socket is told for d.
+func hubCollect(s *scannerapp.Socket, d time.Duration) (map[uuid.UUID]int, bool) {
+	got := map[uuid.UUID]int{}
+	recheck := false
+	deadline := time.After(d)
+	for {
+		select {
+		case <-s.Wake():
+			ev := s.Take()
+			for _, id := range ev.Sessions {
+				got[id]++
+			}
+			recheck = recheck || ev.Recheck
+		case <-deadline:
+			return got, recheck
+		}
 	}
 }
 
-func TestHub_NotifiesOnlyCommittedJournalRows_AndSurvivesALostListener(t *testing.T) {
-	pool := livePool(t)
-	ctx := context.Background()
+func newLiveHub(t *testing.T, pool *pgxpool.Pool) *scannerapp.Hub {
+	t.Helper()
 	dsn := os.Getenv("DATABASE_URL")
 	h := scannerapp.NewHub(scannerapp.HubOptions{
-		Debounce: 50 * time.Millisecond,
-		Connect:  func(ctx context.Context) (*pgx.Conn, error) { return pgx.Connect(ctx, dsn) },
+		Journal:      pool,
+		PollEvery:    100 * time.Millisecond,
+		Debounce:     50 * time.Millisecond,
+		ResyncSpread: 200 * time.Millisecond,
+		Connect:      func(ctx context.Context) (*pgx.Conn, error) { return pgx.Connect(ctx, dsn) },
 	})
 	t.Cleanup(h.Close)
+	return h
+}
 
-	date := uuid.New()
+func journalNote(t *testing.T, pool *pgxpool.Pool, session uuid.UUID) pgx.Tx {
+	t.Helper()
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := tx.Exec(context.Background(), `SELECT scanner_copy_journal_note($1, NULL)`, session); err != nil {
+		t.Fatalf("note: %v", err)
+	}
+	return tx
+}
+
+func TestHub_LateCommittedLowerXidIsHinted(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	h := newLiveHub(t, pool)
+	early, late, rolled := uuid.New(), uuid.New(), uuid.New()
 	t.Cleanup(func() {
-		if _, err := pool.Exec(context.Background(), `DELETE FROM scanner_copy_journal WHERE session_id = $1`, date); err != nil {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM scanner_copy_journal WHERE session_id = ANY($1)`,
+			[]uuid.UUID{early, late, rolled}); err != nil {
 			t.Logf("cleanup journal: %v", err)
 		}
 	})
@@ -49,42 +82,58 @@ func TestHub_NotifiesOnlyCommittedJournalRows_AndSurvivesALostListener(t *testin
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	h.SetSessions(s, []uuid.UUID{date})
+	h.SetSessions(s, []uuid.UUID{early, late, rolled})
 
-	note := func(commit bool) {
+	// A writes first (lower id and xid) and stays open; B writes later and
+	// commits first.
+	a := journalNote(t, pool, early)
+	b := journalNote(t, pool, late)
+	if err := b.Commit(ctx); err != nil {
+		t.Fatalf("commit B: %v", err)
+	}
+	// While A is open nothing past A's xid is final: no hint yet (the change
+	// route could not return B's row either).
+	if got, _ := hubCollect(s, 500*time.Millisecond); len(got) != 0 {
+		t.Fatalf("hints while an older transaction is open: %v", got)
+	}
+	if err := a.Commit(ctx); err != nil {
+		t.Fatalf("commit A: %v", err)
+	}
+	got, _ := hubCollect(s, 2*time.Second)
+	if got[early] == 0 || got[late] == 0 {
+		t.Fatalf("after both commits: %v, want both %s and %s", got, early, late)
+	}
+
+	// A rolled back row is never hinted.
+	c := journalNote(t, pool, rolled)
+	if err := c.Rollback(ctx); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if got, _ := hubCollect(s, time.Second); got[rolled] != 0 {
+		t.Fatalf("hint of a rolled back row: %v", got)
+	}
+}
+
+func TestHub_ListenerSurvivesALostConnection(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	h := newLiveHub(t, pool)
+	dev := uuid.New()
+	s, err := h.Register(ctx, scannerapp.Device{ID: dev, OrgID: uuid.New(), Kind: scannerapp.KindOrganizer})
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	notify := func() {
 		t.Helper()
-		tx, err := pool.Begin(ctx)
-		if err != nil {
-			t.Fatalf("begin: %v", err)
+		if _, err := pool.Exec(ctx, `SELECT pg_notify('scanner_app', $1)`, "d:"+dev.String()); err != nil {
+			t.Fatalf("notify: %v", err)
 		}
-		if _, err := tx.Exec(ctx, `SELECT scanner_copy_journal_note($1, NULL)`, date); err != nil {
-			t.Fatalf("note: %v", err)
-		}
-		// Not yet committed: nothing may be announced.
-		if ev := hubWait(s, 300*time.Millisecond); len(ev.Sessions) != 0 {
-			t.Fatalf("hint before the commit: %+v", ev)
-		}
-		if commit {
-			err = tx.Commit(ctx)
-		} else {
-			err = tx.Rollback(ctx)
-		}
-		if err != nil {
-			t.Fatalf("end tx: %v", err)
-		}
+	}
+	notify()
+	if _, recheck := hubCollect(s, 2*time.Second); !recheck {
+		t.Fatal("device notification did not ask a recheck")
 	}
 
-	note(false)
-	if ev := hubWait(s, 500*time.Millisecond); len(ev.Sessions) != 0 {
-		t.Fatalf("hint of a rolled back note: %+v", ev)
-	}
-	note(true)
-	if ev := hubWait(s, 2*time.Second); len(ev.Sessions) != 1 || ev.Sessions[0] != date {
-		t.Fatalf("committed note: %+v, want one hint of %s", ev, date)
-	}
-
-	// Kill the LISTEN connection: the hub reconnects, asks a recheck and
-	// hints every date (notifications may have been lost meanwhile).
 	var killed int
 	if err := pool.QueryRow(ctx, `
 		SELECT count(pg_terminate_backend(pid))
@@ -95,13 +144,12 @@ func TestHub_NotifiesOnlyCommittedJournalRows_AndSurvivesALostListener(t *testin
 	if killed == 0 {
 		t.Fatal("no LISTEN connection found")
 	}
-	ev := hubWait(s, 10*time.Second)
-	if !ev.Recheck || len(ev.Sessions) != 1 {
-		t.Fatalf("after reconnect: %+v, want a recheck and the date", ev)
+	// The reconnect asks every socket to re-check (notifications were lost).
+	if _, recheck := hubCollect(s, 5*time.Second); !recheck {
+		t.Fatal("no recheck after the reconnect")
 	}
-	time.Sleep(100 * time.Millisecond)
-	note(true)
-	if ev := hubWait(s, 2*time.Second); len(ev.Sessions) != 1 || ev.Sessions[0] != date {
-		t.Fatalf("note after reconnect: %+v", ev)
+	notify()
+	if _, recheck := hubCollect(s, 2*time.Second); !recheck {
+		t.Fatal("device notification after the reconnect did not ask a recheck")
 	}
 }

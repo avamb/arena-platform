@@ -47,3 +47,27 @@ WHERE  s.deleted_at IS NULL
             SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
 ORDER  BY abs(extract(epoch FROM (s.start_at - $4::timestamptz))), s.id
 LIMIT  $5;
+
+-- name: LockScannerWsTicketsOfDevice :exec
+SELECT pg_advisory_xact_lock(hashtextextended('scanner_ws_tickets:' || $1::text, 0));
+
+-- name: DeleteOldScannerWsAttempts :execrows
+DELETE FROM scanner_ws_attempts WHERE created_at < $1;
+
+-- name: InsertScannerWsAttempt :exec
+INSERT INTO scanner_ws_attempts (ip_hash, failed, created_at) VALUES ($1, $2, $3);
+
+-- name: CountScannerWsAttemptsByIP :one
+SELECT count(*), count(*) FILTER (WHERE failed)
+FROM   scanner_ws_attempts
+WHERE  ip_hash = $1 AND created_at > $2;
+
+-- name: PollScannerCopyJournalSessions :one
+WITH b AS (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS hi)
+SELECT b.hi::text::bigint,
+       ARRAY(SELECT DISTINCT j.session_id
+             FROM   scanner_copy_journal j
+             WHERE  $1::bigint IS NOT NULL
+               AND  j.xid >= $1::bigint::text::xid8
+               AND  j.xid < b.hi)::uuid[]
+FROM   b;

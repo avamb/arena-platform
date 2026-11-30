@@ -8648,9 +8648,10 @@ export interface paths {
          *       date the device sees got new rows (a scan on another device, a
          *       ticket sold, cancelled, refunded, reissued...). The phone asks
          *       `GET /v1/scanner-app/sessions/{session_id}/changes` with its
-         *       cursor. At most one hint per date every half second; a hint is
-         *       sent only after the change was committed. The message never
-         *       carries a guest name, a code or ticket data.
+         *       cursor. The server reads the journal about once a second and hints
+         *       a change once the change route can return it (the transaction that
+         *       made it ended); at most one hint per date every half second. The
+         *       message never carries a guest name, a code or ticket data.
          *     - `{"type":"ping"}` - every 25 seconds. The server also sends a
          *       protocol ping and closes a socket that does not answer it.
          *     - `{"type":"revoked"}` - the device was revoked or lost the right to
@@ -8663,9 +8664,11 @@ export interface paths {
          *     The socket hears only the dates the device sees now (the filter of
          *     `GET /v1/scanner-app/sessions/{session_id}`); a change of the device
          *     or of its pass is applied within seconds. A device keeps at most 3
-         *     sockets: a fourth closes the oldest with code 4409. Anything the
-         *     phone sends closes the socket (1008). A server that stops closes it
-         *     with 1001. After any close the phone reconnects with a growing pause
+         *     sockets on one server: a fourth closes the oldest with code 4409.
+         *     Anything the phone sends closes the socket (1008). A server that stops
+         *     closes it with 1001; a re-check of the device that fails on the
+         *     server closes it with 1013. Connects are limited per client address
+         *     (`429`). After any close the phone reconnects with a growing pause
          *     (a new ticket each time) and asks the changes of its dates by cursor:
          *     a hint lost while it was away is not sent again.
          */
@@ -74139,6 +74142,21 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /**
+             * @description The client address made too many connects, or too many failed
+             *     ones, in the last 15 minutes (`scanner_app.too_many_socket_attempts`);
+             *     the ticket is not used. `Retry-After` says when to try again.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the next connect. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description The ticket could not be checked (`scanner_app.socket_failed`). */
             500: {
