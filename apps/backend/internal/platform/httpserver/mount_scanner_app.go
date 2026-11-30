@@ -115,7 +115,7 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 	}
 	h.Configure(hscannerapp.Deps{
 		Pool: txdb, Audit: s.audit, Perms: s.perms, APIBaseURL: s.apiPublicURL(), Outbox: s.outboxWriter,
-		TrustedProxies: trusted, Now: s.scannerNow, CursorKey: cursorKey,
+		TrustedProxies: trusted, Now: s.scannerNow, CursorKey: cursorKey, Hub: s.newScannerHub(),
 	})
 
 	// MA-11: no authorization at all. The pairing code and the refresh token
@@ -158,6 +158,17 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Get("/scanner-app/sessions/{session_id}/copy", h.HandleCopy)
 		pr.Get("/scanner-app/sessions/{session_id}/changes", h.HandleChanges)
 	})
+
+	// MA-16: the hint socket. The ticket needs an active device with
+	// scan.perform; the socket itself takes NO token (the device token never
+	// goes into a URL): the one-time ticket in the query is the credential.
+	r.Group(func(pr chi.Router) {
+		pr.Use(s.deviceAuthMiddleware)
+		pr.Use(permissions.RequirePermission(s.perms, "scan.perform", "scanner_app"))
+		pr.Use(hscannerapp.RequireActiveDevice)
+		pr.Post("/scanner-app/ws-ticket", h.HandleWSTicket)
+	})
+	r.Get("/scanner-app/ws", h.HandleWS)
 
 	// MA-11 / MA-12: the organizer's routes under a person's JWT.
 	if !s.authEnabled() {

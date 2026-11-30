@@ -48,6 +48,9 @@ type Handler struct {
 	// CursorKey signs the page tokens and cursors of the offline copy
 	// (scannerapp.CursorKey); empty answers the copy routes 500.
 	CursorKey []byte
+	// Hub holds the hint sockets of the process (MA-16); nil answers the
+	// socket routes 503.
+	Hub *scannerapp.Hub
 }
 
 // New builds a Handler. db may be nil: every route then answers 503.
@@ -69,13 +72,15 @@ type Deps struct {
 	Now            func() time.Time
 	// CursorKey signs the page tokens and cursors of the offline copy.
 	CursorKey []byte
+	// Hub holds the hint sockets of the process.
+	Hub *scannerapp.Hub
 }
 
 // Configure sets the dependencies of the MA-11 / MA-12 routes and returns h.
 func (h *Handler) Configure(d Deps) *Handler {
 	h.Pool, h.Audit, h.Perms, h.Outbox = d.Pool, d.Audit, d.Perms, d.Outbox
 	h.APIBaseURL, h.TrustedProxies, h.Now = d.APIBaseURL, d.TrustedProxies, d.Now
-	h.CursorKey = d.CursorKey
+	h.CursorKey, h.Hub = d.CursorKey, d.Hub
 	return h
 }
 

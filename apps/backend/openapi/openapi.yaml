@@ -23658,6 +23658,35 @@ components:
           allOf:
             - $ref: "#/components/schemas/ScannerAppMeResponse"
 
+    ScannerAppSocketTicket:
+      type: object
+      required: [ticket, expires_at, expires_in_seconds]
+      description: Body of `POST /v1/scanner-app/ws-ticket`.
+      properties:
+        ticket:
+          type: string
+          description: The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the ticket stops opening a socket, in UTC.
+        expires_in_seconds:
+          type: integer
+          description: The life of the ticket, in seconds (30).
+
+    ScannerAppSocketMessage:
+      type: object
+      required: [type]
+      description: One message of the hint socket `GET /v1/scanner-app/ws`.
+      properties:
+        type:
+          type: string
+          description: '`changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone.'
+        session_id:
+          type: string
+          format: uuid
+          description: The date whose changes to ask; only with `type` `changes`.
+
     ScannerAppRefreshRequest:
       type: object
       required: [refresh_token]
@@ -62241,6 +62270,149 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/ws-ticket:
+    post:
+      operationId: createScannerAppSocketTicket
+      summary: Scanner app - a one-time ticket to open the hint socket
+      description: |
+        Spec 69 section 5.3 (MA-16). Returns a one-time ticket for
+        `GET /v1/scanner-app/ws?ticket=...`, so the device token never goes
+        into a URL. The ticket lives 30 seconds and opens one socket at most:
+        the connect deletes it whatever happens next. Only its SHA-256 is
+        stored. A device may hold 10 unused tickets at once.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      responses:
+        "200":
+          description: The ticket.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSocketTicket"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: The device holds 10 unused tickets (`scanner_app.too_many_ws_tickets`); `Retry-After` says when one expires.
+          headers:
+            Retry-After:
+              description: Seconds until an unused ticket expires.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The ticket could not be stored (`scanner_app.ws_ticket_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/ws:
+    get:
+      operationId: openScannerAppSocket
+      summary: Scanner app - the hint socket (WebSocket)
+      description: |
+        Spec 69 section 5.3 (MA-16). A WebSocket upgrade; the only credential
+        is the one-time `ticket` of `POST /v1/scanner-app/ws-ticket` (no
+        Authorization header). The socket goes only DOWN; each text frame is
+        one `ScannerAppSocketMessage`:
+
+        - `{"type":"changes","session_id":"..."}` - the change journal of a
+          date the device sees got new rows (a scan on another device, a
+          ticket sold, cancelled, refunded, reissued...). The phone asks
+          `GET /v1/scanner-app/sessions/{session_id}/changes` with its
+          cursor. At most one hint per date every half second; a hint is
+          sent only after the change was committed. The message never
+          carries a guest name, a code or ticket data.
+        - `{"type":"ping"}` - every 25 seconds. The server also sends a
+          protocol ping and closes a socket that does not answer it.
+        - `{"type":"revoked"}` - the device was revoked or lost the right to
+          scan; the socket closes with code 4401. The phone acts as on
+          `401 scanner_app.device_revoked`.
+        - `{"type":"pass_closed"}` - the pass of the device closed; the
+          socket closes with code 4403. The phone acts as on
+          `403 scanner_app.pass_closed`.
+
+        The socket hears only the dates the device sees now (the filter of
+        `GET /v1/scanner-app/sessions/{session_id}`); a change of the device
+        or of its pass is applied within seconds. A device keeps at most 3
+        sockets: a fourth closes the oldest with code 4409. Anything the
+        phone sends closes the socket (1008). A server that stops closes it
+        with 1001. After any close the phone reconnects with a growing pause
+        (a new ticket each time) and asks the changes of its dates by cursor:
+        a hint lost while it was away is not sent again.
+      tags: [v1, scanner]
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          description: The one-time ticket of `POST /v1/scanner-app/ws-ticket`.
+          schema:
+            type: string
+      responses:
+        "101":
+          description: The socket is open; every text frame is one message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSocketMessage"
+        "401":
+          description: |
+            The ticket is missing, malformed, unknown, already used or expired,
+            or the device was revoked since (`auth.invalid_token`). The phone
+            gets a new ticket; a second `401` on the ticket route means the
+            device is revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The pass of the device is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "426":
+          description: The request is not a WebSocket upgrade.
+        "500":
+          description: The ticket could not be checked (`scanner_app.socket_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`).
           content:
             application/json:
               schema:
