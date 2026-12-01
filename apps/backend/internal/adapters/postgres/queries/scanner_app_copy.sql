@@ -81,12 +81,16 @@ WHERE  t.session_id = $1
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]));
 
 -- name: ListScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip,
+SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        t.status, (t.refund_id IS NOT NULL), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
-LEFT   JOIN orders o                 ON o.id = t.order_id
+JOIN   sessions sess ON sess.id = t.session_id
+JOIN   events ev ON ev.id = sess.event_id
+LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
+LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
+LEFT   JOIN orders o                 ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
 WHERE  t.session_id = $1
@@ -96,12 +100,16 @@ ORDER  BY t.id
 LIMIT  $6;
 
 -- name: GetScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip,
+SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        t.status, (t.refund_id IS NOT NULL), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
-LEFT   JOIN orders o                 ON o.id = t.order_id
+JOIN   sessions sess ON sess.id = t.session_id
+JOIN   events ev ON ev.id = sess.event_id
+LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
+LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
+LEFT   JOIN orders o                 ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
 WHERE  t.session_id = $1

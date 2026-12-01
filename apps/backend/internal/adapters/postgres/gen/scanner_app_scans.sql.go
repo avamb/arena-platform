@@ -569,6 +569,7 @@ type ScannerTicketCardRow struct {
 	SeatRow         *string    `json:"seat_row"`
 	SeatNumber      *string    `json:"seat_number"`
 	VIP             bool       `json:"vip"`
+	Message         *string    `json:"message"`
 	HolderName      *string    `json:"holder_name"`
 	OrderID         *uuid.UUID `json:"order_id"`
 	OrderIndex      int64      `json:"order_index"`
@@ -578,7 +579,7 @@ type ScannerTicketCardRow struct {
 }
 
 const getScannerTicketCard = `-- name: GetScannerTicketCard :one
-SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip,
+SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
        t.order_id,
        (SELECT count(*) FROM tickets x
@@ -589,7 +590,11 @@ SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sect
         WHERE  x.order_id = t.order_id AND x.status = 'active' AND x.used_at IS NULL),
        t.tier_id
 FROM   tickets t
-LEFT   JOIN orders o        ON o.id = t.order_id
+JOIN   sessions sess ON sess.id = t.session_id
+JOIN   events ev ON ev.id = sess.event_id
+LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
+LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
+LEFT   JOIN orders o        ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN ticket_tiers tt ON tt.id = t.tier_id
 WHERE  t.id = $1
 `
@@ -601,7 +606,7 @@ WHERE  t.id = $1
 func (q *Queries) GetScannerTicketCard(ctx context.Context, ticketID uuid.UUID) (ScannerTicketCardRow, error) {
 	var r ScannerTicketCardRow
 	err := q.db.QueryRow(ctx, getScannerTicketCard, ticketID).Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID,
-		&r.SessionID, &r.Category, &r.SeatSector, &r.SeatRow, &r.SeatNumber, &r.VIP, &r.HolderName, &r.OrderID,
+		&r.SessionID, &r.Category, &r.SeatSector, &r.SeatRow, &r.SeatNumber, &r.VIP, &r.Message, &r.HolderName, &r.OrderID,
 		&r.OrderIndex, &r.OrderTotal, &r.OrderNotEntered, &r.TierID)
 	return r, err
 }

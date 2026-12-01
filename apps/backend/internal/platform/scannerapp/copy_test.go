@@ -280,6 +280,14 @@ func TestCopyValidUntil(t *testing.T) {
 	}
 }
 
+func TestBuildCopyTicketIncludesControllerMessage(t *testing.T) {
+	message := "Use side entrance"
+	got := buildCopyTicket(gen.ScannerCopyTicketRow{Message: &message}, nil, nil, false)
+	if got.Message == nil || *got.Message != message {
+		t.Fatalf("controller message not carried into copy: %v", got.Message)
+	}
+}
+
 func TestBuildCopyTicket(t *testing.T) {
 	used := time.Date(2026, 12, 5, 18, 30, 0, 0, time.UTC)
 	other := used.Add(-time.Minute)

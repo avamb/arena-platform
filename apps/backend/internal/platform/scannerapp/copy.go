@@ -154,7 +154,7 @@ type CopyTicket struct {
 	TierID      *uuid.UUID
 	Seat        *string
 	VIP         bool
-	// Message is the message to the controller, always nil for now (MA-1C).
+	// Message is the ticket's message, falling back to its order's message.
 	Message    *string
 	State      string // CopyStateActive | CopyStateRefunded | CopyStateCancelled
 	EnteredAt  *time.Time
@@ -695,7 +695,7 @@ func loadCopyTickets(ctx context.Context, q *gen.Queries, orgID uuid.UUID, sc co
 func buildCopyTicket(r gen.ScannerCopyTicketRow, codes []gen.ScannerCopyCodeRow, ev *gen.ScannerCopyScanEventRow, exitMode bool) CopyTicket {
 	t := CopyTicket{
 		TicketID: r.TicketID, Number: strconv.FormatInt(r.SystemTicketID, 10), TierID: r.TierID,
-		Seat: seatLine(r.SeatSector, r.SeatRow, r.SeatNumber), VIP: r.VIP, HolderName: r.HolderName,
+		Seat: seatLine(r.SeatSector, r.SeatRow, r.SeatNumber), VIP: r.VIP, Message: r.Message, HolderName: r.HolderName,
 		State: copyState(r.Status, r.Refunded), EnteredAt: utcPtr(r.UsedAt),
 	}
 	if r.OrderSystemID != nil {

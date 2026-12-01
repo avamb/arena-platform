@@ -14833,6 +14833,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the ticket's controller message
+         * @description Requires ticket.update and organization membership. Returns the ticket-specific message, or null when unset.
+         */
+        get: operations["getTicketScannerMessage"];
+        /**
+         * Set or clear a ticket's controller message
+         * @description Requires ticket.update and organization membership. The ticket message overrides its order message; null removes the override.
+         */
+        put: operations["putTicketScannerMessage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/orders/{order_id}/scanner-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read an order's controller message
+         * @description Requires ticket.update and organization membership. Returns the order message or null.
+         */
+        get: operations["getOrderScannerMessage"];
+        /**
+         * Set or clear an order's controller message
+         * @description Requires ticket.update and organization membership. Tickets inherit this message unless they have their own override.
+         */
+        put: operations["putOrderScannerMessage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/tickets/{ticket_id}/vip": {
         parameters: {
             query?: never;
@@ -16467,6 +16525,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A private message shown to a controller. */
+        ScannerControllerMessage: {
+            /** @description The message, or null to remove it. */
+            message: string | null;
+        };
         ErrorEnvelope: {
             /** @description Error details object containing machine-readable code, human-readable message, and correlation IDs. */
             error: {
@@ -35967,7 +36030,7 @@ export interface components {
             seat: string | null;
             /** @description True for a VIP ticket. */
             vip: boolean;
-            /** @description The message to the controller; null for now (reserved). */
+            /** @description The private ticket message or inherited order message, or null when unset. */
             message: string | null;
             /** @description `active`, `refunded` or `cancelled`, by the rule of the scan reason. */
             state: string;
@@ -36147,7 +36210,7 @@ export interface components {
             seat: string | null;
             /** @description True for a VIP ticket. */
             vip: boolean;
-            /** @description The message to the controller; null for now (reserved). */
+            /** @description The private ticket message or inherited order message, or null when unset. */
             message: string | null;
             /** @description Position in the order; null without an order. */
             order_position: components["schemas"]["ScannerAppScanOrderPosition"] | null;
@@ -91060,9 +91123,11 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ticket store unavailable (database not wired). */
+            /** @description Ticket store unavailable, or the order stayed busy after retries (`reissue.order_busy`); retry the same request and idempotency key. */
             503: {
                 headers: {
+                    /** @description Suggested delay in seconds when the order is busy. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -93572,6 +93637,200 @@ export interface operations {
             };
             /** @description Database not wired. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getTicketScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket-specific message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerControllerMessage"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putTicketScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerControllerMessage"];
+            };
+        };
+        responses: {
+            /** @description The message is stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getOrderScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The order message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerControllerMessage"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putOrderScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerControllerMessage"];
+            };
+        };
+        responses: {
+            /** @description The message is stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order does not exist in this organization. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

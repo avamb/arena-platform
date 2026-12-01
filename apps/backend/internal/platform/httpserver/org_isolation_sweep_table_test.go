@@ -563,6 +563,10 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/tickets/{ticket_id}/scan-refund-exception":       "platform superadmin only; the ticket must belong to the path org, checked inside refunds.Engine.GrantScanException (covered by TestScanException_SuperadminOnlyInsideTheOrganization)",
 	"POST /v1/organizations/{org_id}/tickets/{ticket_id}/review-hold/clear":           "platform superadmin only; the ticket's organization (GetTicketOrgID) must be the path org (covered by TestReviewHoldClear_SuperadminOnlyInsideTheOrganization)",
 	"PATCH /v1/organizations/{org_id}/tickets/{ticket_id}/vip":                        "the ticket's organization (GetTicketOrgID) must be the path org (covered by TestTicketVIP_StaysInsideTheOrganization)",
+	"GET /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message":              "ticket owner is path org (covered by TestScannerAppMA1C_TicketMessageIsolation)",
+	"PUT /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message":              "ticket owner is path org (covered by TestScannerAppMA1C_TicketMessageIsolation)",
+	"GET /v1/organizations/{org_id}/orders/{order_id}/scanner-message":                "order lookup is scoped to path org (covered by TestScannerAppMA1C_OrderFallbackAndConcurrentAssignment)",
+	"PUT /v1/organizations/{org_id}/orders/{order_id}/scanner-message":                "order lock is scoped to path org (covered by TestScannerAppMA1C_OrderFallbackAndConcurrentAssignment)",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/sample-ticket":              "hsample",
 
 	// S1c seat batches: seatBatchShim runs requireSessionInPathOrg, and

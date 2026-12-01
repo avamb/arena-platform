@@ -48,7 +48,7 @@ type resolved struct {
 func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks ScanSinks, received time.Time) (ScanResult, error) {
 	q := gen.New(db)
 	if prev, err := q.GetScannerScan(ctx, dc.d.ID, in.ScanID); err == nil {
-		return replay(ctx, db, dc, in, prev)
+		return replay(ctx, db, dc, in, prev, received)
 	} else if !noRows(err) {
 		return ScanResult{}, fmt.Errorf("scannerapp: read scan: %w", err)
 	}
@@ -276,7 +276,7 @@ func insertBare(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec ge
 		return ScanResult{}, err
 	}
 	if !inserted {
-		return replayStored(ctx, db, dc, in)
+		return replayStored(ctx, db, dc, in, rec.ReceivedAt)
 	}
 	res := ScanResult{ScanID: in.ScanID, Kind: in.Kind, Verdict: verdict, Reason: reason, TimeSuspect: rec.TimeSuspect}
 	if rec.TicketID == nil {
@@ -285,12 +285,12 @@ func insertBare(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec ge
 	return finishResult(ctx, db, dc, res, *rec.TicketID, rec.ReceivedAt, rec.ReceivedAt)
 }
 
-func replayStored(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput) (ScanResult, error) {
+func replayStored(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, now time.Time) (ScanResult, error) {
 	prev, err := gen.New(db).GetScannerScan(ctx, dc.d.ID, in.ScanID)
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("scannerapp: read repeated scan: %w", err)
 	}
-	return replay(ctx, db, dc, in, prev)
+	return replay(ctx, db, dc, in, prev, now)
 }
 
 // errRepeat leaves the transaction of a record that turned out to be a
@@ -313,7 +313,7 @@ func recordLocked(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec 
 		return err
 	})
 	if errors.Is(err, errRepeat) {
-		return replayStored(ctx, db, dc, in)
+		return replayStored(ctx, db, dc, in, rec.ReceivedAt)
 	}
 	if err != nil {
 		return ScanResult{}, err
