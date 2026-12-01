@@ -1,15 +1,30 @@
 package eventbot
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/BurntSushi/toml"
+	tgbot "github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 )
 
@@ -309,5 +324,427 @@ func TestSeatClose_KeysInEveryCatalog(t *testing.T) {
 	}
 	if texts.T("ru", "bot.sk.btn", nil) == texts.T("en", "bot.sk.btn", nil) {
 		t.Errorf("ru should differ from en for bot.sk.btn")
+	}
+}
+
+// Every bot.sk.* key names the same {{...}} placeholders in en, ru, es and uk:
+// a placeholder lost in one language prints "<no value>" there.
+func TestSeatClose_PlaceholdersMatchAcrossCatalogs(t *testing.T) {
+	t.Parallel()
+	ph := regexp.MustCompile(`\{\{[^}]*\}\}`)
+	sets := map[string]map[string]string{}
+	for _, loc := range []string{"en", "ru", "es", "uk"} {
+		raw, err := os.ReadFile("../i18n/locales/" + loc + ".toml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cat map[string]map[string]any
+		if err := toml.Unmarshal(raw, &cat); err != nil {
+			t.Fatalf("%s: %v", loc, err)
+		}
+		sets[loc] = map[string]string{}
+		for _, k := range seatCloseKeys {
+			msg, ok := cat[k]
+			if !ok {
+				t.Errorf("%s: no %s", loc, k)
+				continue
+			}
+			text, _ := msg["other"].(string)
+			found := ph.FindAllString(text, -1)
+			seen := map[string]bool{}
+			var uniq []string
+			for _, p := range found {
+				if !seen[p] {
+					seen[p] = true
+					uniq = append(uniq, p)
+				}
+			}
+			sort.Strings(uniq)
+			sets[loc][k] = strings.Join(uniq, " ")
+		}
+	}
+	for _, k := range seatCloseKeys {
+		for _, loc := range []string{"ru", "es", "uk"} {
+			if sets[loc][k] != sets["en"][k] {
+				t.Errorf("%s: %s has %q, en has %q", k, loc, sets[loc][k], sets["en"][k])
+			}
+		}
+	}
+}
+
+// ─── the dialog with a stub Telegram and a stub arena-api ─────────────────────
+
+// skStub is the part of arena-api the "Closed seats" screens call: the seats
+// of the date, the newest batch, applying a batch and undoing one.
+type skStub struct {
+	mu       sync.Mutex
+	seats    []openapi.AdminSeatRow
+	last     *openapi.SeatBatchSummary
+	requests int
+	applied  []openapi.SeatBatchRequest
+	reverted []string
+	batchID  uuid.UUID
+}
+
+func (s *skStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests++
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/seats/admin"):
+		_ = json.NewEncoder(w).Encode(openapi.AdminSeatsResponse{Seats: s.seats, SeatStatusVersion: 1})
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/seat-batches"):
+		list := openapi.SeatBatchList{Items: []openapi.SeatBatchSummary{}}
+		if s.last != nil {
+			list.Items = append(list.Items, *s.last)
+			list.Total = 1
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revert"):
+		parts := strings.Split(r.URL.Path, "/")
+		s.reverted = append(s.reverted, parts[len(parts)-2])
+		_ = json.NewEncoder(w).Encode(openapi.SeatBatch{Id: uuid.New(), Kind: "revert", Changes: []openapi.SeatBatchChange{{SeatKey: "x"}}, Skipped: []openapi.SeatBatchSkipped{}})
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/seat-batches"):
+		var req openapi.SeatBatchRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		s.applied = append(s.applied, req)
+		out := openapi.SeatBatch{Id: s.batchID, Kind: req.Kind, Skipped: []openapi.SeatBatchSkipped{}}
+		for _, c := range req.Changes {
+			out.Changes = append(out.Changes, openapi.SeatBatchChange{SeatKey: c.SeatKey})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"no"}}`))
+	}
+}
+
+func (s *skStub) setSeats(seats ...openapi.AdminSeatRow) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seats = seats
+}
+
+func (s *skStub) appliedKeys() [][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [][]string
+	for _, req := range s.applied {
+		var keys []string
+		for _, c := range req.Changes {
+			keys = append(keys, c.SeatKey)
+		}
+		out = append(out, keys)
+	}
+	return out
+}
+
+func (s *skStub) counts() (requests, applied, reverted int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests, len(s.applied), len(s.reverted)
+}
+
+// skEnv is one run of the dialog: a bot over a stub API and a stub Telegram.
+// A second bot over the same dialog store is the same person after a restart
+// of the bot process.
+type skEnv struct {
+	api    *skStub
+	apiURL string
+	dlg    DialogStore
+	org    uuid.UUID
+	id     *Identity
+	from   *models.User
+}
+
+func newSkEnv(t *testing.T) *skEnv {
+	t.Helper()
+	api := &skStub{batchID: uuid.New()}
+	api.setSeats(
+		adminSeat("A", "1", "1", "available"),
+		adminSeat("A", "1", "2", "available"),
+		adminSeat("A", "1", "3", "sold"),
+	)
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	org := uuid.New()
+	return &skEnv{
+		api: api, apiURL: srv.URL, dlg: newMemDialogStore(&testClock{t: time.Now()}), org: org,
+		id:   &Identity{Link: gen.BotTelegramLinkRow{TelegramUserID: 42, Locale: "en"}, Current: &Membership{OrgID: org, Role: membershipRoleOwner}},
+		from: &models.User{ID: 42},
+	}
+}
+
+// bot is a new bot process: its own Telegram stub and feed, the shared store.
+func (e *skEnv) bot(t *testing.T) (*Bot, *feedStub) {
+	t.Helper()
+	bundle, err := i18n.NewBundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &feedStub{}
+	tgSrv := httptest.NewServer(http.HandlerFunc(stub.serve))
+	t.Cleanup(tgSrv.Close)
+	tg, err := tgbot.New("123:test", tgbot.WithServerURL(tgSrv.URL), tgbot.WithSkipGetMe())
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed := newFeedMemory()
+	feed.boot -= 10
+	return &Bot{
+		tg: tg, texts: NewTexts(bundle), arena: NewArenaClient(e.apiURL, "", nil), feed: feed,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), dialogs: e.dlg,
+	}, stub
+}
+
+// start opens the dialog's state on the date as the date's card does.
+func (e *skEnv) start(t *testing.T, b *Bot) {
+	t.Helper()
+	b.saveSeatCloseState(context.Background(), 42, seatCloseDialog{OrgID: e.org, EventID: uuid.New(), SessionID: uuid.New(), EventName: "Swan Lake"}, skStepStart)
+}
+
+// state is the stored dialog.
+func (e *skEnv) state(t *testing.T) (seatCloseDialog, string) {
+	t.Helper()
+	var st seatCloseDialog
+	step, found, _, err := e.dlg.Load(context.Background(), 42, seatCloseDialogKind, &st)
+	if err != nil || !found {
+		t.Fatalf("no dialog: found=%v err=%v", found, err)
+	}
+	return st, step
+}
+
+func (e *skEnv) press(b *Bot, msgID int, data string) {
+	b.seatClosePress(context.Background(), 42, msgID, e.from, e.id, "jwt", data)
+}
+
+// toConfirm walks from the start screen to the confirmation of closing the
+// whole row and returns the confirmation's message id.
+func (e *skEnv) toConfirm(t *testing.T, b *Bot) int {
+	t.Helper()
+	e.start(t, b)
+	e.press(b, 10, "st")
+	for _, data := range []string{"cl", "r:0", "w:" + skActClose} {
+		st, _ := e.state(t)
+		if st.MsgID == 0 {
+			t.Fatalf("no message id stored before %q", data)
+		}
+		e.press(b, st.MsgID, data)
+	}
+	st, step := e.state(t)
+	if step != skStepConfirm || st.KeysC == "" || st.MsgID == 0 {
+		t.Fatalf("not at the confirmation: step=%q state=%+v", step, st)
+	}
+	return st.MsgID
+}
+
+// An agent may not close seats: a press and a typed answer are refused and
+// arena-api is never called.
+func TestSeatCloseDialog_AgentIsRefused(t *testing.T) {
+	e := newSkEnv(t)
+	b, tg := e.bot(t)
+	e.start(t, b)
+	e.id.Current.Role = "agent"
+	for _, data := range []string{"st", "w:" + skActClose, "go:" + skActClose, "rv:" + uuid.NewString()} {
+		e.press(b, 10, data)
+		text, _ := lastCall(t, tg)
+		if text != b.texts.T("en", "bot.ec.no_rights", nil) {
+			t.Errorf("%s: text = %q", data, text)
+		}
+	}
+	st, _ := e.state(t)
+	if b.seatCloseTyped(context.Background(), 42, e.from, e.id, "jwt", st, "1-2") {
+		t.Error("an agent's typed numbers were taken")
+	}
+	if _, found, _, _ := e.dlg.Load(context.Background(), 42, seatCloseDialogKind, nil); found {
+		t.Error("the dialog stays after an agent's typed answer")
+	}
+	if n, _, _ := e.api.counts(); n != 0 {
+		t.Errorf("%d calls to arena-api for an agent", n)
+	}
+}
+
+// A button of an older screen changes nothing and says so; the live
+// confirmation still works.
+func TestSeatCloseDialog_StaleButtonChangesNothing(t *testing.T) {
+	e := newSkEnv(t)
+	b, tg := e.bot(t)
+	live := e.toConfirm(t, b)
+	before, step := e.state(t)
+	e.press(b, live-1, "go:"+skActClose)
+	text, data := lastCall(t, tg)
+	if text != b.texts.T("en", "bot.sk.stale_button", nil) || !trContains(data, "sk:st") {
+		t.Errorf("stale press answer = %q %v", text, data)
+	}
+	if _, applied, _ := e.api.counts(); applied != 0 {
+		t.Errorf("an old button applied %d batches", applied)
+	}
+	after, stepAfter := e.state(t)
+	if !reflect.DeepEqual(before, after) || step != stepAfter {
+		t.Errorf("an old button changed the dialog: %+v -> %+v", before, after)
+	}
+	// "To closed seats" on the old message is the way out and is taken.
+	e.press(b, live-1, "st")
+	if _, s := e.state(t); s != skStepStart {
+		t.Errorf("the way out left step %q", s)
+	}
+}
+
+// The same NUMBER of seats but another set: nothing is written, the new
+// confirmation is shown, and its press writes the new set.
+func TestSeatCloseDialog_ChangedSetOfSameCountIsNotApplied(t *testing.T) {
+	e := newSkEnv(t)
+	b, tg := e.bot(t)
+	live := e.toConfirm(t, b)
+	e.api.setSeats(
+		adminSeat("A", "1", "1", "unavailable"),
+		adminSeat("A", "1", "2", "available"),
+		adminSeat("A", "1", "3", "available"),
+	)
+	e.press(b, live, "go:"+skActClose)
+	if _, applied, _ := e.api.counts(); applied != 0 {
+		t.Fatalf("a changed set was applied")
+	}
+	text, _ := lastCall(t, tg)
+	if !strings.Contains(text, b.texts.T("en", "bot.sk.stale", nil)) {
+		t.Errorf("no stale note: %q", text)
+	}
+	st, step := e.state(t)
+	if step != skStepConfirm {
+		t.Fatalf("step = %q", step)
+	}
+	e.press(b, st.MsgID, "go:"+skActClose)
+	if got := e.api.appliedKeys(); len(got) != 1 || !reflect.DeepEqual(got[0], []string{"A|1|2", "A|1|3"}) {
+		t.Errorf("applied = %v", got)
+	}
+}
+
+// A second "go" writes nothing: neither from the confirmation's message (an
+// old button now) nor as a hand-made press on the result.
+func TestSeatCloseDialog_SecondGoWritesNothing(t *testing.T) {
+	e := newSkEnv(t)
+	b, _ := e.bot(t)
+	live := e.toConfirm(t, b)
+	e.press(b, live, "go:"+skActClose)
+	if got := e.api.appliedKeys(); len(got) != 1 || !reflect.DeepEqual(got[0], []string{"A|1|1", "A|1|2"}) {
+		t.Fatalf("applied = %v", got)
+	}
+	st, step := e.state(t)
+	if step != skStepDone || st.Batch != e.api.batchID.String() {
+		t.Fatalf("after go: step=%q state=%+v", step, st)
+	}
+	e.press(b, live, "go:"+skActClose)
+	if _, applied, _ := e.api.counts(); applied != 1 {
+		t.Errorf("%d batches after go on the old confirmation", applied)
+	}
+	// The result's own "Undo" works at once, without a question.
+	e.press(b, st.MsgID, "rv:"+st.Batch)
+	if _, _, reverted := e.api.counts(); reverted != 1 {
+		t.Errorf("the result's undo made %d reverts", reverted)
+	}
+	// A hand-made go on the live screen after that is not a confirmation.
+	st, _ = e.state(t)
+	e.press(b, st.MsgID, "go:"+skActClose)
+	if _, applied, _ := e.api.counts(); applied != 1 {
+		t.Errorf("%d batches after a repeated go", applied)
+	}
+}
+
+// The dialog lives in the DialogStore: a new bot process takes the press of
+// the confirmation shown by the old one.
+func TestSeatCloseDialog_SurvivesARestart(t *testing.T) {
+	e := newSkEnv(t)
+	old, _ := e.bot(t)
+	live := e.toConfirm(t, old)
+	fresh, _ := e.bot(t)
+	e.press(fresh, live, "go:"+skActClose)
+	if got := e.api.appliedKeys(); len(got) != 1 || len(got[0]) != 2 {
+		t.Errorf("applied after a restart = %v", got)
+	}
+	if _, step := e.state(t); step != skStepDone {
+		t.Errorf("step = %q", step)
+	}
+}
+
+// "Undo last" on the start screen asks first, tells what the undo does and
+// that the change may not be the bot's; only the answer's button undoes it.
+func TestSeatCloseDialog_UndoLastAsksFirst(t *testing.T) {
+	e := newSkEnv(t)
+	b, tg := e.bot(t)
+	batch := uuid.New()
+	e.api.last = &openapi.SeatBatchSummary{Id: batch, Kind: "open", ChangedCount: 4, AppliedAt: time.Now()}
+	e.start(t, b)
+	e.press(b, 10, "st")
+	_, data := lastCall(t, tg)
+	if !trContains(data, "sk:rq:"+batch.String()) || trContains(data, "sk:rv:"+batch.String()) {
+		t.Fatalf("start buttons = %v", data)
+	}
+	st, _ := e.state(t)
+	// A hand-made undo from the start screen is refused.
+	e.press(b, st.MsgID, "rv:"+batch.String())
+	if _, _, reverted := e.api.counts(); reverted != 0 {
+		t.Fatalf("undone without the question")
+	}
+	st, _ = e.state(t)
+	e.press(b, st.MsgID, "rq:"+batch.String())
+	text, data := lastCall(t, tg)
+	want := b.texts.T("en", "bot.sk.undo_ask_open", map[string]any{"When": "x", "Count": 4})
+	if !strings.Contains(text, want[strings.Index(want, "It opened"):]) || !strings.Contains(text, b.texts.T("en", "bot.sk.undo_ask_note", nil)) {
+		t.Errorf("question = %q", text)
+	}
+	if !trContains(data, "sk:rv:"+batch.String()) {
+		t.Errorf("question buttons = %v", data)
+	}
+	if _, _, reverted := e.api.counts(); reverted != 0 {
+		t.Fatalf("the question undid the batch")
+	}
+	st, step := e.state(t)
+	if step != skStepUndo {
+		t.Fatalf("step = %q", step)
+	}
+	e.press(b, st.MsgID, "rv:"+batch.String())
+	e.api.mu.Lock()
+	got := append([]string(nil), e.api.reverted...)
+	e.api.mu.Unlock()
+	if len(got) != 1 || got[0] != batch.String() {
+		t.Errorf("reverted = %v", got)
+	}
+	// A close batch says the seats open again.
+	if s := b.texts.T("en", "bot.sk.undo_ask_close", map[string]any{"When": "x", "Count": 1}); !strings.Contains(s, "open again") {
+		t.Errorf("undo_ask_close = %q", s)
+	}
+}
+
+// The typed seat numbers are read on the confirmation of both actions.
+func TestSeatCloseDialog_TypedNumbers(t *testing.T) {
+	e := newSkEnv(t)
+	b, _ := e.bot(t)
+	e.start(t, b)
+	e.press(b, 10, "st")
+	for _, data := range []string{"cl", "r:0", "n"} {
+		st, _ := e.state(t)
+		e.press(b, st.MsgID, data)
+	}
+	st, step := e.state(t)
+	if step != skStepPick {
+		t.Fatalf("step = %q", step)
+	}
+	if !b.seatCloseTyped(context.Background(), 42, e.from, e.id, "jwt", st, "2") {
+		t.Fatal("typed numbers not taken")
+	}
+	st, step = e.state(t)
+	if step != skStepConfirm || st.KeysC != skKeysHash([]string{"A|1|2"}) || st.KeysO != "" {
+		t.Errorf("after typing: step=%q state=%+v", step, st)
+	}
+}
+
+func TestSeatClose_KeysHash(t *testing.T) {
+	t.Parallel()
+	if skKeysHash(nil) != "" || skKeysHash([]string{"a", "b"}) != skKeysHash([]string{"b", "a"}) {
+		t.Error("the order of the keys must not matter")
+	}
+	if skKeysHash([]string{"a", "b"}) == skKeysHash([]string{"a", "c"}) || skKeysHash([]string{"ab"}) == skKeysHash([]string{"a", "b"}) {
+		t.Error("another set must give another name")
 	}
 }

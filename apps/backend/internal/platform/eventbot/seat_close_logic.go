@@ -6,6 +6,8 @@ package eventbot
 // open touches. Nothing here calls arena-api.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strconv"
@@ -341,6 +343,23 @@ func skMakePlan(seats []openapi.AdminSeatRow, act string, pick []int) skPlan {
 		}
 	}
 	return p
+}
+
+// skKeysHash names a set of seat keys: the same keys in any order give the
+// same name, any other set (even of the same size) another one. "" is the
+// empty set.
+func skKeysHash(keys []string) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), keys...)
+	sort.Strings(sorted)
+	h := sha256.New()
+	for _, k := range sorted {
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // skBatchRequest is the seat batch of a plan.

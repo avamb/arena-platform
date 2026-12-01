@@ -7547,10 +7547,10 @@ other = "Último cambio ({{.When}}): {{.Count}} asientos. Se puede deshacer."
 other = "↩️ Deshacer el último cambio"
 
 ["bot.sk.gone"]
-other = "Esta pantalla está desactualizada. Abra la fecha de nuevo."
+other = "Esta pantalla está desactualizada. Abre la fecha de nuevo."
 
 ["bot.sk.row_gone"]
-other = "Esta fila ya no está en el plano. Aquí tiene la primera pantalla."
+other = "Esta fila ya no está en el plano. Aquí tienes la primera pantalla."
 
 ["bot.sk.no_sector"]
 other = "Sin sector"
@@ -7562,10 +7562,10 @@ other = "fila {{.Label}}"
 other = "{{.Name}}, {{.Label}}"
 
 ["bot.sk.pick_sector"]
-other = "Elija un sector:"
+other = "Elige un sector:"
 
 ["bot.sk.pick_row"]
-other = "{{.Name}}. Elija una fila (página {{.Page}} de {{.Pages}}):"
+other = "{{.Name}}. Elige una fila (página {{.Page}} de {{.Pages}}):"
 
 ["bot.sk.row_card"]
 other = "<b>{{.Name}}</b>\nAsientos: {{.Seats}}, libres: {{.Free}}, cerrados: {{.Unavailable}}, vendidos o retenidos: {{.Held}}."
@@ -7583,13 +7583,13 @@ other = "🔓 Abrir toda la fila ({{.Count}})"
 other = "✍️ Asientos sueltos"
 
 ["bot.sk.ask_seats"]
-other = "<b>{{.Name}}</b>\nEscriba los números de los asientos, por ejemplo <code>12</code>, <code>5-8</code> o <code>1, 3, 9-11</code>.\nAsientos de la fila: {{.Value}}."
+other = "<b>{{.Name}}</b>\nEscribe los números de los asientos, por ejemplo <code>12</code>, <code>5-8</code> o <code>1, 3, 9-11</code>.\nAsientos de la fila: {{.Value}}."
 
 ["bot.sk.err_seats"]
-other = "No se pueden leer los números. Escriba números y rangos separados por comas, por ejemplo <code>1, 3, 9-11</code>."
+other = "No se pueden leer los números. Escribe números y rangos separados por comas, por ejemplo <code>1, 3, 9-11</code>."
 
 ["bot.sk.err_seats_many"]
-other = "Demasiados asientos de una vez. El máximo es {{.Total}}. Para toda la fila, use «Cerrar toda la fila»."
+other = "Demasiados asientos de una vez. El máximo es {{.Total}}. Para toda la fila, usa «Cerrar toda la fila»."
 
 ["bot.sk.confirm_close"]
 other = "Cerrar los asientos {{.Label}} ({{.Name}}): se cerrarán {{.Count}}, ya cerrados {{.Unavailable}}, vendidos o retenidos {{.Held}} (sin cambios)."
@@ -7598,10 +7598,10 @@ other = "Cerrar los asientos {{.Label}} ({{.Name}}): se cerrarán {{.Count}}, ya
 other = "Cerrar toda la fila ({{.Name}}): se cerrarán {{.Count}}, ya cerrados {{.Unavailable}}, vendidos o retenidos {{.Held}} (sin cambios)."
 
 ["bot.sk.confirm_open"]
-other = "Abrir los asientos {{.Label}} ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios)."
+other = "Abrir los asientos {{.Label}} ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios).\n⚠️ Los asientos se abren aunque se cerraran de otra forma: por una importación, en el plano web o como reserva del organizador."
 
 ["bot.sk.confirm_open_row"]
-other = "Abrir toda la fila ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios)."
+other = "Abrir toda la fila ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios).\n⚠️ Se abren TODOS los asientos cerrados de la fila, también los cerrados de otra forma: por una importación, en el plano web o como reserva del organizador."
 
 ["bot.sk.missing"]
 other = "La fila no tiene asientos con estos números: {{.Value}}."
@@ -7619,10 +7619,10 @@ other = "🔓 Abrir {{.Count}} asientos"
 other = "✍️ Otros números"
 
 ["bot.sk.stale"]
-other = "Los asientos cambiaron mientras miraba. Aquí tiene el nuevo cálculo."
+other = "Los asientos cambiaron mientras mirabas. Aquí tienes el nuevo cálculo."
 
 ["bot.sk.err_apply"]
-other = "No se pudieron cambiar los asientos. Mire la fila otra vez e inténtelo de nuevo."
+other = "No se pudieron cambiar los asientos. Mira la fila otra vez e inténtalo de nuevo."
 
 ["bot.sk.done_close"]
 other = "✅ Asientos cerrados: {{.Count}}."
@@ -7634,7 +7634,7 @@ other = "✅ Asientos abiertos: {{.Count}}."
 other = "Asientos sin cambiar: {{.Count}}. Se vendieron o retuvieron mientras tanto."
 
 ["bot.sk.undo_hint"]
-other = "Si es un error, pulse «Deshacer»: los asientos vuelven a como estaban."
+other = "Si es un error, pulsa «Deshacer»: los asientos vuelven a como estaban."
 
 ["bot.sk.undo_btn"]
 other = "↩️ Deshacer"
@@ -7653,3 +7653,18 @@ other = "Asientos no devueltos: {{.Count}}. Cambiaron después."
 
 ["bot.sk.err_undo"]
 other = "Este cambio ya no se puede deshacer: se deshizo antes o los asientos cambiaron."
+
+["bot.sk.stale_button"]
+other = "Este botón está desactualizado: hay una pantalla más nueva abierta. No se ha cambiado nada."
+
+["bot.sk.undo_ask_close"]
+other = "¿Deshacer el último cambio ({{.When}})? Cerró {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a abrir."
+
+["bot.sk.undo_ask_open"]
+other = "¿Deshacer el último cambio ({{.When}})? Abrió {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a cerrar."
+
+["bot.sk.undo_ask_note"]
+other = "⚠️ Es posible que este cambio no se hiciera en el bot: en el plano web, por una importación o por otra persona. Los asientos vendidos o retenidos después no cambian."
+
+["bot.sk.undo_do_btn"]
+other = "↩️ Sí, deshacer ({{.Count}})"

@@ -14,6 +14,7 @@ var seatCloseKeys = []string{
 	"bot.sk.do_open_btn", "bot.sk.seats_again_btn", "bot.sk.stale", "bot.sk.err_apply", "bot.sk.done_close",
 	"bot.sk.done_open", "bot.sk.done_skipped", "bot.sk.undo_hint", "bot.sk.undo_btn", "bot.sk.to_row_btn",
 	"bot.sk.to_start_btn", "bot.sk.undone", "bot.sk.undone_skipped", "bot.sk.err_undo",
+	"bot.sk.stale_button", "bot.sk.undo_ask_close", "bot.sk.undo_ask_open", "bot.sk.undo_ask_note", "bot.sk.undo_do_btn",
 }
 
 func init() {

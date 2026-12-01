@@ -7771,10 +7771,10 @@ other = "Close seats {{.Label}} ({{.Name}}): {{.Count}} will close, {{.Unavailab
 other = "Close the whole row ({{.Name}}): {{.Count}} will close, {{.Unavailable}} are already closed, {{.Held}} are sold or held (not changed)."
 
 ["bot.sk.confirm_open"]
-other = "Open seats {{.Label}} ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed)."
+other = "Open seats {{.Label}} ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed).\n⚠️ These seats open even if they were closed in another way: by an import, on the web seat map or as an organizer's reserve."
 
 ["bot.sk.confirm_open_row"]
-other = "Open the whole row ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed)."
+other = "Open the whole row ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed).\n⚠️ ALL closed seats of the row open, also the ones closed in another way: by an import, on the web seat map or as an organizer's reserve."
 
 ["bot.sk.missing"]
 other = "The row has no seats with these numbers: {{.Value}}."
@@ -7826,3 +7826,18 @@ other = "Seats not put back: {{.Count}}. They changed after that."
 
 ["bot.sk.err_undo"]
 other = "You cannot undo this change: it was undone before or the seats changed."
+
+["bot.sk.stale_button"]
+other = "This button is out of date: a newer screen is open. Nothing was changed."
+
+["bot.sk.undo_ask_close"]
+other = "Undo the last change ({{.When}})? It closed {{.Count}} seats. After the undo, these seats open again."
+
+["bot.sk.undo_ask_open"]
+other = "Undo the last change ({{.When}})? It opened {{.Count}} seats. After the undo, these seats close again."
+
+["bot.sk.undo_ask_note"]
+other = "⚠️ This change was possibly not made in the bot: on the web seat map, by an import or by another person. Seats that were sold or held after it do not change."
+
+["bot.sk.undo_do_btn"]
+other = "↩️ Yes, undo ({{.Count}})"

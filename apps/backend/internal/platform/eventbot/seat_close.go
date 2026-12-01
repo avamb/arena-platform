@@ -14,11 +14,15 @@ package eventbot
 //  4. The confirmation tells how many seats change, how many already are so
 //     and how many are sold or held (never touched). One press applies it: a
 //     close or an open is a seat batch and can be undone, so no word is typed.
-//  5. The result carries "Undo" (the batch is reverted).
+//  5. The result carries "Undo" (the batch is reverted). "Undo last" on the
+//     start screen asks first: the newest batch may be another person's or
+//     the web seat map's.
 //
 // The state lives in ONE bot_dialogs row of kind "seatclose". It keeps the
 // INDEXES of the section and the row in natural order, never their names (a
-// press is at most 64 bytes); the seats are read again on every screen.
+// press is at most 64 bytes); the seats are read again on every screen. It
+// also keeps the id of the message with the dialog's live keyboard: a press
+// on any other message is an old button and changes nothing.
 // Presses are "sk:<kind>:<arg>":
 //
 //	sk:st          the start screen    sk:cl / sk:op   choose a row (all / with closed seats)
@@ -26,8 +30,8 @@ package eventbot
 //	sk:p:<n>       rows page n         sk:r:<i>        row i of the section
 //	sk:rw          the row's card      sk:w:<c|o>      the whole row: close or open
 //	sk:n           type seat numbers   sk:go:<c|o>     apply the confirmation shown
-//	sk:rv:<batch>  undo a batch        sk:back         up to the date
-//	sk:home        the main menu
+//	sk:rq:<batch>  ask to undo a batch sk:rv:<batch>   undo the batch asked or just applied
+//	sk:back        up to the date      sk:home         the main menu
 
 import (
 	"context"
@@ -54,6 +58,7 @@ const (
 	skStepPick     = "pick"
 	skStepConfirm  = "confirm"
 	skStepDone     = "done"
+	skStepUndo     = "undo"
 )
 
 // skRowsPerPage is how many row buttons one page of a section shows.
@@ -83,10 +88,12 @@ type seatCloseDialog struct {
 	Whole bool   `json:"whole,omitempty"`
 	Act   string `json:"act,omitempty"`
 	Pick  []int  `json:"pick,omitempty"`
-	// ShownC and ShownO are the seat counts the confirmation showed.
-	ShownC int `json:"shown_c,omitempty"`
-	ShownO int `json:"shown_o,omitempty"`
-	// Batch is the batch just applied, for the result's "Undo".
+	// KeysC and KeysO name the SET of seats the confirmation showed for a
+	// close and an open (skKeysHash): a press applies only that set.
+	KeysC string `json:"keys_c,omitempty"`
+	KeysO string `json:"keys_o,omitempty"`
+	// Batch is the batch just applied (the result's "Undo") or the batch the
+	// undo question asks about.
 	Batch string `json:"batch,omitempty"`
 }
 
@@ -136,13 +143,42 @@ func (b *Bot) skNav(loc, back string) [][]Button {
 	}
 }
 
-// skShow saves the state at step and draws the screen.
+// skShow saves the state at step and draws the screen. The state is saved
+// before the screen goes out (a quick press must find it) with no message id,
+// then again with the id of the message that carries the new keyboard: from
+// then on a press on any other message is an old button.
 func (b *Bot) skShow(ctx context.Context, chatID int64, msgID *int, id *Identity, st seatCloseDialog, step, text string, rows [][]Button) {
-	if msgID != nil {
-		st.MsgID = *msgID
-	}
+	st.MsgID = 0
 	b.saveSeatCloseState(ctx, id.Link.TelegramUserID, st, step)
-	b.reply(ctx, chatID, msgID, clipMessage(text, maxMessageRunes), skKeyboard(rows))
+	if sent := b.skReply(ctx, chatID, msgID, clipMessage(text, maxMessageRunes), skKeyboard(rows)); sent != 0 {
+		st.MsgID = sent
+		b.saveSeatCloseState(ctx, id.Link.TelegramUserID, st, step)
+	}
+}
+
+// skReply is reply (replyChecked) that also tells the id of the message the
+// screen is now on: the pressed one when it was redrawn in place, else the
+// new message. 0 means the screen did not go out.
+func (b *Bot) skReply(ctx context.Context, chatID int64, editMsgID *int, text string, kb *models.InlineKeyboardMarkup) int {
+	replaced := 0
+	if editMsgID != nil {
+		replaced = *editMsgID
+		a := actionIn(ctx, chatID)
+		if target, ok := editTarget(a, replaced); ok {
+			if err := b.edit(ctx, chatID, target, text, kb); err == nil {
+				if target != a.pressed && hasCallbacks(kb) {
+					b.takeOver(ctx, chatID, a, replaced)
+				}
+				return target
+			}
+		}
+	}
+	sent, err := b.post(ctx, chatID, replaced, text, kb)
+	if err != nil {
+		b.logger.Warn("eventbot: sendMessage failed", slog.Int64("chat_id", chatID), slog.String("error", err.Error()))
+		return 0
+	}
+	return sent
 }
 
 // ─── names ───────────────────────────────────────────────────────────────────
@@ -226,7 +262,7 @@ func (b *Bot) skShowStart(ctx context.Context, chatID int64, msgID *int, id *Ide
 	if !ok {
 		return
 	}
-	st.OnlyClosed, st.Whole, st.Act, st.Pick, st.ShownC, st.ShownO, st.Batch = false, false, "", nil, 0, 0, ""
+	st.OnlyClosed, st.Whole, st.Act, st.Pick, st.KeysC, st.KeysO, st.Batch = false, false, "", nil, "", "", ""
 	var sb strings.Builder
 	sb.WriteString(note + b.skHead(loc, st))
 	tot := skTotals(secs)
@@ -265,12 +301,12 @@ func (b *Bot) skShowStart(ctx context.Context, chatID int64, msgID *int, id *Ide
 		}
 	}
 	// The newest batch, when it is a close or an open that can still be undone.
-	if last, err := b.arena.LastSeatBatch(ctx, jwt, st.OrgID, st.SessionID); err == nil && last != nil &&
-		last.RevertedAt == nil && (last.Kind == "close" || last.Kind == "open") && last.ChangedCount > 0 {
+	// The button only asks (skAskUndo): the batch may not be this person's.
+	if last, err := b.arena.LastSeatBatch(ctx, jwt, st.OrgID, st.SessionID); err == nil && skUndoable(last) {
 		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.last_batch", map[string]any{
 			"When": Esc(FormatWhen(last.AppliedAt, st.Tz)), "Count": last.ChangedCount,
 		}))
-		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.undo_last_btn", nil), Data: "rv:" + last.Id.String()}})
+		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.undo_last_btn", nil), Data: "rq:" + last.Id.String()}})
 	}
 	rows = append(rows, b.skNav(loc, "back")...)
 	b.skShow(ctx, chatID, msgID, id, st, skStepStart, sb.String(), rows)
@@ -284,6 +320,11 @@ func (b *Bot) seatCloseCallback(ctx context.Context, chatID int64, msgID int, fr
 	if !ok {
 		return
 	}
+	b.seatClosePress(ctx, chatID, msgID, from, id, jwt, data)
+}
+
+// seatClosePress is a press of a person already known.
+func (b *Bot) seatClosePress(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, data string) {
 	loc := id.Locale()
 	if !canSeatLayout(id) {
 		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.backKeyboard(loc, "home"))
@@ -304,7 +345,16 @@ func (b *Bot) seatCloseCallback(ctx context.Context, chatID int64, msgID int, fr
 		b.reply(ctx, chatID, &msgID, b.texts.T(loc, key, nil), b.backKeyboard(loc, "events:1"))
 		return
 	}
-	st.MsgID = msgID
+	// A button of an older screen of this dialog changes nothing; only "to the
+	// start screen" is taken from it (that is the way out it offers). A stored
+	// 0 is a screen whose message is not known (it did not go out).
+	if st.MsgID != 0 && msgID != st.MsgID && kind != "st" {
+		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.sk.stale_button", nil), skKeyboard([][]Button{
+			{{Label: b.texts.T(loc, "bot.sk.to_start_btn", nil), Data: "st"}},
+			{{Label: b.texts.T(loc, "bot.btn_home", nil), Data: "home"}},
+		}))
+		return
+	}
 	m := &msgID
 
 	switch kind {
@@ -350,8 +400,10 @@ func (b *Bot) seatCloseCallback(ctx context.Context, chatID int64, msgID int, fr
 		b.skAskSeats(ctx, chatID, m, id, jwt, st, "")
 	case "go":
 		b.skApply(ctx, chatID, m, id, jwt, st, step, arg)
+	case "rq":
+		b.skAskUndo(ctx, chatID, m, id, jwt, st, arg)
 	case "rv":
-		b.skRevert(ctx, chatID, m, id, jwt, st, arg)
+		b.skRevert(ctx, chatID, m, id, jwt, st, step, arg)
 	default:
 		b.skShowStart(ctx, chatID, m, id, jwt, st, "")
 	}
@@ -491,7 +543,7 @@ func (b *Bot) skShowRow(ctx context.Context, chatID int64, msgID *int, id *Ident
 	if !ok {
 		return
 	}
-	st.Whole, st.Act, st.Pick, st.ShownC, st.ShownO = false, "", nil, 0, 0
+	st.Whole, st.Act, st.Pick, st.KeysC, st.KeysO = false, "", nil, "", ""
 	text := note + b.skHead(loc, st) + "\n\n" + b.texts.T(loc, "bot.sk.row_card", map[string]any{
 		"Name": b.skPlace(loc, sec.Name, row.Name), "Seats": row.total(),
 		"Free": row.Free, "Unavailable": row.Closed, "Held": row.Taken,
@@ -554,7 +606,18 @@ func (b *Bot) seatCloseText(ctx context.Context, chatID int64, from *models.User
 		return false
 	}
 	id, jwt, err := b.resolveIdentity(ctx, from.ID)
-	if err != nil || id.Current == nil || id.Current.OrgID != st.OrgID || !canSeatLayout(id) {
+	if err != nil {
+		b.leaveSeatClose(ctx, from.ID)
+		return false
+	}
+	return b.seatCloseTyped(ctx, chatID, from, id, jwt, st, text)
+}
+
+// seatCloseTyped takes the typed seat numbers of a person already known. A
+// person of another organization now, or one who may not close seats, ends
+// the dialog and the text is not taken.
+func (b *Bot) seatCloseTyped(ctx context.Context, chatID int64, from *models.User, id *Identity, jwt string, st seatCloseDialog, text string) bool {
+	if id == nil || id.Current == nil || id.Current.OrgID != st.OrgID || !canSeatLayout(id) {
 		b.leaveSeatClose(ctx, from.ID)
 		return false
 	}
@@ -618,7 +681,7 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 	var sb strings.Builder
 	sb.WriteString(note + b.skHead(loc, st) + "\n")
 	var rows [][]Button
-	st.ShownC, st.ShownO = 0, 0
+	st.KeysC, st.KeysO = "", ""
 	for _, a := range st.skActs() {
 		p := plans[a]
 		vals := map[string]any{"Name": place, "Label": label, "Count": len(p.Keys), "Held": p.Taken}
@@ -626,11 +689,11 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 		if a == skActClose {
 			key, btn = "bot.sk.confirm_close", "bot.sk.do_close_btn"
 			vals["Unavailable"] = p.Already
-			st.ShownC = len(p.Keys)
+			st.KeysC = skKeysHash(p.Keys)
 		} else {
 			key, btn = "bot.sk.confirm_open", "bot.sk.do_open_btn"
 			vals["Free"] = p.Already
-			st.ShownO = len(p.Keys)
+			st.KeysO = skKeysHash(p.Keys)
 		}
 		if st.Whole {
 			key += "_row"
@@ -656,8 +719,8 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 // ─── apply and undo ───────────────────────────────────────────────────────────
 
 // skApply applies the confirmation shown, and only that one: the row is read
-// again and a different count of seats to change shows the new confirmation
-// without writing anything.
+// again and a different SET of seats to change (even of the same count) shows
+// the new confirmation without writing anything.
 func (b *Bot) skApply(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st seatCloseDialog, step, act string) {
 	loc := id.Locale()
 	if step != skStepConfirm || (act != skActClose && act != skActOpen) || (st.Whole && act != st.Act) {
@@ -670,11 +733,11 @@ func (b *Bot) skApply(ctx context.Context, chatID int64, msgID *int, id *Identit
 		return
 	}
 	p := st.skPlans(row)[act]
-	shown := st.ShownC
+	shown := st.KeysC
 	if act == skActOpen {
-		shown = st.ShownO
+		shown = st.KeysO
 	}
-	if len(p.Keys) == 0 || len(p.Keys) != shown {
+	if len(p.Keys) == 0 || skKeysHash(p.Keys) != shown {
 		b.skShowConfirm(ctx, chatID, msgID, id, jwt, st, b.texts.T(loc, "bot.sk.stale", nil)+"\n\n")
 		return
 	}
@@ -705,17 +768,63 @@ func (b *Bot) skApply(ctx context.Context, chatID int64, msgID *int, id *Identit
 		[]Button{{Label: b.texts.T(loc, "bot.sk.to_start_btn", nil), Data: "st"}},
 		[]Button{{Label: b.texts.T(loc, "bot.btn_home", nil), Data: "home"}},
 	)
-	st.Batch, st.ShownC, st.ShownO = batch.Id.String(), 0, 0
+	st.Batch, st.KeysC, st.KeysO = batch.Id.String(), "", ""
 	b.skShow(ctx, chatID, msgID, id, st, skStepDone, text, rows)
 }
 
-// skRevert puts a batch back. The press names the batch, so an old message
-// keeps meaning THAT batch; the API refuses one that was already undone.
-func (b *Bot) skRevert(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st seatCloseDialog, arg string) {
+// skUndoable reports whether a batch is a close or an open that can still be
+// undone.
+func skUndoable(last *openapi.SeatBatchSummary) bool {
+	return last != nil && last.RevertedAt == nil && (last.Kind == "close" || last.Kind == "open") && last.ChangedCount > 0
+}
+
+// skAskUndo asks before the newest batch of the date is undone: it may have
+// been made by another person or outside the bot, so the question tells what
+// the undo does (a close opens again, an open closes again) and how many
+// seats it touches. Only the answer's button undoes it.
+func (b *Bot) skAskUndo(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st seatCloseDialog, arg string) {
 	loc := id.Locale()
 	batchID, err := uuid.Parse(arg)
 	if err != nil {
 		b.skShowStart(ctx, chatID, msgID, id, jwt, st, "")
+		return
+	}
+	last, err := b.arena.LastSeatBatch(ctx, jwt, st.OrgID, st.SessionID)
+	if err != nil {
+		b.ecError(ctx, chatID, msgID, id, err, "home")
+		return
+	}
+	if !skUndoable(last) || last.Id != batchID {
+		// Another change came since the start screen was drawn.
+		b.skShowStart(ctx, chatID, msgID, id, jwt, st, b.texts.T(loc, "bot.sk.err_undo", nil)+"\n\n")
+		return
+	}
+	key := "bot.sk.undo_ask_close"
+	if last.Kind == "open" {
+		key = "bot.sk.undo_ask_open"
+	}
+	text := b.skHead(loc, st) + "\n\n" + b.texts.T(loc, key, map[string]any{
+		"When": Esc(FormatWhen(last.AppliedAt, st.Tz)), "Count": last.ChangedCount,
+	}) + "\n\n" + b.texts.T(loc, "bot.sk.undo_ask_note", nil)
+	rows := [][]Button{{{Label: b.texts.T(loc, "bot.sk.undo_do_btn", map[string]any{"Count": last.ChangedCount}), Data: "rv:" + batchID.String()}}}
+	rows = append(rows, b.skNav(loc, "st")...)
+	st.Batch, st.Whole, st.Act, st.Pick, st.KeysC, st.KeysO = batchID.String(), false, "", nil, "", ""
+	b.skShow(ctx, chatID, msgID, id, st, skStepUndo, text, rows)
+}
+
+// skRevert puts a batch back: the one the undo question asked about, or the
+// one the result screen just reported. Any other press (an old message, a
+// second press after the undo) changes nothing; the API also refuses a batch
+// that was already undone.
+func (b *Bot) skRevert(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st seatCloseDialog, step, arg string) {
+	loc := id.Locale()
+	batchID, err := uuid.Parse(arg)
+	if err != nil {
+		b.skShowStart(ctx, chatID, msgID, id, jwt, st, "")
+		return
+	}
+	if (step != skStepDone && step != skStepUndo) || st.Batch != batchID.String() {
+		b.skShowStart(ctx, chatID, msgID, id, jwt, st, b.texts.T(loc, "bot.sk.err_undo", nil)+"\n\n")
 		return
 	}
 	batch, err := b.arena.RevertSeatBatch(ctx, jwt, st.OrgID, st.SessionID, batchID)
