@@ -19345,7 +19345,7 @@ type ScannerAppCopyTicket struct {
 	// Inside True when the person is inside now (with the exit mode; without it, the same as "passed").
 	Inside bool `json:"inside"`
 
-	// Message The message to the controller; null for now (reserved).
+	// Message The private ticket message or inherited order message, or null when unset.
 	Message *string `json:"message"`
 
 	// Number The number of the ticket for the screen.
@@ -19666,7 +19666,7 @@ type ScannerAppScanTicket struct {
 	// HolderName Name of the ticket holder (or the buyer); see the description of the object.
 	HolderName *string `json:"holder_name,omitempty"`
 
-	// Message The message to the controller; null for now (reserved).
+	// Message The private ticket message or inherited order message, or null when unset.
 	Message *string `json:"message"`
 
 	// Number The number of the ticket for the screen.
@@ -19830,6 +19830,12 @@ type ScannerAppTokenPair struct {
 
 	// RefreshToken New refresh token of the device.
 	RefreshToken string `json:"refresh_token"`
+}
+
+// ScannerControllerMessage A private message shown to a controller.
+type ScannerControllerMessage struct {
+	// Message The message, or null to remove it.
+	Message *string `json:"message"`
 }
 
 // ScannerDevice A live (not revoked) scanner device of an organization.
@@ -29741,6 +29747,9 @@ type PostV1OrganizationsOrgIdOrdersOrderIdReissueTicketsJSONRequestBody = Reissu
 // PostV1OrganizationsOrgIdOrdersOrderIdResendTicketsJSONRequestBody defines body for PostV1OrganizationsOrgIdOrdersOrderIdResendTickets for application/json ContentType.
 type PostV1OrganizationsOrgIdOrdersOrderIdResendTicketsJSONRequestBody = OrderResendTicketsRequest
 
+// PutOrderScannerMessageJSONRequestBody defines body for PutOrderScannerMessage for application/json ContentType.
+type PutOrderScannerMessageJSONRequestBody = ScannerControllerMessage
+
 // CreatePaymentProviderConfigJSONRequestBody defines body for CreatePaymentProviderConfig for application/json ContentType.
 type CreatePaymentProviderConfigJSONRequestBody = CreatePaymentProviderConfigRequest
 
@@ -29881,6 +29890,9 @@ type PostV1OrganizationsOrgIdTicketsTicketIdReviewHoldClearJSONRequestBody PostV
 
 // PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONRequestBody defines body for PostV1OrganizationsOrgIdTicketsTicketIdScanRefundException for application/json ContentType.
 type PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONRequestBody PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONBody
+
+// PutTicketScannerMessageJSONRequestBody defines body for PutTicketScannerMessage for application/json ContentType.
+type PutTicketScannerMessageJSONRequestBody = ScannerControllerMessage
 
 // PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONRequestBody defines body for PatchV1OrganizationsOrgIdTicketsTicketIdVip for application/json ContentType.
 type PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONRequestBody PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONBody

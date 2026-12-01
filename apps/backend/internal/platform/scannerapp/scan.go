@@ -274,7 +274,7 @@ func strPtr(s string) *string {
 // replay answers a record the device already stored: the stored verdict,
 // reason and marked; the current conflict and time_suspect; the current card,
 // counters and details.
-func replay(ctx context.Context, db gen.DBTX, dc deviceCtx, in ScanInput, prev gen.ScannerScanRow) (ScanResult, error) {
+func replay(ctx context.Context, db gen.DBTX, dc deviceCtx, in ScanInput, prev gen.ScannerScanRow, now time.Time) (ScanResult, error) {
 	res := ScanResult{
 		ScanID: in.ScanID, Kind: in.Kind, Verdict: prev.Verdict, Reason: deref(prev.Reason),
 		Marked: prev.Marked, Replayed: true, Conflict: prev.Conflict, TimeSuspect: prev.TimeSuspect,
@@ -282,7 +282,7 @@ func replay(ctx context.Context, db gen.DBTX, dc deviceCtx, in ScanInput, prev g
 	if prev.TicketID == nil {
 		return res, nil
 	}
-	return finishResult(ctx, db, dc, res, *prev.TicketID, ruleTime(prev.Offline, prev.ReceivedAt, prev.EffectiveAt), prev.ReceivedAt)
+	return finishResult(ctx, db, dc, res, *prev.TicketID, ruleTime(prev.Offline, prev.ReceivedAt, prev.EffectiveAt), now)
 }
 
 // ruleTime is the time the rules judge a record at: the server time for a
@@ -304,6 +304,24 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 		return res, fmt.Errorf("scannerapp: read ticket card: %w", err)
 	}
 	res.Ticket = buildCard(card, dc.showNames)
+	// Replays and wrong-gate responses may refer to a ticket outside the
+	// device's current scope. Never expose the private message there.
+	scope, scopeErr := loadCopyScope(ctx, db, dc.d, card.SessionID, now)
+	if scopeErr != nil && !errors.Is(scopeErr, ErrSessionNotFound) {
+		return res, scopeErr
+	}
+	allowed := dc.d.State == StateActive && scopeErr == nil && (scope.allTiers || card.TierID == nil)
+	if scopeErr == nil && !allowed {
+		for _, id := range scope.tierIDs {
+			if dc.d.State == StateActive && card.TierID != nil && id == *card.TierID {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		res.Ticket.Message = nil
+	}
 	counters, err := SessionCounters(ctx, db, []uuid.UUID{card.SessionID})
 	if err != nil {
 		return res, err
@@ -337,7 +355,7 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 func buildCard(r gen.ScannerTicketCardRow, showNames bool) *TicketCard {
 	c := &TicketCard{
 		TicketID: r.TicketID, Number: strconv.FormatInt(r.SystemTicketID, 10), SessionID: r.SessionID,
-		Category: r.Category, VIP: r.VIP,
+		Category: r.Category, VIP: r.VIP, Message: r.Message,
 	}
 	if r.OrderSystemID != nil {
 		s := strconv.FormatInt(*r.OrderSystemID, 10)

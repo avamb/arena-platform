@@ -102,6 +102,15 @@ components:
         example: "4bf92f3577b34da6a3ce929d0e0e4736"
 
   schemas:
+    ScannerControllerMessage:
+      type: object
+      description: A private message shown to a controller.
+      required: [message]
+      properties:
+        message:
+          type: [string, "null"]
+          maxLength: 500
+          description: The message, or null to remove it.
     ErrorEnvelope:
       type: object
       required: [error]
@@ -23286,7 +23295,7 @@ components:
           description: True for a VIP ticket.
         message:
           type: [string, "null"]
-          description: The message to the controller; null for now (reserved).
+          description: The private ticket message or inherited order message, or null when unset.
         state:
           type: string
           description: "`active`, `refunded` or `cancelled`, by the rule of the scan reason."
@@ -23536,7 +23545,7 @@ components:
           description: True for a VIP ticket.
         message:
           type: [string, "null"]
-          description: The message to the controller; null for now (reserved).
+          description: The private ticket message or inherited order message, or null when unset.
         order_position:
           description: Position in the order; null without an order.
           oneOf:
@@ -78254,7 +78263,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
-          description: Ticket store unavailable (database not wired).
+          description: Ticket store unavailable, or the order stayed busy after retries (`reissue.order_busy`); retry the same request and idempotency key.
+          headers:
+            Retry-After:
+              description: Suggested delay in seconds when the order is busy.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -80519,6 +80533,148 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: "Database not wired."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message:
+    parameters:
+      - name: org_id
+        in: path
+        required: true
+        description: Organization identifier.
+        schema: { type: string, format: uuid }
+      - name: ticket_id
+        in: path
+        required: true
+        description: Ticket identifier.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getTicketScannerMessage
+      summary: Read the ticket's controller message
+      description: Requires ticket.update and organization membership. Returns the ticket-specific message, or null when unset.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The ticket-specific message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerControllerMessage"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The ticket does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: putTicketScannerMessage
+      summary: Set or clear a ticket's controller message
+      description: Requires ticket.update and organization membership. The ticket message overrides its order message; null removes the override.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerControllerMessage"
+      responses:
+        "204":
+          description: The message is stored.
+        "400":
+          description: Invalid message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The ticket does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/orders/{order_id}/scanner-message:
+    parameters:
+      - name: org_id
+        in: path
+        required: true
+        description: Organization identifier.
+        schema: { type: string, format: uuid }
+      - name: order_id
+        in: path
+        required: true
+        description: Order identifier.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOrderScannerMessage
+      summary: Read an order's controller message
+      description: Requires ticket.update and organization membership. Returns the order message or null.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The order message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerControllerMessage"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The order does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: putOrderScannerMessage
+      summary: Set or clear an order's controller message
+      description: Requires ticket.update and organization membership. Tickets inherit this message unless they have their own override.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerControllerMessage"
+      responses:
+        "204":
+          description: The message is stored.
+        "400":
+          description: Invalid message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The order does not exist in this organization.
           content:
             application/json:
               schema:
