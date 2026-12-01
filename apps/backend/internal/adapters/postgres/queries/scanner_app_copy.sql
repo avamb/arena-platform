@@ -14,9 +14,10 @@
 -- name: GetScannerCopyPass :one
 SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
-                 WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[]
+                 WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p
 JOIN   scanner_pass_sessions ps ON ps.pass_id = p.id AND ps.session_id = $3
+JOIN   sessions s ON s.id = ps.session_id
 WHERE  p.id = $1 AND p.org_id = $2;
 
 -- ── the journal ─────────────────────────────────────────────────────────────
@@ -77,8 +78,16 @@ WHERE  id IN (SELECT id FROM scanner_copy_downloads WHERE started_at < $1 ORDER 
 -- name: CountScannerCopyTickets :one
 SELECT count(*)
 FROM   tickets t
+LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
+LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
+LEFT JOIN scanner_pass_sessions ps ON ps.pass_id=$4 AND ps.session_id=t.session_id
+LEFT JOIN sessions sector_session ON sector_session.id=t.session_id AND sector_session.seating_plan_version_id=ps.sector_plan_version_id
+LEFT JOIN scanner_pass_sector_seats sx ON sx.pass_id=ps.pass_id AND sx.session_id=t.session_id AND sx.seat_key=t.seat_key
 WHERE  t.session_id = $1
-  AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]));
+  AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
+  AND  ($4::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
+       ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
+        (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL))))));
 
 -- name: ListScannerCopyTickets :many
 SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
@@ -86,6 +95,11 @@ SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_r
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
+LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
+LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
+LEFT JOIN scanner_pass_sessions ps ON ps.pass_id=$7 AND ps.session_id=t.session_id
+LEFT JOIN sessions sector_session ON sector_session.id=t.session_id AND sector_session.seating_plan_version_id=ps.sector_plan_version_id
+LEFT JOIN scanner_pass_sector_seats sx ON sx.pass_id=ps.pass_id AND sx.session_id=t.session_id AND sx.seat_key=t.seat_key
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
 LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -95,6 +109,9 @@ LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
 WHERE  t.session_id = $1
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
+  AND  ($7::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
+       ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
+        (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL))))))
   AND  t.id > $5
 ORDER  BY t.id
 LIMIT  $6;
@@ -105,6 +122,11 @@ SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_r
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
+LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
+LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
+LEFT JOIN scanner_pass_sessions ps ON ps.pass_id=$6 AND ps.session_id=t.session_id
+LEFT JOIN sessions sector_session ON sector_session.id=t.session_id AND sector_session.seating_plan_version_id=ps.sector_plan_version_id
+LEFT JOIN scanner_pass_sector_seats sx ON sx.pass_id=ps.pass_id AND sx.session_id=t.session_id AND sx.seat_key=t.seat_key
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
 LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -114,6 +136,9 @@ LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
 WHERE  t.session_id = $1
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
+  AND  ($6::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
+       ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
+        (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL))))))
   AND  t.id = ANY($5::uuid[])
 ORDER  BY t.id;
 

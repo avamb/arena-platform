@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -56,6 +57,14 @@ func CursorKey(secret []byte) []byte {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(cursorKeyLabel))
 	return m.Sum(nil)
+}
+
+func sectorScopeFingerprint(base string, version, current *uuid.UUID, keys []string) string {
+	ordered := append([]string(nil), keys...)
+	sort.Strings(ordered)
+	raw, _ := json.Marshal([]any{base, version, current, ordered})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:scopeLen/2])
 }
 
 // cursorBinding is what a signature is bound to besides the payload.

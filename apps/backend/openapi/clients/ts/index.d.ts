@@ -35718,7 +35718,8 @@ export interface components {
              */
             event_id: string;
             /**
-             * @description `true`: the pass may check every category of the date, and
+             * @description In sector mode this field is true and sector_keys controls access.
+             *     `true`: the pass may check every category of the date, and
              *     `tier_ids` is empty. `false`: the pass may check ONLY the
              *     categories in `tier_ids`; when `tier_ids` is empty (its categories
              *     were deleted) the pass checks nothing on this date. A restricted
@@ -35731,6 +35732,13 @@ export interface components {
              *     `all_tiers` is `true`.
              */
             tier_ids: string[];
+            /**
+             * Format: uuid
+             * @description Bound seating plan version for sector mode, or null in category mode.
+             */
+            plan_version_id: string | null;
+            /** @description Exact section keys from the bound geometry, or null in category mode. */
+            sector_keys: string[] | null;
         };
         /** @description The controller pass of a pass device. */
         ScannerAppPass: {
@@ -36478,6 +36486,19 @@ export interface components {
              *     every category of the date.
              */
             tier_ids?: string[];
+            /**
+             * Format: uuid
+             * @description Current bound seating plan version; required with nonempty sector_keys.
+             */
+            plan_version_id?: string | null;
+            /**
+             * @description Exact section keys from the bound geometry. Sector mode requires
+             *     plan_version_id and cannot be combined with tier_ids. A null seat
+             *     and a verified general admission unit pass every sector; an unknown
+             *     seat key is denied. Duplicate or ambiguous section and seat keys
+             *     are refused. An empty section key is allowed when unique.
+             */
+            sector_keys?: string[];
         };
         /** @description Body of `POST .../scanner/passes`. */
         ScannerPassCreateRequest: {

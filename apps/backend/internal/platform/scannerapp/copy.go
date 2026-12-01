@@ -202,9 +202,10 @@ type ChangeSet struct {
 // copyScope is what a device sees of one date: one function for the copy
 // and the changes.
 type copyScope struct {
-	sess     gen.ScannerAppSessionRow
-	passID   *uuid.UUID
-	allTiers bool
+	sess         gen.ScannerAppSessionRow
+	passID       *uuid.UUID
+	sectorPassID *uuid.UUID
+	allTiers     bool
 	// tierIDs are the categories of a pass that does not take every one;
 	// empty otherwise, never nil.
 	tierIDs []uuid.UUID
@@ -233,6 +234,8 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 		return copyScope{}, fmt.Errorf("scannerapp: read session: %w", err)
 	}
 	sc := copyScope{sess: r, allTiers: true, tierIDs: []uuid.UUID{}, namesAllowed: true}
+	var sectorVersion, currentVersion *uuid.UUID
+	var sectorKeys []string
 	if pass != nil {
 		p, err := q.GetScannerCopyPass(ctx, *pass, d.OrgID, sessionID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -242,6 +245,7 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 			return copyScope{}, fmt.Errorf("scannerapp: read pass scope: %w", err)
 		}
 		sc.passID = pass
+		sectorVersion, currentVersion, sectorKeys = p.PlanVersionID, p.CurrentPlanVersionID, p.SectorKeys
 		sc.allTiers = p.AllTiers
 		if !p.AllTiers {
 			sc.tierIDs = p.TierIDs
@@ -252,6 +256,10 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 		}
 	}
 	sc.fingerprint = scopeFingerprint(d.Kind, sc.passID, sessionID, sc.allTiers, sc.tierIDs, sc.namesAllowed)
+	if sectorVersion != nil {
+		sc.sectorPassID = sc.passID
+		sc.fingerprint = sectorScopeFingerprint(sc.fingerprint, sectorVersion, currentVersion, sectorKeys)
+	}
 	return sc, nil
 }
 
@@ -329,6 +337,65 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 	if len(key) == 0 {
 		return Copy{}, errNoCursorKey
 	}
+	if pageToken != "" {
+		if _, err := decodePageToken(cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}, pageToken); err != nil {
+			return Copy{}, err
+		}
+	}
+	first := pageToken == ""
+	if first {
+		if len(key) == 0 {
+			return Copy{}, errNoCursorKey
+		}
+		now = now.UTC().Truncate(time.Microsecond)
+		sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+		if err != nil {
+			return Copy{}, err
+		}
+		_, downloadID, err := openDownload(ctx, db, d, sc, sessionID, sc.namesIncluded(now), now, sinks)
+		if err != nil {
+			return Copy{}, err
+		}
+		pageToken = encodePageToken(cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}, pagePos{DownloadID: downloadID})
+	}
+	var out Copy
+	err := inTx(ctx, db, func(tx pgx.Tx) error {
+		if _, nested := db.(pgx.Tx); nested {
+			if err := lockCopyScope(ctx, tx, d, sessionID); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`); err != nil {
+			return err
+		}
+		var err error
+		out, err = copyPage(ctx, tx, key, d, sessionID, pageToken, limit, now)
+		if err == nil && first {
+			out.Samples, err = gen.New(tx).ListScannerCopySamples(ctx, sessionID)
+		}
+		return err
+	})
+	return out, err
+}
+
+// Hold the pass and session stable for all queries in a response. Pass PATCH
+// locks the pass first; a seating rebind locks the session. SHARE remains
+// compatible with the KEY SHARE locks used by ticket and scan foreign keys.
+func lockCopyScope(ctx context.Context, tx pgx.Tx, d Device, sessionID uuid.UUID) error {
+	if pass := devicePass(d); pass != nil {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM scanner_passes WHERE id=$1 AND org_id=$2 FOR SHARE`, *pass, d.OrgID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id=$1 FOR SHARE`, sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.UUID, pageToken string, limit int, now time.Time) (Copy, error) {
+	if len(key) == 0 {
+		return Copy{}, errNoCursorKey
+	}
 	bind := cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}
 	now = now.UTC().Truncate(time.Microsecond)
 	limit = clampLimit(limit, CopyPageDefault, CopyPageMax)
@@ -346,13 +413,7 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 	q := gen.New(db)
 	names := sc.namesIncluded(now)
 	var cur changeCursor
-	first := pageToken == ""
-	if first {
-		cur, tok.DownloadID, err = openDownload(ctx, db, d, sc, sessionID, names, now, sinks)
-		if err != nil {
-			return Copy{}, err
-		}
-	} else {
+	{
 		dl, err := q.GetScannerCopyDownload(ctx, tok.DownloadID, d.ID, sessionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Copy{}, ErrInvalidCursor
@@ -369,7 +430,7 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 		cur = changeCursor{Xid: dl.Horizon, Issued: dl.StartedAt, Scope: dl.Scope}
 	}
 
-	rows, err := q.ListScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs, names, tok.LastTicketID, int32(limit+1)) //nolint:gosec // limit is clamped to CopyPageMax
+	rows, err := q.ListScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs, names, tok.LastTicketID, int32(limit+1), sc.sectorPassID) //nolint:gosec // limit is clamped to CopyPageMax
 	if err != nil {
 		return Copy{}, fmt.Errorf("scannerapp: read copy tickets: %w", err)
 	}
@@ -388,11 +449,6 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 	}
 	if out.Categories, err = copyCategories(ctx, q, sessionID, sc); err != nil {
 		return Copy{}, err
-	}
-	if first {
-		if out.Samples, err = q.ListScannerCopySamples(ctx, sessionID); err != nil {
-			return Copy{}, fmt.Errorf("scannerapp: read samples: %w", err)
-		}
 	}
 	return out, nil
 }
@@ -424,7 +480,7 @@ func openDownload(ctx context.Context, db TxDB, d Device, sc copyScope, sessionI
 		if err != nil {
 			return fmt.Errorf("scannerapp: read journal bound: %w", err)
 		}
-		n, err := q.CountScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs)
+		n, err := q.CountScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs, sc.sectorPassID)
 		if err != nil {
 			return fmt.Errorf("scannerapp: count copy tickets: %w", err)
 		}
@@ -482,6 +538,29 @@ func Changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.
 	if len(key) == 0 {
 		return ChangeSet{}, errNoCursorKey
 	}
+	if after == "" {
+		return ChangeSet{}, ErrInvalidCursor
+	}
+	var out ChangeSet
+	err := inTx(ctx, db, func(tx pgx.Tx) error {
+		if _, nested := db.(pgx.Tx); nested {
+			if err := lockCopyScope(ctx, tx, d, sessionID); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`); err != nil {
+			return err
+		}
+		var err error
+		out, err = changes(ctx, tx, key, d, sessionID, after, limit, now, logger)
+		return err
+	})
+	return out, err
+}
+
+func changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.UUID, after string, limit int, now time.Time, logger *slog.Logger) (ChangeSet, error) {
+	if len(key) == 0 {
+		return ChangeSet{}, errNoCursorKey
+	}
 	bind := cursorBinding{key: key, deviceID: d.ID, sessionID: sessionID}
 	now = now.UTC().Truncate(time.Microsecond)
 	if logger == nil {
@@ -536,7 +615,7 @@ func Changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.
 		Session: sc.session(), Tickets: []CopyTicket{}, RemovedTicketIDs: []uuid.UUID{},
 	}
 	if len(ids) > 0 {
-		trows, err := q.GetScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs, names, ids)
+		trows, err := q.GetScannerCopyTickets(ctx, sessionID, sc.allTiers, sc.tierIDs, names, ids, sc.sectorPassID)
 		if err != nil {
 			return ChangeSet{}, fmt.Errorf("scannerapp: read changed tickets: %w", err)
 		}

@@ -184,15 +184,17 @@ func (q *Queries) GetScannerPassOfOrg(ctx context.Context, passID, orgID uuid.UU
 // of the date and TierIDs is empty. AllTiers false: ONLY the live categories
 // in TierIDs; empty TierIDs then means the pass checks nothing on the date.
 type ScannerPassSessionRow struct {
-	SessionID uuid.UUID   `json:"session_id"`
-	EventID   uuid.UUID   `json:"event_id"`
-	AllTiers  bool        `json:"all_tiers"`
-	TierIDs   []uuid.UUID `json:"tier_ids"`
+	SessionID     uuid.UUID   `json:"session_id"`
+	EventID       uuid.UUID   `json:"event_id"`
+	AllTiers      bool        `json:"all_tiers"`
+	TierIDs       []uuid.UUID `json:"tier_ids"`
+	PlanVersionID *uuid.UUID  `json:"plan_version_id"`
+	SectorKeys    []string    `json:"sector_keys"`
 }
 
 const listScannerPassSessions = `-- name: ListScannerPassSessions :many
 SELECT ps.session_id, s.event_id, ps.all_tiers,
-       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[]
+       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
 FROM   scanner_pass_sessions ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
@@ -201,7 +203,7 @@ LEFT   JOIN scanner_pass_tiers pt ON pt.pass_id = ps.pass_id AND pt.session_id =
 LEFT   JOIN ticket_tiers t        ON t.id = pt.tier_id AND t.session_id = ps.session_id
                                  AND t.deleted_at IS NULL
 WHERE  ps.pass_id = $1
-GROUP  BY ps.session_id, s.event_id, ps.all_tiers, s.start_at
+GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, s.start_at
 ORDER  BY s.start_at, ps.session_id
 `
 
@@ -219,7 +221,7 @@ func (q *Queries) ListScannerPassSessions(ctx context.Context, passID, orgID uui
 	var out []ScannerPassSessionRow
 	for rows.Next() {
 		var r ScannerPassSessionRow
-		if err := rows.Scan(&r.SessionID, &r.EventID, &r.AllTiers, &r.TierIDs); err != nil {
+		if err := rows.Scan(&r.SessionID, &r.EventID, &r.AllTiers, &r.TierIDs, &r.PlanVersionID, &r.SectorKeys); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -685,7 +687,7 @@ type ScannerPassSessionOfPassRow struct {
 
 const listScannerPassSessionsOfPasses = `-- name: ListScannerPassSessionsOfPasses :many
 SELECT ps.pass_id, ps.session_id, s.event_id, ps.all_tiers,
-       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[]
+       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
 FROM   scanner_pass_sessions ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
@@ -709,7 +711,7 @@ func (q *Queries) ListScannerPassSessionsOfPasses(ctx context.Context, passIDs [
 	var out []ScannerPassSessionOfPassRow
 	for rows.Next() {
 		var r ScannerPassSessionOfPassRow
-		if err := rows.Scan(&r.PassID, &r.SessionID, &r.EventID, &r.AllTiers, &r.TierIDs); err != nil {
+		if err := rows.Scan(&r.PassID, &r.SessionID, &r.EventID, &r.AllTiers, &r.TierIDs, &r.PlanVersionID, &r.SectorKeys); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

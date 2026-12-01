@@ -97,16 +97,10 @@ SELECT EXISTS (
       AND  e.org_id = $2);
 
 -- name: ScannerTicketInScope :one
--- The filter of the session list (ListScannerAppSessions): a device never
--- scans a date it cannot see. The second column tells whether the pass
--- takes the ticket's category (always true for an organizer device).
+-- A device never scans a date it cannot see. The second column tests the
+-- current category or sector scope (always true for an organizer device).
 SELECT t.session_id,
-       ($4::uuid IS NULL
-        OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
-                     WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
-        OR (t.tier_id IS NULL OR EXISTS (
-            SELECT 1 FROM scanner_pass_tiers pt
-            WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
+       scanner_pass_ticket_allowed($4::uuid, t.session_id, t.tier_id, t.seat_key, t.id)
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id AND s.deleted_at IS NULL AND s.sales_mode <> 'external'
                  AND s.status IN ('scheduled', 'completed', 'cancelled')
@@ -175,10 +169,8 @@ LIMIT  1;
 
 -- name: ScannerSessionRules :one
 SELECT s.doors_open_at, s.scan_exit_enabled,
-       (SELECT ps.all_tiers FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
-       ($3::uuid IS NULL OR EXISTS (
-           SELECT 1 FROM scanner_pass_tiers pt
-           WHERE  pt.pass_id = $2::uuid AND pt.session_id = s.id AND pt.tier_id = $3::uuid))
+       (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
+       scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
 WHERE  s.id = $1;
 
@@ -190,15 +182,13 @@ WHERE  p.org_id = $1
   AND  p.id <> $4
   AND  p.revoked_at IS NULL
   AND  (p.kind = 'demo' OR p.valid_until > $5)
-  AND  (ps.all_tiers OR ($3::uuid IS NOT NULL AND EXISTS (
-           SELECT 1 FROM scanner_pass_tiers pt
-           WHERE  pt.pass_id = p.id AND pt.session_id = ps.session_id AND pt.tier_id = $3::uuid)))
+  AND  scanner_pass_ticket_allowed(p.id, ps.session_id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $6), $6)
 ORDER  BY p.label;
 
 -- ── card and counters ───────────────────────────────────────────────────────
 
 -- name: GetScannerTicketCard :one
-SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
        COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
        t.order_id,
        (SELECT count(*) FROM tickets x
@@ -207,7 +197,7 @@ SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sect
         WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id)),
        (SELECT count(*) FROM tickets x
         WHERE  x.order_id = t.order_id AND x.status = 'active' AND x.used_at IS NULL),
-       t.tier_id
+       t.tier_id, t.seat_key
 FROM   tickets t
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id

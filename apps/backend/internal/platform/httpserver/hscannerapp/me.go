@@ -133,10 +133,12 @@ type MePass struct {
 // MePassSession is one date the pass may check. AllTiers true: every
 // category (TierIDs empty); false: ONLY TierIDs, nothing when it is empty.
 type MePassSession struct {
-	SessionID uuid.UUID   `json:"session_id"`
-	EventID   uuid.UUID   `json:"event_id"`
-	AllTiers  bool        `json:"all_tiers"`
-	TierIDs   []uuid.UUID `json:"tier_ids"`
+	SessionID     uuid.UUID   `json:"session_id"`
+	EventID       uuid.UUID   `json:"event_id"`
+	AllTiers      bool        `json:"all_tiers"`
+	TierIDs       []uuid.UUID `json:"tier_ids"`
+	PlanVersionID *uuid.UUID  `json:"plan_version_id"`
+	SectorKeys    []string    `json:"sector_keys"`
 }
 
 // HandleMe serves GET /v1/scanner-app/me: what the authenticated device is.
@@ -191,7 +193,7 @@ func BuildMeResponse(d scannerapp.Device, me scannerapp.Me) MeResponse {
 			if tiers == nil || s.AllTiers {
 				tiers = []uuid.UUID{}
 			}
-			p.Sessions = append(p.Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers})
+			p.Sessions = append(p.Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers, PlanVersionID: s.PlanVersionID, SectorKeys: s.SectorKeys})
 		}
 		out.Pass = p
 	}
