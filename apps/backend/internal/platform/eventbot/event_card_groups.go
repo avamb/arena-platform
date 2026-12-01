@@ -309,6 +309,21 @@ func (b *Bot) cardSummary(ctx context.Context, id *Identity, jwt string, eventID
 	return &s
 }
 
+// cardGroupFacts reads the facts one group screen of the card depends on. The
+// group screen and its help both use it, so the help lists exactly the buttons
+// the screen shows.
+func (b *Bot) cardGroupFacts(ctx context.Context, id *Identity, jwt string, event openapi.EventItem, group string) cardFacts {
+	var sum *openapi.EventSummary
+	if group == cardGroupSales || group == cardGroupEdit {
+		sum = b.cardSummary(ctx, id, jwt, event.Id)
+	}
+	f := cardFactsOf(event, "", sum)
+	if group == cardGroupEdit && canSeatLayout(id) {
+		f.Seated = b.cardSeatedDates(ctx, id, jwt, event.Id)
+	}
+	return f
+}
+
 // cardSeatedDates counts the event's live seated dates by the same test as
 // the "Closed seats" dialog (skSeatedSessions); 0 when the list cannot be read.
 func (b *Bot) cardSeatedDates(ctx context.Context, id *Identity, jwt string, eventID uuid.UUID) int {
@@ -346,15 +361,7 @@ func (b *Bot) showCardGroup(ctx context.Context, chatID int64, editMsgID *int, f
 		b.ecError(ctx, chatID, editMsgID, id, err, "el:b")
 		return
 	}
-	var sum *openapi.EventSummary
-	if group == cardGroupSales || group == cardGroupEdit {
-		sum = b.cardSummary(ctx, id, jwt, eventID)
-	}
-	f := cardFactsOf(*event, "", sum)
-	if group == cardGroupEdit && canSeatLayout(id) {
-		f.Seated = b.cardSeatedDates(ctx, id, jwt, eventID)
-	}
-	rows := b.cardGroupRows(loc, id, eventID, group, f)
+	rows := b.cardGroupRows(loc, id, eventID, group, b.cardGroupFacts(ctx, id, jwt, *event, group))
 	if len(rows) == 0 {
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 		return

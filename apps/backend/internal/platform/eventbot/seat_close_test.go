@@ -1150,4 +1150,83 @@ func TestSeatClose_PluralForms(t *testing.T) {
 			}
 		}
 	}
+	// The "one" form of ru and uk also serves 21, 31…: its sentence never
+	// speaks of a single seat.
+	single := map[string][]string{
+		"ru": {"это место", "свободное место", "закрытое место", "видят его"},
+		"uk": {"це місце", "вільне місце", "закрите місце", "бачать його"},
+	}
+	for loc, words := range single {
+		for _, key := range []string{"bot.sk.will_close", "bot.sk.will_open", "bot.sk.undo_ask_close", "bot.sk.undo_ask_open"} {
+			got := texts.TN(loc, key, 21, map[string]any{"Count": 21, "When": "x"})
+			for _, w := range words {
+				if strings.Contains(got, w) {
+					t.Errorf("%s %s 21: %q speaks of one seat (%q)", loc, key, got, w)
+				}
+			}
+		}
+	}
 }
+
+// The Edit group screen and its help read the same facts: the help lists
+// "🔒 Seats" exactly when the screen shows it (a seated date, a person who
+// may close seats).
+func TestSeatClose_EditGroupFactsForScreenAndHelp(t *testing.T) {
+	e := newSkEnv(t)
+	seated := skDate(true, "scheduled", 2)
+	e.api.dates = []openapi.EventSummarySession{seated}
+	b, _ := e.bot(t)
+	ctx := context.Background()
+	ev := openapi.EventItem{Id: uuid.New(), Status: "published", SalesState: "on_sale"}
+	has := func(id *Identity) bool {
+		f := b.cardGroupFacts(ctx, id, "jwt", ev, cardGroupEdit)
+		for _, it := range b.cardGroupItems("en", id, ev.Id, cardGroupEdit, f) {
+			if it.ID == "ge.seats" {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(e.id) {
+		t.Error("owner, seated date: no Seats item")
+	}
+	agent := &Identity{Link: e.id.Link, Current: &Membership{OrgID: e.org, Role: "agent"}}
+	if has(agent) {
+		t.Error("agent sees the Seats item")
+	}
+	e.api.dates = []openapi.EventSummarySession{skDate(false, "scheduled", 2)}
+	if has(e.id) {
+		t.Error("no seated date, but the Seats item is there")
+	}
+	if got := b.texts.T("en", helpItemKey("ge.seats"), nil); got == helpItemKey("ge.seats") {
+		t.Error("the Seats item has no help line")
+	}
+}
+
+// A date press with a session id that is not among the event's dates (another
+// organization's, made up) answers "no seats", ends the dialog and writes
+// nothing.
+func TestSeatCloseDialog_ForeignDateIsRefused(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.dates = []openapi.EventSummarySession{skDate(true, "scheduled", 2), skDate(true, "scheduled", 3)}
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	e.press(b, 10, "e:"+ev.String())
+	st, step := e.state(t)
+	if step != skStepDates {
+		t.Fatalf("step = %q", step)
+	}
+	e.press(b, st.MsgID, "d:"+uuid.NewString())
+	text, data := lastCall(t, tg)
+	if text != b.texts.T("en", "bot.sk.not_seated", nil) || !trContains(data, "ec:o:"+ev.String()) {
+		t.Errorf("answer = %q %v", text, data)
+	}
+	if _, found, _, _ := e.dlg.Load(ctx0(), 42, seatCloseDialogKind, nil); found {
+		t.Error("the dialog stays after a foreign date")
+	}
+	if _, applied, reverted := e.api.counts(); applied != 0 || reverted != 0 {
+		t.Errorf("writes after a foreign date: %d batches, %d reverts", applied, reverted)
+	}
+}
+
+func ctx0() context.Context { return context.Background() }

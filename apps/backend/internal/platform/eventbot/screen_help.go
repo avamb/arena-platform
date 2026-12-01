@@ -20,8 +20,6 @@ import (
 
 	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
-
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 )
 
 // helpPrefix is the callback prefix of the help screens.
@@ -251,11 +249,7 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 		}
 		pick := b.texts.T(loc, "bot.hp.p_event", nil)
 		if group, isGroup := helpScreenGroup(screen); isGroup {
-			var sum *openapi.EventSummary
-			if group == cardGroupSales || group == cardGroupEdit {
-				sum = b.cardSummary(ctx, id, jwt, eventID)
-			}
-			items = b.cardGroupItems(loc, id, eventID, group, cardFactsOf(*event, "", sum))
+			items = b.cardGroupItems(loc, id, eventID, group, b.cardGroupFacts(ctx, id, jwt, *event, group))
 			if len(items) == 0 { // the group screen's own refusal (showCardGroup)
 				b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 				return
