@@ -101,12 +101,12 @@ func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks S
 		rec.TargetID = &r.target.ID
 		if !OverrideAllowed(deref(r.target.OfflineVerdict), r.target.Kind, in.Decision) {
 			rec.TicketID, rec.SessionID = r.target.TicketID, r.target.SessionID
-			return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonOverrideNotAllowed, sinks)
+			return insertTargetBare(ctx, db, dc, in, rec, r, VerdictRefused, ScanReasonOverrideNotAllowed, sinks)
 		}
 		if in.Decision == DecisionDeny || r.target.TicketID == nil {
 			// The decision is saved; the state of the ticket does not change.
 			rec.TicketID, rec.SessionID = r.target.TicketID, r.target.SessionID
-			return insertBare(ctx, db, dc, in, rec, VerdictAdmitted, "", sinks)
+			return insertTargetBare(ctx, db, dc, in, rec, r, VerdictAdmitted, "", sinks)
 		}
 	}
 	return recordLocked(ctx, db, dc, in, rec, r, sinks)
@@ -296,6 +296,44 @@ func replayStored(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, now 
 // errRepeat leaves the transaction of a record that turned out to be a
 // repeat; the stored record is answered after the rollback.
 var errRepeat = errors.New("scannerapp: repeated scan")
+var errScopeChanged = errors.New("scannerapp: target scope changed")
+
+func insertTargetBare(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec gen.ScannerScanRow, r resolved, verdict, reason string, sinks ScanSinks) (ScanResult, error) {
+	if !r.found {
+		return insertBare(ctx, db, dc, in, rec, verdict, reason, sinks)
+	}
+	var result ScanResult
+	err := inTx(ctx, db, func(tx pgx.Tx) error {
+		if err := lockTargetPass(ctx, tx, dc); err != nil {
+			return err
+		}
+		q := gen.New(tx)
+		if err := q.KeyShareScannerSession(ctx, r.sessionID); err != nil {
+			return err
+		}
+		t, err := q.LockScannerTicket(ctx, r.ticketID)
+		if err != nil {
+			return err
+		}
+		if t.SessionID != r.sessionID {
+			return errScopeChanged
+		}
+		scope, err := q.ScannerTicketInScope(ctx, t.ID, dc.d.OrgID, in.SessionIDs, dc.passID, rec.ReceivedAt.Add(-OrganizerSessionsPast))
+		if noRows(err) || (err == nil && !scope.TierInPass) {
+			return errScopeChanged
+		}
+		if err != nil {
+			return err
+		}
+		result, err = insertBare(ctx, tx, dc, in, rec, verdict, reason, sinks)
+		return err
+	})
+	if errors.Is(err, errScopeChanged) {
+		rec.TargetID, rec.TicketID, rec.SessionID = nil, nil, nil
+		return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonNotFound, sinks)
+	}
+	return result, err
+}
 
 // lockedOutcome is what the locked step decided, for the answer.
 type lockedOutcome struct {
@@ -314,6 +352,10 @@ func recordLocked(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec 
 	})
 	if errors.Is(err, errRepeat) {
 		return replayStored(ctx, db, dc, in, rec.ReceivedAt)
+	}
+	if errors.Is(err, errScopeChanged) {
+		rec.TargetID, rec.TicketID, rec.SessionID = nil, nil, nil
+		return insertBare(ctx, db, dc, in, rec, VerdictRefused, ScanReasonNotFound, sinks)
 	}
 	if err != nil {
 		return ScanResult{}, err
@@ -481,6 +523,11 @@ func decide(v verdictInput) verdictOutput {
 func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, rec gen.ScannerScanRow, r resolved, sinks ScanSinks) (lockedOutcome, error) {
 	q := gen.New(tx)
 	out := lockedOutcome{ruleAt: ruleTime(rec.Offline, rec.ReceivedAt, rec.EffectiveAt)}
+	if in.Kind == ScanUndo || in.Kind == ScanOverride {
+		if err := lockTargetPass(ctx, tx, dc); err != nil {
+			return out, err
+		}
+	}
 	// The key-share lock the foreign keys of the new rows take on the date
 	// anyway, taken before the ticket lock so the date is locked first, as
 	// on every other path. The ticket row is the one lock this transaction
@@ -491,6 +538,18 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	t, err := q.LockScannerTicket(ctx, r.ticketID)
 	if err != nil {
 		return out, fmt.Errorf("scannerapp: lock ticket: %w", err)
+	}
+	if in.Kind == ScanUndo || in.Kind == ScanOverride {
+		if t.SessionID != r.sessionID {
+			return out, errScopeChanged
+		}
+		scope, err := q.ScannerTicketInScope(ctx, t.ID, dc.d.OrgID, in.SessionIDs, dc.passID, rec.ReceivedAt.Add(-OrganizerSessionsPast))
+		if noRows(err) || (err == nil && !scope.TierInPass) {
+			return out, errScopeChanged
+		}
+		if err != nil {
+			return out, fmt.Errorf("scannerapp: recheck target scope: %w", err)
+		}
 	}
 	// The repeat check again: a copy of this record may have been written
 	// while this one waited for the lock.
@@ -511,7 +570,7 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 			return out, fmt.Errorf("scannerapp: write legacy entry: %w", err)
 		}
 	}
-	rules, err := q.ScannerSessionRules(ctx, t.SessionID, dc.passID, t.TierID)
+	rules, err := q.ScannerSessionRules(ctx, t.SessionID, dc.passID, t.TierID, t.ID)
 	if err != nil {
 		return out, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
@@ -607,6 +666,14 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	}
 	out.rec = rec
 	return out, nil
+}
+
+func lockTargetPass(ctx context.Context, tx pgx.Tx, dc deviceCtx) error {
+	if dc.passID == nil {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM scanner_passes WHERE id=$1 AND org_id=$2 FOR SHARE`, *dc.passID, dc.d.OrgID)
+	return err
 }
 
 // pickUndoTarget is the entry an undo takes back, nil when there is none:

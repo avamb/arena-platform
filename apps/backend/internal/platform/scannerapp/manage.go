@@ -198,7 +198,7 @@ func fillPasses(ctx context.Context, db gen.DBTX, orgID uuid.UUID, rows []gen.Sc
 		if tiers == nil || s.AllTiers {
 			tiers = []uuid.UUID{}
 		}
-		out[i].Sessions = append(out[i].Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers})
+		out[i].Sessions = append(out[i].Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers, PlanVersionID: s.PlanVersionID, SectorKeys: s.SectorKeys})
 	}
 	devices, err := q.ListLiveScannerDevicesOfPasses(ctx, ids, orgID)
 	if err != nil {

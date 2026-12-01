@@ -22,8 +22,10 @@ import (
 // PassSessionInput is one date of a pass in a request. No tier_ids (or an
 // empty list) means every category of the date.
 type PassSessionInput struct {
-	SessionID uuid.UUID   `json:"session_id"`
-	TierIDs   []uuid.UUID `json:"tier_ids"`
+	SessionID     uuid.UUID   `json:"session_id"`
+	TierIDs       []uuid.UUID `json:"tier_ids"`
+	PlanVersionID *uuid.UUID  `json:"plan_version_id"`
+	SectorKeys    []string    `json:"sector_keys"`
 }
 
 // CreatePassRequest is the body of POST .../scanner/passes.
@@ -107,7 +109,7 @@ func buildPass(p scannerapp.Pass) PassBody {
 		if tiers == nil || s.AllTiers {
 			tiers = []uuid.UUID{}
 		}
-		out.Sessions = append(out.Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers})
+		out.Sessions = append(out.Sessions, MePassSession{SessionID: s.SessionID, EventID: s.EventID, AllTiers: s.AllTiers, TierIDs: tiers, PlanVersionID: s.PlanVersionID, SectorKeys: s.SectorKeys})
 	}
 	for _, d := range p.Devices {
 		out.Devices = append(out.Devices, PassDevice{
@@ -121,7 +123,7 @@ func buildPass(p scannerapp.Pass) PassBody {
 func passSessions(in []PassSessionInput) []scannerapp.CreatePassSession {
 	out := make([]scannerapp.CreatePassSession, 0, len(in))
 	for _, s := range in {
-		out = append(out, scannerapp.CreatePassSession{SessionID: s.SessionID, TierIDs: s.TierIDs})
+		out = append(out, scannerapp.CreatePassSession{SessionID: s.SessionID, TierIDs: s.TierIDs, PlanVersionID: s.PlanVersionID, SectorKeys: s.SectorKeys})
 	}
 	return out
 }

@@ -281,12 +281,7 @@ func (q *Queries) ScannerCodeIsSample(ctx context.Context, codes []string, orgID
 
 const scannerTicketInScope = `-- name: ScannerTicketInScope :one
 SELECT t.session_id,
-       ($4::uuid IS NULL
-        OR COALESCE((SELECT ps.all_tiers FROM scanner_pass_sessions ps
-                     WHERE ps.pass_id = $4::uuid AND ps.session_id = t.session_id), false)
-        OR (t.tier_id IS NULL OR EXISTS (
-            SELECT 1 FROM scanner_pass_tiers pt
-            WHERE  pt.pass_id = $4::uuid AND pt.session_id = t.session_id AND pt.tier_id = t.tier_id)))
+       scanner_pass_ticket_allowed($4::uuid, t.session_id, t.tier_id, t.seat_key, t.id)
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id AND s.deleted_at IS NULL AND s.sales_mode <> 'external'
                  AND s.status IN ('scheduled', 'completed', 'cancelled')
@@ -506,19 +501,17 @@ type ScannerSessionRulesRow struct {
 
 const scannerSessionRules = `-- name: ScannerSessionRules :one
 SELECT s.doors_open_at, s.scan_exit_enabled,
-       (SELECT ps.all_tiers FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
-       ($3::uuid IS NULL OR EXISTS (
-           SELECT 1 FROM scanner_pass_tiers pt
-           WHERE  pt.pass_id = $2::uuid AND pt.session_id = s.id AND pt.tier_id = $3::uuid))
+       (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
+       scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
 WHERE  s.id = $1
 `
 
 // ScannerSessionRules reads the rules of a date for a ticket of category
 // tierID, as seen by the pass passID (nil for an organizer device).
-func (q *Queries) ScannerSessionRules(ctx context.Context, sessionID uuid.UUID, passID, tierID *uuid.UUID) (ScannerSessionRulesRow, error) {
+func (q *Queries) ScannerSessionRules(ctx context.Context, sessionID uuid.UUID, passID, tierID *uuid.UUID, ticketID uuid.UUID) (ScannerSessionRulesRow, error) {
 	var r ScannerSessionRulesRow
-	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled,
+	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID, ticketID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled,
 		&r.PassAllTiers, &r.TierInPass)
 	return r, err
 }
@@ -531,16 +524,14 @@ WHERE  p.org_id = $1
   AND  p.id <> $4
   AND  p.revoked_at IS NULL
   AND  (p.kind = 'demo' OR p.valid_until > $5)
-  AND  (ps.all_tiers OR ($3::uuid IS NOT NULL AND EXISTS (
-           SELECT 1 FROM scanner_pass_tiers pt
-           WHERE  pt.pass_id = p.id AND pt.session_id = ps.session_id AND pt.tier_id = $3::uuid)))
+  AND  scanner_pass_ticket_allowed(p.id, ps.session_id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $6), $6)
 ORDER  BY p.label
 `
 
 // ScannerAllowedGates lists the labels of the other open passes of orgID on
 // the date that take the category tierID, in alphabetical order.
-func (q *Queries) ScannerAllowedGates(ctx context.Context, orgID, sessionID uuid.UUID, tierID *uuid.UUID, exceptPass uuid.UUID, now time.Time) ([]string, error) {
-	rows, err := q.db.Query(ctx, scannerAllowedGates, orgID, sessionID, tierID, exceptPass, now)
+func (q *Queries) ScannerAllowedGates(ctx context.Context, orgID, sessionID uuid.UUID, tierID *uuid.UUID, exceptPass uuid.UUID, now time.Time, ticketID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, scannerAllowedGates, orgID, sessionID, tierID, exceptPass, now, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -576,10 +567,11 @@ type ScannerTicketCardRow struct {
 	OrderTotal      int64      `json:"order_total"`
 	OrderNotEntered int64      `json:"order_not_entered"`
 	TierID          *uuid.UUID `json:"tier_id"`
+	SeatKey         *string    `json:"seat_key"`
 }
 
 const getScannerTicketCard = `-- name: GetScannerTicketCard :one
-SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
        COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
        t.order_id,
        (SELECT count(*) FROM tickets x
@@ -588,7 +580,7 @@ SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sect
         WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id)),
        (SELECT count(*) FROM tickets x
         WHERE  x.order_id = t.order_id AND x.status = 'active' AND x.used_at IS NULL),
-       t.tier_id
+       t.tier_id, t.seat_key
 FROM   tickets t
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
@@ -603,11 +595,11 @@ WHERE  t.id = $1
 // counts the active tickets of the order (and this one) by
 // system_ticket_id; order_not_entered the active tickets of the order
 // without used_at. The order counts are 0 for a ticket without an order.
-func (q *Queries) GetScannerTicketCard(ctx context.Context, ticketID uuid.UUID) (ScannerTicketCardRow, error) {
+func (q *Queries) GetScannerTicketCard(ctx context.Context, ticketID uuid.UUID, messageAllowed bool, passID *uuid.UUID) (ScannerTicketCardRow, error) {
 	var r ScannerTicketCardRow
-	err := q.db.QueryRow(ctx, getScannerTicketCard, ticketID).Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID,
+	err := q.db.QueryRow(ctx, getScannerTicketCard, ticketID, messageAllowed, passID).Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID,
 		&r.SessionID, &r.Category, &r.SeatSector, &r.SeatRow, &r.SeatNumber, &r.VIP, &r.Message, &r.HolderName, &r.OrderID,
-		&r.OrderIndex, &r.OrderTotal, &r.OrderNotEntered, &r.TierID)
+		&r.OrderIndex, &r.OrderTotal, &r.OrderNotEntered, &r.TierID, &r.SeatKey)
 	return r, err
 }
 

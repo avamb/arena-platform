@@ -2,8 +2,11 @@ package scannerapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/seating"
 )
 
 // Device kinds.
@@ -135,10 +139,12 @@ type MePass struct {
 // of the date (TierIDs empty). AllTiers false: ONLY the categories in
 // TierIDs; when TierIDs is empty the pass checks nothing on the date.
 type MePassSession struct {
-	SessionID uuid.UUID
-	EventID   uuid.UUID
-	AllTiers  bool
-	TierIDs   []uuid.UUID
+	SessionID     uuid.UUID
+	EventID       uuid.UUID
+	AllTiers      bool
+	TierIDs       []uuid.UUID
+	PlanVersionID *uuid.UUID
+	SectorKeys    []string
 }
 
 // Authenticate finds the device of a raw access token with ONE query and
@@ -273,7 +279,7 @@ func Describe(ctx context.Context, db gen.DBTX, d Device) (Me, error) {
 		if tiers == nil || r.AllTiers {
 			tiers = []uuid.UUID{}
 		}
-		mp.Sessions = append(mp.Sessions, MePassSession{SessionID: r.SessionID, EventID: r.EventID, AllTiers: r.AllTiers, TierIDs: tiers})
+		mp.Sessions = append(mp.Sessions, MePassSession{SessionID: r.SessionID, EventID: r.EventID, AllTiers: r.AllTiers, TierIDs: tiers, PlanVersionID: r.PlanVersionID, SectorKeys: r.SectorKeys})
 	}
 	me.Pass = mp
 	return me, nil
@@ -295,8 +301,10 @@ type CreatePassParams struct {
 // category of the date (all_tiers true), otherwise ONLY the listed categories
 // (all_tiers false: deleting them later never widens the pass).
 type CreatePassSession struct {
-	SessionID uuid.UUID
-	TierIDs   []uuid.UUID
+	SessionID     uuid.UUID
+	TierIDs       []uuid.UUID
+	PlanVersionID *uuid.UUID
+	SectorKeys    []string
 }
 
 // CreatePass stores a controller pass with its dates and categories in one
@@ -359,6 +367,9 @@ type passSessions struct {
 	tierIDs        []uuid.UUID
 	tierSessionIDs []uuid.UUID
 	restricted     map[uuid.UUID]bool
+	sectors        map[uuid.UUID]CreatePassSession
+	sectorSeats    map[uuid.UUID][]string
+	invalidSectors bool
 }
 
 func preparePassSessions(in []CreatePassSession) passSessions {
@@ -366,11 +377,21 @@ func preparePassSessions(in []CreatePassSession) passSessions {
 		sessionIDs: make([]uuid.UUID, 0, len(in)),
 		// A date named twice is restricted when any of its entries lists
 		// categories: the narrower reading wins.
-		restricted: map[uuid.UUID]bool{},
+		restricted:  map[uuid.UUID]bool{},
+		sectors:     map[uuid.UUID]CreatePassSession{},
+		sectorSeats: map[uuid.UUID][]string{},
 	}
 	seen := make(map[uuid.UUID]bool, len(in))
 	seenTier := map[[2]uuid.UUID]bool{}
 	for _, s := range in {
+		if s.PlanVersionID != nil || len(s.SectorKeys) != 0 {
+			if s.PlanVersionID == nil || len(s.SectorKeys) == 0 || len(s.TierIDs) != 0 || seen[s.SessionID] {
+				ps.invalidSectors = true
+			}
+			ps.sectors[s.SessionID] = s
+		} else if _, ok := ps.sectors[s.SessionID]; ok {
+			ps.invalidSectors = true
+		}
 		if !seen[s.SessionID] {
 			seen[s.SessionID] = true
 			ps.sessionIDs = append(ps.sessionIDs, s.SessionID)
@@ -394,6 +415,12 @@ func preparePassSessions(in []CreatePassSession) passSessions {
 // check refuses a date that is not a live date of orgID (ErrForeignSession)
 // and a category that is not a live category of its date (ErrForeignTier).
 func (ps passSessions) check(ctx context.Context, q *gen.Queries, orgID uuid.UUID) error {
+	if ps.invalidSectors {
+		return ErrInvalidPass
+	}
+	if len(ps.sectors) > 0 && os.Getenv("SCANNER_SECTORS_ENABLED") != "true" {
+		return ErrInvalidPass
+	}
 	if len(ps.sessionIDs) > 0 {
 		n, err := q.CountScannerSessionsOfOrg(ctx, orgID, ps.sessionIDs)
 		if err != nil {
@@ -412,6 +439,66 @@ func (ps passSessions) check(ctx context.Context, q *gen.Queries, orgID uuid.UUI
 			return ErrForeignTier
 		}
 	}
+	ids := make([]uuid.UUID, 0, len(ps.sectors))
+	for id := range ps.sectors {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	versions := make(map[uuid.UUID]uuid.UUID, len(ids))
+	for _, id := range ids {
+		version, err := q.LockScannerSectorSession(ctx, id)
+		if err != nil {
+			return fmt.Errorf("scannerapp: lock session: %w", err)
+		}
+		if version == nil || *version != *ps.sectors[id].PlanVersionID {
+			return ErrInvalidPass
+		}
+		versions[id] = *version
+	}
+	for _, id := range ids {
+		raw, err := q.LockScannerSectorGeometry(ctx, versions[id])
+		if err != nil {
+			return fmt.Errorf("scannerapp: lock geometry: %w", err)
+		}
+		var g seating.Geometry
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return fmt.Errorf("scannerapp: decode geometry: %w", err)
+		}
+		selected := map[string]bool{}
+		for _, key := range ps.sectors[id].SectorKeys {
+			if selected[key] {
+				return ErrInvalidPass
+			}
+			selected[key] = true
+		}
+		counts := map[string]int{}
+		seatCounts := map[string]int{}
+		for _, section := range g.Sections {
+			counts[section.Key]++
+			for _, row := range section.Rows {
+				for _, seat := range row.Seats {
+					seatCounts[seat.Key]++
+				}
+			}
+		}
+		for key := range selected {
+			if counts[key] != 1 {
+				return ErrInvalidPass
+			}
+		}
+		for _, section := range g.Sections {
+			if selected[section.Key] {
+				for _, row := range section.Rows {
+					for _, seat := range row.Seats {
+						if seatCounts[seat.Key] != 1 {
+							return ErrInvalidPass
+						}
+						ps.sectorSeats[id] = append(ps.sectorSeats[id], seat.Key)
+					}
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -420,6 +507,11 @@ func (ps passSessions) write(ctx context.Context, q *gen.Queries, passID uuid.UU
 	for _, sid := range ps.sessionIDs {
 		if err := q.InsertScannerPassSession(ctx, passID, sid, !ps.restricted[sid]); err != nil {
 			return fmt.Errorf("scannerapp: insert pass session: %w", err)
+		}
+		if sector, ok := ps.sectors[sid]; ok {
+			if err := q.SetScannerPassSectors(ctx, passID, sid, *sector.PlanVersionID, sector.SectorKeys, ps.sectorSeats[sid]); err != nil {
+				return fmt.Errorf("scannerapp: insert sector scope: %w", err)
+			}
 		}
 	}
 	for i, tid := range ps.tierIDs {

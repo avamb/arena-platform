@@ -299,7 +299,7 @@ func ruleTime(offline bool, received, effective time.Time) time.Time {
 // now the time of the answer.
 func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult, ticketID uuid.UUID, ruleAt, now time.Time) (ScanResult, error) {
 	q := gen.New(db)
-	card, err := q.GetScannerTicketCard(ctx, ticketID)
+	card, err := q.GetScannerTicketCard(ctx, ticketID, dc.d.State == StateActive, dc.passID)
 	if err != nil {
 		return res, fmt.Errorf("scannerapp: read ticket card: %w", err)
 	}
@@ -310,13 +310,11 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 	if scopeErr != nil && !errors.Is(scopeErr, ErrSessionNotFound) {
 		return res, scopeErr
 	}
-	allowed := dc.d.State == StateActive && scopeErr == nil && (scope.allTiers || card.TierID == nil)
-	if scopeErr == nil && !allowed {
-		for _, id := range scope.tierIDs {
-			if dc.d.State == StateActive && card.TierID != nil && id == *card.TierID {
-				allowed = true
-				break
-			}
+	allowed := false
+	if dc.d.State == StateActive && scopeErr == nil {
+		allowed, err = q.ScannerPassTicketAllowed(ctx, scope.passID, card.SessionID, card.TierID, card.SeatKey, ticketID)
+		if err != nil {
+			return res, fmt.Errorf("scannerapp: check message scope: %w", err)
 		}
 	}
 	if !allowed {
@@ -337,13 +335,13 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 		}
 		res.FirstEntry = fe
 	case ScanReasonWrongGate:
-		gates, err := allowedGates(ctx, q, dc, card.SessionID, card.TierID, now)
+		gates, err := allowedGates(ctx, q, dc, card.SessionID, card.TierID, now, ticketID)
 		if err != nil {
 			return res, err
 		}
 		res.AllowedGates = gates
 	case ScanReasonDoorsNotOpen:
-		g, err := gateFacts(ctx, q, dc, card.SessionID, card.TierID)
+		g, err := gateFacts(ctx, q, dc, card.SessionID, card.TierID, ticketID)
 		if err != nil {
 			return res, err
 		}
@@ -392,8 +390,8 @@ func seatLine(sector, row, number *string) *string {
 }
 
 // gateFacts reads the rules 4 and 5 of a date for the device.
-func gateFacts(ctx context.Context, q *gen.Queries, dc deviceCtx, sessionID uuid.UUID, tierID *uuid.UUID) (GateFacts, error) {
-	r, err := q.ScannerSessionRules(ctx, sessionID, dc.passID, tierID)
+func gateFacts(ctx context.Context, q *gen.Queries, dc deviceCtx, sessionID uuid.UUID, tierID *uuid.UUID, ticketID uuid.UUID) (GateFacts, error) {
+	r, err := q.ScannerSessionRules(ctx, sessionID, dc.passID, tierID, ticketID)
 	if err != nil {
 		return GateFacts{}, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
@@ -411,12 +409,12 @@ func gateFactsOf(dc deviceCtx, r gen.ScannerSessionRulesRow) GateFacts {
 
 // allowedGates lists the other open passes of the date that take the
 // category; never nil.
-func allowedGates(ctx context.Context, q *gen.Queries, dc deviceCtx, sessionID uuid.UUID, tierID *uuid.UUID, now time.Time) ([]string, error) {
+func allowedGates(ctx context.Context, q *gen.Queries, dc deviceCtx, sessionID uuid.UUID, tierID *uuid.UUID, now time.Time, ticketID uuid.UUID) ([]string, error) {
 	except := uuid.Nil
 	if dc.passID != nil {
 		except = *dc.passID
 	}
-	gates, err := q.ScannerAllowedGates(ctx, dc.d.OrgID, sessionID, tierID, except, now)
+	gates, err := q.ScannerAllowedGates(ctx, dc.d.OrgID, sessionID, tierID, except, now, ticketID)
 	if err != nil {
 		return nil, fmt.Errorf("scannerapp: read allowed gates: %w", err)
 	}

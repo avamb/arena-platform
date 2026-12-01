@@ -22909,7 +22909,7 @@ components:
 
     ScannerAppPassSession:
       type: object
-      required: [session_id, event_id, all_tiers, tier_ids]
+      required: [session_id, event_id, all_tiers, tier_ids, plan_version_id, sector_keys]
       description: One date that the controller pass may check.
       properties:
         session_id:
@@ -22923,6 +22923,7 @@ components:
         all_tiers:
           type: boolean
           description: |
+            In sector mode this field is true and sector_keys controls access.
             `true`: the pass may check every category of the date, and
             `tier_ids` is empty. `false`: the pass may check ONLY the
             categories in `tier_ids`; when `tier_ids` is empty (its categories
@@ -22937,6 +22938,15 @@ components:
           items:
             type: string
             format: uuid
+        plan_version_id:
+          type: [string, "null"]
+          format: uuid
+          description: Bound seating plan version for sector mode, or null in category mode.
+        sector_keys:
+          type: [array, "null"]
+          description: Exact section keys from the bound geometry, or null in category mode.
+          items:
+            type: string
 
     ScannerAppPass:
       type: object
@@ -23899,6 +23909,20 @@ components:
           items:
             type: string
             format: uuid
+        plan_version_id:
+          type: [string, "null"]
+          format: uuid
+          description: Current bound seating plan version; required with nonempty sector_keys.
+        sector_keys:
+          type: array
+          description: |
+            Exact section keys from the bound geometry. Sector mode requires
+            plan_version_id and cannot be combined with tier_ids. A null seat
+            and a verified general admission unit pass every sector; an unknown
+            seat key is denied. Duplicate or ambiguous section and seat keys
+            are refused. An empty section key is allowed when unique.
+          items:
+            type: string
 
     ScannerPassCreateRequest:
       type: object

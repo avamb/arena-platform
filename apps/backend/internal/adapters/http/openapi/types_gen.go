@@ -19496,7 +19496,8 @@ type ScannerAppPass struct {
 
 // ScannerAppPassSession One date that the controller pass may check.
 type ScannerAppPassSession struct {
-	// AllTiers `true`: the pass may check every category of the date, and
+	// AllTiers In sector mode this field is true and sector_keys controls access.
+	// `true`: the pass may check every category of the date, and
 	// `tier_ids` is empty. `false`: the pass may check ONLY the
 	// categories in `tier_ids`; when `tier_ids` is empty (its categories
 	// were deleted) the pass checks nothing on this date. A restricted
@@ -19505,6 +19506,12 @@ type ScannerAppPassSession struct {
 
 	// EventId Id of the event of the date.
 	EventId openapi_types.UUID `json:"event_id"`
+
+	// PlanVersionId Bound seating plan version for sector mode, or null in category mode.
+	PlanVersionId *openapi_types.UUID `json:"plan_version_id"`
+
+	// SectorKeys Exact section keys from the bound geometry, or null in category mode.
+	SectorKeys *[]string `json:"sector_keys"`
 
 	// SessionId Id of the date (session). Always a date of the device's organization.
 	SessionId openapi_types.UUID `json:"session_id"`
@@ -20033,6 +20040,16 @@ type ScannerPassPatchRequest struct {
 
 // ScannerPassSessionInput One date of a controller pass in a request.
 type ScannerPassSessionInput struct {
+	// PlanVersionId Current bound seating plan version; required with nonempty sector_keys.
+	PlanVersionId *openapi_types.UUID `json:"plan_version_id"`
+
+	// SectorKeys Exact section keys from the bound geometry. Sector mode requires
+	// plan_version_id and cannot be combined with tier_ids. A null seat
+	// and a verified general admission unit pass every sector; an unknown
+	// seat key is denied. Duplicate or ambiguous section and seat keys
+	// are refused. An empty section key is allowed when unique.
+	SectorKeys *[]string `json:"sector_keys,omitempty"`
+
 	// SessionId Id of a live date (session) of the organization.
 	SessionId openapi_types.UUID `json:"session_id"`
 

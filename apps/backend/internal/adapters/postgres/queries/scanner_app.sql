@@ -62,7 +62,7 @@ WHERE  id = $1 AND org_id = $2;
 
 -- name: ListScannerPassSessions :many
 SELECT ps.session_id, s.event_id, ps.all_tiers,
-       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[]
+       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
 FROM   scanner_pass_sessions ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
@@ -71,7 +71,7 @@ LEFT   JOIN scanner_pass_tiers pt ON pt.pass_id = ps.pass_id AND pt.session_id =
 LEFT   JOIN ticket_tiers t        ON t.id = pt.tier_id AND t.session_id = ps.session_id
                                  AND t.deleted_at IS NULL
 WHERE  ps.pass_id = $1
-GROUP  BY ps.session_id, s.event_id, ps.all_tiers, s.start_at
+GROUP  BY ps.pass_id, ps.session_id, s.event_id, ps.all_tiers, s.start_at
 ORDER  BY s.start_at, ps.session_id;
 
 -- ── devices ─────────────────────────────────────────────────────────────────
@@ -209,7 +209,7 @@ WHERE  p.id = $1 AND p.org_id = $2;
 
 -- name: ListScannerPassSessionsOfPasses :many
 SELECT ps.pass_id, ps.session_id, s.event_id, ps.all_tiers,
-       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[]
+       COALESCE(array_agg(t.id ORDER BY t.id) FILTER (WHERE t.id IS NOT NULL), '{}')::uuid[], ps.sector_plan_version_id, ps.sector_keys
 FROM   scanner_pass_sessions ps
 JOIN   sessions s ON s.id = ps.session_id AND s.deleted_at IS NULL
 JOIN   events e   ON e.id = s.event_id AND e.org_id = $2 AND e.deleted_at IS NULL
@@ -342,3 +342,21 @@ WHERE  ip_hash = $1 AND created_at > $2;
 SELECT count(*), min(created_at)
 FROM   scanner_pair_attempts
 WHERE  code_hash = $1 AND created_at > $2 AND outcome IN ('not_found', 'pass_full');
+
+-- Sector scope writes lock sessions in sorted order before their versions.
+-- name: LockScannerSectorSession :one
+SELECT seating_plan_version_id FROM sessions WHERE id=$1 FOR SHARE;
+
+-- name: LockScannerSectorGeometry :one
+SELECT geometry FROM seating_plan_versions WHERE id=$1 FOR SHARE;
+
+-- name: SetScannerPassSectorScope :exec
+UPDATE scanner_pass_sessions SET sector_plan_version_id=$3, sector_keys=$4
+WHERE pass_id=$1 AND session_id=$2;
+
+-- name: InsertScannerPassSectorSeats :exec
+INSERT INTO scanner_pass_sector_seats(pass_id, session_id, seat_key)
+SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING;
+
+-- name: ScannerPassTicketAllowed :one
+SELECT scanner_pass_ticket_allowed($1,$2,$3,$4,$5);

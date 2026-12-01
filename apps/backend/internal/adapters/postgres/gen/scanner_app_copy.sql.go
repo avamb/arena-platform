@@ -5,6 +5,7 @@ package gen
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,15 +21,19 @@ type ScannerCopyPassRow struct {
 	ShowGuestNames bool       `json:"show_guest_names"`
 	AllTiers       bool       `json:"all_tiers"`
 	// TierIDs are the categories of the pass on the date, sorted; never nil.
-	TierIDs []uuid.UUID `json:"tier_ids"`
+	TierIDs              []uuid.UUID `json:"tier_ids"`
+	PlanVersionID        *uuid.UUID
+	CurrentPlanVersionID *uuid.UUID
+	SectorKeys           []string
 }
 
 const getScannerCopyPass = `-- name: GetScannerCopyPass :one
 SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
-                 WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[]
+                 WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p
 JOIN   scanner_pass_sessions ps ON ps.pass_id = p.id AND ps.session_id = $3
+JOIN   sessions s ON s.id = ps.session_id
 WHERE  p.id = $1 AND p.org_id = $2
 `
 
@@ -37,7 +42,7 @@ WHERE  p.id = $1 AND p.org_id = $2
 func (q *Queries) GetScannerCopyPass(ctx context.Context, passID, orgID, sessionID uuid.UUID) (ScannerCopyPassRow, error) {
 	var r ScannerCopyPassRow
 	err := q.db.QueryRow(ctx, getScannerCopyPass, passID, orgID, sessionID).Scan(&r.Kind, &r.ValidUntil,
-		&r.ShowGuestNames, &r.AllTiers, &r.TierIDs)
+		&r.ShowGuestNames, &r.AllTiers, &r.TierIDs, &r.PlanVersionID, &r.CurrentPlanVersionID, &r.SectorKeys)
 	if r.TierIDs == nil {
 		r.TierIDs = []uuid.UUID{}
 	}
@@ -225,22 +230,42 @@ func (q *Queries) PurgeScannerCopyDownloads(ctx context.Context, before time.Tim
 
 // ── the tickets of the copy ─────────────────────────────────────────────────
 
-const countScannerCopyTickets = `-- name: CountScannerCopyTickets :one
-SELECT count(*)
-FROM   tickets t
-WHERE  t.session_id = $1
-  AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
+const sectorCopyJoins = `
+LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
+LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
+LEFT JOIN scanner_pass_sessions ps ON ps.pass_id=SECTOR_PASS AND ps.session_id=t.session_id
+LEFT JOIN sessions sector_session ON sector_session.id=t.session_id AND sector_session.seating_plan_version_id=ps.sector_plan_version_id
+LEFT JOIN scanner_pass_sector_seats sx ON sx.pass_id=ps.pass_id AND sx.session_id=t.session_id AND sx.seat_key=t.seat_key
 `
+const sectorCopyPredicate = ` AND ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
+ ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
+  (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL)))) `
+
+const countScannerCopyTickets = `SELECT count(*) FROM tickets t SECTOR_JOINS
+WHERE t.session_id=$1 AND ($2::boolean OR t.tier_id IS NULL OR t.tier_id=ANY($3::uuid[])) SECTOR_FILTER`
+
+func sectorCopySQL(query, parameter string, restricted bool) string {
+	if restricted {
+		query = strings.Replace(query, "SECTOR_JOINS", strings.Replace(sectorCopyJoins, "SECTOR_PASS", parameter, 1), 1)
+		return strings.Replace(query, "SECTOR_FILTER", sectorCopyPredicate, 1)
+	}
+	query = strings.Replace(query, "SECTOR_JOINS", "", 1)
+	return strings.Replace(query, "SECTOR_FILTER", "", 1)
+}
 
 // CountScannerCopyTickets counts the tickets of the date in the scope: every
 // ticket with allTiers, else the tickets without a category and those of the
 // categories tierIDs.
-func (q *Queries) CountScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID) (int64, error) {
+func (q *Queries) CountScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID, passID *uuid.UUID) (int64, error) {
 	if tierIDs == nil {
 		tierIDs = []uuid.UUID{}
 	}
 	var n int64
-	err := q.db.QueryRow(ctx, countScannerCopyTickets, sessionID, allTiers, tierIDs).Scan(&n)
+	args := []any{sessionID, allTiers, tierIDs}
+	if passID != nil {
+		args = append(args, *passID)
+	}
+	err := q.db.QueryRow(ctx, sectorCopySQL(countScannerCopyTickets, "$4", passID != nil), args...).Scan(&n)
 	return n, err
 }
 
@@ -273,6 +298,7 @@ const scannerCopyTicketSelect = `SELECT t.id, t.system_ticket_id, o.system_id, t
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
+SECTOR_JOINS
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
 LEFT   JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -283,18 +309,10 @@ LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
 WHERE  t.session_id = $1
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))`
 
-const listScannerCopyTickets = `-- name: ListScannerCopyTickets :many
-` + scannerCopyTicketSelect + `
-  AND  t.id > $5
-ORDER  BY t.id
-LIMIT  $6
-`
-
-const getScannerCopyTickets = `-- name: GetScannerCopyTickets :many
-` + scannerCopyTicketSelect + `
-  AND  t.id = ANY($5::uuid[])
-ORDER  BY t.id
-`
+const listScannerCopyTickets = scannerCopyTicketSelect + `
+  SECTOR_FILTER AND t.id > $5 ORDER BY t.id LIMIT $6`
+const getScannerCopyTickets = scannerCopyTicketSelect + `
+  SECTOR_FILTER AND t.id = ANY($5::uuid[]) ORDER BY t.id`
 
 func (q *Queries) scannerCopyTickets(ctx context.Context, sql string, args ...any) ([]ScannerCopyTicketRow, error) {
 	rows, err := q.db.Query(ctx, sql, args...)
@@ -318,23 +336,31 @@ func (q *Queries) scannerCopyTickets(ctx context.Context, sql string, args ...an
 // ListScannerCopyTickets lists up to limit tickets of the date in the scope
 // (see CountScannerCopyTickets) with an id after afterID, by id. names
 // fills HolderName.
-func (q *Queries) ListScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID, names bool, afterID uuid.UUID, limit int32) ([]ScannerCopyTicketRow, error) {
+func (q *Queries) ListScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID, names bool, afterID uuid.UUID, limit int32, passID *uuid.UUID) ([]ScannerCopyTicketRow, error) {
 	if tierIDs == nil {
 		tierIDs = []uuid.UUID{}
 	}
-	return q.scannerCopyTickets(ctx, listScannerCopyTickets, sessionID, allTiers, tierIDs, names, afterID, limit)
+	args := []any{sessionID, allTiers, tierIDs, names, afterID, limit}
+	if passID != nil {
+		args = append(args, *passID)
+	}
+	return q.scannerCopyTickets(ctx, sectorCopySQL(listScannerCopyTickets, "$7", passID != nil), args...)
 }
 
 // GetScannerCopyTickets reads the tickets ids that are of the date and in
 // the scope, by id; an id that is not is left out.
-func (q *Queries) GetScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID, names bool, ids []uuid.UUID) ([]ScannerCopyTicketRow, error) {
+func (q *Queries) GetScannerCopyTickets(ctx context.Context, sessionID uuid.UUID, allTiers bool, tierIDs []uuid.UUID, names bool, ids []uuid.UUID, passID *uuid.UUID) ([]ScannerCopyTicketRow, error) {
 	if tierIDs == nil {
 		tierIDs = []uuid.UUID{}
 	}
 	if ids == nil {
 		ids = []uuid.UUID{}
 	}
-	return q.scannerCopyTickets(ctx, getScannerCopyTickets, sessionID, allTiers, tierIDs, names, ids)
+	args := []any{sessionID, allTiers, tierIDs, names, ids}
+	if passID != nil {
+		args = append(args, *passID)
+	}
+	return q.scannerCopyTickets(ctx, sectorCopySQL(getScannerCopyTickets, "$6", passID != nil), args...)
 }
 
 // ScannerCopyCodeRow is one code of a ticket. Source is barcode, qr or
