@@ -62,8 +62,14 @@ const (
 	skStepDates    = "dates"
 )
 
-// skMaxDates is how many dates the date choice of the event card lists.
-const skMaxDates = 30
+// skDatesPerPage is how many date buttons one page of the date choice shows.
+const skDatesPerPage = 24
+
+// Where the dialog was entered from: "Back" of the start screen leads there.
+const (
+	skFromCard  = "card"  // the event card, straight to the only seated date
+	skFromDates = "dates" // the event card, through the date choice
+)
 
 // skRowsPerPage is how many row buttons one page of a section shows.
 const skRowsPerPage = 24
@@ -80,6 +86,10 @@ type seatCloseDialog struct {
 	When      string    `json:"when"`
 	Tz        string    `json:"tz,omitempty"`
 	MsgID     int       `json:"msg_id,omitempty"`
+	// From is where the dialog was entered (skFromCard, skFromDates; "" is the
+	// event's dates list).
+	From      string `json:"from,omitempty"`
+	DatesPage int    `json:"dates_page,omitempty"`
 	// OnlyClosed shows only the sections and rows with closed seats ("Open
 	// closed seats").
 	OnlyClosed bool `json:"only_closed,omitempty"`
@@ -223,6 +233,13 @@ func (b *Bot) skPlace(loc, sec, row string) string {
 // The date is looked up in the event's own list, so a session that is not the
 // event's (or the organization's) reads as not found.
 func (b *Bot) seatCloseOpen(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, eventID, sessionID uuid.UUID, eventName string) {
+	b.skOpenDate(ctx, chatID, editMsgID, id, jwt, eventID, sessionID, eventName, "", 0)
+}
+
+// skOpenDate is seatCloseOpen that remembers where the person came from
+// (skFromCard, skFromDates with the page of the date choice, or "" for the
+// dates list): "Back" of the start screen leads there.
+func (b *Bot) skOpenDate(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, eventID, sessionID uuid.UUID, eventName, from string, datesPage int) {
 	loc := id.Locale()
 	orgID := id.Current.OrgID
 	sessions, err := b.arena.ListSessions(ctx, jwt, orgID, eventID)
@@ -237,10 +254,12 @@ func (b *Bot) seatCloseOpen(ctx context.Context, chatID int64, editMsgID *int, i
 		}
 	}
 	if found == nil || !isSeatedSession(*found) || string(found.Status) == "cancelled" {
-		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.sk.not_seated", nil), skKeyboard(b.skNav(loc, "back")))
+		// No dialog is left behind: "Back" goes to the event's card.
+		b.leaveSeatClose(ctx, id.Link.TelegramUserID)
+		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.sk.not_seated", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 		return
 	}
-	st := seatCloseDialog{OrgID: orgID, EventID: eventID, SessionID: sessionID, EventName: eventName}
+	st := seatCloseDialog{OrgID: orgID, EventID: eventID, SessionID: sessionID, EventName: eventName, From: from, DatesPage: datesPage}
 	if sum, err := b.arena.SessionSummary(ctx, jwt, orgID, sessionID); err == nil && sum.Session.VenueTimezone != nil {
 		st.Tz = *sum.Session.VenueTimezone
 	}
@@ -249,10 +268,11 @@ func (b *Bot) seatCloseOpen(ctx context.Context, chatID int64, editMsgID *int, i
 }
 
 // skPickDate is the way in from the event card ("sk:e:<event>"): an event
-// with one live date with a seating plan opens its start screen at once, one
-// with several asks for the date first ("sk:d:<session>"), one with none says
-// there is nothing to close.
-func (b *Bot) skPickDate(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, eventID uuid.UUID) {
+// with one live seated date (isSeatedSession, the same test as the dialog's
+// own) opens its start screen at once, one with several asks for the date
+// first ("sk:d:<session>", skDatesPerPage a page, "sk:dp:<page>"), one with
+// none says there is nothing to close.
+func (b *Bot) skPickDate(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, eventID uuid.UUID, page int) {
 	loc := id.Locale()
 	orgID := id.Current.OrgID
 	sum, err := b.arena.EventSummary(ctx, jwt, orgID, eventID)
@@ -260,7 +280,12 @@ func (b *Bot) skPickDate(ctx context.Context, chatID int64, msgID *int, id *Iden
 		b.ecError(ctx, chatID, msgID, id, err, "home")
 		return
 	}
-	dates := skSeatedDates(sum.Sessions)
+	sessions, err := b.arena.ListSessions(ctx, jwt, orgID, eventID)
+	if err != nil {
+		b.ecError(ctx, chatID, msgID, id, err, "home")
+		return
+	}
+	dates := skSeatedSessions(sessions)
 	name := sum.Event.Name
 	switch {
 	case len(dates) == 0:
@@ -268,27 +293,47 @@ func (b *Bot) skPickDate(ctx context.Context, chatID int64, msgID *int, id *Iden
 		b.reply(ctx, chatID, msgID, b.texts.T(loc, "bot.sk.not_seated", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 		return
 	case len(dates) == 1:
-		b.seatCloseOpen(ctx, chatID, msgID, id, jwt, eventID, dates[0].Id, name)
+		b.skOpenDate(ctx, chatID, msgID, id, jwt, eventID, dates[0].Id, name, skFromCard, 0)
 		return
 	}
-	if len(dates) > skMaxDates {
-		dates = dates[:skMaxDates]
-	}
-	var rows [][]Button
-	for _, d := range dates {
-		tz := ""
-		if d.VenueTimezone != nil {
-			tz = *d.VenueTimezone
+	// The venue's time zone and name come from the summary.
+	type place struct{ tz, venue string }
+	places := map[uuid.UUID]place{}
+	for _, s := range sum.Sessions {
+		var p place
+		if s.VenueTimezone != nil {
+			p.tz = *s.VenueTimezone
 		}
-		label := FormatWhen(d.StartAt, tz)
-		if d.VenueName != nil && strings.TrimSpace(*d.VenueName) != "" {
-			label += " · " + *d.VenueName
+		if s.VenueName != nil {
+			p.venue = strings.TrimSpace(*s.VenueName)
+		}
+		places[s.Id] = p
+	}
+	pages := (len(dates) + skDatesPerPage - 1) / skDatesPerPage
+	page = max(1, min(page, pages))
+	from := (page - 1) * skDatesPerPage
+	var rows [][]Button
+	for _, d := range dates[from:min(from+skDatesPerPage, len(dates))] {
+		p := places[d.Id]
+		label := FormatWhen(d.StartAt, p.tz)
+		if p.venue != "" {
+			label += " · " + p.venue
 		}
 		rows = append(rows, []Button{{Label: label, Data: "d:" + d.Id.String()}})
 	}
+	if pages > 1 {
+		var pg []Button
+		if page > 1 {
+			pg = append(pg, Button{Label: "‹", Data: "dp:" + strconv.Itoa(page-1)})
+		}
+		if page < pages {
+			pg = append(pg, Button{Label: "›", Data: "dp:" + strconv.Itoa(page+1)})
+		}
+		rows = append(rows, pg)
+	}
 	rows = append(rows, b.skNav(loc, "back")...)
-	st := seatCloseDialog{OrgID: orgID, EventID: eventID, EventName: name}
-	text := b.texts.T(loc, "bot.sk.pick_date", map[string]any{"Name": Esc(name)})
+	st := seatCloseDialog{OrgID: orgID, EventID: eventID, EventName: name, Page: page}
+	text := b.texts.T(loc, "bot.sk.pick_date", map[string]any{"Name": Esc(name), "Page": page, "Pages": pages})
 	b.skShow(ctx, chatID, msgID, id, st, skStepDates, text, rows)
 }
 
@@ -340,7 +385,7 @@ func (b *Bot) skShowStart(ctx context.Context, chatID int64, msgID *int, id *Ide
 				}
 			}
 			if more > 0 {
-				sb.WriteString("\n" + b.texts.T(loc, "bot.sk.closed_more", map[string]any{"Count": more}))
+				sb.WriteString("\n" + b.texts.TN(loc, "bot.sk.closed_more", more, map[string]any{"Count": more}))
 			}
 		}
 		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.close_btn", nil), Data: "cl"}})
@@ -351,7 +396,7 @@ func (b *Bot) skShowStart(ctx context.Context, chatID int64, msgID *int, id *Ide
 	// The newest batch, when it is a close or an open that can still be undone.
 	// The button only asks (skAskUndo): the batch may not be this person's.
 	if last, err := b.arena.LastSeatBatch(ctx, jwt, st.OrgID, st.SessionID); err == nil && skUndoable(last) {
-		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.last_batch", map[string]any{
+		sb.WriteString("\n\n" + b.texts.TN(loc, "bot.sk.last_batch", int(last.ChangedCount), map[string]any{
 			"When": Esc(FormatWhen(last.AppliedAt, st.Tz)), "Count": last.ChangedCount,
 		}))
 		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.undo_last_btn", nil), Data: "rq:" + last.Id.String()}})
@@ -390,7 +435,7 @@ func (b *Bot) seatClosePress(ctx context.Context, chatID int64, msgID int, from 
 		if err != nil {
 			return
 		}
-		b.skPickDate(ctx, chatID, &msgID, id, jwt, eventID)
+		b.skPickDate(ctx, chatID, &msgID, id, jwt, eventID, 1)
 		return
 	}
 	st, step, found, expired := b.loadSeatCloseState(ctx, from.ID, id.Current.OrgID)
@@ -416,25 +461,33 @@ func (b *Bot) seatClosePress(ctx context.Context, chatID int64, msgID int, from 
 
 	switch kind {
 	case "back":
-		b.leaveSeatClose(ctx, from.ID)
-		if step == skStepDates {
+		// Up to where the person came from: the event card (straight or from
+		// the date choice), the date choice, or the event's dates list.
+		switch {
+		case step == skStepDates || st.From == skFromCard:
+			b.leaveSeatClose(ctx, from.ID)
 			b.showEvent(ctx, chatID, m, from, st.EventID, 0)
-			return
+		case st.From == skFromDates:
+			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID, st.DatesPage)
+		default:
+			b.leaveSeatClose(ctx, from.ID)
+			b.sessionsOpen(ctx, chatID, m, from, st.EventID)
 		}
-		b.sessionsOpen(ctx, chatID, m, from, st.EventID)
 	case "st":
 		if st.SessionID == uuid.Nil {
-			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID)
+			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID, st.Page)
 			return
 		}
 		b.skShowStart(ctx, chatID, m, id, jwt, st, "")
+	case "dp":
+		b.skPickDate(ctx, chatID, m, id, jwt, st.EventID, ParsePage(arg))
 	case "d":
 		sessionID, err := uuid.Parse(arg)
 		if err != nil || step != skStepDates {
-			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID)
+			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID, st.Page)
 			return
 		}
-		b.seatCloseOpen(ctx, chatID, m, id, jwt, st.EventID, sessionID, st.EventName)
+		b.skOpenDate(ctx, chatID, m, id, jwt, st.EventID, sessionID, st.EventName, skFromDates, st.Page)
 	case "cl", "op":
 		st.OnlyClosed = kind == "op"
 		b.skShowSections(ctx, chatID, m, id, jwt, st)
@@ -777,11 +830,12 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 		if len(p.Keys) == 0 {
 			continue
 		}
-		n := map[string]any{"Count": len(p.Keys)}
+		c := len(p.Keys)
+		n := map[string]any{"Count": c}
 		if a == skActClose {
 			st.KeysC = skKeysHash(p.Keys)
-			sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.will_close", n))
-			rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.do_close_btn", n), Data: "go:" + a}})
+			sb.WriteString("\n\n" + b.texts.TN(loc, "bot.sk.will_close", c, n))
+			rows = append(rows, []Button{{Label: b.texts.TN(loc, "bot.sk.do_close_btn", c, n), Data: "go:" + a}})
 			continue
 		}
 		st.KeysO = skKeysHash(p.Keys)
@@ -789,8 +843,8 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 		if st.Whole {
 			warn = "bot.sk.open_warn_row"
 		}
-		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.will_open", n) + "\n" + b.texts.T(loc, warn, nil))
-		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.do_open_btn", n), Data: "go:" + a}})
+		sb.WriteString("\n\n" + b.texts.TN(loc, "bot.sk.will_open", c, n) + "\n" + b.texts.T(loc, warn, nil))
+		rows = append(rows, []Button{{Label: b.texts.TN(loc, "bot.sk.do_open_btn", c, n), Data: "go:" + a}})
 	}
 	if len(rows) == 0 {
 		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.nothing", nil))
@@ -891,7 +945,7 @@ func (b *Bot) skAskUndo(ctx context.Context, chatID int64, msgID *int, id *Ident
 	if last.Kind == "open" {
 		key = "bot.sk.undo_ask_open"
 	}
-	text := b.skHead(loc, st) + "\n\n" + b.texts.T(loc, key, map[string]any{
+	text := b.skHead(loc, st) + "\n\n" + b.texts.TN(loc, key, int(last.ChangedCount), map[string]any{
 		"When": Esc(FormatWhen(last.AppliedAt, st.Tz)), "Count": last.ChangedCount,
 	}) + "\n\n" + b.texts.T(loc, "bot.sk.undo_ask_note", nil)
 	rows := [][]Button{{{Label: b.texts.T(loc, "bot.sk.undo_do_btn", map[string]any{"Count": last.ChangedCount}), Data: "rv:" + batchID.String()}}}

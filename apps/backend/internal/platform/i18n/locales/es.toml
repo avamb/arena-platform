@@ -7532,6 +7532,8 @@ other = "Cerrados ahora:"
 other = "• {{.Name}}: {{.Value}}"
 
 ["bot.sk.closed_more"]
+one = "…y {{.Count}} fila más."
+many = "…y {{.Count}} filas más."
 other = "…y {{.Count}} filas más."
 
 ["bot.sk.close_btn"]
@@ -7541,6 +7543,8 @@ other = "🔒 Cerrar una fila o asientos"
 other = "🔓 Abrir lo cerrado"
 
 ["bot.sk.last_batch"]
+one = "Último cambio ({{.When}}): {{.Count}} asiento. Se puede deshacer."
+many = "Último cambio ({{.When}}): {{.Count}} asientos. Se puede deshacer."
 other = "Último cambio ({{.When}}): {{.Count}} asientos. Se puede deshacer."
 
 ["bot.sk.undo_last_btn"]
@@ -7598,9 +7602,13 @@ other = "Asientos {{.Label}} ({{.Name}}): ahora libres {{.Free}} de {{.Seats}}, 
 other = "Toda la fila ({{.Name}}): ahora libres {{.Free}} de {{.Seats}}, cerrados {{.Closed}}, vendidos o retenidos {{.Held}}."
 
 ["bot.sk.will_close"]
+one = "🔒 «Cerrar {{.Count}} asiento» retira de la venta el asiento libre. Nadie puede comprar un asiento cerrado: el widget y la página del evento no lo ofrecen."
+many = "🔒 «Cerrar {{.Count}} asientos» retira de la venta los asientos libres. Nadie puede comprar un asiento cerrado: el widget y la página del evento no lo ofrecen."
 other = "🔒 «Cerrar {{.Count}} asientos» retira de la venta los asientos libres. Nadie puede comprar un asiento cerrado: el widget y la página del evento no lo ofrecen."
 
 ["bot.sk.will_open"]
+one = "🔓 «Abrir {{.Count}} asiento» vuelve a poner a la venta el asiento cerrado. Los compradores lo ven otra vez en el widget y pueden comprarlo."
+many = "🔓 «Abrir {{.Count}} asientos» vuelve a poner a la venta los asientos cerrados. Los compradores los ven otra vez en el widget y pueden comprarlos."
 other = "🔓 «Abrir {{.Count}} asientos» vuelve a poner a la venta los asientos cerrados. Los compradores los ven otra vez en el widget y pueden comprarlos."
 
 ["bot.sk.open_warn_pick"]
@@ -7616,7 +7624,7 @@ other = "Los asientos vendidos y los retenidos para un comprador no cambian. Si 
 other = "🔒 Asientos"
 
 ["bot.sk.pick_date"]
-other = "<b>{{.Name}}</b>\n🔒 Asientos cerrados\n\nEl evento tiene varias fechas con plano de sala. Elige una fecha:"
+other = "<b>{{.Name}}</b>\n🔒 Asientos cerrados\n\nEl evento tiene varias fechas con plano de sala. Elige una fecha (página {{.Page}} de {{.Pages}}):"
 
 ["bot.hp.i.ge.seats"]
 other = "Cierra asientos de una fecha con plano de sala para que nadie pueda comprarlos, y los vuelve a abrir."
@@ -7628,9 +7636,13 @@ other = "La fila no tiene asientos con estos números: {{.Value}}."
 other = "No hay nada que cambiar: los asientos ya están así, vendidos o retenidos."
 
 ["bot.sk.do_close_btn"]
+one = "🔒 Cerrar {{.Count}} asiento"
+many = "🔒 Cerrar {{.Count}} asientos"
 other = "🔒 Cerrar {{.Count}} asientos"
 
 ["bot.sk.do_open_btn"]
+one = "🔓 Abrir {{.Count}} asiento"
+many = "🔓 Abrir {{.Count}} asientos"
 other = "🔓 Abrir {{.Count}} asientos"
 
 ["bot.sk.seats_again_btn"]
@@ -7676,9 +7688,13 @@ other = "Este cambio ya no se puede deshacer: se deshizo antes o los asientos ca
 other = "Este botón está desactualizado: hay una pantalla más nueva abierta. No se ha cambiado nada."
 
 ["bot.sk.undo_ask_close"]
+one = "¿Deshacer el último cambio ({{.When}})? Cerró {{.Count}} asiento. Al deshacerlo, este asiento se vuelve a abrir."
+many = "¿Deshacer el último cambio ({{.When}})? Cerró {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a abrir."
 other = "¿Deshacer el último cambio ({{.When}})? Cerró {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a abrir."
 
 ["bot.sk.undo_ask_open"]
+one = "¿Deshacer el último cambio ({{.When}})? Abrió {{.Count}} asiento. Al deshacerlo, este asiento se vuelve a cerrar."
+many = "¿Deshacer el último cambio ({{.When}})? Abrió {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a cerrar."
 other = "¿Deshacer el último cambio ({{.When}})? Abrió {{.Count}} asientos. Al deshacerlo, estos asientos se vuelven a cerrar."
 
 ["bot.sk.undo_ask_note"]

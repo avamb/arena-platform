@@ -7705,6 +7705,7 @@ other = "Closed now:"
 other = "• {{.Name}}: {{.Value}}"
 
 ["bot.sk.closed_more"]
+one = "…and {{.Count}} more row."
 other = "…and {{.Count}} more rows."
 
 ["bot.sk.close_btn"]
@@ -7714,6 +7715,7 @@ other = "🔒 Close a row or seats"
 other = "🔓 Open closed seats"
 
 ["bot.sk.last_batch"]
+one = "Last change ({{.When}}): {{.Count}} seat. You can undo it."
 other = "Last change ({{.When}}): {{.Count}} seats. You can undo it."
 
 ["bot.sk.undo_last_btn"]
@@ -7771,9 +7773,11 @@ other = "Seats {{.Label}} ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed 
 other = "The whole row ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed {{.Closed}}, sold or held {{.Held}}."
 
 ["bot.sk.will_close"]
+one = "🔒 “Close {{.Count}} seat” takes the free seat off sale. Buyers cannot buy a closed seat: the widget and the event page do not offer it."
 other = "🔒 “Close {{.Count}} seats” takes the free seats off sale. Buyers cannot buy a closed seat: the widget and the event page do not offer it."
 
 ["bot.sk.will_open"]
+one = "🔓 “Open {{.Count}} seat” puts the closed seat back on sale. Buyers see it in the widget again and can buy it."
 other = "🔓 “Open {{.Count}} seats” puts the closed seats back on sale. Buyers see them in the widget again and can buy them."
 
 ["bot.sk.open_warn_pick"]
@@ -7789,7 +7793,7 @@ other = "Sold seats and seats held for a buyer do not change. After the change, 
 other = "🔒 Seats"
 
 ["bot.sk.pick_date"]
-other = "<b>{{.Name}}</b>\n🔒 Closed seats\n\nThe event has more than one date with a seating plan. Select a date:"
+other = "<b>{{.Name}}</b>\n🔒 Closed seats\n\nThe event has more than one date with a seating plan. Select a date (page {{.Page}} of {{.Pages}}):"
 
 ["bot.hp.i.ge.seats"]
 other = "Closes seats of a date with a seating plan, so that buyers cannot buy them, and opens them again."
@@ -7801,9 +7805,11 @@ other = "The row has no seats with these numbers: {{.Value}}."
 other = "There is nothing to change: the seats are already in that state, sold or held."
 
 ["bot.sk.do_close_btn"]
+one = "🔒 Close {{.Count}} seat"
 other = "🔒 Close {{.Count}} seats"
 
 ["bot.sk.do_open_btn"]
+one = "🔓 Open {{.Count}} seat"
 other = "🔓 Open {{.Count}} seats"
 
 ["bot.sk.seats_again_btn"]
@@ -7849,9 +7855,11 @@ other = "You cannot undo this change: it was undone before or the seats changed.
 other = "This button is out of date: a newer screen is open. Nothing was changed."
 
 ["bot.sk.undo_ask_close"]
+one = "Undo the last change ({{.When}})? It closed {{.Count}} seat. After the undo, this seat opens again."
 other = "Undo the last change ({{.When}})? It closed {{.Count}} seats. After the undo, these seats open again."
 
 ["bot.sk.undo_ask_open"]
+one = "Undo the last change ({{.When}})? It opened {{.Count}} seat. After the undo, this seat closes again."
 other = "Undo the last change ({{.When}})? It opened {{.Count}} seats. After the undo, these seats close again."
 
 ["bot.sk.undo_ask_note"]

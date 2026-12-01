@@ -345,15 +345,18 @@ func skMakePlan(seats []openapi.AdminSeatRow, act string, pick []int) skPlan {
 	return p
 }
 
-// skSeatedDates are the dates of an event summary whose seats can be closed:
-// sold from a seating plan and not cancelled, in the summary's order.
-func skSeatedDates(sessions []openapi.EventSummarySession) []openapi.EventSummarySession {
-	var out []openapi.EventSummarySession
+// skSeatedSessions are the dates of an event whose seats can be closed: the
+// same test as the dialog's own entry (isSeatedSession: a plan and not general
+// admission, so a GA date with a zone plan is not one) and not cancelled, by
+// start time.
+func skSeatedSessions(sessions []openapi.SessionItem) []openapi.SessionItem {
+	var out []openapi.SessionItem
 	for _, s := range sessions {
-		if s.HasSeatingPlan && s.Status != "cancelled" {
+		if isSeatedSession(s) && string(s.Status) != "cancelled" {
 			out = append(out, s)
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].StartAt.Before(out[j].StartAt) })
 	return out
 }
 

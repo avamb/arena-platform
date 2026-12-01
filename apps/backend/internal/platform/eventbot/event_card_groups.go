@@ -102,7 +102,7 @@ type cardFacts struct {
 	HasLink    bool   // the event has a public link for buyers
 	Dates      int    // dates in the summary; 0 when the summary is not known
 	SingleLive bool   // the summary shows exactly one date and it is not cancelled
-	Seated     int    // live dates sold from a seating plan ("🔒 Seats"); 0 when the summary is not known
+	Seated     int    // live seated dates ("🔒 Seats", skSeatedSessions); set by showCardGroup for Edit only
 }
 
 // cardFactsOf reads the facts of one event; sum is nil when the person may not
@@ -112,7 +112,6 @@ func cardFactsOf(ev openapi.EventItem, link string, sum *openapi.EventSummary) c
 	if sum != nil {
 		f.Dates = len(sum.Sessions)
 		f.SingleLive = len(sum.Sessions) == 1 && sum.Sessions[0].Status != "cancelled"
-		f.Seated = len(skSeatedDates(sum.Sessions))
 	}
 	return f
 }
@@ -310,6 +309,17 @@ func (b *Bot) cardSummary(ctx context.Context, id *Identity, jwt string, eventID
 	return &s
 }
 
+// cardSeatedDates counts the event's live seated dates by the same test as
+// the "Closed seats" dialog (skSeatedSessions); 0 when the list cannot be read.
+func (b *Bot) cardSeatedDates(ctx context.Context, id *Identity, jwt string, eventID uuid.UUID) int {
+	sessions, err := b.arena.ListSessions(ctx, jwt, id.Current.OrgID, eventID)
+	if err != nil {
+		b.logger.Warn("eventbot: event sessions failed", slog.String("event_id", eventID.String()), slog.String("error", err.Error()))
+		return 0
+	}
+	return len(skSeatedSessions(sessions))
+}
+
 // cardBackRows is the last rows of a screen under the card: back to the card,
 // and the menu.
 func (b *Bot) cardBackRows(loc string, eventID uuid.UUID) [][]models.InlineKeyboardButton {
@@ -340,7 +350,11 @@ func (b *Bot) showCardGroup(ctx context.Context, chatID int64, editMsgID *int, f
 	if group == cardGroupSales || group == cardGroupEdit {
 		sum = b.cardSummary(ctx, id, jwt, eventID)
 	}
-	rows := b.cardGroupRows(loc, id, eventID, group, cardFactsOf(*event, "", sum))
+	f := cardFactsOf(*event, "", sum)
+	if group == cardGroupEdit && canSeatLayout(id) {
+		f.Seated = b.cardSeatedDates(ctx, id, jwt, eventID)
+	}
+	rows := b.cardGroupRows(loc, id, eventID, group, f)
 	if len(rows) == 0 {
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 		return

@@ -349,8 +349,15 @@ func TestSeatClose_PlaceholdersMatchAcrossCatalogs(t *testing.T) {
 				t.Errorf("%s: no %s", loc, k)
 				continue
 			}
-			text, _ := msg["other"].(string)
-			found := ph.FindAllString(text, -1)
+			// Every plural form (one, few, many, other) names the same ones.
+			var found []string
+			for _, v := range msg {
+				text, _ := v.(string)
+				found = append(found, ph.FindAllString(text, -1)...)
+			}
+			if _, ok := msg["other"]; !ok {
+				t.Errorf("%s: %s has no other form", loc, k)
+			}
 			seen := map[string]bool{}
 			var uniq []string
 			for _, p := range found {
@@ -388,6 +395,9 @@ type skStub struct {
 	// the session list say the same.
 	eventName string
 	dates     []openapi.EventSummarySession
+	// gaPlan are dates with a plan of zones sold as general admission: the
+	// summary says has_seating_plan, the session is not seated.
+	gaPlan map[uuid.UUID]bool
 }
 
 func (s *skStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +418,9 @@ func (s *skStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if d.HasSeatingPlan {
 				plan := uuid.New()
 				it.SeatingPlanVersionId, it.AdmissionMode = &plan, "reserved_seating"
+				if s.gaPlan[d.Id] {
+					it.AdmissionMode = "general_admission"
+				}
 			}
 			list.Sessions = append(list.Sessions, it)
 		}
@@ -846,8 +859,8 @@ func TestSeatCloseDialog_ConfirmMixOffersBoth(t *testing.T) {
 		t.Errorf("buttons = %v", data)
 	}
 	for _, want := range []string{
-		b.texts.T("en", "bot.sk.will_close", map[string]any{"Count": 1}),
-		b.texts.T("en", "bot.sk.will_open", map[string]any{"Count": 2}),
+		b.texts.TN("en", "bot.sk.will_close", 1, map[string]any{"Count": 1}),
+		b.texts.TN("en", "bot.sk.will_open", 2, map[string]any{"Count": 2}),
 		b.texts.T("en", "bot.sk.open_warn_pick", nil),
 		"now free 1 of 3, closed 2, sold or held 0",
 		b.texts.T("en", "bot.sk.missing", map[string]any{"Value": "9"}),
@@ -960,16 +973,181 @@ func TestSeatCloseDialog_FromCardNoSeatedDate(t *testing.T) {
 	}
 }
 
-// The card's facts count the live seated dates only.
-func TestSeatClose_CardFactsCountSeatedDates(t *testing.T) {
-	t.Parallel()
-	sum := &openapi.EventSummary{Sessions: []openapi.EventSummarySession{
-		skDate(true, "scheduled", 1), skDate(true, "cancelled", 2), skDate(false, "scheduled", 3), skDate(true, "scheduled", 4),
-	}}
-	if f := cardFactsOf(openapi.EventItem{}, "", sum); f.Seated != 2 {
-		t.Errorf("seated = %d", f.Seated)
+// The card counts the live seated dates by the dialog's own test: a GA date
+// with a plan of zones and a cancelled date are not seated, and the event
+// whose only plan date is GA gets no "🔒 Seats" button.
+func TestSeatClose_CardSeatedDatesMatchTheDialog(t *testing.T) {
+	plan := uuid.New()
+	seated := openapi.SessionItem{Id: uuid.New(), SeatingPlanVersionId: &plan, AdmissionMode: "reserved_seating", Status: "scheduled", StartAt: time.Date(2099, 1, 5, 0, 0, 0, 0, time.UTC)}
+	early := seated
+	early.Id, early.StartAt = uuid.New(), time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	gaZones := seated
+	gaZones.Id, gaZones.AdmissionMode = uuid.New(), "general_admission"
+	cancelled := seated
+	cancelled.Id, cancelled.Status = uuid.New(), "cancelled"
+	noPlan := seated
+	noPlan.Id, noPlan.SeatingPlanVersionId = uuid.New(), nil
+	got := skSeatedSessions([]openapi.SessionItem{seated, gaZones, cancelled, noPlan, early})
+	if len(got) != 2 || got[0].Id != early.Id || got[1].Id != seated.Id {
+		t.Errorf("seated = %+v", got)
 	}
-	if f := cardFactsOf(openapi.EventItem{}, "", nil); f.Seated != 0 {
-		t.Errorf("seated without a summary = %d", f.Seated)
+
+	e := newSkEnv(t)
+	ga := skDate(true, "scheduled", 2)
+	e.api.dates = []openapi.EventSummarySession{ga, skDate(false, "scheduled", 3)}
+	e.api.gaPlan = map[uuid.UUID]bool{ga.Id: true}
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	n := b.cardSeatedDates(context.Background(), e.id, "jwt", ev)
+	if n != 0 {
+		t.Errorf("a GA date with a zone plan counts as seated: %d", n)
+	}
+	items := b.cardGroupItems("en", e.id, ev, cardGroupEdit, cardFacts{Status: "published", SalesState: "on_sale", Dates: 2, Seated: n})
+	for _, id := range items.ids() {
+		if id == "ge.seats" {
+			t.Error("the Seats button is shown for a GA event")
+		}
+	}
+	// The way in agrees: nothing to close, "Back" to the card.
+	e.press(b, 10, "e:"+ev.String())
+	text, data := lastCall(t, tg)
+	if text != b.texts.T("en", "bot.sk.not_seated", nil) || !trContains(data, "ec:o:"+ev.String()) {
+		t.Errorf("answer = %q %v", text, data)
+	}
+}
+
+// One seated date from the card: the dialog remembers it came from the card
+// ("Back" goes there, not to an empty dialog). A date that is no longer seated
+// answers with "Back" to the card and leaves no dialog.
+func TestSeatCloseDialog_FromCardBackGoesToTheCard(t *testing.T) {
+	e := newSkEnv(t)
+	one := skDate(true, "scheduled", 2)
+	e.api.dates = []openapi.EventSummarySession{one}
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	e.press(b, 10, "e:"+ev.String())
+	st, step := e.state(t)
+	if step != skStepStart || st.From != skFromCard {
+		t.Fatalf("step=%q from=%q", step, st.From)
+	}
+	b.seatCloseOpen(context.Background(), 42, nil, e.id, "jwt", ev, uuid.New(), "x")
+	text, data := lastCall(t, tg)
+	if text != b.texts.T("en", "bot.sk.not_seated", nil) || !trContains(data, "ec:o:"+ev.String()) || trContains(data, "sk:back") {
+		t.Errorf("not seated = %q %v", text, data)
+	}
+	if _, found, _, _ := e.dlg.Load(context.Background(), 42, seatCloseDialogKind, nil); found {
+		t.Error("a dialog is left after 'no seats'")
+	}
+}
+
+// 31 seated dates: two pages of the date choice, no date lost, every press
+// within 64 bytes; "Back" from a date chosen on page 2 returns to page 2.
+func TestSeatCloseDialog_DateChoicePages(t *testing.T) {
+	e := newSkEnv(t)
+	var all []openapi.EventSummarySession
+	for i := 0; i < 31; i++ {
+		d := skDate(true, "scheduled", 1)
+		d.StartAt = d.StartAt.Add(time.Duration(i) * time.Hour)
+		all = append(all, d)
+	}
+	e.api.dates = all
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	seen := map[string]bool{}
+	collect := func(data []string) {
+		for _, d := range data {
+			if len(d) > 64 {
+				t.Errorf("callback %q over 64 bytes", d)
+			}
+			if strings.HasPrefix(d, "sk:d:") {
+				seen[strings.TrimPrefix(d, "sk:d:")] = true
+			}
+		}
+	}
+	e.press(b, 10, "e:"+ev.String())
+	text, data := lastCall(t, tg)
+	collect(data)
+	if !strings.Contains(text, "page 1 of 2") || !trContains(data, "sk:dp:2") || trContains(data, "sk:dp:0") || len(seen) != skDatesPerPage {
+		t.Fatalf("page 1: %q %v", text, data)
+	}
+	st, _ := e.state(t)
+	e.press(b, st.MsgID, "dp:2")
+	text, data = lastCall(t, tg)
+	collect(data)
+	if !strings.Contains(text, "page 2 of 2") || !trContains(data, "sk:dp:1") || trContains(data, "sk:dp:3") {
+		t.Errorf("page 2: %q %v", text, data)
+	}
+	if len(seen) != len(all) {
+		t.Errorf("%d of %d dates offered", len(seen), len(all))
+	}
+	for _, d := range all {
+		if !seen[d.Id.String()] {
+			t.Errorf("date %s is lost", d.Id)
+		}
+	}
+	st, _ = e.state(t)
+	last := all[len(all)-1].Id
+	e.press(b, st.MsgID, "d:"+last.String())
+	st, step := e.state(t)
+	if step != skStepStart || st.SessionID != last || st.From != skFromDates || st.DatesPage != 2 {
+		t.Fatalf("after the date: step=%q state=%+v", step, st)
+	}
+	e.press(b, st.MsgID, "back")
+	text, _ = lastCall(t, tg)
+	if _, step := e.state(t); step != skStepDates || !strings.Contains(text, "page 2 of 2") {
+		t.Errorf("back from the date: step=%q text=%q", step, text)
+	}
+}
+
+// The words after a number follow the language: 1, 2, 5 and 21 seats in
+// every catalog, through the go-i18n plural forms.
+func TestSeatClose_PluralForms(t *testing.T) {
+	t.Parallel()
+	bundle, err := i18n.NewBundle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := NewTexts(bundle)
+	want := map[string]map[int]string{
+		"en": {1: "Close 1 seat", 2: "Close 2 seats", 5: "Close 5 seats", 21: "Close 21 seats"},
+		"ru": {1: "Закрыть 1 место", 2: "Закрыть 2 места", 5: "Закрыть 5 мест", 21: "Закрыть 21 место"},
+		"uk": {1: "Закрити 1 місце", 2: "Закрити 2 місця", 5: "Закрити 5 місць", 21: "Закрити 21 місце"},
+		"es": {1: "Cerrar 1 asiento", 2: "Cerrar 2 asientos", 5: "Cerrar 5 asientos", 21: "Cerrar 21 asientos"},
+	}
+	for loc, forms := range want {
+		for n, w := range forms {
+			if got := texts.TN(loc, "bot.sk.do_close_btn", n, map[string]any{"Count": n}); got != "🔒 "+w {
+				t.Errorf("%s %d: %q, want %q", loc, n, got, "🔒 "+w)
+			}
+		}
+	}
+	open := map[string]map[int]string{
+		"en": {1: "1 seat", 2: "2 seats", 5: "5 seats", 21: "21 seats"},
+		"ru": {1: "1 место", 2: "2 места", 5: "5 мест", 21: "21 место"},
+		"uk": {1: "1 місце", 2: "2 місця", 5: "5 місць", 21: "21 місце"},
+		"es": {1: "1 asiento", 2: "2 asientos", 5: "5 asientos", 21: "21 asientos"},
+	}
+	for _, key := range []string{"bot.sk.do_open_btn", "bot.sk.will_close", "bot.sk.will_open", "bot.sk.last_batch", "bot.sk.undo_ask_close", "bot.sk.undo_ask_open"} {
+		for loc, forms := range open {
+			for n, w := range forms {
+				got := texts.TN(loc, key, n, map[string]any{"Count": n, "When": "x"})
+				if !strings.Contains(got, w) || got == key {
+					t.Errorf("%s %s %d: %q lacks %q", loc, key, n, got, w)
+				}
+			}
+		}
+	}
+	rows := map[string]map[int]string{
+		"en": {1: "1 more row.", 2: "2 more rows.", 5: "5 more rows.", 21: "21 more rows."},
+		"ru": {1: "1 ряд.", 2: "2 ряда.", 5: "5 рядов.", 21: "21 ряд."},
+		"uk": {1: "1 ряд.", 2: "2 ряди.", 5: "5 рядів.", 21: "21 ряд."},
+		"es": {1: "1 fila más.", 2: "2 filas más.", 5: "5 filas más.", 21: "21 filas más."},
+	}
+	for loc, forms := range rows {
+		for n, w := range forms {
+			if got := texts.TN(loc, "bot.sk.closed_more", n, map[string]any{"Count": n}); !strings.HasSuffix(got, w) {
+				t.Errorf("%s closed_more %d: %q", loc, n, got)
+			}
+		}
 	}
 }
