@@ -102,6 +102,7 @@ type cardFacts struct {
 	HasLink    bool   // the event has a public link for buyers
 	Dates      int    // dates in the summary; 0 when the summary is not known
 	SingleLive bool   // the summary shows exactly one date and it is not cancelled
+	Seated     int    // live dates sold from a seating plan ("🔒 Seats"); 0 when the summary is not known
 }
 
 // cardFactsOf reads the facts of one event; sum is nil when the person may not
@@ -111,6 +112,7 @@ func cardFactsOf(ev openapi.EventItem, link string, sum *openapi.EventSummary) c
 	if sum != nil {
 		f.Dates = len(sum.Sessions)
 		f.SingleLive = len(sum.Sessions) == 1 && sum.Sessions[0].Status != "cancelled"
+		f.Seated = len(skSeatedDates(sum.Sessions))
 	}
 	return f
 }
@@ -245,6 +247,9 @@ func (b *Bot) cardGroupItems(loc string, id *Identity, eventID uuid.UUID, group 
 				row[0].Text = b.texts.T(loc, "bot.ec.g.cat_btn", nil)
 				items.add("ge.cat", row)
 			}
+		}
+		if f.Seated > 0 && canSeatLayout(id) { // close and open seats of a seated date (sk:e, seat_close.go)
+			items.add("ge.seats", b.mnBtn(loc, "bot.sk.card_btn", "sk:e:"+ev))
 		}
 		items.add("ge.materials", b.materialsEventRow(loc, eventID))
 		items.add("ge.sample", b.mnBtn(loc, "bot.sample_btn", "sample:"+ev))

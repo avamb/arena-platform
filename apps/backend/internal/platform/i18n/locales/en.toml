@@ -7764,17 +7764,35 @@ other = "Cannot read the numbers. Type numbers and ranges with commas, for examp
 ["bot.sk.err_seats_many"]
 other = "Too many seats at a time. The maximum is {{.Total}}. For the whole row, use “Close the whole row”."
 
-["bot.sk.confirm_close"]
-other = "Close seats {{.Label}} ({{.Name}}): {{.Count}} will close, {{.Unavailable}} are already closed, {{.Held}} are sold or held (not changed)."
+["bot.sk.pick_summary"]
+other = "Seats {{.Label}} ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed {{.Closed}}, sold or held {{.Held}}."
 
-["bot.sk.confirm_close_row"]
-other = "Close the whole row ({{.Name}}): {{.Count}} will close, {{.Unavailable}} are already closed, {{.Held}} are sold or held (not changed)."
+["bot.sk.row_summary"]
+other = "The whole row ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed {{.Closed}}, sold or held {{.Held}}."
 
-["bot.sk.confirm_open"]
-other = "Open seats {{.Label}} ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed).\n⚠️ These seats open even if they were closed in another way: by an import, on the web seat map or as an organizer's reserve."
+["bot.sk.will_close"]
+other = "🔒 “Close {{.Count}} seats” takes the free seats off sale. Buyers cannot buy a closed seat: the widget and the event page do not offer it."
 
-["bot.sk.confirm_open_row"]
-other = "Open the whole row ({{.Name}}): {{.Count}} will open, {{.Free}} are already open, {{.Held}} are sold or held (not changed).\n⚠️ ALL closed seats of the row open, also the ones closed in another way: by an import, on the web seat map or as an organizer's reserve."
+["bot.sk.will_open"]
+other = "🔓 “Open {{.Count}} seats” puts the closed seats back on sale. Buyers see them in the widget again and can buy them."
+
+["bot.sk.open_warn_pick"]
+other = "⚠️ A seat opens even if it was closed in another way: by an import, on the web seat map or as an organizer's reserve."
+
+["bot.sk.open_warn_row"]
+other = "⚠️ ALL closed seats of the row open, also the ones closed in another way: by an import, on the web seat map or as an organizer's reserve."
+
+["bot.sk.confirm_footer"]
+other = "Sold seats and seats held for a buyer do not change. After the change, press “Undo” to put the seats back as they were."
+
+["bot.sk.card_btn"]
+other = "🔒 Seats"
+
+["bot.sk.pick_date"]
+other = "<b>{{.Name}}</b>\n🔒 Closed seats\n\nThe event has more than one date with a seating plan. Select a date:"
+
+["bot.hp.i.ge.seats"]
+other = "Closes seats of a date with a seating plan, so that buyers cannot buy them, and opens them again."
 
 ["bot.sk.missing"]
 other = "The row has no seats with these numbers: {{.Value}}."

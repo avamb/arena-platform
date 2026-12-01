@@ -345,6 +345,18 @@ func skMakePlan(seats []openapi.AdminSeatRow, act string, pick []int) skPlan {
 	return p
 }
 
+// skSeatedDates are the dates of an event summary whose seats can be closed:
+// sold from a seating plan and not cancelled, in the summary's order.
+func skSeatedDates(sessions []openapi.EventSummarySession) []openapi.EventSummarySession {
+	var out []openapi.EventSummarySession
+	for _, s := range sessions {
+		if s.HasSeatingPlan && s.Status != "cancelled" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // skKeysHash names a set of seat keys: the same keys in any order give the
 // same name, any other set (even of the same size) another one. "" is the
 // empty set.

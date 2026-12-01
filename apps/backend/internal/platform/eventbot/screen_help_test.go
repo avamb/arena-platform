@@ -26,9 +26,10 @@ func helpScreens(t *testing.T, b *Bot, loc string) map[string]screenItems {
 	draft := cardFacts{Status: "draft", SalesState: "draft", Dates: 1, SingleLive: true}
 	past := cardFacts{Status: "published", SalesState: "archived", HasLink: true, Dates: 1, SingleLive: true}
 	archived := cardFacts{Status: "archived", SalesState: "archived"}
+	seated := cardFacts{Status: "published", SalesState: "on_sale", HasLink: true, Dates: 2, Seated: 2}
 
 	out := map[string]screenItems{}
-	for name, f := range map[string]cardFacts{"published": published, "single": single, "draft": draft, "past": past, "archived": archived} {
+	for name, f := range map[string]cardFacts{"published": published, "single": single, "draft": draft, "past": past, "archived": archived, "seated": seated} {
 		for who, id := range map[string]*Identity{"owner": owner, "manager": manager, "operator": operator, "agent": agent} {
 			out["card/"+name+"/"+who] = b.cardItems(loc, id, ev, f)
 			for _, g := range []string{cardGroupSales, cardGroupEdit, cardGroupPromo, cardGroupMore} {
@@ -151,6 +152,10 @@ func TestScreenHelp_LinesAreTheVisibleButtons(t *testing.T) {
 		{"sales, no sales rights", b.cardGroupItems("en", agent, ev, cardGroupSales, onSale), nil},
 		{"edit, owner, one live date", b.cardGroupItems("en", owner, ev, cardGroupEdit, draft), []string{"ge.edit", "ge.sessions", "ge.cat", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series"}},
 		{"edit, no sales rights", b.cardGroupItems("en", agent, ev, cardGroupEdit, draft), []string{"ge.edit", "ge.sessions", "ge.materials", "ge.sample"}},
+		{"edit, owner, seated dates", b.cardGroupItems("en", owner, ev, cardGroupEdit, cardFacts{Status: "published", SalesState: "on_sale", Dates: 2, Seated: 2}),
+			[]string{"ge.edit", "ge.sessions", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series"}},
+		{"edit, no sales rights, seated dates", b.cardGroupItems("en", agent, ev, cardGroupEdit, cardFacts{Status: "published", SalesState: "on_sale", Dates: 2, Seated: 2}),
+			[]string{"ge.edit", "ge.sessions", "ge.materials", "ge.sample"}},
 		{"promotion, owner", b.cardGroupItems("en", owner, ev, cardGroupPromo, onSale), []string{"gp.promo", "gp.invite", "gp.links", "gp.referral"}},
 		{"more, draft", b.cardGroupItems("en", owner, ev, cardGroupMore, draft), []string{"gm.copy", "gm.publish", "gm.delete"}},
 		{"more, on sale", b.cardGroupItems("en", manager, ev, cardGroupMore, onSale), []string{"gm.copy", "gm.off", "gm.archive", "gm.delete"}},

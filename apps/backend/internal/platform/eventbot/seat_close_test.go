@@ -256,7 +256,7 @@ func TestSeatClose_DialogPlans(t *testing.T) {
 func TestSeatClose_CallbackDataFits(t *testing.T) {
 	t.Parallel()
 	data := []string{
-		"sk:rv:" + uuid.New().String(), "sk:r:" + strconv.Itoa(99999), "sk:p:" + strconv.Itoa(99999),
+		"sk:rv:" + uuid.New().String(), "sk:rq:" + uuid.New().String(), "sk:e:" + uuid.New().String(), "sk:d:" + uuid.New().String(), "sk:r:" + strconv.Itoa(99999), "sk:p:" + strconv.Itoa(99999),
 		"sk:s:" + strconv.Itoa(99999), "sk:go:" + skActClose, "sk:go:" + skActOpen, "sk:w:" + skActClose,
 		"sk:w:" + skActOpen, "sk:n", "sk:rw", "sk:st", "sk:cl", "sk:op", "sk:sec", "sk:back", "sk:home", "ses:sk",
 	}
@@ -384,6 +384,10 @@ type skStub struct {
 	applied  []openapi.SeatBatchRequest
 	reverted []string
 	batchID  uuid.UUID
+	// The event's dates for the way in from the event card: the summary and
+	// the session list say the same.
+	eventName string
+	dates     []openapi.EventSummarySession
 }
 
 func (s *skStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -392,6 +396,22 @@ func (s *skStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.requests++
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/events/") && strings.HasSuffix(r.URL.Path, "/summary"):
+		var sum openapi.EventSummary
+		sum.Event.Name = s.eventName
+		sum.Sessions = s.dates
+		_ = json.NewEncoder(w).Encode(sum)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sessions"):
+		var list openapi.SessionListResponse
+		for _, d := range s.dates {
+			it := openapi.SessionItem{Id: d.Id, StartAt: d.StartAt, Status: openapi.SessionItemStatus(d.Status), AdmissionMode: "general_admission"}
+			if d.HasSeatingPlan {
+				plan := uuid.New()
+				it.SeatingPlanVersionId, it.AdmissionMode = &plan, "reserved_seating"
+			}
+			list.Sessions = append(list.Sessions, it)
+		}
+		_ = json.NewEncoder(w).Encode(list)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/seats/admin"):
 		_ = json.NewEncoder(w).Encode(openapi.AdminSeatsResponse{Seats: s.seats, SeatStatusVersion: 1})
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/seat-batches"):
@@ -746,5 +766,210 @@ func TestSeatClose_KeysHash(t *testing.T) {
 	}
 	if skKeysHash([]string{"a", "b"}) == skKeysHash([]string{"a", "c"}) || skKeysHash([]string{"ab"}) == skKeysHash([]string{"a", "b"}) {
 		t.Error("another set must give another name")
+	}
+}
+
+// typed walks to the seat numbers question of row 0 and types text; it
+// returns the confirmation's text and buttons.
+func (e *skEnv) typed(t *testing.T, b *Bot, tg *feedStub, text string) (string, []string) {
+	t.Helper()
+	e.start(t, b)
+	e.press(b, 10, "st")
+	for _, data := range []string{"cl", "r:0", "n"} {
+		st, _ := e.state(t)
+		e.press(b, st.MsgID, data)
+	}
+	st, _ := e.state(t)
+	if !b.seatCloseTyped(context.Background(), 42, e.from, e.id, "jwt", st, text) {
+		t.Fatal("typed numbers not taken")
+	}
+	if _, step := e.state(t); step != skStepConfirm {
+		t.Fatalf("step = %q", step)
+	}
+	return lastCall(t, tg)
+}
+
+// skSentence is the start of a text with placeholders, enough to find it.
+func skSentence(b *Bot, key string) string {
+	s := b.texts.T("en", key, map[string]any{"Count": 1})
+	if len(s) > 12 {
+		s = s[:12]
+	}
+	return s
+}
+
+// Typed numbers of a row where every seat is free: only "Close", no word of an
+// open and no warning about seats closed in another way.
+func TestSeatCloseDialog_ConfirmAllFreeOffersOnlyClose(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.setSeats(adminSeat("A", "1", "1", "available"), adminSeat("A", "1", "2", "available"), adminSeat("A", "1", "3", "available"))
+	b, tg := e.bot(t)
+	text, data := e.typed(t, b, tg, "1-3")
+	if !trContains(data, "sk:go:"+skActClose) || trContains(data, "sk:go:"+skActOpen) {
+		t.Errorf("buttons = %v", data)
+	}
+	if !strings.Contains(text, b.texts.T("en", "bot.sk.will_close", map[string]any{"Count": 3})) ||
+		strings.Contains(text, skSentence(b, "bot.sk.will_open")) || strings.Contains(text, "⚠️") {
+		t.Errorf("text = %q", text)
+	}
+	if !strings.Contains(text, "now free 3 of 3, closed 0, sold or held 0") || !strings.Contains(text, b.texts.T("en", "bot.sk.confirm_footer", nil)) {
+		t.Errorf("summary or footer missing: %q", text)
+	}
+}
+
+// Typed numbers of closed seats only: only "Open", with the warning.
+func TestSeatCloseDialog_ConfirmAllClosedOffersOnlyOpen(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.setSeats(adminSeat("A", "1", "1", "unavailable"), adminSeat("A", "1", "2", "unavailable"), adminSeat("A", "1", "3", "sold"))
+	b, tg := e.bot(t)
+	text, data := e.typed(t, b, tg, "1-3")
+	if trContains(data, "sk:go:"+skActClose) || !trContains(data, "sk:go:"+skActOpen) {
+		t.Errorf("buttons = %v", data)
+	}
+	if strings.Contains(text, skSentence(b, "bot.sk.will_close")) ||
+		!strings.Contains(text, b.texts.T("en", "bot.sk.will_open", map[string]any{"Count": 2})) ||
+		!strings.Contains(text, b.texts.T("en", "bot.sk.open_warn_pick", nil)) {
+		t.Errorf("text = %q", text)
+	}
+	if !strings.Contains(text, "now free 0 of 3, closed 2, sold or held 1") {
+		t.Errorf("summary = %q", text)
+	}
+}
+
+// A mix: both buttons, each sentence with its own count, one summary.
+func TestSeatCloseDialog_ConfirmMixOffersBoth(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.setSeats(adminSeat("A", "1", "1", "available"), adminSeat("A", "1", "2", "unavailable"), adminSeat("A", "1", "3", "unavailable"))
+	b, tg := e.bot(t)
+	text, data := e.typed(t, b, tg, "1-3, 9")
+	if !trContains(data, "sk:go:"+skActClose) || !trContains(data, "sk:go:"+skActOpen) {
+		t.Errorf("buttons = %v", data)
+	}
+	for _, want := range []string{
+		b.texts.T("en", "bot.sk.will_close", map[string]any{"Count": 1}),
+		b.texts.T("en", "bot.sk.will_open", map[string]any{"Count": 2}),
+		b.texts.T("en", "bot.sk.open_warn_pick", nil),
+		"now free 1 of 3, closed 2, sold or held 0",
+		b.texts.T("en", "bot.sk.missing", map[string]any{"Value": "9"}),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "⚠️") != 1 {
+		t.Errorf("the warning is not shown once: %q", text)
+	}
+}
+
+// Seats that are all sold: nothing to do, only "Other numbers".
+func TestSeatCloseDialog_ConfirmNothingToDo(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.setSeats(adminSeat("A", "1", "1", "sold"), adminSeat("A", "1", "2", "held"))
+	b, tg := e.bot(t)
+	text, data := e.typed(t, b, tg, "1-2")
+	if trContains(data, "sk:go:"+skActClose) || trContains(data, "sk:go:"+skActOpen) || !trContains(data, "sk:n") {
+		t.Errorf("buttons = %v", data)
+	}
+	if !strings.Contains(text, b.texts.T("en", "bot.sk.nothing", nil)) || strings.Contains(text, "⚠️") {
+		t.Errorf("text = %q", text)
+	}
+}
+
+// The whole row: the warning comes with an open that changes seats, never
+// with a close.
+func TestSeatCloseDialog_WholeRowWarning(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.setSeats(adminSeat("A", "1", "1", "available"), adminSeat("A", "1", "2", "unavailable"))
+	b, tg := e.bot(t)
+	e.toConfirm(t, b)
+	text, _ := lastCall(t, tg)
+	if strings.Contains(text, "⚠️") || !strings.Contains(text, "The whole row") {
+		t.Errorf("close the whole row = %q", text)
+	}
+	st, _ := e.state(t)
+	e.press(b, st.MsgID, "rw")
+	st, _ = e.state(t)
+	e.press(b, st.MsgID, "w:"+skActOpen)
+	text, data := lastCall(t, tg)
+	if !strings.Contains(text, b.texts.T("en", "bot.sk.open_warn_row", nil)) || !trContains(data, "sk:go:"+skActOpen) {
+		t.Errorf("open the whole row = %q %v", text, data)
+	}
+}
+
+func skDate(seated bool, status string, day int) openapi.EventSummarySession {
+	return openapi.EventSummarySession{Id: uuid.New(), HasSeatingPlan: seated, Status: status, StartAt: time.Date(2099, 1, day, 19, 0, 0, 0, time.UTC)}
+}
+
+// "🔒 Seats" of the event card: one seated date opens it at once.
+func TestSeatCloseDialog_FromCardOneSeatedDate(t *testing.T) {
+	e := newSkEnv(t)
+	one := skDate(true, "scheduled", 2)
+	e.api.eventName = "Swan Lake"
+	e.api.dates = []openapi.EventSummarySession{skDate(false, "scheduled", 1), one, skDate(true, "cancelled", 3)}
+	b, _ := e.bot(t)
+	ev := uuid.New()
+	e.press(b, 10, "e:"+ev.String())
+	st, step := e.state(t)
+	if step != skStepStart || st.SessionID != one.Id || st.EventID != ev || st.EventName != "Swan Lake" {
+		t.Errorf("step=%q state=%+v", step, st)
+	}
+}
+
+// Several seated dates: the date comes first, then its start screen.
+func TestSeatCloseDialog_FromCardSeveralDates(t *testing.T) {
+	e := newSkEnv(t)
+	a, c := skDate(true, "scheduled", 2), skDate(true, "scheduled", 5)
+	ga := skDate(false, "scheduled", 3)
+	e.api.dates = []openapi.EventSummarySession{a, ga, c}
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	e.press(b, 10, "e:"+ev.String())
+	_, data := lastCall(t, tg)
+	if !trContains(data, "sk:d:"+a.Id.String()) || !trContains(data, "sk:d:"+c.Id.String()) || trContains(data, "sk:d:"+ga.Id.String()) {
+		t.Fatalf("date buttons = %v", data)
+	}
+	for _, d := range data {
+		if len(d) > 64 {
+			t.Errorf("callback %q over 64 bytes", d)
+		}
+	}
+	st, step := e.state(t)
+	if step != skStepDates {
+		t.Fatalf("step = %q", step)
+	}
+	e.press(b, st.MsgID, "d:"+c.Id.String())
+	st, step = e.state(t)
+	if step != skStepStart || st.SessionID != c.Id || st.EventID != ev {
+		t.Errorf("after the date: step=%q state=%+v", step, st)
+	}
+}
+
+// No seated date: nothing to close, and no dialog.
+func TestSeatCloseDialog_FromCardNoSeatedDate(t *testing.T) {
+	e := newSkEnv(t)
+	e.api.dates = []openapi.EventSummarySession{skDate(false, "scheduled", 2)}
+	b, tg := e.bot(t)
+	ev := uuid.New()
+	e.press(b, 10, "e:"+ev.String())
+	text, data := lastCall(t, tg)
+	if text != b.texts.T("en", "bot.sk.not_seated", nil) || !trContains(data, "ec:o:"+ev.String()) {
+		t.Errorf("answer = %q %v", text, data)
+	}
+	if _, found, _, _ := e.dlg.Load(context.Background(), 42, seatCloseDialogKind, nil); found {
+		t.Error("a dialog was left for an event without seats")
+	}
+}
+
+// The card's facts count the live seated dates only.
+func TestSeatClose_CardFactsCountSeatedDates(t *testing.T) {
+	t.Parallel()
+	sum := &openapi.EventSummary{Sessions: []openapi.EventSummarySession{
+		skDate(true, "scheduled", 1), skDate(true, "cancelled", 2), skDate(false, "scheduled", 3), skDate(true, "scheduled", 4),
+	}}
+	if f := cardFactsOf(openapi.EventItem{}, "", sum); f.Seated != 2 {
+		t.Errorf("seated = %d", f.Seated)
+	}
+	if f := cardFactsOf(openapi.EventItem{}, "", nil); f.Seated != 0 {
+		t.Errorf("seated without a summary = %d", f.Seated)
 	}
 }

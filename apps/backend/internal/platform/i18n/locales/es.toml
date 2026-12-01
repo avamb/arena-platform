@@ -7591,17 +7591,35 @@ other = "No se pueden leer los números. Escribe números y rangos separados por
 ["bot.sk.err_seats_many"]
 other = "Demasiados asientos de una vez. El máximo es {{.Total}}. Para toda la fila, usa «Cerrar toda la fila»."
 
-["bot.sk.confirm_close"]
-other = "Cerrar los asientos {{.Label}} ({{.Name}}): se cerrarán {{.Count}}, ya cerrados {{.Unavailable}}, vendidos o retenidos {{.Held}} (sin cambios)."
+["bot.sk.pick_summary"]
+other = "Asientos {{.Label}} ({{.Name}}): ahora libres {{.Free}} de {{.Seats}}, cerrados {{.Closed}}, vendidos o retenidos {{.Held}}."
 
-["bot.sk.confirm_close_row"]
-other = "Cerrar toda la fila ({{.Name}}): se cerrarán {{.Count}}, ya cerrados {{.Unavailable}}, vendidos o retenidos {{.Held}} (sin cambios)."
+["bot.sk.row_summary"]
+other = "Toda la fila ({{.Name}}): ahora libres {{.Free}} de {{.Seats}}, cerrados {{.Closed}}, vendidos o retenidos {{.Held}}."
 
-["bot.sk.confirm_open"]
-other = "Abrir los asientos {{.Label}} ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios).\n⚠️ Los asientos se abren aunque se cerraran de otra forma: por una importación, en el plano web o como reserva del organizador."
+["bot.sk.will_close"]
+other = "🔒 «Cerrar {{.Count}} asientos» retira de la venta los asientos libres. Nadie puede comprar un asiento cerrado: el widget y la página del evento no lo ofrecen."
 
-["bot.sk.confirm_open_row"]
-other = "Abrir toda la fila ({{.Name}}): se abrirán {{.Count}}, ya abiertos {{.Free}}, vendidos o retenidos {{.Held}} (sin cambios).\n⚠️ Se abren TODOS los asientos cerrados de la fila, también los cerrados de otra forma: por una importación, en el plano web o como reserva del organizador."
+["bot.sk.will_open"]
+other = "🔓 «Abrir {{.Count}} asientos» vuelve a poner a la venta los asientos cerrados. Los compradores los ven otra vez en el widget y pueden comprarlos."
+
+["bot.sk.open_warn_pick"]
+other = "⚠️ Un asiento se abre aunque se cerrara de otra forma: por una importación, en el plano web o como reserva del organizador."
+
+["bot.sk.open_warn_row"]
+other = "⚠️ Se abren TODOS los asientos cerrados de la fila, también los cerrados de otra forma: por una importación, en el plano web o como reserva del organizador."
+
+["bot.sk.confirm_footer"]
+other = "Los asientos vendidos y los retenidos para un comprador no cambian. Si te equivocas, después del cambio pulsa «Deshacer»: los asientos vuelven a como estaban."
+
+["bot.sk.card_btn"]
+other = "🔒 Asientos"
+
+["bot.sk.pick_date"]
+other = "<b>{{.Name}}</b>\n🔒 Asientos cerrados\n\nEl evento tiene varias fechas con plano de sala. Elige una fecha:"
+
+["bot.hp.i.ge.seats"]
+other = "Cierra asientos de una fecha con plano de sala para que nadie pueda comprarlos, y los vuelve a abrir."
 
 ["bot.sk.missing"]
 other = "La fila no tiene asientos con estos números: {{.Value}}."

@@ -59,7 +59,11 @@ const (
 	skStepConfirm  = "confirm"
 	skStepDone     = "done"
 	skStepUndo     = "undo"
+	skStepDates    = "dates"
 )
+
+// skMaxDates is how many dates the date choice of the event card lists.
+const skMaxDates = 30
 
 // skRowsPerPage is how many row buttons one page of a section shows.
 const skRowsPerPage = 24
@@ -244,6 +248,50 @@ func (b *Bot) seatCloseOpen(ctx context.Context, chatID int64, editMsgID *int, i
 	b.skShowStart(ctx, chatID, editMsgID, id, jwt, st, "")
 }
 
+// skPickDate is the way in from the event card ("sk:e:<event>"): an event
+// with one live date with a seating plan opens its start screen at once, one
+// with several asks for the date first ("sk:d:<session>"), one with none says
+// there is nothing to close.
+func (b *Bot) skPickDate(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, eventID uuid.UUID) {
+	loc := id.Locale()
+	orgID := id.Current.OrgID
+	sum, err := b.arena.EventSummary(ctx, jwt, orgID, eventID)
+	if err != nil {
+		b.ecError(ctx, chatID, msgID, id, err, "home")
+		return
+	}
+	dates := skSeatedDates(sum.Sessions)
+	name := sum.Event.Name
+	switch {
+	case len(dates) == 0:
+		b.leaveSeatClose(ctx, id.Link.TelegramUserID)
+		b.reply(ctx, chatID, msgID, b.texts.T(loc, "bot.sk.not_seated", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
+		return
+	case len(dates) == 1:
+		b.seatCloseOpen(ctx, chatID, msgID, id, jwt, eventID, dates[0].Id, name)
+		return
+	}
+	if len(dates) > skMaxDates {
+		dates = dates[:skMaxDates]
+	}
+	var rows [][]Button
+	for _, d := range dates {
+		tz := ""
+		if d.VenueTimezone != nil {
+			tz = *d.VenueTimezone
+		}
+		label := FormatWhen(d.StartAt, tz)
+		if d.VenueName != nil && strings.TrimSpace(*d.VenueName) != "" {
+			label += " · " + *d.VenueName
+		}
+		rows = append(rows, []Button{{Label: label, Data: "d:" + d.Id.String()}})
+	}
+	rows = append(rows, b.skNav(loc, "back")...)
+	st := seatCloseDialog{OrgID: orgID, EventID: eventID, EventName: name}
+	text := b.texts.T(loc, "bot.sk.pick_date", map[string]any{"Name": Esc(name)})
+	b.skShow(ctx, chatID, msgID, id, st, skStepDates, text, rows)
+}
+
 // skLoad reads the date's seats and groups them.
 func (b *Bot) skLoad(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st seatCloseDialog) ([]skSection, bool) {
 	res, err := b.arena.SessionSeatsAdmin(ctx, jwt, st.SessionID)
@@ -336,6 +384,15 @@ func (b *Bot) seatClosePress(ctx context.Context, chatID int64, msgID int, from 
 		b.showHome(ctx, chatID, &msgID, from, "")
 		return
 	}
+	if kind == "e" {
+		// "🔒 Seats" of the event card starts the dialog afresh.
+		eventID, err := uuid.Parse(arg)
+		if err != nil {
+			return
+		}
+		b.skPickDate(ctx, chatID, &msgID, id, jwt, eventID)
+		return
+	}
 	st, step, found, expired := b.loadSeatCloseState(ctx, from.ID, id.Current.OrgID)
 	if !found {
 		key := "bot.sk.gone"
@@ -360,9 +417,24 @@ func (b *Bot) seatClosePress(ctx context.Context, chatID int64, msgID int, from 
 	switch kind {
 	case "back":
 		b.leaveSeatClose(ctx, from.ID)
+		if step == skStepDates {
+			b.showEvent(ctx, chatID, m, from, st.EventID, 0)
+			return
+		}
 		b.sessionsOpen(ctx, chatID, m, from, st.EventID)
 	case "st":
+		if st.SessionID == uuid.Nil {
+			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID)
+			return
+		}
 		b.skShowStart(ctx, chatID, m, id, jwt, st, "")
+	case "d":
+		sessionID, err := uuid.Parse(arg)
+		if err != nil || step != skStepDates {
+			b.skPickDate(ctx, chatID, m, id, jwt, st.EventID)
+			return
+		}
+		b.seatCloseOpen(ctx, chatID, m, id, jwt, st.EventID, sessionID, st.EventName)
 	case "cl", "op":
 		st.OnlyClosed = kind == "op"
 		b.skShowSections(ctx, chatID, m, id, jwt, st)
@@ -676,38 +748,54 @@ func (b *Bot) skShowConfirm(ctx context.Context, chatID int64, msgID *int, id *I
 		return
 	}
 	plans := st.skPlans(row)
-	place := b.skPlace(loc, sec.Name, row.Name)
-	label := Esc(skRanges(st.Pick))
+	first := plans[st.skActs()[0]]
+	// What the seats are now, read from either plan: a close changes the free
+	// seats and finds the closed ones already so, an open the other way round.
+	free, closed := len(first.Keys), first.Already
+	if st.skActs()[0] == skActOpen {
+		free, closed = first.Already, len(first.Keys)
+	}
+	counts := map[string]any{
+		"Name": b.skPlace(loc, sec.Name, row.Name), "Label": Esc(skRanges(st.Pick)),
+		"Free": free, "Closed": closed, "Held": first.Taken, "Seats": free + closed + first.Taken,
+	}
+	sumKey := "bot.sk.pick_summary"
+	if st.Whole {
+		sumKey = "bot.sk.row_summary"
+	}
 	var sb strings.Builder
-	sb.WriteString(note + b.skHead(loc, st) + "\n")
+	sb.WriteString(note + b.skHead(loc, st) + "\n\n" + b.texts.T(loc, sumKey, counts))
+	if len(first.Missing) > 0 {
+		sb.WriteString("\n" + b.texts.T(loc, "bot.sk.missing", map[string]any{"Value": Esc(skRanges(first.Missing))}))
+	}
+	// One sentence and one button per action that changes something; an
+	// action that changes nothing is not mentioned at all.
 	var rows [][]Button
 	st.KeysC, st.KeysO = "", ""
 	for _, a := range st.skActs() {
 		p := plans[a]
-		vals := map[string]any{"Name": place, "Label": label, "Count": len(p.Keys), "Held": p.Taken}
-		var key, btn string
+		if len(p.Keys) == 0 {
+			continue
+		}
+		n := map[string]any{"Count": len(p.Keys)}
 		if a == skActClose {
-			key, btn = "bot.sk.confirm_close", "bot.sk.do_close_btn"
-			vals["Unavailable"] = p.Already
 			st.KeysC = skKeysHash(p.Keys)
-		} else {
-			key, btn = "bot.sk.confirm_open", "bot.sk.do_open_btn"
-			vals["Free"] = p.Already
-			st.KeysO = skKeysHash(p.Keys)
+			sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.will_close", n))
+			rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.do_close_btn", n), Data: "go:" + a}})
+			continue
 		}
+		st.KeysO = skKeysHash(p.Keys)
+		warn := "bot.sk.open_warn_pick"
 		if st.Whole {
-			key += "_row"
+			warn = "bot.sk.open_warn_row"
 		}
-		sb.WriteString("\n" + b.texts.T(loc, key, vals))
-		if len(p.Keys) > 0 {
-			rows = append(rows, []Button{{Label: b.texts.T(loc, btn, map[string]any{"Count": len(p.Keys)}), Data: "go:" + a}})
-		}
-	}
-	if p := plans[st.skActs()[0]]; len(p.Missing) > 0 {
-		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.missing", map[string]any{"Value": Esc(skRanges(p.Missing))}))
+		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.will_open", n) + "\n" + b.texts.T(loc, warn, nil))
+		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.do_open_btn", n), Data: "go:" + a}})
 	}
 	if len(rows) == 0 {
 		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.nothing", nil))
+	} else {
+		sb.WriteString("\n\n" + b.texts.T(loc, "bot.sk.confirm_footer", nil))
 	}
 	if !st.Whole {
 		rows = append(rows, []Button{{Label: b.texts.T(loc, "bot.sk.seats_again_btn", nil), Data: "n"}})
