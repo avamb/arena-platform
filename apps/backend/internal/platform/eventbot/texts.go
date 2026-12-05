@@ -115,6 +115,26 @@ func (t *Texts) T(locale, key string, data map[string]any) string {
 	return msg
 }
 
+// TN is T for a text whose words follow a number: count picks the key's
+// plural form of the locale (one, few, many, other in the catalog), data
+// carries the template values (the number too, usually as Count). A form
+// missing from a catalog falls back to "other".
+func (t *Texts) TN(locale, key string, count int, data map[string]any) string {
+	if t == nil || t.bundle == nil {
+		return key
+	}
+	loc := t.bundle.LocalizerFor(NormalizeLocale(locale))
+	var td any
+	if len(data) > 0 {
+		td = data
+	}
+	msg, _ := loc.Localize(&goi18n.LocalizeConfig{MessageID: key, TemplateData: td, PluralCount: count})
+	if msg == "" {
+		return key
+	}
+	return msg
+}
+
 // Esc escapes a user-supplied string for Telegram's HTML parse mode.
 func Esc(s string) string {
 	return html.EscapeString(s)
