@@ -59462,6 +59462,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: The request body is larger than MEDIA_UPLOAD_MAX_BYTES (32 MiB by default) (`http.payload_too_large`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: Media storage backend is not configured (MEDIA_BACKEND unset).
           content:
