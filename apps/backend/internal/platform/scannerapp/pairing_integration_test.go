@@ -2,7 +2,7 @@
 
 // pairing_integration_test.go — pairing codes, the code exchange, the
 // attempt limit, token refresh, device and pass management of the scanner
-// app (migration 0229, spec 69 MA-11 / MA-12) against a migrated database.
+// app (migration 0228, spec 69 MA-11 / MA-12) against a migrated database.
 //
 // Skips when DATABASE_URL is unset.
 package scannerapp_test

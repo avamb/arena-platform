@@ -4,7 +4,7 @@ package salesnotify
 // in, by category and by gate, how many double entries and how many records
 // came from offline queues. It goes once per date to the organization's OWN
 // sales chats that hear tickets and keep on_session_report on (migration
-// 0234), never to the operator's chat, and carries no buyer data at all:
+// 0233), never to the operator's chat, and carries no buyer data at all:
 // numbers and names of categories and gates only.
 
 import (

@@ -1,4 +1,4 @@
--- Double entries of a date (migration 0233, spec 69 MA-18).
+-- Double entries of a date (migration 0232, spec 69 MA-18).
 
 -- name: ListScannerConflicts :many
 SELECT x.id, t.id, t.system_ticket_id,

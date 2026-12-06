@@ -1,5 +1,5 @@
 -- scanner_app_ws.sql — the hint socket of the door-control app (migration
--- 0232, spec 69 section 5.3, MA-16).
+-- 0231, spec 69 section 5.3, MA-16).
 
 -- name: DeleteExpiredScannerWsTickets :execrows
 DELETE FROM scanner_ws_tickets WHERE expires_at <= $1;

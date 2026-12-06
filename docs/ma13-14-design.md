@@ -3,7 +3,7 @@
 Контракт: спека 69, приложения Б и В (`git show origin/docs/spec-69-scanner-app:08_architecture/69_scanner_app_on_arena_api_ru.md`, строки 770–971), правила 5.7 (249–303).
 Это рабочий дизайн задачи; что реализовано на самом деле — код и `openapi.yaml` (отличия от него перечислены в PR).
 Пути ниже от apps/backend/internal. Код MA-10..12: platform/scannerapp, platform/httpserver/hscannerapp, httpserver/mount_scanner_app.go,
-adapters/postgres/{queries/scanner_app.sql, gen/scanner_app.sql.go} (gen пишется РУКАМИ, зеркало в queries/ держать в синхроне), миграции 0227, 0229.
+adapters/postgres/{queries/scanner_app.sql, gen/scanner_app.sql.go} (gen пишется РУКАМИ, зеркало в queries/ держать в синхроне), миграции 0227, 0228.
 MA-10..12 не переписывать; добавлять можно.
 
 ## Главное решение: где живут записи и что такое «выведенное состояние»
@@ -18,7 +18,7 @@ MA-10..12 не переписывать; добавлять можно.
   legacy_scan_events_min = min(scan_events.scanned_at) WHERE ticket_id = T AND result='admitted' AND org_id = организация билета.
 - Писатель used_at из старых путей (`MarkTicketUsedAtIfUnset`, set-if-null) не меняется.
 
-## Миграция 0230_scanner_app_scans.sql (пин головы → 0230; 0228 — MA-40 в другой ветке, номер не занимать)
+## Миграция 0229_scanner_app_scans.sql (пин головы → 0229; при выпуске `release/scanner-app-v1` номера цепочки сдвинуты на один вниз, 0228 теперь pairing, MA-40 возьмёт следующий свободный номер)
 1. `scanner_scans`:
    id uuid PK DEFAULT uuidv7(); org_id uuid NOT NULL; device_id uuid NOT NULL, FK (device_id, org_id) → scanner_devices(id, org_id) ON DELETE CASCADE;
    pass_id uuid NULL (снимок); scan_id uuid NOT NULL; UNIQUE (device_id, scan_id);

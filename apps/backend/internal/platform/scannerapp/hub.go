@@ -9,7 +9,7 @@ package scannerapp
 // the process and stopped by Close:
 //
 //   - The JOURNAL POLLER (dates). While the process has sockets it reads, about
-//     once a second, the dates of the change journal (0231) whose rows were
+//     once a second, the dates of the change journal (0230) whose rows were
 //     written by transactions that ENDED since its previous read, in one
 //     indexed query (PollScannerCopyJournalSessions). Nothing is added to the
 //     sales and scan commit path: no NOTIFY there.
@@ -34,7 +34,7 @@ package scannerapp
 //     see yet is always hinted later. With no socket the poller stops reading
 //     and forgets its bound.
 //
-//   - LISTEN on the channel "scanner_app" (rare writes only, 0232): d:<device>,
+//   - LISTEN on the channel "scanner_app" (rare writes only, 0231): d:<device>,
 //     p:<pass>, u:<person> ask the sockets concerned to re-read their device
 //     and dates. ONE connection per process, outside the pool, optionally to a
 //     direct DSN (a transaction-mode pooler breaks LISTEN). It pings the
@@ -70,7 +70,7 @@ import (
 )
 
 // NotifyChannel is the Postgres channel of the rare-write notifications
-// (migration 0232).
+// (migration 0231).
 const NotifyChannel = "scanner_app"
 
 // Defaults of a Hub.

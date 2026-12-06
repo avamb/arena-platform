@@ -1,6 +1,6 @@
 # Scanner sector scope deployment
 
-Migration 0236 locks ticket and seat inventory writes while it backfills
+Migration 0235 locks ticket and seat inventory writes while it backfills
 verified seat provenance. It fails immediately if either table is busy.
 Rehearse on a production-sized staging copy, measure lock duration, and arrange
 a maintenance window sized to the result before applying it in production.

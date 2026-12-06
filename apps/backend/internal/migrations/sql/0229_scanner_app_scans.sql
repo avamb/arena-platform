@@ -1,4 +1,4 @@
--- 0230_scanner_app_scans.sql — the scans of the door-control app (spec 69,
+-- 0229_scanner_app_scans.sql — the scans of the door-control app (spec 69,
 -- tasks MA-13 and MA-14).
 --
 -- The app writes its scans into a table of its own, never into scan_events:

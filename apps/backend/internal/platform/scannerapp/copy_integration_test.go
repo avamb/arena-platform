@@ -1,7 +1,7 @@
 //go:build integration
 
 // copy_integration_test.go — the offline copy and its change journal
-// (migration 0231, spec 69 MA-15) against a migrated database: the cursor
+// (migration 0230, spec 69 MA-15) against a migrated database: the cursor
 // never loses a row of transactions that commit out of order, every journal
 // trigger writes its row (and the noise does not), the scope of a device on
 // a date, paging, staleness, the download limit and the audit row; plus the

@@ -131,7 +131,7 @@ type MePass struct {
 	UploadUntil *time.Time
 	Sessions    []MePassSession
 	// ShowGuestNames: the devices of the pass see the name on the ticket
-	// card of a scan answer (migration 0230).
+	// card of a scan answer (migration 0229).
 	ShowGuestNames bool
 }
 

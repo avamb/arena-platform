@@ -1,5 +1,5 @@
 // Hand-maintained typed query wrapper; follows sqlc output conventions.
-// source: scanner_app.sql (migrations 0227 and 0229, spec 69 MA-10 to MA-12)
+// source: scanner_app.sql (migrations 0227 and 0228, spec 69 MA-10 to MA-12)
 
 package gen
 
@@ -163,7 +163,7 @@ type ScannerPassRow struct {
 	ValidFrom  *time.Time `json:"valid_from"`
 	ValidUntil *time.Time `json:"valid_until"`
 	// ShowGuestNames: the devices of the pass see the name on the ticket
-	// card (migration 0230).
+	// card (migration 0229).
 	ShowGuestNames bool `json:"show_guest_names"`
 }
 
@@ -377,7 +377,7 @@ func (q *Queries) GetOrganizationNameForScanner(ctx context.Context, orgID uuid.
 	return name, err
 }
 
-// ── pairing codes (migration 0229, spec 69 MA-11 / MA-12) ───────────────────
+// ── pairing codes (migration 0228, spec 69 MA-11 / MA-12) ───────────────────
 
 const deleteOpenScannerOrganizerCodes = `-- name: DeleteOpenScannerOrganizerCodes :exec
 DELETE FROM scanner_pairing_codes
@@ -515,7 +515,7 @@ func (q *Queries) InsertPairedScannerDevice(ctx context.Context, arg InsertPaire
 	return id, err
 }
 
-// ── pass management (migration 0229) ────────────────────────────────────────
+// ── pass management (migration 0228) ────────────────────────────────────────
 
 // ScannerPassFullLockRow is a pass read under its row lock, every column the
 // pass routes change.
@@ -617,7 +617,7 @@ type ScannerPassFullRow struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
 	Accepted   int64      `json:"accepted"`
-	// ShowGuestNames (migration 0230): the devices of the pass see the name
+	// ShowGuestNames (migration 0229): the devices of the pass see the name
 	// on the ticket card.
 	ShowGuestNames bool `json:"show_guest_names"`
 }
@@ -780,7 +780,7 @@ func (q *Queries) ScannerSessionsWindow(ctx context.Context, orgID uuid.UUID, se
 	return r, err
 }
 
-// ── refresh (migration 0229) ────────────────────────────────────────────────
+// ── refresh (migration 0228) ────────────────────────────────────────────────
 
 const findScannerDeviceByRefresh = `-- name: FindScannerDeviceByRefresh :one
 SELECT id FROM scanner_devices
@@ -943,7 +943,7 @@ func (q *Queries) ConfirmScannerDevicePair(ctx context.Context, id uuid.UUID, ac
 	return n, err
 }
 
-// ── device management (migration 0229) ──────────────────────────────────────
+// ── device management (migration 0228) ──────────────────────────────────────
 
 // ScannerDeviceListRow is a live device of an organization.
 type ScannerDeviceListRow struct {
@@ -1019,7 +1019,7 @@ func (q *Queries) ScannerDeviceOfOrgExists(ctx context.Context, id, orgID uuid.U
 	return ok, err
 }
 
-// ── pair attempts (migration 0229) ──────────────────────────────────────────
+// ── pair attempts (migration 0228) ──────────────────────────────────────────
 
 const insertScannerPairAttempt = `-- name: InsertScannerPairAttempt :exec
 INSERT INTO scanner_pair_attempts (ip_hash, code_hash, outcome, created_at) VALUES ($1, $2, $3, $4)

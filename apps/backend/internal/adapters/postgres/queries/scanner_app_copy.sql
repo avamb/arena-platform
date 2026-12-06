@@ -1,5 +1,5 @@
 -- Scanner app: the offline copy of a date and the journal of its changes
--- (migration 0231, spec 69 MA-15). The hand-maintained wrappers live in
+-- (migration 0230, spec 69 MA-15). The hand-maintained wrappers live in
 -- gen/scanner_app_copy.sql.go; the package that uses them is
 -- internal/platform/scannerapp (copy.go).
 --
