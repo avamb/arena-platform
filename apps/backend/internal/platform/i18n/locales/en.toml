@@ -7902,5 +7902,86 @@ other = "No phone is paired yet."
 ["bot.scan.mydev_removed"]
 other = "The phone is removed. It cannot scan any more."
 
+["bot.scan.entry_all"]
+other = "Entrance: all categories"
+
+["bot.scan.entry_tiers"]
+other = "Entrance: categories {{.List}}"
+
+["bot.scan.entry_sectors"]
+other = "Entrance: sectors {{.List}}"
+
+["bot.scan.entry_mixed"]
+other = "Entrance: the limits are different on different dates"
+
+["bot.scan.entry_nothing"]
+other = "Entrance: nobody can enter, the marked categories do not exist now"
+
+["bot.scan.entry_limited"]
+other = "Entrance: limited"
+
+["bot.scan.entry_empty"]
+other = "Nothing is marked."
+
+["bot.scan.entry_btn"]
+other = "🚪 Change the entrance"
+
+["bot.scan.entry_limit_btn"]
+other = "🚪 Limit to categories"
+
+["bot.scan.advice"]
+other = "💡 This date already has a pass. Limit the entrance to categories. Only this prevents a double entry when there is no connection."
+
+["bot.scan.entry_q_tiers"]
+other = "<b>Entrance of the pass “{{.Label}}”</b>\n\nMark the categories that can use this entrance. If you mark nothing, all categories can use it. The marks apply to all dates of the pass."
+
+["bot.scan.entry_q_sectors"]
+other = "<b>Entrance of the pass “{{.Label}}”</b>\n\nMark the sectors that can use this entrance. If you mark nothing, all tickets can use it. A ticket without a seat passes with any sector marks. The marks apply to all dates of the pass."
+
+["bot.scan.entry_all_btn"]
+other = "All categories"
+
+["bot.scan.entry_by_sectors_btn"]
+other = "By sectors"
+
+["bot.scan.entry_by_tiers_btn"]
+other = "By categories"
+
+["bot.scan.entry_done_btn"]
+other = "Done"
+
+["bot.scan.entry_mixed_note"]
+other = "⚠️ The limits are different on different dates now. The “Done” button sets your marks on all dates."
+
+["bot.scan.entry_hidden_note"]
+other = "⚠️ The entrance is limited by sectors now, but this screen cannot show these sectors. The “Done” button replaces this limit with your marks."
+
+["bot.scan.entry_gone_note"]
+other = "⚠️ Nobody can use this entrance now. The marked categories do not exist. Mark other categories or press “All categories”."
+
+["bot.scan.entry_saved"]
+other = "The entrance is changed."
+
+["bot.scan.err_entry_date_tiers"]
+other = "The date {{.Date}} has none of the marked categories. Also mark a category of this date, or press “All categories”."
+
+["bot.scan.err_entry_date_sectors"]
+other = "The date {{.Date}} has none of the marked sectors. Also mark a sector of this date, or press “All categories”."
+
+["bot.scan.err_entry_pick"]
+other = "Mark one item or more, or press “All categories”."
+
+["bot.scan.err_entry_again"]
+other = "Your earlier entrance choice does not fit now. Choose the entrance again."
+
+["bot.scan.err_entry_changed"]
+other = "The pass changed while you made your choice. Check the marks again."
+
+["bot.scan.err_tier"]
+other = "The categories of a date changed. Choose the entrance again."
+
+["bot.scan.err_invalid"]
+other = "The server did not accept this entrance limit. The hall plan can be different now. Choose the entrance again."
+
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."

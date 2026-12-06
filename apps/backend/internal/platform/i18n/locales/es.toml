@@ -7729,5 +7729,86 @@ other = "Todavía no hay ningún teléfono vinculado."
 ["bot.scan.mydev_removed"]
 other = "El teléfono se ha quitado. Ya no puede escanear."
 
+["bot.scan.entry_all"]
+other = "Acceso: todas las categorías"
+
+["bot.scan.entry_tiers"]
+other = "Acceso: categorías {{.List}}"
+
+["bot.scan.entry_sectors"]
+other = "Acceso: sectores {{.List}}"
+
+["bot.scan.entry_mixed"]
+other = "Acceso: los límites son distintos según la fecha"
+
+["bot.scan.entry_nothing"]
+other = "Acceso: no deja pasar a nadie, las categorías marcadas ya no existen"
+
+["bot.scan.entry_limited"]
+other = "Acceso: limitado"
+
+["bot.scan.entry_empty"]
+other = "No hay nada marcado."
+
+["bot.scan.entry_btn"]
+other = "🚪 Cambiar el acceso"
+
+["bot.scan.entry_limit_btn"]
+other = "🚪 Limitar por categorías"
+
+["bot.scan.advice"]
+other = "💡 Esta fecha ya tiene un pase. Asigna categorías al acceso: es la única forma de evitar un doble paso sin conexión."
+
+["bot.scan.entry_q_tiers"]
+other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca las categorías que pasan por este acceso. Si no marcas nada, pasan todas las categorías. Las marcas se aplican a todas las fechas del pase."
+
+["bot.scan.entry_q_sectors"]
+other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca los sectores que pasan por este acceso. Si no marcas nada, pasan todas las entradas. Una entrada sin asiento pasa con cualquier selección de sectores. Las marcas se aplican a todas las fechas del pase."
+
+["bot.scan.entry_all_btn"]
+other = "Todas las categorías"
+
+["bot.scan.entry_by_sectors_btn"]
+other = "Por sectores"
+
+["bot.scan.entry_by_tiers_btn"]
+other = "Por categorías"
+
+["bot.scan.entry_done_btn"]
+other = "Listo"
+
+["bot.scan.entry_mixed_note"]
+other = "⚠️ Ahora los límites son distintos según la fecha. El botón «Listo» pone tus marcas en todas las fechas."
+
+["bot.scan.entry_hidden_note"]
+other = "⚠️ Ahora el acceso está limitado por sectores, pero aquí no se pueden mostrar. El botón «Listo» sustituye ese límite por tus marcas."
+
+["bot.scan.entry_gone_note"]
+other = "⚠️ Ahora este acceso no deja pasar a nadie: las categorías marcadas ya no existen. Marca otras o pulsa «Todas las categorías»."
+
+["bot.scan.entry_saved"]
+other = "El acceso ha cambiado."
+
+["bot.scan.err_entry_date_tiers"]
+other = "La fecha {{.Date}} no tiene ninguna categoría marcada. Marca también una categoría de esa fecha o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_date_sectors"]
+other = "La fecha {{.Date}} no tiene ningún sector marcado. Marca también un sector de esa fecha o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_pick"]
+other = "Marca al menos una opción o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_again"]
+other = "Tu selección de acceso anterior ya no sirve. Elige el acceso otra vez."
+
+["bot.scan.err_entry_changed"]
+other = "El pase cambió mientras elegías. Revisa las marcas otra vez."
+
+["bot.scan.err_tier"]
+other = "Las categorías de una fecha han cambiado. Elige el acceso otra vez."
+
+["bot.scan.err_invalid"]
+other = "El servidor no aceptó este límite de acceso. Puede que el plano de la sala haya cambiado. Elige el acceso otra vez."
+
 ["bot.hp.i.gs.controllers"]
 other = "Abre los pases del personal de la puerta para este evento."

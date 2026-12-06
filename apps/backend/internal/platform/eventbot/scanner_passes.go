@@ -19,6 +19,9 @@ package eventbot
 //	sp:dv:<pass>      the phones of the pass       sp:rv:<device> remove a phone
 //	sp:me             "Control app" screen         sp:pc  link and QR for my phone
 //	sp:md             my devices (scanner_app_devices.go)
+//
+// The entrance limit of a pass (categories or sectors) has its own presses,
+// listed in scanner_pass_scope.go.
 
 import (
 	"bytes"
@@ -107,6 +110,9 @@ type scannerPassDialog struct {
 	EventName string    `json:"event_name,omitempty"`
 	Label     string    `json:"label,omitempty"`
 	Sessions  []spSess  `json:"sessions,omitempty"`
+	// PassID is set while the entrance of an existing pass is being changed.
+	PassID   *uuid.UUID  `json:"pass_id,omitempty"`
+	Entrance *spEntrance `json:"entrance,omitempty"`
 }
 
 func (b *Bot) loadScannerPassState(ctx context.Context, tg int64, orgID uuid.UUID) (st scannerPassDialog, step string, found, expired bool) {
@@ -158,7 +164,7 @@ func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, 
 	}
 	kind, arg, _ := strings.Cut(data, ":")
 	switch kind {
-	case "t", "nx", "d":
+	case "t", "nx", "d", "cg", "c", "ca", "sm", "cm", "ok", "bk":
 		b.spWizardPress(ctx, chatID, msgID, from, id, jwt, kind, arg)
 		return
 	}
@@ -175,6 +181,11 @@ func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, 
 			return
 		}
 		b.spList(ctx, chatID, &msgID, id, jwt, eventID, "")
+	case "en":
+		if passID, err := uuid.Parse(arg); err == nil {
+			defer b.spLock(from.ID)()
+			b.spOpenEntrance(ctx, chatID, &msgID, id, jwt, passID, "")
+		}
 	case "v", "off", "ln", "dv":
 		passID, err := uuid.Parse(arg)
 		if err != nil {
@@ -439,14 +450,21 @@ func (b *Bot) spRenderDates(ctx context.Context, chatID int64, editMsgID *int, i
 	b.reply(ctx, chatID, editMsgID, note+b.texts.T(loc, "bot.scan.dates_q", map[string]any{"Label": Esc(st.Label), "Count": on}), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
+// spLock holds the lock of one person's wizard and returns its release.
+func (b *Bot) spLock(tg int64) func() {
+	return b.spLocks.lock(uuid.NewSHA1(uuid.NameSpaceOID, []byte("sp:"+strconv.FormatInt(tg, 10))))
+}
+
 // spWizardPress handles the presses that need the wizard's state.
 func (b *Bot) spWizardPress(ctx context.Context, chatID int64, msgID int, from *models.User, id *Identity, jwt, kind, arg string) {
 	loc := id.Locale()
 	// One press of the wizard at a time per person: the second tap of a double
 	// tap waits, then finds the dialog deleted by spCreate and says it ended.
-	defer b.spLocks.lock(uuid.NewSHA1(uuid.NameSpaceOID, []byte("sp:"+strconv.FormatInt(from.ID, 10))))()
+	defer b.spLock(from.ID)()
 	st, step, found, _ := b.loadScannerPassState(ctx, from.ID, id.Current.OrgID)
-	if !found || step == spStepLabel {
+	entrancePress := kind == "c" || kind == "ca" || kind == "sm" || kind == "cm" || kind == "ok"
+	// The dialog of an existing pass takes only the presses of its one screen.
+	if !found || step == spStepLabel || (st.PassID != nil && !entrancePress) {
 		// The wizard ran out (or was ended by another screen): say so, rather than
 		// act on a press of rows that may be stale.
 		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.dialog_expired", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
@@ -462,21 +480,27 @@ func (b *Bot) spWizardPress(ctx context.Context, chatID int64, msgID int, from *
 	case "nx":
 		for _, s := range st.Sessions {
 			if s.On {
-				st.MsgID = msgID
-				b.saveScannerPassState(ctx, from.ID, st, spStepDevices)
-				var row []models.InlineKeyboardButton
-				for _, n := range spDeviceChoices {
-					row = append(row, models.InlineKeyboardButton{Text: strconv.Itoa(n), CallbackData: "sp:d:" + strconv.Itoa(n)})
+				ent, err := b.spNewEntrance(ctx, jwt, id, st)
+				if err != nil {
+					b.spError(ctx, chatID, e, id, err, "sp:l:"+st.EventID.String())
+					return
 				}
-				b.reply(ctx, chatID, e, b.texts.T(loc, "bot.scan.devices_q", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
-					row,
-					spBtn("« "+b.texts.T(loc, "bot.btn_back", nil), "sp:t:-1"),
-					b.spCancelRow(loc, st.EventID),
-				}})
+				st.Entrance = ent
+				b.spToPhones(ctx, chatID, e, id, st)
 				return
 			}
 		}
 		b.spRenderDates(ctx, chatID, e, id, st, b.texts.T(loc, "bot.scan.err_dates_none", nil)+"\n\n")
+	case "cg", "c", "ca", "sm", "cm", "ok", "bk":
+		wanted := spStepEntrance
+		if kind == "cg" {
+			wanted = spStepDevices
+		}
+		if step != wanted || st.Entrance == nil {
+			b.spRenderDates(ctx, chatID, e, id, st, "")
+			return
+		}
+		b.spEntrancePress(ctx, chatID, e, id, jwt, st, kind, arg)
 	case "d":
 		n, err := strconv.Atoi(arg)
 		if err != nil || step != spStepDevices || !spValidDeviceChoice(n) {
@@ -509,7 +533,32 @@ func (b *Bot) spCreate(ctx context.Context, chatID int64, editMsgID *int, id *Id
 		b.spRenderDates(ctx, chatID, editMsgID, id, st, b.texts.T(loc, "bot.scan.err_dates_none", nil)+"\n\n")
 		return
 	}
-	created, err := b.arena.CreateScannerPass(ctx, jwt, id.Current.OrgID, ScannerPassCreate{Label: st.Label, SessionIDs: ids, MaxDevices: devices})
+	// The dates of the entrance choice are the chosen ones: the phones screen
+	// is drawn only from a choice read for them (sp:nx).
+	var dates []spDate
+	var limit spLimit
+	if st.Entrance != nil {
+		dates, limit = st.Entrance.Dates, st.Entrance.Limit
+	}
+	if len(limit.Names) == 0 {
+		dates = make([]spDate, 0, len(ids))
+		for _, sid := range ids {
+			dates = append(dates, spDate{ID: sid})
+		}
+	}
+	body, bad := spPassDatesBody(dates, limit)
+	var chosen, sent []string
+	for _, sid := range ids {
+		chosen = append(chosen, sid.String())
+	}
+	for _, d := range body {
+		sent = append(sent, d.SessionID.String())
+	}
+	if bad >= 0 || !spSameSet(chosen, sent) {
+		b.spRenderDates(ctx, chatID, editMsgID, id, st, b.texts.T(loc, "bot.scan.err_entry_again", nil)+"\n\n")
+		return
+	}
+	created, err := b.arena.CreateScannerPass(ctx, jwt, id.Current.OrgID, ScannerPassCreate{Label: st.Label, Sessions: body, MaxDevices: devices})
 	if err != nil {
 		b.leaveScannerPass(ctx, id.Link.TelegramUserID)
 		b.spError(ctx, chatID, editMsgID, id, err, "sp:l:"+st.EventID.String())
@@ -524,7 +573,7 @@ func (b *Bot) spCreate(ctx context.Context, chatID int64, editMsgID *int, id *Id
 	if !b.spSendQR(ctx, chatID, created.Pairing.QrPng, "pass-"+created.Pairing.Code+".png", linkText) {
 		prefix = linkText + "\n\n"
 	}
-	b.reply(ctx, chatID, editMsgID, prefix+b.spCardText(loc, created.Pass, tz), b.spCardKeyboard(loc, created.Pass))
+	b.reply(ctx, chatID, editMsgID, prefix+b.spCardText(loc, created.Pass, tz, b.spCardEntrance(ctx, jwt, id, created.Pass)), b.spCardKeyboard(loc, created.Pass))
 }
 
 // spSendQR sends the QR picture as a photo whose caption is the text to
@@ -553,11 +602,12 @@ func (b *Bot) spSendQR(ctx context.Context, chatID int64, qr *string, filename, 
 
 // ─── the card ─────────────────────────────────────────────────────────────────
 
-func (b *Bot) spCardText(loc string, p ScannerPass, tz string) string {
+func (b *Bot) spCardText(loc string, p ScannerPass, tz, entrance string) string {
 	now := time.Now()
 	status := spStatus(p, now)
 	text := b.spLine(loc, p, tz, now)
 	text += "\n" + b.texts.T(loc, "bot.scan.line_dates", map[string]any{"Count": len(p.Sessions)})
+	text += "\n" + entrance
 	switch status {
 	case "off":
 		text += "\n\n" + b.texts.T(loc, "bot.scan.note_off", nil)
@@ -594,6 +644,9 @@ func (b *Bot) spCardKeyboard(loc string, p ScannerPass) *models.InlineKeyboardMa
 		}
 		rows = append(rows, ext)
 	}
+	if status != "off" {
+		rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.entry_btn", nil), "sp:en:"+pid))
+	}
 	rows = append(rows, spBtn(b.texts.T(loc, "bot.scan.devs_btn", map[string]any{"N": p.Accepted}), "sp:dv:"+pid))
 	if ev, ok := spPassEvent(p); ok {
 		rows = append(rows, spBtn("« "+b.texts.T(loc, "bot.scan.list_btn", nil), "sp:l:"+ev.String()))
@@ -615,7 +668,7 @@ func (b *Bot) spShowCard(ctx context.Context, chatID int64, editMsgID *int, id *
 func (b *Bot) spReplyCard(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, pass ScannerPass, note string) {
 	loc := id.Locale()
 	tz := b.spTimezone(ctx, jwt, id, pass)
-	b.reply(ctx, chatID, editMsgID, note+b.spCardText(loc, pass, tz), b.spCardKeyboard(loc, pass))
+	b.reply(ctx, chatID, editMsgID, note+b.spCardText(loc, pass, tz, b.spCardEntrance(ctx, jwt, id, pass)), b.spCardKeyboard(loc, pass))
 }
 
 // spPassPress handles the presses that name a pass.
@@ -674,7 +727,7 @@ func (b *Bot) spPassPress(ctx context.Context, chatID int64, editMsgID *int, id 
 		if updated.ValidUntil != nil {
 			until = FormatWhen(*updated.ValidUntil, tz)
 		}
-		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.ext_done", map[string]any{"Until": until})+"\n\n"+b.spCardText(loc, updated, tz), b.spCardKeyboard(loc, updated))
+		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.ext_done", map[string]any{"Until": until})+"\n\n"+b.spCardText(loc, updated, tz, b.spCardEntrance(ctx, jwt, id, updated)), b.spCardKeyboard(loc, updated))
 	case "dv":
 		b.spShowPassDevices(ctx, chatID, editMsgID, id, jwt, passID, "")
 	}
@@ -773,8 +826,12 @@ func (b *Bot) spError(ctx context.Context, chatID int64, editMsgID *int, id *Ide
 		key = "bot.scan.err_window_ended"
 	case "scanner_pass.invalid_window":
 		key = "bot.scan.err_window"
-	case "scanner_pass.invalid_session", "scanner_pass.invalid_tier":
+	case "scanner_pass.invalid_session":
 		key = "bot.scan.err_session"
+	case "scanner_pass.invalid_tier":
+		key = "bot.scan.err_tier"
+	case "scanner_pass.invalid":
+		key = "bot.scan.err_invalid"
 	case "scanner.membership_required":
 		key = "bot.scan.err_membership"
 	case "scanner.device_not_found":

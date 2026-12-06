@@ -20015,6 +20015,10 @@ type ScannerPassDevice struct {
 type ScannerPassList struct {
 	// Passes The passes, turned-off ones included.
 	Passes []ScannerPass `json:"passes"`
+
+	// SectorsEnabled True when this server accepts `sector_keys` in the dates of a
+	// pass. When false, a request with `sector_keys` is refused.
+	SectorsEnabled bool `json:"sectors_enabled"`
 }
 
 // ScannerPassPatchRequest Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one.
