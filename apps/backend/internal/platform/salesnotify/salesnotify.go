@@ -104,6 +104,12 @@ type Subscription struct {
 	// OnEventChanges: "event published / event changed" messages
 	// (migration 0124). Only an operator subscription ever gets them.
 	OnEventChanges bool
+	// OnVIPScan / OnScanConflict: the door-control app announcements of
+	// scan_notice.go (migration 0233); organization chats only.
+	OnVIPScan      bool
+	OnScanConflict bool
+	// OnSessionReport: the report after a date (migration 0234, session_report.go).
+	OnSessionReport bool
 	// Kinds says which announcements the chat hears (KindTickets,
 	// KindShopSale, KindShopDelivery). Empty means tickets only, the meaning of every row created
 	// before migration 0173.
@@ -243,9 +249,18 @@ func (d *Dispatcher) Dispatch(_ context.Context, ev outbox.Event) error {
 	if d == nil || d.sender == nil {
 		return nil
 	}
+	// vip is on the event since MA-17; an event without the key (an older
+	// row in the outbox) still goes to the send-time DB check.
+	if v, has := ev.Payload["vip"].(bool); ev.EventType == EventTicketScanned && has && !v {
+		return nil
+	}
+	if ev.EventType == EventTicketScanned && !isVIPAdmission(ev) {
+		return nil // every scan is an event: only a first admission can be a VIP's
+	}
 	switch ev.EventType {
 	case EventOrderPaid, EventTicketRefunded, EventTicketCancelled, EventRefundBlockedScanned, EventScanExceptionGranted,
-		EventShopOrderPaid, EventShopOrderRefunded, EventShopOrderManualReview, EventShopOrderFulfillmentChanged:
+		EventShopOrderPaid, EventShopOrderRefunded, EventShopOrderManualReview, EventShopOrderFulfillmentChanged,
+		EventTicketScanned, EventScanConflict:
 	default:
 		return nil
 	}
@@ -287,6 +302,9 @@ func (d *Dispatcher) Handle(ctx context.Context, ev outbox.Event) {
 		return
 	case EventShopOrderFulfillmentChanged:
 		d.handleShopStep(ctx, ev)
+		return
+	case EventTicketScanned, EventScanConflict:
+		d.handleScanNotice(ctx, ev)
 		return
 	}
 	key, trigger, text, orgID, err := d.compose(ctx, ev)

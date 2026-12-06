@@ -75,6 +75,17 @@ const (
 	ColSector
 	ColStatusReason
 	ColOrderNumber
+	// The scan log of a session (spec 69 MA-1B).
+	ColTime
+	ColRecordKind
+	ColVerdict
+	ColReason
+	ColGate
+	ColController
+	ColDevice
+	ColSource
+	ColOffline
+	ColConflict
 )
 
 // SupportedLocales are the header languages, in the order they are offered.
@@ -104,6 +115,9 @@ var labels = map[string]map[Column]string{
 		ColRefundSettlement: "Refund settlement", ColRefundRef: "Refund reference",
 		ColLastName: "Last name", ColFirstName: "First name", ColRow: "Row", ColSector: "Sector",
 		ColStatusReason: "Status reason", ColOrderNumber: "Order number",
+		ColTime: "Time", ColRecordKind: "Record", ColVerdict: "Verdict", ColReason: "Reason",
+		ColGate: "Gate", ColController: "Controller", ColDevice: "Device", ColSource: "Source",
+		ColOffline: "Offline", ColConflict: "Double entry",
 	},
 	"ru": {
 		ColOrder: "Заказ", ColOrderStatus: "Статус заказа", ColDate: "Дата",
@@ -125,6 +139,9 @@ var labels = map[string]map[Column]string{
 		ColRefundSettlement: "Способ возврата", ColRefundRef: "Ссылка на возврат",
 		ColLastName: "Фамилия", ColFirstName: "Имя", ColRow: "Ряд", ColSector: "Сектор",
 		ColStatusReason: "Причина статуса", ColOrderNumber: "Номер заказа",
+		ColTime: "Время", ColRecordKind: "Запись", ColVerdict: "Решение", ColReason: "Причина",
+		ColGate: "Вход", ColController: "Контролёр", ColDevice: "Устройство", ColSource: "Источник",
+		ColOffline: "Без связи", ColConflict: "Двойной проход",
 	},
 	"es": {
 		ColOrder: "Pedido", ColOrderStatus: "Estado del pedido", ColDate: "Fecha",
@@ -146,6 +163,9 @@ var labels = map[string]map[Column]string{
 		ColRefundSettlement: "Forma de devolución", ColRefundRef: "Referencia de la devolución",
 		ColLastName: "Apellido", ColFirstName: "Nombre", ColRow: "Fila", ColSector: "Sector",
 		ColStatusReason: "Motivo del estado", ColOrderNumber: "Número de pedido",
+		ColTime: "Hora", ColRecordKind: "Registro", ColVerdict: "Decisión", ColReason: "Motivo",
+		ColGate: "Acceso", ColController: "Controlador", ColDevice: "Dispositivo", ColSource: "Origen",
+		ColOffline: "Sin conexión", ColConflict: "Doble entrada",
 	},
 }
 
