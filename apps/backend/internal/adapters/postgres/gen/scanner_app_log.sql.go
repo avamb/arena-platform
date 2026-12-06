@@ -1,5 +1,5 @@
 // Hand-maintained typed query wrapper; follows sqlc output conventions.
-// source: scanner_app_log.sql (migration 0233, spec 69 MA-1B)
+// source: scanner_app_log.sql (migration 0235, spec 69 MA-1B)
 
 package gen
 

@@ -4,7 +4,7 @@
 // database: the journal poller hints a date once the transaction that wrote
 // its row ENDED, a row with a lower xid committed later is not skipped, a
 // rolled back row is never hinted, and the LISTEN connection of the rare
-// writes (0231) survives being killed.
+// writes (0233) survives being killed.
 //
 // Skips when DATABASE_URL is unset.
 package scannerapp_test

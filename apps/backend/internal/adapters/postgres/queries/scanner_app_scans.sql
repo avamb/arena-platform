@@ -1,4 +1,4 @@
--- Scanner app: the sessions of a device and the scans (migration 0229, spec
+-- Scanner app: the sessions of a device and the scans (migration 0231, spec
 -- 69 MA-13 and MA-14). The hand-maintained wrappers live in
 -- gen/scanner_app_scans.sql.go; the package that uses them is
 -- internal/platform/scannerapp.
@@ -246,7 +246,7 @@ WHERE  s.deleted_at IS NULL
             SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))
   AND  s.id = $4;
 
--- ── passes (migration 0229) ─────────────────────────────────────────────────
+-- ── passes (migration 0231) ─────────────────────────────────────────────────
 
 -- name: SetScannerPassShowGuestNames :execrows
 UPDATE scanner_passes SET show_guest_names = $3 WHERE id = $1 AND org_id = $2;

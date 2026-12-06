@@ -1,4 +1,4 @@
--- 0228_scanner_app_pairing.sql — pairing a phone and refreshing its tokens
+-- 0230_scanner_app_pairing.sql — pairing a phone and refreshing its tokens
 -- (spec 69, tasks MA-11 and MA-12).
 --
 --   scanner_devices

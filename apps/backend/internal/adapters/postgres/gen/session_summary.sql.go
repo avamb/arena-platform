@@ -589,7 +589,7 @@ GROUP  BY ss.session_id`
 
 // SessionSummaryAdmissionsRow counts the admitted scans of one session from
 // one source (arena_scanner or macs, migration 0154; arena_app, the
-// door-control app, migration 0229). Tickets is the number of valid tickets
+// door-control app, migration 0231). Tickets is the number of valid tickets
 // with at least one such scan (for arena_app: the active tickets of the
 // session whose app state has a first entry), Scans every admitted row (for
 // arena_app: every record that counts as an entry, admitted or refused after

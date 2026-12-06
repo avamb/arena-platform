@@ -21,7 +21,7 @@ import (
 )
 
 // Run with SCANNER_SECTORS_MIGRATION_TEST=1 on the disposable local
-// arena_codex_ma19_lock database after arena-migrate up-to 234.
+// arena_codex_ma19_lock database after arena-migrate up-to 236.
 func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 	if os.Getenv("SCANNER_SECTORS_MIGRATION_TEST") != "1" {
 		t.Skip("opt-in migration test on a dedicated local database")
@@ -60,7 +60,7 @@ func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 			t.Fatalf("migration version = %d, want %d: %v", got, want, err)
 		}
 	}
-	expectVersion(234)
+	expectVersion(236)
 
 	org, venue, event, session, tier, issuance := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	ticketIDs := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
@@ -68,8 +68,8 @@ func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := goose.DownToContext(ctx, db, migrations.Dir, 234); err != nil {
-			t.Errorf("restore migration version 234: %v", err)
+		if err := goose.DownToContext(ctx, db, migrations.Dir, 236); err != nil {
+			t.Errorf("restore migration version 236: %v", err)
 		}
 		for _, cleanup := range []struct {
 			query string
@@ -125,13 +125,13 @@ func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 	if _, err := inFlight.Exec(ctx, issue, ticketIDs[1], session, tier, issuance, keys[1]); err != nil {
 		t.Fatal(err)
 	}
-	err = goose.UpToContext(ctx, db, migrations.Dir, 235)
+	err = goose.UpToContext(ctx, db, migrations.Dir, 237)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" ||
 		!strings.Contains(pgErr.Message, `could not obtain lock on relation "tickets"`) {
 		t.Fatalf("migration must yield to the live issuer with NOWAIT: %v", err)
 	}
-	expectVersion(234)
+	expectVersion(236)
 	if err := inFlight.Commit(ctx); err != nil {
 		t.Fatalf("migration disturbed the in-flight sale: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
-		migrationDone <- goose.UpToContext(ctx, migrationDB, migrations.Dir, 235)
+		migrationDone <- goose.UpToContext(ctx, migrationDB, migrations.Dir, 237)
 	}()
 	var migrationPID uint32
 	select {
@@ -203,7 +203,7 @@ func TestScannerSectors0236BackfillAndConcurrentIssuance(t *testing.T) {
 			t.Fatalf("%s after barrier: %v", worker.name, ctx.Err())
 		}
 	}
-	expectVersion(235)
+	expectVersion(237)
 	for i, ticket := range ticketIDs {
 		var kind, key string
 		var actualSession uuid.UUID

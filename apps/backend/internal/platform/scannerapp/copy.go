@@ -5,7 +5,7 @@ package scannerapp
 //
 // The copy is a snapshot plus a cursor. CopyPage opens a download on its
 // first page: in ONE transaction it reads the journal bound (horizon, see
-// migration 0230), counts the tickets, stores the download and writes the
+// migration 0232), counts the tickets, stores the download and writes the
 // audit row; the cursor of every page is (horizon, 0). The pages are read by
 // ticket id afterwards, each with the CURRENT state: whatever changed during
 // the download has a journal row with xid >= horizon and comes again through

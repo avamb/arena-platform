@@ -105,10 +105,10 @@ type Subscription struct {
 	// (migration 0124). Only an operator subscription ever gets them.
 	OnEventChanges bool
 	// OnVIPScan / OnScanConflict: the door-control app announcements of
-	// scan_notice.go (migration 0232); organization chats only.
+	// scan_notice.go (migration 0234); organization chats only.
 	OnVIPScan      bool
 	OnScanConflict bool
-	// OnSessionReport: the report after a date (migration 0233, session_report.go).
+	// OnSessionReport: the report after a date (migration 0235, session_report.go).
 	OnSessionReport bool
 	// Kinds says which announcements the chat hears (KindTickets,
 	// KindShopSale, KindShopDelivery). Empty means tickets only, the meaning of every row created

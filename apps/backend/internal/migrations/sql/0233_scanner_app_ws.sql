@@ -1,4 +1,4 @@
--- 0231_scanner_app_ws.sql — the hint channel of the door-control app (spec 69
+-- 0233_scanner_app_ws.sql — the hint channel of the door-control app (spec 69
 -- section 5.3, task MA-16).
 --
 --   scanner_ws_tickets       a one-time ticket to open the socket
@@ -20,7 +20,7 @@
 --                            were written by transactions that ended since its
 --                            last read: xid >= the previous snapshot xmin and
 --                            xid < the current one (the cursor argument of
---                            0230). The journal trigger itself is NOT changed:
+--                            0232). The journal trigger itself is NOT changed:
 --                            no NOTIFY on the sales and scan commit path.
 --
 --   NOTIFY scanner_app       only for the rare writes that change what a

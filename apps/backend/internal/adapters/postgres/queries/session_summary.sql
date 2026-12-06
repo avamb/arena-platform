@@ -194,7 +194,7 @@ FROM   unnest($1::uuid[]) AS sid(id);
 -- scans of tickets cancelled since included). Only scans recorded for the
 -- session's own organization count, the rule refunds/scanned.go uses. A
 -- session with no admitted scan has no row. The door-control app (source
--- arena_app, migration 0229) writes scanner_scans instead: `tickets` counts
+-- arena_app, migration 0231) writes scanner_scans instead: `tickets` counts
 -- the active tickets of the session whose app state has a first entry,
 -- `scans` every entry record that counts as an entry (an admitted entry, and
 -- a fact from the queue refused after the fact, a double pass included) and

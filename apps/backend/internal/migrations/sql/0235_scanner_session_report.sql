@@ -1,4 +1,4 @@
--- 0233_scanner_session_report.sql — spec 69 task MA-1B.
+-- 0235_scanner_session_report.sql — spec 69 task MA-1B.
 --
 --   sales_notification_subscriptions.on_session_report  the chat hears the
 --       report after a date: how many got in, by category and by gate,

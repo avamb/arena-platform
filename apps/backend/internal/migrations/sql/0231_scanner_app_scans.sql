@@ -1,4 +1,4 @@
--- 0229_scanner_app_scans.sql — the scans of the door-control app (spec 69,
+-- 0231_scanner_app_scans.sql — the scans of the door-control app (spec 69,
 -- tasks MA-13 and MA-14).
 --
 -- The app writes its scans into a table of its own, never into scan_events:
@@ -45,7 +45,7 @@
 --   scanner_passes.show_guest_names  the devices of the pass see the name on
 --                               the ticket card. Off by default.
 --
--- No new permission: scan.perform and scan.read exist since 0227.
+-- No new permission: scan.perform and scan.read exist since 0229.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

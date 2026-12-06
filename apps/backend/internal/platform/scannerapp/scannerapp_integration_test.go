@@ -1,6 +1,6 @@
 //go:build integration
 
-// scannerapp_integration_test.go — the scanner app store (migration 0227,
+// scannerapp_integration_test.go — the scanner app store (migration 0229,
 // spec 69 MA-10) against a migrated database: every Authenticate refusal,
 // organization isolation of passes and devices, max_devices and Describe.
 //

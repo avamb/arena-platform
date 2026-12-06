@@ -1,4 +1,4 @@
--- 0232_scanner_app_vip_conflicts.sql — spec 69 tasks MA-17 and MA-18.
+-- 0234_scanner_app_vip_conflicts.sql — spec 69 tasks MA-17 and MA-18.
 --
 --   sales_notification_subscriptions.on_vip_scan     the chat hears "a VIP
 --                                    ticket has just been admitted" (spec 40

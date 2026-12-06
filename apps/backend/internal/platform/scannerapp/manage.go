@@ -115,7 +115,7 @@ type Pass struct {
 	// Devices are the live devices of the pass, oldest first; never nil.
 	Devices []PassDevice
 	// ShowGuestNames: the devices of the pass see the name on the ticket
-	// card (migration 0229).
+	// card (migration 0231).
 	ShowGuestNames bool
 }
 
@@ -229,7 +229,7 @@ type UpdatePassParams struct {
 	// must name at least one date.
 	Sessions *[]CreatePassSession
 	// ShowGuestNames, when non-nil, turns the guest names of the pass's
-	// ticket cards on or off (migration 0229).
+	// ticket cards on or off (migration 0231).
 	ShowGuestNames *bool
 	// Now is the clock of the change; zero is time.Now.
 	Now time.Time

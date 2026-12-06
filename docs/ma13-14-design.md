@@ -3,7 +3,7 @@
 Контракт: спека 69, приложения Б и В (`git show origin/docs/spec-69-scanner-app:08_architecture/69_scanner_app_on_arena_api_ru.md`, строки 770–971), правила 5.7 (249–303).
 Это рабочий дизайн задачи; что реализовано на самом деле — код и `openapi.yaml` (отличия от него перечислены в PR).
 Пути ниже от apps/backend/internal. Код MA-10..12: platform/scannerapp, platform/httpserver/hscannerapp, httpserver/mount_scanner_app.go,
-adapters/postgres/{queries/scanner_app.sql, gen/scanner_app.sql.go} (gen пишется РУКАМИ, зеркало в queries/ держать в синхроне), миграции 0227, 0228.
+adapters/postgres/{queries/scanner_app.sql, gen/scanner_app.sql.go} (gen пишется РУКАМИ, зеркало в queries/ держать в синхроне), миграции 0229, 0230.
 MA-10..12 не переписывать; добавлять можно.
 
 ## Главное решение: где живут записи и что такое «выведенное состояние»
@@ -18,7 +18,7 @@ MA-10..12 не переписывать; добавлять можно.
   legacy_scan_events_min = min(scan_events.scanned_at) WHERE ticket_id = T AND result='admitted' AND org_id = организация билета.
 - Писатель used_at из старых путей (`MarkTicketUsedAtIfUnset`, set-if-null) не меняется.
 
-## Миграция 0229_scanner_app_scans.sql (пин головы → 0229; при выпуске `release/scanner-app-v1` номера цепочки сдвинуты на один вниз, 0228 теперь pairing, MA-40 возьмёт следующий свободный номер)
+## Миграция 0231_scanner_app_scans.sql (пин головы → 0231; при выпуске `release/scanner-app-v1` номера цепочки — 0229–0237, потому что 0227 и 0228 держат PR #471 и #490; MA-40 возьмёт следующий свободный номер)
 1. `scanner_scans`:
    id uuid PK DEFAULT uuidv7(); org_id uuid NOT NULL; device_id uuid NOT NULL, FK (device_id, org_id) → scanner_devices(id, org_id) ON DELETE CASCADE;
    pass_id uuid NULL (снимок); scan_id uuid NOT NULL; UNIQUE (device_id, scan_id);
@@ -37,7 +37,7 @@ MA-10..12 не переписывать; добавлять можно.
    first_entry_at timestamptz NULL, inside bool NOT NULL DEFAULT false, updated_at timestamptz NOT NULL). Индекс (session_id) WHERE first_entry_at IS NOT NULL.
 3. `sessions.scan_exit_enabled boolean NOT NULL DEFAULT false` — режим выхода (решение владельца: опция сеанса, выключена).
 4. `scanner_passes.show_guest_names boolean NOT NULL DEFAULT false` — показ имён пропуску (решение владельца по вопросу 2).
-Новых прав нет (scan.perform / scan.read уже есть с 0227). Down — всё обратно. Проверить up/down/up.
+Новых прав нет (scan.perform / scan.read уже есть с 0229). Down — всё обратно. Проверить up/down/up.
 
 ## Время (допуск)
 - received_at = now сервера. Вопрос (без offline): время порядка = received_at всегда (на связи решение принято сейчас); time_suspect = |scanned_at − received_at| > 2 мин ИЛИ !clock_synced.

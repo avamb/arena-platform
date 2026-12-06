@@ -150,7 +150,7 @@ type ChatPatch struct {
 	// (spec 69 MA-17, MA-18).
 	OnVIPScan      *bool
 	OnScanConflict *bool
-	// OnSessionReport switches the report after a date (migration 0233).
+	// OnSessionReport switches the report after a date (migration 0235).
 	OnSessionReport *bool
 }
 

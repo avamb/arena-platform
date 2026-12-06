@@ -1,4 +1,4 @@
--- 0227_scanner_app_devices.sql — the door-control app on the arena API
+-- 0229_scanner_app_devices.sql — the door-control app on the arena API
 -- (spec 69, task MA-10): scanner devices, controller passes and one-time
 -- pairing codes.
 --

@@ -125,7 +125,7 @@ func TestManagerPermissions0129_OrganizerPassesEveryEventCenterGate(t *testing.T
 		{"shop.manage", http.MethodPost, orgPath + "/shop/orders/" + random + "/ship", `{}`},
 		{"shop.manage", http.MethodPost, orgPath + "/shop/orders/" + random + "/cancel", ""},
 		{"shop.manage", http.MethodPost, orgPath + "/shop/orders/" + random + "/refund", `{}`},
-		// Spec 69 (migration 0227): the scanner app's organizer routes (MA-11)
+		// Spec 69 (migration 0229): the scanner app's organizer routes (MA-11)
 		// and controller passes (MA-12).
 		{"scan.perform", http.MethodPost, orgPath + "/scanner/pairing-codes", ""},
 		{"scan.perform", http.MethodGet, orgPath + "/scanner/devices", ""},

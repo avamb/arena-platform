@@ -1,4 +1,4 @@
--- The scan log and the report after a date (migration 0233, spec 69 MA-1B).
+-- The scan log and the report after a date (migration 0235, spec 69 MA-1B).
 
 -- name: ListScanLogRows :many
 -- Every record of the app for a date (checks left out) and the first admitted

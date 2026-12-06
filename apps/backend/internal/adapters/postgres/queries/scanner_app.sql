@@ -1,4 +1,4 @@
--- Scanner app: controller passes, devices (migration 0227, spec 69 MA-10).
+-- Scanner app: controller passes, devices (migration 0229, spec 69 MA-10).
 -- The hand-maintained wrappers live in gen/scanner_app.sql.go; the package
 -- that uses them is internal/platform/scannerapp.
 --
@@ -124,7 +124,7 @@ WHERE  id = $1 AND org_id = $2 AND revoked_at IS NULL;
 -- name: GetOrganizationNameForScanner :one
 SELECT name FROM organizations WHERE id = $1;
 
--- ── pairing codes (migration 0228, spec 69 MA-11 / MA-12) ───────────────────
+-- ── pairing codes (migration 0230, spec 69 MA-11 / MA-12) ───────────────────
 
 -- name: DeleteOpenScannerOrganizerCodes :exec
 DELETE FROM scanner_pairing_codes
@@ -160,7 +160,7 @@ INSERT INTO scanner_devices (org_id, user_id, pass_id, label, platform, controll
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, $11)
 RETURNING id;
 
--- ── pass management (migration 0228) ────────────────────────────────────────
+-- ── pass management (migration 0230) ────────────────────────────────────────
 
 -- name: LockScannerPassRow :one
 SELECT id, label, kind, valid_from, valid_until, max_devices, revoked_at
@@ -236,7 +236,7 @@ WHERE  e.org_id = $1
   AND  s.deleted_at IS NULL
   AND  e.deleted_at IS NULL;
 
--- ── refresh (migration 0228) ────────────────────────────────────────────────
+-- ── refresh (migration 0230) ────────────────────────────────────────────────
 
 -- name: FindScannerDeviceByRefresh :one
 SELECT id FROM scanner_devices
@@ -303,7 +303,7 @@ WITH old AS (
 )
 SELECT count(*) FROM upd;
 
--- ── device management (migration 0228) ──────────────────────────────────────
+-- ── device management (migration 0230) ──────────────────────────────────────
 
 -- name: ListScannerDevicesOfOrg :many
 SELECT d.id, d.user_id, d.pass_id, sp.label, d.label, d.platform, d.controller_name, d.created_at, d.last_seen_at
@@ -324,7 +324,7 @@ SELECT EXISTS (
     SELECT 1 FROM scanner_devices
     WHERE  id = $1 AND org_id = $2 AND ($3::uuid IS NULL OR user_id = $3::uuid));
 
--- ── pair attempts (migration 0228) ──────────────────────────────────────────
+-- ── pair attempts (migration 0230) ──────────────────────────────────────────
 
 -- name: InsertScannerPairAttempt :exec
 INSERT INTO scanner_pair_attempts (ip_hash, code_hash, outcome, created_at) VALUES ($1, $2, $3, $4);

@@ -14,7 +14,7 @@ package salesnotify
 //
 // Both go only to subscriptions of the organization itself that hear tickets
 // and have the matching switch on (on_vip_scan, on_scan_conflict, migration
-// 0232) - never to the operator's chat, and never with an e-mail or a phone.
+// 0234) - never to the operator's chat, and never with an e-mail or a phone.
 // Like every leg they only queue; the once-only claim keeps an outbox retry
 // from repeating a message.
 

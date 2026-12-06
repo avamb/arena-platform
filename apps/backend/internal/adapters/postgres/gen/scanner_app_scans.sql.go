@@ -1,5 +1,5 @@
 // Hand-maintained typed query wrapper; follows sqlc output conventions.
-// source: scanner_app_scans.sql (migration 0229, spec 69 MA-13 and MA-14)
+// source: scanner_app_scans.sql (migration 0231, spec 69 MA-13 and MA-14)
 
 package gen
 
@@ -718,7 +718,7 @@ func (q *Queries) GetScannerAppSession(ctx context.Context, orgID uuid.UUID, pas
 	return scanScannerAppSessionRow(q.db.QueryRow(ctx, getScannerAppSession, orgID, passID, endedSince, sessionID))
 }
 
-// ── passes (migration 0229) ─────────────────────────────────────────────────
+// ── passes (migration 0231) ─────────────────────────────────────────────────
 
 const setScannerPassShowGuestNames = `-- name: SetScannerPassShowGuestNames :execrows
 UPDATE scanner_passes SET show_guest_names = $3 WHERE id = $1 AND org_id = $2

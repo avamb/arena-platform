@@ -13,7 +13,7 @@ adapters/postgres/{queries/scanner_app*.sql, gen/scanner_app*.sql.go} (gen пи�
 - В Go xid8 не читаем напрямую: в SQL `xid::text::bigint` наружу и `$n::bigint::text::xid8` внутрь.
 - НИКАКИХ внешних ключей у журнала (FK на sessions/tickets взял бы KEY SHARE и вмешался в порядок блокировок продаж). Триггеры ничего не блокируют, только INSERT.
 
-## Миграция 0230_scanner_app_copy_journal.sql (пин головы → 0230)
+## Миграция 0232_scanner_app_copy_journal.sql (пин головы → 0232)
 1. `scanner_copy_journal (id bigint GENERATED ALWAYS AS IDENTITY PK, xid xid8 NOT NULL DEFAULT pg_current_xact_id(), session_id uuid NOT NULL, ticket_id uuid NULL /* NULL = образцы сеанса */, created_at timestamptz NOT NULL DEFAULT clock_timestamp())`.
    Индексы: UNIQUE (xid, session_id, ticket_id) NULLS NOT DISTINCT (одна строка на билет в транзакции, INSERT … ON CONFLICT DO NOTHING); (session_id, xid, id); (created_at).
 2. Функция `scanner_copy_journal_note(p_session uuid, p_ticket uuid)`: NULL сеанс → ничего; иначе INSERT ON CONFLICT DO NOTHING.

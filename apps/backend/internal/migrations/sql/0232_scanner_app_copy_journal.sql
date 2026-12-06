@@ -1,4 +1,4 @@
--- 0230_scanner_app_copy_journal.sql — the offline copy of a date and the
+-- 0232_scanner_app_copy_journal.sql — the offline copy of a date and the
 -- journal of its changes (spec 69 appendix D, task MA-15).
 --
 --   scanner_copy_journal     one row = "this ticket of this date changed" (or,
@@ -41,7 +41,7 @@
 --                            pass on the date, whether names were included.
 --                            The later pages and the download limit read it.
 --
--- No new permission: scan.perform exists since 0227.
+-- No new permission: scan.perform exists since 0229.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

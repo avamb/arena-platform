@@ -8,7 +8,7 @@ package scannerapp
 //	cursor      base64url("c2:<xid>:<id>:<issued_unix>:<scope>:<mac>")
 //
 // The cursor is a position in the journal, (xid, id) of the last row
-// returned (see migration 0230), the time it was issued and the scope it was
+// returned (see migration 0232), the time it was issued and the scope it was
 // issued for. Both strings are signed: <mac> is base64url of HMAC-SHA256
 // (key CursorKey) over the payload before it, the device id and the session
 // id. The device and the session are not in the string; a string of another

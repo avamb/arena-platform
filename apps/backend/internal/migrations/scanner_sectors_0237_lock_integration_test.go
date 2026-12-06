@@ -18,7 +18,7 @@ import (
 )
 
 func TestScannerSectors0236LockPreflight(t *testing.T) {
-	raw, err := migrations.FS.ReadFile("sql/0235_scanner_pass_sectors.sql")
+	raw, err := migrations.FS.ReadFile("sql/0237_scanner_pass_sectors.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func scannerSectorsLockPrefix(t *testing.T, sql, direction string) []string {
 	t.Helper()
 	_, block, found := strings.Cut(sql, "-- +goose "+direction)
 	if !found {
-		t.Fatalf("0235 has no %s section", direction)
+		t.Fatalf("0237 has no %s section", direction)
 	}
 	var statements []string
 	var pending strings.Builder
