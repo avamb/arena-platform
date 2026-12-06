@@ -145,23 +145,25 @@ func (b *Bot) leaveForeignDialogs(ctx context.Context, tg int64, data string) {
 	}
 }
 
-// narrowOrderCancel ends the order's cancel-word step on any press but its
-// own ("or:c:"), while the orders list and card stay: the refund and resend
-// screens live under "or:" too, and a word typed on them must never reach
-// the cancel prompt. The step goes back to the card without making the
-// dialog the newest one.
+// narrowOrderCancel ends the order's typed steps, while the orders list and
+// card stay: the cancel word on any press but its own ("or:c:"), and the
+// controller message on any press at all (its "or:me:" handler asks again).
+// The refund and resend screens live under "or:" too, and a word typed on
+// them must never reach either prompt. The step goes back to the card without
+// making the dialog the newest one.
 func (b *Bot) narrowOrderCancel(ctx context.Context, tg int64, data string) {
-	if strings.HasPrefix(data, "or:c:") {
-		return
-	}
 	var st ordersDialog
 	step, found, _, err := b.dialogs.Load(ctx, tg, ordersDialogKind, &st)
-	if err != nil || !found || step != ordStepCancel {
+	if err != nil || !found {
 		return
 	}
+	if step != ordStepNote && (step != ordStepCancel || strings.HasPrefix(data, "or:c:")) {
+		return
+	}
+	st.NoteTicket = nil
 	orgID := st.OrgID
 	if _, err := b.dialogs.SaveQuiet(ctx, tg, &orgID, ordersDialogKind, ordStepCard, st, dialogTTL); err != nil {
-		b.logger.Warn("eventbot: order cancel step not ended", slog.Int64("telegram_user_id", tg), slog.String("error", err.Error()))
+		b.logger.Warn("eventbot: order typed step not ended", slog.Int64("telegram_user_id", tg), slog.String("error", err.Error()))
 	}
 }
 

@@ -361,6 +361,10 @@ func CreatePass(ctx context.Context, db TxDB, params CreatePassParams, now time.
 	return passID, nil
 }
 
+// SectorsEnabled reports whether a pass may be limited by sectors
+// (SCANNER_SECTORS_ENABLED=true, docs/ops/scanner_sectors.md).
+func SectorsEnabled() bool { return os.Getenv("SCANNER_SECTORS_ENABLED") == "true" }
+
 // passSessions are the dates and categories of a pass, without repeats.
 type passSessions struct {
 	sessionIDs     []uuid.UUID
@@ -418,7 +422,7 @@ func (ps passSessions) check(ctx context.Context, q *gen.Queries, orgID uuid.UUI
 	if ps.invalidSectors {
 		return ErrInvalidPass
 	}
-	if len(ps.sectors) > 0 && os.Getenv("SCANNER_SECTORS_ENABLED") != "true" {
+	if len(ps.sectors) > 0 && !SectorsEnabled() {
 		return ErrInvalidPass
 	}
 	if len(ps.sessionIDs) > 0 {

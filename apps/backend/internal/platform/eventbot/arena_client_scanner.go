@@ -35,8 +35,23 @@ type ScannerPassCreated struct {
 // server works out the default from the dates.
 type ScannerPassCreate struct {
 	Label      string
-	SessionIDs []uuid.UUID
+	Sessions   []ScannerPassDate
 	MaxDevices int
+}
+
+// ScannerPassDate is one date of a pass in a request. No TierIDs and no
+// SectorKeys means EVERY category of the date.
+type ScannerPassDate struct {
+	SessionID     uuid.UUID   `json:"session_id"`
+	TierIDs       []uuid.UUID `json:"tier_ids,omitempty"`
+	PlanVersionID *uuid.UUID  `json:"plan_version_id,omitempty"`
+	SectorKeys    []string    `json:"sector_keys,omitempty"`
+}
+
+// PlanSection is a section of a seating plan version.
+type PlanSection struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 func scannerBase(orgID uuid.UUID) string {
@@ -50,15 +65,55 @@ func scannerPassPath(orgID, passID uuid.UUID) string {
 // ListScannerPasses lists the passes of the organization, newest first; a
 // non-nil eventID keeps the passes that have a date of that event.
 func (c *ArenaClient) ListScannerPasses(ctx context.Context, jwt string, orgID uuid.UUID, eventID *uuid.UUID) ([]ScannerPass, error) {
+	passes, _, err := c.ScannerPassPage(ctx, jwt, orgID, eventID)
+	return passes, err
+}
+
+// ScannerPassPage is ListScannerPasses with the server's word on whether a
+// pass may be limited by sectors.
+func (c *ArenaClient) ScannerPassPage(ctx context.Context, jwt string, orgID uuid.UUID, eventID *uuid.UUID) ([]ScannerPass, bool, error) {
 	path := scannerBase(orgID) + "/passes"
 	if eventID != nil {
 		path += "?" + url.Values{"event_id": {eventID.String()}}.Encode()
 	}
 	var out struct {
-		Passes []ScannerPass `json:"passes"`
+		Passes         []ScannerPass `json:"passes"`
+		SectorsEnabled bool          `json:"sectors_enabled"`
 	}
 	err := c.do(ctx, http.MethodGet, path, jwt, nil, &out)
-	return out.Passes, err
+	return out.Passes, out.SectorsEnabled, err
+}
+
+// PlanSections finds the seating plan version among the plans of the venue and
+// returns its sections. found is false when the version is not among them.
+func (c *ArenaClient) PlanSections(ctx context.Context, jwt string, venueID, versionID uuid.UUID) ([]PlanSection, bool, error) {
+	var plans struct {
+		Plans []struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"seating_plans"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/venues/"+venueID.String()+"/seating-plans", jwt, nil, &plans); err != nil {
+		return nil, false, err
+	}
+	for _, p := range plans.Plans {
+		var versions struct {
+			Versions []struct {
+				ID       uuid.UUID `json:"id"`
+				Geometry struct {
+					Sections []PlanSection `json:"sections"`
+				} `json:"geometry"`
+			} `json:"seating_plan_versions"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/v1/seating-plans/"+p.ID.String()+"/versions", jwt, nil, &versions); err != nil {
+			return nil, false, err
+		}
+		for _, v := range versions.Versions {
+			if v.ID == versionID {
+				return v.Geometry.Sections, true, nil
+			}
+		}
+	}
+	return nil, false, nil
 }
 
 // GetScannerPass reads one pass.
@@ -70,13 +125,16 @@ func (c *ArenaClient) GetScannerPass(ctx context.Context, jwt string, orgID, pas
 
 // CreateScannerPass makes a pass and returns it with its pairing link.
 func (c *ArenaClient) CreateScannerPass(ctx context.Context, jwt string, orgID uuid.UUID, in ScannerPassCreate) (ScannerPassCreated, error) {
-	sessions := make([]map[string]any, 0, len(in.SessionIDs))
-	for _, s := range in.SessionIDs {
-		sessions = append(sessions, map[string]any{"session_id": s})
-	}
-	body := map[string]any{"label": in.Label, "sessions": sessions, "max_devices": in.MaxDevices}
+	body := map[string]any{"label": in.Label, "sessions": in.Sessions, "max_devices": in.MaxDevices}
 	var out ScannerPassCreated
 	err := c.do(ctx, http.MethodPost, scannerBase(orgID)+"/passes", jwt, body, &out)
+	return out, err
+}
+
+// SetScannerPassDates replaces the dates of a pass, with their limits.
+func (c *ArenaClient) SetScannerPassDates(ctx context.Context, jwt string, orgID, passID uuid.UUID, dates []ScannerPassDate) (ScannerPass, error) {
+	var out ScannerPass
+	err := c.do(ctx, http.MethodPatch, scannerPassPath(orgID, passID), jwt, map[string]any{"sessions": dates}, &out)
 	return out, err
 }
 
