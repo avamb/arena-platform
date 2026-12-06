@@ -4274,6 +4274,51 @@ other = "⭐ Mark №{{.Num}} as VIP"
 ["bot.ord.vip_off_btn"]
 other = "Remove VIP from №{{.Num}}"
 
+["bot.ord.note_line"]
+other = "💬 Message for the controller: {{.Text}}"
+
+["bot.ord.note_ticket_line"]
+other = "💬 For the controller, ticket №{{.Num}}: {{.Text}}"
+
+["bot.ord.note_btn"]
+other = "💬 Message for the controller"
+
+["bot.ord.note_menu"]
+other = "💬 <b>Message for the controller · order №{{.Num}}</b>\n\nThe controller sees this message after a ticket scan. The buyer does not see it. A ticket message replaces the order message for that ticket.\n\nSelect the whole order or one ticket."
+
+["bot.ord.note_whole_btn"]
+other = "Whole order"
+
+["bot.ord.note_ticket_btn"]
+other = "Ticket №{{.Num}}"
+
+["bot.ord.note_edit_order"]
+other = "💬 <b>Message for the controller · whole order №{{.Num}}</b>\n\n{{.Now}}\n\nType the new message and send it. The limit is {{.Limit}} characters."
+
+["bot.ord.note_edit_ticket"]
+other = "💬 <b>Message for the controller · ticket №{{.Num}}</b>\n\n{{.Now}}\n\nType the new message and send it. The limit is {{.Limit}} characters."
+
+["bot.ord.note_current"]
+other = "The message now:\n{{.Text}}"
+
+["bot.ord.note_none"]
+other = "There is no message yet."
+
+["bot.ord.note_remove_btn"]
+other = "🗑 Remove message"
+
+["bot.ord.note_saved"]
+other = "✅ The message is saved."
+
+["bot.ord.note_removed"]
+other = "✅ The message is removed."
+
+["bot.ord.note_err_empty"]
+other = "The message is empty. Type the text of the message."
+
+["bot.ord.note_err_long"]
+other = "The message is too long. The limit is {{.Limit}} characters. Make the text shorter and send it again."
+
 ["bot.inv.vip_line"]
 other = "⭐ The invitations have the VIP mark. The guest does not see the mark."
 

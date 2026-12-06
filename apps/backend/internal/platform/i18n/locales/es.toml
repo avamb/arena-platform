@@ -4102,6 +4102,51 @@ other = "⭐ Marcar la n.º {{.Num}} como VIP"
 ["bot.ord.vip_off_btn"]
 other = "Quitar VIP de la n.º {{.Num}}"
 
+["bot.ord.note_line"]
+other = "💬 Mensaje para el controlador: {{.Text}}"
+
+["bot.ord.note_ticket_line"]
+other = "💬 Para el controlador, entrada n.º {{.Num}}: {{.Text}}"
+
+["bot.ord.note_btn"]
+other = "💬 Mensaje para el controlador"
+
+["bot.ord.note_menu"]
+other = "💬 <b>Mensaje para el controlador · pedido n.º {{.Num}}</b>\n\nEl controlador ve este mensaje cuando escanea una entrada. El comprador no lo ve. El mensaje de una entrada sustituye al mensaje del pedido para esa entrada.\n\nElige todo el pedido o una entrada."
+
+["bot.ord.note_whole_btn"]
+other = "Todo el pedido"
+
+["bot.ord.note_ticket_btn"]
+other = "Entrada n.º {{.Num}}"
+
+["bot.ord.note_edit_order"]
+other = "💬 <b>Mensaje para el controlador · todo el pedido n.º {{.Num}}</b>\n\n{{.Now}}\n\nEscribe el mensaje nuevo y envíalo. Máximo {{.Limit}} caracteres."
+
+["bot.ord.note_edit_ticket"]
+other = "💬 <b>Mensaje para el controlador · entrada n.º {{.Num}}</b>\n\n{{.Now}}\n\nEscribe el mensaje nuevo y envíalo. Máximo {{.Limit}} caracteres."
+
+["bot.ord.note_current"]
+other = "Ahora:\n{{.Text}}"
+
+["bot.ord.note_none"]
+other = "Todavía no hay mensaje."
+
+["bot.ord.note_remove_btn"]
+other = "🗑 Quitar mensaje"
+
+["bot.ord.note_saved"]
+other = "✅ Mensaje guardado."
+
+["bot.ord.note_removed"]
+other = "✅ Mensaje quitado."
+
+["bot.ord.note_err_empty"]
+other = "El mensaje está vacío. Escribe el texto."
+
+["bot.ord.note_err_long"]
+other = "El mensaje es demasiado largo. El máximo es {{.Limit}} caracteres. Acorta el texto y envíalo otra vez."
+
 ["bot.inv.vip_line"]
 other = "⭐ Las invitaciones se marcan como VIP. El invitado no ve la marca."
 
