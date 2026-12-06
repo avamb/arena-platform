@@ -45,6 +45,7 @@ var scannerMessageKeys = []string{
 	"bot.ord.note_whole_btn", "bot.ord.note_ticket_btn", "bot.ord.note_edit_order", "bot.ord.note_edit_ticket",
 	"bot.ord.note_current", "bot.ord.note_none", "bot.ord.note_remove_btn", "bot.ord.note_saved",
 	"bot.ord.note_removed", "bot.ord.note_err_empty", "bot.ord.note_err_long",
+	"bot.ord.note_not_saved", "bot.ord.note_retry_btn",
 }
 
 func init() { MessageKeys = append(MessageKeys, scannerMessageKeys...) }
@@ -316,7 +317,9 @@ func (b *Bot) scannerMessagePress(ctx context.Context, chatID int64, msgID int, 
 }
 
 // scannerMessageTyped handles the text typed while a message is awaited. A
-// refused text stores nothing and asks again.
+// refused text stores nothing and asks again. The typed step ends before any
+// call: whatever the write or the re-read of the order does, the next text is
+// not a message. Only a question that is drawn again opens the step again.
 func (b *Bot) scannerMessageTyped(ctx context.Context, chatID int64, editMsgID *int, from *models.User, id *Identity, jwt string, st ordersDialog, text string) {
 	if st.CardID == nil || !vipOffered(id) {
 		b.leaveOrders(ctx, from.ID)
@@ -325,6 +328,9 @@ func (b *Bot) scannerMessageTyped(ctx context.Context, chatID int64, editMsgID *
 	loc := id.Locale()
 	orgID := id.Current.OrgID
 	orderID := *st.CardID
+	noteTicket := st.NoteTicket
+	st.NoteTicket = nil
+	b.saveOrdersState(ctx, from.ID, st, ordStepCard)
 	msg, errKey := parseScannerMessage(text)
 	if errKey != "" {
 		d, err := b.arena.GetOrder(ctx, jwt, orgID, orderID)
@@ -333,8 +339,8 @@ func (b *Bot) scannerMessageTyped(ctx context.Context, chatID int64, editMsgID *
 			return
 		}
 		var ticket *openapi.OrderTicketSummary
-		if st.NoteTicket != nil {
-			if ticket = orderTicket(d, *st.NoteTicket); ticket == nil {
+		if noteTicket != nil {
+			if ticket = orderTicket(d, *noteTicket); ticket == nil {
 				b.leaveOrders(ctx, from.ID)
 				return
 			}
@@ -343,12 +349,18 @@ func (b *Bot) scannerMessageTyped(ctx context.Context, chatID int64, editMsgID *
 			b.texts.T(loc, errKey, map[string]any{"Limit": maxScannerMessageRunes})+"\n\n")
 		return
 	}
-	of, target := noteOfOrder, orderID
-	if st.NoteTicket != nil {
-		of, target = noteOfTicket, *st.NoteTicket
+	of, target, scope := noteOfOrder, orderID, "o"
+	if noteTicket != nil {
+		of, target, scope = noteOfTicket, *noteTicket, "t"
 	}
 	if err := b.arena.SetScannerMessage(ctx, jwt, orgID, of, target, &msg); err != nil {
-		b.ecError(ctx, chatID, editMsgID, id, err, "or:b")
+		b.logger.Error("eventbot: controller message not saved", slog.String("of", of),
+			slog.String("id", target.String()), slog.String("error", routeOnly(err)))
+		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.ord.note_not_saved", nil),
+			&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
+				{Text: b.texts.T(loc, "bot.ord.note_retry_btn", nil), CallbackData: "or:me:" + scope + ":" + target.String()},
+				{Text: "« " + b.texts.T(loc, "bot.btn_back", nil), CallbackData: "or:v:" + orderID.String()},
+			}}})
 		return
 	}
 	b.showOrderCard(ctx, chatID, editMsgID, from, id, jwt, st, orderID, b.texts.T(loc, "bot.ord.note_saved", nil)+"\n\n")

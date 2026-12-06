@@ -4147,6 +4147,12 @@ other = "El mensaje está vacío. Escribe el texto."
 ["bot.ord.note_err_long"]
 other = "El mensaje es demasiado largo. El máximo es {{.Limit}} caracteres. Acorta el texto y envíalo otra vez."
 
+["bot.ord.note_not_saved"]
+other = "El mensaje no se ha guardado. Pulsa el botón para intentarlo otra vez."
+
+["bot.ord.note_retry_btn"]
+other = "↻ Reintentar"
+
 ["bot.inv.vip_line"]
 other = "⭐ Las invitaciones se marcan como VIP. El invitado no ve la marca."
 

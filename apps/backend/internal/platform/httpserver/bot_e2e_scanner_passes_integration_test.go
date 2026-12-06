@@ -234,6 +234,32 @@ func TestBotE2E_ScannerPassEntranceLimit(t *testing.T) {
 		t.Fatalf("Done alone opened %d shut dates", n)
 	}
 
+	// ── a limit stays on screen when the new dates give no other choice ───────
+	// The third date gets only VIP; the first has VIP and another category.
+	seed.exec(`UPDATE ticket_tiers SET name = 'VIP' WHERE session_id = $1`, seed.sessA[2])
+	manager.press("sp:n:"+ev, "Назовите новый пропуск")
+	manager.say("Только VIP", "Включено дат: 3")
+	manager.press("sp:t:1", "Включено дат: 2")
+	manager.press("sp:t:2", "Включено дат: 1")
+	manager.press("sp:nx", "Сколько телефонов")
+	manager.press("sp:cg", "Отметьте категории")
+	manager.press("sp:c:1", "Вход: категории VIP")
+	manager.press("sp:ok", "Сколько телефонов")
+	manager.press("sp:t:-1", "Включено дат: 1")
+	manager.press("sp:t:2", "Включено дат: 2")
+	manager.press("sp:t:0", "Включено дат: 1")
+	only := manager.press("sp:nx", "Сколько телефонов")
+	if !strings.Contains(only, "Вход: категории VIP") {
+		t.Errorf("the limit is not shown:\n%s", only)
+	}
+	if b := scButtons(tg, scManagerTG, "sp:d:2"); !scContains(b, "sp:cg") {
+		t.Errorf("no button for the limit that is set: %q", b)
+	}
+	manager.press("sp:d:1", "готов")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND session_id = $2 AND NOT all_tiers`, passOf("Только VIP"), seed.sessA[2]); n != 1 {
+		t.Fatalf("the VIP-only date is not limited: %d", n)
+	}
+
 	// ── a hall with sectors, and the flag off: nothing to choose ──────────────
 	seed.exec(`INSERT INTO seating_plans (id, venue_id, owner_org_id, name, plan_type, status) VALUES ($1, $2, $3, 'Bot sectors', 'assigned_seats', 'active')`, plan, seed.venue, f.orgID)
 	seed.exec(`INSERT INTO seating_plan_versions (id, seating_plan_id, version_number, geometry, geometry_checksum, capacity_seated) VALUES ($1, $2, 1, $3::jsonb, $4, 2)`,

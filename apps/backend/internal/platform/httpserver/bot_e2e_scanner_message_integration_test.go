@@ -5,8 +5,10 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,9 +26,19 @@ func TestBotE2E_OrderCard_ScannerMessage(t *testing.T) {
 	f := newBotInviteFixture(t, pool)
 	other := newBotInviteFixture(t, pool)
 	srv := buildBotIntegrationServer(t, pool)
-	api := httptest.NewServer(srv.router)
-	defer api.Close()
 	seed := seedOrdersBotOrg(t, pool, f.orgID)
+	// The real router behind two switches: the write of a message, or the read
+	// of Anna's order, answers 500.
+	var failWrite, failRead atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (failWrite.Load() && r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/scanner-message")) ||
+			(failRead.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/orders/"+seed.anna.String())) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		srv.router.ServeHTTP(w, r)
+	}))
+	defer api.Close()
 	linkECBotUser(t, f, srv, ecOwnerTG, "owner")
 	linkECBotUser(t, f, srv, ecManagerTG, "manager")
 	linkECBotUser(t, other, srv, ecOutsiderTG, "owner")
@@ -161,4 +173,41 @@ func TestBotE2E_OrderCard_ScannerMessage(t *testing.T) {
 	// The removal ended the question.
 	m.say("после удаления", "Я не понял")
 	stored("after removal", "", "", "")
+
+	// A failed write: nothing is stored, the question is over, and "Try again"
+	// asks again.
+	d.press("or:v:"+anna, "Anna")
+	for _, c := range []struct{ press, text, order, first string }{
+		{"or:me:o:" + anna, "С повтора", "С повтора", ""},
+		{"or:me:t:" + first.String(), "Билет с повтора", "С повтора", "Билет с повтора"},
+	} {
+		wantOrder, wantFirst := read("orders", seed.anna), read("tickets", first)
+		d.press(c.press, "Сообщения пока нет")
+		failWrite.Store(true)
+		d.say("не дойдёт", "Сообщение не сохранено")
+		failWrite.Store(false)
+		if got, want := scButtons(tg, ecOwnerTG, c.press), []string{c.press, "or:v:" + anna}; fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("buttons after a failed write: %q, want %q", got, want)
+		}
+		d.say("лишнее слово", "Я не понял")
+		stored("failed write "+c.press, wantOrder, wantFirst, "")
+		d.press(c.press, "Сообщения пока нет")
+		d.say(c.text, "Сообщение сохранено")
+		stored("retried "+c.press, c.order, c.first, "")
+	}
+
+	// The order cannot be read again, after a write or after a refused text:
+	// the next text is not a message either.
+	d.press("or:me:o:"+anna, "Сейчас:")
+	failRead.Store(true)
+	d.say("Записано без карточки", "что-то пошло не так")
+	failRead.Store(false)
+	d.say("лишнее слово", "Я не понял")
+	stored("card not read", "Записано без карточки", "Билет с повтора", "")
+	d.press("or:me:o:"+anna, "Сейчас:")
+	failRead.Store(true)
+	d.say(strings.Repeat("я", 501), "что-то пошло не так")
+	failRead.Store(false)
+	d.say("лишнее слово", "Я не понял")
+	stored("refused, order not read", "Записано без карточки", "Билет с повтора", "")
 }

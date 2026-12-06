@@ -523,7 +523,9 @@ func (b *Bot) spRenderPhones(ctx context.Context, chatID int64, editMsgID *int, 
 	}
 	text := b.texts.T(loc, "bot.scan.devices_q", nil)
 	rows := [][]models.InlineKeyboardButton{numbers}
-	if ent := st.Entrance; ent != nil && spHasChoice(ent.Dates, ent.SectorsOK) {
+	// A limit that is set is always on screen, also when the dates chosen now
+	// give no other choice: no pass is made with a limit nobody sees.
+	if ent := st.Entrance; ent != nil && (len(ent.Limit.Names) > 0 || spHasChoice(ent.Dates, ent.SectorsOK)) {
 		text += "\n\n" + b.spEntranceText(loc, ent.Limit)
 		limit := spBtn(b.texts.T(loc, "bot.scan.entry_limit_btn", nil), "sp:cg")
 		if ent.Taken && len(ent.Limit.Names) == 0 {

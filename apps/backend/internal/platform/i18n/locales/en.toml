@@ -4319,6 +4319,12 @@ other = "The message is empty. Type the text of the message."
 ["bot.ord.note_err_long"]
 other = "The message is too long. The limit is {{.Limit}} characters. Make the text shorter and send it again."
 
+["bot.ord.note_not_saved"]
+other = "The message is not saved. Press the button to try again."
+
+["bot.ord.note_retry_btn"]
+other = "↻ Try again"
+
 ["bot.inv.vip_line"]
 other = "⭐ The invitations have the VIP mark. The guest does not see the mark."
 
