@@ -585,6 +585,21 @@ export const PARITY: readonly ParityRow[] = [
     note: "Отметка видна только команде организации: её нет на PDF-билете и в письмах покупателю. Кнопка видна по праву `ticket.update` в `GET …/me`. Приглашение можно выдать сразу с отметкой (поле `vip` при выдаче).",
   },
   {
+    area: "Заказы",
+    fn: "Сообщение контролёру",
+    bot: "order_scanner_message.go, `or:m:`",
+    web: "R3",
+    // Спека 69
+    ready: { twin: "live/scanner-message.spec.ts" },
+    routes: [
+      `GET ${O}/orders/{order_id}/scanner-message`,
+      `PUT ${O}/orders/{order_id}/scanner-message`,
+      `GET ${O}/tickets/{ticket_id}/scanner-message`,
+      `PUT ${O}/tickets/{ticket_id}/scanner-message`,
+    ],
+    note: "Текст, который контролёр видит при скане: на весь заказ и на один действующий билет. Сообщение билета заменяет сообщение заказа. До 500 символов. Блок виден по праву `ticket.update` в `GET …/me`, чтение требует того же права.",
+  },
+  {
     area: "Мероприятия",
     fn: "Статистика страницы мероприятия",
     bot: "page_stats.go, строка на карточке `ec:o:`",
