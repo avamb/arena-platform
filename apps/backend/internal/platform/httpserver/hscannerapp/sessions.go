@@ -28,17 +28,20 @@ type SessionCounters struct {
 
 // SessionItem is one date of the list.
 type SessionItem struct {
-	SessionID     uuid.UUID       `json:"session_id"`
-	EventID       uuid.UUID       `json:"event_id"`
-	Title         string          `json:"title"`
-	VenueName     *string         `json:"venue_name"`
-	VenueTimezone *string         `json:"venue_timezone"`
-	StartAt       time.Time       `json:"start_at"`
-	EndAt         time.Time       `json:"end_at"`
-	DoorsOpenAt   *time.Time      `json:"doors_open_at"`
-	Status        string          `json:"status"`
-	ControlOnly   bool            `json:"control_only"`
-	ExitEnabled   bool            `json:"exit_enabled"`
+	SessionID     uuid.UUID  `json:"session_id"`
+	EventID       uuid.UUID  `json:"event_id"`
+	Title         string     `json:"title"`
+	VenueName     *string    `json:"venue_name"`
+	VenueTimezone *string    `json:"venue_timezone"`
+	StartAt       time.Time  `json:"start_at"`
+	EndAt         time.Time  `json:"end_at"`
+	DoorsOpenAt   *time.Time `json:"doors_open_at"`
+	Status        string     `json:"status"`
+	ControlOnly   bool       `json:"control_only"`
+	ExitEnabled   bool       `json:"exit_enabled"`
+	// This server cannot yet prove the freeze and copy-coverage protocol.
+	// Never advertise support until the complete protocol is implemented.
+	OfflineExitV1 bool            `json:"offline_exit_v1"`
 	Counters      SessionCounters `json:"counters"`
 }
 

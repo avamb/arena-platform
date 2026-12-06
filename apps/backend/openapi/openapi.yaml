@@ -23065,6 +23065,9 @@ components:
         exit_enabled:
           type: boolean
           description: True when the date records exits; the app shows the exit mode only then.
+        offline_exit_v1:
+          type: boolean
+          description: Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported.
         counters:
           description: The door counters of the date.
           allOf:
@@ -23135,6 +23138,9 @@ components:
         exit_enabled:
           type: boolean
           description: True when the date records exits.
+        offline_exit_v1:
+          type: boolean
+          description: Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported.
         counters:
           description: The door counters of the date.
           allOf:
@@ -23617,7 +23623,7 @@ components:
           description: As in the request.
         verdict:
           type: string
-          description: "`admitted` (the record is accepted and the state changed) or `refused` (see `reason`)."
+          description: "The server's assessment: `admitted` or `refused` (see `reason`). For offline records, use `marked` for the action already taken by the phone."
         reason:
           type: [string, "null"]
           description: |
@@ -23634,6 +23640,9 @@ components:
         conflict:
           type: boolean
           description: True when the pass turned out not to be the first one in time (facts from the queue).
+        decision_mismatch:
+          type: boolean
+          description: For an offline exit, true when the server's assessment differs from the phone's admitted or refused decision; absent or false otherwise. A needs_decision result is not a binary decision.
         time_suspect:
           type: boolean
           description: True when the time of the record is not trusted.
@@ -62383,6 +62392,53 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/scanner-app/sessions/{session_id}/freeze-staging:
+    get:
+      operationId: getScannerAppUnverifiedFreeze
+      summary: Read an unverified staged freeze
+      description: |
+        Informational status for an authenticated roster device. This is not
+        a request to acknowledge a queue, does not enable offline exit, and
+        does not prove that the roster is complete.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          description: The session whose staged freeze is requested.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: A staged, unverified status; ack_eligible is always false.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [round_id, session_id, source_revision, target_enabled, ack_eligible, state]
+                properties:
+                  round_id: {type: string, format: uuid}
+                  session_id: {type: string, format: uuid}
+                  source_revision: {type: integer, format: int64}
+                  target_enabled: {type: boolean}
+                  ack_eligible: {type: boolean, enum: [false]}
+                  state: {type: string, enum: [staged_unverified]}
+        "404":
+          description: No staged status is available to this device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Status is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/scanner-app/sessions/{session_id}/changes:
     get:
       operationId: getScannerAppSessionChanges
@@ -62569,6 +62625,51 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/scans-exit-v1:
+    post:
+      operationId: recordScannerAppOfflineExitsV1
+      summary: Scanner app - upload offline exit records
+      description: |
+        This route is currently unavailable until the mode transition and
+        copy coverage protocol is complete. An authenticated request returns
+        404; the client must retain its queued records.
+
+        When enabled, accepts only batches of offline exit records. Authentication, scope and
+        idempotency are the same as the scan route. A server without this
+        version returns 404; the client must keep the original records and
+        never fall back to the legacy route. A reused scan id with a different
+        identity returns 409 and must remain in the queue for review.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerAppScanBatch"
+      responses:
+        "200":
+          description: One result per record, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppScanBatchResponse"
+        "400":
+          description: Invalid batch; nothing was saved.
+        "401":
+          description: Missing or invalid device token.
+        "403":
+          description: Device lacks permission.
+        "404":
+          description: The route is unavailable; the client must retain the queued records.
+        "409":
+          description: The scan identity conflicts with a stored record.
+        "500":
+          description: A server error; the client must keep and retry the batch.
+        "503":
+          description: The database is unavailable.
 
   /v1/scanner-app/ws-ticket:
     post:

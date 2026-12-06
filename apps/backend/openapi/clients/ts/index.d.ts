@@ -8599,6 +8599,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/sessions/{session_id}/freeze-staging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an unverified staged freeze
+         * @description Informational status for an authenticated roster device. This is not
+         *     a request to acknowledge a queue, does not enable offline exit, and
+         *     does not prove that the roster is complete.
+         */
+        get: operations["getScannerAppUnverifiedFreeze"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/scanner-app/sessions/{session_id}/changes": {
         parameters: {
             query?: never;
@@ -8668,6 +8690,34 @@ export interface paths {
          *     reason `pass_closed`.
          */
         post: operations["recordScannerAppScans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/scans-exit-v1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app - upload offline exit records
+         * @description This route is currently unavailable until the mode transition and
+         *     copy coverage protocol is complete. An authenticated request returns
+         *     404; the client must retain its queued records.
+         *
+         *     When enabled, accepts only batches of offline exit records. Authentication, scope and
+         *     idempotency are the same as the scan route. A server without this
+         *     version returns 404; the client must keep the original records and
+         *     never fall back to the legacy route. A reused scan id with a different
+         *     identity returns 409 and must remain in the queue for review.
+         */
+        post: operations["recordScannerAppOfflineExitsV1"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35845,6 +35895,8 @@ export interface components {
             control_only: boolean;
             /** @description True when the date records exits; the app shows the exit mode only then. */
             exit_enabled: boolean;
+            /** @description Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported. */
+            offline_exit_v1?: boolean;
             /** @description The door counters of the date. */
             counters: components["schemas"]["ScannerAppSessionCounters"];
         };
@@ -35904,6 +35956,8 @@ export interface components {
             control_only: boolean;
             /** @description True when the date records exits. */
             exit_enabled: boolean;
+            /** @description Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported. */
+            offline_exit_v1?: boolean;
             /** @description The door counters of the date. */
             counters: components["schemas"]["ScannerAppSessionCounters"];
         };
@@ -36269,7 +36323,7 @@ export interface components {
             scan_id: string;
             /** @description As in the request. */
             kind: string;
-            /** @description `admitted` (the record is accepted and the state changed) or `refused` (see `reason`). */
+            /** @description The server's assessment: `admitted` or `refused` (see `reason`). For offline records, use `marked` for the action already taken by the phone. */
             verdict: string;
             /**
              * @description Null when admitted. Otherwise one of `not_found`, `already_used`,
@@ -36284,6 +36338,8 @@ export interface components {
             replayed: boolean;
             /** @description True when the pass turned out not to be the first one in time (facts from the queue). */
             conflict: boolean;
+            /** @description For an offline exit, true when the server's assessment differs from the phone's admitted or refused decision; absent or false otherwise. A needs_decision result is not a binary decision. */
+            decision_mismatch?: boolean;
             /** @description True when the time of the record is not trusted. */
             time_suspect: boolean;
             /** @description The ticket card; null when no ticket was found. */
@@ -74268,6 +74324,59 @@ export interface operations {
             };
         };
     };
+    getScannerAppUnverifiedFreeze: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The session whose staged freeze is requested. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A staged, unverified status; ack_eligible is always false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        round_id: string;
+                        /** Format: uuid */
+                        session_id: string;
+                        /** Format: int64 */
+                        source_revision: number;
+                        target_enabled: boolean;
+                        /** @enum {boolean} */
+                        ack_eligible: false;
+                        /** @enum {string} */
+                        state: "staged_unverified";
+                    };
+                };
+            };
+            /** @description No staged status is available to this device. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Status is temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getScannerAppSessionChanges: {
         parameters: {
             query: {
@@ -74445,6 +74554,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    recordScannerAppOfflineExitsV1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAppScanBatch"];
+            };
+        };
+        responses: {
+            /** @description One result per record, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppScanBatchResponse"];
+                };
+            };
+            /** @description Invalid batch; nothing was saved. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid device token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Device lacks permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The route is unavailable; the client must retain the queued records. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The scan identity conflicts with a stored record. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A server error; the client must keep and retry the batch. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

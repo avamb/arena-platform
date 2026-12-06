@@ -9,6 +9,7 @@ package hscannerapp
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,11 +19,76 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
+
+// acquireCopyBarrier holds one connection-level shared lock across the full
+// response, including its existing repeatable-read transaction. Never return a
+// connection to the pool if unlocking is ambiguous.
+func acquireCopyBarrier(ctx context.Context, db scannerapp.TxDB, d scannerapp.Device, session uuid.UUID, now time.Time) (*pgxpool.Conn, func(), error) {
+	org := d.OrgID
+	pool, ok := db.(*pgxpool.Pool)
+	if !ok {
+		return nil, nil, errors.New("copy barrier requires an independent pool connection")
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = scannerapp.CheckCopyAccess(ctx, conn, d, session, now); err != nil {
+		conn.Release()
+		return nil, nil, err
+	}
+	locked := false
+	release := func() {
+		if !locked {
+			conn.Release()
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		var unlocked bool
+		if err := conn.QueryRow(cleanup, `SELECT pg_advisory_unlock_shared(hashtextextended($1::text,782938))`, org.String()).Scan(&unlocked); err != nil || !unlocked {
+			raw := conn.Hijack()
+			closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer closeCancel()
+			if err := raw.Close(closeCtx); err != nil {
+				_ = raw.PgConn().Conn().Close()
+			}
+			return
+		}
+		conn.Release()
+	}
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock_shared(hashtextextended($1::text,782938))`, org.String()).Scan(&locked); err != nil {
+		// A failed query can have acquired the session lock despite a lost
+		// response. Close rather than returning that connection to the pool.
+		raw := conn.Hijack()
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := raw.Close(cleanup); err != nil {
+			_ = raw.PgConn().Conn().Close()
+		}
+		return nil, nil, errors.New("copy freeze barrier unavailable")
+	}
+	if !locked {
+		conn.Release()
+		return nil, nil, errors.New("copy freeze barrier busy")
+	}
+	frozen, err := scannerapp.CopyFreezeState(ctx, conn, d, session, now)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	if frozen {
+		release()
+		return nil, nil, errors.New("copy issuance frozen or unknown")
+	}
+	return conn, release, nil
+}
 
 // CopySessionBody is the date as the copy describes it.
 type CopySessionBody struct {
@@ -257,12 +323,20 @@ func (h *Handler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	copyDB, release, err := acquireCopyBarrier(ctx, h.Pool, d, sessionID, h.now())
+	if err != nil {
+		if !h.copyRefusal(w, r, err) {
+			writeErr(w, r, http.StatusServiceUnavailable, "scanner_app.copy_unavailable", "copy temporarily unavailable")
+		}
+		return
+	}
+	defer release()
 	sinks := scannerapp.ScanSinks{
 		Outbox: h.Outbox, Audit: h.Audit,
 		RequestID: logging.RequestID(ctx), TraceID: logging.TraceID(ctx),
 		IP: httputil.TrustedClientIP(r, h.TrustedProxies), Logger: h.Logger,
 	}
-	page, err := scannerapp.CopyPage(ctx, h.Pool, h.CursorKey, d, sessionID, strings.TrimSpace(r.URL.Query().Get("page_token")),
+	page, err := scannerapp.CopyPage(ctx, copyDB, h.CursorKey, d, sessionID, strings.TrimSpace(r.URL.Query().Get("page_token")),
 		queryLimit(r), h.now(), sinks)
 	if err != nil {
 		if !h.copyRefusal(w, r, err) {
@@ -302,7 +376,15 @@ func (h *Handler) HandleChanges(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusBadRequest, "scanner_app.invalid_cursor", "after is required; download the copy again")
 		return
 	}
-	cs, err := scannerapp.Changes(r.Context(), h.Pool, h.CursorKey, d, sessionID, after, queryLimit(r), h.now(), h.Logger)
+	copyDB, release, err := acquireCopyBarrier(r.Context(), h.Pool, d, sessionID, h.now())
+	if err != nil {
+		if !h.copyRefusal(w, r, err) {
+			writeErr(w, r, http.StatusServiceUnavailable, "scanner_app.copy_unavailable", "copy temporarily unavailable")
+		}
+		return
+	}
+	defer release()
+	cs, err := scannerapp.Changes(r.Context(), copyDB, h.CursorKey, d, sessionID, after, queryLimit(r), h.now(), h.Logger)
 	if err != nil {
 		if !h.copyRefusal(w, r, err) {
 			h.copyFailed(w, r, err)

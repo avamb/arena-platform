@@ -151,6 +151,7 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Use(s.deviceAuthMiddleware)
 		pr.Use(permissions.RequirePermission(s.perms, "scan.perform", "scanner_app"))
 		pr.Post("/scanner-app/scans", h.HandleScans)
+		pr.Post("/scanner-app/scans-exit-v1", h.HandleOfflineExitV1)
 	})
 
 	// MA-15: the offline copy and its changes. A device of a closed pass is
@@ -161,6 +162,7 @@ func (s *Server) mountScannerAppRoutes(r chi.Router) {
 		pr.Use(hscannerapp.RequireActiveDevice)
 		pr.Get("/scanner-app/sessions/{session_id}/copy", h.HandleCopy)
 		pr.Get("/scanner-app/sessions/{session_id}/changes", h.HandleChanges)
+		pr.Get("/scanner-app/sessions/{session_id}/freeze-staging", h.HandleUnverifiedFreeze)
 	})
 
 	// MA-16: the hint socket. The ticket needs an active device with

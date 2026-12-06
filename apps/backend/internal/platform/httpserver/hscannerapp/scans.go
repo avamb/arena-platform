@@ -88,19 +88,20 @@ type ScanCounters struct {
 
 // ScanResultBody is the answer to one record.
 type ScanResultBody struct {
-	ScanID       uuid.UUID       `json:"scan_id"`
-	Kind         string          `json:"kind"`
-	Verdict      string          `json:"verdict"`
-	Reason       *string         `json:"reason"`
-	Marked       bool            `json:"marked"`
-	Replayed     bool            `json:"replayed"`
-	Conflict     bool            `json:"conflict"`
-	TimeSuspect  bool            `json:"time_suspect"`
-	Ticket       *ScanTicketCard `json:"ticket"`
-	FirstEntry   *ScanFirstEntry `json:"first_entry"`
-	AllowedGates []string        `json:"allowed_gates"`
-	OpensAt      *time.Time      `json:"opens_at"`
-	Counters     *ScanCounters   `json:"counters"`
+	ScanID           uuid.UUID       `json:"scan_id"`
+	Kind             string          `json:"kind"`
+	Verdict          string          `json:"verdict"`
+	Reason           *string         `json:"reason"`
+	Marked           bool            `json:"marked"`
+	Replayed         bool            `json:"replayed"`
+	Conflict         bool            `json:"conflict"`
+	DecisionMismatch bool            `json:"decision_mismatch,omitempty"`
+	TimeSuspect      bool            `json:"time_suspect"`
+	Ticket           *ScanTicketCard `json:"ticket"`
+	FirstEntry       *ScanFirstEntry `json:"first_entry"`
+	AllowedGates     []string        `json:"allowed_gates"`
+	OpensAt          *time.Time      `json:"opens_at"`
+	Counters         *ScanCounters   `json:"counters"`
 }
 
 // ScanBatchResponse is the 200 body of POST /v1/scanner-app/scans.
@@ -168,7 +169,7 @@ func toScanInput(rec ScanRecord) (scannerapp.ScanInput, bool) {
 func buildScanResult(res scannerapp.ScanResult) ScanResultBody {
 	out := ScanResultBody{
 		ScanID: res.ScanID, Kind: res.Kind, Verdict: res.Verdict, Marked: res.Marked,
-		Replayed: res.Replayed, Conflict: res.Conflict, TimeSuspect: res.TimeSuspect,
+		Replayed: res.Replayed, Conflict: res.Conflict, DecisionMismatch: res.DecisionMismatch, TimeSuspect: res.TimeSuspect,
 		OpensAt: utcPtr(res.OpensAt),
 	}
 	if res.Reason != "" {
@@ -212,6 +213,19 @@ func buildScanResult(res scannerapp.ScanResult) ScanResultBody {
 //	500 scanner_app.scan_failed (the records before the failing one are saved
 //	    and are answered as repeats when the phone sends the batch again)
 func (h *Handler) HandleScans(w http.ResponseWriter, r *http.Request) {
+	h.handleScans(w, r, false)
+}
+
+// HandleOfflineExitV1 deliberately stays unavailable until the mode-change
+// protocol and copy coverage proofs are fully implemented. Client capability
+// checks alone cannot stop a caller from invoking the endpoint directly.
+// A 404 makes a compatible client retain the queued facts without falling
+// back to the legacy scan route.
+func (h *Handler) HandleOfflineExitV1(w http.ResponseWriter, r *http.Request) {
+	http.NotFound(w, r)
+}
+
+func (h *Handler) handleScans(w http.ResponseWriter, r *http.Request, exitOnly bool) {
 	if h.Pool == nil {
 		writeNoDB(w, r)
 		return
@@ -243,6 +257,11 @@ func (h *Handler) HandleScans(w http.ResponseWriter, r *http.Request) {
 			writeInvalidBatch(w, r, "a record has a field of the wrong shape")
 			return
 		}
+		if exitOnly && (in.Kind != scannerapp.ScanExit || in.Offline == nil || len(in.SessionIDs) != 1) {
+			writeInvalidBatch(w, r, "only offline exit records are accepted")
+			return
+		}
+		in.StrictExitReplay = exitOnly
 		if err := scannerapp.ValidateScan(in, d.Kind); err != nil {
 			if errors.Is(err, scannerapp.ErrInvalidScan) {
 				writeInvalidBatch(w, r, strings.TrimPrefix(err.Error(), scannerapp.ErrInvalidScan.Error()+": "))
@@ -262,6 +281,10 @@ func (h *Handler) HandleScans(w http.ResponseWriter, r *http.Request) {
 	}
 	results, err := scannerapp.RecordScans(ctx, h.Pool, d, inputs, sinks, h.now)
 	if err != nil {
+		if errors.Is(err, scannerapp.ErrScanIdentityMismatch) {
+			writeErr(w, r, http.StatusConflict, "scanner_app.scan_identity_mismatch", "scan identity does not match the stored record")
+			return
+		}
 		h.Logger.Error("hscannerapp: record scans failed", "device_id", d.ID.String(), "error", err.Error())
 		writeErr(w, r, http.StatusInternalServerError, "scanner_app.scan_failed", "failed to record the scans")
 		return

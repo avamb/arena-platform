@@ -139,6 +139,7 @@ type ScannerTicketScanRow struct {
 	DeviceID       uuid.UUID  `json:"device_id"`
 	Kind           string     `json:"kind"`
 	Verdict        string     `json:"verdict"`
+	Marked         bool       `json:"marked"`
 	CountsAsEntry  bool       `json:"counts_as_entry"`
 	Conflict       bool       `json:"conflict"`
 	EffectiveAt    time.Time  `json:"effective_at"`
@@ -150,7 +151,7 @@ type ScannerTicketScanRow struct {
 }
 
 const listScannerScansOfTicket = `-- name: ListScannerScansOfTicket :many
-SELECT s.id, s.device_id, s.kind, s.verdict, s.counts_as_entry, s.conflict, s.effective_at, s.gate, s.controller_name,
+SELECT s.id, s.device_id, s.kind, s.verdict, s.marked, s.counts_as_entry, s.conflict, s.effective_at, s.gate, s.controller_name,
        s.target_id,
        EXISTS (SELECT 1 FROM scanner_scans u WHERE u.target_id = s.id AND u.kind = 'undo' AND u.verdict = 'admitted')
 FROM   scanner_scans s
@@ -169,7 +170,7 @@ func (q *Queries) ListScannerScansOfTicket(ctx context.Context, ticketID uuid.UU
 	var out []ScannerTicketScanRow
 	for rows.Next() {
 		var r ScannerTicketScanRow
-		if err := rows.Scan(&r.ID, &r.DeviceID, &r.Kind, &r.Verdict, &r.CountsAsEntry, &r.Conflict, &r.EffectiveAt,
+		if err := rows.Scan(&r.ID, &r.DeviceID, &r.Kind, &r.Verdict, &r.Marked, &r.CountsAsEntry, &r.Conflict, &r.EffectiveAt,
 			&r.Gate, &r.ControllerName, &r.TargetID, &r.Undone); err != nil {
 			return nil, err
 		}

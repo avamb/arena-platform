@@ -36,7 +36,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 ON CONFLICT (device_id, scan_id) DO NOTHING;
 
 -- name: ListScannerScansOfTicket :many
-SELECT s.id, s.device_id, s.kind, s.verdict, s.counts_as_entry, s.conflict, s.effective_at, s.gate, s.controller_name,
+SELECT s.id, s.device_id, s.kind, s.verdict, s.marked, s.counts_as_entry, s.conflict, s.effective_at, s.gate, s.controller_name,
        s.target_id,
        EXISTS (SELECT 1 FROM scanner_scans u WHERE u.target_id = s.id AND u.kind = 'undo' AND u.verdict = 'admitted')
 FROM   scanner_scans s

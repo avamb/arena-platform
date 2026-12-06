@@ -1,6 +1,7 @@
 package scannerapp
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,24 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
+
+func TestExitReplayDoesNotAcknowledgeDifferentRecord(t *testing.T) {
+	session := uuid.New()
+	code, verdict := "X", OfflineAdmitted
+	at := foldAt(10)
+	stored := gen.ScannerScanRow{Kind: ScanEntry, Code: &code, SessionID: &session,
+		ScannedAt: at, ClockSynced: true, Offline: true, OfflineVerdict: &verdict}
+	in := ScanInput{ScanID: uuid.New(), Kind: ScanExit, Code: code, SessionIDs: []uuid.UUID{session},
+		ScannedAt: at, ClockSynced: true, Offline: &OfflineDecision{Verdict: verdict}, StrictExitReplay: true}
+	if _, err := replay(context.Background(), nil, deviceCtx{}, in, stored, at); !errors.Is(err, ErrScanIdentityMismatch) {
+		t.Fatalf("different kind: %v", err)
+	}
+	stored.Kind = ScanExit
+	in.Code = "Y"
+	if _, err := replay(context.Background(), nil, deviceCtx{}, in, stored, at); !errors.Is(err, ErrScanIdentityMismatch) {
+		t.Fatalf("different code: %v", err)
+	}
+}
 
 func TestValidateScan(t *testing.T) {
 	sid := uuid.New()
@@ -99,7 +118,7 @@ func TestRuleTime(t *testing.T) {
 // row is a stored record of a ticket as the fold reads it.
 func row(id uuid.UUID, kind string, min int, countsAsEntry bool, undone bool) gen.ScannerTicketScanRow {
 	v := VerdictAdmitted
-	return gen.ScannerTicketScanRow{ID: id, Kind: kind, Verdict: v, CountsAsEntry: countsAsEntry, EffectiveAt: foldAt(min),
+	return gen.ScannerTicketScanRow{ID: id, Kind: kind, Verdict: v, Marked: true, CountsAsEntry: countsAsEntry, EffectiveAt: foldAt(min),
 		Gate: "Gate " + kind, ControllerName: "Ann", Undone: undone}
 }
 
@@ -107,14 +126,21 @@ func TestFoldInput(t *testing.T) {
 	a, b, c, d, e := foldID(1), foldID(2), foldID(3), foldID(4), foldID(5)
 	refusedExit := row(e, ScanExit, 4, false, false)
 	refusedExit.Verdict = VerdictRefused
+	refusedExit.Marked = false
+	unmarkedExit := row(foldID(6), ScanExit, 5, false, false)
+	unmarkedExit.Marked = false
+	factExit := row(foldID(7), ScanExit, 6, false, false)
+	factExit.Verdict = VerdictRefused
 	recs := []gen.ScannerTicketScanRow{
 		row(a, ScanEntry, 0, true, false),
 		row(b, ScanExit, 1, false, false),
 		row(c, ScanEntry, 2, true, true), // undone
 		row(d, ScanCheck, 3, false, false),
 		refusedExit,
+		unmarkedExit,
+		factExit,
 	}
-	if got := foldInput(recs, nil, true); len(got) != 2 || got[0].ID != a || !got[0].Entry || got[1].ID != b || !got[1].Exit {
+	if got := foldInput(recs, nil, true); len(got) != 3 || got[0].ID != a || !got[0].Entry || got[1].ID != b || !got[1].Exit || got[2].ID != factExit.ID || !got[2].Exit {
 		t.Fatalf("exit mode on: %+v", got)
 	}
 	if got := foldInput(recs, nil, false); len(got) != 1 || got[0].ID != a {
@@ -227,6 +253,20 @@ func TestDecide(t *testing.T) {
 			w: want{verdict: VerdictAdmitted}},
 
 		// Exit.
+		{name: "offline refused exit does not change state", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineRefused, facts: active, exitMode: true, h: entered, at: foldAt(5)},
+			w: want{verdict: VerdictAdmitted, inside: true}},
+		{name: "legacy route keeps its prior exit behavior", v: verdictInput{kind: ScanExit, offlineVerdict: OfflineRefused, facts: active, exitMode: true, h: entered, at: foldAt(5)},
+			w: want{verdict: VerdictAdmitted, marked: true}},
+		{name: "offline undecided exit does not change state", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineNeedsDecision, facts: active, exitMode: true, h: entered, at: foldAt(5)},
+			w: want{verdict: VerdictAdmitted, inside: true}},
+		{name: "offline exit fact with no earlier entry survives disagreement", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineAdmitted, facts: active, exitMode: true, at: foldAt(5)},
+			w: want{verdict: VerdictRefused, reason: ScanReasonNotInside, marked: true}},
+		{name: "offline exit fact before a later exit is evaluated at its time", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineAdmitted, facts: active, exitMode: true, h: enteredAndOut, at: foldAt(3)},
+			w: want{verdict: VerdictAdmitted, marked: true}},
+		{name: "offline exit fact of cancelled ticket is retained", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineAdmitted, facts: TicketFacts{Status: "cancelled"}, exitMode: true, h: entered, at: foldAt(3)},
+			w: want{verdict: VerdictRefused, reason: ScanReasonCancelled, marked: true}},
+		{name: "offline exit fact while exit disabled leaves current state inside", v: verdictInput{kind: ScanExit, strictExit: true, offlineVerdict: OfflineAdmitted, facts: active, h: entered, at: foldAt(3)},
+			w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, marked: true, inside: true}},
 		{name: "exit without exit mode", v: verdictInput{kind: ScanExit, facts: active, h: entered},
 			w: want{verdict: VerdictRefused, reason: ScanReasonExitDisabled, inside: true}},
 		{name: "exit not inside", v: verdictInput{kind: ScanExit, facts: active, exitMode: true},
@@ -344,5 +384,31 @@ func TestBuildCard(t *testing.T) {
 	c = buildCard(r, true)
 	if c.OrderNumber != nil || c.OrderPosition != nil || c.OrderNotEntered != nil || c.Seat != nil {
 		t.Fatalf("invitation card = %+v", c)
+	}
+}
+
+func TestExitDecisionMismatch(t *testing.T) {
+	ptr := func(s string) *string { return &s }
+	cases := []struct {
+		kind    string
+		offline bool
+		phone   *string
+		verdict string
+		want    bool
+	}{
+		{ScanExit, true, ptr(OfflineAdmitted), VerdictRefused, true},
+		{ScanExit, true, ptr(OfflineRefused), VerdictAdmitted, true},
+		{ScanExit, true, ptr(OfflineAdmitted), VerdictAdmitted, false},
+		{ScanExit, true, ptr(OfflineRefused), VerdictRefused, false},
+		{ScanExit, true, ptr(OfflineNeedsDecision), VerdictAdmitted, false},
+		{ScanExit, true, ptr(OfflineNeedsDecision), VerdictRefused, false},
+		{ScanExit, false, nil, VerdictRefused, false},
+		{ScanEntry, true, ptr(OfflineAdmitted), VerdictRefused, false},
+	}
+	for i, tc := range cases {
+		rec := gen.ScannerScanRow{Kind: tc.kind, Offline: tc.offline, OfflineVerdict: tc.phone, Verdict: tc.verdict}
+		if got := exitDecisionMismatch(rec); got != tc.want {
+			t.Errorf("case %d: got %v, want %v", i, got, tc.want)
+		}
 	}
 }

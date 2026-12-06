@@ -19,6 +19,7 @@ package scannerapp
 //  4. A record without a ticket is inserted without a lock.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -45,9 +46,31 @@ type resolved struct {
 	target *gen.ScannerScanRow
 }
 
+var errScannerFreezePending = errors.New("scannerapp: online decisions frozen")
+
 func recordOne(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks ScanSinks, received time.Time) (ScanResult, error) {
+	var result ScanResult
+	err := inTx(ctx, db, func(tx pgx.Tx) error {
+		var frozen bool
+		if err := tx.QueryRow(ctx, `SELECT public.scanner_freeze_scan_state($1)`, dc.d.OrgID).Scan(&frozen); err != nil {
+			return fmt.Errorf("scannerapp: online freeze barrier: %w", err)
+		}
+		if frozen && in.Offline == nil {
+			return errScannerFreezePending
+		}
+		var err error
+		result, err = recordOneAfterBarrier(ctx, tx, dc, in, sinks, received, frozen)
+		return err
+	})
+	return result, err
+}
+
+func recordOneAfterBarrier(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, sinks ScanSinks, received time.Time, frozen bool) (ScanResult, error) {
 	q := gen.New(db)
 	if prev, err := q.GetScannerScan(ctx, dc.d.ID, in.ScanID); err == nil {
+		if frozen && !prev.Offline {
+			return ScanResult{}, errScannerFreezePending
+		}
 		return replay(ctx, db, dc, in, prev, received)
 	} else if !noRows(err) {
 		return ScanResult{}, fmt.Errorf("scannerapp: read scan: %w", err)
@@ -278,7 +301,7 @@ func insertBare(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec ge
 	if !inserted {
 		return replayStored(ctx, db, dc, in, rec.ReceivedAt)
 	}
-	res := ScanResult{ScanID: in.ScanID, Kind: in.Kind, Verdict: verdict, Reason: reason, TimeSuspect: rec.TimeSuspect}
+	res := ScanResult{ScanID: in.ScanID, Kind: in.Kind, Verdict: verdict, Reason: reason, DecisionMismatch: exitDecisionMismatch(rec), TimeSuspect: rec.TimeSuspect}
 	if rec.TicketID == nil {
 		return res, nil
 	}
@@ -362,7 +385,7 @@ func recordLocked(ctx context.Context, db TxDB, dc deviceCtx, in ScanInput, rec 
 	}
 	res := ScanResult{
 		ScanID: in.ScanID, Kind: in.Kind, Verdict: out.rec.Verdict, Reason: deref(out.rec.Reason),
-		Marked: out.rec.Marked, Conflict: out.conflict, TimeSuspect: out.rec.TimeSuspect,
+		Marked: out.rec.Marked, Conflict: out.conflict, DecisionMismatch: exitDecisionMismatch(out.rec), TimeSuspect: out.rec.TimeSuspect,
 	}
 	res, err = finishResult(ctx, db, dc, res, r.ticketID, out.ruleAt, out.rec.ReceivedAt)
 	if err != nil {
@@ -381,6 +404,7 @@ type verdictInput struct {
 	kind string
 	// offlineVerdict is what the phone decided, "" for a question.
 	offlineVerdict string
+	strictExit     bool
 	// recID and at are the id and the order time (effective_at) of the new
 	// record; ruleAt is the time the rules judge it at (ruleTime).
 	recID  uuid.UUID
@@ -479,6 +503,21 @@ func decide(v verdictInput) verdictOutput {
 			o.countsAsEntry = changes
 		}
 	case ScanExit:
+		// A queued admission is an already completed action. Judge it at its
+		// effective position, not against later records received first.
+		if v.strictExit && v.offlineVerdict == OfflineAdmitted {
+			prior := make([]FoldRecord, 0, len(base))
+			for _, r := range base {
+				if r.At.Before(v.at) || r.At.Equal(v.at) && bytes.Compare(r.ID[:], v.recID[:]) < 0 {
+					prior = append(prior, r)
+				}
+			}
+			legacy := v.h.legacyAt
+			if legacy != nil && legacy.After(v.at) {
+				legacy = nil
+			}
+			before = Fold(prior, legacy)
+		}
 		switch s := StatusReason(v.facts); {
 		case !v.exitMode:
 			refuse(ScanReasonExitDisabled)
@@ -487,7 +526,12 @@ func decide(v verdictInput) verdictOutput {
 		case !before.Inside:
 			refuse(ScanReasonNotInside)
 		default:
-			admit(true)
+			admit(!v.strictExit || v.offlineVerdict == "" || v.offlineVerdict == OfflineAdmitted)
+		}
+		if v.strictExit && v.offlineVerdict == OfflineAdmitted {
+			// The physical action stays in the history even when the server's
+			// evaluation disagrees; its response preserves that disagreement.
+			o.marked = true
 		}
 	case ScanUndo:
 		target := pickUndoTarget(v.h.recs, v.isPass, v.undoTarget)
@@ -511,12 +555,12 @@ func decide(v verdictInput) verdictOutput {
 		skip[*o.target] = true
 	}
 	final := v.h.foldRecords(skip, v.exitMode)
-	exit := v.kind == ScanExit && o.verdict == VerdictAdmitted
+	exit := v.kind == ScanExit && o.marked && v.exitMode
 	if o.countsAsEntry || exit {
 		final = append(final, FoldRecord{ID: v.recID, At: v.at, Entry: o.countsAsEntry, Exit: exit})
 	}
 	o.state = Fold(final, v.h.legacyAt)
-	o.conflict = o.state.Conflicts[v.recID]
+	o.conflict = o.conflict || o.state.Conflicts[v.recID]
 	return o
 }
 
@@ -534,6 +578,14 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	// takes for itself.
 	if err := q.KeyShareScannerSession(ctx, r.sessionID); err != nil {
 		return out, fmt.Errorf("scannerapp: lock session: %w", err)
+	}
+	var exitRevision int64
+	if in.StrictExitReplay {
+		// Hold the session against mode changes until the fact and its
+		// revision-bound receipt commit together.
+		if err := tx.QueryRow(ctx, `SELECT scanner_exit_revision FROM sessions WHERE id=$1 FOR SHARE`, r.sessionID).Scan(&exitRevision); err != nil {
+			return out, fmt.Errorf("scannerapp: lock exit revision: %w", err)
+		}
 	}
 	t, err := q.LockScannerTicket(ctx, r.ticketID)
 	if err != nil {
@@ -577,11 +629,12 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 	rec.TicketID, rec.SessionID = &t.ID, &t.SessionID
 	v := verdictInput{
 		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt, receivedAt: rec.ReceivedAt,
-		facts:    TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
-		gate:     gateFactsOf(dc, rules),
-		exitMode: rules.ScanExitEnabled,
-		isPass:   dc.d.Kind == KindPass,
-		h:        h,
+		strictExit: in.StrictExitReplay,
+		facts:      TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
+		gate:       gateFactsOf(dc, rules),
+		exitMode:   rules.ScanExitEnabled,
+		isPass:     dc.d.Kind == KindPass,
+		h:          h,
 	}
 	if rec.Offline {
 		v.offlineVerdict = in.Offline.Verdict
@@ -632,6 +685,23 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 		used = ProjectUsedAt(h.legacyAt, st)
 		if _, err := q.SetScannerTicketUsedAt(ctx, t.ID, used, rec.ReceivedAt); err != nil {
 			return out, fmt.Errorf("scannerapp: write used_at: %w", err)
+		}
+	}
+	if in.StrictExitReplay && in.Kind == ScanExit && rec.Marked {
+		// Even when the projected ticket state is unchanged, emit a journal
+		// position for this fact. The receipt is written in this transaction:
+		// a failure rolls the entire fact back, leaving the phone's retry safe.
+		if _, err := tx.Exec(ctx, `SELECT scanner_copy_journal_note($1, $2)`, t.SessionID, t.ID); err != nil {
+			return out, fmt.Errorf("scannerapp: note exit receipt: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO scanner_exit_receipts (scan_record_id, journal_xid, journal_id, session_revision)
+			SELECT $1, xid, id, $4 FROM scanner_copy_journal
+			WHERE xid = pg_current_xact_id() AND session_id = $2 AND ticket_id = $3`, rec.ID, t.SessionID, t.ID, exitRevision)
+		if err != nil {
+			return out, fmt.Errorf("scannerapp: store exit receipt: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return out, errors.New("scannerapp: exit receipt journal position missing")
 		}
 	}
 

@@ -11,6 +11,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
@@ -115,18 +117,19 @@ func (e *ma13Env) moreDevice(t *testing.T, org, pass uuid.UUID, label string) (s
 }
 
 type ma13Result struct {
-	ScanID       string         `json:"scan_id"`
-	Kind         string         `json:"kind"`
-	Verdict      string         `json:"verdict"`
-	Reason       *string        `json:"reason"`
-	Marked       bool           `json:"marked"`
-	Replayed     bool           `json:"replayed"`
-	Conflict     bool           `json:"conflict"`
-	TimeSuspect  bool           `json:"time_suspect"`
-	Ticket       map[string]any `json:"ticket"`
-	AllowedGates []string       `json:"allowed_gates"`
-	OpensAt      *time.Time     `json:"opens_at"`
-	FirstEntry   *struct {
+	ScanID           string         `json:"scan_id"`
+	Kind             string         `json:"kind"`
+	Verdict          string         `json:"verdict"`
+	Reason           *string        `json:"reason"`
+	Marked           bool           `json:"marked"`
+	Replayed         bool           `json:"replayed"`
+	Conflict         bool           `json:"conflict"`
+	DecisionMismatch bool           `json:"decision_mismatch"`
+	TimeSuspect      bool           `json:"time_suspect"`
+	Ticket           map[string]any `json:"ticket"`
+	AllowedGates     []string       `json:"allowed_gates"`
+	OpensAt          *time.Time     `json:"opens_at"`
+	FirstEntry       *struct {
 		At             time.Time `json:"at"`
 		Gate           string    `json:"gate"`
 		ControllerName string    `json:"controller_name"`
@@ -773,42 +776,29 @@ func TestScannerAppMA13_ETag(t *testing.T) {
 	}
 }
 
-// (exit) exit_disabled, not_inside, then a real exit and a re-entry.
+// The enabled online path is covered by the mandatory isolated 0238-to-0242 test.
 func TestScannerAppMA13_Exit(t *testing.T) {
 	e := newMA13Env(t)
 	a := e.fixture(t, "A")
 	_, _, tok := e.passDeviceFor(t, a.org, "Gate X", a.session)
-	ticket, code := e.ticket(t, a.org, a.session, a.tier, "X")
-	exit := func() ma13Result {
-		r := ma13Entry(a.session, code)
-		r["kind"] = "exit"
-		return e.one(t, tok, r)
-	}
+	_, code := e.ticket(t, a.org, a.session, a.tier, "X")
+	exit := func() ma13Result { r := ma13Entry(a.session, code); r["kind"] = "exit"; return e.one(t, tok, r) }
 	if r := exit(); r.Verdict != "refused" || r.reason() != "exit_disabled" {
-		t.Fatalf("exit on a date without the mode: %+v", r)
+		t.Fatalf("disabled exit: %+v", r)
 	}
-	var l []ma13Session = e.sessions(t, tok)
-	if len(l) != 1 || l[0].ExitEnabled {
+	if l := e.sessions(t, tok); len(l) != 1 || l[0].ExitEnabled {
 		t.Fatalf("exit_enabled = %+v, want false", l)
 	}
-	e.exec(t, `UPDATE sessions SET scan_exit_enabled = true WHERE id = $1`, a.session)
-	if l = e.sessions(t, tok); !l[0].ExitEnabled {
-		t.Fatalf("exit_enabled stayed false")
+	_, err := e.srv.pgxPool.Exec(t.Context(), `UPDATE sessions SET scan_exit_enabled = true WHERE id = $1`, a.session)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.Message != "scanner mode transition requires verified participant history" {
+		t.Fatalf("mode guard: %v", err)
 	}
-	if r := exit(); r.Verdict != "refused" || r.reason() != "not_inside" {
-		t.Fatalf("exit of a ticket that never entered: %+v", r)
+	if l := e.sessions(t, tok); len(l) != 1 || l[0].ExitEnabled {
+		t.Fatalf("mode changed after rejected update: %+v", l)
 	}
-	if r := e.one(t, tok, ma13Entry(a.session, code)); r.Verdict != "admitted" {
-		t.Fatalf("entry: %+v", r)
-	}
-	if r := exit(); r.Verdict != "admitted" || !r.Marked {
-		t.Fatalf("exit: %+v", r)
-	}
-	if r := e.one(t, tok, ma13Entry(a.session, code)); r.Verdict != "admitted" {
-		t.Fatalf("re-entry after an exit: %+v", r)
-	}
-	if e.usedAt(t, ticket) == nil {
-		t.Fatalf("no used_at")
+	if r := exit(); r.Verdict != "refused" || r.reason() != "exit_disabled" {
+		t.Fatalf("exit after rejected update: %+v", r)
 	}
 }
 

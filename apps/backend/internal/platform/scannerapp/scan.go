@@ -32,6 +32,10 @@ import (
 // nothing is written.
 var ErrInvalidScan = errors.New("scannerapp: invalid scan record")
 
+// ErrScanIdentityMismatch means a scan id was reused for another exit fact.
+// It must never be treated as an acknowledgement of that fact.
+var ErrScanIdentityMismatch = errors.New("scannerapp: scan identity mismatch")
+
 // ScanInput is one record of a batch.
 type ScanInput struct {
 	ScanID     uuid.UUID
@@ -51,6 +55,8 @@ type ScanInput struct {
 	ClockSynced bool
 	// Offline is set for a fact from the queue: what the phone decided.
 	Offline *OfflineDecision
+	// StrictExitReplay is set only by the versioned offline-exit route.
+	StrictExitReplay bool
 }
 
 // OfflineDecision is the decision a phone took without the server.
@@ -121,15 +127,16 @@ func ValidateScan(in ScanInput, deviceKind string) error {
 
 // ScanResult is the answer to one record.
 type ScanResult struct {
-	ScanID      uuid.UUID
-	Kind        string
-	Verdict     string
-	Reason      string
-	Marked      bool
-	Replayed    bool
-	Conflict    bool
-	TimeSuspect bool
-	Ticket      *TicketCard
+	ScanID           uuid.UUID
+	Kind             string
+	Verdict          string
+	Reason           string
+	Marked           bool
+	Replayed         bool
+	Conflict         bool
+	DecisionMismatch bool
+	TimeSuspect      bool
+	Ticket           *TicketCard
 	// FirstEntry is set for already_used.
 	FirstEntry *FirstEntry
 	// AllowedGates is set for wrong_gate (never nil then).
@@ -275,14 +282,54 @@ func strPtr(s string) *string {
 // reason and marked; the current conflict and time_suspect; the current card,
 // counters and details.
 func replay(ctx context.Context, db gen.DBTX, dc deviceCtx, in ScanInput, prev gen.ScannerScanRow, now time.Time) (ScanResult, error) {
+	if in.StrictExitReplay {
+		code, ok := StoredScanCode(in.Code)
+		if prev.Kind != in.Kind || !ok || code == nil || prev.Code == nil || *code != *prev.Code ||
+			!in.ScannedAt.UTC().Truncate(time.Microsecond).Equal(prev.ScannedAt) ||
+			in.ClockSynced != prev.ClockSynced || (in.Offline != nil) != prev.Offline ||
+			(in.Offline != nil && (prev.OfflineVerdict == nil || in.Offline.Verdict != *prev.OfflineVerdict || in.Offline.Reason != deref(prev.OfflineReason))) {
+			return ScanResult{}, ErrScanIdentityMismatch
+		}
+		// A ticket-bound record must still name that date. A bare record has
+		// no persisted session scope, so a replay cannot prove its identity.
+		if prev.SessionID == nil {
+			return ScanResult{}, ErrScanIdentityMismatch
+		}
+		found := false
+		for _, id := range in.SessionIDs {
+			if id == *prev.SessionID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ScanResult{}, ErrScanIdentityMismatch
+		}
+	}
 	res := ScanResult{
 		ScanID: in.ScanID, Kind: in.Kind, Verdict: prev.Verdict, Reason: deref(prev.Reason),
-		Marked: prev.Marked, Replayed: true, Conflict: prev.Conflict, TimeSuspect: prev.TimeSuspect,
+		Marked: prev.Marked, Replayed: true, Conflict: prev.Conflict, DecisionMismatch: exitDecisionMismatch(prev), TimeSuspect: prev.TimeSuspect,
 	}
 	if prev.TicketID == nil {
 		return res, nil
 	}
 	return finishResult(ctx, db, dc, res, *prev.TicketID, ruleTime(prev.Offline, prev.ReceivedAt, prev.EffectiveAt), now)
+}
+
+// exitDecisionMismatch is derived from the stored record, so a replay cannot
+// change the original result by supplying different request fields.
+func exitDecisionMismatch(rec gen.ScannerScanRow) bool {
+	if rec.Kind != ScanExit || !rec.Offline || rec.OfflineVerdict == nil {
+		return false
+	}
+	switch *rec.OfflineVerdict {
+	case OfflineAdmitted:
+		return rec.Verdict == VerdictRefused
+	case OfflineRefused:
+		return rec.Verdict == VerdictAdmitted
+	default:
+		return false
+	}
 }
 
 // ruleTime is the time the rules judge a record at: the server time for a
@@ -503,7 +550,7 @@ func foldInput(recs []gen.ScannerTicketScanRow, skip map[uuid.UUID]bool, exitMod
 			continue
 		}
 		fr := FoldRecord{ID: r.ID, At: r.EffectiveAt, Entry: r.CountsAsEntry,
-			Exit: exitMode && r.Kind == ScanExit && r.Verdict == VerdictAdmitted}
+			Exit: exitMode && r.Kind == ScanExit && r.Marked}
 		if fr.Entry || fr.Exit {
 			out = append(out, fr)
 		}

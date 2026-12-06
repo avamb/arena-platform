@@ -86,16 +86,23 @@ type TxDB interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
+type tokenDigest string
+
+func (tokenDigest) String() string { return "[redacted]" }
+
 // Device is an authenticated scanner device.
 type Device struct {
-	ID         uuid.UUID
-	OrgID      uuid.UUID
-	UserID     *uuid.UUID
-	PassID     *uuid.UUID
-	Kind       string // KindOrganizer | KindPass
-	Label      string
-	Platform   string
-	LastSeenAt *time.Time
+	ID     uuid.UUID
+	OrgID  uuid.UUID
+	UserID *uuid.UUID
+	PassID *uuid.UUID
+	// authTokenHash binds subsequent checks to the credential authenticated by
+	// middleware. It is not exported or serialized.
+	authTokenHash tokenDigest
+	Kind          string // KindOrganizer | KindPass
+	Label         string
+	Platform      string
+	LastSeenAt    *time.Time
 	// ControllerName is the name typed when a pass device was paired.
 	ControllerName string
 	// PairConfirmed is false from a refresh until the device first uses the
@@ -108,6 +115,14 @@ type Device struct {
 	PassClosedAt    *time.Time
 	PassUploadUntil *time.Time
 }
+
+// String deliberately omits credential digests, including for fmt %+v and
+// structured logging fallbacks that otherwise expose unexported fields.
+func (d Device) String() string {
+	return fmt.Sprintf("Device{ID:%s OrgID:%s Kind:%s}", d.ID, d.OrgID, d.Kind)
+}
+
+func (d Device) GoString() string { return d.String() }
 
 // Me is what a device is told about itself.
 type Me struct {
@@ -173,6 +188,7 @@ func Authenticate(ctx context.Context, db gen.DBTX, raw string, now time.Time) (
 	if !row.AccessExpiresAt.After(now) {
 		return Device{}, ErrExpired
 	}
+	d.authTokenHash = tokenDigest(HashToken(raw))
 	return d, nil
 }
 

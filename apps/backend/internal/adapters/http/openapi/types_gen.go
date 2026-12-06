@@ -19629,6 +19629,9 @@ type ScannerAppScanResult struct {
 	// Counters The counters of the ticket's date after the record; null when no ticket was found.
 	Counters *ScannerAppScanCounters `json:"counters"`
 
+	// DecisionMismatch For an offline exit, true when the server's assessment differs from the phone's admitted or refused decision; absent or false otherwise. A needs_decision result is not a binary decision.
+	DecisionMismatch *bool `json:"decision_mismatch,omitempty"`
+
 	// FirstEntry For `already_used`, the first pass; otherwise null.
 	FirstEntry *ScannerAppScanFirstEntry `json:"first_entry"`
 
@@ -19659,7 +19662,7 @@ type ScannerAppScanResult struct {
 	// TimeSuspect True when the time of the record is not trusted.
 	TimeSuspect bool `json:"time_suspect"`
 
-	// Verdict `admitted` (the record is accepted and the state changed) or `refused` (see `reason`).
+	// Verdict The server's assessment: `admitted` or `refused` (see `reason`). For offline records, use `marked` for the action already taken by the phone.
 	Verdict string `json:"verdict"`
 }
 
@@ -19721,6 +19724,9 @@ type ScannerAppSession struct {
 	// ExitEnabled True when the date records exits; the app shows the exit mode only then.
 	ExitEnabled bool `json:"exit_enabled"`
 
+	// OfflineExitV1 Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported.
+	OfflineExitV1 *bool `json:"offline_exit_v1,omitempty"`
+
 	// SessionId Id of the date.
 	SessionId openapi_types.UUID `json:"session_id"`
 
@@ -19780,6 +19786,9 @@ type ScannerAppSessionOne struct {
 
 	// ExitEnabled True when the date records exits.
 	ExitEnabled bool `json:"exit_enabled"`
+
+	// OfflineExitV1 Offline exit protocol availability. This server always returns false until the full device-bound protocol is implemented. Absence also means unsupported.
+	OfflineExitV1 *bool `json:"offline_exit_v1,omitempty"`
 
 	// ServerTime The server time, in UTC.
 	ServerTime time.Time `json:"server_time"`
@@ -30018,6 +30027,9 @@ type PairScannerAppDeviceJSONRequestBody = ScannerAppPairRequest
 
 // RecordScannerAppScansJSONRequestBody defines body for RecordScannerAppScans for application/json ContentType.
 type RecordScannerAppScansJSONRequestBody = ScannerAppScanBatch
+
+// RecordScannerAppOfflineExitsV1JSONRequestBody defines body for RecordScannerAppOfflineExitsV1 for application/json ContentType.
+type RecordScannerAppOfflineExitsV1JSONRequestBody = ScannerAppScanBatch
 
 // RefreshScannerAppTokenJSONRequestBody defines body for RefreshScannerAppToken for application/json ContentType.
 type RefreshScannerAppTokenJSONRequestBody = ScannerAppRefreshRequest

@@ -263,6 +263,42 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 	return sc, nil
 }
 
+// CheckCopyAccess applies the same scope check before disclosing whether a
+// session is frozen. The copy operation checks the scope again in its own
+// snapshot; this preflight never replaces that check.
+func CheckCopyAccess(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) error {
+	_, err := loadCopyScope(ctx, db, d, sessionID, now)
+	return err
+}
+
+// CopyFreezeState checks scope and freeze in one transaction. The pass and
+// session locks match the normal scope writers, so the two checks cannot
+// observe different committed scope states.
+func CopyFreezeState(ctx context.Context, db TxDB, d Device, sessionID uuid.UUID, now time.Time) (bool, error) {
+	var frozen bool
+	err := inTx(ctx, db, func(tx pgx.Tx) error {
+		if _, nested := db.(pgx.Tx); nested {
+			return errors.New("copy freeze check requires a fresh transaction")
+		}
+		if _, err := tx.Exec(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
+			return err
+		}
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT public.scanner_copy_freeze_state($1,$2,$3,$4,$5,$6,$7,$8)`, d.OrgID, d.ID, devicePass(d), d.UserID, sessionID, string(d.authTokenHash), now.Add(-OrganizerSessionsPast), now).Scan(&status); err != nil {
+			return err
+		}
+		if status != "open" && status != "frozen" {
+			return ErrSessionNotFound
+		}
+		if _, err := loadCopyScope(ctx, tx, d, sessionID, now); err != nil {
+			return err
+		}
+		frozen = status == "frozen"
+		return nil
+	})
+	return frozen, err
+}
+
 // validUntil is the end of the life of a copy answered at now.
 func (s copyScope) validUntil(now time.Time) time.Time {
 	return CopyValidUntil(now, s.passUntil)
