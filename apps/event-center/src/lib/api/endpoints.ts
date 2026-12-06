@@ -1518,6 +1518,29 @@ export function setTicketVip(orgId: string, ticketId: string, vip: boolean): Pro
   });
 }
 
+// ─── The message for the door controller ──────────────────────────────────────
+
+/** Whose message: an order or one ticket. The ticket's message replaces the order's one at the door. */
+export type ScannerMessageTarget = { kind: "order"; id: string } | { kind: "ticket"; id: string };
+
+/** Reads the message (`ticket.update`, the same right as the write). */
+export function fetchScannerMessage(orgId: string, target: ScannerMessageTarget): Promise<{ message: string | null }> {
+  return call<{ message: string | null }>(
+    target.kind === "order"
+      ? { route: API.orderScannerMessage, params: { org_id: orgId, order_id: target.id } }
+      : { route: API.ticketScannerMessage, params: { org_id: orgId, ticket_id: target.id } },
+  );
+}
+
+/** Sets the message, or removes it with `null`. At most 500 characters. */
+export function saveScannerMessage(orgId: string, target: ScannerMessageTarget, message: string | null): Promise<void> {
+  return call<void>(
+    target.kind === "order"
+      ? { route: API.orderScannerMessageSave, params: { org_id: orgId, order_id: target.id }, body: { message } }
+      : { route: API.ticketScannerMessageSave, params: { org_id: orgId, ticket_id: target.id }, body: { message } },
+  );
+}
+
 // 2-3: statistics of the event's hosted page. The window is the API's default
 // (the last 30 days, ending today in the venue's zone).
 export function fetchPageStats(orgId: string, eventId: string): Promise<PageStatsResponse> {

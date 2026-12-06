@@ -24096,7 +24096,7 @@ components:
 
     ScannerPassList:
       type: object
-      required: [passes]
+      required: [passes, sectors_enabled]
       description: Controller passes of an organization, newest first, at most 100.
       properties:
         passes:
@@ -24104,6 +24104,11 @@ components:
           description: The passes, turned-off ones included.
           items:
             $ref: "#/components/schemas/ScannerPass"
+        sectors_enabled:
+          type: boolean
+          description: |
+            True when this server accepts `sector_keys` in the dates of a
+            pass. When false, a request with `sector_keys` is refused.
 
     ScannerPassCreateResponse:
       type: object

@@ -307,7 +307,8 @@ func (h *Handler) HandleCreatePass(w http.ResponseWriter, r *http.Request) {
 
 // HandleListPasses serves GET /v1/organizations/{org_id}/scanner/passes
 // (?event_id= keeps the passes with a session of that event): up to 100,
-// newest first, turned-off ones included. 200 {passes: [...]}.
+// newest first, turned-off ones included. 200 {passes: [...],
+// sectors_enabled: bool}.
 func (h *Handler) HandleListPasses(w http.ResponseWriter, r *http.Request) {
 	orgID, _, ok := h.passCaller(w, r)
 	if !ok {
@@ -332,7 +333,7 @@ func (h *Handler) HandleListPasses(w http.ResponseWriter, r *http.Request) {
 	for _, p := range list {
 		out = append(out, buildPass(p))
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{"passes": out})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"passes": out, "sectors_enabled": scannerapp.SectorsEnabled()})
 }
 
 // HandleGetPass serves GET /v1/organizations/{org_id}/scanner/passes/{pass_id}.

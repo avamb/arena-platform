@@ -36638,6 +36638,11 @@ export interface components {
         ScannerPassList: {
             /** @description The passes, turned-off ones included. */
             passes: components["schemas"]["ScannerPass"][];
+            /**
+             * @description True when this server accepts `sector_keys` in the dates of a
+             *     pass. When false, a request with `sector_keys` is refused.
+             */
+            sectors_enabled: boolean;
         };
         /** @description A new controller pass and its pairing link. */
         ScannerPassCreateResponse: {

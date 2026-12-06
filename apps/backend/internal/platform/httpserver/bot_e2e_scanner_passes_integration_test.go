@@ -60,6 +60,264 @@ func scPair(t *testing.T, api *httptest.Server, code, label, controller string) 
 	return res.StatusCode, buf.String()
 }
 
+// scButtons are the buttons of the newest message of the chat whose keyboard
+// holds the given one.
+func scButtons(tg *stubTelegram, chat int64, with string) []string {
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	newest := 0
+	var out []string
+	for id, m := range tg.msgs {
+		if m.chat == chat && id > newest && scContains(m.data, with) {
+			newest, out = id, append([]string(nil), m.data...)
+		}
+	}
+	return out
+}
+
+func scContains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// The entrance limit of a pass (spec 69, 5.6): the advice for a second door,
+// one press to the categories, a date without a marked category is refused,
+// the limit is changed back on the card; sectors appear only with the server's
+// flag.
+func TestBotE2E_ScannerPassEntranceLimit(t *testing.T) {
+	t.Setenv("SCANNER_SECTORS_ENABLED", "")
+	pool := onboardingIntegrationPool(t)
+	f := newBotInviteFixture(t, pool)
+	srv := buildBotIntegrationServer(t, pool)
+	api := httptest.NewServer(srv.router)
+	defer api.Close()
+	ctx := context.Background()
+	seed := seedPromoOrg(t, pool, f.orgID)
+	plan, version := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		// Before the seed's cleanup (LIFO): the passes, then the hall plan.
+		for _, q := range []struct {
+			sql string
+			arg uuid.UUID
+		}{
+			{`DELETE FROM scanner_pairing_codes WHERE org_id = $1`, f.orgID},
+			{`DELETE FROM scanner_passes WHERE org_id = $1`, f.orgID},
+			{`UPDATE sessions SET seating_plan_version_id = NULL WHERE seating_plan_version_id = $1`, version},
+			{`DELETE FROM seating_plan_versions WHERE id = $1`, version},
+			{`DELETE FROM seating_plans WHERE id = $1`, plan},
+		} {
+			if _, err := pool.Exec(context.Background(), q.sql, q.arg); err != nil {
+				t.Logf("scanner entrance cleanup: %s: %v", q.sql, err)
+			}
+		}
+	})
+	// A VIP category on the first two dates of event A, none on the third.
+	vips := []uuid.UUID{uuid.New(), uuid.New()}
+	for i, id := range vips {
+		seed.exec(`INSERT INTO ticket_tiers (id, session_id, name, pricing_mode, price_amount, currency, capacity, unit_seq, is_open, sort_order)
+		           VALUES ($1, $2, 'VIP', 'fixed', 9000, 'EUR', 10, 2, true, 1)`, id, seed.sessA[i])
+	}
+	linkECBotUser(t, f, srv, scManagerTG, "manager")
+
+	tg := newStubTelegram(t)
+	startPromoTestBot(t, pool, api, tg)
+	manager := ecDriver{t, tg, scManagerTG}
+	ev, evB := seed.eventA.String(), seed.eventB.String()
+
+	count := func(sql string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, sql, args...).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return n
+	}
+	passOf := func(label string) uuid.UUID {
+		t.Helper()
+		var id uuid.UUID
+		if err := pool.QueryRow(ctx, `SELECT id FROM scanner_passes WHERE org_id = $1 AND label = $2`, f.orgID, label).Scan(&id); err != nil {
+			t.Fatalf("the pass %q was not made: %v", label, err)
+		}
+		return id
+	}
+
+	// ── the first door: the line and the button, no advice ────────────────────
+	manager.press("sp:n:"+ev, "Назовите новый пропуск")
+	manager.say("Первый вход", "Включено дат: 3")
+	first := manager.press("sp:nx", "Сколько телефонов")
+	if !strings.Contains(first, "Вход: все категории") || strings.Contains(first, "💡") {
+		t.Errorf("phones screen of the first pass:\n%s", first)
+	}
+	if b := scButtons(tg, scManagerTG, "sp:d:2"); !scContains(b, "sp:cg") || b[0] == "sp:cg" {
+		t.Errorf("buttons of the first pass: %q", b)
+	}
+	manager.press("sp:d:2", "готов")
+
+	// ── the second door: the advice, and the way to the categories first ──────
+	manager.press("sp:n:"+ev, "Назовите новый пропуск")
+	manager.say("VIP вход", "Включено дат: 3")
+	manager.press("sp:nx", "единственное средство от двойного прохода")
+	if b := scButtons(tg, scManagerTG, "sp:d:2"); len(b) == 0 || b[0] != "sp:cg" {
+		t.Fatalf("the limit button must come first: %q", b)
+	}
+	manager.press("sp:cg", "Отметьте категории")
+	if b := scButtons(tg, scManagerTG, "sp:ok"); !scContains(b, "sp:c:1") || scContains(b, "sp:sm") {
+		t.Fatalf("category screen without sectors: %q", b)
+	}
+	manager.press("sp:c:1", "Вход: категории VIP")
+	manager.press("sp:ok", "нет ни одной отмеченной категории") // the third date has no VIP
+	if n := count(`SELECT count(*) FROM scanner_passes WHERE org_id = $1`, f.orgID); n != 1 {
+		t.Fatalf("a refused choice made a pass: %d", n)
+	}
+	manager.press("sp:bk", "Вход: все категории")
+	manager.press("sp:t:-1", "Включено дат: 3")
+	manager.press("sp:t:2", "Включено дат: 2")
+	manager.press("sp:nx", "Сколько телефонов")
+	manager.press("sp:cg", "Отметьте категории")
+	manager.press("sp:c:1", "Вход: категории VIP")
+	manager.press("sp:ok", "Сколько телефонов")
+	// The third date comes back: the VIP mark does not fit and is not dropped.
+	manager.press("sp:t:-1", "Включено дат: 2")
+	manager.press("sp:t:2", "Включено дат: 3")
+	manager.press("sp:nx", "нет ни одной отмеченной категории")
+	manager.press("sp:bk", "Включено дат: 3")
+	manager.press("sp:t:2", "Включено дат: 2")
+	ready := manager.press("sp:nx", "Сколько телефонов")
+	if !strings.Contains(ready, "Вход: категории VIP") || strings.Contains(ready, "💡") {
+		t.Errorf("phones screen with a limit:\n%s", ready)
+	}
+	made := manager.press("sp:d:1", "готов")
+	if !strings.Contains(made, "Вход: категории VIP") {
+		t.Errorf("card of the new pass:\n%s", made)
+	}
+	vipPass := passOf("VIP вход")
+	pid := vipPass.String()
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND NOT all_tiers`, vipPass); n != 2 {
+		t.Fatalf("limited dates = %d, want 2", n)
+	}
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1`, vipPass); n != 2 {
+		t.Fatalf("dates = %d, want 2", n)
+	}
+	for i, tier := range vips {
+		if n := count(`SELECT count(*) FROM scanner_pass_tiers WHERE pass_id = $1 AND session_id = $2 AND tier_id = $3`, vipPass, seed.sessA[i], tier); n != 1 {
+			t.Fatalf("date %d does not carry its VIP category", i)
+		}
+	}
+	if n := count(`SELECT count(*) FROM scanner_pass_tiers WHERE pass_id = $1`, vipPass); n != 2 {
+		t.Fatalf("category rows = %d, want 2", n)
+	}
+
+	// ── change it on the card: back to every category ─────────────────────────
+	manager.press("sp:v:"+pid, "Вход: категории VIP")
+	if !tg.waitButton(scManagerTG, "sp:en:"+pid, 3*time.Second) {
+		t.Fatal("the card has no button for the entrance")
+	}
+	manager.press("sp:en:"+pid, "Вход: категории VIP")
+	manager.press("sp:ca", "Вход: все категории")
+	manager.press("sp:ok", "Вход изменён")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND all_tiers`, vipPass); n != 2 {
+		t.Fatalf("open dates = %d, want 2", n)
+	}
+	if n := count(`SELECT count(*) FROM scanner_pass_tiers WHERE pass_id = $1`, vipPass); n != 0 {
+		t.Fatalf("category rows left: %d", n)
+	}
+
+	// A pass whose categories are gone is not opened by "Done" alone.
+	seed.exec(`UPDATE scanner_pass_sessions SET all_tiers = false WHERE pass_id = $1`, vipPass)
+	manager.press("sp:en:"+pid, "никого не пропускает")
+	manager.press("sp:ok", "Отметьте хотя бы один пункт")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND all_tiers`, vipPass); n != 0 {
+		t.Fatalf("Done alone opened %d shut dates", n)
+	}
+
+	// ── a limit stays on screen when the new dates give no other choice ───────
+	// The third date gets only VIP; the first has VIP and another category.
+	seed.exec(`UPDATE ticket_tiers SET name = 'VIP' WHERE session_id = $1`, seed.sessA[2])
+	manager.press("sp:n:"+ev, "Назовите новый пропуск")
+	manager.say("Только VIP", "Включено дат: 3")
+	manager.press("sp:t:1", "Включено дат: 2")
+	manager.press("sp:t:2", "Включено дат: 1")
+	manager.press("sp:nx", "Сколько телефонов")
+	manager.press("sp:cg", "Отметьте категории")
+	manager.press("sp:c:1", "Вход: категории VIP")
+	manager.press("sp:ok", "Сколько телефонов")
+	manager.press("sp:t:-1", "Включено дат: 1")
+	manager.press("sp:t:2", "Включено дат: 2")
+	manager.press("sp:t:0", "Включено дат: 1")
+	only := manager.press("sp:nx", "Сколько телефонов")
+	if !strings.Contains(only, "Вход: категории VIP") {
+		t.Errorf("the limit is not shown:\n%s", only)
+	}
+	if b := scButtons(tg, scManagerTG, "sp:d:2"); !scContains(b, "sp:cg") {
+		t.Errorf("no button for the limit that is set: %q", b)
+	}
+	manager.press("sp:d:1", "готов")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND session_id = $2 AND NOT all_tiers`, passOf("Только VIP"), seed.sessA[2]); n != 1 {
+		t.Fatalf("the VIP-only date is not limited: %d", n)
+	}
+
+	// ── a hall with sectors, and the flag off: nothing to choose ──────────────
+	seed.exec(`INSERT INTO seating_plans (id, venue_id, owner_org_id, name, plan_type, status) VALUES ($1, $2, $3, 'Bot sectors', 'assigned_seats', 'active')`, plan, seed.venue, f.orgID)
+	seed.exec(`INSERT INTO seating_plan_versions (id, seating_plan_id, version_number, geometry, geometry_checksum, capacity_seated) VALUES ($1, $2, 1, $3::jsonb, $4, 2)`,
+		version, plan, `{"sections":[{"key":"k-balcony","name":"Балкон","rows":[{"key":"r","name":"1","seats":[{"key":"b:1","number":"1"}]}]},{"key":"k-parter","name":"Партер","rows":[{"key":"r","name":"1","seats":[{"key":"p:1","number":"1"}]}]}]}`, version.String())
+	seed.exec(`UPDATE sessions SET seating_plan_version_id = $2 WHERE id = $1`, seed.sessB, version)
+
+	manager.press("sp:n:"+evB, "Назовите новый пропуск")
+	manager.say("Без секторов", "Включено дат: 1")
+	manager.press("sp:nx", "Сколько телефонов")
+	if b := scButtons(tg, scManagerTG, "sp:d:2"); scContains(b, "sp:cg") {
+		t.Errorf("one category and no sector flag, but a limit is offered: %q", b)
+	}
+	manager.press("sp:d:2", "готов")
+	open := passOf("Без секторов").String()
+	manager.press("sp:en:"+open, "Отметьте категории")
+	if b := scButtons(tg, scManagerTG, "sp:ok"); scContains(b, "sp:sm") || scContains(b, "sp:cm") {
+		t.Errorf("sectors offered with the flag off: %q", b)
+	}
+
+	// ── the flag on: a pass for one sector ────────────────────────────────────
+	t.Setenv("SCANNER_SECTORS_ENABLED", "true")
+	manager.press("sp:n:"+evB, "Назовите новый пропуск")
+	manager.say("Балкон", "Включено дат: 1")
+	manager.press("sp:nx", "единственное средство")
+	manager.press("sp:cg", "Билет без места проходит")
+	manager.press("sp:c:0", "Вход: секторы Балкон")
+	manager.press("sp:ok", "Сколько телефонов")
+	card := manager.press("sp:d:1", "готов")
+	if !strings.Contains(card, "Вход: секторы Балкон") {
+		t.Errorf("card of the sector pass:\n%s", card)
+	}
+	sectorPass := passOf("Балкон")
+	var storedVersion uuid.UUID
+	var keys []string
+	if err := pool.QueryRow(ctx, `SELECT sector_plan_version_id, sector_keys FROM scanner_pass_sessions WHERE pass_id = $1 AND session_id = $2`, sectorPass, seed.sessB).Scan(&storedVersion, &keys); err != nil {
+		t.Fatalf("sector columns: %v", err)
+	}
+	if storedVersion != version || len(keys) != 1 || keys[0] != "k-balcony" {
+		t.Fatalf("stored sectors: %s %q", storedVersion, keys)
+	}
+	manager.press("sp:en:"+sectorPass.String(), "Вход: секторы Балкон")
+	// A switch of the mode drops the marks: "Done" alone opens nothing.
+	switched := manager.press("sp:cm", "Ничего не отмечено")
+	if strings.Contains(switched, "никого не пропускает") {
+		t.Errorf("a switch of the mode says the categories are gone:\n%s", switched)
+	}
+	manager.press("sp:ok", "Отметьте хотя бы один пункт")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND sector_plan_version_id = $2 AND sector_keys = ARRAY['k-balcony']`, sectorPass, version); n != 1 {
+		t.Fatal("Done after a switch of the mode changed the stored limit")
+	}
+	manager.press("sp:sm", "Билет без места проходит")
+	manager.press("sp:c:1", "Вход: секторы Партер")
+	manager.press("sp:ok", "Вход изменён")
+	if n := count(`SELECT count(*) FROM scanner_pass_sessions WHERE pass_id = $1 AND sector_keys = ARRAY['k-parter']`, sectorPass); n != 1 {
+		t.Fatal("the sector was not changed")
+	}
+}
+
 // scHasButton reports whether any message of the chat carries the button.
 func scHasButton(tg *stubTelegram, chat int64, data string) bool {
 	tg.mu.Lock()

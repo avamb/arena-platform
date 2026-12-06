@@ -271,6 +271,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 * A "writes nothing" test must count rows it can att…
 * runWorkerJob (auth_email_integration_test.go) clos…
 * The httpserver package takes 6 to 10 minutes under the race detector: the CI Unit job runs go test with -timeout=20m
+* The Docker VM clock can run ahead of Windows: TestWebLink_...SignOutEverywhere then fails on this host, check it in a golang container
 
 ### [Database, schema and transactions](docs/agents/db-schema-transactions.md)
 
@@ -607,6 +608,7 @@ Order lists and cards, resend, invitations (bot and web), MACS and door scan eve
 * Scanner app scans live in scanner_scans, not scan_events; the derived state is projected into tickets.used_at of an ACTIVE ticket, undo touches only app records (0230)
 * The scanner copy journal is written by DB triggers and read below pg_snapshot_xmin; never add a code path or FK to it (0231)
 * The scanner hint socket polls the journal by xmin (no NOTIFY on the sales path); its LISTEN needs a direct DSN behind a transaction-mode pooler: SCANNER_LISTEN_DATABASE_URL (0232)
+* An empty category list of a controller pass means EVERY category; clients learn about sectors from sectors_enabled of the passes list (MA-19)
 
 ### [Web event center: foundations](docs/agents/web-event-center-core.md)
 
