@@ -275,9 +275,6 @@ export function renderEvent(
   meta.className = 'asa-hero-meta';
   const metaParts: string[] = [];
   const when = formatEventWhen(data.event, locale);
-  if (when) {
-    metaParts.push(when);
-  }
   const doors = formatEventDoors(data.event, locale);
   if (doors) {
     metaParts.push(doors);
@@ -288,8 +285,16 @@ export function renderEvent(
   if (data.event.age_rating) {
     metaParts.push(data.event.age_rating);
   }
+  if (when) {
+    const strong = document.createElement('strong');
+    strong.className = 'asa-hero-when';
+    strong.textContent = when;
+    meta.appendChild(strong);
+  }
   if (metaParts.length > 0) {
-    meta.textContent = metaParts.join(' · ');
+    meta.append(`${when ? ' · ' : ''}${metaParts.join(' · ')}`);
+  }
+  if (meta.hasChildNodes()) {
     heroBody.appendChild(meta);
   }
 

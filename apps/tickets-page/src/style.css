@@ -354,6 +354,17 @@ a {
   font-size: 0.95rem;
 }
 
+.asa-hero-when {
+  color: var(--asa-text-primary);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+/* The hosted page has its own footer: no platform line inside the widget. */
+arena-tickets {
+  --arena-platform-badge: none;
+}
+
 .asa-hero-description {
   /* Formatted by lib/richtext.ts: paragraphs, bold, italic and bullet lists. */
   color: var(--asa-text-secondary);
