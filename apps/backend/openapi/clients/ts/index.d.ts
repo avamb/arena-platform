@@ -25817,6 +25817,14 @@ export interface components {
              */
             first_session_doors_at?: string | null;
             /**
+             * @description True when at least one date of the event is sold on a hall plan
+             *     (not cancelled, sold by the platform, not general admission). The
+             *     tickets page picks its desktop layout from it. Present on the
+             *     single-event page only; absent means unknown.
+             * @example false
+             */
+            has_seat_map?: boolean;
+            /**
              * @description Opaque feed token the event is published through — the same
              *     value `HostedPageResponse.feed_token` carries for that event on
              *     its own page. Present ONLY on the items of

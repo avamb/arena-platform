@@ -1310,6 +1310,104 @@ arena-tickets {
   }
 }
 
+/* ── Event page with a poster and no seat map, desktop only ───────────────
+   Two even columns inside the page's usual box. Left: poster, then the seller.
+   Right (.asa-column): title, date and venue, short description, purchase
+   widget, materials. The right column spans both left rows and the flexible
+   last one takes its extra height, so the seller stays under the poster. The
+   widget is not asked for its wide layout: that one serves the seat map. */
+.asa-desc-toggle {
+  display: none;
+}
+
+@media (min-width: 1000px) {
+  .asa-main--split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto 1fr;
+    column-gap: 40px;
+    align-content: start;
+  }
+
+  .asa-main--split > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .asa-main--split > .asa-back-link {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .asa-main--split > .asa-hero {
+    grid-row: 2;
+    padding-top: 12px;
+  }
+
+  .asa-main--split .asa-hero-image {
+    max-height: max(520px, calc(100vh - 140px));
+    margin-block: 0;
+  }
+
+  .asa-main--split > .asa-seller {
+    grid-row: 3;
+    align-self: start;
+  }
+
+  .asa-main--split > .asa-column {
+    grid-column: 2;
+    grid-row: 2 / -1;
+    padding-top: 12px;
+  }
+
+  .asa-main--split .asa-hero-description {
+    margin-bottom: 20px;
+  }
+
+  .asa-main--split .asa-hero-description--clamp:not(.asa-hero-description--open) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+  }
+
+  .asa-main--split .asa-desc-toggle:not([hidden]) {
+    display: inline-block;
+    margin: -14px 0 20px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--asa-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* The widget draws its own frame in every state: no second card around it. */
+  .asa-main--split .asa-widget-wrap {
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .asa-main--split .asa-widget-wrap arena-tickets {
+    display: block;
+    border-radius: var(--asa-radius);
+  }
+
+  /* The checkout (and the payment form in it) must cover the cookie banner
+     (1000) and the dialogs (1100), as in the seat map layout. */
+  .asa-main--split .asa-widget-wrap:has(arena-tickets[data-cart-open]),
+  .asa-main--split .asa-widget-wrap:has(arena-tickets[data-map-expanded]) {
+    position: relative;
+    z-index: 1200;
+  }
+}
+
 /* "Buy tickets" bar of a single event page (buy-bar.ts), narrow screens only.
    Under the cookie banner and the dialogs (1000+); the banner moves up above
    it. The body reserves its height so the footer's last line stays reachable,

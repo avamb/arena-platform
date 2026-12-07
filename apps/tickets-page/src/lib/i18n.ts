@@ -45,6 +45,9 @@ export interface PageStrings {
   backToPromoter: string;
   /** Prefix of the doors-open time ("Doors open 19:30"). */
   doorsOpen: string;
+  /** Opens and closes a clamped description (two-column desktop page). */
+  readMore: string;
+  showLess: string;
   /** Legal block (who sells, who organizes). "Seller" and "Organizer" are two
    * different roles and their wording must never read as the same one. */
   sellerLabel: string;
@@ -182,6 +185,8 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     eventPast: 'Took place',
     backToPromoter: 'All dates',
     doorsOpen: 'Doors open',
+    readMore: 'Read more',
+    showLess: 'Show less',
     sellerLabel: 'Seller',
     organizerLabel: 'Organizer',
     registrationNo: 'Registration no.',
@@ -297,6 +302,8 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     eventPast: 'Уже прошло',
     backToPromoter: 'Все даты',
     doorsOpen: 'Вход с',
+    readMore: 'Читать дальше',
+    showLess: 'Свернуть',
     sellerLabel: 'Продавец',
     organizerLabel: 'Организатор',
     registrationNo: 'Регистрационный номер',
@@ -412,6 +419,8 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     eventPast: 'Již proběhlo',
     backToPromoter: 'Všechny termíny',
     doorsOpen: 'Vstup od',
+    readMore: 'Číst dál',
+    showLess: 'Sbalit',
     sellerLabel: 'Prodávající',
     organizerLabel: 'Pořadatel',
     registrationNo: 'Registrační číslo',
@@ -527,6 +536,8 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     eventPast: 'כבר התקיים',
     backToPromoter: 'כל התאריכים',
     doorsOpen: 'פתיחת דלתות',
+    readMore: 'להמשך קריאה',
+    showLess: 'להציג פחות',
     sellerLabel: 'מוכר',
     organizerLabel: 'מארגן',
     registrationNo: 'מספר רישום',
@@ -642,6 +653,8 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     eventPast: 'Ya se celebró',
     backToPromoter: 'Todas las fechas',
     doorsOpen: 'Apertura de puertas',
+    readMore: 'Leer más',
+    showLess: 'Mostrar menos',
     sellerLabel: 'Vendedor',
     organizerLabel: 'Organizador',
     registrationNo: 'N.º de registro',

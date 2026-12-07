@@ -10681,6 +10681,12 @@ type HostedPageEvent struct {
 	// configured.
 	FirstSessionTimezone *string `json:"first_session_timezone"`
 
+	// HasSeatMap True when at least one date of the event is sold on a hall plan
+	// (not cancelled, sold by the platform, not general admission). The
+	// tickets page picks its desktop layout from it. Present on the
+	// single-event page only; absent means unknown.
+	HasSeatMap *bool `json:"has_seat_map,omitempty"`
+
 	// Id UUIDv7 primary key of the event row.
 	Id openapi_types.UUID `json:"id"`
 
