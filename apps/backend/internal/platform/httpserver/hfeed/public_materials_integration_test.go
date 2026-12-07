@@ -353,7 +353,7 @@ func TestPublicMaterials_ExistingFieldsUnchanged(t *testing.T) {
 	if got, want := strings.Join(sortedKeys(org), ","), "logo_url,name,slug,tracking_enabled"; got != want {
 		t.Errorf("page org keys = %s, want %s", got, want)
 	}
-	const wantEvent = "age_rating,description,description_html,description_text,first_session_at,first_session_doors_at,first_session_timezone,id,image_url," +
+	const wantEvent = "age_rating,description,description_html,description_text,first_session_at,first_session_doors_at,first_session_timezone,has_seat_map,id,image_url," +
 		"last_session_at,poster_url,session_count,short_description,slug,title,venue_names,venues"
 	if got := strings.Join(sortedKeys(event), ","); got != wantEvent {
 		t.Errorf("page event keys = %s, want %s", got, wantEvent)
