@@ -80,6 +80,7 @@ var dialogOwners = map[string]dialogOwner{
 	referralDialogKind:      {owns: prefixIs("rf"), leave: (*Bot).leaveReferral},
 	categoryDialogKind:      {owns: prefixIs("ct"), leave: (*Bot).leaveCategories},
 	seatLayoutDialogKind:    {owns: prefixIs("sl"), leave: (*Bot).leaveSeatLayout},
+	seatCloseDialogKind:     {owns: prefixIs("sk"), leave: (*Bot).leaveSeatClose},
 	orgDataDialogKind:       {owns: prefixIs("og"), leave: (*Bot).leaveOrgData},
 	sesDialogKind:           {owns: prefixIs("ses"), leave: (*Bot).leaveSessions},
 	materialsDialogKind:     {owns: prefixIs("mt"), leave: (*Bot).leaveMaterials},
@@ -112,6 +113,7 @@ var dialogTexts = map[string]dialogTextHandler{
 	referralDialogKind:      (*Bot).referralText,
 	categoryDialogKind:      (*Bot).categoryText,
 	seatLayoutDialogKind:    (*Bot).seatLayoutText,
+	seatCloseDialogKind:     (*Bot).seatCloseText,
 	orgDataDialogKind:       (*Bot).orgDataText,
 	sesDialogKind:           (*Bot).sessionsText,
 	materialsDialogKind:     (*Bot).materialsText,
@@ -165,7 +167,7 @@ func (b *Bot) narrowOrderCancel(ctx context.Context, tg int64, data string) {
 var dialogOwnerOrder = []string{
 	eventsDialogKind, ordersDialogKind, shopDialogKind, shopRefundDialogKind, refundDialogKind, scanExcDialogKind,
 	resendDialogKind, reissueDialogKind, evsDialogKind, inviteDialogKind, promoDialogKind,
-	promoterDialogKind, referralDialogKind, categoryDialogKind, seatLayoutDialogKind, orgDataDialogKind, sesDialogKind,
+	promoterDialogKind, referralDialogKind, categoryDialogKind, seatLayoutDialogKind, seatCloseDialogKind, orgDataDialogKind, sesDialogKind,
 	materialsDialogKind, teamDialogKind, salesLinkDialogKind, salesLinkListDialogKind, tfDialogKind,
 	trDialogKind, disputeDialogKind, planIntakeDialogKind,
 }
