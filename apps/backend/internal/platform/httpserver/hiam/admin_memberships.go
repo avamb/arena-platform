@@ -663,6 +663,12 @@ func (h *Handler) HandleAdminDeactivateMember(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	// A removed member keeps no pending bot invitation code (unless another
+	// active membership in this organization remains).
+	if _, err := q.RevokePendingBotInvitationsOfFormerMember(ctx, deactivated.UserID, orgID); err != nil {
+		deleteFailed(err)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		deleteFailed(err)
 		return

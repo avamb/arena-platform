@@ -2798,6 +2798,24 @@ function botInviteNotice(email: string, res: BotInviteResponse): BotInviteNotice
   };
 }
 
+/**
+ * Whether the bot-invitation notice must go away after a membership of
+ * `revokedEmail` was revoked. The server annuls the person's pending
+ * invitations when they keep no other active membership in the organization,
+ * so the card goes too; `remainingEmails` are the e-mails of the other active
+ * memberships still listed.
+ */
+export function botNoticeGoneAfterRevoke(
+  notice: BotInviteNotice | null,
+  revokedEmail: string | undefined,
+  remainingEmails: readonly (string | undefined)[],
+): boolean {
+  if (notice === null || revokedEmail === undefined) return false;
+  const key = revokedEmail.trim().toLowerCase();
+  if (notice.email.trim().toLowerCase() !== key) return false;
+  return !remainingEmails.some((e) => e !== undefined && e.trim().toLowerCase() === key);
+}
+
 async function sendBotInvitation(
   orgId: string,
   email: string,
@@ -2945,14 +2963,18 @@ function UsersTab({ org }: { org: AdminOrganization }) {
     },
   });
 
-  const deactivate = useMutation<unknown, ApiError, { id: string }>({
+  const deactivate = useMutation<unknown, ApiError, { id: string; email?: string }>({
     mutationFn: ({ id }) =>
       authedFetch<unknown>({
         method: "DELETE",
         path: `/v1/admin/organizations/${org.id}/members/${id}`,
       }),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       setRowError(null);
+      const remaining = (query.data?.memberships ?? [])
+        .filter((m) => m.id !== vars.id && m.status === "active")
+        .map((m) => m.email);
+      setBotNotice((cur) => (botNoticeGoneAfterRevoke(cur, vars.email, remaining) ? null : cur));
       invalidate();
     },
     onError: (err, vars) => {
@@ -3149,7 +3171,7 @@ function UsersTab({ org }: { org: AdminOrganization }) {
                                   `Revoke ${formatMembershipRole(m.role)} membership for ${memberDisplayName(m)}?`,
                                 )
                               ) {
-                                deactivate.mutate({ id: m.id });
+                                deactivate.mutate({ id: m.id, email: m.email });
                               }
                             }}
                             data-testid={`orgs-drawer-users-revoke-${m.id}`}
