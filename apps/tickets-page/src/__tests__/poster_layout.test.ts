@@ -68,3 +68,54 @@ describe('two-column poster layout modifier', () => {
     expect(container.classList.contains(CLASS)).toBe(false);
   });
 });
+
+describe('poster ratio of the desktop layout', () => {
+  const PROPERTY = '--asa-poster-ratio';
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    container = document.createElement('main');
+    document.body.appendChild(container);
+    render(container, 'https://example.com/poster.jpg');
+  });
+
+  function image(): HTMLImageElement {
+    return container.querySelector<HTMLImageElement>('.asa-hero-image')!;
+  }
+
+  function load(img: HTMLImageElement, width: number, height: number): void {
+    Object.defineProperty(img, 'naturalWidth', { value: width, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: height, configurable: true });
+    img.dispatchEvent(new Event('load'));
+  }
+
+  const ratio = (): string => container.style.getPropertyValue(PROPERTY);
+
+  it('is set from the picture when it loads', () => {
+    expect(ratio()).toBe('');
+    load(image(), 1600, 800);
+    expect(ratio()).toBe('0.5');
+  });
+
+  it('is capped at 1.5', () => {
+    load(image(), 400, 1200);
+    expect(ratio()).toBe('1.5');
+  });
+
+  it('ignores zero sizes', () => {
+    load(image(), 0, 800);
+    load(image(), 800, 0);
+    expect(ratio()).toBe('');
+  });
+
+  it('is cleared on re-render and a late load of the old picture is ignored', () => {
+    const old = image();
+    load(old, 800, 800);
+    expect(ratio()).toBe('1');
+    render(container, 'https://example.com/other.jpg');
+    expect(ratio()).toBe('');
+    load(old, 800, 800);
+    expect(ratio()).toBe('');
+  });
+});
