@@ -81,6 +81,62 @@ export function fitTransform(
   return { x, y, scale };
 }
 
+// ─── Fit to the drawn content (opt-in: --arena-seatmap-fit: content) ──────────
+
+/** A rectangle in canvas (SVG user) units. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The box of one drawn element; `rect` marks a <rect>, which may be the background. */
+export interface DrawnBox extends Box {
+  rect?: boolean;
+}
+
+/**
+ * The bounding box of the drawn plan, clipped to the canvas. Empty elements and
+ * a background rect over (nearly) the whole canvas do not count. Null when
+ * nothing is left, so the caller falls back to the whole canvas.
+ */
+export function contentBox(items: Iterable<DrawnBox>, canvasW: number, canvasH: number): Box | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of items) {
+    if (![b.x, b.y, b.width, b.height].every(Number.isFinite)) continue;
+    // A straight line has one zero side and still counts.
+    if (b.width <= 0 && b.height <= 0) continue;
+    const background =
+      b.rect &&
+      b.x <= canvasW * 0.01 &&
+      b.y <= canvasH * 0.01 &&
+      b.x + b.width >= canvasW * 0.99 &&
+      b.y + b.height >= canvasH * 0.99;
+    if (background) continue;
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
+  }
+  minX = Math.max(minX, 0);
+  minY = Math.max(minY, 0);
+  maxX = Math.min(maxX, canvasW);
+  maxY = Math.min(maxY, canvasH);
+  if (!(maxX > minX && maxY > minY)) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** Like `fitTransform`, but fits and centres `box` instead of the whole canvas. */
+export function fitBoxTransform(box: Box, containerW: number, containerH: number, padding = 8): PanZoomState {
+  const fit = fitTransform(box.width, box.height, containerW, containerH, padding);
+  if (fit === IDENTITY) return IDENTITY;
+  return { x: fit.x - box.x * fit.scale, y: fit.y - box.y * fit.scale, scale: fit.scale };
+}
+
 // ─── Wheel zoom ───────────────────────────────────────────────────────────────
 
 /**
