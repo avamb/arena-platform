@@ -73,7 +73,7 @@ function submit(email: string): void {
 
 beforeEach(() => {
   document.head.innerHTML = '';
-  document.body.innerHTML = '<main></main><footer><div class="asa-footer__in"><p id="asa-footer-text"></p></div></footer>';
+  document.body.innerHTML = '<main></main><footer><div class="asa-footer__in"><nav id="asa-footer-links"></nav><p id="asa-footer-text"></p></div></footer>';
   main = document.querySelector('main')!;
   store = memoryStore();
   fetchMock = vi.fn();
@@ -267,7 +267,7 @@ describe('footer link', () => {
   it('points at the organizer page and keeps an explicit ?lang', () => {
     renderMyTicketsFooter('teatro', 'ru', '?lang=ru&promo=X');
     renderMyTicketsFooter('teatro', 'ru', '?lang=ru&promo=X');
-    const links = document.querySelectorAll<HTMLAnchorElement>('.asa-footer__mytickets a');
+    const links = document.querySelectorAll<HTMLAnchorElement>('a.asa-footer__mytickets');
     expect(links).toHaveLength(1);
     expect(links[0].getAttribute('href')).toBe('/teatro/my-tickets?lang=ru');
     expect(links[0].textContent).toBe('Мои билеты');
@@ -275,7 +275,7 @@ describe('footer link', () => {
 
   it('adds no lang when there is none', () => {
     renderMyTicketsFooter('teatro', 'en', '');
-    expect(document.querySelector('.asa-footer__mytickets a')!.getAttribute('href')).toBe('/teatro/my-tickets');
+    expect(document.querySelector('a.asa-footer__mytickets')!.getAttribute('href')).toBe('/teatro/my-tickets');
   });
 });
 

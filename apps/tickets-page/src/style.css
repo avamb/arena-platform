@@ -18,7 +18,13 @@
   --asa-border: #e2e8f0;
   --asa-radius: 12px;
   --asa-focus-ring: #4f46e5;
-  --asa-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Header and footer bars: the palette of arenasoldout.com. */
+  --asa-bar-bg: #f6f7fb;
+  --asa-bar-line: #dde0eb;
+  --asa-bar-text: #0b1020;
+  --asa-bar-text-2: #4d536b;
+  --asa-logo-color: #001489;
+  --asa-font-family:system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
   /* Page box. ONE definition of the boxed-content geometry: header, main and
      footer all wear .asa-container and therefore share these two numbers.
@@ -87,6 +93,11 @@
     --asa-accent-contrast: #0b1120;
     --asa-border: #1f2937;
     --asa-focus-ring: #818cf8;
+    --asa-bar-bg: #0b1020;
+    --asa-bar-line: #242d4f;
+    --asa-bar-text: #eef0f8;
+    --asa-bar-text-2: #b2b7d0;
+    --asa-logo-color: #f2f4fb;
     color-scheme: dark;
   }
 }
@@ -100,6 +111,11 @@
   --asa-accent-contrast: #0b1120;
   --asa-border: #1f2937;
   --asa-focus-ring: #818cf8;
+  --asa-bar-bg: #0b1020;
+  --asa-bar-line: #242d4f;
+  --asa-bar-text: #eef0f8;
+  --asa-bar-text-2: #b2b7d0;
+  --asa-logo-color: #f2f4fb;
   color-scheme: dark;
 }
 
@@ -167,8 +183,8 @@ a {
 }
 
 .asa-header {
-  border-bottom: 1px solid var(--asa-border);
-  background: var(--asa-surface);
+  border-bottom: 1px solid var(--asa-bar-line);
+  background: var(--asa-bar-bg);
 }
 
 .asa-header__in {
@@ -176,19 +192,24 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 16px;
+  /* 9 + 44 (logo) + 9 + 1 (rule) = 63px. The desktop event page subtracts the
+     header from 100vh, so this height must not move. */
+  padding-block: 9px;
+}
+
+/* The logo is a mask, so one file takes the colour of either theme. */
+.asa-logo {
+  display: inline-block;
+  width: var(--asa-logo-width);
+  aspect-ratio: 275.42 / 116;
+  background: var(--asa-logo-color);
+  -webkit-mask: url('./assets/arena-logo.svg') center / contain no-repeat;
+  mask: url('./assets/arena-logo.svg') center / contain no-repeat;
 }
 
 .asa-wordmark {
-  font-size: 1.25rem;
-  font-weight: 700;
-  text-decoration: none;
-  color: var(--asa-text-primary);
-  letter-spacing: -0.01em;
-}
-
-.asa-wordmark-accent {
-  color: var(--asa-accent);
+  height: 44px;
+  --asa-logo-width: auto;
 }
 
 /* Geometry comes from .asa-container (index.html carries both classes). */
@@ -341,9 +362,10 @@ a {
 
 .asa-footer {
   text-align: center;
-  color: var(--asa-text-secondary);
+  color: var(--asa-bar-text-2);
   font-size: 0.85rem;
-  border-top: 1px solid var(--asa-border);
+  border-top: 1px solid var(--asa-bar-line);
+  background: var(--asa-bar-bg);
 }
 
 .asa-footer__in {
@@ -352,6 +374,33 @@ a {
 
 .asa-footer__in p {
   margin: 0;
+}
+
+.asa-footer__logo {
+  --asa-logo-width: 96px;
+}
+
+.asa-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 20px;
+  margin-block: 12px 16px;
+}
+
+.asa-footer__links a {
+  color: var(--asa-bar-text-2);
+  text-decoration: none;
+}
+
+.asa-footer__links a:hover {
+  color: var(--asa-bar-text);
+}
+
+.asa-footer__in .asa-footer__bottom {
+  margin-block-start: 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--asa-bar-line);
 }
 
 .asa-footer__in .asa-footer__seller {
@@ -414,14 +463,6 @@ a {
 
 .asa-footer__cookies {
   margin: 8px 0 0;
-}
-
-.asa-footer__in .asa-footer__mytickets {
-  margin-block-start: 8px;
-}
-
-.asa-footer__mytickets a {
-  color: var(--asa-accent);
 }
 
 /* "My tickets" page (my-tickets.ts). One narrow column, logical properties
@@ -1353,6 +1394,94 @@ a {
 .asa-venue__dates {
   font-size: 0.9em;
   opacity: 0.85;
+}
+
+/* ── Event page with a poster, desktop only ───────────────────────────────
+   Left: poster, title, date and venue, description, materials, seller. Right:
+   only the purchase widget, which stays on screen while the left column
+   scrolls. The widget spans every left row and ends in the flexible last one,
+   which takes whatever it is taller by, so the left column is never
+   stretched. Grid columns and logical properties mirror by themselves in
+   RTL. */
+@media (min-width: 1000px) {
+  :root:has(.asa-main--poster) {
+    --asa-container-width: 1560px;
+  }
+
+  .asa-main--poster {
+    display: grid;
+    grid-template-columns: clamp(340px, 30vw, 460px) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto) 1fr;
+    column-gap: 36px;
+    align-content: start;
+  }
+
+  .asa-main--poster > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .asa-main--poster > .asa-back-link {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .asa-main--poster > .asa-hero {
+    grid-row: 2;
+    padding-top: 8px;
+  }
+
+  .asa-main--poster .asa-hero-image {
+    width: 100%;
+    height: auto;
+    max-height: calc(100vh - 220px);
+    object-fit: contain;
+    margin: 0 0 16px;
+  }
+
+  .asa-main--poster > .asa-materials {
+    grid-row: 3;
+  }
+
+  .asa-main--poster > .asa-seller {
+    grid-row: 4;
+  }
+
+  /* The widget draws its own frame in every state: no second card around it. */
+  .asa-main--poster > .asa-widget-wrap {
+    grid-column: 2;
+    grid-row: 2 / -1;
+    align-self: start;
+    position: sticky;
+    top: 8px;
+    margin-block: 8px 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    --arena-frame-height: max(520px, calc(100vh - 112px));
+    --arena-seatmap-fit: content;
+  }
+
+  /* An unanswered cookie banner sits over the bottom: the map gives it room, so the pay bar stays visible. */
+  :root:has(.asa-cookie:not([hidden])) .asa-main--poster > .asa-widget-wrap {
+    --arena-frame-height: max(480px, calc(100vh - 184px));
+  }
+
+  /* Sticky is a stacking context of its own: the checkout and the full screen
+     map inside it must still cover the cookie banner (1000) and the dialogs
+     (1100). Only while one of them is open. */
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-cart-open]),
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-map-expanded]) {
+    z-index: 1200;
+  }
+
+  /* The widget's own background follows the corners of its frame. */
+  .asa-main--poster > .asa-widget-wrap arena-tickets {
+    display: block;
+    border-radius: var(--asa-radius);
+  }
 }
 
 /* Tour (event series) page */

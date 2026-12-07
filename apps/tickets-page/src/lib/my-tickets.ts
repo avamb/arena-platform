@@ -93,19 +93,15 @@ function readSession(orgSlug: string | null, store: Storage | null): MyTicketsSe
 /** "Мои билеты" in the footer of the organizer, event and series pages. An
  * explicit `?lang=` of the current address travels with the link. */
 export function renderMyTicketsFooter(orgSlug: string, locale: PageLocale, search: string): void {
-  const ID = 'asa-footer-mytickets';
-  document.getElementById(ID)?.remove();
-  const inner = document.querySelector('.asa-footer__in');
-  if (!inner || !orgSlug) return;
+  document.querySelector('.asa-footer__mytickets')?.remove();
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav || !orgSlug) return;
   const lang = new URLSearchParams(search).get('lang');
-  const p = document.createElement('p');
-  p.id = ID;
-  p.className = 'asa-footer__mytickets';
   const a = document.createElement('a');
+  a.className = 'asa-footer__mytickets';
   a.href = `/${encodeURIComponent(orgSlug)}/my-tickets${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`;
   a.textContent = t(locale).myTicketsTitle;
-  p.appendChild(a);
-  inner.insertBefore(p, document.getElementById('asa-footer-text'));
+  nav.prepend(a);
 }
 
 export function setNoIndex(): void {
