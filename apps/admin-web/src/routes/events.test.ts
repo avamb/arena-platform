@@ -72,6 +72,11 @@ import {
   validatePublicationForm,
   buildRevokedCsv,
   countMACSTickets,
+  drawerWidth,
+  DRAWER_WIDTH_NARROW,
+  DRAWER_WIDTH_WIDE,
+  type DrawerTab,
+  type DrawerWidthChoice,
   type EventItem,
   type MACSExportOrder,
   type SessionFormValues,
@@ -1671,5 +1676,33 @@ describe("buildRevokedCsv", () => {
   it("skips orders with a null ticketList", () => {
     const orders: MACSExportOrder[] = [{ ticketList: null }];
     expect(buildRevokedCsv(orders).split("\r\n")).toHaveLength(1);
+  });
+});
+
+describe("drawerWidth (event side panel)", () => {
+  const tabs: DrawerTab[] = ["overview", "sessions", "tiers", "publications", "activity"];
+
+  it("opens wide on the Ticket categories tab and narrow elsewhere when there is no choice", () => {
+    expect(drawerWidth("tiers", null)).toBe("min(1280px, 100%)");
+    for (const t of tabs.filter((t) => t !== "tiers")) {
+      expect(drawerWidth(t, null)).toBe("min(560px, 100%)");
+    }
+  });
+
+  it("the operator's expanded choice wins on every tab", () => {
+    for (const t of tabs) {
+      expect(drawerWidth(t, "expanded")).toBe(DRAWER_WIDTH_WIDE);
+    }
+  });
+
+  it("the operator's collapsed choice wins over the tiers default", () => {
+    expect(drawerWidth("tiers", "collapsed")).toBe(DRAWER_WIDTH_NARROW);
+    expect(drawerWidth("overview", "collapsed")).toBe(DRAWER_WIDTH_NARROW);
+  });
+
+  it("keeps the choice when switching tabs", () => {
+    const choice: DrawerWidthChoice = "collapsed";
+    expect(drawerWidth("tiers", choice)).toBe(DRAWER_WIDTH_NARROW);
+    expect(drawerWidth("publications", choice)).toBe(DRAWER_WIDTH_NARROW);
   });
 });
