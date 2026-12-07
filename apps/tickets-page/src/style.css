@@ -397,8 +397,9 @@ a {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px 20px;
+  gap: 8px 14px;
   margin-block: 12px 16px;
+  font-size: 13px; /* all eight links stay on one line of the 1140px column */
 }
 
 .asa-footer__links a,
