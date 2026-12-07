@@ -9,9 +9,9 @@ import { t } from './i18n.ts';
  * screen, so it never covers the widget's own sticky cart bar.
  */
 
-/** Any peek of the widget counts: its sticky cart bar is pinned to the viewport
- * bottom from the first visible pixel, so a margin here would let us cover it. */
-const ROOT_MARGIN = '0px';
+/** A widget that only peeks into the lower 30% of the screen shows nothing to
+ * choose yet, so the button stays. Its cart bar sits further down than that. */
+const ROOT_MARGIN = '0px 0px -30% 0px';
 
 /** Attributes the widget sets on its host while the checkout or the full screen
  * seat map is open. */
