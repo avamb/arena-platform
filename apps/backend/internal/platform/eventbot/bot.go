@@ -643,6 +643,8 @@ func (b *Bot) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		b.categoryCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "ct:"))
 	case "sl":
 		b.seatLayoutCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "sl:"))
+	case "sk":
+		b.seatCloseCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "sk:"))
 	case "og":
 		b.orgDataCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "og:"))
 	case "pi":

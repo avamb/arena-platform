@@ -483,6 +483,8 @@ func (b *Bot) sesShowCard(ctx context.Context, chatID int64, msgID *int, jwt, lo
 				line = append(line, bt)
 			}
 			rows = append(rows, line)
+			// Close and open rows and seats of the date (seat_close.go).
+			rows = append(rows, []Button{b.sesBtn(loc, "bot.sk.btn", "sk", nil)})
 			// Another plan for the venue of the date (spec 64): an intake of
 			// its own, the date itself is not touched.
 			if it.Raw.VenueId != uuid.Nil {
@@ -835,6 +837,13 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 		session, event, name := dlg.Items[dlg.Cur].ID, dlg.EventID, dlg.EventName
 		b.sessions.drop(ctx, from.ID, dlg)
 		b.seatLayoutOpen(ctx, chatID, &msgID, id, jwt, event, session, name)
+	case data == "sk":
+		if dlg.Cur < 0 || dlg.Cur >= len(dlg.Items) || !canSeatLayout(id) || dlg.Items[dlg.Cur].cancelled() {
+			return
+		}
+		session, event, name := dlg.Items[dlg.Cur].ID, dlg.EventID, dlg.EventName
+		b.sessions.drop(ctx, from.ID, dlg)
+		b.seatCloseOpen(ctx, chatID, &msgID, id, jwt, event, session, name)
 	case data == "gl":
 		if dlg.Cur < 0 || dlg.Cur >= len(dlg.Items) || !canViewSales(id) || dlg.Items[dlg.Cur].cancelled() {
 			return
