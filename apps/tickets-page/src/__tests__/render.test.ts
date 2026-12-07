@@ -165,6 +165,13 @@ describe('renderEvent', () => {
     expect(container.querySelector('.asa-hero-meta')?.textContent).toBe('Saturday, 15 August 2026 at 20:00 · Forum Karlin · 16+');
   });
 
+  it('marks only the date and time of the heading line as strong', () => {
+    const container = freshContainer();
+    renderEvent(container, sampleData, 'en', { apiBase: '', resumingCheckout: false });
+    const when = container.querySelector('.asa-hero-meta > strong.asa-hero-when');
+    expect(when?.textContent).toBe('Saturday, 15 August 2026 at 20:00');
+  });
+
   it('prints the doors-open time after the start for a one-session event', () => {
     const container = freshContainer();
     renderEvent(

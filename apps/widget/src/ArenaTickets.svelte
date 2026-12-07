@@ -2035,8 +2035,8 @@
         {/if}
         <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
         {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
-          <p class="arena-tickets-dockhint" data-testid="dock-hint">
-            {seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint" aria-hidden="true">
+            <span>{seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}</span>
           </p>
         {/if}
         {/if}
@@ -2340,6 +2340,7 @@
   }
 
   .arena-tickets-platform {
+    display: var(--arena-platform-badge, block);
     margin: 12px 0 0;
     font-size: 12px;
     line-height: 1.4;
@@ -2368,6 +2369,11 @@
 
   .arena-tickets-dockhint {
     display: none;
+  }
+
+  /* The bar only holds its place: the text is not shown, its box stays. */
+  .arena-tickets-dockhint > span {
+    visibility: hidden;
   }
 
   /* layout="wide": the seated plan fits one screen. */
