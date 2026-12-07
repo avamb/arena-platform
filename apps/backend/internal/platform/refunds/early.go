@@ -1,5 +1,5 @@
 // early.go — a provider refund that arrives before arena knows which payment
-// it belongs to (money-checks audit 2026-12, defect D2, migration 0243).
+// it belongs to (money-checks audit 2026-12, defect D2, migration 0227).
 //
 // A hosted Checkout Session payment is filed under its cs_… id and learns the
 // pi_… a refund names only from checkout.session.completed. A refund event

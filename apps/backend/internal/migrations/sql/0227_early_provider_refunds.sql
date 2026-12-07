@@ -1,4 +1,4 @@
--- 0243_early_provider_refunds.sql — a provider refund that arrived before
+-- 0227_early_provider_refunds.sql — a provider refund that arrived before
 -- arena learned which payment it belongs to (money-checks audit 2026-12,
 -- defect D2).
 --
