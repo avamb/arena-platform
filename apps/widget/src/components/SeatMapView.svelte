@@ -32,7 +32,6 @@
     IDENTITY,
     fitTransform,
     fitBoxTransform,
-    tallFitHeight,
     contentBox,
     type Box,
     type DrawnBox,
@@ -308,66 +307,11 @@
     return contentBox(boxes, canvasW, canvasH);
   }
 
-  /** Smallest seat the host page accepts, in pixels; 0 when it does not ask. */
-  function minSeatPx(): number {
-    if (!svgContainer) return 0;
-    return parseFloat(getComputedStyle(svgContainer).getPropertyValue('--arena-seatmap-min-seat')) || 0;
-  }
-
-  /** Median seat diameter in canvas units, 0 when it cannot be measured. */
-  function seatSize(): number {
-    const root = svgContainer?.querySelector<SVGSVGElement>('.seat-map-inner > svg');
-    if (!root) return 0;
-    const sizes: number[] = [];
-    try {
-      const toCanvas = root.getScreenCTM?.()?.inverse();
-      for (const el of root.querySelectorAll<SVGGraphicsElement>('[data-seat-key]')) {
-        const b = el.getBBox();
-        const own = el.getScreenCTM?.();
-        const m = toCanvas && own ? toCanvas.multiply(own) : null;
-        // The scale of each axis, so a turned row does not look bigger.
-        const size = Math.min(b.width * (m ? Math.hypot(m.a, m.b) : 1), b.height * (m ? Math.hypot(m.c, m.d) : 1));
-        if (size > 0) sizes.push(size);
-      }
-    } catch {
-      return 0;
-    }
-    sizes.sort((a, b) => a - b);
-    return sizes[Math.floor(sizes.length / 2)] ?? 0;
-  }
-
-  /**
-   * Make the map box taller for a big hall (--arena-seatmap-min-seat with
-   * --arena-seatmap-tall-height). Inline styles, because the size is measured
-   * right after. Svelte rewrites the style attribute only when the canvas or the
-   * full screen state changes, and a fit follows both.
-   */
-  function growForSeats(box: Box): void {
-    const el = svgContainer;
-    if (!el || expanded) return;
-    const minSeat = minSeatPx();
-    if (!minSeat || !getComputedStyle(el).getPropertyValue('--arena-seatmap-tall-height').trim()) return;
-    const normalH = el.offsetHeight;
-    const height = tallFitHeight(box, el.offsetWidth, normalH, seatSize(), minSeat);
-    if (!height) return;
-    el.style.height = `${height}px`;
-    el.style.maxHeight = 'var(--arena-seatmap-tall-height)';
-    // A ceiling below the normal height must not shrink the map.
-    if (el.offsetHeight < normalH) dropTallHeight();
-  }
-
-  function dropTallHeight(): void {
-    svgContainer?.style.removeProperty('height');
-    svgContainer?.style.removeProperty('max-height');
-  }
-
   function applyFit(): void {
     if (!svgContainer) return;
     hideSeatCard();
-    dropTallHeight();
-    const box = !rotated && wantsContentFit() ? drawnPlanBox() : null;
-    if (box) growForSeats(box);
     const { offsetWidth: w, offsetHeight: h } = svgContainer;
+    const box = !rotated && wantsContentFit() ? drawnPlanBox() : null;
     if (box) {
       transform = fitBoxTransform(box, w, h);
       return;
@@ -875,23 +819,11 @@
   // Reapply fit when container size changes (ResizeObserver).
   $effect(() => {
     if (!svgContainer) return;
-    let frame = 0;
-    const refit = (): void => {
-      if (!schemaLoading && svgHTML) applyFit();
-    };
     const ro = new ResizeObserver(() => {
-      // A tall map changes the observed height inside applyFit: do that in the
-      // next frame, or the browser reports a ResizeObserver loop. The same
-      // width gives the same height, so the second pass changes nothing.
-      if (!minSeatPx()) return refit();
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refit);
+      if (!schemaLoading && svgHTML) applyFit();
     });
     ro.observe(svgContainer);
-    return () => {
-      cancelAnimationFrame(frame);
-      ro.disconnect();
-    };
+    return () => ro.disconnect();
   });
 
   onMount(() => {

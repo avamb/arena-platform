@@ -24,7 +24,7 @@
  *
  * # Seat map size (opt-in, no default value)
  *
- * These properties are read by the seat map only when the host page sets them;
+ * Two properties are read by the seat map only when the host page sets them;
  * they are not part of `TOKEN_DEFAULTS`.
  *
  *  - `--arena-seatmap-max-height`: the height ceiling of the map box. Without
@@ -33,11 +33,6 @@
  *    (seats, tables, stage, decor) instead of the whole canvas. A background
  *    rect over the whole canvas does not count. A rotated plan, or a browser
  *    that cannot measure the drawing, fits the whole canvas.
- *  - `--arena-seatmap-min-seat` (px) with `--arena-seatmap-tall-height` (CSS
- *    length): only with the content fit. When a seat would draw smaller than
- *    the first, the map box grows to reach it (as far as the width allows),
- *    never above the second. Both must be set. The full screen view and a
- *    rotated plan ignore them.
  *
  * # RTL Support
  *
