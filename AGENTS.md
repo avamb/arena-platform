@@ -695,6 +695,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The widget bundle is an ES module: an organizer's site needs ACAO on /widget/v1/ and its origin in API CORS
 * GET /v1/public/feeds/{feed_token}/site returns only thank_you from the channel's site settings
 * The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
+* A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

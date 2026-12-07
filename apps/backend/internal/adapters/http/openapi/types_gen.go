@@ -15565,7 +15565,7 @@ type OrganizerContact struct {
 	// Phone Phone number; empty when none. It is stored even when hidden.
 	Phone string `json:"phone"`
 
-	// PhoneHidden True when the phone must not appear in letters to buyers.
+	// PhoneHidden True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`.
 	PhoneHidden bool `json:"phone_hidden"`
 
 	// Source `promoter` or `organization`; empty when nobody has an e-mail.
@@ -20304,13 +20304,16 @@ type SeatingSeatStatusResponse struct {
 	StatusVersion int64 `json:"status_version"`
 }
 
-// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears.
+// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null.
 type SellerDisplayContactPatch struct {
 	// Email Public role e-mail (400 `seller.invalid_email` when malformed).
 	Email *string `json:"email"`
 
 	// Phone Public phone, 6-15 digits (400 `seller.invalid_phone` when malformed).
 	Phone *string `json:"phone"`
+
+	// PhoneHidden True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfile The owner's "Organization data": the legal data the sales page prints in
@@ -20431,8 +20434,11 @@ type SellerProfileContact struct {
 	// Email Public role e-mail of the channel.
 	Email *string `json:"email,omitempty"`
 
-	// Phone Public phone number of the channel.
+	// Phone Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
 	Phone *string `json:"phone,omitempty"`
+
+	// PhoneHidden True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfileEnvelope Envelope of the seller-profile routes.
@@ -24767,7 +24773,7 @@ type UpdateSellerDisplayRequest struct {
 	// `seller.incomplete` with details.missing). False switches it off.
 	ConsentRequired *bool `json:"consent_required,omitempty"`
 
-	// PublicContact The published contact; null removes it.
+	// PublicContact The published contact; null removes it, the `phone_hidden` flag included.
 	PublicContact *SellerDisplayContactPatch `json:"public_contact"`
 
 	// SellerHidden True keeps the seller block off this channel's sales page even when the data is complete; false shows it again. Only a platform superadmin (with `X-Admin-Reason`) may change it.

@@ -57,6 +57,15 @@ export function SellerChannelCard({ orgId, channel }: { orgId: string; channel: 
     },
   });
 
+  // The phone switch saves at once too; the stored number is not touched.
+  const phoneShown = channel.public_contact?.phone_hidden !== true;
+  const savePhoneShown = useMutation({
+    mutationFn: (on: boolean) => patchSellerDisplay(orgId, channel.id, { public_contact: { phone_hidden: !on } }),
+    onSuccess: (profile) => {
+      queryClient.setQueryData(["sellerProfile", orgId], profile);
+    },
+  });
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     save.reset();
@@ -128,6 +137,20 @@ export function SellerChannelCard({ orgId, channel }: { orgId: string; channel: 
           error={err("phone")}
           testId="seller-phone"
         />
+        <label className="check" data-testid="seller-show-phone-row">
+          <input
+            type="checkbox"
+            checked={savePhoneShown.isPending ? (savePhoneShown.variables ?? phoneShown) : phoneShown}
+            disabled={savePhoneShown.isPending}
+            onChange={(e) => {
+              savePhoneShown.reset();
+              savePhoneShown.mutate(e.target.checked);
+            }}
+            data-testid="seller-show-phone"
+          />{" "}
+          {t("orgData.page.showPhone")}
+        </label>
+        {savePhoneShown.error !== null && <SellerErrorNotice error={savePhoneShown.error} testId="seller-show-phone-error" />}
         {personal && looksPersonalEmail(stored.email) && (
           <p className="notice" role="status" data-testid="seller-personal-hint">
             {t("orgData.page.personal")}
