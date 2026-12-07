@@ -1278,37 +1278,27 @@ a {
 }
 
 /* ── Event page with a poster, desktop only ───────────────────────────────
-   Left: the poster and under it the description. Right: title, date and
-   venue, purchase card, materials, seller. The DOM stays flat; the hero
-   boxes step aside with display:contents. The two columns are independent:
-   both left items share one grid area that ends in the flexible last row,
-   which takes whatever the left column is taller by, so the right column is
-   never stretched. The description is pushed below the poster by the
-   poster's own height, known from the column width and --asa-poster-ratio
-   (height/width, set by render.ts on load, at most 1.5; 1.25 = 4:5 before).
-   Grid columns and logical properties mirror by themselves in RTL. */
+   Left: poster, title, date and venue, description, materials, seller. Right:
+   only the purchase widget, which stays on screen while the left column
+   scrolls. The widget spans every left row and ends in the flexible last one,
+   which takes whatever it is taller by, so the left column is never
+   stretched. Grid columns and logical properties mirror by themselves in
+   RTL. */
 @media (min-width: 1000px) {
   :root:has(.asa-main--poster) {
-    --asa-container-width: 1320px;
+    --asa-container-width: 1560px;
   }
 
   .asa-main--poster {
-    --asa-poster-width: clamp(300px, 30vw, 420px);
     display: grid;
-    grid-template-columns: var(--asa-poster-width) minmax(0, 1fr);
-    grid-template-rows: repeat(6, auto) 1fr;
+    grid-template-columns: clamp(340px, 30vw, 460px) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto) 1fr;
     column-gap: 36px;
     align-content: start;
   }
 
-  .asa-main--poster .asa-hero,
-  .asa-main--poster .asa-hero-body {
-    display: contents;
-  }
-
-  .asa-main--poster > *,
-  .asa-main--poster .asa-hero-body > * {
-    grid-column: 2;
+  .asa-main--poster > * {
+    grid-column: 1;
     min-width: 0;
   }
 
@@ -1319,69 +1309,59 @@ a {
     margin-top: 8px;
   }
 
-  .asa-main--poster .asa-hero-image {
-    grid-column: 1;
-    grid-row: 2 / -1;
-    align-self: start;
-    width: 100%;
-    aspect-ratio: 1 / var(--asa-poster-ratio, 1.25);
-    max-height: none;
-    object-fit: contain;
-    object-position: top;
-    margin: 8px 0 0;
-  }
-
-  /* The poster follows the scroll only when it is alone in its column: with
-     a description under it a stuck poster would cover the text. */
-  .asa-main--poster:not(:has(.asa-hero-description)) .asa-hero-image {
-    position: sticky;
-    top: 16px;
-  }
-
-  .asa-main--poster .asa-hero-description {
-    grid-column: 1;
-    grid-row: 2 / -1;
-    align-self: start;
-    /* 8px above the poster, its height, 24px under it. */
-    margin-block: calc(var(--asa-poster-width) * var(--asa-poster-ratio, 1.25) + 32px) 0;
-  }
-
-  .asa-main--poster .asa-hero-title {
+  .asa-main--poster > .asa-hero {
     grid-row: 2;
-    margin-block-start: 8px;
+    padding-top: 8px;
   }
 
-  .asa-main--poster .asa-hero-meta {
+  .asa-main--poster .asa-hero-image {
+    width: 100%;
+    height: auto;
+    max-height: calc(100vh - 220px);
+    object-fit: contain;
+    margin: 0 0 16px;
+  }
+
+  .asa-main--poster > .asa-materials {
     grid-row: 3;
-    margin-block-end: 10px;
+  }
+
+  .asa-main--poster > .asa-seller {
+    grid-row: 4;
   }
 
   /* The widget draws its own frame in every state: no second card around it. */
   .asa-main--poster > .asa-widget-wrap {
-    grid-row: 4;
-    margin-block-start: 0;
+    grid-column: 2;
+    grid-row: 2 / -1;
+    align-self: start;
+    position: sticky;
+    top: 8px;
+    margin-block: 8px 0;
     padding: 0;
     border: 0;
     background: none;
-    --arena-seatmap-max-height: max(420px, calc(100vh - 310px));
+    --arena-frame-height: max(520px, calc(100vh - 112px));
     --arena-seatmap-fit: content;
-    /* A big hall gets a taller map, so its seats stay readable. */
-    --arena-seatmap-min-seat: 11px;
-    --arena-seatmap-tall-height: calc(100vh - 80px);
+  }
+
+  /* An unanswered cookie banner sits over the bottom: the map gives it room, so the pay bar stays visible. */
+  :root:has(.asa-cookie:not([hidden])) .asa-main--poster > .asa-widget-wrap {
+    --arena-frame-height: max(480px, calc(100vh - 184px));
+  }
+
+  /* Sticky is a stacking context of its own: the checkout and the full screen
+     map inside it must still cover the cookie banner (1000) and the dialogs
+     (1100). Only while one of them is open. */
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-cart-open]),
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-map-expanded]) {
+    z-index: 1200;
   }
 
   /* The widget's own background follows the corners of its frame. */
   .asa-main--poster > .asa-widget-wrap arena-tickets {
     display: block;
     border-radius: var(--asa-radius);
-  }
-
-  .asa-main--poster > .asa-materials {
-    grid-row: 5;
-  }
-
-  .asa-main--poster > .asa-seller {
-    grid-row: 6;
   }
 }
 

@@ -13,18 +13,11 @@ import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } 
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
   el.classList.remove(POSTER_LAYOUT_CLASS);
-  el.style.removeProperty(POSTER_RATIO_PROPERTY);
 }
 
 /** On <main> of an event page with a poster: the two-column desktop layout
  * (style.css, min-width 1000px only). */
 const POSTER_LAYOUT_CLASS = 'asa-main--poster';
-
-/** Height/width of the loaded picture, read by the desktop layout (style.css
- * falls back to 1.25, the 4:5 poster, until the picture has loaded). */
-const POSTER_RATIO_PROPERTY = '--asa-poster-ratio';
-/** A taller picture is fitted into a box of this ratio. */
-const POSTER_RATIO_MAX = 1.5;
 
 /** Preserves every query parameter except none are stripped — used when
  * linking between the promoter page and its event pages so `?lang=` (and
@@ -250,12 +243,6 @@ export function renderEvent(
   if (imageURL) {
     const img = document.createElement('img');
     img.className = 'asa-hero-image';
-    img.addEventListener('load', () => {
-      // A late load of a picture from an earlier render must not count.
-      if (!container.contains(img) || !img.naturalWidth || !img.naturalHeight) return;
-      const ratio = Math.min(img.naturalHeight / img.naturalWidth, POSTER_RATIO_MAX);
-      container.style.setProperty(POSTER_RATIO_PROPERTY, String(ratio));
-    });
     img.src = imageURL;
     img.alt = data.event.title;
     hero.appendChild(img);
