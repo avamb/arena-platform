@@ -47,18 +47,21 @@ const live = session('s-live', 'scheduled', '2026-12-01T18:00:00Z');
 const cancelled = session('s-cancelled', 'cancelled', '2026-11-01T18:00:00Z');
 
 describe('SessionList: a cancelled date is hidden', () => {
+  const later = session('s-later', 'scheduled', '2026-12-05T18:00:00Z');
+
   it('renders no chip, no label and no disabled button for it', () => {
-    const html = listHtml([cancelled, live], 'en', live);
+    const html = listHtml([cancelled, live, later], 'en', live);
     expect(html).not.toContain('session-cancelled-label');
     expect(html).not.toContain('chip--cancelled');
     expect(html).not.toContain(CHECKOUT_I18N.en.session_cancelled);
-    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html.match(/<button/g)).toHaveLength(2);
     expect(html).not.toMatch(/<button[^>]*disabled/);
   });
 
-  it('keeps the live dates', () => {
-    const later = session('s-later', 'scheduled', '2026-12-05T18:00:00Z');
-    expect(listHtml([cancelled, live, later], 'en', live).match(/<button/g)).toHaveLength(2);
+  it('offers no picker when only one live date is left', () => {
+    const html = listHtml([cancelled, live], 'en', live);
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('session-list');
   });
 
   it('renders no chips at all when every date is cancelled', () => {
