@@ -102,6 +102,7 @@ type cardFacts struct {
 	HasLink    bool   // the event has a public link for buyers
 	Dates      int    // dates in the summary; 0 when the summary is not known
 	SingleLive bool   // the summary shows exactly one date and it is not cancelled
+	Seated     int    // live seated dates ("🔒 Seats", skSeatedSessions); set by showCardGroup for Edit only
 }
 
 // cardFactsOf reads the facts of one event; sum is nil when the person may not
@@ -246,6 +247,9 @@ func (b *Bot) cardGroupItems(loc string, id *Identity, eventID uuid.UUID, group 
 				items.add("ge.cat", row)
 			}
 		}
+		if f.Seated > 0 && canSeatLayout(id) { // close and open seats of a seated date (sk:e, seat_close.go)
+			items.add("ge.seats", b.mnBtn(loc, "bot.sk.card_btn", "sk:e:"+ev))
+		}
 		items.add("ge.materials", b.materialsEventRow(loc, eventID))
 		items.add("ge.sample", b.mnBtn(loc, "bot.sample_btn", "sample:"+ev))
 		if canViewSales(id) { // the owner, the manager and the operator write the text of the e-mail (RT-06)
@@ -305,6 +309,32 @@ func (b *Bot) cardSummary(ctx context.Context, id *Identity, jwt string, eventID
 	return &s
 }
 
+// cardGroupFacts reads the facts one group screen of the card depends on. The
+// group screen and its help both use it, so the help lists exactly the buttons
+// the screen shows.
+func (b *Bot) cardGroupFacts(ctx context.Context, id *Identity, jwt string, event openapi.EventItem, group string) cardFacts {
+	var sum *openapi.EventSummary
+	if group == cardGroupSales || group == cardGroupEdit {
+		sum = b.cardSummary(ctx, id, jwt, event.Id)
+	}
+	f := cardFactsOf(event, "", sum)
+	if group == cardGroupEdit && canSeatLayout(id) {
+		f.Seated = b.cardSeatedDates(ctx, id, jwt, event.Id)
+	}
+	return f
+}
+
+// cardSeatedDates counts the event's live seated dates by the same test as
+// the "Closed seats" dialog (skSeatedSessions); 0 when the list cannot be read.
+func (b *Bot) cardSeatedDates(ctx context.Context, id *Identity, jwt string, eventID uuid.UUID) int {
+	sessions, err := b.arena.ListSessions(ctx, jwt, id.Current.OrgID, eventID)
+	if err != nil {
+		b.logger.Warn("eventbot: event sessions failed", slog.String("event_id", eventID.String()), slog.String("error", err.Error()))
+		return 0
+	}
+	return len(skSeatedSessions(sessions))
+}
+
 // cardBackRows is the last rows of a screen under the card: back to the card,
 // and the menu.
 func (b *Bot) cardBackRows(loc string, eventID uuid.UUID) [][]models.InlineKeyboardButton {
@@ -331,11 +361,7 @@ func (b *Bot) showCardGroup(ctx context.Context, chatID int64, editMsgID *int, f
 		b.ecError(ctx, chatID, editMsgID, id, err, "el:b")
 		return
 	}
-	var sum *openapi.EventSummary
-	if group == cardGroupSales || group == cardGroupEdit {
-		sum = b.cardSummary(ctx, id, jwt, eventID)
-	}
-	rows := b.cardGroupRows(loc, id, eventID, group, cardFactsOf(*event, "", sum))
+	rows := b.cardGroupRows(loc, id, eventID, group, b.cardGroupFacts(ctx, id, jwt, *event, group))
 	if len(rows) == 0 {
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.cardKeyboard(loc, "ec:o:"+eventID.String()))
 		return

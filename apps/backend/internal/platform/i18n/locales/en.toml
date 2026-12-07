@@ -7682,3 +7682,188 @@ other = "This tour is no longer in the list. Here is the list as it is now."
 
 ["bot.hp.i.ge.series"]
 other = "Adds the event to a tour or removes it from a tour."
+
+["bot.sk.btn"]
+other = "🔒 Closed seats"
+
+["bot.sk.head"]
+other = "<b>{{.Name}}</b>\n{{.When}}\n🔒 Closed seats"
+
+["bot.sk.not_seated"]
+other = "This date has no seating plan with seats. There is nothing to close."
+
+["bot.sk.totals"]
+other = "Closed: {{.Closed}}, free: {{.Free}}, sold or held: {{.Held}}."
+
+["bot.sk.none_closed"]
+other = "There are no closed seats."
+
+["bot.sk.closed_title"]
+other = "Closed now:"
+
+["bot.sk.closed_line"]
+other = "• {{.Name}}: {{.Value}}"
+
+["bot.sk.closed_more"]
+one = "…and {{.Count}} more row."
+other = "…and {{.Count}} more rows."
+
+["bot.sk.close_btn"]
+other = "🔒 Close a row or seats"
+
+["bot.sk.open_btn"]
+other = "🔓 Open closed seats"
+
+["bot.sk.last_batch"]
+one = "Last change ({{.When}}): {{.Count}} seat. You can undo it."
+other = "Last change ({{.When}}): {{.Count}} seats. You can undo it."
+
+["bot.sk.undo_last_btn"]
+other = "↩️ Undo the last change"
+
+["bot.sk.gone"]
+other = "This screen is out of date. Open the date again."
+
+["bot.sk.row_gone"]
+other = "This row is no longer on the plan. Here is the first screen."
+
+["bot.sk.no_sector"]
+other = "No section"
+
+["bot.sk.row_word"]
+other = "row {{.Label}}"
+
+["bot.sk.row_place"]
+other = "{{.Name}}, {{.Label}}"
+
+["bot.sk.pick_sector"]
+other = "Select a section:"
+
+["bot.sk.pick_row"]
+other = "{{.Name}}. Select a row (page {{.Page}} of {{.Pages}}):"
+
+["bot.sk.row_card"]
+other = "<b>{{.Name}}</b>\nSeats: {{.Seats}}, free: {{.Free}}, closed: {{.Unavailable}}, sold or held: {{.Held}}."
+
+["bot.sk.row_closed"]
+other = "Closed seats: {{.Value}}"
+
+["bot.sk.close_row_btn"]
+other = "🔒 Close the whole row ({{.Count}})"
+
+["bot.sk.open_row_btn"]
+other = "🔓 Open the whole row ({{.Count}})"
+
+["bot.sk.seats_btn"]
+other = "✍️ Some seats"
+
+["bot.sk.ask_seats"]
+other = "<b>{{.Name}}</b>\nType the seat numbers, for example <code>12</code>, <code>5-8</code> or <code>1, 3, 9-11</code>.\nSeats in the row: {{.Value}}."
+
+["bot.sk.err_seats"]
+other = "Cannot read the numbers. Type numbers and ranges with commas, for example <code>1, 3, 9-11</code>."
+
+["bot.sk.err_seats_many"]
+other = "Too many seats at a time. The maximum is {{.Total}}. For the whole row, use “Close the whole row”."
+
+["bot.sk.pick_summary"]
+other = "Seats {{.Label}} ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed {{.Closed}}, sold or held {{.Held}}."
+
+["bot.sk.row_summary"]
+other = "The whole row ({{.Name}}): now free {{.Free}} of {{.Seats}}, closed {{.Closed}}, sold or held {{.Held}}."
+
+["bot.sk.will_close"]
+one = "🔒 “Close {{.Count}} seat” takes the free seat off sale. Buyers cannot buy a closed seat: the widget and the event page do not offer it."
+other = "🔒 “Close {{.Count}} seats” takes the free seats off sale. Buyers cannot buy a closed seat: the widget and the event page do not offer it."
+
+["bot.sk.will_open"]
+one = "🔓 “Open {{.Count}} seat” puts the closed seat back on sale. Buyers see it in the widget again and can buy it."
+other = "🔓 “Open {{.Count}} seats” puts the closed seats back on sale. Buyers see them in the widget again and can buy them."
+
+["bot.sk.open_warn_pick"]
+other = "⚠️ A seat opens even if it was closed in another way: by an import, on the web seat map or as an organizer's reserve."
+
+["bot.sk.open_warn_row"]
+other = "⚠️ ALL closed seats of the row open, also the ones closed in another way: by an import, on the web seat map or as an organizer's reserve."
+
+["bot.sk.confirm_footer"]
+other = "Sold seats and seats held for a buyer do not change. After the change, press “Undo” to put the seats back as they were."
+
+["bot.sk.card_btn"]
+other = "🔒 Seats"
+
+["bot.sk.pick_date"]
+other = "<b>{{.Name}}</b>\n🔒 Closed seats\n\nThe event has more than one date with a seating plan. Select a date (page {{.Page}} of {{.Pages}}):"
+
+["bot.hp.i.ge.seats"]
+other = "Closes seats of a date with a seating plan, so that buyers cannot buy them, and opens them again."
+
+["bot.sk.missing"]
+other = "The row has no seats with these numbers: {{.Value}}."
+
+["bot.sk.nothing"]
+other = "There is nothing to change: the seats are already in that state, sold or held."
+
+["bot.sk.do_close_btn"]
+one = "🔒 Close {{.Count}} seat"
+other = "🔒 Close {{.Count}} seats"
+
+["bot.sk.do_open_btn"]
+one = "🔓 Open {{.Count}} seat"
+other = "🔓 Open {{.Count}} seats"
+
+["bot.sk.seats_again_btn"]
+other = "✍️ Other numbers"
+
+["bot.sk.stale"]
+other = "The seats changed while you looked. Here is the new count."
+
+["bot.sk.err_apply"]
+other = "Cannot change the seats. Look at the row again and try again."
+
+["bot.sk.done_close"]
+other = "✅ Seats closed: {{.Count}}."
+
+["bot.sk.done_open"]
+other = "✅ Seats opened: {{.Count}}."
+
+["bot.sk.done_skipped"]
+other = "Seats not changed: {{.Count}}. They were sold or held in the meantime."
+
+["bot.sk.undo_hint"]
+other = "If this is a mistake, press “Undo”: the seats go back as they were."
+
+["bot.sk.undo_btn"]
+other = "↩️ Undo"
+
+["bot.sk.to_row_btn"]
+other = "« To the row"
+
+["bot.sk.to_start_btn"]
+other = "🔒 To closed seats"
+
+["bot.sk.undone"]
+other = "↩️ Undone. Seats put back: {{.Count}}."
+
+["bot.sk.undone_skipped"]
+other = "Seats not put back: {{.Count}}. They changed after that."
+
+["bot.sk.err_undo"]
+other = "You cannot undo this change: it was undone before or the seats changed."
+
+["bot.sk.stale_button"]
+other = "This button is out of date: a newer screen is open. Nothing was changed."
+
+["bot.sk.undo_ask_close"]
+one = "Undo the last change ({{.When}})? It closed {{.Count}} seat. After the undo, this seat opens again."
+other = "Undo the last change ({{.When}})? It closed {{.Count}} seats. After the undo, these seats open again."
+
+["bot.sk.undo_ask_open"]
+one = "Undo the last change ({{.When}})? It opened {{.Count}} seat. After the undo, this seat closes again."
+other = "Undo the last change ({{.When}})? It opened {{.Count}} seats. After the undo, these seats close again."
+
+["bot.sk.undo_ask_note"]
+other = "⚠️ This change was possibly not made in the bot: on the web seat map, by an import or by another person. Seats that were sold or held after it do not change."
+
+["bot.sk.undo_do_btn"]
+other = "↩️ Yes, undo ({{.Count}})"

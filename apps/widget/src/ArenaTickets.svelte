@@ -10,6 +10,7 @@
       cover: { type: 'String', attribute: 'cover' },
       sessions: { type: 'String', attribute: 'sessions' },
       frame: { type: 'String', attribute: 'frame' },
+      layout: { type: 'String', attribute: 'layout' },
       checkout: { type: 'String', attribute: 'checkout' },
       materials: { type: 'String', attribute: 'materials' },
       funnel: { type: 'String', attribute: 'funnel' },
@@ -147,6 +148,14 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
+    /** 'wide' fits the seated plan into one screen from 1000px: date chips,
+     * doors line and price legend share one row, the "pick your seats" card
+     * goes when there are no general-admission cards, the frame takes
+     * --arena-frame-height, the map fills what is left of it, and under the map
+     * there is always a bar: the cart, or the "pick your seats" line. States
+     * without a plan keep their own height. Anything else (or absent) changes
+     * nothing. */
+    layout?: string;
     /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
     checkout?: string;
     /** 'hidden' drops the event's materials block (gallery, videos, map,
@@ -179,7 +188,7 @@
     preloadPayment?: string;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -199,6 +208,7 @@
   const oneStep = $derived(checkout.trim().toLowerCase() === 'one-step');
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
+  const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -279,6 +289,15 @@
     if (!host) return;
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
+  });
+
+  // The same for the full screen seat map: `data-map-expanded`, so a host page
+  // that stacks the widget can lift it over its own fixed bars meanwhile.
+  let mapExpanded = $state(false);
+  $effect(() => {
+    if (!host) return;
+    if (mapExpanded) host.setAttribute('data-map-expanded', '');
+    else host.removeAttribute('data-map-expanded');
   });
 
   // Stripe.js takes ~0.3 s plus its own connections; loaded after "Pay" it sat
@@ -1883,6 +1902,8 @@
       class="arena-tickets-frame"
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
+      class:arena-tickets-frame--wide={wideLayout}
+      class:arena-tickets-frame--plan={wideLayout && !loading && !loadError && !salesClosed && !salesPaused && !salesExternal && !!selectedSession?.schema_url}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1962,7 +1983,7 @@
         {#if !salesExternal}
         <!-- The seated category has no stepper, so it gets a card of the same kind that says where it is taken. -->
         {#if !salesClosed && !salesPaused && selectedSession?.schema_url && seatedTiers.length > 0}
-          <div class="ga-tiers-section">
+          <div class="ga-tiers-section" class:ga-tiers-section--hint-only={gaTiers.length === 0}>
             <SeatedTierCard
               tiers={seatedTiers}
               note={tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid}
@@ -2012,6 +2033,7 @@
               {onSchemaLoaded}
               apiBase={resolvedApiBase}
               {footer}
+              onExpandedChange={(open) => (mapExpanded = open)}
             />
             {#if openGaArea}
               <GaAreaPopover
@@ -2060,6 +2082,12 @@
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
           />
+        {/if}
+        <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
+        {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint">
+            {seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}
+          </p>
         {/if}
         {/if}
 
@@ -2379,6 +2407,108 @@
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--_border);
+  }
+
+  .arena-tickets-dockhint {
+    display: none;
+  }
+
+  /* layout="wide": the seated plan fits one screen. */
+  @media (min-width: 1000px) {
+    /* min-height, not height: the map takes what is left, and content that
+       does not fit (many general-admission cards) grows the frame instead of
+       being clipped. */
+    .arena-tickets-frame--plan {
+      --_dock-height: 5rem;
+      --_clock-height: 2rem;
+      box-sizing: border-box;
+      height: auto;
+      min-height: var(--arena-frame-height, max(520px, calc(100vh - 112px)));
+    }
+
+    .arena-tickets-frame--plan .arena-tickets-map-wrap,
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded)) {
+      flex: 1 0 auto;
+    }
+
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded) .seat-map-container) {
+      aspect-ratio: auto !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      max-height: none;
+    }
+
+    /* The bar under the map has one height: the cart, the hint, or the hold's
+       clock plus a lower cart. Direct children only: the full screen footer
+       keeps its own cart bar. */
+    .arena-tickets-frame--plan > .arena-tickets-dockhint,
+    .arena-tickets-frame--plan > :global(.mini-cart) {
+      box-sizing: border-box;
+      height: var(--_dock-height);
+      flex: none;
+    }
+
+    .arena-tickets-frame--plan > :global(.mini-cart .mini-cart-btn) {
+      height: 100%;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > .arena-tickets-dockhint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 0 1rem;
+      border-top: 1px solid var(--_border);
+      text-align: center;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--_accent);
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold) {
+      box-sizing: border-box;
+      height: var(--_clock-height);
+      flex: none;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold .arena-hold-btn) {
+      padding-block: 0.1rem;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .mini-cart),
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .arena-tickets-dockhint) {
+      height: calc(var(--_dock-height) - var(--_clock-height));
+    }
+
+    /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
+    .arena-tickets-frame--wide {
+      overflow: clip;
+    }
+
+    .arena-tickets-frame--wide :global(.session-list) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    /* Many dates: the row takes a whole line and scrolls. */
+    .arena-tickets-frame--wide :global(.chips-row) {
+      min-width: 0;
+      max-width: 100%;
+      padding-bottom: 0;
+    }
+
+    .arena-tickets-frame--wide .ga-tiers-section--hint-only {
+      display: none;
+    }
+
+    .arena-tickets-frame--wide :global(.seat-map-toolbar) {
+      padding-block: 0.25rem;
+    }
   }
 
   /* ── RTL layout adjustments ─────────────────────────────────────────────── */
