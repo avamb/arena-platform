@@ -51,10 +51,10 @@ export interface HostedPageEvent {
    * migration 0128), null when the organizer gave none. Printed only for an
    * event with one session, like its clock time. Absent on an older backend. */
   first_session_doors_at?: string | null;
-  /** Feed token the event is published through. Present only on the
-   * promoter page's items, where every date renders its own ticket picker
-   * and a picker cannot be mounted without one; the single-event response
-   * keeps its token on the envelope instead. */
+  /** Feed token the event is published through. Present on the items of a
+   * list page; the single-event response keeps its token on the envelope
+   * instead. The promoter page sells nothing and uses it only to show the
+   * order status after a payment return that matched no event. */
   feed_token?: string;
 }
 

@@ -25772,8 +25772,9 @@ export interface components {
             /**
              * @description The venues of the event's visible sessions with their own postal
              *     address and the session starts held there (never the seller's
-             *     address). Empty when the event has no visible session. Absent on
-             *     older backends and in the promoter page's event list.
+             *     address). Filled on the single-event page and in the event lists
+             *     of the promoter and tour pages. Empty when the event has no
+             *     visible session. Absent on older backends.
              */
             venues?: components["schemas"]["PublicEventVenue"][];
             /**
@@ -25819,9 +25820,9 @@ export interface components {
              * @description Opaque feed token the event is published through — the same
              *     value `HostedPageResponse.feed_token` carries for that event on
              *     its own page. Present ONLY on the items of
-             *     `HostedPromoterPageResponse.events`, where every date renders
-             *     its own ticket picker and a picker cannot be mounted without
-             *     one; omitted on the single-event response, whose token lives on
+             *     `HostedPromoterPageResponse.events`, where the page uses it to
+             *     show the status of an order a buyer returned from payment
+             *     with; omitted on the single-event response, whose token lives on
              *     the envelope instead of being repeated. It is per event rather
              *     than per page because two events of one organization can be
              *     published through different channels.
@@ -27398,9 +27399,8 @@ export interface components {
          *     promoter running several one-off dates under one organizer (e.g. six
          *     separate master-class sessions) can share a single link. Each item
          *     reuses `HostedPageEvent` and, unlike the single-event response,
-         *     carries its own `feed_token`: the page renders a ticket picker
-         *     under every date, so a six-date season resolves in ONE request
-         *     instead of one per date.
+         *     carries its own `feed_token`. The page itself shows only poster
+         *     cards that link to the event pages, where tickets are chosen.
          */
         HostedPromoterPageResponse: {
             /** @description Public-safe organization branding. */

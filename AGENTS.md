@@ -697,6 +697,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * Since spec 68 every paid sale needs the sale-terms tick; funnel event moments and ids (atc:, ic:, terms:, api:, page conversion route)
 * The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
+* The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

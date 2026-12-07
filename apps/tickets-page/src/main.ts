@@ -1,7 +1,7 @@
 import { parsePath } from './lib/route.ts';
 import { hasExplicitLocale, resolveLocale, withOrgDefault } from './lib/locale.ts';
 import { descriptionPlain } from './lib/richtext.ts';
-import { applyDocumentChrome, consumeCheckoutTokenFromURL, eventIDWithOpenCheckout, renderError, renderEvent, renderLoading, renderNotFound, renderPromoterPage } from './lib/render.ts';
+import { applyDocumentChrome, eventForCheckoutToken, eventIDWithOpenCheckout, eventPageHref, renderError, renderEvent, renderLoading, renderNotFound, renderPromoterPage } from './lib/render.ts';
 import { ApiError, fetchPromoterPage } from './lib/api.ts';
 import { renderSeriesPage, resolveEventOrSeries, seriesDescriptionPlain } from './lib/series.ts';
 import { renderSellerFooter } from './lib/seller.ts';
@@ -97,18 +97,19 @@ async function main(): Promise<void> {
   }
 
   if (route.kind === 'promoter') {
-    // BEFORE the widget bundle loads: a checkout token left in the address
-    // is not scoped to an event, so every row that opened would mount a
-    // widget that found it and showed that one order. Taken out here; the
-    // widget resumes from its own event-scoped copy instead.
-    consumeCheckoutTokenFromURL(window.location, window.history);
-    // Every date carries its ticket picker open, so the widget bundle is
-    // needed here too — not only on a per-event page.
-    loadWidgetScript();
+    // A payment return: the address names a checkout, not an event.
+    const returnToken = new URLSearchParams(window.location.search).get('checkout_token');
     const loadPromoter = async (): Promise<void> => {
       renderLoading(mainEl, locale);
       try {
         const data = await fetchPromoterPage(API_BASE, route.orgSlug);
+        // The widget left the token under the event it was bought on: that
+        // event's page shows the outcome.
+        const bought = returnToken ? eventForCheckoutToken(data.events, returnToken, safeSessionStorage()) : null;
+        if (bought) {
+          window.location.replace(eventPageHref(data.org.slug, bought.slug, window.location.search + window.location.hash));
+          return;
+        }
         const pageLocale = withOrgDefault(locale, explicitLocale, data.default_locale);
         applyDocumentChrome(pageLocale, { title: data.org.name });
         renderSellerFooter(data.seller, pageLocale);
@@ -123,11 +124,13 @@ async function main(): Promise<void> {
         renderMyTicketsFooter(route.orgSlug, pageLocale, window.location.search);
         renderPromoterPage(mainEl, data, pageLocale, {
           apiBase: API_BASE,
-          // Stripe returns the buyer to this list, not to the card they
-          // bought from, and the return URL carries no event id — so the
-          // card is found by the checkout the widget left behind.
-          openEventID: eventIDWithOpenCheckout(data.events, safeSessionStorage()),
+          returnToken,
+          // No token in the address: only scroll to the event with a checkout
+          // the widget left behind.
+          openEventID: returnToken ? null : eventIDWithOpenCheckout(data.events, safeSessionStorage()),
         });
+        // The only case in which this page mounts a widget.
+        if (returnToken) loadWidgetScript();
         openContactFromHash(contactCtx);
         initTracking({ enabled: data.org.tracking_enabled, locale: pageLocale, privacyUrl: data.contact_form?.privacy_url });
       } catch (err) {
