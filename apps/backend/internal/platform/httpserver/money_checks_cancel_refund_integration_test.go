@@ -142,13 +142,16 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
 		_, _ = pool.Exec(c, `UPDATE tickets SET refund_id = NULL WHERE id = $1`, ticket)
 		_, _ = pool.Exec(c, `DELETE FROM ops_alerts WHERE fingerprint = $1`, fp)
 	}()
-	// Ten minutes later: move the cancellation (and the competing refund,
-	// which came before it) back instead of the watchdog's clock, whose
-	// cursors live in the shared database.
+	// Ten minutes later: move the cancellation back instead of the
+	// watchdog's clock, whose cursors live in the shared database. A refund
+	// of the payment from 24 hours before the cancellation on counts as the
+	// operator's hand refund (dashboard first, cancel second) and settles the
+	// alert, so the competing refund is moved out of that window: here it
+	// stands for an older, unrelated refund of the same payment.
 	if _, err := pool.Exec(ctx, `UPDATE tickets SET cancelled_at = cancelled_at - interval '10 minutes' WHERE id = $1`, ticket); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = requested_at - interval '10 minutes' WHERE id = $1`, competing.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = requested_at - interval '25 hours' WHERE id = $1`, competing.ID); err != nil {
 		t.Fatal(err)
 	}
 	notifier := &embeddedRecordingNotifier{}

@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 )
 
@@ -81,5 +84,62 @@ func TestCancelRefundMissing_LiveDB_RaiseDedupResolve(t *testing.T) {
 	row, err := opswatchdog.NewPGAlertStore(pool).Get(ctx, fp)
 	if err != nil || row == nil || row.ResolvedAt == nil {
 		t.Fatalf("alert %s after the refund: row %+v err %v; want resolved", fp, row, err)
+	}
+}
+
+// TestCancelRefundMissing_LiveDB_DashboardRefundBeforeCancel — the operator
+// refunded the payment in the provider dashboard first and cancelled the
+// ticket afterwards: that refund (no ticket named, requested within 24 hours
+// before the cancellation) settles it, so no alert is raised. A refund older
+// than that window does not.
+func TestCancelRefundMissing_LiveDB_DashboardRefundBeforeCancel(t *testing.T) {
+	pool := connectWatchdogTestDB(t)
+	ctx := context.Background()
+	f := newWDFixture(t, ctx, pool)
+	defer f.cleanup()
+
+	paidAt := time.Now().UTC().Add(-3 * time.Hour)
+	orderID := f.seedOrder(t, ctx, "paid", &paidAt)
+	csID := f.checkoutSessionOf(t, ctx, orderID)
+	ticketID := f.seedTicket(t, ctx, orderID, csID)
+	if _, err := pool.Exec(ctx, `UPDATE tickets SET status = 'cancelled', cancelled_at = now() - interval '10 minutes',
+		refund_mode = 'automatic' WHERE id = $1`, ticketID); err != nil {
+		t.Fatal(err)
+	}
+	piID := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO payment_intents (id, checkout_session_id, org_id, provider, amount, currency, state)
+		VALUES ($1, $2, $3, 'stripe', 1500, 'EUR', 'succeeded')`, piID, csID, f.orgID); err != nil {
+		t.Fatal(err)
+	}
+	reason, by := "refund made in the provider dashboard", "provider_dashboard"
+	refund, err := gen.New(pool).InsertRefund(ctx, piID, f.orgID, 1500, "EUR", &reason, &by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := "cancel_refund_missing:" + ticketID.String()
+	defer cleanupOpsAlerts(t, ctx, pool, fp)
+	store := opswatchdog.NewPGAlertStore(pool)
+	handler := opswatchdog.NewHandler(opswatchdog.Options{Pool: pool, Notifier: &recordingNotifier{}, Logger: quietTestLogger()})
+
+	// Requested two hours before the cancellation: the hand refund.
+	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = now() - interval '2 hours' WHERE id = $1`, refund.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.Get(ctx, fp); err != nil || row != nil {
+		t.Fatalf("a dashboard refund before the cancel still alerted: %+v (err %v)", row, err)
+	}
+
+	// Two days before: an older, unrelated refund — the alert is raised.
+	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = now() - interval '2 days' WHERE id = $1`, refund.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.Get(ctx, fp); err != nil || row == nil || row.ResolvedAt != nil {
+		t.Fatalf("a refund older than the window must not settle the alert: %+v (err %v)", row, err)
 	}
 }

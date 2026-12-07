@@ -309,14 +309,16 @@ func (r *runner) checkCancelRefundMissing(ctx context.Context) error {
 		       )
 		   -- The documented remedy, a refund of the payment filed by hand
 		   -- (POST /v1/refunds) or made in the provider dashboard, names no
-		   -- ticket: one requested after the cancellation that names no other
-		   -- ticket either settles the alert.
+		   -- ticket: one that names no other ticket either settles the alert.
+		   -- An operator may refund in the dashboard FIRST and cancel the
+		   -- ticket afterwards, so a refund from 24 hours before the
+		   -- cancellation on counts too.
 		   AND NOT EXISTS (
 		         SELECT 1 FROM refunds rf
 		           JOIN payment_intents pi ON pi.id = rf.payment_intent_id
 		          WHERE pi.checkout_session_id = t.checkout_session_id
 		            AND rf.cancelled_ticket_id IS NULL AND rf.ticket_id IS NULL
-		            AND rf.requested_at >= t.cancelled_at
+		            AND rf.requested_at >= t.cancelled_at - interval '24 hours'
 		            AND rf.state NOT IN ('failed', 'rejected')
 		       )
 		 ORDER BY t.cancelled_at ASC

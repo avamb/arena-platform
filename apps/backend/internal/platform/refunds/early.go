@@ -1,5 +1,5 @@
 // early.go — a provider refund that arrives before arena knows which payment
-// it belongs to (money-checks audit 2026-12, defect D2, migration 0227).
+// it belongs to (money-checks audit 2026-12, defect D2, migration 0243).
 //
 // A hosted Checkout Session payment is filed under its cs_… id and learns the
 // pi_… a refund names only from checkout.session.completed. A refund event
@@ -14,6 +14,7 @@ package refunds
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -120,4 +121,22 @@ func (e *Engine) RememberEarlyRefund(ctx context.Context, orgID uuid.UUID, provi
 		return err
 	})
 	return known, err
+}
+
+// EarlyRefundKeep is how long an unmatched early refund is kept. A payment's
+// success that has not arrived within two weeks will not arrive (a Checkout
+// Session expires within a day); a matched row stays as the record of the
+// park.
+const EarlyRefundKeep = 14 * 24 * time.Hour
+
+// purgeEarlyRefunds deletes unmatched early refunds older than
+// EarlyRefundKeep. Run by refund.sweep (park section).
+func (e *Engine) purgeEarlyRefunds(ctx context.Context, now time.Time) error {
+	return e.inTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM early_provider_refunds
+			WHERE matched_payment_intent_id IS NULL AND received_at < $1
+			  AND (cardinality($2::uuid[]) = 0 OR org_id = ANY($2::uuid[]))`,
+			now.Add(-EarlyRefundKeep), e.scopeOrgs())
+		return err
+	})
 }

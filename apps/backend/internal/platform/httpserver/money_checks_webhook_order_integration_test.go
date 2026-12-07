@@ -174,8 +174,21 @@ func TestMoneyChecks_FailureBeforeSuccess_SuccessIsParked(t *testing.T) {
 			if code != http.StatusOK || processed(t, body) {
 				t.Fatalf("async success after the parked payment = %d %s; want 200 processed:false", code, body)
 			}
+			// A failing event cannot end the review silently either.
+			expired := stripeSessionEvent("checkout.session.expired", providerID, "expired", "unpaid")
+			code, body = postSignedWebhookTo(t, srv, f.configWebhookPath(), expired, f.webhookSecret)
+			if code != http.StatusOK || processed(t, body) {
+				t.Fatalf("failing event after the parked payment = %d %s; want 200 processed:false", code, body)
+			}
 			if again := moneyFootprintOf(t, ctx, pool, csID, providerID); again != after {
 				t.Fatalf("state moved after the replays: %+v -> %+v", after, again)
+			}
+			// The order went to manual_review through ordering, with its event.
+			var reviewEvents int
+			_ = pool.QueryRow(ctx, `SELECT count(*) FROM order_events e JOIN orders o ON o.id = e.order_id
+				WHERE o.checkout_session_id = $1 AND e.type = 'manual_review' AND e.payload->>'reason' = 'paid_after_failure'`, csID).Scan(&reviewEvents)
+			if reviewEvents != 1 {
+				t.Fatalf("order manual_review events = %d; want 1", reviewEvents)
 			}
 
 			// The ops watchdog alerts on the parked payment.

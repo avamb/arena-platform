@@ -255,3 +255,17 @@ func TestWebhookFix_WebhookEventTypeMapping_StripeAmountCapturableUpdated(t *tes
 			"payment_intent.amount_capturable_updated", got, ok)
 	}
 }
+
+// Every state a paid event may arrive in lists manual_review in the webhook
+// table, because the early-refund check (D2, money-checks 2026-12) parks the
+// payment from any of them. The strict table is not widened.
+func TestWebhookFix_PaidSourceStatesMayBeParked(t *testing.T) {
+	for _, s := range []string{"created", "requires_action", "processing", "authorized", "failed"} {
+		if !validWebhookTransition(s, "manual_review") {
+			t.Errorf("validWebhookTransition(%q, manual_review) = false, want true", s)
+		}
+	}
+	if validPaymentIntentTransitions["authorized"]["manual_review"] {
+		t.Error("the strict table must not allow authorized -> manual_review")
+	}
+}

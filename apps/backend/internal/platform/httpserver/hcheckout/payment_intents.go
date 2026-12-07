@@ -194,6 +194,9 @@ var validWebhookTransitions = map[string]map[string]bool{
 	"authorized": {
 		"succeeded": true,
 		"failed":    true,
+		// A paid event whose money the provider already refunded
+		// (refunds.TakeEarlyRefundTx, money-checks 2026-12, D2) is parked.
+		"manual_review": true,
 	},
 	"manual_review": {
 		"succeeded": true,
@@ -1371,10 +1374,11 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	// A payment parked because its money was refunded before its success, or
-	// paid after it had failed, waits for an operator: a later paid event of
-	// another type (async_payment_succeeded after completed) never releases
-	// it into a paid order with tickets.
-	if paidEvent && parkedUntilOperator(pi) {
+	// paid after it had failed, waits for an operator: no later event moves
+	// it — a paid one (async_payment_succeeded after completed) would release
+	// it into a paid order with tickets, a failing one (expired, async
+	// failure) would end the review and its alert without anyone deciding.
+	if parkedUntilOperator(pi) {
 		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"acknowledged": true,
@@ -1485,6 +1489,10 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.lookup_failed", "failed to check the payment's refunds", r))
 				return
 			}
+			// The parked states: every source state a paid event may come
+			// from lists manual_review in validWebhookTransitions, except
+			// manual_review itself (an intent parked by the amount guard),
+			// which simply stays parked with the new reason.
 			if len(early) > 0 {
 				h.logger.Error("PAYMENT REFUNDED BEFORE ITS SUCCESS: the provider refunded this payment before arena processed it; parked in manual_review",
 					slog.String("payment_intent_id", pi.ID.String()),
@@ -1568,7 +1576,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if parkCheckout && updated.State == "manual_review" && updated.CheckoutSessionID != nil {
-		if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID); parkErr != nil {
+		if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID, derefStr(updated.FailureCode)); parkErr != nil {
 			h.logger.Error("webhook: parking the checkout of a payment for review failed; rolling back so the provider redelivers",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("error", parkErr.Error()),

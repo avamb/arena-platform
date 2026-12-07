@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 )
 
 const (
@@ -46,19 +47,32 @@ func parkedUntilOperator(pi gen.PaymentIntentRow) bool {
 }
 
 // parkPaidCheckoutForReviewTx moves the checkout and its order to
-// manual_review on the webhook's own transaction. A checkout that is already
-// completed (another payment paid it) and an order that is already paid or
-// refunded are left alone: only this payment is parked then. Any error is
-// returned and the caller answers 500, so the provider redelivers — a paid
-// order silently left pending is worse than a retried webhook.
-func parkPaidCheckoutForReviewTx(ctx context.Context, tx pgx.Tx, csID uuid.UUID) error {
-	if _, err := gen.New(tx).MarkCheckoutSessionManualReview(ctx, csID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+// manual_review on the webhook's own transaction. The checkout goes through
+// MarkCheckoutSessionManualReview (a completed, abandoned or expired one is
+// left alone), the order through ordering.ParkForManualReview, which writes
+// the order_events row and moves only a pending_payment order: a paid,
+// refunded, cancelled or expired order keeps its status, and the payment
+// intent's own manual_review (with the ops watchdog alert on it) carries the
+// case. Any other error is returned and the caller answers 500, so the
+// provider redelivers — a paid order silently left pending is worse than a
+// retried webhook.
+func parkPaidCheckoutForReviewTx(ctx context.Context, tx pgx.Tx, csID uuid.UUID, reason string) error {
+	q := gen.New(tx)
+	if _, err := q.MarkCheckoutSessionManualReview(ctx, csID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("mark checkout session manual_review: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE orders SET status = 'manual_review', updated_at = now()
-		WHERE checkout_session_id = $1
-		  AND status NOT IN ('paid', 'partially_refunded', 'refunded', 'manual_review')`, csID); err != nil {
-		return fmt.Errorf("mark order manual_review: %w", err)
+	ord, err := q.GetOrderByCheckoutSession(ctx, csID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("order lookup: %w", err)
+	}
+	_, err = ordering.ParkForManualReview(ctx, q, ordering.ReviewInput{
+		OrderID: ord.ID, OrgID: ord.OrgID, Actor: ordering.ActorSystem, Reason: reason,
+	})
+	if err != nil && !errors.Is(err, ordering.ErrInvalidTransition) {
+		return fmt.Errorf("park order for review: %w", err)
 	}
 	return nil
 }
