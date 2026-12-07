@@ -10,6 +10,7 @@ import { initTracking } from './lib/tracking.ts';
 import { trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay } from './lib/track.ts';
 import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken } from './lib/my-tickets.ts';
 import { t } from './lib/i18n.ts';
+import { LANG_STORAGE_KEY } from './lib/lang-switcher.ts';
 
 /** Resolved at build time by Vite from the VITE_API_BASE_URL build arg
  * (see Dockerfile / .env). Empty string falls back to same-origin relative
@@ -245,8 +246,6 @@ function safeSessionStorage(): Storage | null {
     return null;
   }
 }
-
-const LANG_STORAGE_KEY = 'arena.tickets.lang';
 
 /** Storage can throw (private mode, blocked site data) — never let that break the page. */
 function readRememberedLang(): string | null {

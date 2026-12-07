@@ -1,6 +1,7 @@
 import type { PageLocale } from './locale.ts';
 import { isRtlLocale, toWidgetLocale } from './locale.ts';
 import { t } from './i18n.ts';
+import { renderLanguageSwitcher } from './lang-switcher.ts';
 import { hasDescription, plainText, renderDescription, renderRichText } from './richtext.ts';
 import { renderSellerBlock } from './seller.ts';
 import { renderContactButton } from './contact.ts';
@@ -987,6 +988,7 @@ export function applyDocumentChrome(
   }
 
   renderFooterLinks(locale);
+  renderLanguageSwitcher(locale);
 
   const footerText = document.getElementById('asa-footer-text');
   if (footerText) {
@@ -1008,14 +1010,17 @@ function renderFooterLinks(locale: PageLocale): void {
     [s.footerSecurity, '/security'],
     [s.footerHelp, '/help/tickets'],
   ];
-  nav.replaceChildren(
-    ...links.map(([label, path]) => {
-      const a = document.createElement('a');
-      a.href = base + path;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = label;
-      return a;
-    }),
-  );
+  // Only these five are replaced: "My tickets" stays before them, the contact
+  // and cookie buttons after them.
+  nav.querySelectorAll('.asa-footer__legal').forEach((el) => el.remove());
+  const after = nav.querySelector('#asa-footer-contact, #asa-footer-cookies');
+  for (const [label, path] of links) {
+    const a = document.createElement('a');
+    a.className = 'asa-footer__legal';
+    a.href = base + path;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = label;
+    nav.insertBefore(a, after);
+  }
 }

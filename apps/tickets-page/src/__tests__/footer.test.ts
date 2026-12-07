@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PageLocale } from '../lib/locale.ts';
 import { applyDocumentChrome } from '../lib/render.ts';
+import { renderContactFooter } from '../lib/contact.ts';
+import { renderMyTicketsFooter } from '../lib/my-tickets.ts';
+import { initTracking } from '../lib/tracking.ts';
 
 const PATHS = ['/legal/terms', '/legal/privacy', '/legal/data-deletion', '/security', '/help/tickets'];
 
@@ -30,6 +33,30 @@ describe('footer', () => {
     applyDocumentChrome('en');
     applyDocumentChrome('ru');
     expect(links()).toHaveLength(PATHS.length);
+  });
+
+  const contact = () =>
+    renderContactFooter({ apiBase: '', slug: 'teatro', locale: 'en', form: { available: true } as never });
+  const cookies = () => initTracking({ enabled: true, locale: 'en' });
+  const mine = () => renderMyTicketsFooter('teatro', 'en', '');
+  const chrome = () => applyDocumentChrome('en');
+
+  it.each([
+    [[chrome, contact, mine, cookies]],
+    [[cookies, contact, chrome, mine]],
+    [[mine, cookies, chrome, contact, chrome, cookies, contact, mine]],
+  ])('keeps one row in one order whatever renders first (%#)', (steps) => {
+    steps.forEach((step) => step());
+    const row = [...document.getElementById('asa-footer-links')!.children];
+    expect(row.map((el) => el.textContent)).toEqual([
+      'My tickets',
+      ...CASES[0][2],
+      'Write to the organizer',
+      'Cookie settings',
+    ]);
+    expect(row.slice(-2).map((el) => el.id)).toEqual(['asa-footer-contact', 'asa-footer-cookies']);
+    expect(row.slice(-2).map((el) => el.querySelector('button')?.className)).toEqual(['asa-footer__btn', 'asa-footer__btn']);
+    initTracking({ enabled: false, locale: 'en' });
   });
 
   it('writes the company line with the current year', () => {

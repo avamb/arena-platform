@@ -23,6 +23,8 @@ export interface PageStrings {
   cookieDecline: string;
   cookiePrivacy: string;
   cookieSettings: string;
+  /** Accessible name of the header's language switcher. */
+  languageLabel: string;
   /** Promoter landing page (GET /v1/public/pages/{org_slug}): org has a
    * hosted-page channel but zero currently-visible events. */
   promoterEmptyTitle: string;
@@ -171,6 +173,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Decline',
     cookiePrivacy: 'Privacy policy',
     cookieSettings: 'Cookie settings',
+    languageLabel: 'Language',
     promoterEmptyTitle: 'No upcoming dates yet',
     promoterEmptyBody: 'This organizer has not published any events right now. Please check back later.',
     promoterPickDate: 'Choose a date',
@@ -284,6 +287,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Отклонить',
     cookiePrivacy: 'Политика конфиденциальности',
     cookieSettings: 'Настройки cookie',
+    languageLabel: 'Язык',
     promoterEmptyTitle: 'Пока нет ближайших дат',
     promoterEmptyBody: 'Этот организатор пока не опубликовал ни одного события. Загляните позже.',
     promoterPickDate: 'Выберите дату',
@@ -397,6 +401,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Odmítnout',
     cookiePrivacy: 'Zásady ochrany osobních údajů',
     cookieSettings: 'Nastavení cookies',
+    languageLabel: 'Jazyk',
     promoterEmptyTitle: 'Zatím žádné nadcházející termíny',
     promoterEmptyBody: 'Tento pořadatel zatím nezveřejnil žádnou akci. Zkuste to prosím později.',
     promoterPickDate: 'Vyberte termín',
@@ -510,6 +515,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'דחייה',
     cookiePrivacy: 'מדיניות פרטיות',
     cookieSettings: 'הגדרות עוגיות',
+    languageLabel: 'שפה',
     promoterEmptyTitle: 'אין עדיין תאריכים קרובים',
     promoterEmptyBody: 'המפיק הזה עדיין לא פרסם אירועים. נסו שוב בקרוב.',
     promoterPickDate: 'בחרו תאריך',
@@ -623,6 +629,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Rechazar',
     cookiePrivacy: 'Política de privacidad',
     cookieSettings: 'Configuración de cookies',
+    languageLabel: 'Idioma',
     promoterEmptyTitle: 'Aún no hay fechas próximas',
     promoterEmptyBody: 'Este organizador todavía no ha publicado ningún evento. Vuelve a consultarlo más tarde.',
     promoterPickDate: 'Elige una fecha',

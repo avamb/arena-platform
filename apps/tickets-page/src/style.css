@@ -212,6 +212,19 @@ a {
   --asa-logo-width: auto;
 }
 
+/* Language switcher: lower than the logo, so the header keeps its height. */
+.asa-lang {
+  height: 36px;
+  padding-inline: 8px;
+  border: 1px solid var(--asa-bar-line);
+  border-radius: 8px;
+  background: var(--asa-bar-bg);
+  color: var(--asa-bar-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
 /* Geometry comes from .asa-container (index.html carries both classes). */
 .asa-main {
   flex: 1;
@@ -388,13 +401,31 @@ a {
   margin-block: 12px 16px;
 }
 
-.asa-footer__links a {
+.asa-footer__links a,
+.asa-footer__btn {
   color: var(--asa-bar-text-2);
   text-decoration: none;
 }
 
-.asa-footer__links a:hover {
+.asa-footer__links a:hover,
+.asa-footer__btn:hover {
   color: var(--asa-bar-text);
+}
+
+/* "Write to the organizer" and "Cookie settings" look like the links. */
+.asa-footer__btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 599px) {
+  .asa-footer__links {
+    flex-direction: column;
+    align-items: center;
+  }
 }
 
 .asa-footer__in .asa-footer__bottom {
@@ -453,15 +484,10 @@ a {
   unicode-bidi: isolate;
 }
 
-/* "Write to the organizer": a quiet text button under the seller block and
-   in the footer, and its form as a modal dialog. The organizer's address is
-   never on the page. */
-.asa-seller__write,
-.asa-footer__contact {
-  margin: 8px 0 0;
-}
-
-.asa-footer__cookies {
+/* "Write to the organizer": a quiet text button under the seller block (the
+   footer's one is a footer link), and its form as a modal dialog. The
+   organizer's address is never on the page. */
+.asa-seller__write {
   margin: 8px 0 0;
 }
 
