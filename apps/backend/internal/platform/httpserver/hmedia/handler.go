@@ -24,6 +24,22 @@ type Handler struct {
 	poster        posterread.Reader
 	posterLimiter PosterQuota
 	posterStore   posterMediaStore
+	// uploadMaxBytes caps the body of POST /v1/media; 0 = DefaultUploadMaxBytes.
+	uploadMaxBytes int64
+}
+
+// WithUploadMaxBytes sets the body cap of POST /v1/media
+// (MEDIA_UPLOAD_MAX_BYTES). n <= 0 keeps DefaultUploadMaxBytes.
+func (h *Handler) WithUploadMaxBytes(n int64) *Handler {
+	h.uploadMaxBytes = n
+	return h
+}
+
+func (h *Handler) uploadLimit() int64 {
+	if h.uploadMaxBytes > 0 {
+		return h.uploadMaxBytes
+	}
+	return DefaultUploadMaxBytes
 }
 
 // New constructs a Handler. media may be nil; each method guards against it

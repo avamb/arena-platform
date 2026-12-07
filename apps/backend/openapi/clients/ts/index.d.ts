@@ -71029,6 +71029,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is larger than MEDIA_UPLOAD_MAX_BYTES (32 MiB by default) (`http.payload_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Media storage backend is not configured (MEDIA_BACKEND unset). */
             503: {
                 headers: {

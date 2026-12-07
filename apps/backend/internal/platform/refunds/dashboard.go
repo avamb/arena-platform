@@ -136,10 +136,22 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			if known, err = e.knownPayment(ctx, orgID, provider, chargeRef); err != nil {
 				return out, err
 			}
-			if !known {
-				if remaining == 0 {
-					return out, nil // not a payment of this organization
+			if !known && remaining == 0 {
+				// Not a payment of this organization YET: a hosted payment
+				// learns its charge reference only from its success, and the
+				// refund may have been delivered first (D2). It is remembered
+				// while some payment still waits for its success, so that
+				// success parks the order instead of issuing tickets. Under
+				// the shared lock a success that committed meanwhile makes the
+				// reference known: record the refund the usual way then.
+				if known, err = e.RememberEarlyRefund(ctx, orgID, provider, chargeRef, refundID, ev.AmountMinor, ev.Currency); err != nil {
+					return out, err
 				}
+				if !known {
+					return out, nil
+				}
+			}
+			if !known {
 				if terr != nil {
 					// A transient failure: the provider redelivers, bounded.
 					attempts, cerr := e.noteUnconfirmed(ctx, orgID, provider, refundID, terr)
