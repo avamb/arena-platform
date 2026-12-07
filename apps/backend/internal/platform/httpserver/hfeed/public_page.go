@@ -41,6 +41,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventtext"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
 
@@ -103,6 +104,11 @@ type hostedPageEventResponse struct {
 	// only for an event with exactly one session.
 	FirstSessionDoorsAt *string `json:"first_session_doors_at"`
 	FeedToken           string  `json:"feed_token,omitempty"`
+	// HasSeatMap is true when a date of the event is sold on a hall plan. The
+	// tickets page picks its desktop layout from it before the widget loads.
+	// Set on the single-event page only; omitted on the list pages and when
+	// the lookup fails, which the page reads as "keep the seat map layout".
+	HasSeatMap *bool `json:"has_seat_map,omitempty"`
 }
 
 // hostedPageResponse is the full JSON envelope for GET
@@ -280,6 +286,7 @@ func (h *Handler) HandlePublicPage(w http.ResponseWriter, r *http.Request) {
 	toOwner := byPromoter || h.eventToOwner(ctx, resolved.OrgID, eventSlug)
 	resp.Seller, resp.Promoter, resp.ContactForm = h.sellerBlocks(ctx, resolved.OrgID, resolved.FeedToken, &resolved.EventID, toOwner)
 	resp.Materials = h.loadPublicMaterials(ctx, resolved.EventID, time.Now().UTC())
+	resp.Event.HasSeatMap = h.eventHasSeatMap(ctx, resolved.EventID)
 
 	// Venue name(s) are cheap (one aggregate query keyed by event id) and
 	// presentational — a lookup failure must not turn a resolved page into a
@@ -490,6 +497,32 @@ func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, even
 		items = append(items, item)
 	}
 	return items
+}
+
+// eventHasSeatMap reports whether the widget can show a seat map for any date
+// of the event: the feed's schema_url rule (not cancelled, sold by arena, not
+// general admission). The organizer's manual "soon" / "sold out" state is not
+// read on purpose, so the page does not change its layout with it. nil when
+// the sessions cannot be read.
+func (h *Handler) eventHasSeatMap(ctx context.Context, eventID uuid.UUID) *bool {
+	sessions, err := h.publicFeedQueries.ListSessionsByEvent(ctx, eventID)
+	if err != nil {
+		h.logger.Warn("public_page: seat map lookup failed",
+			slog.String("event_id", eventID.String()),
+			slog.String("error", err.Error()),
+		)
+		return nil
+	}
+	has := false
+	for _, s := range sessions {
+		if s.AdmissionMode != "" && s.AdmissionMode != "general_admission" &&
+			hcheckout.SessionStatusRefusal(s.Status, uuid.Nil, time.Time{}) == nil &&
+			hcheckout.SessionSellable(s.SalesMode) {
+			has = true
+			break
+		}
+	}
+	return &has
 }
 
 // rfc3339UTC formats an optional instant for the hosted-page JSON.

@@ -47,6 +47,9 @@ export interface HostedPageEvent {
    * first session's time in a heading misled buyers into thinking the
    * event had one start. Absent on an older backend, which means "one". */
   session_count?: number;
+  /** True when a date of the event is sold on a hall plan. Single-event page
+   * only; absent (an older backend) keeps the seat map layout. */
+  has_seat_map?: boolean;
   /** When the venue opens its doors for the first session (RFC 3339,
    * migration 0128), null when the organizer gave none. Printed only for an
    * event with one session, like its clock time. Absent on an older backend. */

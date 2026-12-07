@@ -13,7 +13,7 @@ import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } 
  * differences and keeps this file free of innerHTML entirely). */
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
-  el.classList.remove(POSTER_LAYOUT_CLASS);
+  el.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
   // The bar lives on <body> and belongs to the widget being thrown away.
   removeBuyBar();
 }
@@ -21,6 +21,38 @@ function clear(el: HTMLElement): void {
 /** On <main> of an event page with a poster: the two-column desktop layout
  * (style.css, min-width 1000px only). */
 const POSTER_LAYOUT_CLASS = 'asa-main--poster';
+
+/** The other desktop layout, for an event with a poster and NO seat map: two
+ * even columns. */
+const SPLIT_LAYOUT_CLASS = 'asa-main--split';
+
+/** The "read more" button of a clamped description. It is shown only while the
+ * text does not fit (style.css clamps from 1000px only, so below that nothing
+ * overflows). */
+function descriptionToggle(box: HTMLElement, locale: PageLocale): HTMLButtonElement {
+  const strings = t(locale);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'asa-desc-toggle';
+  button.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+  button.textContent = strings.readMore;
+  button.addEventListener('click', () => {
+    const open = box.classList.toggle('asa-hero-description--open');
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = open ? strings.showLess : strings.readMore;
+  });
+  // Without the observer nothing is clamped (the class is not set).
+  if (typeof ResizeObserver === 'function') {
+    box.classList.add('asa-hero-description--clamp');
+    new ResizeObserver(() => {
+      // An open text does not overflow; its button stays.
+      if (box.classList.contains('asa-hero-description--open')) return;
+      button.hidden = box.scrollHeight <= box.clientHeight + 1;
+    }).observe(box);
+  }
+  return button;
+}
 
 /** Preserves every query parameter except none are stripped — used when
  * linking between the promoter page and its event pages so `?lang=` (and
@@ -253,13 +285,15 @@ export function renderEvent(
   hero.setAttribute('aria-label', data.event.title);
 
   const imageURL = data.event.poster_url ?? data.event.image_url;
+  // Only an explicit false: an older backend keeps the seat map layout.
+  const split = Boolean(imageURL) && data.event.has_seat_map === false;
   if (imageURL) {
     const img = document.createElement('img');
     img.className = 'asa-hero-image';
     img.src = imageURL;
     img.alt = data.event.title;
     hero.appendChild(img);
-    container.classList.add(POSTER_LAYOUT_CLASS);
+    container.classList.add(split ? SPLIT_LAYOUT_CLASS : POSTER_LAYOUT_CLASS);
   }
 
   const heroBody = document.createElement('div');
@@ -310,10 +344,21 @@ export function renderEvent(
         : renderRichText(document, data.event.short_description ?? ''),
     );
     heroBody.appendChild(box);
+    if (split) heroBody.appendChild(descriptionToggle(box, locale));
   }
 
-  hero.appendChild(heroBody);
-  container.appendChild(hero);
+  // The split layout needs the right column as one box: heading, purchase and
+  // materials. It is a plain div, so below 1000px the page reads as before.
+  const column = split ? document.createElement('div') : null;
+  if (column) {
+    column.className = 'asa-column';
+    column.appendChild(heroBody);
+    container.append(hero, column);
+  } else {
+    hero.appendChild(heroBody);
+    container.appendChild(hero);
+  }
+  const buyColumn = column ?? container;
 
   const widgetSection = document.createElement('section');
   widgetSection.className = 'asa-widget-wrap';
@@ -338,8 +383,9 @@ export function renderEvent(
   // would print the same picture a second time, cropped.
   if (imageURL) {
     widget.setAttribute('cover', 'hidden');
-    // Beside the poster the seat map must fit the screen: a compact top.
-    widget.setAttribute('layout', 'wide');
+    // Beside the poster the seat map must fit the screen: a compact top. The
+    // split layout has no map and does not ask for it.
+    if (!split) widget.setAttribute('layout', 'wide');
   }
   // The page itself draws the gallery, videos, map, other sellers and the
   // photo report below (renderMaterials); the widget must not repeat them.
@@ -355,7 +401,7 @@ export function renderEvent(
     widget.setAttribute('api-base', options.apiBase);
   }
   widgetSection.appendChild(widget);
-  container.appendChild(widgetSection);
+  buyColumn.appendChild(widgetSection);
 
   // A paid order (fresh, or a return from the hosted payment page with an
   // already-paid checkout_token: the widget fires the event on both paths)
@@ -363,7 +409,8 @@ export function renderEvent(
   // buyer sees; the title and the date/venue line stay.
   widget.addEventListener('arena:order_paid', () => {
     hero.classList.add('asa-hero--paid');
-    container.classList.remove(POSTER_LAYOUT_CLASS);
+    column?.classList.add('asa-hero--paid');
+    container.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
     removeBuyBar();
     widget.removeAttribute('layout');
     const reduce =
@@ -382,7 +429,7 @@ export function renderEvent(
     onPartnerClick: options.onPartnerClick,
   }, data.event.venues ?? []);
   if (materials) {
-    container.appendChild(materials);
+    buyColumn.appendChild(materials);
   }
 
   // Who the buyer's contract is with — under the purchase card, only when

@@ -11936,6 +11936,14 @@ components:
             Null when the organizer gave no doors time. Like the clock time,
             the tickets page prints it only when `session_count` is 1.
           example: "2026-12-15T18:30:00Z"
+        has_seat_map:
+          type: boolean
+          description: |
+            True when at least one date of the event is sold on a hall plan
+            (not cancelled, sold by the platform, not general admission). The
+            tickets page picks its desktop layout from it. Present on the
+            single-event page only; absent means unknown.
+          example: false
         feed_token:
           type: string
           description: |
