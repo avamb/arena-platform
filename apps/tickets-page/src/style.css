@@ -354,6 +354,17 @@ a {
   font-size: 0.95rem;
 }
 
+.asa-hero-when {
+  color: var(--asa-text-primary);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+/* The hosted page has its own footer: no platform line inside the widget. */
+arena-tickets {
+  --arena-platform-badge: none;
+}
+
 .asa-hero-description {
   /* Formatted by lib/richtext.ts: paragraphs, bold, italic and bullet lists. */
   color: var(--asa-text-secondary);
@@ -389,16 +400,12 @@ a {
   margin: 0;
 }
 
-.asa-footer__logo {
-  --asa-logo-width: 96px;
-}
-
 .asa-footer__links {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px 14px;
-  margin-block: 12px 16px;
+  margin-block: 0 16px;
   font-size: 13px; /* all eight links stay on one line of the 1140px column */
 }
 
@@ -433,6 +440,10 @@ a {
   margin-block-start: 16px;
   padding-block-start: 16px;
   border-block-start: 1px solid var(--asa-bar-line);
+}
+
+.asa-footer__bottom a {
+  color: inherit;
 }
 
 .asa-footer__in .asa-footer__seller {

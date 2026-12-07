@@ -35,6 +35,11 @@ describe('layout="wide": the bar under the map', () => {
     expect(widgetSource).toContain('data-testid="dock-hint"');
   });
 
+  it('shows no hint text, only holds its height', () => {
+    expect(widgetSource).toContain('data-testid="dock-hint" aria-hidden="true"');
+    expect(widgetSource).toMatch(/\.arena-tickets-dockhint > span \{\s*visibility: hidden;/);
+  });
+
   it('takes the frame height from the host only on a wide screen', () => {
     const wide = widgetSource.slice(widgetSource.indexOf('@media (min-width: 1000px)'));
     expect(wide).toContain('min-height: var(--arena-frame-height,');
