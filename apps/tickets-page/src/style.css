@@ -1277,6 +1277,109 @@ a {
   opacity: 0.85;
 }
 
+/* ── Event page with a poster, desktop only ───────────────────────────────
+   Left: the 4:5 poster and under it the description. Right: title, date and
+   venue, purchase card, materials, seller. The DOM stays flat; the hero
+   boxes step aside with display:contents. The two columns are independent:
+   both left items share one grid area that ends in the flexible last row,
+   which takes whatever the left column is taller by, so the right column is
+   never stretched. The description is pushed below the poster by the
+   poster's own height, known from the column width and the 4:5 format.
+   Grid columns and logical properties mirror by themselves in RTL. */
+@media (min-width: 1000px) {
+  :root:has(.asa-main--poster) {
+    --asa-container-width: 1320px;
+  }
+
+  .asa-main--poster {
+    --asa-poster-width: clamp(300px, 30vw, 420px);
+    display: grid;
+    grid-template-columns: var(--asa-poster-width) minmax(0, 1fr);
+    grid-template-rows: repeat(6, auto) 1fr;
+    column-gap: 36px;
+    align-content: start;
+  }
+
+  .asa-main--poster .asa-hero,
+  .asa-main--poster .asa-hero-body {
+    display: contents;
+  }
+
+  .asa-main--poster > *,
+  .asa-main--poster .asa-hero-body > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .asa-main--poster > .asa-back-link {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .asa-main--poster .asa-hero-image {
+    grid-column: 1;
+    grid-row: 2 / -1;
+    align-self: start;
+    width: 100%;
+    aspect-ratio: 4 / 5;
+    max-height: none;
+    object-fit: contain;
+    margin: 8px 0 0;
+  }
+
+  /* The poster follows the scroll only when it is alone in its column: with
+     a description under it a stuck poster would cover the text. */
+  .asa-main--poster:not(:has(.asa-hero-description)) .asa-hero-image {
+    position: sticky;
+    top: 16px;
+  }
+
+  .asa-main--poster .asa-hero-description {
+    grid-column: 1;
+    grid-row: 2 / -1;
+    align-self: start;
+    /* 8px above the poster, its 5/4 height, 24px under it. */
+    margin-block: calc(var(--asa-poster-width) * 1.25 + 32px) 0;
+  }
+
+  .asa-main--poster .asa-hero-title {
+    grid-row: 2;
+    margin-block-start: 8px;
+  }
+
+  .asa-main--poster .asa-hero-meta {
+    grid-row: 3;
+    margin-block-end: 10px;
+  }
+
+  /* The widget draws its own frame in every state: no second card around it. */
+  .asa-main--poster > .asa-widget-wrap {
+    grid-row: 4;
+    margin-block-start: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    --arena-seatmap-max-height: max(420px, calc(100vh - 310px));
+    --arena-seatmap-fit: content;
+  }
+
+  /* The widget's own background follows the corners of its frame. */
+  .asa-main--poster > .asa-widget-wrap arena-tickets {
+    display: block;
+    border-radius: var(--asa-radius);
+  }
+
+  .asa-main--poster > .asa-materials {
+    grid-row: 5;
+  }
+
+  .asa-main--poster > .asa-seller {
+    grid-row: 6;
+  }
+}
+
 /* Tour (event series) page */
 .asa-series-hero__image,
 .asa-series-poster {

@@ -25,8 +25,29 @@ Replace `YOUR_FEED_TOKEN` with the feed token obtained from the Arena platform.
 | `feed-token`  | Yes      | —       | Feed token from the Arena platform. Identifies the event catalog to display. |
 | `session-id`  | No       | —       | Pre-select a specific session. When omitted the user sees a session picker. |
 | `locale`      | No       | `en`    | UI locale. Supported: `en`, `ru`, `cs`, `he`. |
+| `layout`      | No       | —       | `wide` saves height above the seat map on screens 1000px or wider: dates, doors time and price legend share one row, and the "pick your seats" card goes when there are no general-admission categories. Anything else (or absent) changes nothing. |
 | `materials`   | No       | shown   | `hidden` drops the event's photos, videos, map, "where else to buy" links and photo report. Anything else (or absent) shows them whenever the event has any. |
 | `funnel`      | No       | —       | Only for pages Arena hosts: `hosted_page` or `tickets_page` says the page around the widget counts the event's view itself, so the widget leaves that one out. Leave it off on your own site. The anonymous funnel counters (event shown, session opened by a click, seats chosen) hold no cookie, no storage and no visitor data. |
+
+---
+
+## Seat map size
+
+Two optional CSS custom properties change the size of the seat map. Set them on `<arena-tickets>` or on an element around it. Without them the map works as before.
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `--arena-seatmap-max-height` | `min(85vh, 900px)` | The greatest height of the map box. The full screen view does not use it. |
+| `--arena-seatmap-fit`        | not set            | `content` makes the plan fill the box with its drawn part (seats, tables, stage, decor) and not with the whole canvas. A rotated plan still fits the whole canvas. |
+
+```css
+@media (min-width: 1000px) {
+  arena-tickets {
+    --arena-seatmap-max-height: max(420px, calc(100vh - 310px));
+    --arena-seatmap-fit: content;
+  }
+}
+```
 
 ---
 

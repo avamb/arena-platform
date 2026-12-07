@@ -22,6 +22,18 @@
  * <arena-tickets style="--arena-accent:#e11d48; --arena-radius:12px;"></arena-tickets>
  * ```
  *
+ * # Seat map size (opt-in, no default value)
+ *
+ * Two properties are read by the seat map only when the host page sets them;
+ * they are not part of `TOKEN_DEFAULTS`.
+ *
+ *  - `--arena-seatmap-max-height`: the height ceiling of the map box. Without
+ *    it the ceiling is `min(85vh, 900px)`. The full screen view ignores it.
+ *  - `--arena-seatmap-fit: content`: "fit" scales and centres the drawn plan
+ *    (seats, tables, stage, decor) instead of the whole canvas. A background
+ *    rect over the whole canvas does not count. A rotated plan, or a browser
+ *    that cannot measure the drawing, fits the whole canvas.
+ *
  * # RTL Support
  *
  * Add `dir="rtl"` to the `<arena-tickets>` element (or any ancestor `<html>`)

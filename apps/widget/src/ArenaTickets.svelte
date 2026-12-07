@@ -10,6 +10,7 @@
       cover: { type: 'String', attribute: 'cover' },
       sessions: { type: 'String', attribute: 'sessions' },
       frame: { type: 'String', attribute: 'frame' },
+      layout: { type: 'String', attribute: 'layout' },
       checkout: { type: 'String', attribute: 'checkout' },
       materials: { type: 'String', attribute: 'materials' },
       funnel: { type: 'String', attribute: 'funnel' },
@@ -147,6 +148,11 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
+    /** 'wide' saves height above the seat map on a screen 1000px or wider:
+     * date chips, doors line and price legend share one row, the "pick your
+     * seats" card goes when there are no general-admission cards, and the map
+     * toolbar is tighter. Anything else (or absent) changes nothing. */
+    layout?: string;
     /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
     checkout?: string;
     /** 'hidden' drops the event's materials block (gallery, videos, map,
@@ -179,7 +185,7 @@
     preloadPayment?: string;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -199,6 +205,7 @@
   const oneStep = $derived(checkout.trim().toLowerCase() === 'one-step');
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
+  const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -1883,6 +1890,7 @@
       class="arena-tickets-frame"
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
+      class:arena-tickets-frame--wide={wideLayout}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1962,7 +1970,7 @@
         {#if !salesExternal}
         <!-- The seated category has no stepper, so it gets a card of the same kind that says where it is taken. -->
         {#if !salesClosed && !salesPaused && selectedSession?.schema_url && seatedTiers.length > 0}
-          <div class="ga-tiers-section">
+          <div class="ga-tiers-section" class:ga-tiers-section--hint-only={gaTiers.length === 0}>
             <SeatedTierCard
               tiers={seatedTiers}
               note={tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid}
@@ -2379,6 +2387,37 @@
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--_border);
+  }
+
+  /* layout="wide": less height above the seat map on a wide screen. */
+  @media (min-width: 1000px) {
+    /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
+    .arena-tickets-frame--wide {
+      overflow: clip;
+    }
+
+    .arena-tickets-frame--wide :global(.session-list) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    /* Many dates: the row takes a whole line and scrolls. */
+    .arena-tickets-frame--wide :global(.chips-row) {
+      min-width: 0;
+      max-width: 100%;
+      padding-bottom: 0;
+    }
+
+    .arena-tickets-frame--wide .ga-tiers-section--hint-only {
+      display: none;
+    }
+
+    .arena-tickets-frame--wide :global(.seat-map-toolbar) {
+      padding-block: 0.25rem;
+    }
   }
 
   /* ── RTL layout adjustments ─────────────────────────────────────────────── */
