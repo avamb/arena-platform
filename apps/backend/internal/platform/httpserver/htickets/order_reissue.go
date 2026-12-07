@@ -471,6 +471,9 @@ func (h *Handler) writeReissueError(w http.ResponseWriter, r *http.Request, err 
 		httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("reissue.not_found", "reissue not found", r))
 	case errors.Is(err, ticketreissue.ErrNotPaid):
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("order.not_paid", "tickets can be replaced only for a paid order", r))
+	case errors.Is(err, ticketreissue.ErrOrderBusy):
+		w.Header().Set("Retry-After", "1")
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("reissue.order_busy", "the order is busy; retry the request", r))
 	case errors.Is(err, ticketreissue.ErrSellerSite):
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("order.seller_site_order",
 			"this order was sold through a seller's own site, which sends its letters itself", r))

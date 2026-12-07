@@ -13,6 +13,7 @@ import (
 const (
 	AgentFeedTokenAuthScopes = "agentFeedTokenAuth.Scopes"
 	BearerAuthScopes         = "bearerAuth.Scopes"
+	ScannerDeviceAuthScopes  = "scannerDeviceAuth.Scopes"
 )
 
 // Defines values for AdminAddMemberRequestRole.
@@ -18695,8 +18696,17 @@ type SalesChat struct {
 	// OnOrderPaid The chat hears sales.
 	OnOrderPaid bool `json:"on_order_paid"`
 
+	// OnScanConflict The chat hears that a ticket entered twice (an organization chat only; on by default).
+	OnScanConflict bool `json:"on_scan_conflict"`
+
+	// OnSessionReport The chat hears the entry report after a date (an organization chat only; on by default).
+	OnSessionReport bool `json:"on_session_report"`
+
 	// OnTicketRefunded The chat hears refunds.
 	OnTicketRefunded bool `json:"on_ticket_refunded"`
+
+	// OnVipScan The chat hears that a VIP ticket has entered (an organization chat only; on by default).
+	OnVipScan bool `json:"on_vip_scan"`
 
 	// OrgId The organization; null for an operator chat, which hears every organization.
 	OrgId *openapi_types.UUID `json:"org_id"`
@@ -18763,6 +18773,15 @@ type SalesChatPatchRequest struct {
 
 	// Name A new name, 1-200 characters.
 	Name *string `json:"name,omitempty"`
+
+	// OnScanConflict Switch the "ticket entered twice" message on or off.
+	OnScanConflict *bool `json:"on_scan_conflict,omitempty"`
+
+	// OnSessionReport Switch the entry report after a date on or off.
+	OnSessionReport *bool `json:"on_session_report,omitempty"`
+
+	// OnVipScan Switch the "VIP entered" message on or off.
+	OnVipScan *bool `json:"on_vip_scan,omitempty"`
 }
 
 // SalesFunnelGateway The sites that sell through the Bil24 gateway protocol (WordPress
@@ -19150,6 +19169,919 @@ type SalesLinkUpdateRequest struct {
 
 	// Utm The whole new set of utm labels. `{}` or null removes them.
 	Utm *map[string]string `json:"utm"`
+}
+
+// ScannerAppConflict A ticket that got in twice.
+type ScannerAppConflict struct {
+	// First The first entry of the ticket by time; it stays the first.
+	First ScannerAppConflictEntry `json:"first"`
+
+	// HolderName The guest's name; null when the ticket has none.
+	HolderName *string `json:"holder_name"`
+
+	// ScanRecordId Id of the conflicting record (the later entry).
+	ScanRecordId openapi_types.UUID `json:"scan_record_id"`
+
+	// Second The later entry, the conflict.
+	Second ScannerAppConflictEntry `json:"second"`
+
+	// TicketId Id of the ticket.
+	TicketId openapi_types.UUID `json:"ticket_id"`
+
+	// TicketNumber The ticket number the guest and the controller see.
+	TicketNumber int64 `json:"ticket_number"`
+}
+
+// ScannerAppConflictEntry One entry of a ticket in a conflict.
+type ScannerAppConflictEntry struct {
+	// At The corrected time of the entry, in UTC.
+	At time.Time `json:"at"`
+
+	// ControllerName The controller's name at the moment of the entry; may be empty.
+	ControllerName string `json:"controller_name"`
+
+	// DeviceId Id of the app device; null for an entry made outside the app.
+	DeviceId *openapi_types.UUID `json:"device_id"`
+
+	// DeviceLabel Label of the app device; null for an entry made outside the app.
+	DeviceLabel *string `json:"device_label"`
+
+	// Gate Label of the pass or of the device at the moment of the entry; may be empty.
+	Gate string `json:"gate"`
+
+	// Offline True when the entry came from a phone's offline queue.
+	Offline bool `json:"offline"`
+
+	// Source `arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`).
+	Source string `json:"source"`
+
+	// TimeSuspect True when the time of the entry is not trustworthy.
+	TimeSuspect bool `json:"time_suspect"`
+}
+
+// ScannerAppConflictList Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`.
+type ScannerAppConflictList struct {
+	// Conflicts The conflicting entries, the earliest first.
+	Conflicts []ScannerAppConflict `json:"conflicts"`
+
+	// HasMore True when the date has more conflicts than the 200 returned.
+	HasMore bool `json:"has_more"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// SessionId Id of the date.
+	SessionId openapi_types.UUID `json:"session_id"`
+}
+
+// ScannerAppCopyCategory A category of the date that is in the copy of the device.
+type ScannerAppCopyCategory struct {
+	// Name Name of the category.
+	Name string `json:"name"`
+
+	// TierId Id of the category.
+	TierId openapi_types.UUID `json:"tier_id"`
+}
+
+// ScannerAppCopyChanges Body of `GET /v1/scanner-app/sessions/{session_id}/changes`.
+type ScannerAppCopyChanges struct {
+	// Categories The categories of the date that are in the copy.
+	Categories []ScannerAppCopyCategory `json:"categories"`
+
+	// Cursor Opaque; the new cursor, the `after` of the next request.
+	Cursor string `json:"cursor"`
+
+	// HasMore True when more rows wait; the phone asks again at once.
+	HasMore bool `json:"has_more"`
+
+	// NamesEraseAt The phone erases the guest names at this time, in UTC.
+	NamesEraseAt time.Time `json:"names_erase_at"`
+
+	// NamesIncluded True when the tickets carry `holder_name`.
+	NamesIncluded bool `json:"names_included"`
+
+	// RemovedTicketIds Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes.
+	RemovedTicketIds []openapi_types.UUID `json:"removed_ticket_ids"`
+
+	// Samples Null when the sample codes did not change, else the full new list.
+	Samples *[]string `json:"samples"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// Session The date.
+	Session ScannerAppCopySession `json:"session"`
+
+	// SessionId The date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// Tickets The current records of the changed tickets; the phone replaces a ticket whole, with its codes.
+	Tickets []ScannerAppCopyTicket `json:"tickets"`
+
+	// ValidUntil End of the life of the copy, in UTC.
+	ValidUntil time.Time `json:"valid_until"`
+}
+
+// ScannerAppCopyCode One code of a ticket.
+type ScannerAppCopyCode struct {
+	// Code The code as the server stores it.
+	Code string `json:"code"`
+
+	// Revoked True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket.
+	Revoked bool `json:"revoked"`
+
+	// Source `barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number).
+	Source string `json:"source"`
+}
+
+// ScannerAppCopyPage Body of `GET /v1/scanner-app/sessions/{session_id}/copy`.
+type ScannerAppCopyPage struct {
+	// Categories The categories of the date that are in the copy.
+	Categories []ScannerAppCopyCategory `json:"categories"`
+
+	// Cursor Opaque; the same on every page of one download; the first `after` of the changes.
+	Cursor string `json:"cursor"`
+
+	// NamesEraseAt The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+	NamesEraseAt time.Time `json:"names_erase_at"`
+
+	// NamesIncluded True when the tickets carry `holder_name`.
+	NamesIncluded bool `json:"names_included"`
+
+	// NextPageToken Opaque; the `page_token` of the next page, null on the last one.
+	NextPageToken *string `json:"next_page_token"`
+
+	// Samples The sample codes of the date; on the first page only, empty on the others.
+	Samples []string `json:"samples"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// Session The date.
+	Session ScannerAppCopySession `json:"session"`
+
+	// SessionId The date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// Tickets The tickets of the page, by ticket id.
+	Tickets []ScannerAppCopyTicket `json:"tickets"`
+
+	// ValidUntil End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+	ValidUntil time.Time `json:"valid_until"`
+}
+
+// ScannerAppCopySession The date as the copy describes it.
+type ScannerAppCopySession struct {
+	// DoorsOpenAt When the doors open, in UTC; null when the organizer set no time.
+	DoorsOpenAt *time.Time `json:"doors_open_at"`
+
+	// EndAt End of the date, in UTC.
+	EndAt time.Time `json:"end_at"`
+
+	// ExitEnabled True when the date records exits.
+	ExitEnabled bool `json:"exit_enabled"`
+
+	// StartAt Start of the date, in UTC.
+	StartAt time.Time `json:"start_at"`
+
+	// Status `scheduled`, `completed` or `cancelled`.
+	Status string `json:"status"`
+}
+
+// ScannerAppCopyTicket A ticket in the copy with all its codes. `holder_name` is present
+// only when `names_included` of the answer is true; the e-mail and the
+// phone of a guest are never present.
+type ScannerAppCopyTicket struct {
+	// Codes The codes of the ticket, in the order barcode, qr, human, number.
+	Codes []ScannerAppCopyCode `json:"codes"`
+
+	// EnteredAt The first pass of the ticket from any source, in UTC; null before it.
+	EnteredAt *time.Time `json:"entered_at"`
+
+	// FirstEntry The first pass; null before it.
+	FirstEntry *ScannerAppScanFirstEntry `json:"first_entry"`
+
+	// HolderName Name of the ticket holder (or the buyer); present only when `names_included` is true.
+	HolderName *string `json:"holder_name,omitempty"`
+
+	// Inside True when the person is inside now (with the exit mode; without it, the same as "passed").
+	Inside bool `json:"inside"`
+
+	// Message The private ticket message or inherited order message, or null when unset.
+	Message *string `json:"message"`
+
+	// Number The number of the ticket for the screen.
+	Number string `json:"number"`
+
+	// OrderNumber The number of the order; null for an invitation without an order.
+	OrderNumber *string `json:"order_number"`
+
+	// Seat Sector, row and seat joined by a comma; null for a ticket without a seat.
+	Seat *string `json:"seat"`
+
+	// State `active`, `refunded` or `cancelled`, by the rule of the scan reason.
+	State string `json:"state"`
+
+	// TicketId Id of the ticket.
+	TicketId openapi_types.UUID `json:"ticket_id"`
+
+	// TierId The category; null for a ticket without a category.
+	TierId *openapi_types.UUID `json:"tier_id"`
+
+	// Vip True for a VIP ticket.
+	Vip bool `json:"vip"`
+}
+
+// ScannerAppDevice The scanner device that made the request.
+type ScannerAppDevice struct {
+	// Id Id of the device (scanner_devices.id). It is never a user id.
+	Id openapi_types.UUID `json:"id"`
+
+	// Label Name of the device given at pairing, for example "Gate 1". Can be empty.
+	Label string `json:"label"`
+
+	// Platform Platform of the device, one of `ios`, `android` or `other`.
+	Platform string `json:"platform"`
+}
+
+// ScannerAppMeResponse Body of `GET /v1/scanner-app/me`, what the authenticated device is.
+type ScannerAppMeResponse struct {
+	// Device The device that made the request.
+	Device ScannerAppDevice `json:"device"`
+
+	// Kind Kind of the device: `organizer` (paired by a person of the
+	// organization) or `pass` (paired with a controller pass).
+	Kind string `json:"kind"`
+
+	// Organization The organization of the device.
+	Organization ScannerAppOrganization `json:"organization"`
+
+	// Pass The controller pass of a pass device. Absent for an organizer device.
+	Pass *ScannerAppPass `json:"pass,omitempty"`
+
+	// Permissions The fixed permission list of every scanner device
+	// (`scan.perform`, `scan.read`). It never depends on the roles of
+	// a person.
+	Permissions []string `json:"permissions"`
+}
+
+// ScannerAppOrganization The organization of the device, taken from the device row and never from the request.
+type ScannerAppOrganization struct {
+	// Id Id of the organization.
+	Id openapi_types.UUID `json:"id"`
+
+	// Name Name of the organization.
+	Name string `json:"name"`
+}
+
+// ScannerAppPairRequest Body of `POST /v1/scanner-app/pair`, a pairing code to exchange for a device.
+type ScannerAppPairRequest struct {
+	// Code The pairing code as typed or read from the link: 8 characters of
+	// `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Case, spaces and hyphens do not
+	// matter.
+	Code string `json:"code"`
+
+	// ControllerName Name of the controller who uses a controller pass. Ignored for an
+	// organizer's own code.
+	ControllerName *string `json:"controller_name,omitempty"`
+
+	// DeviceLabel Name of the phone, for example "Gate 1". Can be empty.
+	DeviceLabel *string `json:"device_label,omitempty"`
+
+	// Platform Platform of the phone, one of `ios`, `android` or `other`.
+	Platform string `json:"platform"`
+}
+
+// ScannerAppPairResponse Body of a successful pairing. The tokens are shown only once.
+type ScannerAppPairResponse struct {
+	// AccessExpiresAt When the access token stops working, in UTC.
+	AccessExpiresAt time.Time `json:"access_expires_at"`
+
+	// AccessToken Access token of the device (`sdt_` and 43 characters), valid for one hour.
+	AccessToken string `json:"access_token"`
+
+	// Me The same body as `GET /v1/scanner-app/me` for the new device.
+	Me ScannerAppMeResponse `json:"me"`
+
+	// RefreshExpiresAt When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+
+	// RefreshToken Refresh token of the device (`sdr_` and 43 characters). It is never
+	// accepted as a Bearer token; send it only to
+	// `POST /v1/scanner-app/token/refresh`.
+	RefreshToken string `json:"refresh_token"`
+}
+
+// ScannerAppPass The controller pass of a pass device.
+type ScannerAppPass struct {
+	// ClosedAt When the pass closed, in UTC: the time it was turned off, or
+	// `valid_until` when the window ended first. Null while it is
+	// active.
+	ClosedAt *time.Time `json:"closed_at"`
+
+	// Id Id of the controller pass.
+	Id openapi_types.UUID `json:"id"`
+
+	// Kind Kind of the pass: `standard` (works inside its time window) or
+	// `demo` (no time window, for a review of the app).
+	Kind string `json:"kind"`
+
+	// Label Name of the pass given by the organizer.
+	Label string `json:"label"`
+
+	// Sessions The dates that the pass may check, in date order.
+	Sessions []ScannerAppPassSession `json:"sessions"`
+
+	// ShowGuestNames True when the ticket cards of a scan answer carry the guest name.
+	ShowGuestNames bool `json:"show_guest_names"`
+
+	// State `active` while the pass is open; `closed` once it is turned off
+	// or its window ended. The device of a closed pass is in "upload
+	// only" until `upload_until`: it stops scanning, uploads the scans
+	// it kept offline and may refresh its tokens. Other scanner-app
+	// routes answer it `403 scanner_app.pass_closed`.
+	State string `json:"state"`
+
+	// UploadUntil End of "upload only", in UTC: `closed_at` plus 24 hours. After
+	// it the device is revoked (`401`). Null while the pass is active.
+	UploadUntil *time.Time `json:"upload_until"`
+
+	// ValidFrom Start of the time window of a standard pass, in UTC. Null for a
+	// demo pass.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil End of the time window of a standard pass, in UTC; at this time
+	// the pass closes and the device goes to "upload only". JSON
+	// `null` for a demo pass.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ScannerAppPassSession One date that the controller pass may check.
+type ScannerAppPassSession struct {
+	// AllTiers In sector mode this field is true and sector_keys controls access.
+	// `true`: the pass may check every category of the date, and
+	// `tier_ids` is empty. `false`: the pass may check ONLY the
+	// categories in `tier_ids`; when `tier_ids` is empty (its categories
+	// were deleted) the pass checks nothing on this date. A restricted
+	// date never becomes "every category".
+	AllTiers bool `json:"all_tiers"`
+
+	// EventId Id of the event of the date.
+	EventId openapi_types.UUID `json:"event_id"`
+
+	// PlanVersionId Bound seating plan version for sector mode, or null in category mode.
+	PlanVersionId *openapi_types.UUID `json:"plan_version_id"`
+
+	// SectorKeys Exact section keys from the bound geometry, or null in category mode.
+	SectorKeys *[]string `json:"sector_keys"`
+
+	// SessionId Id of the date (session). Always a date of the device's organization.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// TierIds Ids of the price categories of the date that the pass may check
+	// when `all_tiers` is `false`. Always an empty array when
+	// `all_tiers` is `true`.
+	TierIds []openapi_types.UUID `json:"tier_ids"`
+}
+
+// ScannerAppRefreshRequest Body of `POST /v1/scanner-app/token/refresh`.
+type ScannerAppRefreshRequest struct {
+	// RefreshToken The refresh token of the device.
+	RefreshToken string `json:"refresh_token"`
+}
+
+// ScannerAppScanBatch Body of `POST /v1/scanner-app/scans`.
+type ScannerAppScanBatch struct {
+	// Scans The records, in the order they are answered.
+	Scans []ScannerAppScanRecord `json:"scans"`
+}
+
+// ScannerAppScanBatchResponse Body of a parsed batch, one result per record in request order.
+type ScannerAppScanBatchResponse struct {
+	// Results The results.
+	Results []ScannerAppScanResult `json:"results"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+}
+
+// ScannerAppScanCounters The counters of the ticket's date after the record.
+type ScannerAppScanCounters struct {
+	// Entered Tickets of the date that already passed the door.
+	Entered int64 `json:"entered"`
+
+	// SessionId The date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// TicketsTotal Active tickets of the date.
+	TicketsTotal int64 `json:"tickets_total"`
+}
+
+// ScannerAppScanFirstEntry The first pass of a ticket.
+type ScannerAppScanFirstEntry struct {
+	// At When the ticket first passed, in UTC.
+	At time.Time `json:"at"`
+
+	// ControllerName Name of the controller; empty for an old entry.
+	ControllerName string `json:"controller_name"`
+
+	// Gate The name of the pass or of the device, or the scanner name of an old entry.
+	Gate string `json:"gate"`
+}
+
+// ScannerAppScanOffline The decision a phone took without the server; its presence makes a record a fact.
+type ScannerAppScanOffline struct {
+	// Reason The reason the phone gave for a refusal or a question.
+	Reason *string `json:"reason,omitempty"`
+
+	// Verdict `admitted`, `refused` or `needs_decision`.
+	Verdict string `json:"verdict"`
+}
+
+// ScannerAppScanOrderPosition Ticket `index` of `total` of the order.
+type ScannerAppScanOrderPosition struct {
+	// Index Position of the ticket in the order, from 1.
+	Index int64 `json:"index"`
+
+	// Total Tickets of the order.
+	Total int64 `json:"total"`
+}
+
+// ScannerAppScanRecord One record of a batch. The fields a kind needs are listed in the description of each field.
+type ScannerAppScanRecord struct {
+	// ClockSynced False (or absent) when the phone never synced its clock with the server; the time is then marked `time_suspect`.
+	ClockSynced *bool `json:"clock_synced,omitempty"`
+
+	// Code The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. A code that is blank, longer than 512 characters or holds control characters does not fail the batch; the record is stored and answered `not_found`.
+	Code *string `json:"code,omitempty"`
+
+	// Decision For `override`, `admit` or `deny`.
+	Decision *string `json:"decision,omitempty"`
+
+	// Kind `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`.
+	Kind string `json:"kind"`
+
+	// Offline Present on a record from the offline queue.
+	Offline *ScannerAppScanOffline `json:"offline,omitempty"`
+
+	// ScanId Made by the phone before the first send and never changed; with the device it is the key of the record.
+	ScanId openapi_types.UUID `json:"scan_id"`
+
+	// ScannedAt When the code was read by the clock of the phone, with its correction.
+	ScannedAt time.Time `json:"scanned_at"`
+
+	// SessionIds The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device.
+	SessionIds []openapi_types.UUID `json:"session_ids"`
+
+	// TargetScanId For `undo` (the own entry) and `override` (the record the decision is about).
+	TargetScanId *openapi_types.UUID `json:"target_scan_id,omitempty"`
+
+	// TicketId For `manual`, and for `undo` of an organizer device.
+	TicketId *openapi_types.UUID `json:"ticket_id,omitempty"`
+}
+
+// ScannerAppScanResult The answer to one record, always with the `scan_id` of the request.
+type ScannerAppScanResult struct {
+	// AllowedGates For `wrong_gate`, the names of the other passes that take the category; otherwise null.
+	AllowedGates *[]string `json:"allowed_gates"`
+
+	// Conflict True when the pass turned out not to be the first one in time (facts from the queue).
+	Conflict bool `json:"conflict"`
+
+	// Counters The counters of the ticket's date after the record; null when no ticket was found.
+	Counters *ScannerAppScanCounters `json:"counters"`
+
+	// FirstEntry For `already_used`, the first pass; otherwise null.
+	FirstEntry *ScannerAppScanFirstEntry `json:"first_entry"`
+
+	// Kind As in the request.
+	Kind string `json:"kind"`
+
+	// Marked True when the record changed the state of the ticket; always false for `check`.
+	Marked bool `json:"marked"`
+
+	// OpensAt For `doors_not_open`, when the entrance opens, in UTC; otherwise null.
+	OpensAt *time.Time `json:"opens_at"`
+
+	// Reason Null when admitted. Otherwise one of `not_found`, `already_used`,
+	// `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
+	// `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+	// `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
+	Reason *string `json:"reason"`
+
+	// Replayed True when the server already stored this `scan_id` and returned the original verdict.
+	Replayed bool `json:"replayed"`
+
+	// ScanId As in the request.
+	ScanId openapi_types.UUID `json:"scan_id"`
+
+	// Ticket The ticket card; null when no ticket was found.
+	Ticket *ScannerAppScanTicket `json:"ticket"`
+
+	// TimeSuspect True when the time of the record is not trusted.
+	TimeSuspect bool `json:"time_suspect"`
+
+	// Verdict `admitted` (the record is accepted and the state changed) or `refused` (see `reason`).
+	Verdict string `json:"verdict"`
+}
+
+// ScannerAppScanTicket The ticket as the controller sees it. `holder_name` is present only
+// for an organizer device and for a pass with `show_guest_names`; the
+// e-mail and the phone of a guest are never present.
+type ScannerAppScanTicket struct {
+	// Category Name of the price category.
+	Category *string `json:"category"`
+
+	// HolderName Name of the ticket holder (or the buyer); see the description of the object.
+	HolderName *string `json:"holder_name,omitempty"`
+
+	// Message The private ticket message or inherited order message, or null when unset.
+	Message *string `json:"message"`
+
+	// Number The number of the ticket for the screen.
+	Number string `json:"number"`
+
+	// OrderNotEntered Active tickets of the order that have not entered yet; null without an order.
+	OrderNotEntered *int64 `json:"order_not_entered"`
+
+	// OrderNumber The number of the order; null for an invitation without an order.
+	OrderNumber *string `json:"order_number"`
+
+	// OrderPosition Position in the order; null without an order.
+	OrderPosition *ScannerAppScanOrderPosition `json:"order_position"`
+
+	// Seat Sector, row and seat joined by a comma; null for a ticket without a seat.
+	Seat *string `json:"seat"`
+
+	// SessionId The date of the ticket.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// TicketId Id of the ticket.
+	TicketId openapi_types.UUID `json:"ticket_id"`
+
+	// Vip True for a VIP ticket.
+	Vip bool `json:"vip"`
+}
+
+// ScannerAppSession One date as the door-control app lists it.
+type ScannerAppSession struct {
+	// ControlOnly True for a date made for control only (uploaded codes, no sales on arena).
+	ControlOnly bool `json:"control_only"`
+
+	// Counters The door counters of the date.
+	Counters ScannerAppSessionCounters `json:"counters"`
+
+	// DoorsOpenAt When the doors open, in UTC; null when the organizer set no time.
+	DoorsOpenAt *time.Time `json:"doors_open_at"`
+
+	// EndAt End of the date, in UTC.
+	EndAt time.Time `json:"end_at"`
+
+	// EventId Id of the event of the date.
+	EventId openapi_types.UUID `json:"event_id"`
+
+	// ExitEnabled True when the date records exits; the app shows the exit mode only then.
+	ExitEnabled bool `json:"exit_enabled"`
+
+	// SessionId Id of the date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// StartAt Start of the date, in UTC.
+	StartAt time.Time `json:"start_at"`
+
+	// Status `scheduled`, `completed` or `cancelled`.
+	Status string `json:"status"`
+
+	// Title Name of the event.
+	Title string `json:"title"`
+
+	// VenueName Name of the venue; null when the date has no venue.
+	VenueName *string `json:"venue_name"`
+
+	// VenueTimezone IANA time zone of the venue; null when the date has no venue.
+	VenueTimezone *string `json:"venue_timezone"`
+}
+
+// ScannerAppSessionCounters The door counters of a date; they count the whole date, whatever categories a pass takes.
+type ScannerAppSessionCounters struct {
+	// Entered Of them, the tickets that already passed the door.
+	Entered int64 `json:"entered"`
+
+	// TicketsTotal Active tickets of the date (refunded and cancelled ones are not counted).
+	TicketsTotal int64 `json:"tickets_total"`
+}
+
+// ScannerAppSessionList Body of `GET /v1/scanner-app/sessions`.
+type ScannerAppSessionList struct {
+	// HasMore True when there were more than 200 dates and only the nearest ones are listed.
+	HasMore bool `json:"has_more"`
+
+	// ServerTime The server time, in UTC; the phone uses it to notice a wrong clock.
+	ServerTime time.Time `json:"server_time"`
+
+	// Sessions The dates, by start then id.
+	Sessions []ScannerAppSession `json:"sessions"`
+}
+
+// ScannerAppSessionOne Body of `GET /v1/scanner-app/sessions/{session_id}`, the item of the list plus `server_time`.
+type ScannerAppSessionOne struct {
+	// ControlOnly True for a date made for control only.
+	ControlOnly bool `json:"control_only"`
+
+	// Counters The door counters of the date.
+	Counters ScannerAppSessionCounters `json:"counters"`
+
+	// DoorsOpenAt When the doors open, in UTC; null when the organizer set no time.
+	DoorsOpenAt *time.Time `json:"doors_open_at"`
+
+	// EndAt End of the date, in UTC.
+	EndAt time.Time `json:"end_at"`
+
+	// EventId Id of the event of the date.
+	EventId openapi_types.UUID `json:"event_id"`
+
+	// ExitEnabled True when the date records exits.
+	ExitEnabled bool `json:"exit_enabled"`
+
+	// ServerTime The server time, in UTC.
+	ServerTime time.Time `json:"server_time"`
+
+	// SessionId Id of the date.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// StartAt Start of the date, in UTC.
+	StartAt time.Time `json:"start_at"`
+
+	// Status `scheduled`, `completed` or `cancelled`.
+	Status string `json:"status"`
+
+	// Title Name of the event.
+	Title string `json:"title"`
+
+	// VenueName Name of the venue; null when the date has no venue.
+	VenueName *string `json:"venue_name"`
+
+	// VenueTimezone IANA time zone of the venue; null when the date has no venue.
+	VenueTimezone *string `json:"venue_timezone"`
+}
+
+// ScannerAppSocketMessage One message of the hint socket `GET /v1/scanner-app/ws`.
+type ScannerAppSocketMessage struct {
+	// SessionId The date whose changes to ask; only with `type` `changes`.
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// Type `changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone.
+	Type string `json:"type"`
+}
+
+// ScannerAppSocketTicket Body of `POST /v1/scanner-app/ws-ticket`.
+type ScannerAppSocketTicket struct {
+	// ExpiresAt When the ticket stops opening a socket, in UTC.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// ExpiresInSeconds The life of the ticket, in seconds (30).
+	ExpiresInSeconds int `json:"expires_in_seconds"`
+
+	// Ticket The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`.
+	Ticket string `json:"ticket"`
+}
+
+// ScannerAppTokenPair A new token pair of a device. Both tokens replace the old ones.
+type ScannerAppTokenPair struct {
+	// AccessExpiresAt When the new access token stops working, in UTC.
+	AccessExpiresAt time.Time `json:"access_expires_at"`
+
+	// AccessToken New access token of the device, valid for one hour.
+	AccessToken string `json:"access_token"`
+
+	// RefreshExpiresAt When the new refresh token stops working, in UTC.
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+
+	// RefreshToken New refresh token of the device.
+	RefreshToken string `json:"refresh_token"`
+}
+
+// ScannerControllerMessage A private message shown to a controller.
+type ScannerControllerMessage struct {
+	// Message The message, or null to remove it.
+	Message *string `json:"message"`
+}
+
+// ScannerDevice A live (not revoked) scanner device of an organization.
+type ScannerDevice struct {
+	// ControllerName Name of the controller typed at pairing with a pass. Empty for an organizer device.
+	ControllerName string `json:"controller_name"`
+
+	// CreatedAt When the device was paired, in UTC.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id Id of the device.
+	Id openapi_types.UUID `json:"id"`
+
+	// Kind `organizer` (the phone of a person of the organization) or `pass` (paired with a controller pass).
+	Kind string `json:"kind"`
+
+	// Label Name of the phone given at pairing. Can be empty.
+	Label string `json:"label"`
+
+	// LastSeenAt The last request of the device, in UTC (written at most once a minute); null before the first one.
+	LastSeenAt *time.Time `json:"last_seen_at"`
+
+	// PassId The controller pass of a pass device; null for an organizer device.
+	PassId *openapi_types.UUID `json:"pass_id"`
+
+	// PassLabel Name of that pass; null for an organizer device.
+	PassLabel *string `json:"pass_label"`
+
+	// Platform `ios`, `android` or `other`.
+	Platform string `json:"platform"`
+
+	// UserId The person of an organizer device; null for a pass device.
+	UserId *openapi_types.UUID `json:"user_id"`
+}
+
+// ScannerDeviceList Live scanner devices, newest first.
+type ScannerDeviceList struct {
+	// Devices The devices.
+	Devices []ScannerDevice `json:"devices"`
+}
+
+// ScannerPairingLink A pairing code of the scanner app with its link and QR picture. Shown only once.
+type ScannerPairingLink struct {
+	// Code The pairing code, 8 characters.
+	Code string `json:"code"`
+
+	// ExpiresAt When an organizer's code stops working (15 minutes), in UTC. Absent
+	// for the code of a controller pass, which works until the pass
+	// window ends.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// Link The pairing link `<API host>/scan/pair#<code>`; the same address is in the QR picture.
+	Link string `json:"link"`
+
+	// QrPng The QR picture of `link`, a base64 PNG of 320 pixels. Null when it could not be drawn.
+	QrPng *string `json:"qr_png"`
+}
+
+// ScannerPass A controller pass with its dates and its live devices ("accepted N of M").
+type ScannerPass struct {
+	// Accepted How many live phones use the pass now (N).
+	Accepted int `json:"accepted"`
+
+	// ClosedAt When the pass closed, in UTC: `revoked_at`, or `valid_until` when
+	// the window ended first. Null while it is active.
+	ClosedAt *time.Time `json:"closed_at"`
+
+	// CreatedAt When the pass was created, in UTC.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Devices The live devices of the pass, oldest first.
+	Devices []ScannerPassDevice `json:"devices"`
+
+	// Id Id of the pass.
+	Id openapi_types.UUID `json:"id"`
+
+	// Kind `standard` or `demo`.
+	Kind string `json:"kind"`
+
+	// Label Name of the pass.
+	Label string `json:"label"`
+
+	// MaxDevices How many phones may use the pass at the same time (M).
+	MaxDevices int `json:"max_devices"`
+
+	// RevokedAt When the pass was turned off, in UTC; null while it is on.
+	RevokedAt *time.Time `json:"revoked_at"`
+
+	// Sessions The live dates of the pass in the organization.
+	Sessions []ScannerAppPassSession `json:"sessions"`
+
+	// ShowGuestNames True when the ticket cards of the pass's devices carry the guest name.
+	ShowGuestNames bool `json:"show_guest_names"`
+
+	// State `active` while the pass is open; `closed` once it is turned off
+	// or its window ended. The phones of a closed pass only upload the
+	// scans they kept offline until `upload_until`.
+	State string `json:"state"`
+
+	// UploadUntil End of "upload only" for the phones of a closed pass, in UTC:
+	// `closed_at` plus 24 hours. Null while the pass is active.
+	UploadUntil *time.Time `json:"upload_until"`
+
+	// ValidFrom Start of the window, in UTC; null for a demo pass.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil End of the window, in UTC; null for a demo pass.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ScannerPassCreateRequest Body of `POST .../scanner/passes`.
+type ScannerPassCreateRequest struct {
+	// Kind Kind of the pass. `standard` (default) works inside its time window. `demo` has no
+	// window and may be created only by a platform superadmin.
+	Kind *string `json:"kind,omitempty"`
+
+	// Label Name of the pass, for example "Main door".
+	Label string `json:"label"`
+
+	// MaxDevices How many phones may use the pass at the same time. Default 2.
+	MaxDevices *int `json:"max_devices,omitempty"`
+
+	// Sessions The dates the pass may check.
+	Sessions []ScannerPassSessionInput `json:"sessions"`
+
+	// ShowGuestNames Show the guest name on the ticket cards of the pass's devices. Default false.
+	ShowGuestNames *bool `json:"show_guest_names,omitempty"`
+
+	// ValidFrom Start of the window. Send both `valid_from` and `valid_until` or
+	// neither; without them the window is from 4 hours before the
+	// earliest doors opening (or start) of the dates to 6 hours after
+	// the latest start. Not allowed for a demo pass.
+	ValidFrom *time.Time `json:"valid_from,omitempty"`
+
+	// ValidUntil End of the window, after `valid_from`. Not allowed for a demo pass.
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
+}
+
+// ScannerPassCreateResponse A new controller pass and its pairing link.
+type ScannerPassCreateResponse struct {
+	// Pairing The pairing link of the pass; it works for every phone until the pass is full or its window ends.
+	Pairing ScannerPairingLink `json:"pairing"`
+
+	// Pass The new pass.
+	Pass ScannerPass `json:"pass"`
+}
+
+// ScannerPassDevice A live device of a controller pass.
+type ScannerPassDevice struct {
+	// ControllerName Name of the controller typed at pairing. Can be empty.
+	ControllerName string `json:"controller_name"`
+
+	// CreatedAt When the device was paired, in UTC.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id Id of the device.
+	Id openapi_types.UUID `json:"id"`
+
+	// Label Name of the phone. Can be empty.
+	Label string `json:"label"`
+
+	// LastSeenAt The last request of the device, in UTC; null before the first one.
+	LastSeenAt *time.Time `json:"last_seen_at"`
+
+	// Platform `ios`, `android` or `other`.
+	Platform string `json:"platform"`
+}
+
+// ScannerPassList Controller passes of an organization, newest first, at most 100.
+type ScannerPassList struct {
+	// Passes The passes, turned-off ones included.
+	Passes []ScannerPass `json:"passes"`
+
+	// SectorsEnabled True when this server accepts `sector_keys` in the dates of a
+	// pass. When false, a request with `sector_keys` is refused.
+	SectorsEnabled bool `json:"sectors_enabled"`
+}
+
+// ScannerPassPatchRequest Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one.
+type ScannerPassPatchRequest struct {
+	// Label New name of the pass.
+	Label *string `json:"label,omitempty"`
+
+	// MaxDevices New number of phones; not lower than the phones that already use the pass.
+	MaxDevices *int `json:"max_devices,omitempty"`
+
+	// Sessions The new dates of the pass; they replace the old dates as a whole.
+	Sessions *[]ScannerPassSessionInput `json:"sessions,omitempty"`
+
+	// ShowGuestNames Turn the guest name on the ticket cards of the pass's devices on or off.
+	ShowGuestNames *bool `json:"show_guest_names,omitempty"`
+
+	// ValidFrom New start of the window (standard pass only).
+	ValidFrom *time.Time `json:"valid_from,omitempty"`
+
+	// ValidUntil New end of the window, after the start (standard pass only).
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
+}
+
+// ScannerPassSessionInput One date of a controller pass in a request.
+type ScannerPassSessionInput struct {
+	// PlanVersionId Current bound seating plan version; required with nonempty sector_keys.
+	PlanVersionId *openapi_types.UUID `json:"plan_version_id"`
+
+	// SectorKeys Exact section keys from the bound geometry. Sector mode requires
+	// plan_version_id and cannot be combined with tier_ids. A null seat
+	// and a verified general admission unit pass every sector; an unknown
+	// seat key is denied. Duplicate or ambiguous section and seat keys
+	// are refused. An empty section key is allowed when unique.
+	SectorKeys *[]string `json:"sector_keys,omitempty"`
+
+	// SessionId Id of a live date (session) of the organization.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// TierIds Price categories of that date the pass may check. Absent or empty:
+	// every category of the date.
+	TierIds *[]openapi_types.UUID `json:"tier_ids,omitempty"`
 }
 
 // ScannerScanBatchRequest POST body for `POST /v1/scanner/scan-events`. Carries one or
@@ -23411,13 +24343,14 @@ type SubmitDisputeRequest struct {
 	TestOutcome *string `json:"test_outcome,omitempty"`
 }
 
-// SummaryAdmission The admitted scans of one source (scan_events.source, migration 0154).
+// SummaryAdmission The admitted scans of one source (scan_events.source, migration 0154, and the records of the door-control app).
 type SummaryAdmission struct {
 	// Scans Every admitted scan of this source, repeat scans and scans of tickets cancelled since included.
 	Scans int64 `json:"scans"`
 
-	// Source `arena_scanner` (POST /v1/scanner/scan-events) or `macs`
-	// (POST /v1/macs/scan-events).
+	// Source `arena_scanner` (POST /v1/scanner/scan-events), `macs`
+	// (POST /v1/macs/scan-events) or `arena_app` (the door-control app,
+	// POST /v1/scanner-app/scans; counted from its own records).
 	Source string `json:"source"`
 
 	// Tickets Valid tickets with at least one admitted scan of this source.
@@ -27635,6 +28568,12 @@ type GetSalesLinkStatsParams struct {
 	To *string `form:"to,omitempty" json:"to,omitempty"`
 }
 
+// ListScannerPassesParams defines parameters for ListScannerPasses.
+type ListScannerPassesParams struct {
+	// EventId Keep only the passes with a date of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+}
+
 // ListSeriesParams defines parameters for ListSeries.
 type ListSeriesParams struct {
 	// IncludeArchived Include archived tours (true/false, default false).
@@ -27692,6 +28631,12 @@ type GetV1OrganizationsOrgIdSessionsSessionIdSalesCsvParams struct {
 // GetV1OrganizationsOrgIdSessionsSessionIdSampleTicketParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdSampleTicket.
 type GetV1OrganizationsOrgIdSessionsSessionIdSampleTicketParams struct {
 	// Locale Language of the printed labels and the SAMPLE stamp (en, ru, cs).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsvParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsv.
+type GetV1OrganizationsOrgIdSessionsSessionIdScanLogCsvParams struct {
+	// Locale Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`.
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
@@ -28153,6 +29098,48 @@ type ApproveRefundParams struct {
 type RejectRefundParams struct {
 	// XAdminReason Why a platform superadmin acts here. Required (400 `superadmin.missing_reason`) when the caller is a platform superadmin writing in an organization they are not a member of; ignored for everybody else.
 	XAdminReason *string `json:"X-Admin-Reason,omitempty"`
+}
+
+// ListScannerAppSessionsParams defines parameters for ListScannerAppSessions.
+type ListScannerAppSessionsParams struct {
+	// IfNoneMatch The `ETag` of the list the app already holds; a match answers `304`.
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// GetScannerAppSessionParams defines parameters for GetScannerAppSession.
+type GetScannerAppSessionParams struct {
+	// IfNoneMatch The `ETag` of the date the app already holds; a match answers `304`.
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
+// GetScannerAppSessionChangesParams defines parameters for GetScannerAppSessionChanges.
+type GetScannerAppSessionChangesParams struct {
+	// After The `cursor` of the copy or of the previous answer of changes.
+	After string `form:"after" json:"after"`
+
+	// Limit Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetScannerAppSessionCopyParams defines parameters for GetScannerAppSessionCopy.
+type GetScannerAppSessionCopyParams struct {
+	// PageToken The `next_page_token` of the previous page; absent on the first page.
+	PageToken *string `form:"page_token,omitempty" json:"page_token,omitempty"`
+
+	// Limit Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetScannerAppSessionScanLogCsvParams defines parameters for GetScannerAppSessionScanLogCsv.
+type GetScannerAppSessionScanLogCsvParams struct {
+	// Locale Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`.
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// OpenScannerAppSocketParams defines parameters for OpenScannerAppSocket.
+type OpenScannerAppSocketParams struct {
+	// Ticket The one-time ticket of `POST /v1/scanner-app/ws-ticket`.
+	Ticket string `form:"ticket" json:"ticket"`
 }
 
 // PostV1ServiceAnalyticsContactCodesParams defines parameters for PostV1ServiceAnalyticsContactCodes.
@@ -28805,6 +29792,9 @@ type PostV1OrganizationsOrgIdOrdersOrderIdReissueTicketsJSONRequestBody = Reissu
 // PostV1OrganizationsOrgIdOrdersOrderIdResendTicketsJSONRequestBody defines body for PostV1OrganizationsOrgIdOrdersOrderIdResendTickets for application/json ContentType.
 type PostV1OrganizationsOrgIdOrdersOrderIdResendTicketsJSONRequestBody = OrderResendTicketsRequest
 
+// PutOrderScannerMessageJSONRequestBody defines body for PutOrderScannerMessage for application/json ContentType.
+type PutOrderScannerMessageJSONRequestBody = ScannerControllerMessage
+
 // CreatePaymentProviderConfigJSONRequestBody defines body for CreatePaymentProviderConfig for application/json ContentType.
 type CreatePaymentProviderConfigJSONRequestBody = CreatePaymentProviderConfigRequest
 
@@ -28843,6 +29833,12 @@ type CreateSalesLinkJSONRequestBody = SalesLinkCreateRequest
 
 // UpdateSalesLinkJSONRequestBody defines body for UpdateSalesLink for application/json ContentType.
 type UpdateSalesLinkJSONRequestBody = SalesLinkUpdateRequest
+
+// CreateScannerPassJSONRequestBody defines body for CreateScannerPass for application/json ContentType.
+type CreateScannerPassJSONRequestBody = ScannerPassCreateRequest
+
+// UpdateScannerPassJSONRequestBody defines body for UpdateScannerPass for application/json ContentType.
+type UpdateScannerPassJSONRequestBody = ScannerPassPatchRequest
 
 // PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotationsJSONRequestBody defines body for PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotations for application/json ContentType.
 type PatchV1OrganizationsOrgIdSeatingPlansPlanIdAnnotationsJSONRequestBody = SeatingPlanAnnotationsPatch
@@ -28939,6 +29935,9 @@ type PostV1OrganizationsOrgIdTicketsTicketIdReviewHoldClearJSONRequestBody PostV
 
 // PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONRequestBody defines body for PostV1OrganizationsOrgIdTicketsTicketIdScanRefundException for application/json ContentType.
 type PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONRequestBody PostV1OrganizationsOrgIdTicketsTicketIdScanRefundExceptionJSONBody
+
+// PutTicketScannerMessageJSONRequestBody defines body for PutTicketScannerMessage for application/json ContentType.
+type PutTicketScannerMessageJSONRequestBody = ScannerControllerMessage
 
 // PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONRequestBody defines body for PatchV1OrganizationsOrgIdTicketsTicketIdVip for application/json ContentType.
 type PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONRequestBody PatchV1OrganizationsOrgIdTicketsTicketIdVipJSONBody
@@ -29047,6 +30046,15 @@ type RejectRefundJSONRequestBody = ApproveRefundRequest
 
 // CreateReservationJSONRequestBody defines body for CreateReservation for application/json ContentType.
 type CreateReservationJSONRequestBody = CreateReservationRequest
+
+// PairScannerAppDeviceJSONRequestBody defines body for PairScannerAppDevice for application/json ContentType.
+type PairScannerAppDeviceJSONRequestBody = ScannerAppPairRequest
+
+// RecordScannerAppScansJSONRequestBody defines body for RecordScannerAppScans for application/json ContentType.
+type RecordScannerAppScansJSONRequestBody = ScannerAppScanBatch
+
+// RefreshScannerAppTokenJSONRequestBody defines body for RefreshScannerAppToken for application/json ContentType.
+type RefreshScannerAppTokenJSONRequestBody = ScannerAppRefreshRequest
 
 // PostScannerScanEventsJSONRequestBody defines body for PostScannerScanEvents for application/json ContentType.
 type PostScannerScanEventsJSONRequestBody = ScannerScanBatchRequest

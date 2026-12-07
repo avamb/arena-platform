@@ -450,6 +450,23 @@ var flatRouteFamilies = []flatFamily{
 	// the platform-only routes above.
 	{"GET", "/v1/barcodes/authorities", flatNoOrgData, "barcode.read; the platform-wide authority list (type and label), no organization data"},
 	{"POST", "/v1/scanner/scan-events", flatPublic, "agent_feed_tokens bearer in Authorization; every stored scan_events row carries the token's organization"},
+	{"GET", "/v1/scanner-app/me", flatOwnAccount, "scanner device token only (deviceAuthMiddleware, no JWT, no API key); answers the device's own row, its organization from scanner_devices.org_id and a pass's dates re-joined to that organization (TestScannerAppMA10_)"},
+	{"DELETE", "/v1/scanner-app/device", flatOwnAccount, "scanner device token only (deviceAuthMiddleware); revokes the device of the token, its organization from the device row (TestScannerAppMA11_)"},
+	{"GET", "/v1/scanner-app/sessions", flatOwnAccount, "scanner device token only; the organization comes from scanner_devices.org_id and a pass's dates are re-joined to it, other organizations' dates never listed (TestScannerAppMA13_Isolation)"},
+	{"GET", "/v1/scanner-app/sessions/{session_id}", flatOwnAccount, "scanner device token only; one date of the device's organization and pass, anything else the route's own 404 scanner_app.session_not_found (TestScannerAppMA13_Isolation)"},
+	{"GET", "/v1/scanner-app/sessions/{session_id}/copy", flatOwnAccount, "scanner device token only; the copy holds only tickets of the date of the device's organization and pass, a date outside it is 404 scanner_app.session_not_found (TestScannerAppMA15_)"},
+	{"GET", "/v1/scanner-app/sessions/{session_id}/changes", flatOwnAccount, "scanner device token only; the journal rows of one date, their tickets re-read inside the device's scope, anything else removed or 404 scanner_app.session_not_found (TestScannerAppMA15_)"},
+	{"GET", "/v1/scanner-app/sessions/{session_id}/conflicts", flatOwnAccount, "scanner device token only; an organizer device lists the conflicts of a date of its own organization (the date is read through the device scope first), a pass device 403 scanner_app.organizer_only, anything else 404 scanner_app.session_not_found (TestScannerAppMA17_)"},
+	{"GET", "/v1/scanner-app/sessions/{session_id}/scan-log.csv", flatOwnAccount, "scanner device token only; an organizer device reads the scan log of a date of its own organization (the date is read through the device scope first, the log query filters by the device's org_id), a pass device 403 scanner_app.organizer_only, anything else 404 scanner_app.session_not_found (TestScannerAppMA1B_)"},
+	{"POST", "/v1/scanner-app/scans", flatOwnAccount, "scanner device token only; a ticket is looked up only in the device's organization and its dates, anything else not_found without a card (TestScannerAppMA13_Isolation)"},
+	{"POST", "/v1/scanner-app/ws-ticket", flatOwnAccount, "scanner device token only (deviceAuthMiddleware, scan.perform, active device); stores a one-time ticket bound to the device row and its organization, answers no organization data (TestScannerAppMA16_)"},
+	{"GET", "/v1/scanner-app/ws", flatPublic, "a one-time socket ticket in the query (only its SHA-256 is stored, deleted on use); the socket takes the device and organization of the ticket row and hears only the dates that device sees, never another organization's (TestScannerAppMA16_)"},
+	{"POST", "/v1/scanner-app/pair", flatPublic, "a pairing code in the body (only its SHA-256 is stored); the new device takes the organization of the code row, never of the request; attempts limited in the database (TestScannerAppMA11_Pair)"},
+	{"POST", "/v1/scanner-app/token/refresh", flatPublic, "a device refresh token in the body (only its SHA-256 is stored); rotates the pair of that one device, answers no organization data (TestScannerAppMA11_Refresh)"},
+	{"GET", "/scan/pair", flatNoOrgData, "static pairing page of the scanner app; the code stays in the URL fragment"},
+	{"GET", "/scan/pair.js", flatNoOrgData, "static script of the pairing page"},
+	{"GET", "/.well-known/apple-app-site-association", flatNoOrgData, "iOS association file built from server config"},
+	{"GET", "/.well-known/assetlinks.json", flatNoOrgData, "Android association file built from server config"},
 }
 
 var flatParamName = regexp.MustCompile(`\{[^}/]*\}`)

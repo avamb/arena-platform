@@ -75,6 +75,7 @@ export type ApiErrorStem =
   | "server"
   | "generic"
   | "sellerSiteOrder"
+  | "scannerMessageInvalid"
   | "sessionChangeSite"
   | "contactMissing"
   | "changeMessageTooLong"
@@ -267,7 +268,7 @@ export type ApiErrorStem =
 /** Every stem, for the catalog test. */
 export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "network", "unauthorized", "forbidden", "stepUpRequired", "stepUpWrong", "notFound", "conflict", "invalid",
-  "tooMany", "slow", "server", "generic", "sellerSiteOrder", "sessionChangeSite", "contactMissing",
+  "tooMany", "slow", "server", "generic", "sellerSiteOrder", "scannerMessageInvalid", "sessionChangeSite", "contactMissing",
   "changeMessageTooLong", "refundScanned", "refundInProgress", "refundNotRefundable", "refundNotSupported",
   "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
@@ -331,6 +332,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
  * here falls back by suffix (`*.not_found`) and then by HTTP status.
  */
 export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
+  "scanner_message.invalid": "scannerMessageInvalid",
   "order.seller_site_order": "sellerSiteOrder",
   "growth.promo_code_not_found": "growthCodeNotFound",
   "growth.promo_code_needs_one_use_per_buyer": "growthCodeOnePerBuyer",
