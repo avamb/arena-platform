@@ -88,10 +88,18 @@ func TestWebhookFix_AuthenticatedTransitionEndpoint_StaysStrict(t *testing.T) {
 }
 
 func TestWebhookFix_TerminalStatesStayTerminalInWebhookTable(t *testing.T) {
-	for _, s := range []string{"succeeded", "failed"} {
-		if targets := validWebhookTransitions[s]; len(targets) != 0 {
-			t.Errorf("validWebhookTransitions[%q] = %v, want empty (terminal state)", s, targets)
-		}
+	if targets := validWebhookTransitions["succeeded"]; len(targets) != 0 {
+		t.Errorf("validWebhookTransitions[succeeded] = %v, want empty (terminal state)", targets)
+	}
+	// failed admits exactly one webhook move: a paid event for a failed intent
+	// parks it in manual_review (money-checks 2026-12, D3). It can never
+	// become succeeded, and the strict table keeps it terminal.
+	failed := validWebhookTransitions["failed"]
+	if len(failed) != 1 || !failed["manual_review"] {
+		t.Errorf("validWebhookTransitions[failed] = %v, want only manual_review", failed)
+	}
+	if len(validPaymentIntentTransitions["failed"]) != 0 {
+		t.Errorf("validPaymentIntentTransitions[failed] = %v, want empty", validPaymentIntentTransitions["failed"])
 	}
 }
 

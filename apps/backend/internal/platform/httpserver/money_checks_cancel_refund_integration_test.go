@@ -5,6 +5,9 @@
 // refund_mode=automatic creates the refund AFTER the cancellation committed
 // (htickets/cancel.go:206). When that step fails the answer carries
 // refund_task_failed=true. What is left behind, and does anything retry it?
+// Defect D1 (fixed): nothing surfaced it. The ops watchdog's
+// cancel_refund_missing check now alerts on such a ticket until a refund
+// speaks for it; there is deliberately no automatic retry.
 //
 // The failure is forced the way it happens in production: another refund of
 // the same payment (the order-refund route, the refund engine, a second
@@ -17,16 +20,18 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
-func TestMoneyChecks_CancelAutomaticRefundTaskFailure_LeavesNoTrace(t *testing.T) {
+func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
 	e := newScanEnv(t, "ticket.cancel", "refund.read")
 	ctx := context.Background()
 	pool := e.srv.pgxPool
@@ -44,7 +49,8 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_LeavesNoTrace(t *testing.T
 		t.Fatal(err)
 	}
 	reason, by := "competing refund", "money-checks"
-	if _, err := gen.New(tx).InsertRefund(ctx, e.f.pay, e.org, 5000, "EUR", &reason, &by); err != nil {
+	competing, err := gen.New(tx).InsertRefund(ctx, e.f.pay, e.org, 5000, "EUR", &reason, &by)
+	if err != nil {
 		t.Fatalf("competing refund: %v", err)
 	}
 
@@ -119,15 +125,66 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_LeavesNoTrace(t *testing.T
 	cancelAudit := e.count(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND metadata->>'refund_mode' = 'automatic'`, ticket.String())
 	t.Logf("retry/alert traces: worker_jobs=%d ops_alerts=%d refund-failure audit=%d cancel audit with refund_mode=automatic=%d",
 		jobs, alerts, failAudit, cancelAudit)
+	// No automatic retry is queued (deliberately, see below) and the
+	// watchdog has not run yet.
 	if jobs != 0 || alerts != 0 || failAudit != 0 {
-		t.Fatalf("a retry or alert trace exists (jobs %d, alerts %d, audit %d); the audit expected none — re-check the finding", jobs, alerts, failAudit)
+		t.Fatalf("unexpected retry or alert trace before the watchdog ran (jobs %d, alerts %d, audit %d)", jobs, alerts, failAudit)
 	}
 
-	t.Skip(fmt.Sprintf("DEFECT: when the post-commit automatic refund fails (cancel.go:206-212) the ticket stays "+
-		"cancelled with refund_mode=automatic and refund_id NULL, and the ONLY traces are an ERROR log line "+
-		"(cancel.go:208) and refund_task_failed in this one HTTP answer (admin-web tickets.tsx:1042 shows it once). "+
-		"No worker job, sweep, watchdog check or alert retries or surfaces it (cancel audit rows: %d, which do not "+
-		"say the refund failed). The buyer is owed the money until an operator notices and files POST /v1/refunds "+
-		"by hand. In this run the budget was taken by a competing refund, so no money is lost here, but any other "+
-		"error at that step (DB blip, scanned-ticket refusal at cancel.go:421) leaves the same silent state.", cancelAudit))
+	// D1 fixed: the ops watchdog's cancel_refund_missing check surfaces the
+	// owed refund once the cancellation is older than its threshold, with the
+	// ticket and order system numbers only, and resolves when a refund speaks
+	// for the ticket. No automatic retry (see the check's comment): the
+	// operator's own refund of the payment must not race a second one.
+	fp := "cancel_refund_missing:" + ticket.String()
+	defer func() {
+		c := context.Background()
+		_, _ = pool.Exec(c, `UPDATE tickets SET refund_id = NULL WHERE id = $1`, ticket)
+		_, _ = pool.Exec(c, `DELETE FROM ops_alerts WHERE fingerprint = $1`, fp)
+	}()
+	// Ten minutes later: move the cancellation (and the competing refund,
+	// which came before it) back instead of the watchdog's clock, whose
+	// cursors live in the shared database.
+	if _, err := pool.Exec(ctx, `UPDATE tickets SET cancelled_at = cancelled_at - interval '10 minutes' WHERE id = $1`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = requested_at - interval '10 minutes' WHERE id = $1`, competing.ID); err != nil {
+		t.Fatal(err)
+	}
+	notifier := &embeddedRecordingNotifier{}
+	watchdog := opswatchdog.NewHandler(opswatchdog.Options{Pool: pool, Notifier: notifier})
+	if err := watchdog(ctx, nil); err != nil {
+		t.Fatalf("watchdog run: %v", err)
+	}
+	var ticketNo int64
+	if err := pool.QueryRow(ctx, `SELECT system_ticket_id FROM tickets WHERE id = $1`, ticket).Scan(&ticketNo); err != nil {
+		t.Fatal(err)
+	}
+	alert, err := opswatchdog.NewPGAlertStore(pool).Get(ctx, fp)
+	if err != nil || alert == nil || alert.ResolvedAt != nil {
+		t.Fatalf("ops alert %s = %+v (err %v); want an open alert for the cancelled ticket without its refund", fp, alert, err)
+	}
+	if alert.Severity != "critical" || fmt.Sprint(alert.Details["ticket"]) != fmt.Sprint(ticketNo) {
+		t.Fatalf("alert %+v; want critical naming ticket %d", alert, ticketNo)
+	}
+	if !notifier.contains(fmt.Sprintf("ticket: %d", ticketNo)) {
+		t.Fatalf("no ops message names ticket %d; sent: %v", ticketNo, notifier.all())
+	}
+	for _, m := range notifier.all() {
+		if strings.Contains(m, fmt.Sprintf("ticket: %d", ticketNo)) && (strings.Contains(m, "@") || strings.Contains(m, ticket.String())) {
+			t.Fatalf("the alert carries buyer data or the ticket uuid: %s", m)
+		}
+	}
+
+	// The refund is linked to the ticket: the alert resolves.
+	if _, err := pool.Exec(ctx, `UPDATE tickets SET refund_id = $2 WHERE id = $1`, ticket, competing.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := watchdog(ctx, nil); err != nil {
+		t.Fatalf("watchdog run: %v", err)
+	}
+	alert, err = opswatchdog.NewPGAlertStore(pool).Get(ctx, fp)
+	if err != nil || alert == nil || alert.ResolvedAt == nil {
+		t.Fatalf("ops alert %s after the refund was linked = %+v (err %v); want resolved", fp, alert, err)
+	}
 }

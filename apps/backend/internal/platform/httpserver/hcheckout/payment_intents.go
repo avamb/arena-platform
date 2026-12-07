@@ -45,6 +45,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentreceipts"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // queueReceiptArchive queues payment.receipt_archive for a payment that has
@@ -199,7 +200,13 @@ var validWebhookTransitions = map[string]map[string]bool{
 		"failed":    true,
 	},
 	"succeeded": {},
-	"failed":    {},
+	// A paid event for an intent an earlier event failed (Stripe does not
+	// guarantee event order) parks it for an operator instead of being
+	// dropped: the money is captured (money-checks 2026-12, D3). Only the
+	// webhook table allows it; the strict one keeps failed terminal.
+	"failed": {
+		"manual_review": true,
+	},
 }
 
 // ValidWebhookTransitions is the exported form of validWebhookTransitions,
@@ -1345,7 +1352,14 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 
 	// Apply state transition if the target state is reachable from the current state.
 	currentState := pi.State
-	if isTerminalPaymentIntentState(currentState) {
+	// A paid event for an intent an earlier event already failed (D3,
+	// money-checks 2026-12): Stripe does not guarantee event order, and the
+	// money is captured. It is not dropped: it parks the payment, the
+	// checkout and the order in manual_review below, and issues nothing.
+	paidAfterFailure := currentState == "failed" && targetState == "succeeded"
+	// The original verdict of the event, before any guard below parks it.
+	paidEvent := targetState == "succeeded"
+	if isTerminalPaymentIntentState(currentState) && !paidAfterFailure {
 		// Already terminal — acknowledge without transitioning.
 		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1356,6 +1370,23 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		})
 		return
 	}
+	// A payment parked because its money was refunded before its success, or
+	// paid after it had failed, waits for an operator: a later paid event of
+	// another type (async_payment_succeeded after completed) never releases
+	// it into a paid order with tickets.
+	if paidEvent && parkedUntilOperator(pi) {
+		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"acknowledged": true,
+			"event_type":   req.EventType,
+			"processed":    false,
+			"reason":       "payment is parked for manual review",
+		})
+		return
+	}
+	// parkCheckout: the checkout and the order follow the intent into
+	// manual_review (D2, D3). The amount guard alone parks only the intent.
+	parkCheckout := false
 
 	// A paid event must name the amount arena asked for
 	// (payment_amount_guard.go). A disagreement parks the payment for a
@@ -1386,6 +1417,20 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			targetState = "manual_review"
 			code := failureCodeAmountMismatch
 			req.FailureCode, req.FailureMessage = &code, &why
+		}
+	}
+	if paidAfterFailure {
+		parkCheckout = true
+		if targetState == "succeeded" {
+			h.logger.Error("PAYMENT AFTER FAILURE: a paid event arrived for a failed payment intent; parked in manual_review",
+				slog.String("payment_intent_id", pi.ID.String()),
+				slog.String("provider", pi.Provider),
+				slog.String("event_type", req.EventType),
+			)
+			targetState = "manual_review"
+			code := failureCodePaidAfterFailure
+			msg := "the provider reports this payment paid after an earlier event had failed it; check the provider dashboard, then issue the tickets or refund by hand"
+			req.FailureCode, req.FailureMessage = &code, &msg
 		}
 	}
 
@@ -1421,6 +1466,39 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	txQ := gen.New(tx)
+
+	// Step 0 (D2, money-checks 2026-12): was this payment refunded at the
+	// provider before its success reached arena? The refund event named the
+	// charge reference this event is the first to carry, matched nothing and
+	// was remembered (refunds.RememberEarlyRefund). Checked under the lock the
+	// refund side takes too, so the two cannot pass each other. Such money is
+	// already back: park everything for an operator, issue nothing.
+	if paidEvent {
+		if ref := providerChargeRef(req); ref != nil {
+			early, earlyErr := refunds.TakeEarlyRefundTx(ctx, tx, pi.OrgID, pi.Provider, *ref, pi.ID)
+			if earlyErr != nil {
+				h.logger.Error("webhook: early refund lookup failed",
+					slog.String("payment_intent_id", pi.ID.String()),
+					slog.String("error", earlyErr.Error()),
+				)
+				h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.lookup_failed", "failed to check the payment's refunds", r))
+				return
+			}
+			if len(early) > 0 {
+				h.logger.Error("PAYMENT REFUNDED BEFORE ITS SUCCESS: the provider refunded this payment before arena processed it; parked in manual_review",
+					slog.String("payment_intent_id", pi.ID.String()),
+					slog.String("provider", pi.Provider),
+					slog.String("provider_refund_id", early[0].ProviderRefundID),
+				)
+				targetState = "manual_review"
+				parkCheckout = true
+				code := failureCodeRefundedBeforePayment
+				msg := "the provider refunded this payment before arena processed its success; no tickets were issued — check the provider dashboard"
+				req.FailureCode, req.FailureMessage = &code, &msg
+			}
+		}
+	}
 
 	// Step 1: Idempotency check within the transaction.
 	// InsertPaymentIntentEvent uses ON CONFLICT (provider_payment_id, event_type)
@@ -1488,6 +1566,18 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "failed to update payment intent state", r))
 		return
+	}
+	if parkCheckout && updated.State == "manual_review" && updated.CheckoutSessionID != nil {
+		if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID); parkErr != nil {
+			h.logger.Error("webhook: parking the checkout of a payment for review failed; rolling back so the provider redelivers",
+				slog.String("payment_intent_id", pi.ID.String()),
+				slog.String("error", parkErr.Error()),
+			)
+			h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"webhook.state_update_failed", "failed to update payment intent state", r))
+			return
+		}
 	}
 
 	// Step 2a: a payment intent without a checkout session may pay for a
