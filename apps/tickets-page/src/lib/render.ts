@@ -1023,19 +1023,33 @@ export function applyDocumentChrome(
   renderFooterLinks(locale);
   renderLanguageSwitcher(locale);
 
+  const cookieNote = document.getElementById('asa-footer-cookie-note');
+  if (cookieNote) cookieNote.textContent = t(locale).footerCookieNote;
+
+  // English in every language.
   const footerText = document.getElementById('asa-footer-text');
   if (footerText) {
-    footerText.textContent = `© 2019–${new Date().getFullYear()} ArenaSoldOut.com · ABH TEAM OÜ · EU`;
+    const home = document.createElement('a');
+    home.href = siteHome(locale);
+    home.target = '_blank';
+    home.rel = 'noopener';
+    home.textContent = 'ArenaSoldOut.com';
+    footerText.replaceChildren(`© 2019–${new Date().getFullYear()} · Ticket processing: `, home, ' · ABH TEAM OÜ · EU');
   }
 }
 
-/** The legal and help pages live on arenasoldout.com, which has its own
- * ru and es versions; every other page language gets the unprefixed one. */
+/** arenasoldout.com has its own ru and es versions; every other page
+ * language gets the unprefixed one. */
+function siteHome(locale: PageLocale): string {
+  return `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+}
+
+/** The legal and help pages live on arenasoldout.com. */
 function renderFooterLinks(locale: PageLocale): void {
   const nav = document.getElementById('asa-footer-links');
   if (!nav) return;
   const s = t(locale);
-  const base = `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+  const base = siteHome(locale);
   const links: Array<[string, string]> = [
     [s.footerTerms, '/legal/terms'],
     [s.footerPrivacy, '/legal/privacy'],
