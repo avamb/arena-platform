@@ -38,6 +38,8 @@ export interface PageStrings {
    * pointing at the event's own page. Every date normally carries its
    * picker open, so this is the exception, not the usual control. */
   ticketsCta: string;
+  /** The button fixed at the bottom of a phone's event page (buy-bar.ts). */
+  buyTickets: string;
   /** Replaces the tickets label on a date that has already happened. The
    * row stays a link — the event page still shows what took place. */
   eventPast: string;
@@ -179,6 +181,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     promoterPickDate: 'Choose a date',
     promoterPickEvent: 'Choose an event',
     ticketsCta: 'Tickets',
+    buyTickets: 'Buy tickets',
     eventPast: 'Took place',
     backToPromoter: 'All dates',
     doorsOpen: 'Doors open',
@@ -293,6 +296,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     promoterPickDate: 'Выберите дату',
     promoterPickEvent: 'Выберите событие',
     ticketsCta: 'Билеты',
+    buyTickets: 'Купить билеты',
     eventPast: 'Уже прошло',
     backToPromoter: 'Все даты',
     doorsOpen: 'Вход с',
@@ -407,6 +411,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     promoterPickDate: 'Vyberte termín',
     promoterPickEvent: 'Vyberte akci',
     ticketsCta: 'Vstupenky',
+    buyTickets: 'Koupit vstupenky',
     eventPast: 'Již proběhlo',
     backToPromoter: 'Všechny termíny',
     doorsOpen: 'Vstup od',
@@ -521,6 +526,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     promoterPickDate: 'בחרו תאריך',
     promoterPickEvent: 'בחרו אירוע',
     ticketsCta: 'כרטיסים',
+    buyTickets: 'לרכישת כרטיסים',
     eventPast: 'כבר התקיים',
     backToPromoter: 'כל התאריכים',
     doorsOpen: 'פתיחת דלתות',
@@ -635,6 +641,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     promoterPickDate: 'Elige una fecha',
     promoterPickEvent: 'Elige un evento',
     ticketsCta: 'Entradas',
+    buyTickets: 'Comprar entradas',
     eventPast: 'Ya se celebró',
     backToPromoter: 'Todas las fechas',
     doorsOpen: 'Apertura de puertas',

@@ -7,6 +7,7 @@ import { renderSellerBlock } from './seller.ts';
 import { renderContactButton } from './contact.ts';
 import { renderMaterials } from './materials.ts';
 import { observeOnce, trackFunnelView } from './track.ts';
+import { mountBuyBar, removeBuyBar } from './buy-bar.ts';
 import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } from './api.ts';
 
 /** Clears a container's children (avoids innerHTML = '' churn semantics
@@ -14,6 +15,8 @@ import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } 
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
   el.classList.remove(POSTER_LAYOUT_CLASS);
+  // The bar lives on <body> and belongs to the widget being thrown away.
+  removeBuyBar();
 }
 
 /** On <main> of an event page with a poster: the two-column desktop layout
@@ -347,6 +350,7 @@ export function renderEvent(
   widget.addEventListener('arena:order_paid', () => {
     hero.classList.add('asa-hero--paid');
     container.classList.remove(POSTER_LAYOUT_CLASS);
+    removeBuyBar();
     widget.removeAttribute('layout');
     const reduce =
       typeof window.matchMedia === 'function' &&
@@ -394,6 +398,8 @@ export function renderEvent(
     requestAnimationFrame(() => {
       widgetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  } else {
+    mountBuyBar(widgetSection, widget, locale);
   }
 
   return widgetSection;

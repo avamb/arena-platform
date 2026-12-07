@@ -1511,6 +1511,50 @@ a {
   }
 }
 
+/* "Buy tickets" bar of a single event page (buy-bar.ts), narrow screens only.
+   Under the cookie banner and the dialogs (1000+); the banner moves up above
+   it. The body reserves its height so the footer's last line stays reachable,
+   also while the bar is hidden, so nothing jumps. */
+.asa-buybar {
+  display: none;
+}
+
+@media (max-width: 999.98px) {
+  :root {
+    --asa-buybar-height: calc(69px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .asa-buybar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    height: var(--asa-buybar-height);
+    padding: 10px var(--asa-gutter) calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--asa-surface);
+    border-top: 1px solid var(--asa-border);
+  }
+
+  .asa-buybar[hidden] {
+    display: none;
+  }
+
+  .asa-buybar__btn {
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+  }
+
+  body:has(.asa-buybar) {
+    padding-bottom: var(--asa-buybar-height);
+  }
+
+  body:has(.asa-buybar:not([hidden])) .asa-cookie {
+    bottom: var(--asa-buybar-height);
+  }
+}
+
 /* Tour (event series) page */
 .asa-series-hero__image,
 .asa-series-poster {
