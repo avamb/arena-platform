@@ -1278,14 +1278,13 @@ a {
 }
 
 /* ── Event page with a poster, desktop only ───────────────────────────────
-   Left: the poster and under it the description. Right: title, date and
+   Left: the 4:5 poster and under it the description. Right: title, date and
    venue, purchase card, materials, seller. The DOM stays flat; the hero
    boxes step aside with display:contents. The two columns are independent:
    both left items share one grid area that ends in the flexible last row,
    which takes whatever the left column is taller by, so the right column is
    never stretched. The description is pushed below the poster by the
-   poster's own height, known from the column width and --asa-poster-ratio
-   (height/width, set by render.ts on load, at most 1.5; 1.25 = 4:5 before).
+   poster's own height, known from the column width and the 4:5 format.
    Grid columns and logical properties mirror by themselves in RTL. */
 @media (min-width: 1000px) {
   :root:has(.asa-main--poster) {
@@ -1324,10 +1323,9 @@ a {
     grid-row: 2 / -1;
     align-self: start;
     width: 100%;
-    aspect-ratio: 1 / var(--asa-poster-ratio, 1.25);
+    aspect-ratio: 4 / 5;
     max-height: none;
     object-fit: contain;
-    object-position: top;
     margin: 8px 0 0;
   }
 
@@ -1342,8 +1340,8 @@ a {
     grid-column: 1;
     grid-row: 2 / -1;
     align-self: start;
-    /* 8px above the poster, its height, 24px under it. */
-    margin-block: calc(var(--asa-poster-width) * var(--asa-poster-ratio, 1.25) + 32px) 0;
+    /* 8px above the poster, its 5/4 height, 24px under it. */
+    margin-block: calc(var(--asa-poster-width) * 1.25 + 32px) 0;
   }
 
   .asa-main--poster .asa-hero-title {
