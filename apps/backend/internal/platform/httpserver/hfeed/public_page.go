@@ -85,7 +85,8 @@ type hostedPageEventResponse struct {
 	VenueNames       []string `json:"venue_names"`
 	// Venues are the places of the event with their own postal address and the
 	// session starts held there; the sales page lists them instead of tying
-	// every date to the first venue. Single-event page only.
+	// every date to the first venue. Filled on the single-event page and on
+	// the list pages; empty when the event has no visible session.
 	Venues               []publicVenue `json:"venues"`
 	FirstSessionAt       *string       `json:"first_session_at"`
 	LastSessionAt        *string       `json:"last_session_at"`
@@ -427,9 +428,9 @@ func (h *Handler) HandlePublicPromoterPage(w http.ResponseWriter, r *http.Reques
 }
 
 // hostedPageEventItems builds the event cards of a list page (the promoter
-// page and the tour page share them). Venue names are hydrated in one batch
-// call, same reused query and same "never fail the page over presentational
-// data" convention as HandlePublicPage.
+// page and the tour page share them). Venue names and venue details are each
+// hydrated in one batch call, same reused queries and same "never fail the
+// page over presentational data" convention as HandlePublicPage.
 func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, events []gen.HostedPromoterPageEventRow) []hostedPageEventResponse {
 	items := make([]hostedPageEventResponse, 0, len(events))
 	eventIDs := make([]uuid.UUID, len(events))
@@ -448,6 +449,8 @@ func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, even
 			venueNames = nil
 		}
 	}
+
+	venues := h.loadPublicVenues(ctx, eventIDs)
 
 	for _, e := range events {
 		item := hostedPageEventResponse{
@@ -480,6 +483,9 @@ func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, even
 		item.FirstSessionDoorsAt = rfc3339UTC(e.FirstSessionDoorsAt)
 		if vn, ok := venueNames[e.EventID]; ok {
 			item.VenueNames = vn
+		}
+		if vs := venues[e.EventID]; len(vs) > 0 {
+			item.Venues = vs
 		}
 		items = append(items, item)
 	}

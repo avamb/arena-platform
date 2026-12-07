@@ -31,19 +31,14 @@ export interface PageStrings {
    * hosted-page channel but zero currently-visible events. */
   promoterEmptyTitle: string;
   promoterEmptyBody: string;
-  /** Heading over the promoter page's date list, and the label of the
-   * poster block's button that jumps down to it. */
-  promoterPickDate: string;
-  /** Heading over the poster catalog, where the choice is a show, not a date. */
+  /** Heading over the promoter page's cards. */
   promoterPickEvent: string;
-  /** Fallback link on a date the list could not mount a picker for,
-   * pointing at the event's own page. Every date normally carries its
-   * picker open, so this is the exception, not the usual control. */
+  /** The button of a promoter page card, which leads to the event's page. */
   ticketsCta: string;
   /** The button fixed at the bottom of a phone's event page (buy-bar.ts). */
   buyTickets: string;
-  /** Replaces the tickets label on a date that has already happened. The
-   * row stays a link — the event page still shows what took place. */
+  /** Replaces the tickets label on an event that has already happened. The
+   * card stays a link — the event page still shows what took place. */
   eventPast: string;
   /** Back link shown on the per-event page, pointing at the org's
    * promoter page. */
@@ -181,7 +176,6 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Language',
     promoterEmptyTitle: 'No upcoming dates yet',
     promoterEmptyBody: 'This organizer has not published any events right now. Please check back later.',
-    promoterPickDate: 'Choose a date',
     promoterPickEvent: 'Choose an event',
     ticketsCta: 'Tickets',
     buyTickets: 'Buy tickets',
@@ -297,7 +291,6 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Язык',
     promoterEmptyTitle: 'Пока нет ближайших дат',
     promoterEmptyBody: 'Этот организатор пока не опубликовал ни одного события. Загляните позже.',
-    promoterPickDate: 'Выберите дату',
     promoterPickEvent: 'Выберите событие',
     ticketsCta: 'Билеты',
     buyTickets: 'Купить билеты',
@@ -413,7 +406,6 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Jazyk',
     promoterEmptyTitle: 'Zatím žádné nadcházející termíny',
     promoterEmptyBody: 'Tento pořadatel zatím nezveřejnil žádnou akci. Zkuste to prosím později.',
-    promoterPickDate: 'Vyberte termín',
     promoterPickEvent: 'Vyberte akci',
     ticketsCta: 'Vstupenky',
     buyTickets: 'Koupit vstupenky',
@@ -529,7 +521,6 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'שפה',
     promoterEmptyTitle: 'אין עדיין תאריכים קרובים',
     promoterEmptyBody: 'המפיק הזה עדיין לא פרסם אירועים. נסו שוב בקרוב.',
-    promoterPickDate: 'בחרו תאריך',
     promoterPickEvent: 'בחרו אירוע',
     ticketsCta: 'כרטיסים',
     buyTickets: 'לרכישת כרטיסים',
@@ -645,7 +636,6 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Idioma',
     promoterEmptyTitle: 'Aún no hay fechas próximas',
     promoterEmptyBody: 'Este organizador todavía no ha publicado ningún evento. Vuelve a consultarlo más tarde.',
-    promoterPickDate: 'Elige una fecha',
     promoterPickEvent: 'Elige un evento',
     ticketsCta: 'Entradas',
     buyTickets: 'Comprar entradas',

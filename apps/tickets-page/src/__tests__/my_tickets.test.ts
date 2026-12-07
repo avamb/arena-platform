@@ -273,6 +273,11 @@ describe('footer link', () => {
     expect(links[0].textContent).toBe('Мои билеты');
   });
 
+  it('never carries the checkout_token of a payment return', () => {
+    renderMyTicketsFooter('teatro', 'en', '?checkout_token=secret&lang=en');
+    expect(document.querySelector('a.asa-footer__mytickets')!.getAttribute('href')).toBe('/teatro/my-tickets?lang=en');
+  });
+
   it('adds no lang when there is none', () => {
     renderMyTicketsFooter('teatro', 'en', '');
     expect(document.querySelector('a.asa-footer__mytickets')!.getAttribute('href')).toBe('/teatro/my-tickets');

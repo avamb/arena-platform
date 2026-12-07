@@ -18,6 +18,7 @@
       trackingConsent: { type: 'String', attribute: 'tracking-consent' },
       trackingConsentVersion: { type: 'String', attribute: 'tracking-consent-version' },
       preloadPayment: { type: 'String', attribute: 'preload-payment' },
+      statusOnly: { type: 'String', attribute: 'status-only' },
     },
   }}
 />
@@ -186,9 +187,14 @@
      * (lib/preparedCheckout.ts). Anything else (or absent) loads Stripe.js
      * only when the platform answers with it. */
     preloadPayment?: string;
+    /** Present with any value but "false": the widget only shows the status of
+     * the order it came back with (a pending one can still be paid). It has no
+     * way to the ticket picker and never loads the feed: for a page that mounts
+     * the widget for a payment return it cannot tie to one event. */
+    statusOnly?: string | null;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '', statusOnly: statusOnlyAttribute = null }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -209,6 +215,8 @@
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
   const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
+  // A bare `status-only` arrives as '', so only absent and "false" switch it off.
+  const statusOnly = $derived(statusOnlyAttribute != null && statusOnlyAttribute.trim().toLowerCase() !== 'false');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -1052,7 +1060,7 @@
       return;
     }
 
-    if (!normFeedToken) return;
+    if (!normFeedToken || statusOnly) return;
 
     // Load real event data from the public feed API.
     void resolveAndLoadFromFeed(normFeedToken);
@@ -1693,7 +1701,7 @@
           loadError = buyerErrorText(recoveryErr, normLocale, t.error_recovery);
           stage = 'selecting';
           // Re-load event data so the widget is not left blank.
-          if (normFeedToken && normEventId) {
+          if (!statusOnly && normFeedToken && normEventId) {
             void loadFromFeed(normFeedToken, normEventId);
           }
           return;
@@ -1706,7 +1714,7 @@
         loadError = buyerErrorText(err, normLocale, t.error_order_status);
         stage = 'selecting';
         // Re-load event data so the widget is not left blank.
-        if (normFeedToken && normEventId) {
+        if (!statusOnly && normFeedToken && normEventId) {
           void loadFromFeed(normFeedToken, normEventId);
         }
         return;
@@ -1871,8 +1879,8 @@
         locale={normLocale}
         expiresAt={holdExpiresAt}
         onRecover={handleRecover}
-        onRetry={handleRetry}
-        onDone={orderStatus.status === 'paid' ? handleDone : undefined}
+        onRetry={statusOnly ? undefined : handleRetry}
+        onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
         apiBase={resolvedApiBase}
         {checkoutToken}
         feedToken={normFeedToken}
@@ -1891,6 +1899,15 @@
     <div class="arena-tickets-frame">
       <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.redirecting_to_payment}</div>
     </div>
+
+  {:else if statusOnly}
+    <!-- status-only: there is no picker to fall back to, only the wait for the
+         status or the reason it could not be read. -->
+    {#if loadError}
+      <div class="arena-tickets-error" role="alert">{loadError}</div>
+    {:else if stage === 'order-status'}
+      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
+    {/if}
 
   {:else if hasToken}
     <!-- ── Selecting / cart stage ─────────────────────────────────────────── -->
@@ -2206,8 +2223,8 @@
             }}
             onPaid={finishPayment}
             onTerminal={finishPayment}
-            onRestart={restartPayment}
-            onBack={cart.lines.length > 0 ? backToContacts : undefined}
+            onRestart={statusOnly ? undefined : restartPayment}
+            onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}
           />
           {#if payingNotice && payView.shown}
             <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>
