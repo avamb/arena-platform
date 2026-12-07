@@ -7,6 +7,7 @@ import { renderSeriesPage, resolveEventOrSeries, seriesDescriptionPlain } from '
 import { renderSellerFooter } from './lib/seller.ts';
 import { contactFallbackURL, openContactFromHash, renderContactFooter } from './lib/contact.ts';
 import { initTracking } from './lib/tracking.ts';
+import { initConversion, trackTicketsClick } from './lib/conversion.ts';
 import { trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay } from './lib/track.ts';
 import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken } from './lib/my-tickets.ts';
 import { t } from './lib/i18n.ts';
@@ -159,7 +160,8 @@ async function main(): Promise<void> {
           title: sdata.series.name,
           descriptionPlain: seriesDescriptionPlain(sdata.series.description_html),
         });
-        renderSeriesPage(mainEl, sdata, seriesLocale, { orgSlug: route.orgSlug });
+        // An outside box office link of the tour page is a TicketsClick too.
+        renderSeriesPage(mainEl, sdata, seriesLocale, { orgSlug: route.orgSlug, onPartnerClick: () => trackTicketsClick() });
         renderSellerFooter(sdata.seller, seriesLocale);
         const seriesContact = {
           apiBase: API_BASE,
@@ -171,6 +173,7 @@ async function main(): Promise<void> {
         renderContactFooter(seriesContact);
         renderMyTicketsFooter(route.orgSlug, seriesLocale, window.location.search);
         openContactFromHash(seriesContact);
+        initConversion({ apiBase: API_BASE, slug: route.orgSlug, seriesSlug: route.eventSlug, enabled: sdata.org.tracking_enabled });
         initTracking({ enabled: sdata.org.tracking_enabled, locale: seriesLocale, privacyUrl: sdata.contact_form?.privacy_url });
         return;
       }
@@ -191,7 +194,10 @@ async function main(): Promise<void> {
         apiBase: API_BASE,
         resumingCheckout,
         onVideoPlay: () => trackVideoPlay(trackCtx),
-        onPartnerClick: () => trackPartnerClick(trackCtx),
+        onPartnerClick: () => {
+          trackPartnerClick(trackCtx);
+          trackTicketsClick();
+        },
       });
       // No footer seller line here: the event page has the full seller block.
       const contactCtx = {
@@ -206,6 +212,15 @@ async function main(): Promise<void> {
       renderContactFooter(contactCtx);
       renderMyTicketsFooter(route.orgSlug, pageLocale, window.location.search);
       openContactFromHash(contactCtx);
+      // Meta/GA4 funnel through the server: only with tracking on and consent granted.
+      // Before initTracking, which announces a stored choice. Coming back from
+      // the payment page is not a new view.
+      initConversion({
+        apiBase: API_BASE,
+        slug: route.orgSlug,
+        eventSlug: route.eventSlug,
+        enabled: resumingCheckout ? false : data.org.tracking_enabled,
+      });
       initTracking({ enabled: data.org.tracking_enabled, locale: pageLocale, privacyUrl: data.contact_form?.privacy_url });
       // Page statistics (HP-2a): one anonymous page view per shown event page.
       // Coming back from the payment page is not a new view.

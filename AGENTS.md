@@ -694,6 +694,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The widget thank-you page: /site, page_url, a separate newsletter consent by checkout token with its own text version
 * The widget bundle is an ES module: an organizer's site needs ACAO on /widget/v1/ and its origin in API CORS
 * GET /v1/public/feeds/{feed_token}/site returns only thank_you from the channel's site settings
+* Since spec 68 every paid sale needs the sale-terms tick; funnel event moments and ids (atc:, ic:, terms:, api:, page conversion route)
 * The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
 
