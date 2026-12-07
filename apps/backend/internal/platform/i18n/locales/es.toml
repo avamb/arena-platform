@@ -3544,7 +3544,7 @@ other = "🔁 Otro tipo de número"
 other = "🌐 <b>Página de venta: {{.Name}}</b>"
 
 ["bot.og.page_where"]
-other = "Los compradores ven el teléfono en esta página de venta cuando los datos del vendedor están visibles. La página no muestra el correo: los compradores te escriben con el formulario de la página y los mensajes llegan a esta dirección. Los correos con entradas y las entradas en PDF de esta página muestran esta dirección, y las respuestas de los compradores a esos correos llegan a ella. Usa una dirección para entradas, no tu buzón personal."
+other = "Los compradores ven el teléfono en esta página de venta solo mientras la visualización del teléfono está activada y los datos del vendedor están visibles. La página no muestra el correo: los compradores te escriben con el formulario de la página y los mensajes llegan a esta dirección. Los correos con entradas y las entradas en PDF de esta página muestran esta dirección, y las respuestas de los compradores a esos correos llegan a ella. Usa una dirección para entradas, no tu buzón personal."
 
 ["bot.og.line_email"]
 other = "✉ Correo para mensajes de compradores: {{.Value}}"
@@ -3560,6 +3560,21 @@ other = "✏ Correo"
 
 ["bot.og.btn_phone"]
 other = "✏ Teléfono"
+
+["bot.og.btn_phone_hide"]
+other = "📵 Ocultar el teléfono a los compradores"
+
+["bot.og.btn_phone_show"]
+other = "👁 Mostrar el teléfono a los compradores"
+
+["bot.og.phone_hidden_mark"]
+other = " (los compradores no lo ven)"
+
+["bot.og.phone_hidden_saved"]
+other = "El teléfono está oculto para los compradores. El número se conserva."
+
+["bot.og.phone_shown_saved"]
+other = "Los compradores vuelven a ver el teléfono."
 
 ["bot.og.q_email"]
 other = "✏ <b>Correo público</b> de esta página de venta. Por ejemplo, tickets@tu-web.com."
