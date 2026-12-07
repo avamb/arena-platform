@@ -3716,7 +3716,7 @@ other = "🔁 Different number type"
 other = "🌐 <b>Sales page: {{.Name}}</b>"
 
 ["bot.og.page_where"]
-other = "Buyers see the phone on this sales page when you show the seller data. The page does not show the e-mail. Buyers write to you through the form on the page, and we send the messages to this address. Ticket e-mails and PDF tickets of this page show this address. We send buyer replies to those e-mails to this address. Use an address for tickets, not your personal e-mail address."
+other = "Buyers see the phone on this sales page only while phone display is on and the page shows the seller data. The page does not show the e-mail. Buyers write to you through the form on the page, and we send the messages to this address. Ticket e-mails and PDF tickets of this page show this address. We send buyer replies to those e-mails to this address. Use an address for tickets, not your personal e-mail address."
 
 ["bot.og.line_email"]
 other = "✉ E-mail for buyer messages: {{.Value}}"
@@ -3732,6 +3732,21 @@ other = "✏ E-mail"
 
 ["bot.og.btn_phone"]
 other = "✏ Phone"
+
+["bot.og.btn_phone_hide"]
+other = "📵 Hide the phone from buyers"
+
+["bot.og.btn_phone_show"]
+other = "👁 Show the phone to buyers"
+
+["bot.og.phone_hidden_mark"]
+other = " (buyers do not see it)"
+
+["bot.og.phone_hidden_saved"]
+other = "The phone is hidden from buyers. We keep the number."
+
+["bot.og.phone_shown_saved"]
+other = "Buyers see the phone again."
 
 ["bot.og.q_email"]
 other = "✏ <b>Public e-mail</b> of this sales page, for example tickets@your-site.com."

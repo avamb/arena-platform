@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sellerinfo"
 )
 
@@ -42,6 +45,45 @@ func TestParseOrgTax(t *testing.T) {
 	}
 	if v, key := parseOrgTax(sellerinfo.SchemeOther, " B12345678 "); key != "" || v != "B12345678" {
 		t.Errorf("other = %q %q", v, key)
+	}
+}
+
+// The channel card marks a hidden phone and offers the opposite switch.
+func TestOrgPhoneLineAndToggle(t *testing.T) {
+	t.Parallel()
+	b := promoTestBot(t)
+	phone, hidden := "+34 600 000 000", true
+	ch := openapi.SellerProfileChannel{Id: uuid.New()}
+	if row := b.orgPhoneToggleRow("ru", ch); row != nil {
+		t.Errorf("no phone, no switch: %+v", row)
+	}
+	ch.PublicContact = &openapi.SellerProfileContact{Phone: &phone}
+	mark := b.texts.T("ru", "bot.og.phone_hidden_mark", nil)
+	if line := b.orgPhoneLine("ru", ch); !strings.Contains(line, phone) || strings.Contains(line, mark) {
+		t.Errorf("shown line = %q", line)
+	}
+	if row := b.orgPhoneToggleRow("ru", ch); len(row) != 1 || row[0].CallbackData != "og:cph:"+ch.Id.String() {
+		t.Errorf("hide button = %+v", row)
+	}
+	ch.PublicContact.PhoneHidden = &hidden
+	if line := b.orgPhoneLine("ru", ch); !strings.Contains(line, phone+mark) {
+		t.Errorf("hidden line = %q", line)
+	}
+	if row := b.orgPhoneToggleRow("ru", ch); len(row) != 1 || row[0].CallbackData != "og:cps:"+ch.Id.String() {
+		t.Errorf("show button = %+v", row)
+	}
+}
+
+// The move/cancel dialog names the contact buyers get: no hidden number.
+func TestContactLabel_OmitsAHiddenPhone(t *testing.T) {
+	t.Parallel()
+	c := openapi.OrganizerContact{Name: "Org", Email: "o@example.com", Phone: "+34 600 000 000"}
+	if got := contactLabel(c); !strings.Contains(got, c.Phone) {
+		t.Errorf("shown phone: %q", got)
+	}
+	c.PhoneHidden = true
+	if got := contactLabel(c); strings.Contains(got, c.Phone) {
+		t.Errorf("hidden phone: %q", got)
 	}
 }
 

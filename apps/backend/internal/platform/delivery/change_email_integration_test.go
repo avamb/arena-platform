@@ -446,6 +446,57 @@ func TestSessionChange_PreviewMatchesApply(t *testing.T) {
 	}
 }
 
+// A sales channel that hides the organization's number from buyers keeps it
+// out of the change letters, however the number is written.
+func TestSessionChange_ChannelHiddenPhoneStaysOutOfLetters(t *testing.T) {
+	ctx := context.Background()
+	f, cleanup := newSCFixture(ctx, t, true)
+	defer cleanup()
+	f.mustExec(ctx, t, `UPDATE organizations SET contact_phone = '+34 600-111-222', contact_phone_hidden = false WHERE id = $1`, f.orgID)
+
+	resolve := func() sessionchange.Contact {
+		t.Helper()
+		c, err := sessionchange.ResolveContact(ctx, f.pool, f.EventID, f.orgID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c := resolve(); c.PublicPhone() != "+34 600-111-222" {
+		t.Fatalf("before hiding: %+v", c)
+	}
+	f.mustExec(ctx, t, `UPDATE sales_channels SET settings =
+		'{"hosted_page": {"public_contact": {"phone": "+34 (600) 111 222", "phone_hidden": true}}}'::jsonb WHERE id = $1`, f.channelID)
+	if c := resolve(); c.PublicPhone() != "" || !c.PhoneHidden || c.Phone == "" {
+		t.Fatalf("hidden by the channel: %+v", c)
+	}
+	f.mustExec(ctx, t, `UPDATE organizations SET contact_phone = '+34 600 999 999' WHERE id = $1`, f.orgID)
+	if c := resolve(); c.PublicPhone() != "+34 600 999 999" {
+		t.Fatalf("another number: %+v", c)
+	}
+
+	// The same number in another form is hidden too; a different one is not.
+	for _, tc := range []struct {
+		channel, org string
+		hidden       bool
+	}{
+		{"+34 600 111 222", "600 111 222", true},
+		{"+34 600 111 222", "0034 600 111 222", true},
+		{"600 111 222", "+34 600 111 222", true},
+		{"+972 50 123 4567", "050 123 4567", true},
+		{"+972 50 123 4567", "050 123 4568", false},
+		{"+34 600 111 222", "111 222", false}, // too short to be the same number
+	} {
+		f.mustExec(ctx, t, `UPDATE sales_channels SET settings = jsonb_build_object('hosted_page',
+			jsonb_build_object('public_contact', jsonb_build_object('phone', $2::text, 'phone_hidden', true))) WHERE id = $1`,
+			f.channelID, tc.channel)
+		f.mustExec(ctx, t, `UPDATE organizations SET contact_phone = $2 WHERE id = $1`, f.orgID, tc.org)
+		if c := resolve(); c.PhoneHidden != tc.hidden {
+			t.Errorf("channel %q, organization %q: hidden = %v, want %v", tc.channel, tc.org, c.PhoneHidden, tc.hidden)
+		}
+	}
+}
+
 func TestSessionChange_ContactPrefersThePromoterWhenItHasAnEmail(t *testing.T) {
 	ctx := context.Background()
 	f, cleanup := newSCFixture(ctx, t, true)

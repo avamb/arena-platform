@@ -699,6 +699,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * An event with no seat map has two even desktop columns, chosen by event.has_seat_map of the page answer (only an explicit false), never by the widget
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
+* A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

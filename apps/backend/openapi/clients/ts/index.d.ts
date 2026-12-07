@@ -5539,7 +5539,8 @@ export interface paths {
          * @description Writes `settings.hosted_page.public_contact`, the legacy
          *     `show_seller`, the operator's `seller_hidden` and the buyer consent
          *     switch `consent_required` (P2) of one hosted-page channel of the
-         *     organization; every other setting is kept. The seller
+         *     organization; every other setting is kept. `public_contact.phone_hidden`
+         *     hides the phone from buyers without erasing it. The seller
          *     block is shown by default once the profile is complete; only a platform
          *     superadmin (with `X-Admin-Reason`) can hide it with `seller_hidden`. Requires `org.update` in the
          *     organization. A channel of another organization, or one without a hosted
@@ -26267,10 +26268,15 @@ export interface components {
              */
             email?: string;
             /**
-             * @description Public phone number of the channel.
+             * @description Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
              * @example +34 600 000 000
              */
             phone?: string;
+            /**
+             * @description True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /** @description One channel of the organization that runs a hosted sales page. */
         SellerProfileChannel: {
@@ -26416,7 +26422,7 @@ export interface components {
              */
             provider_receipt_forced?: boolean;
         };
-        /** @description Tri-state contact change; an absent key keeps, null or "" clears. */
+        /** @description Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null. */
         SellerDisplayContactPatch: {
             /**
              * @description Public role e-mail (400 `seller.invalid_email` when malformed).
@@ -26428,6 +26434,11 @@ export interface components {
              * @example +34 600 000 000
              */
             phone?: string | null;
+            /**
+             * @description True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /**
          * @description Change of one hosted-page channel's seller block. Absent members keep
@@ -26457,7 +26468,7 @@ export interface components {
             consent_required?: boolean;
             /** @description True shows posters in the "You may also like" block of the thank-you page, false shows names and dates only. Absent keeps the stored value. Never refused for missing seller data. */
             thank_you_posters?: boolean;
-            /** @description The published contact; null removes it. */
+            /** @description The published contact; null removes it, the `phone_hidden` flag included. */
             public_contact?: components["schemas"]["SellerDisplayContactPatch"] | null;
         };
         /**
@@ -28474,7 +28485,7 @@ export interface components {
             email: string;
             /** @description Phone number; empty when none. It is stored even when hidden. */
             phone: string;
-            /** @description True when the phone must not appear in letters to buyers. */
+            /** @description True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`. */
             phone_hidden: boolean;
             /** @description True when buyers have an e-mail address to write to. */
             complete: boolean;
