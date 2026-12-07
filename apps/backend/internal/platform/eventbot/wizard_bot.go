@@ -377,6 +377,11 @@ func (b *Bot) wizardPoster(ctx context.Context, chatID int64, from *models.User,
 	up, err := b.arena.UploadPoster(ctx, jwt, ws.OrgID, name, contentType, data)
 	if err != nil {
 		b.logger.Warn("eventbot: poster upload failed", slog.String("error", err.Error()))
+		if posterUploadTooBig(err) {
+			b.trackPosterRefusal(ctx, from.ID, ws.OrgID, d, "poster_too_big")
+			b.send(ctx, chatID, b.texts.T(loc, "bot.wz.poster_too_big", nil), nil)
+			return true
+		}
 		b.send(ctx, chatID, b.texts.T(loc, "bot.wz.poster_failed", nil), nil)
 		return true
 	}
@@ -385,6 +390,13 @@ func (b *Bot) wizardPoster(ctx context.Context, chatID int64, from *models.User,
 	}
 	b.wizardApply(ctx, chatID, nil, from, ws, d, WizInput{Poster: &PosterAccepted{MediaID: up.ID, W: cfg.Width, H: cfg.Height}})
 	return true
+}
+
+// posterUploadTooBig reports whether the API refused the poster upload for
+// its size (413): the person is told the file is too big, not that it failed.
+func posterUploadTooBig(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusRequestEntityTooLarge
 }
 
 // waitsForPoster reports whether the draft can take a poster right now: the

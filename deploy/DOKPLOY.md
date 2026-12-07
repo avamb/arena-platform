@@ -327,7 +327,7 @@ defaults to `true` (dev tokens accepted by the api). Each binary then logs a
 | `JWT_ISSUER`, `JWT_AUDIENCE` (same values on api and bot) | ● | — | ● | — |
 | `JWT_DEFAULT_TTL` | ● | — | — | — |
 | `WEB_SESSION_IDLE_HOURS` (idle window of a web event center session, 0..720, default 72) | ● | — | — | — |
-| `HTTP_LISTEN_ADDR`, `BODY_LIMIT_BYTES`, `REQUEST_TIMEOUT_SECONDS` | ● | — | — | — |
+| `HTTP_LISTEN_ADDR`, `BODY_LIMIT_BYTES`, `MEDIA_UPLOAD_MAX_BYTES`, `REQUEST_TIMEOUT_SECONDS` | ● | — | — | — |
 | `CORS_ALLOWED_ORIGINS` (no `*`) | ✅ | — | — | — |
 | `TRUSTED_PROXY_COUNT` | ● | — | — | — |
 | `PUBLIC_FEED_TOKEN_RATE_LIMIT`, `PUBLIC_CHECKOUT_TOKEN_RATE_LIMIT`, `PUBLIC_API_IP_RATE_LIMIT`, `PUBLIC_PROMO_FAIL_TOKEN_RATE_LIMIT`, `PUBLIC_PROMO_FAIL_IP_RATE_LIMIT`, `PUBLIC_PAGE_TRACK_EVENT_RATE_LIMIT`, `PUBLIC_PAGE_TRACK_IP_RATE_LIMIT` | ● | — | — | — |

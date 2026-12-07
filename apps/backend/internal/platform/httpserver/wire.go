@@ -200,7 +200,7 @@ func New(opts Options) *Server {
 		Logger:             logger,
 		RequestTimeout:     opts.Config.RequestTimeout,
 		BodyLimitBytes:     opts.Config.BodyLimitBytes,
-		BodyLimitOverride:  venuePlanUploadBodyLimit,
+		BodyLimitOverride:  uploadBodyLimit(opts.Config.MediaUploadMaxBytes),
 		Metrics:            opts.Metrics,
 		AppEnv:             string(opts.Config.AppEnv),
 		CORSAllowedOrigins: opts.Config.CORSAllowedOrigins,
