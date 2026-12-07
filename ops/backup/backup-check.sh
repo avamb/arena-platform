@@ -68,17 +68,19 @@ fresh() { # dir pattern
 [ -n "$(fresh /var/backups/arena 'media_2*.tgz')" ]             || add "Arena media archive is older than 26h or missing"
 [ -n "$(fresh /opt/macs/backup 'mongo_daily_*.archive.gz')" ]   || add "MACS MongoDB dump is older than 26h or missing"
 [ -n "$(fresh /var/backups/arena 'crm_2*.dump')" ]              || add "CRM (Twenty) Postgres dump is older than 26h or missing"
+[ -n "$(fresh /var/backups/arena 'crm_files_*.tgz')" ]          || add "CRM (Twenty) files archive is older than 26h or missing"
 [ -n "$(fresh /var/backups/secrets 'arena_secrets_*.tar.gz.age')" ] || add "Encrypted secrets archive is older than 26h or missing"
 
-# The copy in R2 must really hold a fresh file for each of the three sets.
-for p in arena-postgres arena-media macs-mongo crm-postgres secrets-encrypted dokploy-panel-encrypted; do
+# The copy in R2 must really hold a fresh file for each set.
+for p in arena-postgres arena-media macs-mongo crm-postgres crm-files secrets-encrypted dokploy-panel-encrypted; do
   if [ -z "$(rclone lsf "r2:arena-platform/$p" --max-age 26h 2>/dev/null | head -1)" ]; then
     add "R2 has no fresh copy in $p"
   fi
 done
 
-# WordPress sites on lead-parser and lampyrisevents (wp-sites-backup.sh there): a fresh database every night, a full archive every week.
-for s in marinabakanova ndarchdesign iltabia lampyris; do
+# WordPress sites on lead-parser (wp-sites-backup.sh there): a fresh database every night, a full archive every week.
+# Lampyris left WordPress on 2026-11-25; its last copies stay in R2 (database 25.11, full archive 22.11).
+for s in marinabakanova ndarchdesign iltabia; do
   if [ -z "$(rclone lsf "r2:arena-platform/wordpress-sites-encrypted/$s" --include 'db_*' --max-age 26h 2>/dev/null | head -1)" ]; then
     add "R2 has no fresh database backup of the WordPress site $s (older than 26h)"
   fi
@@ -87,7 +89,8 @@ for s in marinabakanova ndarchdesign iltabia lampyris; do
   fi
 done
 
-if tail -n 6 /var/log/offsite-backup.log 2>/dev/null | grep -q FAILED; then
+# Today's off-site run (03:45 UTC) writes one line per copy and per prune, so look at all of today's lines.
+if grep "^$(date -u +%F)" /var/log/offsite-backup.log 2>/dev/null | grep -q FAILED; then
   add "the last off-site run reported FAILED, see /var/log/offsite-backup.log"
 fi
 

@@ -42,7 +42,16 @@ for f in $FILES; do
   [ -e "/$f" ] && LIST="$LIST $f"
 done
 
-tar czf - -C / $LIST 2>>"$LOG" | age -R "$RECIPIENT" -o "$TMP" 2>>"$LOG"
+# sh has no pipefail, so a failing tar would be hidden behind age's exit status and a truncated archive
+# could pass the size check. Capture tar's status in a side file. tar exit 1 means "file changed as we
+# read it" (a warning), only >= 2 is a real failure.
+RCF="$TMP.rc"
+{ tar czf - -C / $LIST 2>>"$LOG"; echo $? >"$RCF"; } | age -R "$RECIPIENT" -o "$TMP" 2>>"$LOG"
+age_rc=$?
+tar_rc=$(cat "$RCF" 2>/dev/null || echo 99); rm -f "$RCF"
+if [ "$age_rc" -ne 0 ] || [ "$tar_rc" -ge 2 ]; then
+  rm -f "$TMP"; echo "$(date -u +%FT%TZ) FAILED archive tar=$tar_rc age=$age_rc" >> "$LOG"; exit 1
+fi
 SIZE=$(wc -c < "$TMP" 2>/dev/null || echo 0)
 if [ "$SIZE" -lt 1000 ]; then
   rm -f "$TMP"
