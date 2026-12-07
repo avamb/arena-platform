@@ -464,18 +464,21 @@ export function isPosterCatalog(events: HostedPageEvent[]): boolean {
 function formatSpanOfDates(events: HostedPageEvent[], locale: PageLocale): string {
   const starts: number[] = [];
   const ends: number[] = [];
+  let timeZone: string | undefined;
   for (const event of events) {
     const start = event.first_session_at ? Date.parse(event.first_session_at) : NaN;
-    if (!Number.isNaN(start)) starts.push(start);
-    const endISO = event.last_session_at ?? event.first_session_at;
-    const end = endISO ? Date.parse(endISO) : NaN;
+    if (Number.isNaN(start)) continue;
+    // The zone of the earliest date names the days of the whole span.
+    if (starts.every((other) => start < other)) timeZone = event.first_session_timezone ?? undefined;
+    starts.push(start);
+    const end = lastDayOf(event).getTime();
     if (!Number.isNaN(end)) ends.push(end);
   }
   if (starts.length === 0) return '';
   const from = new Date(Math.min(...starts));
   const to = new Date(Math.max(...ends, ...starts));
   try {
-    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric' });
+    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric', timeZone });
     return fmt.formatRange(from, to);
   } catch {
     return '';
