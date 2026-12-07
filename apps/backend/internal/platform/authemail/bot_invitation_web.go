@@ -19,10 +19,10 @@ const botInviteFallbackHTML = `<p style="font-size:12px;color:#666">`
 
 // botInviteWebTexts are the words of the web block in one locale.
 type botInviteWebTexts struct {
-	intro    string
-	button   string
-	signIn   string // the bot's button, then the lead-in to the password way
-	password string // follows the /forgot-password address
+	intro     string
+	button    string
+	signIn    string // the bot's button, then the lead-in to the password way
+	emailHint string // follows the /forgot-password address
 }
 
 // botInviteWebBlock returns the words of the web block, per locale.
@@ -30,31 +30,31 @@ func botInviteWebBlock(locale string) botInviteWebTexts {
 	switch normalizeLocale(locale) {
 	case "ru":
 		return botInviteWebTexts{
-			intro:    "Работать можно и в браузере, в веб-ивент-центре.",
-			button:   "Открыть ивент-центр",
-			signIn:   "Чтобы войти, нажмите в боте «🌐 Открыть в браузере». Или задайте пароль на странице",
-			password: "Укажите там этот e-mail.",
+			intro:     "Работать можно и в браузере, в веб-ивент-центре.",
+			button:    "Открыть ивент-центр",
+			signIn:    "Чтобы войти, нажмите в боте «🌐 Открыть в браузере». Или задайте пароль на странице",
+			emailHint: "Укажите там этот e-mail.",
 		}
 	case "uk":
 		return botInviteWebTexts{
-			intro:    "Працювати можна й у браузері, у веб-івент-центрі.",
-			button:   "Відкрити івент-центр",
-			signIn:   "Щоб увійти, натисніть у боті «🌐 Відкрити в браузері». Або задайте пароль на сторінці",
-			password: "Вкажіть там цей e-mail.",
+			intro:     "Працювати можна й у браузері, у веб-івент-центрі.",
+			button:    "Відкрити івент-центр",
+			signIn:    "Щоб увійти, натисніть у боті «🌐 Відкрити в браузері». Або задайте пароль на сторінці",
+			emailHint: "Вкажіть там цей e-mail.",
 		}
 	case "es":
 		return botInviteWebTexts{
-			intro:    "También puedes trabajar en el navegador, en el centro de eventos web.",
-			button:   "Abrir el centro de eventos",
-			signIn:   "Para entrar, pulsa «🌐 Abrir en el navegador» en el bot. O crea una contraseña en la página",
-			password: "Indica allí este correo.",
+			intro:     "También puedes trabajar en el navegador, en el centro de eventos web.",
+			button:    "Abrir el centro de eventos",
+			signIn:    "Para entrar, pulsa «🌐 Abrir en el navegador» en el bot. O crea una contraseña en la página",
+			emailHint: "Indica allí este correo.",
 		}
 	default:
 		return botInviteWebTexts{
-			intro:    "You can also work in the browser, in the web event center.",
-			button:   "Open the event center",
-			signIn:   "To sign in, press «🌐 Open in browser» in the bot. Or set a password on this page:",
-			password: "Enter this e-mail address there.",
+			intro:     "You can also work in the browser, in the web event center.",
+			button:    "Open the event center",
+			signIn:    "To sign in, press «🌐 Open in browser» in the bot. Or set a password on this page:",
+			emailHint: "Enter this e-mail address there.",
 		}
 	}
 }
@@ -78,7 +78,7 @@ func withEventCenterLine(locale, eventCenter, htmlBody, textBody string) (string
     </a>
   </p>
   <p>` + html.EscapeString(t.signIn) + ` <a href="` + safeForgot + `" style="word-break:break-all">` + safeForgot + `</a><br>
-     ` + html.EscapeString(t.password) + `</p>
+     ` + html.EscapeString(t.emailHint) + `</p>
   `
 	htmlBody = strings.Replace(htmlBody, botInviteFallbackHTML, block+botInviteFallbackHTML, 1)
 
@@ -86,7 +86,7 @@ func withEventCenterLine(locale, eventCenter, htmlBody, textBody string) (string
 	lines := strings.Split(textBody, "\n")
 	if n := len(lines); n >= 3 {
 		tail := append([]string{
-			"", t.intro, eventCenter, t.signIn, forgot, t.password, "",
+			"", t.intro, eventCenter, t.signIn, forgot, t.emailHint, "",
 		}, lines[n-3:]...)
 		lines = append(lines[:n-3], tail...)
 	}
