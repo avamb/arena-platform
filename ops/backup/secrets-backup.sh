@@ -46,6 +46,7 @@ done
 # could pass the size check. Capture tar's status in a side file. tar exit 1 means "file changed as we
 # read it" (a warning), only >= 2 is a real failure.
 RCF="$TMP.rc"
+rm -f "$RCF"
 { tar czf - -C / $LIST 2>>"$LOG"; echo $? >"$RCF"; } | age -R "$RECIPIENT" -o "$TMP" 2>>"$LOG"
 age_rc=$?
 tar_rc=$(cat "$RCF" 2>/dev/null || echo 99); rm -f "$RCF"
