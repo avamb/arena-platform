@@ -107,35 +107,74 @@ func (s *Server) handleSiteSubscribe(w http.ResponseWriter, r *http.Request) {
 	}).HandleSubscribe(w, r)
 }
 
+// siteFormTicketsBase is the tickets site's origin (PUBLIC_TICKETS_BASE_URL),
+// "" when not configured.
+func (s *Server) siteFormTicketsBase() string {
+	if s.cfg == nil {
+		return ""
+	}
+	return s.cfg.PublicTicketsBaseURL
+}
+
 // myTicketsCaptcha is the Turnstile gate of the "my tickets" link request: the
 // site forms' guard with action my_tickets, required only for a channel that
-// lists site origins. Nil without a database (the route then answers 503 on
-// its own).
+// lists site origins. For such a channel the tickets site's host is accepted
+// too (its /{slug}/my-tickets page). Nil without a database (the route then
+// answers 503 on its own).
 func (s *Server) myTicketsCaptcha() hfeed.MyTicketsCaptcha {
 	if s.pgxPool == nil {
 		return nil
 	}
 	guard := s.siteFormGuard()
 	pool := s.pgxPool
-	lookup := func(ctx context.Context, feedToken string) (hsite.Channel, error) {
+	lookup := hsite.WithTicketsSiteOrigin(func(ctx context.Context, feedToken string) (hsite.Channel, error) {
 		return hsite.ChannelByFeedToken(ctx, pool, feedToken)
-	}
+	}, s.siteFormTicketsBase())
 	return func(ctx context.Context, feedToken, captchaToken, ip string) hsite.CaptchaOutcome {
 		return guard.CaptchaForFeed(ctx, lookup, feedToken, captchaToken, ip, hsite.ActionMyTickets)
 	}
 }
 
-// myTicketsPageCheck accepts the link request's page_url only on the feed
-// token's own channel site origins. A channel without origins, an unknown
-// token or a failed lookup links the tickets site instead. Nil without a
+// myTicketsGeneralCaptcha is the Turnstile gate of the general "my tickets"
+// entry (no feed token): always checked, action my_tickets, the token solved
+// on the tickets site's host (PUBLIC_TICKETS_BASE_URL), and in production a
+// deployment without a secret answers 503 (siteFormGuard's Required).
+func (s *Server) myTicketsGeneralCaptcha() hfeed.MyTicketsGeneralCaptcha {
+	production := s.cfg != nil && s.cfg.IsProduction()
+	return generalCaptchaGate(s.siteFormGuard(), s.siteFormTicketsBase(), production)
+}
+
+// generalCaptchaGate checks a token against the tickets site's host. In
+// production without a tickets base URL there is no host to check against,
+// so every request answers 503 captcha_not_configured instead of accepting a
+// token solved on any host.
+func generalCaptchaGate(guard hsite.Guard, ticketsBase string, production bool) hfeed.MyTicketsGeneralCaptcha {
+	origin := hsite.OriginOf(ticketsBase)
+	if origin == "" && production {
+		return func(context.Context, string, string) hsite.CaptchaOutcome { return hsite.CaptchaNotConfigured }
+	}
+	ch := hsite.Channel{}
+	if origin != "" {
+		ch.Origins = []string{origin}
+	}
+	return func(ctx context.Context, captchaToken, ip string) hsite.CaptchaOutcome {
+		return guard.Captcha(ctx, ch, captchaToken, ip, hsite.ActionMyTickets)
+	}
+}
+
+// myTicketsPageCheck accepts the link request's page_url on the feed token's
+// own channel site origins, or on the tickets site's /{slug}/my-tickets page
+// of the token's organization or one of its promoters
+// (hsite.MyTicketsPageAllowed). Anything else, an unknown token or a failed
+// lookup links the tickets site's fallback page instead. Nil without a
 // database.
 func (s *Server) myTicketsPageCheck() hfeed.MyTicketsPageCheck {
 	if s.pgxPool == nil {
 		return nil
 	}
 	pool := s.pgxPool
+	base := s.siteFormTicketsBase()
 	return func(ctx context.Context, feedToken, pageURL string) bool {
-		ch, err := hsite.ChannelByFeedToken(ctx, pool, feedToken)
-		return err == nil && ch.AllowsPage(pageURL)
+		return hsite.MyTicketsPageAllowed(ctx, pool, base, feedToken, pageURL)
 	}
 }

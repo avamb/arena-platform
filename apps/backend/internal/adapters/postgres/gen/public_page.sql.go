@@ -121,6 +121,33 @@ func (q *Queries) GetHostedPageResolution(ctx context.Context, orgSlug, eventSlu
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// GetHostedPageMyTicketsFeedToken
+// ─────────────────────────────────────────────────────────────────────────────
+
+const getHostedPageMyTicketsFeedToken = `-- name: GetHostedPageMyTicketsFeedToken :one
+SELECT ft.token
+FROM   sales_channels sc
+JOIN   agent_feed_tokens ft ON ft.sales_channel_id = sc.id
+WHERE  sc.org_id      = $1
+  AND  sc.deleted_at  IS NULL
+  AND  sc.settings #>> '{hosted_page,enabled}' = 'true'
+  AND  ft.is_active   = true
+ORDER BY ft.created_at DESC
+LIMIT 1`
+
+// GetHostedPageMyTicketsFeedToken returns the feed token the organization's
+// "my tickets" page (tickets site /{org_slug}/my-tickets) requests its links
+// with: the newest active token of a non-deleted channel with
+// settings.hosted_page.enabled = true - the same eligibility rule as
+// GetHostedPromoterPageOrg's has_hosted_channel, so it exists whenever the
+// list page resolves, even with zero events. pgx.ErrNoRows when there is none.
+func (q *Queries) GetHostedPageMyTicketsFeedToken(ctx context.Context, orgID uuid.UUID) (string, error) {
+	var token string
+	err := q.db.QueryRow(ctx, getHostedPageMyTicketsFeedToken, orgID).Scan(&token)
+	return token, err
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // GetHostedPromoterPageOrg
 // ─────────────────────────────────────────────────────────────────────────────
 

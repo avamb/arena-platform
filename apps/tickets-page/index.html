@@ -16,6 +16,8 @@
       <header class="asa-header">
         <div class="asa-header__in asa-container">
           <a class="asa-wordmark asa-logo" href="/" aria-label="Arena Sold Out home"></a>
+          <!-- Filled by lib/lang-switcher.ts. -->
+          <select id="asa-lang" class="asa-lang" aria-label="Language"></select>
         </div>
       </header>
       <main id="asa-main" class="asa-main asa-container" aria-live="polite">
@@ -23,11 +25,12 @@
       </main>
       <footer class="asa-footer">
         <div class="asa-footer__in asa-container">
-          <span class="asa-logo asa-footer__logo" role="img" aria-label="ArenaSoldOut.com"></span>
           <!-- Filled by applyDocumentChrome (lib/render.ts) in the page language. -->
           <nav id="asa-footer-links" class="asa-footer__links"></nav>
           <!-- Filled by lib/seller.ts when the page response names a seller. -->
           <p id="asa-footer-seller" class="asa-footer__seller" hidden></p>
+          <!-- Filled by applyDocumentChrome in the page language. -->
+          <p id="asa-footer-cookie-note"></p>
           <p id="asa-footer-text" class="asa-footer__bottom" dir="ltr">&copy; ArenaSoldOut.com</p>
         </div>
       </footer>

@@ -1,11 +1,13 @@
 import type { PageLocale } from './locale.ts';
 import { isRtlLocale, toWidgetLocale } from './locale.ts';
 import { t } from './i18n.ts';
+import { renderLanguageSwitcher } from './lang-switcher.ts';
 import { hasDescription, plainText, renderDescription, renderRichText } from './richtext.ts';
 import { renderSellerBlock } from './seller.ts';
 import { renderContactButton } from './contact.ts';
 import { renderMaterials } from './materials.ts';
 import { observeOnce, trackFunnelView } from './track.ts';
+import { mountBuyBar, removeBuyBar } from './buy-bar.ts';
 import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } from './api.ts';
 
 /** Clears a container's children (avoids innerHTML = '' churn semantics
@@ -13,6 +15,8 @@ import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } 
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
   el.classList.remove(POSTER_LAYOUT_CLASS);
+  // The bar lives on <body> and belongs to the widget being thrown away.
+  removeBuyBar();
 }
 
 /** On <main> of an event page with a poster: the two-column desktop layout
@@ -134,18 +138,29 @@ function hasSeveralSessions(event: HostedPageEvent): boolean {
  * this soon after midnight is counted on the day before it. */
 const LATE_NIGHT_GRACE_MS = 6 * 60 * 60 * 1000;
 
-/** True when the event's first start and last END fall on different
- * calendar days of the venue's zone. `last_session_at` is the end of the
- * last session, so a 20:00–00:00 concert would otherwise read as two
- * days — an end within the late-night grace still counts as the start's
- * day (a festival pass ending at 21:00 two days later stays multi-day). */
+/** The moment that names the event's LAST day: the latest session start
+ * when the venues list several. Otherwise `last_session_at`, which is the
+ * END of the last session, less the late-night grace — so a 20:00–00:00
+ * concert does not read as two days, while a festival pass (one session)
+ * ending at 21:00 two days later stays multi-day. Never before the first
+ * start. */
+function lastDayOf(event: HostedPageEvent): Date {
+  const first = Date.parse(event.first_session_at ?? '');
+  const starts = (event.venues ?? [])
+    .flatMap((venue) => venue.session_starts ?? [])
+    .map((iso) => Date.parse(iso))
+    .filter((ms) => !Number.isNaN(ms));
+  if (starts.length > 1) return new Date(Math.max(first, ...starts));
+  const end = Date.parse(event.last_session_at ?? event.first_session_at ?? '');
+  return new Date(Math.max(first, end - LATE_NIGHT_GRACE_MS));
+}
+
+/** True when the event's first and last day differ on the calendar of the
+ * venue's zone. */
 function spansSeveralDays(event: HostedPageEvent, tz: string | undefined): boolean {
   if (!event.first_session_at) return false;
-  const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(Math.max(start.getTime(), Date.parse(endISO) - LATE_NIGHT_GRACE_MS));
   const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: tz });
-  return dayKeyFmt.format(start) !== dayKeyFmt.format(end);
+  return dayKeyFmt.format(new Date(event.first_session_at)) !== dayKeyFmt.format(lastDayOf(event));
 }
 
 /** The "when" line of the event heading: "Saturday 19 December 2026 at
@@ -165,8 +180,7 @@ export function formatEventWhen(event: HostedPageEvent, locale: PageLocale): str
   try {
     const start = new Date(event.first_session_at);
     if (spansSeveralDays(event, tz)) {
-      const end = new Date(event.last_session_at ?? event.first_session_at);
-      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, end);
+      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, lastDayOf(event));
     }
     if (hasSeveralSessions(event)) {
       return new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).format(start);
@@ -261,9 +275,6 @@ export function renderEvent(
   meta.className = 'asa-hero-meta';
   const metaParts: string[] = [];
   const when = formatEventWhen(data.event, locale);
-  if (when) {
-    metaParts.push(when);
-  }
   const doors = formatEventDoors(data.event, locale);
   if (doors) {
     metaParts.push(doors);
@@ -274,8 +285,16 @@ export function renderEvent(
   if (data.event.age_rating) {
     metaParts.push(data.event.age_rating);
   }
+  if (when) {
+    const strong = document.createElement('strong');
+    strong.className = 'asa-hero-when';
+    strong.textContent = when;
+    meta.appendChild(strong);
+  }
   if (metaParts.length > 0) {
-    meta.textContent = metaParts.join(' · ');
+    meta.append(`${when ? ' · ' : ''}${metaParts.join(' · ')}`);
+  }
+  if (meta.hasChildNodes()) {
     heroBody.appendChild(meta);
   }
 
@@ -346,6 +365,7 @@ export function renderEvent(
   widget.addEventListener('arena:order_paid', () => {
     hero.classList.add('asa-hero--paid');
     container.classList.remove(POSTER_LAYOUT_CLASS);
+    removeBuyBar();
     widget.removeAttribute('layout');
     const reduce =
       typeof window.matchMedia === 'function' &&
@@ -393,6 +413,8 @@ export function renderEvent(
     requestAnimationFrame(() => {
       widgetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  } else {
+    mountBuyBar(widgetSection, widget, locale);
   }
 
   return widgetSection;
@@ -447,18 +469,21 @@ export function isPosterCatalog(events: HostedPageEvent[]): boolean {
 function formatSpanOfDates(events: HostedPageEvent[], locale: PageLocale): string {
   const starts: number[] = [];
   const ends: number[] = [];
+  let timeZone: string | undefined;
   for (const event of events) {
     const start = event.first_session_at ? Date.parse(event.first_session_at) : NaN;
-    if (!Number.isNaN(start)) starts.push(start);
-    const endISO = event.last_session_at ?? event.first_session_at;
-    const end = endISO ? Date.parse(endISO) : NaN;
+    if (Number.isNaN(start)) continue;
+    // The zone of the earliest date names the days of the whole span.
+    if (starts.every((other) => start < other)) timeZone = event.first_session_timezone ?? undefined;
+    starts.push(start);
+    const end = lastDayOf(event).getTime();
     if (!Number.isNaN(end)) ends.push(end);
   }
   if (starts.length === 0) return '';
   const from = new Date(Math.min(...starts));
   const to = new Date(Math.max(...ends, ...starts));
   try {
-    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric' });
+    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric', timeZone });
     return fmt.formatRange(from, to);
   } catch {
     return '';
@@ -478,6 +503,9 @@ interface DateParts {
   /** Day number, or "16–18" when the event spans several days. */
   day: string;
   month: string;
+  /** "27 февр – 4 мар" when the days fall in different months or years: it
+   * replaces both `day` and `month`. */
+  range?: string;
   /** Weekday and clock time; the weekday alone for an event with several
    * sessions on that day (each chip below names its own time); empty for
    * a multi-day event, which has no single start a buyer could rely on. */
@@ -488,16 +516,23 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
   if (!event.first_session_at) return null;
   const tz = event.first_session_timezone ?? undefined;
   const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(endISO);
   const tag = intlLocale(locale);
   try {
     const dayFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', timeZone: tz });
     const monthFmt = new Intl.DateTimeFormat(tag, { month: 'short', timeZone: tz });
     const multiDay = spansSeveralDays(event, tz);
 
+    const end = lastDayOf(event);
     const day = multiDay ? `${dayFmt.format(start)}–${dayFmt.format(end)}` : dayFmt.format(start);
     const month = monthFmt.format(start).replace(/\.$/, '');
+    let range: string | undefined;
+    const monthKeyFmt = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', timeZone: tz });
+    if (multiDay && monthKeyFmt.format(start) !== monthKeyFmt.format(end)) {
+      range = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', timeZone: tz })
+        .formatRange(start, end)
+        // Abbreviated months lose their dot, as `month` does above.
+        .replace(/(\p{L}{2,})\./gu, '$1');
+    }
     let time = '';
     if (!multiDay) {
       time = hasSeveralSessions(event)
@@ -510,7 +545,7 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
             timeZone: tz,
           }).format(start);
     }
-    return { day, month, time };
+    return { day, month, range, time };
   } catch {
     return null;
   }
@@ -625,13 +660,17 @@ function renderDateRow(
 
     const day = document.createElement('span');
     day.className = 'asa-date-row__day';
-    day.textContent = parts.day;
+    day.textContent = parts.range ?? parts.day;
     when.appendChild(day);
 
-    const month = document.createElement('span');
-    month.className = 'asa-date-row__month';
-    month.textContent = parts.month;
-    when.appendChild(month);
+    if (parts.range) {
+      day.classList.add('asa-date-row__day--range');
+    } else {
+      const month = document.createElement('span');
+      month.className = 'asa-date-row__month';
+      month.textContent = parts.month;
+      when.appendChild(month);
+    }
 
     if (parts.time) {
       const time = document.createElement('span');
@@ -808,7 +847,7 @@ export function renderCatalogCard(
   if (parts) {
     const when = document.createElement('p');
     when.className = 'asa-card__when';
-    when.textContent = [`${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
+    when.textContent = [parts.range ?? `${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
     body.appendChild(when);
   }
 
@@ -989,20 +1028,35 @@ export function applyDocumentChrome(
   }
 
   renderFooterLinks(locale);
+  renderLanguageSwitcher(locale);
 
+  const cookieNote = document.getElementById('asa-footer-cookie-note');
+  if (cookieNote) cookieNote.textContent = t(locale).footerCookieNote;
+
+  // English in every language.
   const footerText = document.getElementById('asa-footer-text');
   if (footerText) {
-    footerText.textContent = `© 2019–${new Date().getFullYear()} ArenaSoldOut.com · ABH TEAM OÜ · EU`;
+    const home = document.createElement('a');
+    home.href = siteHome(locale);
+    home.target = '_blank';
+    home.rel = 'noopener';
+    home.textContent = 'ArenaSoldOut.com';
+    footerText.replaceChildren(`© 2019–${new Date().getFullYear()} · Ticket processing: `, home, ' · ABH TEAM OÜ · EU');
   }
 }
 
-/** The legal and help pages live on arenasoldout.com, which has its own
- * ru and es versions; every other page language gets the unprefixed one. */
+/** arenasoldout.com has its own ru and es versions; every other page
+ * language gets the unprefixed one. */
+function siteHome(locale: PageLocale): string {
+  return `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+}
+
+/** The legal and help pages live on arenasoldout.com. */
 function renderFooterLinks(locale: PageLocale): void {
   const nav = document.getElementById('asa-footer-links');
   if (!nav) return;
   const s = t(locale);
-  const base = `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+  const base = siteHome(locale);
   const links: Array<[string, string]> = [
     [s.footerTerms, '/legal/terms'],
     [s.footerPrivacy, '/legal/privacy'],
@@ -1010,14 +1064,17 @@ function renderFooterLinks(locale: PageLocale): void {
     [s.footerSecurity, '/security'],
     [s.footerHelp, '/help/tickets'],
   ];
-  nav.replaceChildren(
-    ...links.map(([label, path]) => {
-      const a = document.createElement('a');
-      a.href = base + path;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = label;
-      return a;
-    }),
-  );
+  // Only these five are replaced: "My tickets" stays before them, the contact
+  // and cookie buttons after them.
+  nav.querySelectorAll('.asa-footer__legal').forEach((el) => el.remove());
+  const after = nav.querySelector('#asa-footer-contact, #asa-footer-cookies');
+  for (const [label, path] of links) {
+    const a = document.createElement('a');
+    a.className = 'asa-footer__legal';
+    a.href = base + path;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = label;
+    nav.insertBefore(a, after);
+  }
 }

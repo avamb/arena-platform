@@ -455,16 +455,15 @@ export function renderContactFooter(ctx: ContactContext): void {
   if (existing) existing.remove();
   // The seller block already offers the button: one is enough.
   if (document.querySelector('.asa-seller__write')) return;
-  const btn = renderContactButton(ctx, 'asa-contact-btn asa-contact-btn--footer');
+  const btn = renderContactButton(ctx, 'asa-footer__btn');
   if (!btn) return;
-  const inner = document.querySelector('.asa-footer__in');
-  if (!inner) return;
-  const p = document.createElement('p');
-  p.id = FOOTER_ID;
-  p.className = 'asa-footer__contact';
-  p.appendChild(btn);
-  const text = document.getElementById('asa-footer-text');
-  inner.insertBefore(p, text ?? null);
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav) return;
+  const item = document.createElement('span');
+  item.id = FOOTER_ID;
+  item.appendChild(btn);
+  // Before "Cookie settings", which is always the last of the row.
+  nav.insertBefore(item, document.getElementById('asa-footer-cookies'));
 }
 
 /** The fragment ticket letters link: `<page>#contact` opens the form. */

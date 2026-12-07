@@ -10722,6 +10722,17 @@ type HostedPageEvent struct {
 	Venues *[]PublicEventVenue `json:"venues,omitempty"`
 }
 
+// HostedPageMyTickets What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+// needs to request a link through
+// POST /v1/public/feeds/{feed_token}/my-tickets/link.
+type HostedPageMyTickets struct {
+	// FeedToken The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+	FeedToken string `json:"feed_token"`
+
+	// TurnstileSiteKey Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
+}
+
 // HostedPageOrg Public-safe organization branding slice returned by
 // GET /v1/public/pages/{org_slug}/{event_slug}. Only columns that are
 // safe to expose to an anonymous visitor are included — never KYB or
@@ -10886,6 +10897,11 @@ type HostedPromoterPageResponse struct {
 	// properly configured hosted-page channel but no visible events
 	// (still a 200, not a 404).
 	Events []HostedPageEvent `json:"events"`
+
+	// MyTickets The feed token and Turnstile site key of the page's "my tickets"
+	// screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+	// token lookup fails.
+	MyTickets *HostedPageMyTickets `json:"my_tickets,omitempty"`
 
 	// Org Public-safe organization branding.
 	Org HostedPageOrg `json:"org"`
@@ -12862,10 +12878,28 @@ type MetaWebhookPayload struct {
 	Object *string `json:"object,omitempty"`
 }
 
+// MyTicketsConfig Answer of `GET /v1/public/my-tickets/config`.
+type MyTicketsConfig struct {
+	// TurnstileSiteKey Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
+}
+
 // MyTicketsExchangeRequest Body of `POST /v1/public/my-tickets/session`.
 type MyTicketsExchangeRequest struct {
 	// Token The one-time token from the e-mailed link (fragment `#t=`; links mailed before the switch carry it as the query parameter `t`).
 	Token string `json:"token"`
+}
+
+// MyTicketsGeneralLinkRequest Body of `POST /v1/public/my-tickets/link`.
+type MyTicketsGeneralLinkRequest struct {
+	// Email The buyer's e-mail address.
+	Email string `json:"email"`
+
+	// Locale Language of the letters (a short tag such as `ru`); each organization's language when omitted.
+	Locale *string `json:"locale,omitempty"`
+
+	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site.
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 // MyTicketsLinkRequest Body of `POST /v1/public/feeds/{feed_token}/my-tickets/link`.
@@ -12879,12 +12913,15 @@ type MyTicketsLinkRequest struct {
 	// PageUrl The site page the letter links to (it receives the token in the URL
 	// fragment, `#t=<token>`, never in the query). Used only
 	// when its origin is one of the feed token's own channel site origins
-	// (`settings.site.origins`); otherwise the letter links the tickets
-	// site's `/my-tickets` page.
+	// (`settings.site.origins`), or when it is the tickets site's
+	// `/{slug}/my-tickets` page and the slug is the feed token's own
+	// organization slug or one of its promoter slugs; otherwise the
+	// letter links the tickets site's `/my-tickets` page.
 	PageUrl *string `json:"page_url,omitempty"`
 
 	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on
-	// one of the channel's site origins (`settings.site.origins`).
+	// one of the channel's site origins (`settings.site.origins`) or on
+	// the tickets site.
 	// Required when the channel lists site origins (a static site such
 	// as Vino&Co), ignored for any other channel.
 	TurnstileToken *string `json:"turnstile_token,omitempty"`
@@ -29005,6 +29042,9 @@ type TrackSiteEventJSONRequestBody = SiteTrackRequest
 
 // PostPublicFunnelJSONRequestBody defines body for PostPublicFunnel for application/json ContentType.
 type PostPublicFunnelJSONRequestBody = SalesFunnelRequest
+
+// RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody defines body for RequestPublicMyTicketsLinkAllOrganizers for application/json ContentType.
+type RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody = MyTicketsGeneralLinkRequest
 
 // ExchangePublicMyTicketsLinkJSONRequestBody defines body for ExchangePublicMyTicketsLink for application/json ContentType.
 type ExchangePublicMyTicketsLinkJSONRequestBody = MyTicketsExchangeRequest

@@ -1,7 +1,7 @@
 /**
  * The price legend above the seat map shows each tier in the colour its seats
  * carry on the plan (category_prices[].color by tier_id), not one fixed
- * indigo for every tier. Without a plan the old neutral dot stays.
+ * indigo for every tier. A session without a plan has no legend at all.
  *
  * SessionList is server-rendered (svelte/server) so the assertions are on the
  * markup a buyer gets.
@@ -34,11 +34,12 @@ const session = {
   tiers: [tier('t-nave', 'Nave', 1), tier('t-vip', 'VIP', 2)],
   media_gallery: [],
   timezone: 'Europe/Prague',
+  schema_url: '/v1/event-sessions/s1/schema',
 } as unknown as FeedSession;
 
-function legendHtml(tierColors?: ReadonlyMap<string, string>): string {
+function legendHtml(tierColors?: ReadonlyMap<string, string>, selected: FeedSession = session): string {
   return render(SessionList, {
-    props: { sessions: [session], selectedSession: session, onSelectSession: () => {}, tierColors },
+    props: { sessions: [selected], selectedSession: selected, onSelectSession: () => {}, tierColors },
   }).body;
 }
 
@@ -56,7 +57,43 @@ describe('SessionList: legend colours', () => {
     expect(html).toContain('background:#4f46e5');
   });
 
-  it('without a plan every dot is neutral', () => {
+  it('before the plan colours load every dot is neutral', () => {
     expect(legendHtml().match(/background:#4f46e5/g)).toHaveLength(2);
+  });
+
+  it('a session without a plan has no legend, the date chips and doors time stay', () => {
+    const planless = {
+      ...session,
+      admission_mode: 'general_admission',
+      schema_url: undefined,
+      doors_open_at: '2026-12-01T17:30:00Z',
+    } as FeedSession;
+    const html = render(SessionList, {
+      props: { sessions: [planless, { ...planless, id: 's2' }], selectedSession: planless, onSelectSession: () => {} },
+    }).body;
+    expect(html).not.toContain('Price categories');
+    expect(html).not.toContain('legend-item');
+    expect(html).toContain('role="tab"');
+    expect(html).toContain('data-testid="doors-open"');
+  });
+});
+
+describe('SessionList: a single date', () => {
+  const planless = { ...session, schema_url: undefined } as FeedSession;
+
+  it('has no picker; the doors time stays', () => {
+    const html = legendHtml(undefined, { ...planless, doors_open_at: '2026-12-01T17:30:00Z' });
+    expect(html).not.toContain('role="tab"');
+    expect(html).toContain('data-testid="doors-open"');
+  });
+
+  it('renders no header block without doors time and plan', () => {
+    expect(legendHtml(undefined, planless)).not.toContain('<div');
+  });
+
+  it('keeps the legend of a plan', () => {
+    const html = legendHtml();
+    expect(html).not.toContain('role="tab"');
+    expect(html).toContain('Price categories');
   });
 });
