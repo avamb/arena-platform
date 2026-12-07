@@ -1031,6 +1031,13 @@ a {
   line-height: 1.1;
 }
 
+/* A span across months names both of them, so it is set small enough to
+   wrap inside the date column. */
+.asa-date-row__day.asa-date-row__day--range {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
 .asa-date-row__month {
   font-size: 11px;
   text-transform: uppercase;

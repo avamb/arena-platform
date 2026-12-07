@@ -2409,6 +2409,13 @@
     border-top: 1px solid var(--_border);
   }
 
+  /* No stray line at the top of the frame when there is no date header, and no
+     double line under it on a date without a plan. */
+  .arena-tickets-frame > :global(:first-child),
+  .arena-tickets-frame--flat > :global(.session-list + *) {
+    border-top: none;
+  }
+
   .arena-tickets-dockhint {
     display: none;
   }

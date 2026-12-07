@@ -138,18 +138,29 @@ function hasSeveralSessions(event: HostedPageEvent): boolean {
  * this soon after midnight is counted on the day before it. */
 const LATE_NIGHT_GRACE_MS = 6 * 60 * 60 * 1000;
 
-/** True when the event's first start and last END fall on different
- * calendar days of the venue's zone. `last_session_at` is the end of the
- * last session, so a 20:00–00:00 concert would otherwise read as two
- * days — an end within the late-night grace still counts as the start's
- * day (a festival pass ending at 21:00 two days later stays multi-day). */
+/** The moment that names the event's LAST day: the latest session start
+ * when the venues list several. Otherwise `last_session_at`, which is the
+ * END of the last session, less the late-night grace — so a 20:00–00:00
+ * concert does not read as two days, while a festival pass (one session)
+ * ending at 21:00 two days later stays multi-day. Never before the first
+ * start. */
+function lastDayOf(event: HostedPageEvent): Date {
+  const first = Date.parse(event.first_session_at ?? '');
+  const starts = (event.venues ?? [])
+    .flatMap((venue) => venue.session_starts ?? [])
+    .map((iso) => Date.parse(iso))
+    .filter((ms) => !Number.isNaN(ms));
+  if (starts.length > 1) return new Date(Math.max(first, ...starts));
+  const end = Date.parse(event.last_session_at ?? event.first_session_at ?? '');
+  return new Date(Math.max(first, end - LATE_NIGHT_GRACE_MS));
+}
+
+/** True when the event's first and last day differ on the calendar of the
+ * venue's zone. */
 function spansSeveralDays(event: HostedPageEvent, tz: string | undefined): boolean {
   if (!event.first_session_at) return false;
-  const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(Math.max(start.getTime(), Date.parse(endISO) - LATE_NIGHT_GRACE_MS));
   const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: tz });
-  return dayKeyFmt.format(start) !== dayKeyFmt.format(end);
+  return dayKeyFmt.format(new Date(event.first_session_at)) !== dayKeyFmt.format(lastDayOf(event));
 }
 
 /** The "when" line of the event heading: "Saturday 19 December 2026 at
@@ -169,8 +180,7 @@ export function formatEventWhen(event: HostedPageEvent, locale: PageLocale): str
   try {
     const start = new Date(event.first_session_at);
     if (spansSeveralDays(event, tz)) {
-      const end = new Date(event.last_session_at ?? event.first_session_at);
-      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, end);
+      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, lastDayOf(event));
     }
     if (hasSeveralSessions(event)) {
       return new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).format(start);
@@ -485,6 +495,9 @@ interface DateParts {
   /** Day number, or "16–18" when the event spans several days. */
   day: string;
   month: string;
+  /** "27 февр – 4 мар" when the days fall in different months or years: it
+   * replaces both `day` and `month`. */
+  range?: string;
   /** Weekday and clock time; the weekday alone for an event with several
    * sessions on that day (each chip below names its own time); empty for
    * a multi-day event, which has no single start a buyer could rely on. */
@@ -495,16 +508,23 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
   if (!event.first_session_at) return null;
   const tz = event.first_session_timezone ?? undefined;
   const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(endISO);
   const tag = intlLocale(locale);
   try {
     const dayFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', timeZone: tz });
     const monthFmt = new Intl.DateTimeFormat(tag, { month: 'short', timeZone: tz });
     const multiDay = spansSeveralDays(event, tz);
 
+    const end = lastDayOf(event);
     const day = multiDay ? `${dayFmt.format(start)}–${dayFmt.format(end)}` : dayFmt.format(start);
     const month = monthFmt.format(start).replace(/\.$/, '');
+    let range: string | undefined;
+    const monthKeyFmt = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', timeZone: tz });
+    if (multiDay && monthKeyFmt.format(start) !== monthKeyFmt.format(end)) {
+      range = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', timeZone: tz })
+        .formatRange(start, end)
+        // Abbreviated months lose their dot, as `month` does above.
+        .replace(/(\p{L}{2,})\./gu, '$1');
+    }
     let time = '';
     if (!multiDay) {
       time = hasSeveralSessions(event)
@@ -517,7 +537,7 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
             timeZone: tz,
           }).format(start);
     }
-    return { day, month, time };
+    return { day, month, range, time };
   } catch {
     return null;
   }
@@ -632,13 +652,17 @@ function renderDateRow(
 
     const day = document.createElement('span');
     day.className = 'asa-date-row__day';
-    day.textContent = parts.day;
+    day.textContent = parts.range ?? parts.day;
     when.appendChild(day);
 
-    const month = document.createElement('span');
-    month.className = 'asa-date-row__month';
-    month.textContent = parts.month;
-    when.appendChild(month);
+    if (parts.range) {
+      day.classList.add('asa-date-row__day--range');
+    } else {
+      const month = document.createElement('span');
+      month.className = 'asa-date-row__month';
+      month.textContent = parts.month;
+      when.appendChild(month);
+    }
 
     if (parts.time) {
       const time = document.createElement('span');
@@ -815,7 +839,7 @@ export function renderCatalogCard(
   if (parts) {
     const when = document.createElement('p');
     when.className = 'asa-card__when';
-    when.textContent = [`${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
+    when.textContent = [parts.range ?? `${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
     body.appendChild(when);
   }
 
