@@ -199,7 +199,7 @@ async function main(): Promise<void> {
           trackTicketsClick();
         },
       });
-      renderSellerFooter(data.seller, pageLocale);
+      // No footer seller line here: the event page has the full seller block.
       const contactCtx = {
         apiBase: API_BASE,
         slug: route.orgSlug,

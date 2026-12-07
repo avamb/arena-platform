@@ -17,6 +17,8 @@ export interface PageStrings {
   footerDataDeletion: string;
   footerSecurity: string;
   footerHelp: string;
+  /** Short footer line about cookies and browser storage. */
+  footerCookieNote: string;
   /** Cookie banner shown when the organizer measures ads (Meta, Google). */
   cookieText: string;
   cookieAccept: string;
@@ -170,6 +172,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     footerDataDeletion: 'Data deletion',
     footerSecurity: 'Security',
     footerHelp: 'Buyer help',
+    footerCookieNote: 'This page uses cookies and browser storage for purchases and sales statistics. Advertising cookies (Meta, Google) are used only with your consent.',
     cookieText: 'The organizer uses cookies to measure how its ads (Meta, Google) perform. Nothing is set until you choose.',
     cookieAccept: 'Accept',
     cookieDecline: 'Decline',
@@ -285,6 +288,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     footerDataDeletion: 'Удаление данных',
     footerSecurity: 'Безопасность',
     footerHelp: 'Помощь покупателям',
+    footerCookieNote: 'Страница использует cookie и память браузера для покупки и статистики продаж. Рекламные cookie (Meta, Google) — только с вашего согласия.',
     cookieText: 'Организатор использует cookie, чтобы измерять эффективность своей рекламы (Meta, Google). Пока вы не выберете, ничего не сохраняется.',
     cookieAccept: 'Принять',
     cookieDecline: 'Отклонить',
@@ -400,6 +404,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     footerDataDeletion: 'Smazání údajů',
     footerSecurity: 'Bezpečnost',
     footerHelp: 'Pomoc pro kupující',
+    footerCookieNote: 'Stránka používá soubory cookie a úložiště prohlížeče pro nákup a statistiky prodeje. Reklamní soubory cookie (Meta, Google) jen s vaším souhlasem.',
     cookieText: 'Pořadatel používá soubory cookie k měření výkonu své reklamy (Meta, Google). Dokud nevyberete, nic se neukládá.',
     cookieAccept: 'Přijmout',
     cookieDecline: 'Odmítnout',
@@ -515,6 +520,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     footerDataDeletion: 'מחיקת נתונים',
     footerSecurity: 'אבטחה',
     footerHelp: 'עזרה לקונים',
+    footerCookieNote: 'הדף משתמש בעוגיות ובאחסון הדפדפן לצורך הרכישה וסטטיסטיקת המכירות. עוגיות פרסום (Meta, Google) — רק בהסכמתכם.',
     cookieText: 'המארגן משתמש בעוגיות כדי למדוד את ביצועי הפרסום שלו (Meta, Google). שום דבר לא נשמר עד שתבחרו.',
     cookieAccept: 'אישור',
     cookieDecline: 'דחייה',
@@ -630,6 +636,7 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     footerDataDeletion: 'Eliminación de datos',
     footerSecurity: 'Seguridad',
     footerHelp: 'Ayuda al comprador',
+    footerCookieNote: 'Esta página usa cookies y el almacenamiento del navegador para la compra y las estadísticas de ventas. Las cookies publicitarias (Meta, Google), solo con tu consentimiento.',
     cookieText: 'El organizador usa cookies para medir el rendimiento de su publicidad (Meta, Google). No se guarda nada hasta que elijas.',
     cookieAccept: 'Aceptar',
     cookieDecline: 'Rechazar',
