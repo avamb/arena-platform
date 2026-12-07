@@ -33,18 +33,22 @@ Replace `YOUR_FEED_TOKEN` with the feed token obtained from the Arena platform.
 
 ## Seat map size
 
-Two optional CSS custom properties change the size of the seat map. Set them on `<arena-tickets>` or on an element around it. Without them the map works as before.
+Optional CSS custom properties change the size of the seat map. Set them on `<arena-tickets>` or on an element around it. Without them the map works as before.
 
 | Property | Default | Description |
 |----------|---------|-------------|
 | `--arena-seatmap-max-height` | `min(85vh, 900px)` | The greatest height of the map box. The full screen view does not use it. |
 | `--arena-seatmap-fit`        | not set            | `content` makes the plan fill the box with its drawn part (seats, tables, stage, decor) and not with the whole canvas. A rotated plan still fits the whole canvas. |
+| `--arena-seatmap-min-seat`   | not set            | The smallest seat in pixels, for example `11px`. When a seat of a big hall would be smaller, the map box becomes taller, as far as the width of the box allows. Works only with `--arena-seatmap-fit: content` and `--arena-seatmap-tall-height`. |
+| `--arena-seatmap-tall-height` | not set           | The greatest height of such a taller box, for example `calc(100vh - 80px)`. The full screen view and a rotated plan do not use it. |
 
 ```css
 @media (min-width: 1000px) {
   arena-tickets {
     --arena-seatmap-max-height: max(420px, calc(100vh - 310px));
     --arena-seatmap-fit: content;
+    --arena-seatmap-min-seat: 11px;
+    --arena-seatmap-tall-height: calc(100vh - 80px);
   }
 }
 ```
