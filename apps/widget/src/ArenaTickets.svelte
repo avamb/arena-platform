@@ -147,10 +147,13 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
-    /** 'wide' saves height above the seat map on a screen 1000px or wider:
-     * date chips, doors line and price legend share one row, the "pick your
-     * seats" card goes when there are no general-admission cards, and the map
-     * toolbar is tighter. Anything else (or absent) changes nothing. */
+    /** 'wide' fits the seated plan into one screen from 1000px: date chips,
+     * doors line and price legend share one row, the "pick your seats" card
+     * goes when there are no general-admission cards, the frame takes
+     * --arena-frame-height, the map fills what is left of it, and under the map
+     * there is always a bar: the cart, or the "pick your seats" line. States
+     * without a plan keep their own height. Anything else (or absent) changes
+     * nothing. */
     layout?: string;
     /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
     checkout?: string;
@@ -285,6 +288,15 @@
     if (!host) return;
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
+  });
+
+  // The same for the full screen seat map: `data-map-expanded`, so a host page
+  // that stacks the widget can lift it over its own fixed bars meanwhile.
+  let mapExpanded = $state(false);
+  $effect(() => {
+    if (!host) return;
+    if (mapExpanded) host.setAttribute('data-map-expanded', '');
+    else host.removeAttribute('data-map-expanded');
   });
 
   // Stripe.js takes ~0.3 s plus its own connections; loaded after "Pay" it sat
@@ -1841,6 +1853,7 @@
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
       class:arena-tickets-frame--wide={wideLayout}
+      class:arena-tickets-frame--plan={wideLayout && !loading && !loadError && !salesClosed && !salesPaused && !salesExternal && !!selectedSession?.schema_url}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1970,6 +1983,7 @@
               {onSchemaLoaded}
               apiBase={resolvedApiBase}
               {footer}
+              onExpandedChange={(open) => (mapExpanded = open)}
             />
             {#if openGaArea}
               <GaAreaPopover
@@ -2018,6 +2032,12 @@
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
           />
+        {/if}
+        <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
+        {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint">
+            {seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}
+          </p>
         {/if}
         {/if}
 
@@ -2339,8 +2359,79 @@
     border-top: 1px solid var(--_border);
   }
 
-  /* layout="wide": less height above the seat map on a wide screen. */
+  .arena-tickets-dockhint {
+    display: none;
+  }
+
+  /* layout="wide": the seated plan fits one screen. */
   @media (min-width: 1000px) {
+    /* min-height, not height: the map takes what is left, and content that
+       does not fit (many general-admission cards) grows the frame instead of
+       being clipped. */
+    .arena-tickets-frame--plan {
+      --_dock-height: 5rem;
+      --_clock-height: 2rem;
+      box-sizing: border-box;
+      height: auto;
+      min-height: var(--arena-frame-height, max(520px, calc(100vh - 112px)));
+    }
+
+    .arena-tickets-frame--plan .arena-tickets-map-wrap,
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded)) {
+      flex: 1 0 auto;
+    }
+
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded) .seat-map-container) {
+      aspect-ratio: auto !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      max-height: none;
+    }
+
+    /* The bar under the map has one height: the cart, the hint, or the hold's
+       clock plus a lower cart. Direct children only: the full screen footer
+       keeps its own cart bar. */
+    .arena-tickets-frame--plan > .arena-tickets-dockhint,
+    .arena-tickets-frame--plan > :global(.mini-cart) {
+      box-sizing: border-box;
+      height: var(--_dock-height);
+      flex: none;
+    }
+
+    .arena-tickets-frame--plan > :global(.mini-cart .mini-cart-btn) {
+      height: 100%;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > .arena-tickets-dockhint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 0 1rem;
+      border-top: 1px solid var(--_border);
+      text-align: center;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--_accent);
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold) {
+      box-sizing: border-box;
+      height: var(--_clock-height);
+      flex: none;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold .arena-hold-btn) {
+      padding-block: 0.1rem;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .mini-cart),
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .arena-tickets-dockhint) {
+      height: calc(var(--_dock-height) - var(--_clock-height));
+    }
+
     /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
     .arena-tickets-frame--wide {
       overflow: clip;

@@ -192,6 +192,31 @@ describe('SeatMapView expand', () => {
   });
 });
 
+describe('SeatMapView onExpandedChange', () => {
+  it('reports open and close', async () => {
+    const onExpandedChange = vi.fn();
+    const { btn } = await show({ w: 800, h: 600 }, { onExpandedChange });
+    expect(onExpandedChange).not.toHaveBeenCalled();
+    btn('Expand')!.click();
+    await settle();
+    expect(onExpandedChange).toHaveBeenLastCalledWith(true);
+    btn('Close')!.click();
+    await settle();
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('reports closed when the map goes away while expanded', async () => {
+    const onExpandedChange = vi.fn();
+    const { btn } = await show({ w: 800, h: 600 }, { onExpandedChange });
+    btn('Expand')!.click();
+    await settle();
+    unmount(current!);
+    current = null;
+    flushSync();
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+  });
+});
+
 describe('SeatMapView rotate', () => {
   it('is absent while collapsed', async () => {
     const { btn } = await show({ w: 800, h: 600 });

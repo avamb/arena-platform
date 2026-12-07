@@ -88,9 +88,11 @@
     apiBase?: string;
     /** Drawn at the bottom of the map ONLY while it is expanded to full screen (the cart bar). */
     footer?: Snippet;
+    /** Told when the full screen view opens and closes (also when the map goes away while open). */
+    onExpandedChange?: (expanded: boolean) => void;
   }
 
-  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), heldKeys = new Set(), pendingKeys = new Set(), holdDraw = null, onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '', footer }: Props = $props();
+  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), heldKeys = new Set(), pendingKeys = new Set(), holdDraw = null, onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '', footer, onExpandedChange }: Props = $props();
 
   // ── i18n ────────────────────────────────────────────────────────────────────
   const t = $derived(getCheckoutI18n(locale));
@@ -341,6 +343,12 @@
   let scrollLocked = false;
   let pushedState = false;
   let fsEntered = false;
+
+  $effect(() => {
+    if (!expanded) return;
+    onExpandedChange?.(true);
+    return () => onExpandedChange?.(false);
+  });
 
   // The rotate button is offered for a wide plan on a portrait screen only.
   const canRotate = $derived(expanded && canvasW > canvasH && vpPortrait);
@@ -1134,7 +1142,7 @@
     width: 100%;
     box-sizing: border-box;
     min-height: 200px;
-    max-height: var(--arena-seatmap-max-height, min(85vh, 900px));
+    max-height: min(85vh, 900px);
     overflow: hidden;
     position: relative;
     touch-action: none; /* let pointer events handle pan/zoom */

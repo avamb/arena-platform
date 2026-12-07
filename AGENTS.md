@@ -694,7 +694,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The widget thank-you page: /site, page_url, a separate newsletter consent by checkout token with its own text version
 * The widget bundle is an ES module: an organizer's site needs ACAO on /widget/v1/ and its origin in API CORS
 * GET /v1/public/feeds/{feed_token}/site returns only thank_you from the channel's site settings
-* The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, map height, content fit); overflow hidden kills the sticky cart bar
+* The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 
