@@ -172,9 +172,17 @@ export interface HostedPageResponse {
   materials?: HostedPageMaterials | null;
 }
 
+/** What the "My tickets" page needs to request a link (my-tickets.ts). */
+export interface HostedPageMyTickets {
+  feed_token: string;
+  /** Cloudflare Turnstile site key; absent when the request is not gated. */
+  turnstile_site_key?: string;
+}
+
 export interface HostedPromoterPageResponse {
   org: HostedPageOrg;
   default_locale: string;
+  my_tickets?: HostedPageMyTickets | null;
   events: HostedPageEvent[];
   seller?: HostedPageSeller | null;
   contact_form?: HostedPageContactForm | null;

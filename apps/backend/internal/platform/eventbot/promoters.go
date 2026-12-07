@@ -221,11 +221,12 @@ func promoterSlugFromInput(raw string) string {
 }
 
 // validPromoterSlug mirrors the API's rule (hcatalog.NormalizePromoterSlug):
-// 2-64 characters of a-z and 0-9 with single inner hyphens. It is checked here
+// 2-64 characters of a-z and 0-9 with single inner hyphens, not the reserved
+// "my-tickets" (eventslug.ReservedPageSlug). It is checked here
 // as well so that a malformed address is refused BEFORE the person is asked to
 // confirm replacing a working one; the API still decides.
 func validPromoterSlug(s string) bool {
-	if len(s) < 2 || len(s) > 64 {
+	if len(s) < 2 || len(s) > 64 || s == "my-tickets" {
 		return false
 	}
 	prevHyphen := true

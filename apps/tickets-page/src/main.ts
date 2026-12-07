@@ -8,6 +8,8 @@ import { renderSellerFooter } from './lib/seller.ts';
 import { contactFallbackURL, openContactFromHash, renderContactFooter } from './lib/contact.ts';
 import { initTracking } from './lib/tracking.ts';
 import { trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay } from './lib/track.ts';
+import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken } from './lib/my-tickets.ts';
+import { t } from './lib/i18n.ts';
 
 /** Resolved at build time by Vite from the VITE_API_BASE_URL build arg
  * (see Dockerfile / .env). Empty string falls back to same-origin relative
@@ -50,6 +52,48 @@ async function main(): Promise<void> {
     return;
   }
 
+  // A personal page: no widget, no tracking, no pixels.
+  if (route.kind === 'my-tickets') {
+    const { orgSlug } = route;
+    // Before any request: the one-time token leaves the address bar at once.
+    const store = safeSessionStorage();
+    const linkToken = takeLinkToken(orgSlug, window.location.href, store, window.history);
+    setNoIndex();
+    const base = { apiBase: API_BASE, orgSlug, linkToken, store, origin: window.location.origin };
+    if (orgSlug === null) {
+      applyDocumentChrome(locale, { title: t(locale).myTicketsTitle });
+      mountMyTickets(mainEl, { ...base, locale });
+      return;
+    }
+    const loadMyTickets = async (): Promise<void> => {
+      mainEl.textContent = t(locale).myTicketsLoading;
+      try {
+        const data = await fetchPromoterPage(API_BASE, orgSlug);
+        const pageLocale = withOrgDefault(locale, explicitLocale, data.default_locale);
+        applyDocumentChrome(pageLocale, { title: t(pageLocale).myTicketsTitle });
+        renderSellerFooter(data.seller, pageLocale);
+        renderContactFooter({
+          apiBase: API_BASE,
+          slug: orgSlug,
+          locale: pageLocale,
+          form: data.contact_form,
+          phone: data.seller?.public_contact?.phone ?? undefined,
+        });
+        mountMyTickets(mainEl, { ...base, locale: pageLocale, orgName: data.org.name, config: data.my_tickets });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          renderNotFound(mainEl, locale);
+          return;
+        }
+        renderError(mainEl, locale, () => {
+          void loadMyTickets();
+        });
+      }
+    };
+    await loadMyTickets();
+    return;
+  }
+
   if (route.kind === 'promoter') {
     // BEFORE the widget bundle loads: a checkout token left in the address
     // is not scoped to an event, so every row that opened would mount a
@@ -74,6 +118,7 @@ async function main(): Promise<void> {
           phone: data.seller?.public_contact?.phone ?? undefined,
         };
         renderContactFooter(contactCtx);
+        renderMyTicketsFooter(route.orgSlug, pageLocale, window.location.search);
         renderPromoterPage(mainEl, data, pageLocale, {
           apiBase: API_BASE,
           // Stripe returns the buyer to this list, not to the card they
@@ -123,6 +168,7 @@ async function main(): Promise<void> {
           phone: sdata.seller?.public_contact?.phone ?? undefined,
         };
         renderContactFooter(seriesContact);
+        renderMyTicketsFooter(route.orgSlug, seriesLocale, window.location.search);
         openContactFromHash(seriesContact);
         initTracking({ enabled: sdata.org.tracking_enabled, locale: seriesLocale, privacyUrl: sdata.contact_form?.privacy_url });
         return;
@@ -157,6 +203,7 @@ async function main(): Promise<void> {
         phone: data.seller?.public_contact?.phone ?? undefined,
       };
       renderContactFooter(contactCtx);
+      renderMyTicketsFooter(route.orgSlug, pageLocale, window.location.search);
       openContactFromHash(contactCtx);
       initTracking({ enabled: data.org.tracking_enabled, locale: pageLocale, privacyUrl: data.contact_form?.privacy_url });
       // Page statistics (HP-2a): one anonymous page view per shown event page.

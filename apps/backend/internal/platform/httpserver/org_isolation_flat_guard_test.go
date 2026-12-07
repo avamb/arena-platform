@@ -157,6 +157,8 @@ var flatRouteFamilies = []flatFamily{
 	{"POST", "/v1/public/feeds/{feed_token}/organizer-contact", flatPublic, "feed token in the URL, the organization is the token's channel; never answers an address (hsite, spec 62 P-17)"},
 	{"POST", "/v1/public/feeds/{feed_token}/marketing-subscriptions", flatPublic, "feed token in the URL, the grant is written for the token's channel organization only (hsite, spec 62 P-10)"},
 	{"POST", "/v1/public/feeds/{feed_token}/my-tickets/link", flatPublic, "feed token in the URL, the organization is the token's channel (mytickets, spec 62 §7)"},
+	{"POST", "/v1/public/my-tickets/link", flatPublic, "anonymous, always 202: each letter goes to the typed address and opens a session of ONE organization that has orders for it (mytickets.RequestLinkAllOrgs), Turnstile always"},
+	{"GET", "/v1/public/my-tickets/config", flatPublic, "anonymous, answers only the public Turnstile site key"},
 	{"POST", "/v1/public/my-tickets/session", flatPublic, "one-time token from the my-tickets letter, exchanged once"},
 	{"DELETE", "/v1/public/my-tickets/session", flatPublic, "bearer session token, scoped to one organization and one address"},
 	{"GET", "/v1/public/my-tickets/orders", flatPublic, "bearer session token, lists only the session's organization and address"},

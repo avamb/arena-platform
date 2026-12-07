@@ -60,7 +60,9 @@ func (h *Handler) WithMyTicketsCaptcha(fn MyTicketsCaptcha) *Handler {
 }
 
 // MyTicketsPageCheck reports whether pageURL lies on one of the site origins
-// of the feed token's OWN channel (settings.site.origins). The global CORS
+// of the feed token's OWN channel (settings.site.origins), or is the tickets
+// site's /{slug}/my-tickets page of the token's own organization or one of
+// its promoters (hsite.MyTicketsPageAllowed). The global CORS
 // allow-list is not enough: it holds every organizer's site, so a token of
 // one organizer could mail a genuine link pointing at another's page.
 type MyTicketsPageCheck func(ctx context.Context, feedToken, pageURL string) bool
@@ -132,8 +134,10 @@ type MyTicketsLinkRequest struct {
 	Email  string `json:"email"`
 	Locale string `json:"locale"`
 	// PageURL is the site page the letter links to. It is used only when its
-	// origin is one of the feed token's own channel site origins; otherwise
-	// the tickets site's own /my-tickets page is linked.
+	// origin is one of the feed token's own channel site origins, or when it
+	// is the tickets site's /{slug}/my-tickets page of the token's own
+	// organization or promoter; otherwise the tickets site's own /my-tickets
+	// page is linked.
 	PageURL string `json:"page_url"`
 	// TurnstileToken is the Cloudflare Turnstile token (action my_tickets).
 	// Required when the channel lists site origins, ignored otherwise.
