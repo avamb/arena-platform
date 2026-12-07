@@ -13,7 +13,7 @@ import (
 // An upload the API refuses with 413 (body over MEDIA_UPLOAD_MAX_BYTES) is
 // told to the person as "poster too big", not as a failed upload.
 func TestPosterUpload_413IsTooBig(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		_, _ = w.Write([]byte(`{"error":{"code":"http.payload_too_large","message":"too big"}}`))

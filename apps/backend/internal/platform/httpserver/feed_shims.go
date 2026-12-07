@@ -71,6 +71,7 @@ func (s *Server) feedHandler() *hfeed.Handler {
 		WithMyTickets(s.myTicketsService(), s.saleSubscriptionSalt()).
 		WithMyTicketsCaptcha(s.myTicketsCaptcha()).
 		WithMyTicketsPageCheck(s.myTicketsPageCheck()).
+		WithMyTicketsGeneral(s.myTicketsGeneralCaptcha()).
 		WithTicketAccessLog(s.ticketAccessRecorder()).
 		WithCheckoutIdempotency(s.checkoutStartIdempotency()).
 		WithPaymentApplier(s.confirmedPaymentApplier()).
@@ -123,6 +124,14 @@ func (s *Server) myTicketsService() *mytickets.Service {
 
 func (s *Server) handleMyTicketsRequestLink(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandleMyTicketsRequestLink(w, r)
+}
+
+func (s *Server) handleMyTicketsGeneralLink(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsGeneralLink(w, r)
+}
+
+func (s *Server) handleMyTicketsConfig(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsConfig(w, r)
 }
 
 func (s *Server) handleMyTicketsExchange(w http.ResponseWriter, r *http.Request) {

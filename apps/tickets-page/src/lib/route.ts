@@ -3,6 +3,8 @@
  *
  *   /{org_slug}              -> promoter landing page (lists every event)
  *   /{org_slug}/{event_slug} -> single event page
+ *   /{org_slug}/my-tickets   -> "My tickets" of that organizer
+ *   /my-tickets              -> the same page without an organizer
  *
  * Deliberately does NOT touch `location.search` or `location.hash`: the
  * widget resumes an in-progress order from a `checkout_token` query
@@ -22,7 +24,14 @@ export interface PromoterRoute {
   orgSlug: string;
 }
 
-export type HostedPageRoute = EventRoute | PromoterRoute;
+export interface MyTicketsRoute {
+  kind: 'my-tickets';
+  orgSlug: string | null;
+}
+
+export type HostedPageRoute = EventRoute | PromoterRoute | MyTicketsRoute;
+
+const MY_TICKETS = 'my-tickets';
 
 /**
  * parsePath extracts the route from a pathname. Tolerates a trailing slash
@@ -49,6 +58,9 @@ export function parsePath(pathname: string): HostedPageRoute | null {
   }
   if (decoded.some((s) => s === '')) return null;
 
+  if (decoded[decoded.length - 1] === MY_TICKETS) {
+    return { kind: 'my-tickets', orgSlug: decoded.length === 2 ? decoded[0] : null };
+  }
   if (decoded.length === 1) {
     return { kind: 'promoter', orgSlug: decoded[0] };
   }

@@ -349,6 +349,10 @@ func (s *Server) mountPublicFeedRoutes(r chi.Router) {
 	// 4-hour session, and the session's list, PDFs and logout.
 	// Always mounted; every handler answers 503 without a database.
 	r.Post("/public/feeds/{feed_token}/my-tickets/link", s.handleMyTicketsRequestLink)
+	// The tickets site's general entry without a feed token: one letter per
+	// organization with orders for the address, always behind Turnstile.
+	r.Post("/public/my-tickets/link", s.handleMyTicketsGeneralLink)
+	r.Get("/public/my-tickets/config", s.handleMyTicketsConfig)
 	r.Post("/public/my-tickets/session", s.handleMyTicketsExchange)
 	r.Delete("/public/my-tickets/session", s.handleMyTicketsLogout)
 	r.Get("/public/my-tickets/orders", s.handleMyTicketsOrders)
