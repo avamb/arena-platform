@@ -98,7 +98,6 @@ describe('footer seller line by page', () => {
     }));
     vi.doMock('../lib/render.ts', () => ({
       applyDocumentChrome: () => {},
-      consumeCheckoutTokenFromURL: () => {},
       eventIDWithOpenCheckout: () => null,
       renderError: () => {},
       renderEvent: () => {},

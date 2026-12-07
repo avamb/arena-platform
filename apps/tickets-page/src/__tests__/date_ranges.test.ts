@@ -75,27 +75,18 @@ describe('the cards of an event on several days', () => {
     it(`names both months of a span across months (${locale})`, () => {
       // Bidi marks are invisible and differ between ICU versions.
       const container = render([crossMonth], locale);
-      const day = container.querySelector('.asa-date-row__day')?.textContent?.replace(/\p{Cf}/gu, '');
-      expect(day).toMatch(text);
-      expect(container.querySelector('.asa-date-row__month')).toBeNull();
+      const when = container.querySelector('.asa-card__when')?.textContent?.replace(/\p{Cf}/gu, '');
+      expect(when).toMatch(text);
     });
   }
 
   it('names both years of a span across years', () => {
-    const day = render([crossYear], 'en').querySelector('.asa-date-row__day')?.textContent;
-    expect(day).toMatch(/^30\sDec\s2098\s–\s2\sJan\s2099$/);
+    const when = render([crossYear], 'en').querySelector('.asa-card__when')?.textContent;
+    expect(when).toMatch(/^30\sDec\s2098\s–\s2\sJan\s2099$/);
   });
 
   it('keeps one month name for a span inside a month', () => {
     const event = makeEvent(['2099-02-16T18:00:00Z', '2099-02-18T22:00:00Z'], '2099-02-19T06:00:00Z');
-    const container = render([event], 'ru');
-    expect(container.querySelector('.asa-date-row__day')?.textContent).toBe('16–18');
-    expect(container.querySelector('.asa-date-row__month')?.textContent).toBe('февр');
-  });
-
-  it('prints the same span on a poster catalog card', () => {
-    const other = { ...crossYear, id: 'other', slug: 'other', poster_url: 'https://example.com/b.jpg' };
-    const container = render([{ ...crossMonth, poster_url: 'https://example.com/a.jpg' }, other], 'en');
-    expect(container.querySelector('.asa-card__when')?.textContent).toMatch(/^27\sFeb\s–\s4\sMar$/);
+    expect(render([event], 'ru').querySelector('.asa-card__when')?.textContent).toBe('16–18 февр');
   });
 });

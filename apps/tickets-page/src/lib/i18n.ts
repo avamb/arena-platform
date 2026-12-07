@@ -31,25 +31,23 @@ export interface PageStrings {
    * hosted-page channel but zero currently-visible events. */
   promoterEmptyTitle: string;
   promoterEmptyBody: string;
-  /** Heading over the promoter page's date list, and the label of the
-   * poster block's button that jumps down to it. */
-  promoterPickDate: string;
-  /** Heading over the poster catalog, where the choice is a show, not a date. */
+  /** Heading over the promoter page's cards. */
   promoterPickEvent: string;
-  /** Fallback link on a date the list could not mount a picker for,
-   * pointing at the event's own page. Every date normally carries its
-   * picker open, so this is the exception, not the usual control. */
+  /** The button of a promoter page card, which leads to the event's page. */
   ticketsCta: string;
   /** The button fixed at the bottom of a phone's event page (buy-bar.ts). */
   buyTickets: string;
-  /** Replaces the tickets label on a date that has already happened. The
-   * row stays a link — the event page still shows what took place. */
+  /** Replaces the tickets label on an event that has already happened. The
+   * card stays a link — the event page still shows what took place. */
   eventPast: string;
   /** Back link shown on the per-event page, pointing at the org's
    * promoter page. */
   backToPromoter: string;
   /** Prefix of the doors-open time ("Doors open 19:30"). */
   doorsOpen: string;
+  /** Opens and closes a clamped description (two-column desktop page). */
+  readMore: string;
+  showLess: string;
   /** Legal block (who sells, who organizes). "Seller" and "Organizer" are two
    * different roles and their wording must never read as the same one. */
   sellerLabel: string;
@@ -181,13 +179,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Language',
     promoterEmptyTitle: 'No upcoming dates yet',
     promoterEmptyBody: 'This organizer has not published any events right now. Please check back later.',
-    promoterPickDate: 'Choose a date',
     promoterPickEvent: 'Choose an event',
     ticketsCta: 'Tickets',
     buyTickets: 'Buy tickets',
     eventPast: 'Took place',
     backToPromoter: 'All dates',
     doorsOpen: 'Doors open',
+    readMore: 'Read more',
+    showLess: 'Show less',
     sellerLabel: 'Seller',
     organizerLabel: 'Organizer',
     registrationNo: 'Registration no.',
@@ -297,13 +296,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Язык',
     promoterEmptyTitle: 'Пока нет ближайших дат',
     promoterEmptyBody: 'Этот организатор пока не опубликовал ни одного события. Загляните позже.',
-    promoterPickDate: 'Выберите дату',
     promoterPickEvent: 'Выберите событие',
     ticketsCta: 'Билеты',
     buyTickets: 'Купить билеты',
     eventPast: 'Уже прошло',
     backToPromoter: 'Все даты',
     doorsOpen: 'Вход с',
+    readMore: 'Читать дальше',
+    showLess: 'Свернуть',
     sellerLabel: 'Продавец',
     organizerLabel: 'Организатор',
     registrationNo: 'Регистрационный номер',
@@ -413,13 +413,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Jazyk',
     promoterEmptyTitle: 'Zatím žádné nadcházející termíny',
     promoterEmptyBody: 'Tento pořadatel zatím nezveřejnil žádnou akci. Zkuste to prosím později.',
-    promoterPickDate: 'Vyberte termín',
     promoterPickEvent: 'Vyberte akci',
     ticketsCta: 'Vstupenky',
     buyTickets: 'Koupit vstupenky',
     eventPast: 'Již proběhlo',
     backToPromoter: 'Všechny termíny',
     doorsOpen: 'Vstup od',
+    readMore: 'Číst dál',
+    showLess: 'Sbalit',
     sellerLabel: 'Prodávající',
     organizerLabel: 'Pořadatel',
     registrationNo: 'Registrační číslo',
@@ -529,13 +530,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'שפה',
     promoterEmptyTitle: 'אין עדיין תאריכים קרובים',
     promoterEmptyBody: 'המפיק הזה עדיין לא פרסם אירועים. נסו שוב בקרוב.',
-    promoterPickDate: 'בחרו תאריך',
     promoterPickEvent: 'בחרו אירוע',
     ticketsCta: 'כרטיסים',
     buyTickets: 'לרכישת כרטיסים',
     eventPast: 'כבר התקיים',
     backToPromoter: 'כל התאריכים',
     doorsOpen: 'פתיחת דלתות',
+    readMore: 'להמשך קריאה',
+    showLess: 'להציג פחות',
     sellerLabel: 'מוכר',
     organizerLabel: 'מארגן',
     registrationNo: 'מספר רישום',
@@ -645,13 +647,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     languageLabel: 'Idioma',
     promoterEmptyTitle: 'Aún no hay fechas próximas',
     promoterEmptyBody: 'Este organizador todavía no ha publicado ningún evento. Vuelve a consultarlo más tarde.',
-    promoterPickDate: 'Elige una fecha',
     promoterPickEvent: 'Elige un evento',
     ticketsCta: 'Entradas',
     buyTickets: 'Comprar entradas',
     eventPast: 'Ya se celebró',
     backToPromoter: 'Todas las fechas',
     doorsOpen: 'Apertura de puertas',
+    readMore: 'Leer más',
+    showLess: 'Mostrar menos',
     sellerLabel: 'Vendedor',
     organizerLabel: 'Organizador',
     registrationNo: 'N.º de registro',

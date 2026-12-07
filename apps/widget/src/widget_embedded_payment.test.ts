@@ -115,7 +115,7 @@ describe('the screen', () => {
   });
 
   it('offers Back only when there is a cart to go back to', () => {
-    expect(widgetSource).toContain('onBack={cart.lines.length > 0 ? backToContacts : undefined}');
+    expect(widgetSource).toContain('onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}');
     expect(screenSource).toContain('data-testid="payment-back"');
   });
 
