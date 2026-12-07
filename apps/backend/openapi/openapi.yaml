@@ -11992,6 +11992,23 @@ components:
           description: The privacy policy the form's consent links to (ONBOARDING_PRIVACY_URL, else the site's /legal/privacy); omitted when none is configured.
           example: "https://arenasoldout.com/legal/privacy"
 
+    HostedPageMyTickets:
+      type: object
+      required: [feed_token]
+      description: |
+        What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+        needs to request a link through
+        POST /v1/public/feeds/{feed_token}/my-tickets/link.
+      properties:
+        feed_token:
+          type: string
+          description: The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+          example: "ft_live_abc123"
+        turnstile_site_key:
+          type: string
+          description: Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+          example: "0x4AAAAAAAxxxxxxxxxxxxxx"
+
     OrganizerContactRequest:
       type: object
       additionalProperties: false
@@ -13904,6 +13921,13 @@ components:
             without a public e-mail link this form as <page>#contact.
           allOf:
             - $ref: "#/components/schemas/HostedPageContactForm"
+        my_tickets:
+          description: |
+            The feed token and Turnstile site key of the page's "my tickets"
+            screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+            token lookup fails.
+          allOf:
+            - $ref: "#/components/schemas/HostedPageMyTickets"
 
     CreateEventRequest:
       type: object
@@ -19347,16 +19371,43 @@ components:
             The site page the letter links to (it receives the token in the URL
             fragment, `#t=<token>`, never in the query). Used only
             when its origin is one of the feed token's own channel site origins
-            (`settings.site.origins`); otherwise the letter links the tickets
-            site's `/my-tickets` page.
+            (`settings.site.origins`), or when it is the tickets site's
+            `/{slug}/my-tickets` page and the slug is the feed token's own
+            organization slug or one of its promoter slugs; otherwise the
+            letter links the tickets site's `/my-tickets` page.
         turnstile_token:
           type: string
           maxLength: 2048
           description: |
             Cloudflare Turnstile token solved with the action `my_tickets` on
-            one of the channel's site origins (`settings.site.origins`).
+            one of the channel's site origins (`settings.site.origins`) or on
+            the tickets site.
             Required when the channel lists site origins (a static site such
             as Vino&Co), ignored for any other channel.
+    MyTicketsGeneralLinkRequest:
+      type: object
+      description: Body of `POST /v1/public/my-tickets/link`.
+      required: [email, turnstile_token]
+      properties:
+        email:
+          type: string
+          description: The buyer's e-mail address.
+          example: "buyer@example.com"
+        locale:
+          type: string
+          description: Language of the letters (a short tag such as `ru`); each organization's language when omitted.
+        turnstile_token:
+          type: string
+          maxLength: 2048
+          description: Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site.
+    MyTicketsConfig:
+      type: object
+      description: Answer of `GET /v1/public/my-tickets/config`.
+      properties:
+        turnstile_site_key:
+          type: string
+          description: Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+          example: "0x4AAAAAAAxxxxxxxxxxxxxx"
     MyTicketsExchangeRequest:
       type: object
       description: Body of `POST /v1/public/my-tickets/session`.
@@ -61985,8 +62036,10 @@ paths:
         bought. The link works for 30 minutes and is spent only by
         `POST /v1/public/my-tickets/session`, never by opening the page. Limits:
         3 letters an hour per address, 10 an hour per client address, and the
-        feed-token and per-IP buckets. `page_url` is used only when its origin is
-        on the return-URL allow-list. When the channel lists site origins
+        feed-token and per-IP buckets. `page_url` is used only when it lies on
+        the channel's site origins or is the tickets site's
+        `/{slug}/my-tickets` page of the token's own organization or promoter.
+        When the channel lists site origins
         (`settings.site.origins`) the request also needs a `turnstile_token`
         (action `my_tickets`), checked by the same guard as the site forms;
         any other channel is not gated by a captcha. No JWT is required.
@@ -62037,6 +62090,86 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: "`dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/my-tickets/link:
+    post:
+      operationId: requestPublicMyTicketsLinkAllOrganizers
+      summary: E-mail a buyer one-time links to their tickets of every organizer
+      description: |
+        The general "my tickets" entry of the tickets site
+        (`{tickets site}/my-tickets`), without a feed token. Every organization
+        that has paid ticket orders for the address gets its own letter with a
+        one-time link; the session it opens shows that ONE organization's
+        orders. The answer is always `202`: a known address, an unknown
+        address and a request swallowed by the limits look the same. The
+        Turnstile token (action `my_tickets`, solved on the tickets site) is
+        always required. The request does the same work for every address
+        and only queues the search; the letters follow within a minute.
+        Limits: 10 requests an hour per client address (every address
+        counted, known or not), the per-IP bucket, and 3 letters an hour per
+        address across all organizations (the ones with the newest orders
+        first). A letter links the
+        organization's `{tickets site}/{org_slug}/my-tickets` page when it has
+        a hosted page, else `{tickets site}/my-tickets`. No JWT is required.
+      tags: [v1, public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyTicketsGeneralLinkRequest"
+      responses:
+        "202":
+          description: Accepted. Letters are on their way if the address has orders.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicSaleSubscriptionAccepted"
+        "400":
+          description: "`my_tickets.invalid_json` or `my_tickets.invalid_email`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "`my_tickets.captcha_failed` - the Turnstile token is missing or wrong."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "`my_tickets.rate_limited` - too many requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "`dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/my-tickets/config:
+    get:
+      operationId: getPublicMyTicketsConfig
+      summary: Settings of the general "my tickets" entry
+      description: |
+        What the tickets site's general "my tickets" page needs before it
+        sends `POST /v1/public/my-tickets/link`: the Turnstile site key. No
+        JWT is required.
+      tags: [v1, public]
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTicketsConfig"
+        "429":
+          description: "`my_tickets.rate_limited` - too many requests."
           content:
             application/json:
               schema:

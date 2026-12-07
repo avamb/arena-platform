@@ -207,18 +207,17 @@ export function showBanner(opts: TrackingOptions): void {
 
 function addFooterLink(opts: TrackingOptions): void {
   document.getElementById(LINK_ID)?.remove();
-  const inner = document.querySelector('.asa-footer__in');
-  if (!inner) return;
-  const p = document.createElement('p');
-  p.id = LINK_ID;
-  p.className = 'asa-footer__cookies';
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav) return;
+  const item = document.createElement('span');
+  item.id = LINK_ID;
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = 'asa-contact-btn asa-contact-btn--footer';
+  b.className = 'asa-footer__btn';
   b.textContent = t(opts.locale).cookieSettings;
   b.addEventListener('click', () => showBanner(opts));
-  p.appendChild(b);
-  inner.insertBefore(p, document.getElementById('asa-footer-text'));
+  item.appendChild(b);
+  nav.appendChild(item);
 }
 
 /**

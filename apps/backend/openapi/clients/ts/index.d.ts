@@ -9023,13 +9023,71 @@ export interface paths {
          *     bought. The link works for 30 minutes and is spent only by
          *     `POST /v1/public/my-tickets/session`, never by opening the page. Limits:
          *     3 letters an hour per address, 10 an hour per client address, and the
-         *     feed-token and per-IP buckets. `page_url` is used only when its origin is
-         *     on the return-URL allow-list. When the channel lists site origins
+         *     feed-token and per-IP buckets. `page_url` is used only when it lies on
+         *     the channel's site origins or is the tickets site's
+         *     `/{slug}/my-tickets` page of the token's own organization or promoter.
+         *     When the channel lists site origins
          *     (`settings.site.origins`) the request also needs a `turnstile_token`
          *     (action `my_tickets`), checked by the same guard as the site forms;
          *     any other channel is not gated by a captcha. No JWT is required.
          */
         post: operations["requestPublicMyTicketsLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * E-mail a buyer one-time links to their tickets of every organizer
+         * @description The general "my tickets" entry of the tickets site
+         *     (`{tickets site}/my-tickets`), without a feed token. Every organization
+         *     that has paid ticket orders for the address gets its own letter with a
+         *     one-time link; the session it opens shows that ONE organization's
+         *     orders. The answer is always `202`: a known address, an unknown
+         *     address and a request swallowed by the limits look the same. The
+         *     Turnstile token (action `my_tickets`, solved on the tickets site) is
+         *     always required. The request does the same work for every address
+         *     and only queues the search; the letters follow within a minute.
+         *     Limits: 10 requests an hour per client address (every address
+         *     counted, known or not), the per-IP bucket, and 3 letters an hour per
+         *     address across all organizations (the ones with the newest orders
+         *     first). A letter links the
+         *     organization's `{tickets site}/{org_slug}/my-tickets` page when it has
+         *     a hosted page, else `{tickets site}/my-tickets`. No JWT is required.
+         */
+        post: operations["requestPublicMyTicketsLinkAllOrganizers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settings of the general "my tickets" entry
+         * @description What the tickets site's general "my tickets" page needs before it
+         *     sends `POST /v1/public/my-tickets/link`: the Turnstile site key. No
+         *     JWT is required.
+         */
+        get: operations["getPublicMyTicketsConfig"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -25759,6 +25817,23 @@ export interface components {
              */
             privacy_url?: string;
         };
+        /**
+         * @description What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+         *     needs to request a link through
+         *     POST /v1/public/feeds/{feed_token}/my-tickets/link.
+         */
+        HostedPageMyTickets: {
+            /**
+             * @description The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+             * @example ft_live_abc123
+             */
+            feed_token: string;
+            /**
+             * @description Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
+        };
         /** @description A buyer's message to the organizer of a hosted page. */
         OrganizerContactRequest: {
             /**
@@ -27263,6 +27338,12 @@ export interface components {
              *     without a public e-mail link this form as <page>#contact.
              */
             contact_form?: components["schemas"]["HostedPageContactForm"];
+            /**
+             * @description The feed token and Turnstile site key of the page's "my tickets"
+             *     screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+             *     token lookup fails.
+             */
+            my_tickets?: components["schemas"]["HostedPageMyTickets"];
         };
         /**
          * @description Create-time payload for POST /v1/organizations/{org_id}/events.
@@ -31858,17 +31939,40 @@ export interface components {
              * @description The site page the letter links to (it receives the token in the URL
              *     fragment, `#t=<token>`, never in the query). Used only
              *     when its origin is one of the feed token's own channel site origins
-             *     (`settings.site.origins`); otherwise the letter links the tickets
-             *     site's `/my-tickets` page.
+             *     (`settings.site.origins`), or when it is the tickets site's
+             *     `/{slug}/my-tickets` page and the slug is the feed token's own
+             *     organization slug or one of its promoter slugs; otherwise the
+             *     letter links the tickets site's `/my-tickets` page.
              */
             page_url?: string;
             /**
              * @description Cloudflare Turnstile token solved with the action `my_tickets` on
-             *     one of the channel's site origins (`settings.site.origins`).
+             *     one of the channel's site origins (`settings.site.origins`) or on
+             *     the tickets site.
              *     Required when the channel lists site origins (a static site such
              *     as Vino&Co), ignored for any other channel.
              */
             turnstile_token?: string;
+        };
+        /** @description Body of `POST /v1/public/my-tickets/link`. */
+        MyTicketsGeneralLinkRequest: {
+            /**
+             * @description The buyer's e-mail address.
+             * @example buyer@example.com
+             */
+            email: string;
+            /** @description Language of the letters (a short tag such as `ru`); each organization's language when omitted. */
+            locale?: string;
+            /** @description Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site. */
+            turnstile_token: string;
+        };
+        /** @description Answer of `GET /v1/public/my-tickets/config`. */
+        MyTicketsConfig: {
+            /**
+             * @description Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
         };
         /** @description Body of `POST /v1/public/my-tickets/session`. */
         MyTicketsExchangeRequest: {
@@ -73079,6 +73183,95 @@ export interface operations {
             };
             /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    requestPublicMyTicketsLinkAllOrganizers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTicketsGeneralLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. Letters are on their way if the address has orders. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSaleSubscriptionAccepted"];
+                };
+            };
+            /** @description `my_tickets.invalid_json` or `my_tickets.invalid_email`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.captcha_failed` - the Turnstile token is missing or wrong. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicMyTicketsConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTicketsConfig"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

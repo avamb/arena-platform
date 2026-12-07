@@ -23,6 +23,8 @@ export interface PageStrings {
   cookieDecline: string;
   cookiePrivacy: string;
   cookieSettings: string;
+  /** Accessible name of the header's language switcher. */
+  languageLabel: string;
   /** Promoter landing page (GET /v1/public/pages/{org_slug}): org has a
    * hosted-page channel but zero currently-visible events. */
   promoterEmptyTitle: string;
@@ -36,6 +38,8 @@ export interface PageStrings {
    * pointing at the event's own page. Every date normally carries its
    * picker open, so this is the exception, not the usual control. */
   ticketsCta: string;
+  /** The button fixed at the bottom of a phone's event page (buy-bar.ts). */
+  buyTickets: string;
   /** Replaces the tickets label on a date that has already happened. The
    * row stays a link — the event page still shows what took place. */
   eventPast: string;
@@ -113,6 +117,40 @@ export interface PageStrings {
   seriesFrom: string;
   seriesCities: PluralForms;
   seriesOnSale: PluralForms;
+  /** "My tickets" page (my-tickets.ts); the title is also the footer link.
+   * {name}, {n} and {v} are replaced. */
+  myTicketsTitle: string;
+  myTicketsLoading: string;
+  myTicketsIntro: string;
+  myTicketsSubmit: string;
+  myTicketsSent: string;
+  myTicketsInvalidEmail: string;
+  myTicketsCaptchaWait: string;
+  myTicketsRate: string;
+  myTicketsError: string;
+  myTicketsUnavailable: string;
+  /** Intro of the form on the bare /my-tickets page (no organizer). */
+  myTicketsBareIntro: string;
+  myTicketsLandingIntro: string;
+  myTicketsShow: string;
+  myTicketsLinkDead: string;
+  myTicketsSessionEnded: string;
+  myTicketsEmpty: string;
+  myTicketsOrder: string;
+  myTicketsSector: string;
+  myTicketsRow: string;
+  myTicketsSeat: string;
+  myTicketsTicket: string;
+  myTicketsDownload: string;
+  myTicketsDownloading: string;
+  myTicketsPdfNotReady: string;
+  myTicketsPdfError: string;
+  myTicketsRefunded: string;
+  myTicketsCancelled: string;
+  myTicketsNotValid: string;
+  myTicketsEventCancelled: string;
+  myTicketsMore: string;
+  myTicketsLogout: string;
 }
 
 /** Texts by Intl.PluralRules category; `other` is the fallback. */
@@ -137,11 +175,13 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Decline',
     cookiePrivacy: 'Privacy policy',
     cookieSettings: 'Cookie settings',
+    languageLabel: 'Language',
     promoterEmptyTitle: 'No upcoming dates yet',
     promoterEmptyBody: 'This organizer has not published any events right now. Please check back later.',
     promoterPickDate: 'Choose a date',
     promoterPickEvent: 'Choose an event',
     ticketsCta: 'Tickets',
+    buyTickets: 'Buy tickets',
     eventPast: 'Took place',
     backToPromoter: 'All dates',
     doorsOpen: 'Doors open',
@@ -200,6 +240,37 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     seriesFrom: "from {price}",
     seriesCities: { one: "{n} city", other: "{n} cities" },
     seriesOnSale: { one: "on sale in {n} city", other: "on sale in {n} cities" },
+    myTicketsTitle: "My tickets",
+    myTicketsLoading: "Loading…",
+    myTicketsIntro: "Tickets of the organizer “{name}”. Enter the e-mail you used when you bought them. We will send you a link.",
+    myTicketsSubmit: "Get the link",
+    myTicketsSent: "If this address has tickets, the e-mail will arrive in a few minutes. The link works for 30 minutes.",
+    myTicketsInvalidEmail: "Check the e-mail address, for example anna@example.com.",
+    myTicketsCaptchaWait: "Complete the anti-robot check, then press the button again.",
+    myTicketsRate: "Too many attempts. Try again in a few minutes.",
+    myTicketsError: "That did not work. Try again in a few minutes.",
+    myTicketsUnavailable: "You cannot get a link on this page right now. Try again later.",
+    myTicketsBareIntro: "Enter the e-mail you used when you bought the tickets. We will send you a link. If you bought from several organizers, you will get a separate e-mail from each of them.",
+    myTicketsLandingIntro: "Press the button to open your tickets.",
+    myTicketsShow: "Show tickets",
+    myTicketsLinkDead: "This link no longer works",
+    myTicketsSessionEnded: "Your viewing time has ended.",
+    myTicketsEmpty: "We found no tickets.",
+    myTicketsOrder: "Order no. {n}",
+    myTicketsSector: "sector {v}",
+    myTicketsRow: "row {v}",
+    myTicketsSeat: "seat {v}",
+    myTicketsTicket: "Ticket",
+    myTicketsDownload: "Download PDF",
+    myTicketsDownloading: "Downloading…",
+    myTicketsPdfNotReady: "The PDF is not ready yet. Try again in a minute.",
+    myTicketsPdfError: "We could not download the PDF. Try again.",
+    myTicketsRefunded: "Refunded",
+    myTicketsCancelled: "Cancelled",
+    myTicketsNotValid: "Not valid",
+    myTicketsEventCancelled: "The event was cancelled",
+    myTicketsMore: "Load more",
+    myTicketsLogout: "Sign out",
   },
   ru: {
     loading: 'Загрузка события…',
@@ -219,11 +290,13 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Отклонить',
     cookiePrivacy: 'Политика конфиденциальности',
     cookieSettings: 'Настройки cookie',
+    languageLabel: 'Язык',
     promoterEmptyTitle: 'Пока нет ближайших дат',
     promoterEmptyBody: 'Этот организатор пока не опубликовал ни одного события. Загляните позже.',
     promoterPickDate: 'Выберите дату',
     promoterPickEvent: 'Выберите событие',
     ticketsCta: 'Билеты',
+    buyTickets: 'Купить билеты',
     eventPast: 'Уже прошло',
     backToPromoter: 'Все даты',
     doorsOpen: 'Вход с',
@@ -282,6 +355,37 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     seriesFrom: "от {price}",
     seriesCities: { one: "{n} город", few: "{n} города", many: "{n} городов", other: "{n} города" },
     seriesOnSale: { one: "в продаже в {n} городе", few: "в продаже в {n} городах", many: "в продаже в {n} городах", other: "в продаже в {n} городах" },
+    myTicketsTitle: "Мои билеты",
+    myTicketsLoading: "Загружаем…",
+    myTicketsIntro: "Билеты организатора «{name}». Введите e-mail, который указали при покупке. Мы пришлём ссылку.",
+    myTicketsSubmit: "Получить ссылку",
+    myTicketsSent: "Если на этот адрес есть билеты, письмо придёт в течение нескольких минут. Ссылка работает 30 минут.",
+    myTicketsInvalidEmail: "Проверьте e-mail. Например, anna@example.com.",
+    myTicketsCaptchaWait: "Пройдите проверку «не робот» и нажмите кнопку ещё раз.",
+    myTicketsRate: "Слишком много попыток. Попробуйте ещё раз через несколько минут.",
+    myTicketsError: "Не получилось. Попробуйте ещё раз через несколько минут.",
+    myTicketsUnavailable: "Сейчас получить ссылку на этой странице нельзя. Попробуйте позже.",
+    myTicketsBareIntro: "Введите e-mail, который указали при покупке. Мы пришлём ссылку. Если вы покупали у нескольких организаторов, придёт отдельное письмо от каждого.",
+    myTicketsLandingIntro: "Нажмите кнопку, чтобы открыть билеты.",
+    myTicketsShow: "Показать билеты",
+    myTicketsLinkDead: "Ссылка больше не работает",
+    myTicketsSessionEnded: "Время просмотра закончилось.",
+    myTicketsEmpty: "Мы не нашли билетов.",
+    myTicketsOrder: "Заказ № {n}",
+    myTicketsSector: "сектор {v}",
+    myTicketsRow: "ряд {v}",
+    myTicketsSeat: "место {v}",
+    myTicketsTicket: "Билет",
+    myTicketsDownload: "Скачать PDF",
+    myTicketsDownloading: "Скачиваем…",
+    myTicketsPdfNotReady: "PDF ещё не готов. Попробуйте через минуту.",
+    myTicketsPdfError: "Не удалось скачать PDF. Попробуйте ещё раз.",
+    myTicketsRefunded: "Возвращён",
+    myTicketsCancelled: "Отменён",
+    myTicketsNotValid: "Недействителен",
+    myTicketsEventCancelled: "Мероприятие отменено",
+    myTicketsMore: "Показать ещё",
+    myTicketsLogout: "Выйти",
   },
   cs: {
     loading: 'Načítání akce…',
@@ -301,11 +405,13 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Odmítnout',
     cookiePrivacy: 'Zásady ochrany osobních údajů',
     cookieSettings: 'Nastavení cookies',
+    languageLabel: 'Jazyk',
     promoterEmptyTitle: 'Zatím žádné nadcházející termíny',
     promoterEmptyBody: 'Tento pořadatel zatím nezveřejnil žádnou akci. Zkuste to prosím později.',
     promoterPickDate: 'Vyberte termín',
     promoterPickEvent: 'Vyberte akci',
     ticketsCta: 'Vstupenky',
+    buyTickets: 'Koupit vstupenky',
     eventPast: 'Již proběhlo',
     backToPromoter: 'Všechny termíny',
     doorsOpen: 'Vstup od',
@@ -364,6 +470,37 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     seriesFrom: "od {price}",
     seriesCities: { one: "{n} město", few: "{n} města", many: "{n} města", other: "{n} měst" },
     seriesOnSale: { one: "v prodeji v {n} městě", few: "v prodeji v {n} městech", many: "v prodeji v {n} městech", other: "v prodeji v {n} městech" },
+    myTicketsTitle: "Moje vstupenky",
+    myTicketsLoading: "Načítání…",
+    myTicketsIntro: "Vstupenky pořadatele „{name}“. Zadejte e-mail, který jste uvedli při nákupu. Pošleme vám odkaz.",
+    myTicketsSubmit: "Získat odkaz",
+    myTicketsSent: "Pokud k této adrese existují vstupenky, e-mail dorazí během několika minut. Odkaz funguje 30 minut.",
+    myTicketsInvalidEmail: "Zkontrolujte e-mail, například anna@example.com.",
+    myTicketsCaptchaWait: "Dokončete kontrolu proti robotům a stiskněte tlačítko znovu.",
+    myTicketsRate: "Příliš mnoho pokusů. Zkuste to znovu za několik minut.",
+    myTicketsError: "Nepodařilo se to. Zkuste to znovu za několik minut.",
+    myTicketsUnavailable: "Na této stránce teď nelze získat odkaz. Zkuste to později.",
+    myTicketsBareIntro: "Zadejte e-mail, který jste uvedli při nákupu. Pošleme vám odkaz. Pokud jste nakupovali u více pořadatelů, od každého přijde samostatný e-mail.",
+    myTicketsLandingIntro: "Stiskněte tlačítko a otevřete své vstupenky.",
+    myTicketsShow: "Zobrazit vstupenky",
+    myTicketsLinkDead: "Odkaz už nefunguje",
+    myTicketsSessionEnded: "Doba zobrazení vypršela.",
+    myTicketsEmpty: "Nenašli jsme žádné vstupenky.",
+    myTicketsOrder: "Objednávka č. {n}",
+    myTicketsSector: "sektor {v}",
+    myTicketsRow: "řada {v}",
+    myTicketsSeat: "místo {v}",
+    myTicketsTicket: "Vstupenka",
+    myTicketsDownload: "Stáhnout PDF",
+    myTicketsDownloading: "Stahování…",
+    myTicketsPdfNotReady: "PDF ještě není připraveno. Zkuste to za minutu.",
+    myTicketsPdfError: "PDF se nepodařilo stáhnout. Zkuste to znovu.",
+    myTicketsRefunded: "Vráceno",
+    myTicketsCancelled: "Zrušeno",
+    myTicketsNotValid: "Neplatná",
+    myTicketsEventCancelled: "Akce byla zrušena",
+    myTicketsMore: "Zobrazit další",
+    myTicketsLogout: "Odhlásit se",
   },
   he: {
     loading: 'טוען את האירוע…',
@@ -383,11 +520,13 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'דחייה',
     cookiePrivacy: 'מדיניות פרטיות',
     cookieSettings: 'הגדרות עוגיות',
+    languageLabel: 'שפה',
     promoterEmptyTitle: 'אין עדיין תאריכים קרובים',
     promoterEmptyBody: 'המפיק הזה עדיין לא פרסם אירועים. נסו שוב בקרוב.',
     promoterPickDate: 'בחרו תאריך',
     promoterPickEvent: 'בחרו אירוע',
     ticketsCta: 'כרטיסים',
+    buyTickets: 'לרכישת כרטיסים',
     eventPast: 'כבר התקיים',
     backToPromoter: 'כל התאריכים',
     doorsOpen: 'פתיחת דלתות',
@@ -446,6 +585,37 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     seriesFrom: "החל מ-{price}",
     seriesCities: { one: "עיר אחת", two: "שתי ערים", other: "{n} ערים" },
     seriesOnSale: { one: "במכירה בעיר אחת", two: "במכירה בשתי ערים", other: "במכירה ב-{n} ערים" },
+    myTicketsTitle: "הכרטיסים שלי",
+    myTicketsLoading: "טוען…",
+    myTicketsIntro: "כרטיסים של המארגן „{name}”. הזינו את המייל שמסרתם בעת הרכישה. נשלח לכם קישור.",
+    myTicketsSubmit: "קבלת קישור",
+    myTicketsSent: "אם יש כרטיסים לכתובת הזו, ההודעה תגיע תוך כמה דקות. הקישור פעיל 30 דקות.",
+    myTicketsInvalidEmail: "בדקו את המייל, למשל anna@example.com.",
+    myTicketsCaptchaWait: "השלימו את בדיקת האנטי-רובוט ולחצו שוב על הכפתור.",
+    myTicketsRate: "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.",
+    myTicketsError: "זה לא הצליח. נסו שוב בעוד כמה דקות.",
+    myTicketsUnavailable: "כרגע אי אפשר לקבל קישור בדף הזה. נסו שוב מאוחר יותר.",
+    myTicketsBareIntro: "הזינו את המייל שמסרתם בעת הרכישה. נשלח לכם קישור. אם קניתם מכמה מארגנים, תגיע הודעה נפרדת מכל אחד מהם.",
+    myTicketsLandingIntro: "לחצו על הכפתור כדי לפתוח את הכרטיסים.",
+    myTicketsShow: "הצגת הכרטיסים",
+    myTicketsLinkDead: "הקישור כבר לא פעיל",
+    myTicketsSessionEnded: "זמן הצפייה הסתיים.",
+    myTicketsEmpty: "לא מצאנו כרטיסים.",
+    myTicketsOrder: "הזמנה מס' {n}",
+    myTicketsSector: "אזור {v}",
+    myTicketsRow: "שורה {v}",
+    myTicketsSeat: "מושב {v}",
+    myTicketsTicket: "כרטיס",
+    myTicketsDownload: "הורדת PDF",
+    myTicketsDownloading: "מוריד…",
+    myTicketsPdfNotReady: "קובץ ה-PDF עדיין לא מוכן. נסו שוב בעוד דקה.",
+    myTicketsPdfError: "לא הצלחנו להוריד את קובץ ה-PDF. נסו שוב.",
+    myTicketsRefunded: "הוחזר",
+    myTicketsCancelled: "בוטל",
+    myTicketsNotValid: "לא תקף",
+    myTicketsEventCancelled: "האירוע בוטל",
+    myTicketsMore: "הצגת עוד",
+    myTicketsLogout: "יציאה",
   },
   es: {
     loading: 'Cargando evento…',
@@ -465,11 +635,13 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     cookieDecline: 'Rechazar',
     cookiePrivacy: 'Política de privacidad',
     cookieSettings: 'Configuración de cookies',
+    languageLabel: 'Idioma',
     promoterEmptyTitle: 'Aún no hay fechas próximas',
     promoterEmptyBody: 'Este organizador todavía no ha publicado ningún evento. Vuelve a consultarlo más tarde.',
     promoterPickDate: 'Elige una fecha',
     promoterPickEvent: 'Elige un evento',
     ticketsCta: 'Entradas',
+    buyTickets: 'Comprar entradas',
     eventPast: 'Ya se celebró',
     backToPromoter: 'Todas las fechas',
     doorsOpen: 'Apertura de puertas',
@@ -528,6 +700,37 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     seriesFrom: "desde {price}",
     seriesCities: { one: "{n} ciudad", other: "{n} ciudades" },
     seriesOnSale: { one: "a la venta en {n} ciudad", other: "a la venta en {n} ciudades" },
+    myTicketsTitle: "Mis entradas",
+    myTicketsLoading: "Cargando…",
+    myTicketsIntro: "Entradas del organizador «{name}». Escribe el correo que indicaste al comprar. Te enviaremos un enlace.",
+    myTicketsSubmit: "Recibir el enlace",
+    myTicketsSent: "Si esta dirección tiene entradas, el correo llegará en unos minutos. El enlace funciona 30 minutos.",
+    myTicketsInvalidEmail: "Revisa el correo, por ejemplo anna@example.com.",
+    myTicketsCaptchaWait: "Completa la verificación anti-robot y vuelve a pulsar el botón.",
+    myTicketsRate: "Demasiados intentos. Inténtalo de nuevo dentro de unos minutos.",
+    myTicketsError: "No ha funcionado. Inténtalo de nuevo dentro de unos minutos.",
+    myTicketsUnavailable: "Ahora no puedes pedir un enlace en esta página. Inténtalo más tarde.",
+    myTicketsBareIntro: "Escribe el correo que indicaste al comprar. Te enviaremos un enlace. Si compraste a varios organizadores, recibirás un correo distinto de cada uno.",
+    myTicketsLandingIntro: "Pulsa el botón para abrir tus entradas.",
+    myTicketsShow: "Ver las entradas",
+    myTicketsLinkDead: "El enlace ya no funciona",
+    myTicketsSessionEnded: "El tiempo de consulta ha terminado.",
+    myTicketsEmpty: "No hemos encontrado entradas.",
+    myTicketsOrder: "Pedido n.º {n}",
+    myTicketsSector: "sector {v}",
+    myTicketsRow: "fila {v}",
+    myTicketsSeat: "asiento {v}",
+    myTicketsTicket: "Entrada",
+    myTicketsDownload: "Descargar PDF",
+    myTicketsDownloading: "Descargando…",
+    myTicketsPdfNotReady: "El PDF aún no está listo. Inténtalo dentro de un minuto.",
+    myTicketsPdfError: "No pudimos descargar el PDF. Inténtalo de nuevo.",
+    myTicketsRefunded: "Reembolsada",
+    myTicketsCancelled: "Anulada",
+    myTicketsNotValid: "No válida",
+    myTicketsEventCancelled: "El evento se canceló",
+    myTicketsMore: "Ver más",
+    myTicketsLogout: "Salir",
   },
 };
 

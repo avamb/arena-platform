@@ -212,6 +212,19 @@ a {
   --asa-logo-width: auto;
 }
 
+/* Language switcher: lower than the logo, so the header keeps its height. */
+.asa-lang {
+  height: 36px;
+  padding-inline: 8px;
+  border: 1px solid var(--asa-bar-line);
+  border-radius: 8px;
+  background: var(--asa-bar-bg);
+  color: var(--asa-bar-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
 /* Geometry comes from .asa-container (index.html carries both classes). */
 .asa-main {
   flex: 1;
@@ -384,17 +397,36 @@ a {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px 20px;
+  gap: 8px 14px;
   margin-block: 12px 16px;
+  font-size: 13px; /* all eight links stay on one line of the 1140px column */
 }
 
-.asa-footer__links a {
+.asa-footer__links a,
+.asa-footer__btn {
   color: var(--asa-bar-text-2);
   text-decoration: none;
 }
 
-.asa-footer__links a:hover {
+.asa-footer__links a:hover,
+.asa-footer__btn:hover {
   color: var(--asa-bar-text);
+}
+
+/* "Write to the organizer" and "Cookie settings" look like the links. */
+.asa-footer__btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 599px) {
+  .asa-footer__links {
+    flex-direction: column;
+    align-items: center;
+  }
 }
 
 .asa-footer__in .asa-footer__bottom {
@@ -453,16 +485,81 @@ a {
   unicode-bidi: isolate;
 }
 
-/* "Write to the organizer": a quiet text button under the seller block and
-   in the footer, and its form as a modal dialog. The organizer's address is
-   never on the page. */
-.asa-seller__write,
-.asa-footer__contact {
+/* "Write to the organizer": a quiet text button under the seller block (the
+   footer's one is a footer link), and its form as a modal dialog. The
+   organizer's address is never on the page. */
+.asa-seller__write {
   margin: 8px 0 0;
 }
 
-.asa-footer__cookies {
-  margin: 8px 0 0;
+/* "My tickets" page (my-tickets.ts). One narrow column, logical properties
+   only, so the same rules serve the right-to-left page. */
+.asa-mytickets {
+  max-width: 560px;
+  margin-inline: auto;
+  padding-block: 24px;
+  overflow-wrap: anywhere;
+}
+
+.asa-mytickets [hidden] {
+  display: none;
+}
+
+.asa-mytickets .asa-button:disabled {
+  background: var(--asa-btn-disabled-bg);
+  color: var(--asa-btn-disabled-text);
+  cursor: default;
+}
+
+.asa-mytickets__form input {
+  min-height: 44px;
+}
+
+.asa-mytickets__captcha {
+  margin-block-end: 12px;
+}
+
+.asa-mytickets__order {
+  margin-block-end: 16px;
+  padding: 16px;
+  border: 1px solid var(--asa-border);
+  border-radius: var(--asa-radius);
+  background: var(--asa-surface);
+}
+
+.asa-mytickets__order h2 {
+  margin-block: 0 8px;
+  font-size: var(--asa-font-size-h2);
+}
+
+.asa-mytickets__order p {
+  margin-block: 0 4px;
+}
+
+.asa-mytickets__number,
+.asa-mytickets__state {
+  color: var(--asa-text-secondary);
+}
+
+.asa-mytickets__tickets {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asa-mytickets__tickets li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--asa-border);
+}
+
+.asa-mytickets__logout {
+  display: block;
+  margin-block-start: 16px;
 }
 
 .asa-cookie {
@@ -932,6 +1029,13 @@ a {
   font-size: 30px;
   font-weight: 700;
   line-height: 1.1;
+}
+
+/* A span across months names both of them, so it is set small enough to
+   wrap inside the date column. */
+.asa-date-row__day.asa-date-row__day--range {
+  font-size: 15px;
+  line-height: 1.3;
 }
 
 .asa-date-row__month {
@@ -1411,6 +1515,50 @@ a {
   .asa-main--poster > .asa-widget-wrap arena-tickets {
     display: block;
     border-radius: var(--asa-radius);
+  }
+}
+
+/* "Buy tickets" bar of a single event page (buy-bar.ts), narrow screens only.
+   Under the cookie banner and the dialogs (1000+); the banner moves up above
+   it. The body reserves its height so the footer's last line stays reachable,
+   also while the bar is hidden, so nothing jumps. */
+.asa-buybar {
+  display: none;
+}
+
+@media (max-width: 999.98px) {
+  :root {
+    --asa-buybar-height: calc(69px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .asa-buybar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    height: var(--asa-buybar-height);
+    padding: 10px var(--asa-gutter) calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--asa-surface);
+    border-top: 1px solid var(--asa-border);
+  }
+
+  .asa-buybar[hidden] {
+    display: none;
+  }
+
+  .asa-buybar__btn {
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+  }
+
+  body:has(.asa-buybar) {
+    padding-bottom: var(--asa-buybar-height);
+  }
+
+  body:has(.asa-buybar:not([hidden])) .asa-cookie {
+    bottom: var(--asa-buybar-height);
   }
 }
 

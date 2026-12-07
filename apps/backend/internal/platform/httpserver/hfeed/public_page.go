@@ -135,6 +135,36 @@ type hostedPromoterPageResponse struct {
 	Promoter *hostedPagePromoterResponse `json:"promoter,omitempty"`
 	// ContactForm is present when the page offers "Write to the organizer".
 	ContactForm *hostedPageContactForm `json:"contact_form,omitempty"`
+	// MyTickets is what the page's "my tickets" screen
+	// ({tickets site}/{org_slug}/my-tickets) needs to request a link. Omitted
+	// when the token lookup fails.
+	MyTickets *hostedPageMyTickets `json:"my_tickets,omitempty"`
+}
+
+// hostedPageMyTickets carries the feed token the "my tickets" link request is
+// sent with (the newest active token of the organization's hosted-page
+// channel, present even with zero events) and the Turnstile site key of the
+// form (the contact form's, omitted when empty).
+type hostedPageMyTickets struct {
+	FeedToken        string `json:"feed_token"`
+	TurnstileSiteKey string `json:"turnstile_site_key,omitempty"`
+}
+
+// myTicketsBlock resolves the my_tickets block of a list page. A lookup
+// failure is logged (a missing token is not) and answers nil: the block must
+// not turn a resolved page into a 500.
+func (h *Handler) myTicketsBlock(ctx context.Context, orgID uuid.UUID) *hostedPageMyTickets {
+	token, err := h.publicFeedQueries.GetHostedPageMyTicketsFeedToken(ctx, orgID)
+	if err != nil || token == "" {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			h.logger.Warn("public_page: my tickets token lookup failed",
+				slog.String("org_id", orgID.String()),
+				slog.String("error", err.Error()),
+			)
+		}
+		return nil
+	}
+	return &hostedPageMyTickets{FeedToken: token, TurnstileSiteKey: h.contactFormSiteKey}
 }
 
 // HandlePublicPage resolves the hosted-page context for an (org_slug,
@@ -371,6 +401,7 @@ func (h *Handler) HandlePublicPromoterPage(w http.ResponseWriter, r *http.Reques
 	if resp.Seller != nil && promoterID != nil {
 		resp.Promoter = &hostedPagePromoterResponse{Name: org.OrgName}
 	}
+	resp.MyTickets = h.myTicketsBlock(ctx, org.OrgID)
 
 	var events []gen.HostedPromoterPageEventRow
 	if promoterID != nil {
