@@ -1365,6 +1365,9 @@ a {
     background: none;
     --arena-seatmap-max-height: max(420px, calc(100vh - 310px));
     --arena-seatmap-fit: content;
+    /* A big hall gets a taller map, so its seats stay readable. */
+    --arena-seatmap-min-seat: 11px;
+    --arena-seatmap-tall-height: calc(100vh - 80px);
   }
 
   /* The widget's own background follows the corners of its frame. */

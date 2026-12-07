@@ -17,7 +17,35 @@ import {
   pointerMid,
   contentBox,
   fitBoxTransform,
+  tallFitHeight,
 } from './pan-zoom.js';
+
+describe('tallFitHeight', () => {
+  const box = { x: 0, y: 0, width: 1000, height: 1000 };
+
+  it('gives the height at which a seat reaches the minimum', () => {
+    // 416px high draws a 22-unit seat at 8.8px; 11px needs scale 0.5.
+    expect(tallFitHeight(box, 1016, 416, 22, 11)).toBe(516);
+  });
+
+  it('is limited by the width', () => {
+    expect(tallFitHeight(box, 466, 416, 22, 11)).toBe(466);
+  });
+
+  it('is null when the seat is big enough already', () => {
+    expect(tallFitHeight(box, 1016, 416, 30, 11)).toBeNull();
+  });
+
+  it('is null when more height cannot help', () => {
+    expect(tallFitHeight(box, 416, 416, 22, 11)).toBeNull();
+  });
+
+  it('is null without a seat size, a minimum or a container', () => {
+    expect(tallFitHeight(box, 1016, 416, 0, 11)).toBeNull();
+    expect(tallFitHeight(box, 1016, 416, 22, 0)).toBeNull();
+    expect(tallFitHeight(box, 0, 0, 22, 11)).toBeNull();
+  });
+});
 
 // ─── Fit to content ───────────────────────────────────────────────────────────
 

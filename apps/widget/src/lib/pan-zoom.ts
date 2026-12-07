@@ -137,6 +137,30 @@ export function fitBoxTransform(box: Box, containerW: number, containerH: number
   return { x: fit.x - box.x * fit.scale, y: fit.y - box.y * fit.scale, scale: fit.scale };
 }
 
+/**
+ * The container height at which a content fit draws a seat `minSeat` pixels
+ * wide (opt-in: --arena-seatmap-min-seat). The width limits the scale, so a
+ * wide hall may stay below `minSeat`. Null when the normal height is enough or
+ * more height cannot help. The caller applies the height ceiling.
+ *
+ * @param seatSize  Seat diameter in canvas units.
+ */
+export function tallFitHeight(
+  box: Box,
+  containerW: number,
+  normalH: number,
+  seatSize: number,
+  minSeat: number,
+  padding = 8,
+): number | null {
+  if (!(seatSize > 0 && minSeat > 0)) return null;
+  const normal = fitTransform(box.width, box.height, containerW, normalH, padding);
+  if (normal === IDENTITY || seatSize * normal.scale >= minSeat) return null;
+  const scale = Math.min(minSeat / seatSize, (containerW - padding * 2) / box.width);
+  const height = Math.ceil(box.height * scale + padding * 2);
+  return height > normalH ? height : null;
+}
+
 // ─── Wheel zoom ───────────────────────────────────────────────────────────────
 
 /**
