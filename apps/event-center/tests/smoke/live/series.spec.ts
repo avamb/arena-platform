@@ -43,6 +43,14 @@ async function apiFind(request: APIRequestContext, role: Role, name: string): Pr
   return found as SeriesRow;
 }
 
+/** Presses Save and waits for the PATCH answer. The status line of the save bar
+ * is on the screen all the time, so its visibility says nothing about the save. */
+async function saveTour(page: Page): Promise<void> {
+  const answer = page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().includes("/series/"));
+  await page.getByTestId("series-save").click();
+  expect((await answer).status(), "PATCH series").toBe(200);
+}
+
 async function eventSeriesId(request: APIRequestContext): Promise<string | null> {
   const res = await request.get(`${base}/events`, { headers: auth("org_admin") });
   expect(res.status(), "GET events").toBe(200);
@@ -86,8 +94,7 @@ test.describe("tours (live, two roles)", () => {
     await page.getByTestId("series-name").fill(RENAMED);
     await page.getByTestId("series-video").fill(VIDEO);
     await page.getByTestId("series-hide-children").check();
-    await page.getByTestId("series-save").click();
-    await expect(page.getByTestId("series-save-status")).toBeVisible();
+    await saveTour(page);
     const saved = await apiFind(request, "org_admin", RENAMED);
     expect(saved.id).toBe(created.id);
     expect(saved.hero_video_url).toBe(VIDEO);
@@ -170,8 +177,7 @@ test.describe("tours (live, two roles)", () => {
     await expect(page.getByTestId("series-heading")).toHaveText(MANAGER_NAME);
     const mine = await apiFind(request, "organizer", MANAGER_NAME);
     await page.getByTestId("series-position").fill("7");
-    await page.getByTestId("series-save").click();
-    await expect(page.getByTestId("series-save-status")).toBeVisible();
+    await saveTour(page);
     const res = await request.get(`${base}/series/${mine.id}`, { headers: auth("organizer") });
     expect(((await res.json()) as { position: number }).position).toBe(7);
   });
