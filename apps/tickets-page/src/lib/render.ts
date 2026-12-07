@@ -12,7 +12,12 @@ import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } 
  * differences and keeps this file free of innerHTML entirely). */
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
+  el.classList.remove(POSTER_LAYOUT_CLASS);
 }
+
+/** On <main> of an event page with a poster: the two-column desktop layout
+ * (style.css, min-width 1000px only). */
+const POSTER_LAYOUT_CLASS = 'asa-main--poster';
 
 /** Preserves every query parameter except none are stripped — used when
  * linking between the promoter page and its event pages so `?lang=` (and
@@ -241,6 +246,7 @@ export function renderEvent(
     img.src = imageURL;
     img.alt = data.event.title;
     hero.appendChild(img);
+    container.classList.add(POSTER_LAYOUT_CLASS);
   }
 
   const heroBody = document.createElement('div');
@@ -314,6 +320,8 @@ export function renderEvent(
   // would print the same picture a second time, cropped.
   if (imageURL) {
     widget.setAttribute('cover', 'hidden');
+    // Beside the poster the seat map must fit the screen: a compact top.
+    widget.setAttribute('layout', 'wide');
   }
   // The page itself draws the gallery, videos, map, other sellers and the
   // photo report below (renderMaterials); the widget must not repeat them.
@@ -337,6 +345,8 @@ export function renderEvent(
   // buyer sees; the title and the date/venue line stay.
   widget.addEventListener('arena:order_paid', () => {
     hero.classList.add('asa-hero--paid');
+    container.classList.remove(POSTER_LAYOUT_CLASS);
+    widget.removeAttribute('layout');
     const reduce =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -976,8 +986,36 @@ export function applyDocumentChrome(
     }
   }
 
+  renderFooterLinks(locale);
+
   const footerText = document.getElementById('asa-footer-text');
   if (footerText) {
-    footerText.textContent = `© ${new Date().getFullYear()} ${t(locale).footerRights}`;
+    footerText.textContent = `© 2019–${new Date().getFullYear()} ArenaSoldOut.com · ABH TEAM OÜ · EU`;
   }
+}
+
+/** The legal and help pages live on arenasoldout.com, which has its own
+ * ru and es versions; every other page language gets the unprefixed one. */
+function renderFooterLinks(locale: PageLocale): void {
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav) return;
+  const s = t(locale);
+  const base = `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+  const links: Array<[string, string]> = [
+    [s.footerTerms, '/legal/terms'],
+    [s.footerPrivacy, '/legal/privacy'],
+    [s.footerDataDeletion, '/legal/data-deletion'],
+    [s.footerSecurity, '/security'],
+    [s.footerHelp, '/help/tickets'],
+  ];
+  nav.replaceChildren(
+    ...links.map(([label, path]) => {
+      const a = document.createElement('a');
+      a.href = base + path;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = label;
+      return a;
+    }),
+  );
 }

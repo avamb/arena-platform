@@ -11,7 +11,12 @@ export interface PageStrings {
   errorTitle: string;
   errorBody: string;
   errorRetry: string;
-  footerRights: string;
+  /** Footer links to the legal and help pages of arenasoldout.com. */
+  footerTerms: string;
+  footerPrivacy: string;
+  footerDataDeletion: string;
+  footerSecurity: string;
+  footerHelp: string;
   /** Cookie banner shown when the organizer measures ads (Meta, Google). */
   cookieText: string;
   cookieAccept: string;
@@ -122,7 +127,11 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     errorTitle: 'Something went wrong',
     errorBody: 'We could not load this event right now. Please try again in a moment.',
     errorRetry: 'Retry',
-    footerRights: 'Arena Sold Out. All rights reserved.',
+    footerTerms: 'Terms and conditions',
+    footerPrivacy: 'Privacy policy',
+    footerDataDeletion: 'Data deletion',
+    footerSecurity: 'Security',
+    footerHelp: 'Buyer help',
     cookieText: 'The organizer uses cookies to measure how its ads (Meta, Google) perform. Nothing is set until you choose.',
     cookieAccept: 'Accept',
     cookieDecline: 'Decline',
@@ -200,7 +209,11 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     errorTitle: 'Что-то пошло не так',
     errorBody: 'Не удалось загрузить событие. Пожалуйста, попробуйте ещё раз через момент.',
     errorRetry: 'Повторить',
-    footerRights: 'Arena Sold Out. Все права защищены.',
+    footerTerms: 'Условия использования',
+    footerPrivacy: 'Политика конфиденциальности',
+    footerDataDeletion: 'Удаление данных',
+    footerSecurity: 'Безопасность',
+    footerHelp: 'Помощь покупателям',
     cookieText: 'Организатор использует cookie, чтобы измерять эффективность своей рекламы (Meta, Google). Пока вы не выберете, ничего не сохраняется.',
     cookieAccept: 'Принять',
     cookieDecline: 'Отклонить',
@@ -278,7 +291,11 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     errorTitle: 'Něco se pokazilo',
     errorBody: 'Akci se nepodařilo načíst. Zkuste to prosím za chvíli znovu.',
     errorRetry: 'Zkusit znovu',
-    footerRights: 'Arena Sold Out. Všechna práva vyhrazena.',
+    footerTerms: 'Obchodní podmínky',
+    footerPrivacy: 'Zásady ochrany osobních údajů',
+    footerDataDeletion: 'Smazání údajů',
+    footerSecurity: 'Bezpečnost',
+    footerHelp: 'Pomoc pro kupující',
     cookieText: 'Pořadatel používá soubory cookie k měření výkonu své reklamy (Meta, Google). Dokud nevyberete, nic se neukládá.',
     cookieAccept: 'Přijmout',
     cookieDecline: 'Odmítnout',
@@ -356,7 +373,11 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     errorTitle: 'משהו השתבש',
     errorBody: 'לא הצלחנו לטעון את האירוע כרגע. נסו שוב בעוד רגע.',
     errorRetry: 'נסו שוב',
-    footerRights: 'Arena Sold Out. כל הזכויות שמורות.',
+    footerTerms: 'תנאי שימוש',
+    footerPrivacy: 'מדיניות פרטיות',
+    footerDataDeletion: 'מחיקת נתונים',
+    footerSecurity: 'אבטחה',
+    footerHelp: 'עזרה לקונים',
     cookieText: 'המארגן משתמש בעוגיות כדי למדוד את ביצועי הפרסום שלו (Meta, Google). שום דבר לא נשמר עד שתבחרו.',
     cookieAccept: 'אישור',
     cookieDecline: 'דחייה',
@@ -434,7 +455,11 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     errorTitle: 'Algo salió mal',
     errorBody: 'No pudimos cargar este evento en este momento. Inténtalo de nuevo en un momento.',
     errorRetry: 'Reintentar',
-    footerRights: 'Arena Sold Out. Todos los derechos reservados.',
+    footerTerms: 'Términos y condiciones',
+    footerPrivacy: 'Política de privacidad',
+    footerDataDeletion: 'Eliminación de datos',
+    footerSecurity: 'Seguridad',
+    footerHelp: 'Ayuda al comprador',
     cookieText: 'El organizador usa cookies para medir el rendimiento de su publicidad (Meta, Google). No se guarda nada hasta que elijas.',
     cookieAccept: 'Aceptar',
     cookieDecline: 'Rechazar',

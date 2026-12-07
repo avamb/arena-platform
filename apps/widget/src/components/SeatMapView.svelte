@@ -31,6 +31,10 @@
   import {
     IDENTITY,
     fitTransform,
+    fitBoxTransform,
+    contentBox,
+    type Box,
+    type DrawnBox,
     wheelZoom,
     pan,
     pinchZoom,
@@ -84,9 +88,11 @@
     apiBase?: string;
     /** Drawn at the bottom of the map ONLY while it is expanded to full screen (the cart bar). */
     footer?: Snippet;
+    /** Told when the full screen view opens and closes (also when the map goes away while open). */
+    onExpandedChange?: (expanded: boolean) => void;
   }
 
-  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), heldKeys = new Set(), pendingKeys = new Set(), holdDraw = null, onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '', footer }: Props = $props();
+  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), heldKeys = new Set(), pendingKeys = new Set(), holdDraw = null, onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '', footer, onExpandedChange }: Props = $props();
 
   // ── i18n ────────────────────────────────────────────────────────────────────
   const t = $derived(getCheckoutI18n(locale));
@@ -262,10 +268,56 @@
 
   // ── Fit/reset ───────────────────────────────────────────────────────────────
 
+  /** The host page asks to fit the drawn plan, not the whole canvas. */
+  function wantsContentFit(): boolean {
+    return !!svgContainer && getComputedStyle(svgContainer).getPropertyValue('--arena-seatmap-fit').trim() === 'content';
+  }
+
+  /** Box of the drawn plan in canvas units, or null (no getBBox, nothing drawn). */
+  function drawnPlanBox(): Box | null {
+    const root = svgContainer?.querySelector<SVGSVGElement>('.seat-map-inner > svg');
+    if (!root) return null;
+    const boxes: DrawnBox[] = [];
+    try {
+      // Screen matrices of both ends: the CSS pan/zoom of the wrapper cancels out.
+      const toCanvas = root.getScreenCTM?.()?.inverse();
+      for (const el of root.querySelectorAll<SVGGraphicsElement>(
+        'circle, ellipse, rect, line, polyline, polygon, path, text, image, use',
+      )) {
+        if (el.closest('defs, clipPath, mask, marker, pattern, symbol')) continue;
+        const b = el.getBBox();
+        const own = el.getScreenCTM?.();
+        const m = toCanvas && own ? toCanvas.multiply(own) : null;
+        let { x, y, width, height } = b;
+        if (m && (width > 0 || height > 0)) {
+          const xs: number[] = [];
+          const ys: number[] = [];
+          for (const [px, py] of [[x, y], [x + width, y], [x, y + height], [x + width, y + height]] as const) {
+            xs.push(m.a * px + m.c * py + m.e);
+            ys.push(m.b * px + m.d * py + m.f);
+          }
+          x = Math.min(...xs);
+          y = Math.min(...ys);
+          width = Math.max(...xs) - x;
+          height = Math.max(...ys) - y;
+        }
+        boxes.push({ x, y, width, height, rect: el.localName === 'rect' });
+      }
+    } catch {
+      return null;
+    }
+    return contentBox(boxes, canvasW, canvasH);
+  }
+
   function applyFit(): void {
     if (!svgContainer) return;
     hideSeatCard();
     const { offsetWidth: w, offsetHeight: h } = svgContainer;
+    const box = !rotated && wantsContentFit() ? drawnPlanBox() : null;
+    if (box) {
+      transform = fitBoxTransform(box, w, h);
+      return;
+    }
     // A rotated plan is canvasH wide and canvasW tall on the screen.
     transform = rotated ? fitTransform(canvasH, canvasW, w, h) : fitTransform(canvasW, canvasH, w, h);
   }
@@ -291,6 +343,12 @@
   let scrollLocked = false;
   let pushedState = false;
   let fsEntered = false;
+
+  $effect(() => {
+    if (!expanded) return;
+    onExpandedChange?.(true);
+    return () => onExpandedChange?.(false);
+  });
 
   // The rotate button is offered for a wide plan on a portrait screen only.
   const canRotate = $derived(expanded && canvasW > canvasH && vpPortrait);
@@ -756,6 +814,8 @@
         startPoller(sessionId);
         // Auto-fit after schema loads.
         if (svgContainer) applyFit();
+        // A content fit measures the plan, which is in the DOM only after a tick.
+        if (wantsContentFit()) void tick().then(applyFit);
       }
     });
 
