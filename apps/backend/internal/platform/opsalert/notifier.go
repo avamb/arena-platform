@@ -13,9 +13,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 )
@@ -263,13 +265,13 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return fmt.Errorf("build request: %w", stripURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("do request: %w", err)
+		return fmt.Errorf("do request: %w", stripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -313,3 +315,14 @@ var (
 	_ Notifier = (*TelegramNotifier)(nil)
 	_ Notifier = (*noopNotifier)(nil)
 )
+
+// stripURL returns the error a *url.Error wraps, without its URL: the
+// request URL carries the bot token in its path, and net/http puts the whole
+// URL into the text of every transport error.
+func stripURL(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+	return err
+}

@@ -403,8 +403,7 @@ func (r *runner) checkWorkerDeadLetters(ctx context.Context) error {
 	defer rows.Close()
 
 	var ids []string
-	var lastTS time.Time
-	var lastID string
+	var batch []feedRow
 	count := 0
 	for rows.Next() {
 		var rowID, jobType string
@@ -415,30 +414,22 @@ func (r *runner) checkWorkerDeadLetters(ctx context.Context) error {
 			return fmt.Errorf("dead_letter_worker_jobs: scan: %w", err)
 		}
 		count++
-		lastTS, lastID = failedAt, rowID
+		rowTS := failedAt
 		errText := ""
 		if lastError != nil {
 			errText = opsalert.Truncate(opsalert.ScrubEmails(*lastError), 200)
 		}
+		row := feedRow{ts: rowTS, id: rowID}
 		if count <= digestThreshold {
-			if err := r.notifier.Send(ctx, formatDeadLetterMessage("worker_jobs", rowID, jobType, errText)); err != nil {
-				r.logger.Warn("ops.watchdog: dead-letter notify failed", "error", err.Error())
-			}
+			row.msg = formatDeadLetterMessage("worker_jobs", rowID, jobType, errText)
 		}
+		batch = append(batch, row)
 		ids = append(ids, rowID)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("dead_letter_worker_jobs: iterate: %w", err)
 	}
-	if count == 0 {
-		return nil
-	}
-	if count > digestThreshold {
-		if err := r.notifier.Send(ctx, formatDeadLetterDigest("worker_jobs", count, ids)); err != nil {
-			r.logger.Warn("ops.watchdog: dead-letter digest notify failed", "error", err.Error())
-		}
-	}
-	return r.saveCursor(ctx, cursorDeadLetterWorker, lastTS, lastID)
+	return r.deliverFeed(ctx, cursorDeadLetterWorker, batch, func() string { return formatDeadLetterDigest("worker_jobs", count, ids) })
 }
 
 func (r *runner) checkOutboxDeadLetters(ctx context.Context) error {
@@ -461,8 +452,7 @@ func (r *runner) checkOutboxDeadLetters(ctx context.Context) error {
 	defer rows.Close()
 
 	var ids []string
-	var lastTS time.Time
-	var lastID string
+	var batch []feedRow
 	count := 0
 	for rows.Next() {
 		var rowID, eventType string
@@ -472,30 +462,22 @@ func (r *runner) checkOutboxDeadLetters(ctx context.Context) error {
 			return fmt.Errorf("dead_letter_outbox_events: scan: %w", err)
 		}
 		count++
-		lastTS, lastID = deadAt, rowID
+		rowTS := deadAt
 		errText := ""
 		if lastError != nil {
 			errText = opsalert.Truncate(opsalert.ScrubEmails(*lastError), 200)
 		}
+		row := feedRow{ts: rowTS, id: rowID}
 		if count <= digestThreshold {
-			if err := r.notifier.Send(ctx, formatDeadLetterMessage("outbox_events", rowID, eventType, errText)); err != nil {
-				r.logger.Warn("ops.watchdog: dead-letter notify failed", "error", err.Error())
-			}
+			row.msg = formatDeadLetterMessage("outbox_events", rowID, eventType, errText)
 		}
+		batch = append(batch, row)
 		ids = append(ids, rowID)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("dead_letter_outbox_events: iterate: %w", err)
 	}
-	if count == 0 {
-		return nil
-	}
-	if count > digestThreshold {
-		if err := r.notifier.Send(ctx, formatDeadLetterDigest("outbox_events", count, ids)); err != nil {
-			r.logger.Warn("ops.watchdog: dead-letter digest notify failed", "error", err.Error())
-		}
-	}
-	return r.saveCursor(ctx, cursorDeadLetterOutbox, lastTS, lastID)
+	return r.deliverFeed(ctx, cursorDeadLetterOutbox, batch, func() string { return formatDeadLetterDigest("outbox_events", count, ids) })
 }
 
 func (r *runner) checkDeliveryFailures(ctx context.Context) error {
@@ -520,8 +502,7 @@ func (r *runner) checkDeliveryFailures(ctx context.Context) error {
 	defer rows.Close()
 
 	var ids []string
-	var lastTS time.Time
-	var lastID string
+	var batch []feedRow
 	count := 0
 	for rows.Next() {
 		var rowID, ticketID string
@@ -531,30 +512,22 @@ func (r *runner) checkDeliveryFailures(ctx context.Context) error {
 			return fmt.Errorf("dead_letter_delivery_jobs: scan: %w", err)
 		}
 		count++
-		lastTS, lastID = updatedAt, rowID
+		rowTS := updatedAt
 		errText := ""
 		if lastError != nil {
 			errText = opsalert.Truncate(opsalert.ScrubEmails(*lastError), 200)
 		}
+		row := feedRow{ts: rowTS, id: rowID}
 		if count <= digestThreshold {
-			if err := r.notifier.Send(ctx, formatDeadLetterMessage("delivery_jobs (ticket email)", rowID, "ticket:"+ticketID, errText)); err != nil {
-				r.logger.Warn("ops.watchdog: dead-letter notify failed", "error", err.Error())
-			}
+			row.msg = formatDeadLetterMessage("delivery_jobs (ticket email)", rowID, "ticket:"+ticketID, errText)
 		}
+		batch = append(batch, row)
 		ids = append(ids, rowID)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("dead_letter_delivery_jobs: iterate: %w", err)
 	}
-	if count == 0 {
-		return nil
-	}
-	if count > digestThreshold {
-		if err := r.notifier.Send(ctx, formatDeadLetterDigest("delivery_jobs", count, ids)); err != nil {
-			r.logger.Warn("ops.watchdog: dead-letter digest notify failed", "error", err.Error())
-		}
-	}
-	return r.saveCursor(ctx, cursorDeadLetterDelivery, lastTS, lastID)
+	return r.deliverFeed(ctx, cursorDeadLetterDelivery, batch, func() string { return formatDeadLetterDigest("delivery_jobs", count, ids) })
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -629,8 +602,7 @@ func (r *runner) checkRefundsFeed(ctx context.Context) error {
 	defer rows.Close()
 
 	count := 0
-	var lastTS time.Time
-	var lastID string
+	var batch []feedRow
 	for rows.Next() {
 		var rowID, orgName, currency, settlement, state string
 		var amount int64
@@ -639,25 +611,17 @@ func (r *runner) checkRefundsFeed(ctx context.Context) error {
 			return fmt.Errorf("refunds_feed: scan: %w", err)
 		}
 		count++
-		lastTS, lastID = requestedAt, rowID
+		rowTS := requestedAt
+		row := feedRow{ts: rowTS, id: rowID}
 		if count <= digestThreshold {
-			if err := r.notifier.Send(ctx, formatRefundMessage(orgName, amount, currency, settlement, state)); err != nil {
-				r.logger.Warn("ops.watchdog: refund notify failed", "error", err.Error())
-			}
+			row.msg = formatRefundMessage(orgName, amount, currency, settlement, state)
 		}
+		batch = append(batch, row)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("refunds_feed: iterate: %w", err)
 	}
-	if count == 0 {
-		return nil
-	}
-	if count > digestThreshold {
-		if err := r.notifier.Send(ctx, formatRefundDigest(count)); err != nil {
-			r.logger.Warn("ops.watchdog: refund digest notify failed", "error", err.Error())
-		}
-	}
-	return r.saveCursor(ctx, cursorRefundsFeed, lastTS, lastID)
+	return r.deliverFeed(ctx, cursorRefundsFeed, batch, func() string { return formatRefundDigest(count) })
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -717,4 +681,50 @@ func (r *runner) checkHeartbeat(ctx context.Context) error {
 	}
 
 	return r.saveCursor(ctx, cursorHeartbeat, now, "")
+}
+
+// feedRow is one row of a cursor-based feed (dead letters, refunds) waiting
+// to be reported: its position and, for the first digestThreshold rows, the
+// message that reports it.
+type feedRow struct {
+	ts  time.Time
+	id  string
+	msg string
+}
+
+// deliverFeed reports rows in order (the first digestThreshold one by one,
+// then one digest when there are more) and moves the cursor only up to what
+// Telegram accepted. After the first failed send it stops: the rest stays
+// behind the cursor and goes out on the next pass. Nothing confirmed, no
+// cursor move.
+func (r *runner) deliverFeed(ctx context.Context, cursorKey string, rows []feedRow, digest func() string) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var last *feedRow
+	for i := range rows {
+		if i >= digestThreshold {
+			break
+		}
+		if err := r.engine.SendConfirmed(ctx, rows[i].msg); err != nil {
+			r.logger.Warn("ops.watchdog: feed notify failed, will retry next pass", "cursor", cursorKey, "error", err.Error())
+			return r.advanceTo(ctx, cursorKey, last)
+		}
+		last = &rows[i]
+	}
+	if len(rows) > digestThreshold {
+		if err := r.engine.SendConfirmed(ctx, digest()); err != nil {
+			r.logger.Warn("ops.watchdog: feed digest notify failed, will retry next pass", "cursor", cursorKey, "error", err.Error())
+			return r.advanceTo(ctx, cursorKey, last)
+		}
+		last = &rows[len(rows)-1]
+	}
+	return r.advanceTo(ctx, cursorKey, last)
+}
+
+func (r *runner) advanceTo(ctx context.Context, cursorKey string, last *feedRow) error {
+	if last == nil {
+		return nil
+	}
+	return r.saveCursor(ctx, cursorKey, last.ts, last.id)
 }
