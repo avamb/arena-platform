@@ -21922,6 +21922,9 @@ type ShopOrder struct {
 	// Payment The payment, or null when the order has none.
 	Payment *ShopOrderPayment `json:"payment"`
 
+	// RefundInProgress True while a refund keeps the goods on the shelf: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`), or the order is parked in `manual_review` and has any refund that was not refused. Resolve `fulfil`, ship and the `handed_over` step then answer 409 `shop.refund_in_progress`. A "Refer a friend" cashback never counts. Only the answers about one order carry it; the list leaves it out.
+	RefundInProgress *bool `json:"refund_in_progress,omitempty"`
+
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
 	RefundedMinor int64 `json:"refunded_minor"`
 

@@ -657,6 +657,22 @@ func (q *Queries) SumShopPaymentRefunds(ctx context.Context, paymentIntentID uui
 	return accepted, live, err
 }
 
+const countShopPaymentOpenRefunds = `-- name: CountShopPaymentOpenRefunds :one
+SELECT count(*) FILTER (WHERE state IN ('requested', 'approved', 'provider_pending', 'manual_review')),
+       count(*) FILTER (WHERE state = 'succeeded')
+FROM   refunds
+WHERE  payment_intent_id = $1 AND origin <> 'referral_cashback'`
+
+// CountShopPaymentOpenRefunds counts a payment's refunds of the goods (a
+// "Refer a friend" cashback, origin referral_cashback, is left out): pending
+// is every refund not settled yet (requested, approved, provider_pending,
+// manual_review), succeeded every refund that returned its money. Failed and
+// rejected refunds count in neither.
+func (q *Queries) CountShopPaymentOpenRefunds(ctx context.Context, paymentIntentID uuid.UUID) (pending, succeeded int64, err error) {
+	err = q.db.QueryRow(ctx, countShopPaymentOpenRefunds, paymentIntentID).Scan(&pending, &succeeded)
+	return pending, succeeded, err
+}
+
 const sumShopPaymentCashback = `-- name: SumShopPaymentCashback :one
 SELECT COALESCE(sum(amount), 0)::bigint
 FROM   refunds

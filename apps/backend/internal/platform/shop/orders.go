@@ -24,6 +24,11 @@ type OrderView struct {
 	// Events is the history of the delivery steps, oldest first. Only the
 	// single-order answers read it; a list leaves it nil.
 	Events []gen.ShopOrderEventRow
+	// RefundInProgress tells that a refund keeps the goods on the shelf
+	// (refundHolds): fulfil, handed_over and ship answer 409
+	// shop.refund_in_progress. Only the single-order answers read it; a list
+	// leaves it nil.
+	RefundInProgress *bool
 }
 
 func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (OrderView, error) {
@@ -35,7 +40,11 @@ func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) 
 	if err != nil {
 		return OrderView{}, err
 	}
-	v := OrderView{ShopOrderRow: o, Items: items, Events: events}
+	held, err := refundHolds(ctx, q, o)
+	if err != nil {
+		return OrderView{}, err
+	}
+	v := OrderView{ShopOrderRow: o, Items: items, Events: events, RefundInProgress: &held}
 	if o.PaymentIntentID != nil {
 		pi, err := q.GetPaymentIntentByID(ctx, *o.PaymentIntentID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -586,6 +595,41 @@ func requireSucceededPayment(ctx context.Context, q *gen.Queries, o gen.ShopOrde
 	if state != "succeeded" {
 		return newErr(http.StatusConflict, "shop.payment_unconfirmed",
 			"the payment of this order is "+state+", not succeeded; settle the payment before shipping")
+	}
+	return nil
+}
+
+// refundHolds tells whether a refund of the order keeps its goods on the
+// shelf: a refund of the goods that is not settled yet (the money may still
+// go back), or, for an order parked in manual_review, any refund of the goods
+// that was not refused. A "Refer a friend" cashback never holds the goods. A
+// paid order whose partial refund has SUCCEEDED still ships (SA-10).
+func refundHolds(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (bool, error) {
+	if o.PaymentIntentID == nil {
+		return false, nil
+	}
+	pending, succeeded, err := q.CountShopPaymentOpenRefunds(ctx, *o.PaymentIntentID)
+	if err != nil {
+		return false, err
+	}
+	if pending > 0 {
+		return true, nil
+	}
+	return o.Status == StatusManualReview && succeeded > 0, nil
+}
+
+// requireNoRefundHold refuses with 409 shop.refund_in_progress while
+// refundHolds. Call it under the order's row lock: every refund writer takes
+// the payment's refund lock and then that row lock (Refund), so no refund
+// starts between the check and the goods leaving the shelf.
+func requireNoRefundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) error {
+	held, err := refundHolds(ctx, q, o)
+	if err != nil {
+		return err
+	}
+	if held {
+		return newErr(http.StatusConflict, "shop.refund_in_progress",
+			"a refund of this order is in progress; the goods stay on the shelf until the provider settles it")
 	}
 	return nil
 }
