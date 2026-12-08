@@ -111,6 +111,18 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
+	// Every command that writes to the schema runs under one advisory lock,
+	// so two concurrent runs serialize (the second waits, then finds nothing
+	// pending).
+	switch sub {
+	case "up", "down", "redo", "reset", "up-to", "down-to":
+		release, lockErr := acquireMigrateLock(ctx, db, logger)
+		if lockErr != nil {
+			return lockErr
+		}
+		defer release()
+	}
+
 	start := time.Now()
 	beforeVersion, _ := goose.GetDBVersionContext(ctx, db) //nolint:errcheck // diagnostic
 
