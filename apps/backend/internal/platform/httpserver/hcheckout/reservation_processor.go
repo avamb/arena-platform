@@ -94,8 +94,9 @@ func NewReservationProcessor(pool TxStarter, queries *gen.Queries, logger *slog.
 
 // WithCheckoutQueries sets an optional *gen.Queries instance for cascading
 // checkout session expiry when a reservation expires (feature #132).
-// When set, expireReservation will call ExpireCheckoutSession for each open
-// checkout session linked to the expired reservation.
+// When set, expireReservation expires every open checkout session linked to
+// the reservation inside its own transaction (task 20); q itself is only the
+// on/off switch, the statements run on that transaction.
 func (p *ReservationProcessor) WithCheckoutQueries(q *gen.Queries) *ReservationProcessor {
 	p.checkoutQueries = q
 	return p
@@ -224,6 +225,27 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		return nil
 	}
 
+	// Expire the hold's checkouts in THIS transaction, before any place is
+	// released (task 20): a checkout left pricing_confirmed on freed places
+	// could later be completed by a payment. Lock order as in holdclose:
+	// reservations, checkout_sessions, then sessions/seats/ledger. A failure
+	// rolls everything back and the next pass retries. checkoutQueries only
+	// switches the cascade on; the statements run on this transaction.
+	if p.checkoutQueries != nil {
+		checkouts, err := q.LockCheckoutSessionsOfReservation(ctx, r.ID)
+		if err != nil {
+			return fmt.Errorf("expire: lock checkout sessions: %w", err)
+		}
+		for _, c := range checkouts {
+			if c.State == "completed" || c.State == "abandoned" || c.State == "expired" {
+				continue
+			}
+			if _, err := q.ExpireCheckoutSession(ctx, c.ID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("expire: checkout session %s: %w", c.ID, err)
+			}
+		}
+	}
+
 	// Release held seats (seated / hybrid reservations) atomically with the
 	// state transition. GA-only reservations have no reservation_seats rows,
 	// so this is a cheap no-op for them. A seat-release failure is non-fatal
@@ -286,35 +308,6 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		slog.String("session_id", r.SessionID.String()),
 		slog.Int("quantity", int(r.Quantity)),
 	)
-
-	// ── Cascade expiry to linked checkout sessions (feature #132) ────────────
-	// This is best-effort: checkout sessions for an expired reservation should
-	// also be expired, but a failure here must not cause the reservation itself
-	// to be re-processed.
-	if p.checkoutQueries != nil {
-		sessions, err := p.checkoutQueries.ListCheckoutSessionsByReservation(ctx, r.ID)
-		if err != nil {
-			p.logger.Warn("reservation_processor: list checkout sessions failed (non-fatal)",
-				slog.String("reservation_id", r.ID.String()),
-				slog.String("error", err.Error()),
-			)
-		} else {
-			for _, cs := range sessions {
-				if _, err := p.checkoutQueries.ExpireCheckoutSession(ctx, cs.ID); err != nil {
-					p.logger.Warn("reservation_processor: expire checkout session failed (non-fatal)",
-						slog.String("checkout_session_id", cs.ID.String()),
-						slog.String("reservation_id", r.ID.String()),
-						slog.String("error", err.Error()),
-					)
-				} else {
-					p.logger.Info("reservation_processor: checkout session expired",
-						slog.String("checkout_session_id", cs.ID.String()),
-						slog.String("reservation_id", r.ID.String()),
-					)
-				}
-			}
-		}
-	}
 
 	return nil
 }
