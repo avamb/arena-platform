@@ -20,11 +20,11 @@
 //	            platform records an OUTSTANDING OBLIGATION and performs
 //	            no financial operation. It must never read as done.
 //	automatic — the operator confirms the amount (full or partial) and
-//	            the platform creates a refunds row AFTER the cancellation
-//	            transaction commits. A provider/refund failure leaves the
-//	            ticket cancelled and the seat on sale — it surfaces as a
-//	            retryable financial task, never as a rolled-back
-//	            cancellation.
+//	            the platform books a refunds row IN the cancellation
+//	            transaction, under the payment's refund lock. A refund
+//	            that cannot be booked (no budget left, a scanned ticket)
+//	            refuses the whole request: the ticket stays active. The
+//	            provider call itself happens later (refund engine).
 //
 // # Seat state machine (owner-confirmed)
 //
@@ -86,10 +86,10 @@ type cancelTicketResponse struct {
 	// Refund reports the financial consequence for refund_mode=automatic:
 	// nil for none/manual. state mirrors the refunds row.
 	Refund *cancelRefundSummary `json:"refund"`
-	// RefundTaskFailed is true when refund_mode=automatic was requested
-	// but the refunds row could not be created/advanced. The ticket IS
-	// cancelled and the seat IS released — the money side must be
-	// retried via POST /v1/refunds (retryable financial task).
+	// RefundTaskFailed is always false. The refund of refund_mode=automatic
+	// is booked in the cancellation transaction, so a refund that cannot be
+	// booked fails the whole request and nothing is cancelled. The field
+	// stays in the answer for clients that read it.
 	RefundTaskFailed bool `json:"refund_task_failed"`
 }
 
@@ -154,9 +154,9 @@ func (h *Handler) HandleCancelTicket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// For refund_mode=automatic resolve the payment intent up front so a
-	// misconfigured request fails BEFORE the cancellation commits. The
-	// actual refund creation happens after commit — a provider problem
-	// must never roll back the cancellation.
+	// misconfigured request fails before anything is written. The refund
+	// row itself is booked in the cancellation transaction below, under
+	// the payment's refund lock, with the budget checked once more there.
 	var refundIntent *gen.PaymentIntentRow
 	var refundAmount int64
 	if req.RefundMode == RefundModeAutomatic {
@@ -170,12 +170,14 @@ func (h *Handler) HandleCancelTicket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── The cancellation transaction ─────────────────────────────────────
-	// Everything inventory- and gate-related happens here, atomically,
-	// and none of it is conditional on the money. The body lives in the
-	// exported CancelTicketTx so non-HTTP callers (the Bil24 gateway's
-	// REFUND_TICKET, feature #509) run the identical transaction.
+	// Everything inventory- and gate-related happens here, atomically. The
+	// body lives in the exported CancelTicketInTx so non-HTTP callers (the
+	// Bil24 gateway's REFUND_TICKET, feature #509) run the identical steps.
+	// For refund_mode=automatic the refund row the operator asked for is
+	// booked in the SAME transaction: a ticket is never cancelled without
+	// it, and a refused refund leaves the ticket active.
 	actor, _ := auth.ActorFromContext(ctx)
-	outcome, cancelErr := h.CancelTicketTx(ctx, CancelTicketParams{
+	outcome, summary, cancelErr := h.cancelWithRefundTx(ctx, CancelTicketParams{
 		TicketID:     id,
 		Reason:       req.Reason,
 		RefundMode:   req.RefundMode,
@@ -183,7 +185,7 @@ func (h *Handler) HandleCancelTicket(w http.ResponseWriter, r *http.Request) {
 		ActorType:    "user",
 		ActorID:      actor.ID,
 		ScanGuard:    true,
-	})
+	}, refundIntent, refundAmount)
 	if cancelErr != nil {
 		httputil.WriteJSON(w, cancelErr.Status, httputil.ErrorEnvelope(
 			cancelErr.Code, cancelErr.Message, r,
@@ -194,26 +196,14 @@ func (h *Handler) HandleCancelTicket(w http.ResponseWriter, r *http.Request) {
 	release := outcome.Release
 	capacityRestored := outcome.CapacityRestored
 
-	// ── The money — strictly after the inventory committed ──────────────
 	resp := cancelTicketResponse{
 		Ticket:           TicketFromRow(cancelled),
 		SeatReleased:     release.SeatReleased,
 		GAUnitReleased:   release.GAUnitReleased,
 		CapacityRestored: capacityRestored,
+		Refund:           summary,
 	}
 	switch req.RefundMode {
-	case RefundModeAutomatic:
-		summary, updatedTicket, refundErr := h.createAutomaticRefund(ctx, cancelled, refundIntent, refundAmount, req.Reason)
-		if refundErr != nil {
-			h.logger.Error("ticket.cancel: automatic refund task failed — ticket stays cancelled, retry the refund",
-				slog.String("ticket_id", cancelled.ID.String()),
-				slog.String("error", refundErr.Error()),
-			)
-			resp.RefundTaskFailed = true
-		} else {
-			resp.Refund = summary
-			resp.Ticket = TicketFromRow(updatedTicket)
-		}
 	case RefundModeManual:
 		// Outstanding obligation: record the date the obligation was
 		// taken. refund_price stays NULL — the platform does not know
@@ -328,100 +318,131 @@ func (h *Handler) resolveAutomaticRefundTarget(
 	return succeeded, *amount, "", ""
 }
 
-// createAutomaticRefund creates the refunds row for an automatic-mode
-// cancellation and records the linkage on the ticket. Runs strictly
-// AFTER the cancellation transaction committed; any failure here is a
-// retryable financial task, never a rollback trigger.
-func (h *Handler) createAutomaticRefund(
-	ctx context.Context,
-	ticket gen.TicketRow,
-	intent *gen.PaymentIntentRow,
-	amount int64,
-	reason string,
-) (*cancelRefundSummary, gen.TicketRow, error) {
-	if intent == nil || h.reservationQueries == nil {
-		return nil, ticket, errors.New("no payment intent resolved for automatic refund")
-	}
-	requestedBy := "ticket.cancel:" + ticket.ID.String()
-	refund, err := h.insertAutomaticRefund(ctx, intent, ticket.ID, amount, reason, requestedBy)
-	if err != nil {
-		return nil, ticket, err
-	}
-	now := time.Now().UTC()
-	updated, recErr := h.ticketQueries.SetTicketRefundRecord(ctx, ticket.ID, &refund.ID, &now, &amount)
-	if recErr != nil {
-		// The refunds row exists; the ticket linkage is best-effort.
-		h.logger.Warn("ticket.cancel: refund record on ticket failed",
-			slog.String("ticket_id", ticket.ID.String()),
-			slog.String("refund_id", refund.ID.String()),
-			slog.String("error", recErr.Error()),
-		)
-		updated = ticket
-	}
-	return &cancelRefundSummary{
-		ID:       refund.ID.String(),
-		State:    refund.State,
-		Amount:   refund.Amount,
-		Currency: refund.Currency,
-	}, updated, nil
-}
-
 // errAutomaticRefundExceeds: the payment has no room left for this refund.
 var errAutomaticRefundExceeds = errors.New("automatic refund would exceed the payment")
 
-// errAutomaticRefundScanned: the ticket was scanned and its exception is no
-// longer live.
+// errAutomaticRefundScanned: the ticket was scanned at the gate; an
+// automatic refund never takes a superadmin's exception.
 var errAutomaticRefundScanned = errors.New("automatic refund refused: the ticket was scanned at the gate")
 
-// insertAutomaticRefund writes the requested refund under the payment's
-// refund lock (refunds.LockPayment), with the same budget check every
-// other refund writer runs, so it can never race the refund engine or
-// refund.sweep into an over-refund (PAY-03 review). Without a pool (unit
-// tests) it falls back to the plain insert. The refund is marked with the
-// ticket it speaks for (refunds.cancelled_ticket_id) in the same
-// transaction: the refund engine reads that marker, never requested_by,
-// which a POST /v1/refunds client controls (PAY-03 fifth review, M-4).
-func (h *Handler) insertAutomaticRefund(ctx context.Context, intent *gen.PaymentIntentRow, ticketID uuid.UUID, amount int64, reason, requestedBy string) (gen.RefundRow, error) {
-	if h.pool == nil {
-		return h.reservationQueries.InsertRefund(ctx, intent.ID, intent.OrgID, amount, intent.Currency, &reason, &requestedBy)
+// cancelWithRefundTx runs the operator cancellation in ONE transaction. For
+// refund_mode=automatic (intent non-nil) it takes the payment's refund lock
+// FIRST — every refund writer locks the payment before the sessions row —
+// then cancels the ticket and books the refund under that lock
+// (recordAutomaticRefundTx). Any refusal rolls the whole cancellation back.
+func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, intent *gen.PaymentIntentRow, amount int64) (CancelTicketOutcome, *cancelRefundSummary, *CancelTicketError) {
+	if h.ticketQueries == nil || h.pool == nil {
+		return CancelTicketOutcome{}, nil, &CancelTicketError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "dependency.database_unavailable",
+			Message: "database is not available",
+		}
 	}
-	return h.insertAutomaticRefundTx(ctx, intent, ticketID, amount, reason, requestedBy)
-}
-
-func (h *Handler) insertAutomaticRefundTx(ctx context.Context, intent *gen.PaymentIntentRow, ticketID uuid.UUID, amount int64, reason, requestedBy string) (gen.RefundRow, error) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return gen.RefundRow{}, err
+		return CancelTicketOutcome{}, nil, &CancelTicketError{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "dependency.database_unavailable",
+			Message: "failed to begin transaction",
+			Err:     err,
+		}
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := refunds.LockPayment(ctx, tx, intent.ID); err != nil {
-		return gen.RefundRow{}, err
+
+	if intent != nil {
+		if err := refunds.LockPayment(ctx, tx, intent.ID); err != nil {
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusServiceUnavailable,
+				Code: refunds.CodeEngineUnavailable, Message: "the payment could not be locked; try again", Err: err}
+		}
+	}
+
+	out, cerr := h.CancelTicketInTx(ctx, tx, p)
+	if cerr != nil {
+		return CancelTicketOutcome{}, nil, cerr
+	}
+
+	var summary *cancelRefundSummary
+	if intent != nil {
+		requestedBy := "ticket.cancel:" + out.Ticket.ID.String()
+		refund, updated, rerr := h.recordAutomaticRefundTx(ctx, tx, intent, out.Ticket.ID, amount, p.Reason, requestedBy)
+		switch {
+		case errors.Is(rerr, errAutomaticRefundExceeds):
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusUnprocessableEntity,
+				Code:    "ticket.refund_amount_exceeds_refundable",
+				Message: "refund_amount exceeds the remaining refundable balance of the order's payment"}
+		case errors.Is(rerr, errAutomaticRefundScanned):
+			e := refunds.ScannedRefusal(out.Ticket.ID)
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message}
+		case rerr != nil:
+			h.logger.Error("ticket.cancel: automatic refund record failed",
+				slog.String("ticket_id", out.Ticket.ID.String()), slog.String("error", rerr.Error()))
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusInternalServerError,
+				Code: "ticket.refund_record_failed", Message: "failed to record the refund", Err: rerr}
+		}
+		out.Ticket = updated
+		summary = &cancelRefundSummary{
+			ID:       refund.ID.String(),
+			State:    refund.State,
+			Amount:   refund.Amount,
+			Currency: refund.Currency,
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return CancelTicketOutcome{}, nil, &CancelTicketError{
+			Status:  http.StatusInternalServerError,
+			Code:    "ticket.commit_failed",
+			Message: "failed to commit cancellation",
+			Err:     err,
+		}
+	}
+	h.PublishTicketCancelled(ctx, out, p)
+	return out, summary, nil
+}
+
+// recordAutomaticRefundTx books the requested refund on the caller's
+// transaction, which must already hold the payment's refund lock
+// (refunds.LockPayment): the same budget check every other refund writer
+// runs, so it can never race the refund engine or refund.sweep into an
+// over-refund (PAY-03 review). The refund is marked with the ticket it
+// speaks for (refunds.cancelled_ticket_id): the refund engine reads that
+// marker, never requested_by, which a POST /v1/refunds client controls
+// (PAY-03 fifth review, M-4). The ticket gets its refund_id, refund_date
+// and refund_price in the same transaction.
+func (h *Handler) recordAutomaticRefundTx(ctx context.Context, tx pgx.Tx, intent *gen.PaymentIntentRow, ticketID uuid.UUID, amount int64, reason, requestedBy string) (gen.RefundRow, gen.TicketRow, error) {
+	if h.reservationQueries == nil || h.ticketQueries == nil {
+		return gen.RefundRow{}, gen.TicketRow{}, errors.New("payment queries are not available")
 	}
 	q := h.reservationQueries.WithTx(tx)
 	already, err := q.SumNonFailedRefundsByIntent(ctx, intent.ID)
 	if err != nil {
-		return gen.RefundRow{}, err
+		return gen.RefundRow{}, gen.TicketRow{}, err
 	}
 	if already+amount > intent.Amount {
-		return gen.RefundRow{}, errAutomaticRefundExceeds
+		return gen.RefundRow{}, gen.TicketRow{}, errAutomaticRefundExceeds
 	}
 	row, err := q.InsertRefund(ctx, intent.ID, intent.OrgID, amount, intent.Currency, &reason, &requestedBy)
 	if err != nil {
-		return gen.RefundRow{}, err
+		return gen.RefundRow{}, gen.TicketRow{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE refunds SET cancelled_ticket_id = $2 WHERE id = $1`, row.ID, ticketID); err != nil {
-		return gen.RefundRow{}, err
+		return gen.RefundRow{}, gen.TicketRow{}, err
 	}
 	// The scan rule once more, in the transaction that writes the refund: an
 	// automatic refund never takes a superadmin's exception.
 	blocked, err := refunds.TicketScannedTx(ctx, tx, ticketID)
 	if err != nil {
-		return gen.RefundRow{}, err
+		return gen.RefundRow{}, gen.TicketRow{}, err
 	}
 	if blocked {
-		return gen.RefundRow{}, errAutomaticRefundScanned
+		return gen.RefundRow{}, gen.TicketRow{}, errAutomaticRefundScanned
 	}
-	return row, tx.Commit(ctx)
+	now := time.Now().UTC()
+	updated, err := h.ticketQueries.WithTx(tx).SetTicketRefundRecord(ctx, ticketID, &row.ID, &now, &amount)
+	if err != nil {
+		return gen.RefundRow{}, gen.TicketRow{}, err
+	}
+	return row, updated, nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
