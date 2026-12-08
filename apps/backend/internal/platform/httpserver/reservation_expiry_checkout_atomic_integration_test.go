@@ -191,3 +191,68 @@ func TestReservationExpiry_CheckoutExpiresAtomically(t *testing.T) {
 		t.Errorf("late payment = %q/%q; want %s/%s", lateCase, outcome, latepayment.CaseDelayedNotice, latepayment.OutcomeRefundRequested)
 	}
 }
+
+// A checkout that owns the hold (completed, or manual_review with a payment
+// in flight) keeps the reservation and its places away from the TTL sweep:
+// they are left to the conversion. A manual_review checkout whose payment
+// failed is expired as before.
+func TestReservationExpiry_CheckoutOwnsTheHold(t *testing.T) {
+	cases := []struct {
+		name, label, checkout, intent string
+		untouched                     bool
+	}{
+		{"completed", "t20c", "completed", "", true},
+		{"manual_review with a payment in flight", "t20m", "manual_review", "created", true},
+		{"manual_review with a failed payment", "t20f", "manual_review", "failed", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := integrationPool(t)
+			ctx := t.Context()
+			f, done := lateFixture(t, ctx, pool, tc.label)
+			defer done()
+			stub := newStubAllPayServer(t, f)
+			srv := allpayServer(t, pool, stub)
+			q := gen.New(pool)
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+			st := lateStartCheckout(t, srv, f, nil)
+			csID := uuid.MustParse(st.CheckoutSession.ID)
+			if _, err := pool.Exec(ctx, `UPDATE checkout_sessions SET state = $2 WHERE id = $1`, csID, tc.checkout); err != nil {
+				t.Fatal(err)
+			}
+			if tc.intent != "" {
+				if _, err := pool.Exec(ctx, `UPDATE payment_intents SET state = $2 WHERE checkout_session_id = $1`, csID, tc.intent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := pool.Exec(ctx, `UPDATE reservations SET expires_at = now() - interval '1 minute'
+				WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hcheckout.NewReservationProcessor(pool, q, logger).WithCheckoutQueries(q).ProcessExpiredReservations(ctx, 100); err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			var cs, res string
+			var seatsHeld int
+			if err := pool.QueryRow(ctx, `SELECT cs.state, r.state,
+				(SELECT count(*) FROM session_seats ss WHERE ss.reservation_id = r.id AND ss.status = 'held')
+				FROM checkout_sessions cs JOIN reservations r ON r.id = cs.reservation_id WHERE cs.id = $1`, csID).
+				Scan(&cs, &res, &seatsHeld); err != nil {
+				t.Fatalf("states: %v", err)
+			}
+			held := heldOf(t, ctx, pool, f.sessionID)
+			t.Logf("after the sweep: checkout=%s reservation=%s held=%d seats held=%d", cs, res, held, seatsHeld)
+			if tc.untouched {
+				if cs != tc.checkout || res == "expired" || held != 2 || seatsHeld != 2 {
+					t.Errorf("checkout=%s reservation=%s held=%d seats=%d; want %s, not expired, 2 held, 2 seats",
+						cs, res, held, seatsHeld, tc.checkout)
+				}
+				return
+			}
+			if cs != "expired" || res != "expired" || held != 0 {
+				t.Errorf("checkout=%s reservation=%s held=%d; want expired/expired/0", cs, res, held)
+			}
+		})
+	}
+}

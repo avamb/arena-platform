@@ -29,6 +29,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
@@ -236,6 +237,22 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		if err != nil {
 			return fmt.Errorf("expire: lock checkout sessions: %w", err)
 		}
+		// A completed checkout, or one parked for an operator with a payment
+		// in flight, owns these places: they are left to the conversion
+		// (the same idea as holdclose's paymentOwnsHold).
+		owner, err := checkoutOwnsHold(ctx, tx, r.ID, checkouts)
+		if err != nil {
+			return err
+		}
+		if owner != "" {
+			p.logger.Info("reservation_processor: a checkout owns the hold, left to the conversion",
+				slog.String("reservation_id", r.ID.String()),
+				slog.String("session_id", r.SessionID.String()),
+				slog.String("checkout_state", owner),
+			)
+			_ = tx.Commit(ctx)
+			return nil
+		}
 		for _, c := range checkouts {
 			if c.State == "completed" || c.State == "abandoned" || c.State == "expired" {
 				continue
@@ -310,4 +327,39 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 	)
 
 	return nil
+}
+
+// checkoutOwnsHold names the state of a locked checkout of the reservation
+// that owns its places: "completed", or "manual_review" when one of its
+// payment attempts is still in flight or succeeded. Empty when none does.
+func checkoutOwnsHold(ctx context.Context, tx pgx.Tx, reservationID uuid.UUID, checkouts []gen.LockedCheckoutOfHold) (string, error) {
+	review := false
+	for _, c := range checkouts {
+		switch c.State {
+		case "completed":
+			return c.State, nil
+		case "manual_review":
+			review = true
+		}
+	}
+	if !review {
+		return "", nil
+	}
+	var inFlight bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+		    SELECT 1
+		    FROM   checkout_sessions cs
+		    JOIN   payment_intents pi ON pi.checkout_session_id = cs.id
+		    WHERE  cs.reservation_id = $1
+		      AND  cs.state = 'manual_review'
+		      AND  pi.state IN ('created', 'requires_action', 'processing',
+		                        'authorized', 'succeeded', 'manual_review')
+		)`, reservationID).Scan(&inFlight); err != nil {
+		return "", fmt.Errorf("expire: payment in flight lookup: %w", err)
+	}
+	if inFlight {
+		return "manual_review", nil
+	}
+	return "", nil
 }
