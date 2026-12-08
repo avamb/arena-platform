@@ -1,0 +1,42 @@
+/* Variant B: one big number on the dark band, conditions as icon tiles. */
+.hero{position:relative;overflow:hidden;background:var(--band);color:var(--band-fg);padding:13mm 15mm 11mm}
+.hero::before,.hero::after{content:"";position:absolute;border-radius:50%;filter:blur(60px);opacity:.55}
+.hero::before{width:120mm;height:90mm;right:-30mm;top:-35mm;background:radial-gradient(circle,var(--mesh-1),transparent 70%)}
+.hero::after{width:70mm;height:60mm;right:30mm;bottom:-40mm;background:radial-gradient(circle,var(--mesh-3),transparent 70%);opacity:.35}
+.hero > *{position:relative}
+.hero .top{display:flex;justify-content:space-between;align-items:center}
+.hero .top .meta{font-size:13px;color:var(--band-fg-2);text-align:right;line-height:1.35}
+.hero .label{margin:22px 0 0;font-size:18px;color:var(--band-fg-2)}
+.big{display:flex;align-items:baseline;gap:18px;margin:2px 0 0}
+.big .v{font-size:112px;font-weight:800;letter-spacing:-.055em;line-height:1}
+.big .u{font-size:22px;font-weight:600;line-height:1.2}
+.big .u span{display:block;color:var(--band-fg-2);font-weight:400;font-size:17px}
+.sub{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.sub div{border:1px solid var(--band-line);background:color-mix(in srgb,var(--band-2) 80%,transparent);border-radius:var(--r);padding:10px 14px}
+.sub b{display:block;font-size:22px;letter-spacing:-.02em}
+.sub span{font-size:13.5px;color:var(--band-fg-2)}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.pills span{height:28px;display:inline-flex;align-items:center;padding:0 12px;border-radius:999px;border:1px solid var(--band-line);font-size:13.5px;color:var(--band-fg)}
+
+.body{padding:9mm 15mm 0;flex:1;display:flex;flex-direction:column}
+h2{font-size:20px;letter-spacing:-.02em;margin:0 0 10px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{display:flex;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 14px}
+.tile .ico{color:var(--accent);width:24px;height:24px;margin-top:1px}
+.tile b{display:block;font-size:15px;margin-bottom:2px}
+.tile p{margin:0;font-size:13.5px;line-height:1.4;color:var(--fg-2)}
+
+.less{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+.less div{background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:var(--r);padding:10px 12px}
+.less b{display:block;font-size:21px;color:var(--accent);letter-spacing:-.02em;line-height:1.15}
+.less span{font-size:12.5px;line-height:1.35;color:var(--fg-2);display:block;margin-top:3px}
+
+.inc{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.inc span{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line-2);font-size:13.5px}
+.inc .ico{width:17px;height:17px;color:var(--accent)}
+
+.cta{margin-top:auto;margin-inline:-15mm;padding:12px 15mm 12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:16px;background:var(--surface)}
+.cta h3{font-size:19px;margin:0 0 2px;letter-spacing:-.02em}
+.cta p{margin:0;font-size:13.5px;color:var(--fg-2)}
+.cta .btn{background:var(--accent);color:var(--accent-fg);border-radius:var(--r);padding:10px 16px;font-weight:700;font-size:15px;white-space:nowrap;text-align:center;line-height:1.3}
+.cta .btn small{display:block;font-weight:400;font-size:12.5px;opacity:.85}
