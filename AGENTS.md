@@ -515,6 +515,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 

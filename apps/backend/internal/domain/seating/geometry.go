@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
+	"strings"
 )
 
 // SchemaVersion is the canonical geometry schema version emitted by this
@@ -206,7 +208,7 @@ func Canonicalize(g Geometry) Geometry {
 		out.Tables = []Table{}
 	}
 	for i := range out.Categories {
-		out.Categories[i].Color = normalizeColor(out.Categories[i].Color)
+		out.Categories[i].Color = canonicalCategoryColor(out.Categories[i].Color)
 		// Canonical form of the seated kind is the empty string, so
 		// pre-AB-40 stored geometries and new ones canonicalise alike.
 		if out.Categories[i].Kind == KindSeated {
@@ -332,6 +334,16 @@ func ValidateForPlanType(g Geometry, planType string) ValidationErrors {
 		})
 	}
 
+	for _, c := range g.Categories {
+		if c.Color != "" && !strictHexRE.MatchString(c.Color) {
+			errs = append(errs, ValidationError{
+				Code:    ErrCategoryColorInvalid,
+				Element: c.Name,
+				Detail:  "category colour must be #rrggbb (only hex colours accepted)",
+			})
+		}
+	}
+
 	gaIdx := map[int]bool{}
 	gaCount := 0
 	for _, c := range g.Categories {
@@ -405,4 +417,20 @@ func ValidateForPlanType(g Geometry, planType string) ValidationErrors {
 		}
 	}
 	return errs
+}
+
+// strictHexRE is the only colour form stored for a category: #rrggbb, lower case.
+var strictHexRE = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+var strictHexAnyRE = regexp.MustCompile(`(?i)^#([0-9a-f]{6}|[0-9a-f]{3})$`)
+
+// canonicalCategoryColor expands and lowercases a whole-string hex colour.
+// Anything else is kept as given (lower-cased), never "repaired" by pulling a
+// hex fragment out of it, so ValidateForPlanType can refuse it.
+func canonicalCategoryColor(s string) string {
+	v := strings.ToLower(strings.TrimSpace(s))
+	if v == "" || !strictHexAnyRE.MatchString(v) {
+		return v
+	}
+	return normalizeColor(v)
 }

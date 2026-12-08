@@ -993,3 +993,36 @@ describe('buildSeatMapSVG — GA polygons on the same hall map (AB-40D)', () => 
     expect(svg).not.toContain('data-ga-category-index');
   });
 });
+
+describe('category colour never changes the markup', () => {
+  const evil = '#f00" onmouseover="alert(1)" x="';
+  const gaPoly = [
+    { x: 0, y: 0 },
+    { x: 50, y: 0 },
+    { x: 50, y: 50 },
+  ];
+
+  it('a quote in a geometry or tier colour does not open an attribute', () => {
+    const geom = makeGeometry({
+      categories: [
+        { index: 1, name: 'Parter', color: evil },
+        { index: 2, name: 'Balkon', color: '#0000ff' },
+        { index: 3, name: 'GA', color: evil, kind: 'general_admission', capacity: 10, polygon: gaPoly },
+      ],
+    });
+    const prices: CategoryPrice[] = [
+      { index: 2, name: 'Balkon', color: evil, tier_id: 't2' },
+      { index: 3, name: 'GA', color: evil, tier_id: 't3' },
+    ];
+    const svg = buildSeatMapSVG(geom, prices, {});
+    expect(svg).not.toContain('onmouseover');
+    expect(svg).not.toContain('alert(1)');
+    expect(buildCategoryColorMap(prices, geom.categories).get(1)).toBe(FALLBACK_COLOR);
+    expect(buildTierColorMap(prices).get('t2')).toBe(FALLBACK_COLOR);
+  });
+
+  it('keeps a valid hex colour, normalised', () => {
+    const map = buildCategoryColorMap([{ index: 1, name: 'A', color: '#ABC' }], []);
+    expect(map.get(1)).toBe('#aabbcc');
+  });
+});
