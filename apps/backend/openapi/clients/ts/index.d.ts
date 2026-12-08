@@ -42141,8 +42141,8 @@ export interface components {
             fulfillment_step?: string | null;
             /** @description The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out. */
             events?: components["schemas"]["ShopOrderEvent"][];
-            /** @description True while a refund keeps the goods on the shelf: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`), or the order is parked in `manual_review` and has any refund that was not refused. Resolve `fulfil`, ship and the `handed_over` step then answer 409 `shop.refund_in_progress`. A "Refer a friend" cashback never counts. Only the answers about one order carry it; the list leaves it out. */
-            refund_in_progress?: boolean;
+            /** @description Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund ships. Only the answers about one order carry it; the list leaves it out. */
+            refund_hold?: string;
             /** @description The internal note of the shop staff. Never shown to the buyer or on the storefront. */
             staff_note: components["schemas"]["ShopStaffNote"];
             /** @description The lines in order. */
@@ -42458,7 +42458,7 @@ export interface components {
         };
         /** @description What a press did and the card to show. */
         BotShopDeliveryAnswer: {
-            /** @description `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step) or `closed` (refunded or cancelled: do not ship, the card has no buttons). */
+            /** @description `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step), `closed` (refunded or cancelled: do not ship, the card has no buttons) or `refund_hold` (a refund keeps the goods on the shelf: a refund in progress, or part of the money of an order waiting for a check already went back; do not ship, nothing changed). */
             outcome: string;
             /** @description The step now. */
             fulfillment_step: string | null;
@@ -94240,7 +94240,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund keeps its goods on the shelf (`shop.refund_in_progress`, see `refund_in_progress`). */
+            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund keeps its goods on the shelf (`shop.refund_in_progress`, or `shop.partial_refund_review` for a `manual_review` order of which part of the money already went back; see `refund_hold`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -94341,7 +94341,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), or a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund keeps the goods on the shelf at `handed_over` (`shop.refund_in_progress`). */
+            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), or a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund keeps the goods on the shelf at `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`; see `refund_hold`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -94628,7 +94628,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund of the order is still in progress (`shop.refund_in_progress`), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
+            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund of the order is still in progress (`shop.refund_in_progress`), part of the money already went back (`shop.partial_refund_review`, refund the rest or review the order), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
             409: {
                 headers: {
                     [name: string]: unknown;

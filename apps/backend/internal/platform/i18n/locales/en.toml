@@ -6689,6 +6689,12 @@ other = "The products are not in stock, so we did not change anything."
 ["bot.sh.err_payment_unconfirmed"]
 other = "We did not get a confirmation of the payment for this order, so we did not change anything."
 
+["bot.sh.err_refund_in_progress"]
+other = "A refund of this order is in progress, so we did not change anything. You can send the products only if the payment provider refuses the refund."
+
+["bot.sh.err_partial_refund_review"]
+other = "Part of the money already went back to the buyer, so we did not change anything. Refund the rest of the money, or review the order before you send the products."
+
 ["bot.sh.err_not_resolvable"]
 other = "This order has no decision to make. It follows its payment."
 
@@ -6864,6 +6870,9 @@ other = "Already set: {{.Step}}"
 
 ["salesnotify.bot.toast_closed"]
 other = "Order refunded: do not ship"
+
+["salesnotify.bot.toast_refund_hold"]
+other = "Refund on this order: do not ship yet"
 
 ["salesnotify.bot.toast_error"]
 other = "Did not work, please try again"

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * While a refund of the order is not settled (`refund_in_progress`), the card says so and "Complete the order" and
- * "Handed to courier" stay off: the server refuses both with 409 shop.refund_in_progress. A shipped order's tracking
+ * While a refund holds the goods (`refund_hold`: a refund in progress, or part of the money of a parked order already
+ * went back), the card says which and "Complete the order" and "Handed to courier" stay off: the server refuses both
+ * (409 shop.refund_in_progress or shop.partial_refund_review). A shipped order's tracking
  * number can still change.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -83,9 +84,9 @@ async function mount(o: ShopOrder): Promise<HTMLElement> {
   return el;
 }
 
-describe("a refund in progress on the order card", () => {
-  it("says so and keeps fulfil and ship off on a parked order", async () => {
-    const el = await mount(order({ refund_in_progress: true }));
+describe("a refund that holds the goods on the order card", () => {
+  it("says a refund is in progress and keeps fulfil and ship off on a parked order", async () => {
+    const el = await mount(order({ refund_hold: "in_progress" }));
     expect(byId(el, "shop-order-refund-hold")?.textContent).toContain("A refund of this order is in progress.");
     expect(byId(el, "shop-order-resolve-fulfil")?.disabled).toBe(true);
     expect(byId(el, "shop-order-ship")?.disabled).toBe(true);
@@ -93,20 +94,30 @@ describe("a refund in progress on the order card", () => {
     expect(byId(el, "shop-order-resolve-refund")?.disabled).toBe(false);
   });
 
+  it("says part of the money went back on a parked order with a settled partial refund", async () => {
+    const el = await mount(order({ refund_hold: "partial_refund", refunded_minor: 1000 }));
+    const notice = byId(el, "shop-order-refund-hold")?.textContent ?? "";
+    expect(notice).toContain("Part of the money already went back to the buyer.");
+    expect(notice).not.toContain("in progress");
+    expect(byId(el, "shop-order-resolve-fulfil")?.disabled).toBe(true);
+    expect(byId(el, "shop-order-ship")?.disabled).toBe(true);
+    expect(byId(el, "shop-order-resolve-refund")?.disabled).toBe(false);
+  });
+
   it("keeps ship off on a paid order with a pending refund", async () => {
-    const el = await mount(order({ status: "paid", review_reason: null, fulfillment_step: "waiting", refund_in_progress: true }));
+    const el = await mount(order({ status: "paid", review_reason: null, fulfillment_step: "waiting", refund_hold: "in_progress" }));
     expect(byId(el, "shop-order-refund-hold")).not.toBeNull();
     expect(byId(el, "shop-order-ship")?.disabled).toBe(true);
   });
 
   it("lets a shipped order change its tracking number", async () => {
-    const el = await mount(order({ status: "shipped", review_reason: null, fulfillment_step: "handed_over", shipped_at: "2026-12-01T10:00:00Z", refund_in_progress: true }));
+    const el = await mount(order({ status: "shipped", review_reason: null, fulfillment_step: "handed_over", shipped_at: "2026-12-01T10:00:00Z", refund_hold: "in_progress" }));
     expect(byId(el, "shop-order-ship")?.disabled).toBe(false);
   });
 
   it("shows nothing and keeps the buttons on when no refund holds the goods", async () => {
-    for (const flag of [false, undefined]) {
-      const el = await mount(order({ refund_in_progress: flag }));
+    for (const flag of [null, undefined]) {
+      const el = await mount(order({ refund_hold: flag }));
       expect(byId(el, "shop-order-refund-hold")).toBeNull();
       expect(byId(el, "shop-order-resolve-fulfil")?.disabled).toBe(false);
       expect(byId(el, "shop-order-ship")?.disabled).toBe(false);

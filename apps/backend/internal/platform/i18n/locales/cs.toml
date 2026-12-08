@@ -415,6 +415,9 @@ other = "Už nastaveno: {{.Step}}"
 ["salesnotify.bot.toast_closed"]
 other = "Objednávka vrácena, neodesílat"
 
+["salesnotify.bot.toast_refund_hold"]
+other = "K objednávce běží vrácení peněz: zatím neodesílat"
+
 ["salesnotify.bot.toast_error"]
 other = "Nepodařilo se, zkuste to znovu"
 

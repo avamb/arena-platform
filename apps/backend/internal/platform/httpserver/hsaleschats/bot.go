@@ -27,6 +27,10 @@ const (
 	OutcomeStale = "stale"
 	// OutcomeClosed: the order was refunded or cancelled: do not ship.
 	OutcomeClosed = "closed"
+	// OutcomeRefundHold: a refund keeps the goods on the shelf (a refund in
+	// progress, or part of the money of a parked order already went back):
+	// do not ship; the shop staff decide in the event center.
+	OutcomeRefundHold = "refund_hold"
 )
 
 // StepAnswer is the answer of the step and card routes: what happened, the
@@ -117,7 +121,7 @@ type stepBody struct {
 // group pressed a step of a card (any member may, V-16). The step goes through
 // shop.SetFulfillmentStep with the Telegram account as the actor and via
 // delivery_group. The answer is 200 with the outcome and the card to show
-// (applied, unchanged, stale, closed); 404 shop_delivery.not_found when the
+// (applied, unchanged, stale, closed, refund_hold); 404 shop_delivery.not_found when the
 // chat may not press the order's buttons; a shop refusal that is not about the
 // step (a bad body) keeps its own status and code.
 func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +152,9 @@ func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
 				return
 			case "shop.fulfillment_invalid_step", "shop.fulfillment_order_unpaid", "shop.fulfillment_order_in_review", "shop.order_not_shippable":
 				h.answer(w, r, orgID, orderID, OutcomeStale)
+				return
+			case "shop.refund_in_progress", "shop.partial_refund_review":
+				h.answer(w, r, orgID, orderID, OutcomeRefundHold)
 				return
 			}
 			httputil.WriteJSON(w, e.Status, httputil.ErrorEnvelopeWithDetails(e.Code, e.Message, r, e.Details))

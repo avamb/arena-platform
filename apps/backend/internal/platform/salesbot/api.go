@@ -39,6 +39,9 @@ const (
 	OutcomeUnchanged = "unchanged"
 	OutcomeStale     = "stale"
 	OutcomeClosed    = "closed"
+	// OutcomeRefundHold: a refund of the order keeps the goods on the shelf
+	// (in progress, or part of the money of a parked order already went back).
+	OutcomeRefundHold = "refund_hold"
 )
 
 // ConnectRequest is the body of POST /v1/bot/sales-chats/connect.

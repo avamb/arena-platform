@@ -353,19 +353,19 @@ type orderJSON struct {
 	// Events is the history of the delivery steps, only in the answers about
 	// one order (the list leaves it out).
 	Events *[]orderEventJSON `json:"events,omitempty"`
-	// RefundInProgress: a refund keeps the goods on the shelf (fulfil and
-	// ship answer 409 shop.refund_in_progress). Only in the answers about one
-	// order.
-	RefundInProgress *bool           `json:"refund_in_progress,omitempty"`
-	StaffNote        staffNoteJSON   `json:"staff_note"`
-	Items            []orderItemJSON `json:"items"`
-	Payment          *paymentJSON    `json:"payment"`
-	ExpiresAt        *time.Time      `json:"expires_at"`
-	PaidAt           *time.Time      `json:"paid_at"`
-	ShippedAt        *time.Time      `json:"shipped_at"`
-	CancelledAt      *time.Time      `json:"cancelled_at"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	// RefundHold: why a refund keeps the goods on the shelf (in_progress or
+	// partial_refund; fulfil and ship answer 409). Left out when none does
+	// and in the list.
+	RefundHold  string          `json:"refund_hold,omitempty"`
+	StaffNote   staffNoteJSON   `json:"staff_note"`
+	Items       []orderItemJSON `json:"items"`
+	Payment     *paymentJSON    `json:"payment"`
+	ExpiresAt   *time.Time      `json:"expires_at"`
+	PaidAt      *time.Time      `json:"paid_at"`
+	ShippedAt   *time.Time      `json:"shipped_at"`
+	CancelledAt *time.Time      `json:"cancelled_at"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
 func toOrderJSON(v shop.OrderView) orderJSON {
@@ -387,7 +387,7 @@ func toOrderJSON(v shop.OrderView) orderJSON {
 	if v.Events != nil {
 		out.Events = toOrderEventsJSON(v.Events)
 	}
-	out.RefundInProgress = v.RefundInProgress
+	out.RefundHold = v.RefundHold
 	if v.Payment != nil {
 		out.Payment = &paymentJSON{ID: v.Payment.ID.String(), Provider: v.Payment.Provider, State: v.Payment.State,
 			Amount: v.Payment.Amount, Currency: v.Payment.Currency}

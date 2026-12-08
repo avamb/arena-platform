@@ -7,7 +7,8 @@ package httpserver
 // fulfil, the handed_over step and ship answer 409 shop.refund_in_progress and
 // the stock stays as it was. Once the provider refused the refund they work
 // again. A refund that has SUCCEEDED in part does not stop the shipment of a
-// paid order (SA-10). Run against a FRESH migrated and seeded database:
+// paid order (SA-10), but it does stop a parked one (409
+// shop.partial_refund_review). Run against a FRESH migrated and seeded database:
 //
 //	go test -tags integration -run TestShopRefundHold ./apps/backend/internal/platform/httpserver/
 
@@ -44,13 +45,13 @@ func (f *shopFixture) settleRefund(refundID uuid.UUID, outcome string) {
 	}
 }
 
-func (f *shopFixture) orderRefundInProgress(orderID uuid.UUID) any {
+func (f *shopFixture) orderRefundHold(orderID uuid.UUID) any {
 	f.t.Helper()
 	code, body, _ := f.do(http.MethodGet, f.orgPath(f.orgA, "/orders/"+orderID.String()), f.ownerA, "")
 	if code != http.StatusOK {
 		f.t.Fatalf("GET order = %d %v", code, body)
 	}
-	return body["refund_in_progress"]
+	return body["refund_hold"]
 }
 
 // A parked late order with a refund waiting at the provider: fulfil,
@@ -76,8 +77,8 @@ func TestShopRefundHold_ParkedOrderWithPendingRefund(t *testing.T) {
 	if got, _ := f.q.GetShopOrder(ctx, late.ID, f.orgA); got.Status != shop.StatusManualReview {
 		t.Fatalf("order with a pending refund = %s; want manual_review", got.Status)
 	}
-	if v := f.orderRefundInProgress(late.ID); v != true {
-		t.Fatalf("refund_in_progress = %v; want true", v)
+	if v := f.orderRefundHold(late.ID); v != shop.RefundHoldInProgress {
+		t.Fatalf("refund_hold = %v; want in_progress", v)
 	}
 
 	// The goods are back on the shelf, but the money is on its way back.
@@ -108,8 +109,8 @@ func TestShopRefundHold_ParkedOrderWithPendingRefund(t *testing.T) {
 
 	// The provider refused the refund: the money stayed, the goods may go.
 	f.settleRefund(refundID, refunds.ResolveNotRefunded)
-	if v := f.orderRefundInProgress(late.ID); v != false {
-		t.Fatalf("refund_in_progress after the refund failed = %v; want false", v)
+	if v := f.orderRefundHold(late.ID); v != nil {
+		t.Fatalf("refund_hold after the refund failed = %v; want none", v)
 	}
 	code, body, _ = f.do(http.MethodPost, f.orgPath(f.orgA, base+"/resolve"), f.ownerA, `{"action":"fulfil"}`)
 	if code != http.StatusOK || body["order"].(map[string]any)["status"] != shop.StatusPaid {
@@ -136,8 +137,8 @@ func TestShopRefundHold_PaidOrderShipsAfterTheRefundSettled(t *testing.T) {
 		t.Fatalf("partial refund = %d %v", code, body)
 	}
 	refundID := uuid.MustParse(body["refund"].(map[string]any)["id"].(string))
-	if v := f.orderRefundInProgress(o.ID); v != true {
-		t.Fatalf("refund_in_progress = %v; want true", v)
+	if v := f.orderRefundHold(o.ID); v != shop.RefundHoldInProgress {
+		t.Fatalf("refund_hold = %v; want in_progress", v)
 	}
 	code, body, _ = f.do(http.MethodPost, f.orgPath(f.orgA, base+"/ship"), f.ownerA, `{}`)
 	if code != http.StatusConflict || shopErrCode(body) != "shop.refund_in_progress" {
@@ -152,8 +153,8 @@ func TestShopRefundHold_PaidOrderShipsAfterTheRefundSettled(t *testing.T) {
 	}
 
 	f.settleRefund(refundID, refunds.ResolveRefunded)
-	if v := f.orderRefundInProgress(o.ID); v != false {
-		t.Fatalf("refund_in_progress after the refund succeeded = %v; want false", v)
+	if v := f.orderRefundHold(o.ID); v != nil {
+		t.Fatalf("refund_hold after the refund succeeded = %v; want none", v)
 	}
 	code, body, _ = f.do(http.MethodPost, f.orgPath(f.orgA, base+"/ship"), f.ownerA, `{}`)
 	if code != http.StatusOK {
@@ -161,5 +162,68 @@ func TestShopRefundHold_PaidOrderShipsAfterTheRefundSettled(t *testing.T) {
 	}
 	if got, _ := f.q.GetShopOrder(ctx, o.ID, f.orgA); got.Status != shop.StatusPartiallyRefunded || got.ShippedAt == nil {
 		t.Fatalf("order after ship: status %s shipped_at %v; want partially_refunded and shipped", got.Status, got.ShippedAt)
+	}
+}
+
+// A parked late order of which part of the money already went back (a
+// SETTLED partial refund) keeps its goods too, with its own refusal: the
+// operator refunds the rest or reviews the order.
+func TestShopRefundHold_ParkedOrderWithSettledPartialRefund(t *testing.T) {
+	f := newShopFixture(t)
+	ctx := context.Background()
+	_, variant := f.openShop(4500, 1)
+	late := f.lateParked(variant)
+	base := "/orders/" + late.ID.String()
+
+	code, body, _ := f.do(http.MethodPost, f.orgPath(f.orgA, base+"/refund"), f.ownerA, `{"amount_minor":1000}`)
+	if code != http.StatusOK || body["refund"].(map[string]any)["state"] != refunds.StateSucceeded {
+		t.Fatalf("partial refund = %d %v; want 200, succeeded", code, body)
+	}
+	if got, _ := f.q.GetShopOrder(ctx, late.ID, f.orgA); got.Status != shop.StatusManualReview || got.RefundedMinor != 1000 {
+		t.Fatalf("order after the partial refund: status %s refunded %d; want manual_review and 1000", got.Status, got.RefundedMinor)
+	}
+	if v := f.orderRefundHold(late.ID); v != shop.RefundHoldPartialRefund {
+		t.Fatalf("refund_hold = %v; want partial_refund", v)
+	}
+	f.exec(`UPDATE shop_variants SET stock = stock + 1 WHERE id = $1`, variant)
+	stock := f.variant(variant).Stock
+	calls := []struct{ what, path, body string }{
+		{"resolve fulfil", base + "/resolve", `{"action":"fulfil"}`},
+		{"handed_over", base + "/fulfillment", `{"step":"handed_over"}`},
+		{"ship", base + "/ship", `{}`},
+	}
+	for _, c := range calls {
+		code, body, _ := f.do(http.MethodPost, f.orgPath(f.orgA, c.path), f.ownerA, c.body)
+		if code != http.StatusConflict || shopErrCode(body) != "shop.partial_refund_review" {
+			t.Fatalf("%s after a partial refund = %d %v; want 409 shop.partial_refund_review", c.what, code, body)
+		}
+		if v := f.variant(variant); v.Stock != stock {
+			t.Fatalf("stock after the refused %s = %d; want %d", c.what, v.Stock, stock)
+		}
+	}
+	if got, _ := f.q.GetShopOrder(ctx, late.ID, f.orgA); got.Status != shop.StatusManualReview || got.ShippedAt != nil {
+		t.Fatalf("order after the refusals: status %s shipped_at %v", got.Status, got.ShippedAt)
+	}
+}
+
+// A delivery group's hand-over of an order with a pending refund is not an
+// error for the sales bot: the answer is the outcome refund_hold with the
+// card, and nothing ships.
+func TestShopRefundHold_DeliveryGroupGetsAnOutcome(t *testing.T) {
+	e := newDeliveryEnv(t)
+	e.pendingRefunds()
+	_, variant := e.openShop(4500, 3)
+	o := e.paidOrder(variant, 1)
+	chat := fmt.Sprintf("-100%d", 1000000+uuid.New().ID()%8999999)
+	e.insertChat(&e.orgA, chat, "shop_delivery")
+	if code, body, _ := e.do(http.MethodPost, e.orgPath(e.orgA, "/orders/"+o.ID.String()+"/refund"), e.ownerA, `{"amount_minor":1000}`); code != http.StatusOK {
+		t.Fatalf("partial refund = %d %v", code, body)
+	}
+	code, body := e.botStep(deliverySvcToken, chat, o.ID, "handed_over", `,"tracking":"TG-9"`)
+	if code != http.StatusOK || body["outcome"] != "refund_hold" || body["card"] == nil {
+		t.Fatalf("group hand-over with a pending refund = %d %v; want 200 outcome refund_hold with the card", code, body)
+	}
+	if got, _ := e.q.GetShopOrder(context.Background(), o.ID, e.orgA); got.ShippedAt != nil || got.Status != shop.StatusPaid {
+		t.Fatalf("order after the group's press: status %s shipped_at %v; want paid, not shipped", got.Status, got.ShippedAt)
 	}
 }

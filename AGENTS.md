@@ -752,7 +752,7 @@ The organizer's shop: checkout, stock, orders, letters, courier, Shopify import,
 * Shop delivery steps and the sales bot receiver (sp…
 * The Shopify order import reports a known order that differs in the file as a conflict
 * The storefront cannot answer 404 for a missing product or page handle
-* No goods leave the shelf while a refund of the order is not settled (409 shop.refund_in_progress, refund_in_progress on the card)
+* No goods leave the shelf while a refund of the order is not settled (409 shop.refund_in_progress / shop.partial_refund_review, refund_hold on the order)
 
 ### [Refer a friend](docs/agents/referral.md)
 

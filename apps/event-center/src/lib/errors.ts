@@ -219,6 +219,7 @@ export type ApiErrorStem =
   | "shopMediaInvalid"
   | "shopNotShippable"
   | "shopRefundInProgress"
+  | "shopPartialRefundReview"
   | "shopNotCancellable"
   | "shopNotRefundable"
   | "shopRefundAmount"
@@ -308,7 +309,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   // INV-06b: the CSV upload
   "batchTooBig", "batchCsvBroken", "batchEncoding", "batchEmptyFile", "batchHeader", "batchInvalid", "batchTimeout",
   // The shop (spec 47)
-  "shopStockChanged", "shopDuplicateSlug", "shopVariantsInvalid", "shopMediaInvalid", "shopNotShippable", "shopRefundInProgress", "shopNotCancellable", "shopNotRefundable", "shopRefundAmount", "shopCurrency", "shopOperatorOnly",
+  "shopStockChanged", "shopDuplicateSlug", "shopVariantsInvalid", "shopMediaInvalid", "shopNotShippable", "shopRefundInProgress", "shopPartialRefundReview", "shopNotCancellable", "shopNotRefundable", "shopRefundAmount", "shopCurrency", "shopOperatorOnly",
   "shopNothingToRefund", "shopOutOfStock", "shopOrderChanged", "shopOrderEmailUnavailable", "shopOrderNoBuyerEmail", "shopDuplicateDomain",
   "shopVariantsChanged", "shopSettingsChanged", "shopCurrencyLocked", "shopCurrencyUnsupported",
   // Spec 61: the shop as a paid module, the storefront switch
@@ -548,6 +549,8 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "shop.payment_unconfirmed": "shopNotShippable",
   // A refund of the order is not settled yet: the goods stay on the shelf.
   "shop.refund_in_progress": "shopRefundInProgress",
+  // A parked order of which part of the money already went back: refund the rest or review it.
+  "shop.partial_refund_review": "shopPartialRefundReview",
   "shop.order_not_cancellable": "shopNotCancellable",
   "shop.order_not_refundable": "shopNotRefundable",
   "shop.nothing_to_refund": "shopNothingToRefund",

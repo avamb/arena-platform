@@ -24,11 +24,11 @@ type OrderView struct {
 	// Events is the history of the delivery steps, oldest first. Only the
 	// single-order answers read it; a list leaves it nil.
 	Events []gen.ShopOrderEventRow
-	// RefundInProgress tells that a refund keeps the goods on the shelf
-	// (refundHolds): fulfil, handed_over and ship answer 409
-	// shop.refund_in_progress. Only the single-order answers read it; a list
-	// leaves it nil.
-	RefundInProgress *bool
+	// RefundHold tells why a refund keeps the goods on the shelf
+	// (RefundHoldInProgress, RefundHoldPartialRefund; "" when none does):
+	// fulfil, handed_over and ship then answer 409. Only the single-order
+	// answers read it; a list leaves it "".
+	RefundHold string
 }
 
 func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (OrderView, error) {
@@ -40,11 +40,11 @@ func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) 
 	if err != nil {
 		return OrderView{}, err
 	}
-	held, err := refundHolds(ctx, q, o)
+	hold, err := refundHold(ctx, q, o)
 	if err != nil {
 		return OrderView{}, err
 	}
-	v := OrderView{ShopOrderRow: o, Items: items, Events: events, RefundInProgress: &held}
+	v := OrderView{ShopOrderRow: o, Items: items, Events: events, RefundHold: hold}
 	if o.PaymentIntentID != nil {
 		pi, err := q.GetPaymentIntentByID(ctx, *o.PaymentIntentID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -599,37 +599,71 @@ func requireSucceededPayment(ctx context.Context, q *gen.Queries, o gen.ShopOrde
 	return nil
 }
 
-// refundHolds tells whether a refund of the order keeps its goods on the
-// shelf: a refund of the goods that is not settled yet (the money may still
-// go back), or, for an order parked in manual_review, any refund of the goods
-// that was not refused. A "Refer a friend" cashback never holds the goods. A
+// Why a refund keeps an order's goods on the shelf (OrderView.RefundHold).
+const (
+	// RefundHoldInProgress: a refund of the goods is not settled yet; the
+	// money may still go back (409 shop.refund_in_progress).
+	RefundHoldInProgress = "in_progress"
+	// RefundHoldPartialRefund: the order is parked in manual_review and part
+	// of its money already went back; the operator refunds the rest or
+	// reviews the order (409 shop.partial_refund_review).
+	RefundHoldPartialRefund = "partial_refund"
+)
+
+// refundHold tells why a refund of the order keeps its goods on the shelf, ""
+// when none does: RefundHoldInProgress for a refund of the goods that is not
+// settled yet (the money may still go back), RefundHoldPartialRefund for an
+// order parked in manual_review of which part of the money already went back
+// (a succeeded refund). A "Refer a friend" cashback never holds the goods. A
 // paid order whose partial refund has SUCCEEDED still ships (SA-10).
-func refundHolds(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (bool, error) {
+func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string, error) {
 	if o.PaymentIntentID == nil {
-		return false, nil
+		return "", nil
 	}
 	pending, succeeded, err := q.CountShopPaymentOpenRefunds(ctx, *o.PaymentIntentID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if pending > 0 {
-		return true, nil
+	switch {
+	case pending > 0:
+		return RefundHoldInProgress, nil
+	case o.Status == StatusManualReview && succeeded > 0:
+		return RefundHoldPartialRefund, nil
 	}
-	return o.Status == StatusManualReview && succeeded > 0, nil
+	return "", nil
 }
 
-// requireNoRefundHold refuses with 409 shop.refund_in_progress while
-// refundHolds. Call it under the order's row lock: every refund writer takes
-// the payment's refund lock and then that row lock (Refund), so no refund
-// starts between the check and the goods leaving the shelf.
+// requireNoRefundHold refuses while refundHold names a reason: 409
+// shop.refund_in_progress, or 409 shop.partial_refund_review. Call it under
+// the order's row lock, after the status checks of the action.
+//
+// Why the row lock is enough although not every refund writer takes it. The
+// shop's own refund (Refund, also behind resolve refund_and_cancel) takes the
+// payment's refund lock and then this row lock, so it is strictly before or
+// after the check. The flat POST /v1/refunds (any payment intent, a shop
+// order's too) and a refund made in the provider's dashboard
+// (refunds.RecordDashboardRefund) take only the payment's refund lock. For
+// them: the count runs after this row lock is held and, under READ
+// COMMITTED, sees every refund committed before it started; a refund that
+// commits later is ordered after the goods left, the same as a refund asked
+// for a moment after the hand-over, which arena allows for a shipped order
+// anyway. A dashboard refund is money the provider already returned, which
+// no lock in arena could stop, and it arrives settled. The projection of
+// those refunds onto the order (ProjectPaymentTx) does take this row lock
+// after the payment lock, so the status and refunded_minor never race the
+// hand-over.
 func requireNoRefundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) error {
-	held, err := refundHolds(ctx, q, o)
+	hold, err := refundHold(ctx, q, o)
 	if err != nil {
 		return err
 	}
-	if held {
+	switch hold {
+	case RefundHoldInProgress:
 		return newErr(http.StatusConflict, "shop.refund_in_progress",
 			"a refund of this order is in progress; the goods stay on the shelf until the provider settles it")
+	case RefundHoldPartialRefund:
+		return newErr(http.StatusConflict, "shop.partial_refund_review",
+			"part of the money of this order already went back to the buyer; refund the rest or review the order before the goods leave")
 	}
 	return nil
 }

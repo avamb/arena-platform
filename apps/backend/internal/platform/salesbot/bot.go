@@ -517,6 +517,8 @@ func outcomeNote(loc string, ans Answer) string {
 		return salesnotify.Say(loc, "salesnotify.bot.toast_done", map[string]any{"Step": step})
 	case OutcomeClosed:
 		return salesnotify.Say(loc, "salesnotify.bot.toast_closed", nil)
+	case OutcomeRefundHold:
+		return salesnotify.Say(loc, "salesnotify.bot.toast_refund_hold", nil)
 	default:
 		return salesnotify.Say(loc, "salesnotify.bot.toast_stale", map[string]any{"Step": step})
 	}
