@@ -97,7 +97,7 @@ describe('ArenaTickets: a cancelled selection offers nothing to buy', () => {
   });
 
   it('shows the translated notice when the flag is set', () => {
-    expect(widgetSource).toMatch(/\{#if salesClosed\}\s*<p[^>]*session-cancelled-notice[^>]*>\{t\.session_cancelled_notice\}<\/p>/);
+    expect(widgetSource).toMatch(/\{#if salesClosed\}\s*<p[^>]*session-cancelled-notice[^>]*>\{cancelledNoticeText\(t\.session_cancelled_notice,[^}]*\}<\/p>/);
   });
 
   it('keeps the seat map, the category steppers and the cart bar behind the flag', () => {

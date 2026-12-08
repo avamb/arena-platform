@@ -113,6 +113,23 @@ export function sessionChipLabel(
   return { date: fmtDay(start, locale, tz), time: fmtTime(start, locale, tz) };
 }
 
+/**
+ * The notice of a cancelled date that names the date: "This date has been
+ * cancelled. Saturday, 19 Dec, 19:00". The chip of a cancelled date is hidden,
+ * so without this a buyer on a one-date page cannot tell which date it was.
+ * `session` null (several dates, all cancelled) leaves the bare notice.
+ */
+export function cancelledNoticeText(
+  notice: string,
+  session: { start_at: string; end_at?: string | null; timezone?: string | null } | null | undefined,
+  locale = 'en',
+): string {
+  if (!session?.start_at) return notice;
+  const label = sessionChipLabel(session.start_at, session.end_at, locale, session.timezone);
+  const when = [label.date, label.time].filter((x) => x !== '').join(', ');
+  return when === '' ? notice : `${notice} ${when}`;
+}
+
 /** "Doors open" in the languages the widget is embedded in; English for
  * anything else. Keyed by the primary subtag. */
 const DOORS_WORDS: Record<string, string> = {

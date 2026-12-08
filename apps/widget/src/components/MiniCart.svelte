@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { cartTotal, cartItemCount, countdownSeconds, isTwoMinWarning, formatCountdown } from '../lib/cart.js';
-  import { formatPrice, getCheckoutI18n, pluralizeTickets } from '../lib/checkout.js';
+  import { cartTotal, cartServiceFee, cartItemCount, countdownSeconds, isTwoMinWarning, formatCountdown } from '../lib/cart.js';
+  import { formatPrice, getCheckoutI18n, interpolate, pluralizeTickets } from '../lib/checkout.js';
   import type { CartLineItem } from '../lib/cart.js';
 
   interface Props {
@@ -19,13 +19,27 @@
      * nothing and keeps the bar exactly as it was.
      */
     cta?: string | null;
+    /**
+     * The channel's service charge ("1.25" = 1.25 %), the session's
+     * `service_fee_percent`. The bar names the amount the payment page will ask
+     * for, so the total includes the charge and the sub-line says so.
+     */
+    serviceFeePercent?: string | null;
   }
-  const { lines, expiresAt, locale = 'en', onOpen, cta = null }: Props = $props();
+  const { lines, expiresAt, locale = 'en', onOpen, cta = null, serviceFeePercent = null }: Props = $props();
 
   const t = $derived(getCheckoutI18n(locale));
 
   const count = $derived(cartItemCount(lines));
-  const total = $derived(cartTotal(lines));
+  const subtotal = $derived(cartTotal(lines));
+  // The same basis-point floor as the platform and the cart sheet (cartServiceFee).
+  const fee = $derived(cartServiceFee(subtotal.amount, serviceFeePercent));
+  const total = $derived({ amount: subtotal.amount + fee, currency: subtotal.currency });
+  const feeNote = $derived(
+    fee > 0 && total.currency
+      ? interpolate(t.cart_fee_included, { fee: formatPrice(fee, total.currency) })
+      : null,
+  );
 
   // Countdown tick
   let secondsLeft = $state(0);
@@ -56,9 +70,13 @@
         <span class="mini-cart-label">
           <span class="mini-cart-cta">{cta}</span>
           <span class="mini-cart-sub">{pluralizeTickets(count, locale, t)}</span>
+          {#if feeNote}<span class="mini-cart-sub" data-testid="mini-cart-fee">{feeNote}</span>{/if}
         </span>
       {:else}
-        <span class="mini-cart-label">{pluralizeTickets(count, locale, t)}</span>
+        <span class="mini-cart-label">
+          {pluralizeTickets(count, locale, t)}
+          {#if feeNote}<span class="mini-cart-sub" data-testid="mini-cart-fee">{feeNote}</span>{/if}
+        </span>
       {/if}
       {#if total.currency}
         <span class="mini-cart-total">{formatPrice(total.amount, total.currency)}</span>

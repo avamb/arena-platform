@@ -34,6 +34,8 @@
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
   import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
+  import { emptyBuyerDraft } from './lib/checkout.js';
+  import { cancelledNoticeText } from './lib/session-label.js';
   import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
   import { cartTotal } from './lib/cart.js';
@@ -275,6 +277,19 @@
   // date was cancelled (no session is selected then).
   const salesClosed = $derived(isSessionCancelled(selectedSession) || allSessionsCancelled(event));
 
+  // The date the notice names: the selected cancelled one, or the only date of the event.
+  const cancelledDate = $derived(
+    isSessionCancelled(selectedSession)
+      ? selectedSession
+      : event && event.sessions.length === 1 && salesClosed
+        ? event.sessions[0]
+        : null,
+  );
+
+  // What the buyer typed in the buyer form: kept here, not in the sheet, so the
+  // cart's close button and the payment screen's "Back" do not wipe it.
+  const buyerDraft = emptyBuyerDraft();
+
   // A date that is "soon" (sales not started) or "sold_out" has every category at
   // available 0: one notice (and, for "soon", the notify form) replaces the map
   // and the steppers. A buyer who already holds seats keeps the cart bar. A
@@ -297,6 +312,14 @@
     if (!host) return;
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
+  });
+
+  // A cancelled date has nothing to buy: `data-sales-closed`, so a host page hides its own
+  // "Buy tickets" button (the hosted page's bottom bar) while it is on screen.
+  $effect(() => {
+    if (!host) return;
+    if (salesClosed) host.setAttribute('data-sales-closed', '');
+    else host.removeAttribute('data-sales-closed');
   });
 
   // The same for the full screen seat map: `data-map-expanded`, so a host page
@@ -1804,6 +1827,27 @@
     cartSheetOpen = true;
   }
 
+  /**
+   * "Back" on the payment screen. With a cart it is the contacts screen above.
+   * A buyer who reopened the page on a started payment has no cart in this
+   * tab: the order goes, the hold (if any) keeps the seats, and the picker
+   * comes back instead of a screen with no way out.
+   */
+  function backToCart(): void {
+    if (cart.lines.length > 0) {
+      backToContacts();
+      return;
+    }
+    const leaving = checkoutToken;
+    if (leaving && holdView.holdToken) {
+      const hold = holdCtl;
+      void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
+        .catch(() => null)
+        .then(() => hold?.refresh());
+    }
+    handleRetry();
+  }
+
   /** "Start again" on the payment screen: the order cannot be paid here any more. */
   function restartPayment(): void {
     handleRetry();
@@ -1839,6 +1883,7 @@
    * the seats just sold are not offered again.
    */
   function handleDone(): void {
+    Object.assign(buyerDraft, emptyBuyerDraft());
     clearPaymentBlock();
     checkoutToken = null;
     orderStatus = null;
@@ -1964,6 +2009,9 @@
               checkoutError = null;
               cartLimitNotice = null;
               cartSheetOpen = false;
+              // The tick belongs to the date's terms: a new date asks again.
+              buyerDraft.consent = false;
+              buyerDraft.marketing = false;
               openGaAreaTierId = null;
               gaAreas = [];
             }
@@ -1974,7 +2022,7 @@
         />
         {/if}
         {#if salesClosed}
-          <p class="arena-tickets-cancelled" role="status" data-testid="session-cancelled-notice">{t.session_cancelled_notice}</p>
+          <p class="arena-tickets-cancelled" role="status" data-testid="session-cancelled-notice">{cancelledNoticeText(t.session_cancelled_notice, cancelledDate, normLocale)}</p>
         {/if}
         {#if salesPaused && selectedSession}
           {#key selectedSession.id}
@@ -2029,6 +2077,7 @@
                 openCartSheet();
               }}
               cta={t.continue_to_payment}
+              serviceFeePercent={selectedSession.service_fee_percent}
             />
           {/if}
         {/snippet}
@@ -2098,6 +2147,7 @@
             locale={normLocale}
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
+            serviceFeePercent={selectedSession.service_fee_percent}
           />
         {/if}
         <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
@@ -2169,6 +2219,7 @@
           forgetPromoFromLink();
         }}
         onEmailChange={(email) => noteCheckoutChange({ type: 'email_changed', email })}
+        {buyerDraft}
         onContinue={() => promoCtl.cancelPending()}
         {conflictKeys}
         onContinueWithoutConflicts={handleContinueWithoutConflicts}
@@ -2224,7 +2275,7 @@
             onPaid={finishPayment}
             onTerminal={finishPayment}
             onRestart={statusOnly ? undefined : restartPayment}
-            onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}
+            onBack={!statusOnly ? backToCart : undefined}
           />
           {#if payingNotice && payView.shown}
             <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>

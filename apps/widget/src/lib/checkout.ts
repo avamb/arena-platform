@@ -122,6 +122,24 @@ export interface BuyerFieldConfig {
   enabled: boolean;
 }
 
+/**
+ * What the buyer has typed and ticked, kept by the widget for the life of the
+ * page (memory only, never stored) so the cart's close button and the payment
+ * screen's "Back" do not wipe the form. The form writes into it as the buyer
+ * types and starts from it when it opens again.
+ */
+export interface BuyerDraft {
+  email: string;
+  name: string;
+  phone: string;
+  consent: boolean;
+  marketing: boolean;
+}
+
+export function emptyBuyerDraft(): BuyerDraft {
+  return { email: '', name: '', phone: '', consent: false, marketing: false };
+}
+
 /** Values captured in the buyer form. */
 export interface BuyerFormValues {
   email: string;
@@ -826,6 +844,8 @@ export interface CheckoutI18nStrings {
   /** Total row label in the cart summary. */
   cart_total_label: string;
   cart_fee_label: string;
+  /** Sub-line of the first-screen cart bar: the total already holds the service fee. */
+  cart_fee_included: string;
   /** Back button label inside the cart sheet (goes back to item list). */
   cart_back: string;
   /** Warning suffix shown on the countdown when hold is under 2 min. */
@@ -942,6 +962,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     cart_empty: 'Your cart is empty.',
     cart_total_label: 'Total',
     cart_fee_label: 'Service fee',
+    cart_fee_included: 'incl. service fee {fee}',
     cart_back: 'Back',
     expires_warn: 'your seats expire soon!',
     ticket_singular: 'ticket',
@@ -1017,6 +1038,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     cart_empty: 'Ваша корзина пуста.',
     cart_total_label: 'Итого',
     cart_fee_label: 'Сервисный сбор',
+    cart_fee_included: 'включая сервисный сбор {fee}',
     cart_back: 'Назад',
     expires_warn: 'ваши места скоро истекут!',
     ticket_singular: 'билет',
@@ -1093,6 +1115,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     cart_empty: 'Váš košík je prázdný.',
     cart_total_label: 'Celkem',
     cart_fee_label: 'Servisní poplatek',
+    cart_fee_included: 'včetně servisního poplatku {fee}',
     cart_back: 'Zpět',
     expires_warn: 'vaše místa brzy vyprší!',
     ticket_singular: 'vstupenka',
@@ -1169,6 +1192,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     cart_empty: 'הסל שלך ריק.',
     cart_total_label: 'סה״כ',
     cart_fee_label: 'דמי שירות',
+    cart_fee_included: 'כולל דמי שירות {fee}',
     cart_back: 'חזרה',
     expires_warn: 'המקומות שלך עומדים לפוג בקרוב!',
     ticket_singular: 'כרטיס',
@@ -1244,6 +1268,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     cart_empty: 'Tu carrito está vacío.',
     cart_total_label: 'Total',
     cart_fee_label: 'Cargo por servicio',
+    cart_fee_included: 'incluye cargo por servicio {fee}',
     cart_back: 'Atrás',
     expires_warn: '¡tus asientos caducarán pronto!',
     ticket_singular: 'entrada',
