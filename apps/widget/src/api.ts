@@ -23,6 +23,7 @@
 import type {
   FeedEventDetailResponse,
   FeedEventsListResponse,
+  FeedSiteResponse,
   SchemaResponse,
   SeatStatusResponse,
 } from './types.js';
@@ -119,6 +120,41 @@ export async function fetchFeedEvents(
   return res.json() as Promise<FeedEventsListResponse>;
 }
 
+// ─── Thank-you blocks ────────────────────────────────────────────────────────
+
+/**
+ * GET /v1/public/feeds/{token}/site - the organizer's thank-you note and
+ * social links. Older servers answer 404; the caller treats any failure as
+ * "draw nothing".
+ */
+export async function fetchFeedSite(feedToken: string, apiBase = ''): Promise<FeedSiteResponse> {
+  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/site`;
+  const res = await fetch(url);
+  if (!res.ok) throw await apiErrorFromResponse(res, 'fetchFeedSite');
+  return res.json() as Promise<FeedSiteResponse>;
+}
+
+/**
+ * POST /v1/public/checkout/{checkoutToken}/marketing - subscribe the paid
+ * order's e-mail to the organizer's news (double opt-in).
+ *
+ * @throws ApiError: 409 `checkout.not_paid`, 429, other non-2xx.
+ */
+export async function postCheckoutMarketing(
+  checkoutToken: string,
+  body: { text_version: string; page_url?: string },
+  apiBase = '',
+): Promise<{ status: 'pending' | 'already_confirmed' }> {
+  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/marketing`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutMarketing');
+  return res.json().catch(() => ({ status: 'pending' })) as Promise<{ status: 'pending' | 'already_confirmed' }>;
+}
+
 // ─── Session schema ──────────────────────────────────────────────────────────
 
 /**
@@ -194,7 +230,7 @@ export async function fetchSeatStatusDelta(
  * Build the {@link ApiError} for a non-2xx response, reading the arena error
  * envelope when the body has one. `label` names the call in the message.
  */
-async function apiErrorFromResponse(res: Response, label: string): Promise<ApiError> {
+export async function apiErrorFromResponse(res: Response, label: string): Promise<ApiError> {
   let detail = '';
   let code: string | undefined;
   let details: Record<string, unknown> | undefined;
@@ -308,6 +344,22 @@ export async function postCheckoutBuyer(
 }
 
 /**
+ * POST /v1/public/checkout/{checkoutToken}/payment-info
+ *
+ * AddPaymentInfo for server-side Meta / GA4 (spec 68): the payment details
+ * are complete. Empty body, best effort; the caller ignores failures.
+ */
+export async function postCheckoutPaymentInfo(checkoutToken: string, apiBase = ''): Promise<void> {
+  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/payment-info`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutPaymentInfo');
+}
+
+/**
  * POST /v1/public/checkout/{checkoutToken}/cancel
  *
  * Cancels an unfinished checkout: the platform expires its embedded Stripe
@@ -323,10 +375,16 @@ export async function postCheckoutBuyer(
 export async function postCheckoutCancel(
   checkoutToken: string,
   apiBase = '',
-  opts: { keepalive?: boolean } = {},
+  opts: { keepalive?: boolean; keepHold?: boolean } = {},
 ): Promise<CheckoutCancelResponse | null> {
   const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/cancel`;
-  const res = await fetch(url, { method: 'POST', keepalive: opts.keepalive === true });
+  // Spec 67 §4.5: `keep_hold` cancels the order and leaves the places in the hold.
+  const init: RequestInit = { method: 'POST', keepalive: opts.keepalive === true };
+  if (opts.keepHold === true) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify({ keep_hold: true });
+  }
+  const res = await fetch(url, init);
   if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutCancel');
   try {
     return (await res.json()) as CheckoutCancelResponse;

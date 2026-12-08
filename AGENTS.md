@@ -228,6 +228,7 @@ Windows host, Docker Desktop, bash allowlist, lint and format tooling, git hygie
 * Tooling on this Windows host (2026-10-24)
 * A python script that writes a file in text mode (o…
 * The admin console's nginx takes its security headers from ONE file included in every location
+* A worktree's node_modules may be a junction to the main checkout's stale deps: measure size and run tests only after npm ci
 
 ### [Venue SVG generator](docs/agents/venue-generator.md)
 
@@ -393,6 +394,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * Wallet domains are registered in EACH organizer's Stripe account by arena (platform hosts + channel site domains, never CORS_ALLOWED_ORIGINS)
 * A prepared checkout has no buyer until Pay (prepare:true, POST .../buyer, plain carts only, unattached orders hidden)
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
+* The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -511,6 +513,9 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category has ONE colour for the organizer and the buyer: tier colour, else the home plan category's, else the palette
 * The bot's "Split seats by price" fills an EMPTY open category of the same price before creating a new one (loEmptyOpen)
 * A category of a plan-bound session that owns no place is never offered or sold (feed, gate, gateway, widget)
+* A seated hold at the click (spec 67, 0226) is a reservations row with hold_token_hash; token = HMAC of the id, seats in hold_policy->'seat_keys'
+* One lock order for an existing click hold: reservations, checkouts, orders, payment_intents, then sessions, seats, ledger
+* hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
 
@@ -689,6 +694,15 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The organizer's terms of sale are a template plus…
 * The hosted page's statistics beacon (task 2-3, HP-…
 * Content translations (migration 0220): one table for events and series, a manual text is never overwritten by the machine
+* The widget thank-you page: /site, page_url, a separate newsletter consent by checkout token with its own text version
+* The widget bundle is an ES module: an organizer's site needs ACAO on /widget/v1/ and its origin in API CORS
+* GET /v1/public/feeds/{feed_token}/site returns only thank_you from the channel's site settings
+* Since spec 68 every paid sale needs the sale-terms tick; funnel event moments and ids (atc:, ic:, terms:, api:, page conversion route)
+* The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
+* An event with no seat map has two even desktop columns, chosen by event.has_seat_map of the page answer (only an explicit false), never by the widget
+* "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
+* The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
+* A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

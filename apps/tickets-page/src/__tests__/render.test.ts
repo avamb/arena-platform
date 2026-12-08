@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
-import { consumeCheckoutTokenFromURL, eventIDWithOpenCheckout, isPosterCatalog, renderError, renderEvent, renderLoading, renderNotFound, renderPromoterPage } from '../lib/render.ts';
+import { eventForCheckoutToken, eventIDWithOpenCheckout, renderError,renderEvent, renderLoading, renderNotFound, renderPromoterPage } from '../lib/render.ts';
 import type { PromoterPageOptions } from '../lib/render.ts';
 import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } from '../lib/api.ts';
 
@@ -138,11 +138,38 @@ describe('renderEvent', () => {
     expect(img?.src).toBe('https://example.com/poster.jpg');
   });
 
+  it('marks the hero paid on arena:order_paid: image and description are hidden by class, title and meta stay, widget scrolls into view', () => {
+    const container = freshContainer();
+    renderEvent(container, sampleData, 'en', { apiBase: '', resumingCheckout: false });
+    const hero = container.querySelector('.asa-hero') as HTMLElement;
+    const wrap = container.querySelector('.asa-widget-wrap') as HTMLElement;
+    const scroll = vi.fn();
+    wrap.scrollIntoView = scroll;
+    expect(hero.classList.contains('asa-hero--paid')).toBe(false);
+
+    container.querySelector('arena-tickets')!.dispatchEvent(new CustomEvent('arena:order_paid', { detail: {} }));
+
+    expect(hero.classList.contains('asa-hero--paid')).toBe(true);
+    // The elements the CSS hides under .asa-hero--paid are still the hero's children; title and meta are not among them.
+    expect(hero.querySelector('.asa-hero-image')).not.toBeNull();
+    expect(hero.querySelector('.asa-hero-description')).not.toBeNull();
+    expect(hero.querySelector('.asa-hero-title')?.textContent).toBe('Summer Festival 2026');
+    expect(hero.querySelector('.asa-hero-meta')).not.toBeNull();
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }));
+  });
+
   it('prints the date with a 24-hour time in the venue zone for a one-session event', () => {
     const container = freshContainer();
     renderEvent(container, sampleData, 'en', { apiBase: '', resumingCheckout: false });
     // 18:00Z on 15 August is 20:00 in Prague; English reads day-first, 24h.
     expect(container.querySelector('.asa-hero-meta')?.textContent).toBe('Saturday, 15 August 2026 at 20:00 · Forum Karlin · 16+');
+  });
+
+  it('marks only the date and time of the heading line as strong', () => {
+    const container = freshContainer();
+    renderEvent(container, sampleData, 'en', { apiBase: '', resumingCheckout: false });
+    const when = container.querySelector('.asa-hero-meta > strong.asa-hero-when');
+    expect(when?.textContent).toBe('Saturday, 15 August 2026 at 20:00');
   });
 
   it('prints the doors-open time after the start for a one-session event', () => {
@@ -243,8 +270,8 @@ describe('renderPromoterPage', () => {
     poster_url: 'https://example.com/day1.jpg',
     age_rating: null,
     venue_names: ['Studio A'],
-    // Far in the future: the page shows a past date without its picker, and a
-    // real 2026 date rotted this suite the day after it (2026-10-02).
+    // Far in the future: the page marks a past event, and a real 2026 date
+    // rotted this suite the day after it (2026-10-02).
     first_session_at: '2099-10-01T17:00:00Z',
     last_session_at: '2099-10-01T20:00:00Z',
     first_session_timezone: 'Europe/Prague',
@@ -281,102 +308,42 @@ describe('renderPromoterPage', () => {
     expect(logo?.src).toBe('https://example.com/logo.png');
   });
 
-  it('renders one date card per event', () => {
+  // One event, one shared poster or none: always cards, nothing to buy here.
+  it.each([
+    ['one event', [eventWithPoster]],
+    ['a tour with one poster', [eventWithPoster, { ...eventWithoutPoster, poster_url: eventWithPoster.poster_url }]],
+    ['no poster at all', [eventWithoutPoster]],
+  ])('renders cards and no widget for %s', (_name, events) => {
     const container = freshContainer();
-    renderPromoterPage(container, sampleData, 'en', pageOptions());
-    expect(container.querySelectorAll('.asa-date-item').length).toBe(2);
-    expect(container.querySelectorAll('.asa-date-row').length).toBe(2);
+    renderPromoterPage(container, { ...sampleData, events }, 'en', pageOptions());
+    expect(container.querySelectorAll('a.asa-card').length).toBe(events.length);
+    expect(container.querySelector('arena-tickets')).toBeNull();
+    // The only pictures are the logo and the cards' own posters.
+    expect(container.querySelector('.asa-promoter-header img:not(.asa-promoter-logo)')).toBeNull();
+    expect(container.textContent).not.toContain('An intensive one-day acting workshop.');
   });
 
-  // The whole point of the list: a buyer picks a quantity here, with
-  // nothing to press first and the per-event page never in the flow.
-  it('renders every ticket picker open, with no control to unfold it', () => {
-    const container = freshContainer();
-    renderPromoterPage(container, sampleData, 'en', pageOptions());
-
-    const panels = container.querySelectorAll('.asa-date-panel');
-    expect(panels.length).toBe(2);
-    for (const panel of panels) {
-      expect((panel as HTMLElement).hidden).toBe(false);
-      expect(panel.querySelector('arena-tickets')).not.toBeNull();
-    }
-    // Nothing toggles any more — no button, no expanded state, no CTA on
-    // a live date. The picker under it is the action.
-    expect(container.querySelector('.asa-date-row button')).toBeNull();
-    expect(container.querySelector('[aria-expanded]')).toBeNull();
-    expect(container.querySelector('.asa-date-row:not(.asa-date-row--past) .asa-date-row__cta')).toBeNull();
-
-    const panel = panels[0] as HTMLElement;
-    expect(panel.id).toBe(`asa-panel-${eventWithPoster.id}`);
-
-    const widget = panel.querySelector('arena-tickets');
-    // The token now travels with the list, so the card mounts its picker
-    // without resolving the event's own page first.
-    expect(widget?.getAttribute('feed-token')).toBe('ft_abc123');
-    expect(widget?.getAttribute('event-id')).toBe(eventWithPoster.id);
-    expect(widget?.getAttribute('api-base')).toBe('https://api.example.com');
-    // What the event is about is the one thing the card header does not
-    // say, so it stays. The artwork and the date do not: both are already
-    // on screen, above the card and in it.
-    expect(panel.querySelector('.asa-date-panel__description')?.textContent).toBe(
-      'An intensive one-day acting workshop.',
-    );
-    expect(widget?.getAttribute('cover')).toBe('hidden');
-    expect(widget?.getAttribute('sessions')).toBe('hidden');
-    // The card is already a box; without this the picker draws a second
-    // one inside it and one date reads as two separate things.
-    expect(widget?.getAttribute('frame')).toBe('hidden');
-    expect(panel.querySelector('img')).toBeNull();
-  });
-
-  // Should not happen — the list only returns events resolved THROUGH a
-  // token — but the field is optional in the schema, and a card that
-  // silently offers nothing is worse than one that sends the buyer on.
-  it('falls back to the event page when a date carries no feed token', () => {
-    const container = freshContainer();
-    renderPromoterPage(
-      container,
-      { ...sampleData, events: [{ ...eventWithPoster, feed_token: undefined }] },
-      'en',
-      pageOptions(),
-    );
-    const panel = container.querySelector('.asa-date-panel') as HTMLElement;
-    expect(panel.querySelector('arena-tickets')).toBeNull();
-    const link = panel.querySelector('a.asa-button') as HTMLAnchorElement | null;
-    expect(link?.textContent).toBe('Tickets');
-    expect(link?.getAttribute('href')).toContain('/masterclassteatro/masterclass-day-1');
-  });
-
-  // A promoter runs a season off ONE artwork, so it belongs at the top of
-  // the page once, at full size — not repeated on every row, which made
-  // six different master classes look like the same thing six times.
-  it('promotes the one shared poster to the top and shows none on a row', () => {
-    const container = freshContainer();
-    renderPromoterPage(container, sampleData, 'en', pageOptions());
-    const poster = container.querySelector('.asa-promoter-poster') as HTMLImageElement | null;
-    expect(poster?.src).toBe('https://example.com/day1.jpg');
-    expect(container.querySelector('a.asa-date-row img')).toBeNull();
-  });
-
-  // Two different pictures mean this is not one season, and showing one
-  // event's poster over another event's row would be a lie.
-  it('promotes no poster when the events carry different artwork', () => {
+  it('tells the cards of a tour apart by date and city', () => {
+    const venue = { name: 'Studio A', country: null, city: 'Prague', address: null, postal_code: null, timezone: null, session_starts: [] };
     const container = freshContainer();
     renderPromoterPage(
       container,
       {
         ...sampleData,
-        events: [eventWithPoster, { ...eventWithoutPoster, poster_url: 'https://example.com/other.jpg' }],
+        events: [
+          { ...eventWithPoster, venues: [venue, { ...venue }] },
+          { ...eventWithPoster, id: 'b', slug: 'b', venue_names: ['Brno Hall'], venues: [{ ...venue, name: 'Brno Hall', city: 'Brno' }] },
+          { ...eventWithPoster, id: 'c', slug: 'c', venue_names: [], venues: [{ ...venue, city: 'Ostrava' }] },
+        ],
       },
       'en',
       pageOptions(),
     );
-    expect(container.querySelector('.asa-promoter-poster')).toBeNull();
+    const lines = Array.from(container.querySelectorAll('.asa-card__venue'), (el) => el.textContent);
+    expect(lines).toEqual(['Studio A · Prague', 'Brno Hall', 'Ostrava']);
   });
 
-  // Separate shows (each with its own artwork) are picked from a poster
-  // catalog, and every show has its own page — nothing is bought here.
-  describe('poster catalog', () => {
+  describe('cards', () => {
     const otherShow: HostedPageEvent = {
       ...eventWithPoster,
       id: '01929d0e-0e47-7000-8000-000000000403',
@@ -393,16 +360,6 @@ describe('renderPromoterPage', () => {
       events: [eventWithPoster, otherShow],
     };
 
-    it('is chosen only when the events carry two or more different posters', () => {
-      expect(isPosterCatalog(catalog.events)).toBe(true);
-      // One shared artwork is a tour, and an event without artwork does not
-      // turn it into a catalog.
-      expect(isPosterCatalog(sampleData.events)).toBe(false);
-      expect(isPosterCatalog([eventWithPoster, { ...otherShow, poster_url: eventWithPoster.poster_url }])).toBe(false);
-      expect(isPosterCatalog([eventWithPoster])).toBe(false);
-      expect(isPosterCatalog([])).toBe(false);
-    });
-
     it('renders one poster card per event, each linking to its own page', () => {
       const container = freshContainer();
       renderPromoterPage(container, catalog, 'en', pageOptions());
@@ -416,12 +373,14 @@ describe('renderPromoterPage', () => {
       expect(cards[1].querySelector('.asa-card__cta')?.textContent).toBe('Tickets');
     });
 
-    it('mounts no ticket picker and promotes no single poster', () => {
+    it('drops checkout_token from card links and keeps every other parameter', () => {
+      window.history.replaceState(null, '', '/actorre?utm_source=ig&checkout_token=ct_x&fbclid=F1&lang=ru&promo=CAT&session=s1');
       const container = freshContainer();
       renderPromoterPage(container, catalog, 'en', pageOptions());
-      expect(container.querySelector('arena-tickets')).toBeNull();
-      expect(container.querySelector('.asa-date-panel')).toBeNull();
-      expect(container.querySelector('.asa-promoter-poster')).toBeNull();
+      expect(container.querySelector('a.asa-card')?.getAttribute('href')).toBe(
+        '/actorre/masterclass-day-1?utm_source=ig&fbclid=F1&lang=ru&promo=CAT&session=s1',
+      );
+      window.history.replaceState(null, '', '/');
     });
 
     it('shows the date and time in the venue time zone, and keeps the language query', () => {
@@ -453,21 +412,6 @@ describe('renderPromoterPage', () => {
     });
   });
 
-  it('shows the day, month and time of each date before the event title', () => {
-    const container = freshContainer();
-    renderPromoterPage(container, sampleData, 'en', pageOptions());
-    const row = container.querySelectorAll('.asa-date-row')[0];
-    const children = Array.from(row.children);
-    const whenIndex = children.findIndex((el) => el.classList.contains('asa-date-row__when'));
-    const whatIndex = children.findIndex((el) => el.classList.contains('asa-date-row__what'));
-    expect(whenIndex).toBeGreaterThanOrEqual(0);
-    expect(whatIndex).toBeGreaterThan(whenIndex);
-    // 17:00 UTC on 1 October is 19:00 in Prague — the event's own zone.
-    expect(row.querySelector('.asa-date-row__day')?.textContent).toBe('1');
-    expect(row.querySelector('.asa-date-row__time')?.textContent).toBe('Thu 19:00');
-    expect(row.querySelector('.asa-date-row__title')?.textContent).toBe('Master Class — Day 1');
-  });
-
   it('shows the weekday but no clock time on a date with several sessions', () => {
     const container = freshContainer();
     renderPromoterPage(
@@ -477,7 +421,7 @@ describe('renderPromoterPage', () => {
         events: [
           {
             ...eventWithPoster,
-            // 11:00 and 12:30 the same day: the chips below name the times.
+            // 11:00 and 12:30 the same day: the event page names the times.
             first_session_at: '2026-12-19T10:00:00Z',
             last_session_at: '2026-12-19T12:30:00Z',
             first_session_timezone: 'Europe/Madrid',
@@ -488,9 +432,7 @@ describe('renderPromoterPage', () => {
       'en',
       pageOptions(),
     );
-    expect(container.querySelector('.asa-date-row__day')?.textContent).toBe('19');
-    expect(container.querySelector('.asa-date-row__month')?.textContent).toBe('Dec');
-    expect(container.querySelector('.asa-date-row__time')?.textContent).toBe('Sat');
+    expect(container.querySelector('.asa-card__when')?.textContent).toBe('19 Dec · Sat');
   });
 
   it('keeps a show that runs past midnight on the evening it starts', () => {
@@ -512,8 +454,7 @@ describe('renderPromoterPage', () => {
       'en',
       pageOptions(),
     );
-    expect(container.querySelector('.asa-date-row__day')?.textContent).toBe('19');
-    expect(container.querySelector('.asa-date-row__time')?.textContent).toBe('Sat 21:00');
+    expect(container.querySelector('.asa-card__when')?.textContent).toBe('19 Dec · Sat 21:00');
   });
 
   it('shows a multi-day event as a span of days with no single start time', () => {
@@ -533,8 +474,7 @@ describe('renderPromoterPage', () => {
       'en',
       pageOptions(),
     );
-    expect(container.querySelector('.asa-date-row__day')?.textContent).toBe('16–18');
-    expect(container.querySelector('.asa-date-row__time')).toBeNull();
+    expect(container.querySelector('.asa-card__when')?.textContent).toBe('16–18 Oct');
   });
 
   it('offers no tickets on a date that has already happened', () => {
@@ -554,29 +494,23 @@ describe('renderPromoterPage', () => {
       'en',
       pageOptions(),
     );
-    const row = container.querySelector('.asa-date-row');
-    expect(row?.classList.contains('asa-date-row--past')).toBe(true);
-    expect(row?.querySelector('.asa-date-row__cta')?.textContent).toBe('Took place');
-    // No picker under a date that is over — there is nothing to sell.
-    expect(container.querySelector('.asa-date-panel')).toBeNull();
+    const card = container.querySelector('.asa-card-item--past');
+    expect(card?.querySelector('.asa-card__cta')?.textContent).toBe('Took place');
     expect(container.querySelector('arena-tickets')).toBeNull();
   });
 
-  it('heads the list only when there is a choice of dates to make', () => {
+  it('heads the cards only when there is a choice of events to make', () => {
     const many = freshContainer();
     renderPromoterPage(many, sampleData, 'en', pageOptions());
-    expect(many.querySelector('.asa-dates__head')?.textContent).toBe('Choose a date');
+    expect(many.querySelector('.asa-dates__head')?.textContent).toBe('Choose an event');
 
     const one = freshContainer();
     renderPromoterPage(one, { ...sampleData, events: [eventWithPoster] }, 'en', pageOptions());
     expect(one.querySelector('.asa-dates__head')).toBeNull();
-    expect(one.querySelectorAll('.asa-date-row').length).toBe(1);
+    expect(one.querySelectorAll('a.asa-card').length).toBe(1);
   });
 
-  // Stripe sends a buyer back to the list, not to the row they bought
-  // from, and the return URL carries no event id. Without this they land
-  // on closed rows with nothing saying the payment went through — which
-  // is what happened on the first real purchase.
+  // The return URL of a payment carries no event id.
   describe('returning from the payment page', () => {
     function storageWith(entries: Record<string, string>): Storage {
       return {
@@ -602,33 +536,41 @@ describe('renderPromoterPage', () => {
       expect(eventIDWithOpenCheckout(sampleData.events, throwing)).toBeNull();
     });
 
-    // The token names a checkout, not an event. Left in the address it
-    // made every row that opened afterwards show that one paid order, and
-    // reloading could not clear it.
-    it('takes the checkout token out of the address, once', () => {
-      const originalHref = window.location.href;
-      window.history.replaceState(null, '', '/masterclassteatro?checkout_token=ct_abc&lang=ru');
-
-      expect(consumeCheckoutTokenFromURL(window.location, window.history)).toBe('ct_abc');
-      expect(window.location.search).toBe('?lang=ru');
-      // A second pass has nothing left to take.
-      expect(consumeCheckoutTokenFromURL(window.location, window.history)).toBeNull();
-      expect(window.location.search).toBe('?lang=ru');
-
-      window.history.replaceState(null, '', originalHref);
+    it('matches a returned token only to the event it was stored under', () => {
+      const storage = storageWith({ [`arena_checkout_token:${eventWithoutPoster.id}`]: 'ct_abc' });
+      expect(eventForCheckoutToken(sampleData.events, 'ct_abc', storage)?.slug).toBe('masterclass-day-2');
+      expect(eventForCheckoutToken(sampleData.events, 'ct_other', storage)).toBeNull();
+      expect(eventForCheckoutToken(sampleData.events, 'ct_abc', null)).toBeNull();
     });
 
-    it('leaves an address without a token exactly as it was', () => {
-      const originalHref = window.location.href;
-      window.history.replaceState(null, '', '/masterclassteatro?lang=cs');
-      expect(consumeCheckoutTokenFromURL(window.location, window.history)).toBeNull();
-      expect(window.location.search).toBe('?lang=cs');
-      window.history.replaceState(null, '', originalHref);
+    it('shows one widget above the cards for a return token, without an event id', () => {
+      const container = freshContainer();
+      renderPromoterPage(container, sampleData, 'ru', { ...pageOptions(), returnToken: 'ct_abc' });
+      const widgets = container.querySelectorAll('arena-tickets');
+      expect(widgets.length).toBe(1);
+      const widget = widgets[0];
+      expect(widget.getAttribute('feed-token')).toBe('ft_abc123');
+      expect(widget.getAttribute('locale')).toBe('ru');
+      expect(widget.getAttribute('api-base')).toBe('https://api.example.com');
+      expect(widget.getAttribute('materials')).toBe('hidden');
+      expect(widget.hasAttribute('status-only')).toBe(true);
+      expect(widget.hasAttribute('event-id')).toBe(false);
+      const cards = container.querySelector('.asa-dates')!;
+      expect(widget.compareDocumentPosition(cards) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    // Every card is open already, so the only thing left to do is put
-    // theirs on screen.
-    it('scrolls their card into view so the buyer sees the outcome', () => {
+    it('takes the "My tickets" feed token when there is no event', () => {
+      const container = freshContainer();
+      renderPromoterPage(
+        container,
+        { ...sampleData, events: [], my_tickets: { feed_token: 'ft_mine' } },
+        'en',
+        { ...pageOptions(), returnToken: 'ct_abc' },
+      );
+      expect(container.querySelector('arena-tickets')?.getAttribute('feed-token')).toBe('ft_mine');
+    });
+
+    it('scrolls their card into view', () => {
       const container = freshContainer();
       const scrolled: Element[] = [];
       const original = Element.prototype.scrollIntoView;
@@ -653,9 +595,7 @@ describe('renderPromoterPage', () => {
       }
 
       expect(scrolled.length).toBe(1);
-      expect(scrolled[0].querySelector('.asa-date-panel')?.id).toBe(
-        `asa-panel-${eventWithoutPoster.id}`,
-      );
+      expect(scrolled[0].querySelector('.asa-card__title')?.textContent).toBe(eventWithoutPoster.title);
     });
 
     it('scrolls nothing when the id names no date on the page', () => {
@@ -680,7 +620,7 @@ describe('renderPromoterPage', () => {
     const container = freshContainer();
     renderPromoterPage(container, { ...sampleData, events: [] }, 'en', pageOptions());
     expect(container.querySelector('.asa-state--empty h2')?.textContent).toBe('No upcoming dates yet');
-    expect(container.querySelectorAll('.asa-date-row').length).toBe(0);
+    expect(container.querySelectorAll('a.asa-card').length).toBe(0);
   });
 
   it('localizes the empty state for es', () => {

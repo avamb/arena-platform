@@ -67,6 +67,9 @@ func New(pool *pgxpool.Pool, auditWriter audit.Writer, logger *slog.Logger) *Han
 type Contact struct {
 	Email string `json:"email,omitempty"`
 	Phone string `json:"phone,omitempty"`
+	// PhoneHidden keeps the number stored but never shown to buyers. Written
+	// only when true; the default is shown.
+	PhoneHidden bool `json:"phone_hidden,omitempty"`
 }
 
 // Channel is one hosted-page channel in the profile.
@@ -89,7 +92,10 @@ type Channel struct {
 	// ConsentActive: checkout asks for the consent now (ConsentRequired and
 	// Complete - an incomplete profile turns the question off, exactly as the
 	// checkout decides it).
-	ConsentActive      bool     `json:"consent_active"`
+	ConsentActive bool `json:"consent_active"`
+	// ThankYouPosters: the thank-you page's "You may also like" block shows
+	// posters (settings.site.thank_you_posters; true when never set).
+	ThankYouPosters    bool     `json:"thank_you_posters"`
 	PublicContact      *Contact `json:"public_contact"`
 	EmailLooksPersonal bool     `json:"email_looks_personal"`
 	// Missing lists what must be filled before ShowSeller may be turned on
@@ -171,14 +177,16 @@ func str(p *string) string {
 }
 
 // parseContact reads settings.hosted_page.public_contact the way the public
-// page does: anything that is not an object of two strings is no contact.
+// page does: anything that is not an object is no contact, and neither is one
+// with no e-mail, no phone and no phone_hidden flag.
 func parseContact(raw []byte) *Contact {
 	if len(raw) == 0 {
 		return nil
 	}
 	var in struct {
-		Email any `json:"email"`
-		Phone any `json:"phone"`
+		Email       any `json:"email"`
+		Phone       any `json:"phone"`
+		PhoneHidden any `json:"phone_hidden"`
 	}
 	if json.Unmarshal(raw, &in) != nil {
 		return nil
@@ -187,8 +195,9 @@ func parseContact(raw []byte) *Contact {
 		x, _ := v.(string)
 		return strings.TrimSpace(x)
 	}
-	c := Contact{Email: s(in.Email), Phone: s(in.Phone)}
-	if c.Email == "" && c.Phone == "" {
+	hidden, _ := in.PhoneHidden.(bool)
+	c := Contact{Email: s(in.Email), Phone: s(in.Phone), PhoneHidden: hidden}
+	if c == (Contact{}) {
 		return nil
 	}
 	return &c
@@ -268,6 +277,7 @@ func (h *Handler) loadProfile(ctx context.Context, orgID uuid.UUID) (Profile, ge
 		ch.Complete = len(ch.Missing) == 0
 		ch.SellerShown = ch.Complete && !ch.SellerHidden
 		ch.ConsentRequired = row.ConsentRequired
+		ch.ThankYouPosters = row.ThankYouPosters
 		ch.ConsentActive = ch.ConsentRequired && ch.Complete
 		p.SellerShown = p.SellerShown || ch.SellerShown
 		if c != nil && c.Email != "" {
@@ -355,8 +365,9 @@ func (o *optional[T]) UnmarshalJSON(b []byte) error {
 }
 
 type contactPatch struct {
-	Email optional[string] `json:"email"`
-	Phone optional[string] `json:"phone"`
+	Email       optional[string] `json:"email"`
+	Phone       optional[string] `json:"phone"`
+	PhoneHidden optional[bool]   `json:"phone_hidden"`
 }
 
 type displayPatch struct {
@@ -364,6 +375,7 @@ type displayPatch struct {
 	SellerHidden    optional[bool]         `json:"seller_hidden"`
 	PublicContact   optional[contactPatch] `json:"public_contact"`
 	ConsentRequired optional[bool]         `json:"consent_required"`
+	ThankYouPosters optional[bool]         `json:"thank_you_posters"`
 }
 
 // HandlePatchDisplay serves PATCH
@@ -371,7 +383,9 @@ type displayPatch struct {
 //
 // Body members are tri-state: an absent member keeps the stored value,
 // public_contact null removes the whole contact, an inner email/phone null or
-// "" clears that one. seller_hidden is changed by a platform superadmin only
+// "" clears that one. public_contact.phone_hidden (true or false, never null)
+// keeps the number but hides it from buyers; it survives clearing or retyping
+// the phone and the e-mail. seller_hidden is changed by a platform superadmin only
 // (403 seller.hide_superadmin_only). show_seller true is refused with 422 seller.incomplete
 // (details.missing) while a required field is empty, and so is clearing the
 // e-mail of a channel that keeps the block on. consent_required true (P2) is
@@ -410,8 +424,18 @@ func (h *Handler) HandlePatchDisplay(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails("seller.invalid_body", "consent_required must be true or false", r, map[string]any{"field": "consent_required"}))
 		return
 	}
+	if req.ThankYouPosters.Present && req.ThankYouPosters.Null {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails("seller.invalid_body", "thank_you_posters must be true or false", r, map[string]any{"field": "thank_you_posters"}))
+		return
+	}
 	if req.SellerHidden.Present && req.SellerHidden.Null {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails("seller.invalid_body", "seller_hidden must be true or false", r, map[string]any{"field": "seller_hidden"}))
+		return
+	}
+
+	// A null public_contact leaves Value empty, so its flag is never Present.
+	if flag := req.PublicContact.Value.PhoneHidden; flag.Present && flag.Null {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails("seller.invalid_body", "public_contact.phone_hidden must be true or false", r, map[string]any{"field": "public_contact.phone_hidden"}))
 		return
 	}
 
@@ -484,6 +508,9 @@ func (h *Handler) HandlePatchDisplay(w http.ResponseWriter, r *http.Request) {
 					next.Phone = phone
 				}
 			}
+			if cp.PhoneHidden.Present {
+				next.PhoneHidden = cp.PhoneHidden.Value
+			}
 		}
 	}
 	show := cur.ShowSeller
@@ -521,7 +548,7 @@ func (h *Handler) HandlePatchDisplay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var contactJSON []byte
-	if next.Email != "" || next.Phone != "" {
+	if next != (Contact{}) {
 		contactJSON, _ = json.Marshal(next)
 	}
 	tx, err := h.pool.Begin(ctx)
@@ -543,6 +570,16 @@ func (h *Handler) HandlePatchDisplay(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.queries.WithTx(tx).SetChannelConsentRequired(ctx, channelID, orgID, consent); err != nil {
 			h.writeFailed(w, r, orgID, err)
 			return
+		}
+	}
+	posters := cur.ThankYouPosters
+	if req.ThankYouPosters.Present {
+		posters = req.ThankYouPosters.Value
+		if posters != cur.ThankYouPosters {
+			if _, err := h.queries.WithTx(tx).SetChannelThankYouPosters(ctx, channelID, orgID, posters); err != nil {
+				h.writeFailed(w, r, orgID, err)
+				return
+			}
 		}
 	}
 	hidden := cur.SellerHidden
@@ -567,13 +604,15 @@ func (h *Handler) HandlePatchDisplay(w http.ResponseWriter, r *http.Request) {
 			TraceID:      logging.TraceID(ctx),
 			IP:           httputil.ExtractClientIP(r),
 			Metadata: map[string]any{
-				"org_id":           orgID.String(),
-				"show_seller":      show,
-				"seller_hidden":    hidden,
-				"consent_required": consent,
-				"contact_changed":  contactChanged,
-				"has_email":        next.Email != "",
-				"has_phone":        next.Phone != "",
+				"org_id":            orgID.String(),
+				"show_seller":       show,
+				"seller_hidden":     hidden,
+				"consent_required":  consent,
+				"thank_you_posters": posters,
+				"contact_changed":   contactChanged,
+				"has_email":         next.Email != "",
+				"has_phone":         next.Phone != "",
+				"phone_hidden":      next.PhoneHidden,
 			},
 		}); err != nil {
 			h.writeFailed(w, r, orgID, err)

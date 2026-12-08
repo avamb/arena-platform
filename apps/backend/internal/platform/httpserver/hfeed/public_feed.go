@@ -98,9 +98,13 @@ type publicFeedEventResponse struct {
 	// SeriesID is the tour (event_series) the event belongs to, absent when it
 	// has none, so the feed of an event without a tour keeps its old fields.
 	// Read in one batch by hydrateFeedSeriesIDs, never via EventRow.
-	SeriesID  *string `json:"series_id,omitempty"`
-	CreatedAt string  `json:"created_at"`
-	UpdatedAt string  `json:"updated_at"`
+	SeriesID *string `json:"series_id,omitempty"`
+	// PageURL is the buyers' hosted page address of the event ("" when it is
+	// unknown: no slug, or the server has no PUBLIC_TICKETS_BASE_URL). Built
+	// only by publicurl.Page, see hydrateFeedPageURLs.
+	PageURL   string `json:"page_url"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // mediaFileURL builds the public URL for a media object id.
@@ -339,6 +343,12 @@ type publicFeedSessionResponse struct {
 	// shows its promo field only then. It says nothing about which code, nor
 	// whether one fits a cart: checkout/quote decides that.
 	PromoCodesAvailable bool `json:"promo_codes_available"`
+	// EmbeddedPayment is true when a payment started on this feed would be
+	// embedded in the page (deployment switch on, channel not forced to the
+	// hosted page, the organization's provider config holds the browser key).
+	// The widget loads the provider's script early only then. Says nothing
+	// secret: no key is sent.
+	EmbeddedPayment bool `json:"embedded_payment"`
 	// ShowWithdrawalNotice is true when the seller organization is in the
 	// EU/EEA (legal-address country, else the organization country): the
 	// widget then tells the buyer before payment that tickets for an event
@@ -721,6 +731,7 @@ func (h *Handler) HandlePublicFeedEvents(w http.ResponseWriter, r *http.Request)
 	h.hydrateFeedDescriptions(ctx, events)
 	h.hydrateFeedTranslations(ctx, events, requestedLocale(r))
 	h.hydrateFeedSeriesIDs(ctx, events)
+	h.hydrateFeedPageURLs(ctx, events)
 
 	totalPages := int(total) / perPage
 	if int(total)%perPage != 0 {
@@ -826,6 +837,7 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 		h.hydrateFeedDescriptions(ctx, hydrated)
 		reportHTML = h.hydrateFeedTranslations(ctx, hydrated, requestedLocale(r))[eventID]
 		h.hydrateFeedSeriesIDs(ctx, hydrated)
+		h.hydrateFeedPageURLs(ctx, hydrated)
 		eventResp = hydrated[0]
 	}
 
@@ -857,7 +869,10 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 	serviceFeePercent := "0.00"
 	paymentWindow := h.paymentWindow
 	promoCodesAvailable := false
-	consentRequired, consentLegalName := false, ""
+	embeddedPayment := false
+	// The tick on the sale terms is required for every paid sale (spec 68
+	// section 5.1), whatever the channel's flags say or whether they read.
+	consentRequired, consentLegalName := true, ""
 	if h.publicFeedQueries != nil {
 		flags, flagsErr := h.publicFeedQueries.GetFeedTokenBuyerFlags(ctx, feedToken)
 		if flagsErr == nil {
@@ -867,6 +882,7 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 			}
 			paymentWindow = EffectivePaymentWindow(h.paymentWindow, flags.PaymentWindowSeconds, providerPageFloor(flags.Provider))
 			promoCodesAvailable = flags.PromoCodesAvailable
+			embeddedPayment = h.embeddedPaymentAvailable(ctx, flags.OrgID, flags.SalesChannelID)
 			consentRequired, consentLegalName = consentFromFlags(flags)
 		} else if !errors.Is(flagsErr, pgx.ErrNoRows) {
 			h.logger.Error("public_feed: get buyer flags failed",
@@ -969,6 +985,7 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 				sessResp.ServiceFeePercent = serviceFeePercent
 				sessResp.PaymentWindowSeconds = windowSeconds(paymentWindow)
 				sessResp.PromoCodesAvailable = promoCodesAvailable
+				sessResp.EmbeddedPayment = embeddedPayment
 				sessResp.ShowWithdrawalNotice = showWithdrawalNotice
 				sessResp.WhiteLabel = whiteLabel
 				sessResp.Consent = consent

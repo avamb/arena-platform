@@ -322,7 +322,37 @@ describe('where it takes place — venue addresses', () => {
     expect(sec.querySelector('h2')?.textContent).toBe('Where it takes place');
     expect(sec.textContent).toContain('Main 1');
     expect(sec.textContent).toContain('11000 Prague');
-    expect(sec.querySelector('a')).toBeNull();
+    // A single venue with a street address and no map point gets the Google link.
+    const a = sec.querySelector<HTMLAnchorElement>('.asa-map__links .asa-map__link')!;
+    expect(a.textContent).toBe('Open in Google Maps');
+    expect(a.getAttribute('href')).toBe('https://www.google.com/maps/search/?api=1&query=Main+1%2C+Prague');
+    expect(a.target).toBe('_blank');
+    expect(a.rel).toBe('noopener noreferrer');
+    expect(sec.querySelectorAll('a').length).toBe(1);
+  });
+
+  it('a single venue with a map point keeps only the point links, no address link', () => {
+    const root = renderMaterials({ ...EMPTY, map_point: { latitude: 50.0755, longitude: 14.4378, label: null } }, 'en', [], {}, [venueA])!;
+    const sec = root.querySelector('.asa-materials__map')!;
+    expect(sec.querySelector('.asa-venue .asa-map__links')).toBeNull();
+    expect(sec.querySelectorAll('.asa-map__links a').length).toBe(2);
+  });
+
+  it('does not repeat the city when the address already names it, and escapes like the backend', () => {
+    const v = { ...venueA, address: 'Národní 12, Praha', city: 'praha', postal_code: null };
+    const root = renderMaterials(null, 'en', [], {}, [v])!;
+    expect(root.querySelector<HTMLAnchorElement>('.asa-map__link')!.getAttribute('href')).toBe(
+      'https://www.google.com/maps/search/?api=1&query=N%C3%A1rodn%C3%AD+12%2C+Praha',
+    );
+    const plain = renderMaterials(null, 'en', [], {}, [{ ...venueA, address: "Rue d'Or (2)*", city: null }])!;
+    expect(plain.querySelector<HTMLAnchorElement>('.asa-map__link')!.getAttribute('href')).toBe(
+      'https://www.google.com/maps/search/?api=1&query=Rue+d%27Or+%282%29%2A',
+    );
+  });
+
+  it('a venue without a street address gets no link', () => {
+    const root = renderMaterials(null, 'en', [], {}, [{ ...venueA, address: null }])!;
+    expect(root.querySelector('.asa-map__link')).toBeNull();
   });
 
   it('a name-only venue without a point shows no section', () => {
@@ -335,7 +365,9 @@ describe('where it takes place — venue addresses', () => {
     expect(sec.querySelectorAll('.asa-venue').length).toBe(2);
     expect(sec.textContent).toContain('held at several places');
     expect(sec.textContent).toContain('Point marked by the organizer');
-    expect(sec.querySelectorAll('.asa-venue .asa-map__links').length).toBe(0);
+    // Only the venue with a street address gets its own link; the point stays unlinked per venue.
+    expect(sec.querySelectorAll('.asa-venue .asa-map__links').length).toBe(1);
+    expect(sec.querySelector('.asa-venue .asa-map__link')?.getAttribute('href')).toContain('query=Main+1%2C+Prague');
     // 0,0 is a valid point.
     expect(sec.textContent).toContain('0.00000, 0.00000');
   });
@@ -352,5 +384,13 @@ describe('widget mount — no second copy of the materials', () => {
     renderEvent(c, page({ ...EMPTY, partner_links: [{ url: 'https://other.example/t', seller_name: 'Other' }] }), 'en', { apiBase: '', resumingCheckout: false });
     expect(c.querySelector('arena-tickets')?.getAttribute('materials')).toBe('hidden');
     expect(c.querySelectorAll('.asa-materials').length).toBe(1);
+  });
+});
+
+describe('widget mount — one-step checkout', () => {
+  it('the event page widget has no separate cart screen', () => {
+    const c = document.createElement('div');
+    renderEvent(c, page(EMPTY), 'en', { apiBase: '', resumingCheckout: false });
+    expect(c.querySelector('arena-tickets')?.getAttribute('checkout')).toBe('one-step');
   });
 });

@@ -215,6 +215,12 @@ const (
 	None      CancelTicketRequestRefundMode = "none"
 )
 
+// Defines values for CheckoutMarketingResponseStatus.
+const (
+	CheckoutMarketingResponseStatusAlreadyConfirmed CheckoutMarketingResponseStatus = "already_confirmed"
+	CheckoutMarketingResponseStatusPending          CheckoutMarketingResponseStatus = "pending"
+)
+
 // Defines values for CheckoutSessionItemState.
 const (
 	CheckoutSessionItemStateAbandoned        CheckoutSessionItemState = "abandoned"
@@ -972,10 +978,10 @@ const (
 
 // Defines values for GetV1AdminCustomerImportsIdRowsParamsAction.
 const (
-	Created        GetV1AdminCustomerImportsIdRowsParamsAction = "created"
-	Matched        GetV1AdminCustomerImportsIdRowsParamsAction = "matched"
-	MergeCandidate GetV1AdminCustomerImportsIdRowsParamsAction = "merge_candidate"
-	Skipped        GetV1AdminCustomerImportsIdRowsParamsAction = "skipped"
+	GetV1AdminCustomerImportsIdRowsParamsActionCreated        GetV1AdminCustomerImportsIdRowsParamsAction = "created"
+	GetV1AdminCustomerImportsIdRowsParamsActionMatched        GetV1AdminCustomerImportsIdRowsParamsAction = "matched"
+	GetV1AdminCustomerImportsIdRowsParamsActionMergeCandidate GetV1AdminCustomerImportsIdRowsParamsAction = "merge_candidate"
+	GetV1AdminCustomerImportsIdRowsParamsActionSkipped        GetV1AdminCustomerImportsIdRowsParamsAction = "skipped"
 )
 
 // Defines values for ListEventsParamsVisibility.
@@ -5902,6 +5908,15 @@ type CheckoutBuyerAttachResponse struct {
 	Status string `json:"status"`
 }
 
+// CheckoutCancelRequest Optional body of `POST /v1/public/checkout/{checkout_token}/cancel`.
+// An empty body is the same as `{}`.
+type CheckoutCancelRequest struct {
+	// KeepHold Spec 67 section 4.5. `true`: cancel the order but keep the seats
+	// of a seat hold of the click in the hold. Ignored on the old path
+	// (a checkout that has no hold token).
+	KeepHold *bool `json:"keep_hold,omitempty"`
+}
+
 // CheckoutCancelResponse Response of `POST /v1/public/checkout/{checkout_token}/cancel`.
 type CheckoutCancelResponse struct {
 	// Cancelled True when the order is cancelled (now or by an earlier call).
@@ -5909,6 +5924,13 @@ type CheckoutCancelResponse struct {
 
 	// CheckoutToken The checkout token, echoed.
 	CheckoutToken string `json:"checkout_token"`
+
+	// HoldKept Present only when the request sent `keep_hold: true` and the
+	// order was cancelled by this call. True when the seats stayed in
+	// their seat hold of the click (the hold is back on the select
+	// step with its `expires_at`); false when the hold could not be
+	// kept and the seats were released as on the old path.
+	HoldKept *bool `json:"hold_kept,omitempty"`
 
 	// Status The public status the order has now, as
 	// `GET /v1/public/checkout/{checkout_token}` reports it:
@@ -5930,6 +5952,42 @@ type CheckoutHostedFallbackResponse struct {
 
 	// RedirectUrl Absolute URL of the provider's hosted payment page; the widget navigates to it.
 	RedirectUrl string `json:"redirect_url"`
+}
+
+// CheckoutMarketingRequest Body of `POST /v1/public/checkout/{checkout_token}/marketing`. The e-mail is never in the body; it is the order's own buyer e-mail.
+type CheckoutMarketingRequest struct {
+	// PageUrl The page the buyer was on, an https link of at most 2048 characters without a user name. The confirmation sends the buyer back to it when it lies on one of the sales channel's site origins, else to the hosted tickets page. Optional.
+	PageUrl *string `json:"page_url,omitempty"`
+
+	// TextVersion The version of the consent text the page showed. Only the `marketing_offer.text_version` of the order status is accepted (`marketing-thankyou-2026-11-25`: the text names the organizer). Stored with the grant as the evidence of what was agreed to.
+	TextVersion string `json:"text_version"`
+}
+
+// CheckoutMarketingResponse Answer of `POST /v1/public/checkout/{checkout_token}/marketing`.
+type CheckoutMarketingResponse struct {
+	// Status `pending`: the confirmation letter is on its way (or was sent for this order already); `already_confirmed`: the address is subscribed, nothing was written.
+	Status CheckoutMarketingResponseStatus `json:"status"`
+}
+
+// CheckoutMarketingResponseStatus `pending`: the confirmation letter is on its way (or was sent for this order already); `already_confirmed`: the address is subscribed, nothing was written.
+type CheckoutMarketingResponseStatus string
+
+// CheckoutPayingResponse Response of `POST /v1/public/checkout/{checkout_token}/paying`.
+type CheckoutPayingResponse struct {
+	// CheckoutToken The checkout token, echoed.
+	CheckoutToken string `json:"checkout_token"`
+
+	// ExpiresAt The order's expiry after the mark (RFC 3339, UTC). Absent when the status is `paid`.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// PayingUntil Until when the expiry job does not close the payment page,
+	// present when the status is `pending`. Null on a checkout of the
+	// old path (it has no hold to keep).
+	PayingUntil *time.Time `json:"paying_until"`
+
+	// Status The public status of the order: `paid` when the payment came
+	// first (nothing was marked), else `pending`.
+	Status string `json:"status"`
 }
 
 // CheckoutRecoverResponse Response body for `POST /v1/public/checkout/{checkout_token}/recover`
@@ -6173,6 +6231,15 @@ type CheckoutStatusResponse struct {
 	// or `reacquired` (the places were taken again and the order is
 	// paid). Omitted otherwise.
 	LatePayment *string `json:"late_payment,omitempty"`
+
+	// MarketingOffer Always present. The mailing subscription the thank-you page may offer the buyer, or null when the order is not paid, the organizer does not offer mailings, the organization is deleted, or the order's buyer e-mail already has a pending or confirmed subscription to the organizer's mailings.
+	MarketingOffer *struct {
+		// OrgName The organizer's name the consent text names.
+		OrgName string `json:"org_name"`
+
+		// TextVersion The consent text version to send to `POST /v1/public/checkout/{checkout_token}/marketing`; the route accepts only this one.
+		TextVersion string `json:"text_version"`
+	} `json:"marketing_offer"`
 
 	// OrderNumber The order number the buyer sees in the ticket e-mail and on the PDF
 	// (`orders.system_id`). Present once the order exists for this
@@ -8852,6 +8919,22 @@ type EventGalleryOrderRequest struct {
 	ItemIds []openapi_types.UUID `json:"item_ids"`
 }
 
+// EventHoldProfileRequest Body of `PUT /v1/admin/events/{event_id}/hold-profile`.
+type EventHoldProfileRequest struct {
+	// Profile `standard`, `high_demand`, or null to return the event to the
+	// standard profile. The key must be present.
+	Profile *string `json:"profile"`
+}
+
+// EventHoldProfileResponse Response of `PUT /v1/admin/events/{event_id}/hold-profile`.
+type EventHoldProfileResponse struct {
+	// EventId The event.
+	EventId openapi_types.UUID `json:"event_id"`
+
+	// Profile The profile now set, null for the standard one.
+	Profile *string `json:"profile"`
+}
+
 // EventItem A single event organized by one organization. Since Wave 4
 // (AB-36/AB-37) the event carries no venue and no own dates — both
 // belong to its sessions. `first_session_at` / `last_session_at`
@@ -8983,6 +9066,9 @@ type EventItem struct {
 	// OrgId Owning organization. Immutable after creation. Only this org may
 	// mutate the event.
 	OrgId openapi_types.UUID `json:"org_id"`
+
+	// PageUrl Public feed only. The buyers' hosted page of the event, `<PUBLIC_TICKETS_BASE_URL>/<page slug>/<event slug>` (the promoter's slug when the event has an active promoter with a page, else the organization's). Empty string when the event has no slug or the server has no tickets base. It is an address, not a sign that the page is reachable.
+	PageUrl *string `json:"page_url,omitempty"`
 
 	// PosterMediaId Optional event-level poster media object ID (AB-47). Used as the
 	// default poster for all sessions that have no session-level
@@ -9889,6 +9975,42 @@ type FeedSeriesSummary struct {
 	PriceFrom []FeedSeriesPrice `json:"price_from"`
 }
 
+// FeedSiteSettings Public settings of a static site that sells through a feed token.
+type FeedSiteSettings struct {
+	// Socials The organizer's social-network links, at most 8, in the organizer's order. An empty list when none are set or none is valid.
+	Socials []FeedSiteSocial `json:"socials"`
+
+	// ThankYou The thank-you block, or null when the organizer set none.
+	ThankYou *FeedSiteThankYou `json:"thank_you"`
+
+	// ThankYouPosters Whether the "You may also like" block of the thank-you page shows posters. The organizer switches it per sales channel (`settings.site.thank_you_posters`); true when never set.
+	ThankYouPosters bool `json:"thank_you_posters"`
+}
+
+// FeedSiteSocial One social-network link of the organizer.
+type FeedSiteSocial struct {
+	// Network Network key, lower case: `facebook`, `instagram`, `telegram`, `tiktok`, `youtube`, `x`, `whatsapp`, `linkedin`, `vk` or `threads`.
+	Network string `json:"network"`
+
+	// Url Absolute https link of the organizer's page there, at most 2048 characters, without a user name.
+	Url string `json:"url"`
+}
+
+// FeedSiteThankYou The organizer's block for the thank-you page of a static site, trimmed and length-capped by the server.
+type FeedSiteThankYou struct {
+	// PromoCode Promo code to show to the buyer, at most 64 characters, or null.
+	PromoCode *string `json:"promo_code"`
+
+	// Text Body text, at most 1000 characters. May be empty when the title is set.
+	Text string `json:"text"`
+
+	// Title Heading of the block, at most 120 characters. May be empty when the text is set.
+	Title string `json:"title"`
+
+	// Url Absolute https link of the block, or null.
+	Url *string `json:"url"`
+}
+
 // FeedToken A long-lived bearer token that grants a scanner device read access to the
 // agent feed for a specific sales channel. Presented as
 // `Authorization: Bearer <token>` to authenticated feed endpoints.
@@ -10312,6 +10434,190 @@ type HealthzResponse struct {
 // HealthzResponseStatus Always "ok" when the process is alive
 type HealthzResponseStatus string
 
+// HoldAnswer A seat hold of the click (spec 67 section 4.1), the answer of every
+// hold route.
+type HoldAnswer struct {
+	// CheckoutToken Only in the answer of `GET /v1/public/holds/{hold_token}` while
+	// an order waits for payment: the checkout token of that order.
+	CheckoutToken *string `json:"checkout_token,omitempty"`
+
+	// Conflicts Only in the answer of `POST .../holds`: the requested seats that
+	// were not held (the rest were), sorted by `seat_key`. Omitted when
+	// there is none.
+	Conflicts *[]HoldConflict `json:"conflicts,omitempty"`
+
+	// ExpiresAt When the hold ends (RFC 3339, UTC).
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// ExtendAvailable True when `POST .../extend` would be taken right now: the hold
+	// is open, has extensions left and is in its last 75 seconds.
+	ExtendAvailable bool `json:"extend_available"`
+
+	// ExtensionsLeft How many extensions the hold still has.
+	ExtensionsLeft int `json:"extensions_left"`
+
+	// HoldToken The key of the hold, 43 URL-safe characters. The same hold
+	// always has the same token, so a device that lost it gets it
+	// back from `POST .../holds`.
+	HoldToken string `json:"hold_token"`
+
+	// Policy The hold's policy snapshot, in seconds.
+	Policy HoldPolicyAnswer `json:"policy"`
+
+	// SeatKeys The seats the hold holds now; for a closed hold the seats it
+	// held last, or an empty list.
+	SeatKeys []string `json:"seat_keys"`
+
+	// SessionId The session the seats belong to.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// State The state of the hold's reservation (`draft` and `active` are
+	// open; `expired`, `cancelled` and the like are closed). An open hold of the select step past
+	// its `expires_at` already reads `expired`.
+	State string `json:"state"`
+
+	// Step `select` (no order yet), `payment` (an order waits for payment)
+	// or `closed` (the hold is over).
+	Step string `json:"step"`
+}
+
+// HoldConflict One seat the request could not hold.
+type HoldConflict struct {
+	// SeatKey The seat key.
+	SeatKey string `json:"seat_key"`
+
+	// Status Why the seat was not held: `paused` (this visitor held it and
+	// let it expire a moment ago) or the seat's current status
+	// (`held`, `sold`, `unavailable`).
+	Status string `json:"status"`
+}
+
+// HoldCreateRequest Body of `POST /v1/public/feeds/{feed_token}/holds` (spec 67 section
+// 4.1). At most 16 KiB. Send at least one seat in `seat_keys`, unless
+// `rehold_of` is set (then the seats of the expired hold are held
+// again).
+type HoldCreateRequest struct {
+	// DeviceId Random id the widget keeps on the device (a UUID v4). It counts
+	// the visitor's open holds and pauses the seats of an expired
+	// hold. A click without it is limited by the client address
+	// exactly like a device (open holds, pause, one open hold).
+	DeviceId *string `json:"device_id,omitempty"`
+
+	// HoldToken Token of the visitor's open hold on this session and channel.
+	// Present: the seats are added to that hold. Absent: the hold of
+	// the same device is used when it has one, else a new hold is
+	// created.
+	HoldToken *string `json:"hold_token,omitempty"`
+
+	// ReholdOf Token of an expired hold of the same device and session, at
+	// most ten minutes after its expiry, never held again. The new
+	// hold takes its seats (or `seat_keys` when sent) and starts the
+	// select step anew.
+	ReholdOf *string `json:"rehold_of,omitempty"`
+
+	// SeatKeys Seat keys to hold. At most 50, each only once.
+	SeatKeys *[]string `json:"seat_keys,omitempty"`
+
+	// SessionId UUID of the seated session the seats belong to.
+	SessionId openapi_types.UUID `json:"session_id"`
+}
+
+// HoldPolicyAnswer The times of the hold's policy snapshot, taken when the hold was created.
+type HoldPolicyAnswer struct {
+	// ExtendCount How many extensions the policy allows per hold.
+	ExtendCount int `json:"extend_count"`
+
+	// ExtendSeconds How many seconds one extension adds. Zero means extensions are off.
+	ExtendSeconds int64 `json:"extend_seconds"`
+
+	// PaymentSeconds How long the seats are held on the payment step, in seconds.
+	PaymentSeconds int64 `json:"payment_seconds"`
+
+	// SelectSeconds How long the seats are held on the select step, in seconds.
+	SelectSeconds int64 `json:"select_seconds"`
+}
+
+// HoldPolicyListResponse Response of `GET /v1/admin/hold-policy`.
+type HoldPolicyListResponse struct {
+	// Profiles Both profiles.
+	Profiles []HoldPolicyProfile `json:"profiles"`
+}
+
+// HoldPolicyProfile One seat hold profile (spec 67 section 7.2). Times are in seconds, the poll interval in milliseconds.
+type HoldPolicyProfile struct {
+	// ExtendCount How many extensions one hold may take.
+	ExtendCount int32 `json:"extend_count"`
+
+	// ExtendSeconds How many seconds one extension adds. Zero turns extensions off.
+	ExtendSeconds int32 `json:"extend_seconds"`
+
+	// MaxActivePerDevice The most open holds one device may have.
+	MaxActivePerDevice int32 `json:"max_active_per_device"`
+
+	// MaxActivePerIp The most open holds one address may have (when the address limit is on).
+	MaxActivePerIp int32 `json:"max_active_per_ip"`
+
+	// MaxSeatsPerHold The most seats one hold may have.
+	MaxSeatsPerHold int32 `json:"max_seats_per_hold"`
+
+	// PayingSeconds How long the expiry job leaves the payment page open after the buyer pressed pay.
+	PayingSeconds int32 `json:"paying_seconds"`
+
+	// PaymentSeconds How long seats are held on the payment step.
+	PaymentSeconds int32 `json:"payment_seconds"`
+
+	// PollIntervalMs How often the widget asks for the seat status, in milliseconds.
+	PollIntervalMs int32 `json:"poll_interval_ms"`
+
+	// Profile Name of the profile, `standard` or `high_demand`.
+	Profile string `json:"profile"`
+
+	// ReholdPauseSeconds How long a visitor cannot hold again the seats of a hold that expired unpaid.
+	ReholdPauseSeconds int32 `json:"rehold_pause_seconds"`
+
+	// SelectSeconds How long seats are held on the select step.
+	SelectSeconds int32 `json:"select_seconds"`
+
+	// UpdatedAt When the profile was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// UpdatedBy The user who changed it last, null for the seeded values.
+	UpdatedBy *openapi_types.UUID `json:"updated_by"`
+}
+
+// HoldPolicyPutRequest Body of `PUT /v1/admin/hold-policy/{profile}`. Every field is required; an unknown field is refused.
+type HoldPolicyPutRequest struct {
+	// ExtendCount How many extensions one hold may take.
+	ExtendCount int32 `json:"extend_count"`
+
+	// ExtendSeconds How many seconds one extension adds. Zero turns extensions off.
+	ExtendSeconds int32 `json:"extend_seconds"`
+
+	// MaxActivePerDevice The most open holds one device may have.
+	MaxActivePerDevice int32 `json:"max_active_per_device"`
+
+	// MaxActivePerIp The most open holds one address may have.
+	MaxActivePerIp int32 `json:"max_active_per_ip"`
+
+	// MaxSeatsPerHold The most seats one hold may have.
+	MaxSeatsPerHold int32 `json:"max_seats_per_hold"`
+
+	// PayingSeconds How long the expiry job leaves the payment page open after the buyer pressed pay.
+	PayingSeconds int32 `json:"paying_seconds"`
+
+	// PaymentSeconds How long seats are held on the payment step.
+	PaymentSeconds int32 `json:"payment_seconds"`
+
+	// PollIntervalMs How often the widget asks for the seat status, in milliseconds.
+	PollIntervalMs int32 `json:"poll_interval_ms"`
+
+	// ReholdPauseSeconds How long a visitor cannot hold again the seats of a hold that expired unpaid.
+	ReholdPauseSeconds int32 `json:"rehold_pause_seconds"`
+
+	// SelectSeconds How long seats are held on the select step.
+	SelectSeconds int32 `json:"select_seconds"`
+}
+
 // HostedPageContactForm The "Write to the organizer" form of a hosted page.
 type HostedPageContactForm struct {
 	// Available Always true when the block is present.
@@ -10351,9 +10657,9 @@ type HostedPageEvent struct {
 	// FeedToken Opaque feed token the event is published through — the same
 	// value `HostedPageResponse.feed_token` carries for that event on
 	// its own page. Present ONLY on the items of
-	// `HostedPromoterPageResponse.events`, where every date renders
-	// its own ticket picker and a picker cannot be mounted without
-	// one; omitted on the single-event response, whose token lives on
+	// `HostedPromoterPageResponse.events`, where the page uses it to
+	// show the status of an order a buyer returned from payment
+	// with; omitted on the single-event response, whose token lives on
 	// the envelope instead of being repeated. It is per event rather
 	// than per page because two events of one organization can be
 	// published through different channels.
@@ -10374,6 +10680,12 @@ type HostedPageEvent struct {
 	// when the event has no sessions yet or the venue has no timezone
 	// configured.
 	FirstSessionTimezone *string `json:"first_session_timezone"`
+
+	// HasSeatMap True when at least one date of the event is sold on a hall plan
+	// (not cancelled, sold by the platform, not general admission). The
+	// tickets page picks its desktop layout from it. Present on the
+	// single-event page only; absent means unknown.
+	HasSeatMap *bool `json:"has_seat_map,omitempty"`
 
 	// Id UUIDv7 primary key of the event row.
 	Id openapi_types.UUID `json:"id"`
@@ -10411,9 +10723,21 @@ type HostedPageEvent struct {
 
 	// Venues The venues of the event's visible sessions with their own postal
 	// address and the session starts held there (never the seller's
-	// address). Empty when the event has no visible session. Absent on
-	// older backends and in the promoter page's event list.
+	// address). Filled on the single-event page and in the event lists
+	// of the promoter and tour pages. Empty when the event has no
+	// visible session. Absent on older backends.
 	Venues *[]PublicEventVenue `json:"venues,omitempty"`
+}
+
+// HostedPageMyTickets What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+// needs to request a link through
+// POST /v1/public/feeds/{feed_token}/my-tickets/link.
+type HostedPageMyTickets struct {
+	// FeedToken The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+	FeedToken string `json:"feed_token"`
+
+	// TurnstileSiteKey Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
 }
 
 // HostedPageOrg Public-safe organization branding slice returned by
@@ -10559,9 +10883,8 @@ type HostedPageSellerContact struct {
 // promoter running several one-off dates under one organizer (e.g. six
 // separate master-class sessions) can share a single link. Each item
 // reuses `HostedPageEvent` and, unlike the single-event response,
-// carries its own `feed_token`: the page renders a ticket picker
-// under every date, so a six-date season resolves in ONE request
-// instead of one per date.
+// carries its own `feed_token`. The page itself shows only poster
+// cards that link to the event pages, where tickets are chosen.
 type HostedPromoterPageResponse struct {
 	// ContactForm Present when the page offers the "Write to the organizer" form: the
 	// channel has a public e-mail or the organization has its own
@@ -10580,6 +10903,11 @@ type HostedPromoterPageResponse struct {
 	// properly configured hosted-page channel but no visible events
 	// (still a 200, not a 404).
 	Events []HostedPageEvent `json:"events"`
+
+	// MyTickets The feed token and Turnstile site key of the page's "my tickets"
+	// screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+	// token lookup fails.
+	MyTickets *HostedPageMyTickets `json:"my_tickets,omitempty"`
 
 	// Org Public-safe organization branding.
 	Org HostedPageOrg `json:"org"`
@@ -12556,10 +12884,28 @@ type MetaWebhookPayload struct {
 	Object *string `json:"object,omitempty"`
 }
 
+// MyTicketsConfig Answer of `GET /v1/public/my-tickets/config`.
+type MyTicketsConfig struct {
+	// TurnstileSiteKey Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
+}
+
 // MyTicketsExchangeRequest Body of `POST /v1/public/my-tickets/session`.
 type MyTicketsExchangeRequest struct {
 	// Token The one-time token from the e-mailed link (fragment `#t=`; links mailed before the switch carry it as the query parameter `t`).
 	Token string `json:"token"`
+}
+
+// MyTicketsGeneralLinkRequest Body of `POST /v1/public/my-tickets/link`.
+type MyTicketsGeneralLinkRequest struct {
+	// Email The buyer's e-mail address.
+	Email string `json:"email"`
+
+	// Locale Language of the letters (a short tag such as `ru`); each organization's language when omitted.
+	Locale *string `json:"locale,omitempty"`
+
+	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site.
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 // MyTicketsLinkRequest Body of `POST /v1/public/feeds/{feed_token}/my-tickets/link`.
@@ -12573,12 +12919,15 @@ type MyTicketsLinkRequest struct {
 	// PageUrl The site page the letter links to (it receives the token in the URL
 	// fragment, `#t=<token>`, never in the query). Used only
 	// when its origin is one of the feed token's own channel site origins
-	// (`settings.site.origins`); otherwise the letter links the tickets
-	// site's `/my-tickets` page.
+	// (`settings.site.origins`), or when it is the tickets site's
+	// `/{slug}/my-tickets` page and the slug is the feed token's own
+	// organization slug or one of its promoter slugs; otherwise the
+	// letter links the tickets site's `/my-tickets` page.
 	PageUrl *string `json:"page_url,omitempty"`
 
 	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on
-	// one of the channel's site origins (`settings.site.origins`).
+	// one of the channel's site origins (`settings.site.origins`) or on
+	// the tickets site.
 	// Required when the channel lists site origins (a static site such
 	// as Vino&Co), ignored for any other channel.
 	TurnstileToken *string `json:"turnstile_token,omitempty"`
@@ -15259,7 +15608,7 @@ type OrganizerContact struct {
 	// Phone Phone number; empty when none. It is stored even when hidden.
 	Phone string `json:"phone"`
 
-	// PhoneHidden True when the phone must not appear in letters to buyers.
+	// PhoneHidden True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`.
 	PhoneHidden bool `json:"phone_hidden"`
 
 	// Source `promoter` or `organization`; empty when nobody has an e-mail.
@@ -15366,6 +15715,22 @@ type OutboundClicksSource struct {
 
 	// UtmSource The source; empty for direct visits.
 	UtmSource string `json:"utm_source"`
+}
+
+// PageConversionRequest Body of POST /v1/public/pages/{org_slug}/{event_slug}/conversion and
+// of the tour page's twin (spec 68 section 3.4). Unknown fields are
+// ignored.
+type PageConversionRequest struct {
+	// BuyerContext The browser's tracking context, the object `checkout/start` takes.
+	// Nothing is queued unless its `tracking_consent` is true with
+	// `tracking_consent_text_version`. A malformed object is ignored.
+	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
+
+	// EventId The page's id of this moment, the dedup key of the event. 1 to 64 characters of `A-Za-z0-9_-`.
+	EventId string `json:"event_id"`
+
+	// Kind What the visitor did, `view_content` or `tickets_click`. Any other value is refused with 400 `track.invalid_body`.
+	Kind string `json:"kind"`
 }
 
 // PageStatsCounts A pair of counters of one kind.
@@ -16840,8 +17205,31 @@ type PublicEventVenue struct {
 
 // PublicFeedCheckoutQuoteRequest The cart to price, in the shape of `PublicFeedCheckoutStartRequest`
 // (seated `seats`, general-admission `ga_items`, or both) plus the
-// optional promo code. The quote takes no buyer details.
+// optional promo code. The quote takes no buyer details; the optional
+// tracking fields only feed the cart's AddToCart or InitiateCheckout
+// event.
 type PublicFeedCheckoutQuoteRequest struct {
+	// AddToCartId The widget's id of this cart, optional. It is the dedup key of
+	// the AddToCart event (`atc:<id>`): quotes that repeat the same id
+	// queue the event once. A value outside the pattern or longer than
+	// 64 characters sends no event and never fails the quote.
+	AddToCartId *string `json:"add_to_cart_id,omitempty"`
+
+	// BuyerContext The browser's tracking context, the object `checkout/start` takes,
+	// optional. Only when its `tracking_consent` is true (with
+	// `tracking_consent_text_version`) and `add_to_cart_id` is usable
+	// does the quote queue the cart's AddToCart for the organization's
+	// server-side Meta CAPI and GA4; the server adds the client IP and
+	// User-Agent itself. Nothing of it is stored with the quote. A
+	// malformed object is ignored, never an error.
+	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
+
+	// CartEvent Which event the cart queues for Meta / GA4 (spec 68 section 3.1):
+	// `add_to_cart` (the default when absent) or `initiate_checkout`
+	// (dedup id `ic:<add_to_cart_id>`, `seats_considered` is not used).
+	// Any other value queues nothing and never fails the quote.
+	CartEvent *string `json:"cart_event,omitempty"`
+
 	// GaItems GA items for GA or hybrid sessions.
 	GaItems *[]PublicGAItem `json:"ga_items,omitempty"`
 
@@ -16856,6 +17244,12 @@ type PublicFeedCheckoutQuoteRequest struct {
 
 	// Seats Seat keys for seated or hybrid sessions.
 	Seats *[]string `json:"seats,omitempty"`
+
+	// SeatsConsidered How many distinct seats the buyer selected in this cart, including
+	// ones they removed again, optional. Sent with AddToCart as
+	// `seats_considered` when above zero. A value outside 0..1000 is
+	// ignored, never an error.
+	SeatsConsidered *int `json:"seats_considered,omitempty"`
 
 	// SessionId UUID of the event session the cart belongs to.
 	SessionId openapi_types.UUID `json:"session_id"`
@@ -16903,7 +17297,9 @@ type PublicFeedCheckoutStartRequest struct {
 	// are NOT kept in the context: they are stored on the checkout (the
 	// same place `PATCH /v1/public/checkout/{checkout_token}/consent`
 	// updates) and read from there at send time. Without an explicit yes
-	// stored at send time no conversion leaves the platform.
+	// stored at send time no conversion leaves the platform. With an
+	// explicit `tracking_consent: true` the created checkout is also
+	// queued as InitiateCheckout (event id `ic:<checkout session id>`).
 	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
 
 	// Capabilities What the widget can do with the payment (spec 65 §3.5), optional.
@@ -16919,12 +17315,11 @@ type PublicFeedCheckoutStartRequest struct {
 
 	// Consent The buyer's tick on "I accept the sale terms (seller: <legal
 	// name>) and the privacy policy" (P2). Required (with
-	// `accepted: true`) when the feed session's `consent.required` is
-	// true. Only then is it recorded with the checkout session, together
+	// `accepted: true`) for every paid sale (spec 68 section 5.1; a
+	// free order needs none). A ticked consent is recorded with the checkout session, together
 	// with the buyer's IP address and browser string at purchase, the
 	// site the buyer bought on and what the checkbox showed (dispute
-	// evidence, never answered on a public route). Sent to a channel
-	// that does not ask for it, it is ignored and nothing is stored.
+	// evidence, never answered on a public route).
 	Consent *PublicCheckoutConsent `json:"consent,omitempty"`
 
 	// ExpectedTotal Optional. The cart total, in minor units, that the selling site
@@ -16939,6 +17334,18 @@ type PublicFeedCheckoutStartRequest struct {
 
 	// GaItems GA items for GA or hybrid sessions.
 	GaItems *[]PublicGAItem `json:"ga_items,omitempty"`
+
+	// HoldToken Spec 67 section 4.4, optional. The key of a seat hold taken at
+	// the click (`POST /v1/public/feeds/{feed_token}/holds`): the
+	// seats come from the hold and no new hold is taken. `seats`,
+	// `ga_items`, `tier_id` and `qty` must then be absent (422
+	// `checkout.hold_and_seats`). Works with `prepare` and on the
+	// classic path alike. An unknown token is 404 `hold.not_found`, a
+	// hold of another session 422 `checkout.hold_session_mismatch`, a
+	// hold that is over 409 `hold.expired`, a hold that already has an
+	// open order 409 `hold.in_payment`. A refusal never releases the
+	// seats.
+	HoldToken *string `json:"hold_token,omitempty"`
 
 	// HolderEmail Email address of the ticket holder. Superseded by `buyer.email`
 	// when the `buyer` object is present.
@@ -19949,6 +20356,9 @@ type SeatingSeatStatusResponse struct {
 	// Delta `true` when the response is a since_version delta, `false` when it is a full snapshot.
 	Delta bool `json:"delta"`
 
+	// PollIntervalMs How often the widget should ask again, in milliseconds. It is the poll interval of the session's seat hold profile (spec 67 section 4.9), the standard profile's when the profile cannot be read.
+	PollIntervalMs int64 `json:"poll_interval_ms"`
+
 	// Seats Map of `seat_key` → seat status. Empty when the caller is already at head. Statuses are `available|held|sold|unavailable`.
 	Seats map[string]string `json:"seats"`
 
@@ -19959,13 +20369,16 @@ type SeatingSeatStatusResponse struct {
 	StatusVersion int64 `json:"status_version"`
 }
 
-// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears.
+// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null.
 type SellerDisplayContactPatch struct {
 	// Email Public role e-mail (400 `seller.invalid_email` when malformed).
 	Email *string `json:"email"`
 
 	// Phone Public phone, 6-15 digits (400 `seller.invalid_phone` when malformed).
 	Phone *string `json:"phone"`
+
+	// PhoneHidden True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfile The owner's "Organization data": the legal data the sales page prints in
@@ -20035,9 +20448,9 @@ type SellerProfileChannel struct {
 	// Complete True when no required data is missing for this channel (`missing` is empty).
 	Complete bool `json:"complete"`
 
-	// ConsentActive Whether checkout asks for the consent now: `consent_required` and
-	// the data is complete. A profile emptied after the switch was set
-	// turns the question off until it is complete again.
+	// ConsentActive Whether the stored switch and the data allow the consent. Since
+	// spec 68 section 5.1 it no longer decides checkout: the tick is
+	// required for every paid sale (a free order needs none).
 	ConsentActive bool `json:"consent_active"`
 
 	// ConsentRequired The stored switch `settings.hosted_page.consent_required` (P2): the
@@ -20074,6 +20487,10 @@ type SellerProfileChannel struct {
 	// clients. It no longer decides whether the sales page shows the
 	// block; read `seller_shown`.
 	ShowSeller bool `json:"show_seller"`
+
+	// ThankYouPosters Whether the "You may also like" block of the thank-you page shows
+	// posters (`settings.site.thank_you_posters`). True when never set.
+	ThankYouPosters bool `json:"thank_you_posters"`
 }
 
 // SellerProfileContact The contact a hosted-page channel publishes
@@ -20082,8 +20499,11 @@ type SellerProfileContact struct {
 	// Email Public role e-mail of the channel.
 	Email *string `json:"email,omitempty"`
 
-	// Phone Public phone number of the channel.
+	// Phone Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
 	Phone *string `json:"phone,omitempty"`
+
+	// PhoneHidden True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfileEnvelope Envelope of the seller-profile routes.
@@ -24411,14 +24831,16 @@ type UpdateSeatingPlanRequestVisibility string
 // data is empty, and so is clearing the e-mail of a channel that keeps
 // the consent on.
 type UpdateSellerDisplayRequest struct {
-	// ConsentRequired True makes checkout ask the buyer to accept the organizer's sale
-	// terms and the platform policy before paying (P2); a cart without
+	// ConsentRequired The stored switch of the buyer consent (P2). Since spec 68 section
+	// 5.1 checkout asks every buyer of a paid sale to accept the
+	// organizer's sale terms and the platform policy whatever this
+	// switch says (a free order needs no tick); a paid cart without
 	// the tick is refused with 422 `checkout.consent_required`. May be
 	// switched on only while the seller data is complete (422
 	// `seller.incomplete` with details.missing). False switches it off.
 	ConsentRequired *bool `json:"consent_required,omitempty"`
 
-	// PublicContact The published contact; null removes it.
+	// PublicContact The published contact; null removes it, the `phone_hidden` flag included.
 	PublicContact *SellerDisplayContactPatch `json:"public_contact"`
 
 	// SellerHidden True keeps the seller block off this channel's sales page even when the data is complete; false shows it again. Only a platform superadmin (with `X-Admin-Reason`) may change it.
@@ -24426,6 +24848,9 @@ type UpdateSellerDisplayRequest struct {
 
 	// ShowSeller Legacy flag kept for older clients. It no longer decides whether the page shows the block.
 	ShowSeller *bool `json:"show_seller,omitempty"`
+
+	// ThankYouPosters True shows posters in the "You may also like" block of the thank-you page, false shows names and dates only. Absent keeps the stored value. Never refused for missing seller data.
+	ThankYouPosters *bool `json:"thank_you_posters,omitempty"`
 }
 
 // UpdateSellerProfileRequest The organization-wide switches. Every key is optional; at least one is
@@ -25709,6 +26134,18 @@ type GetV1AdminCustomerImportsIdRowsParams struct {
 
 // GetV1AdminCustomerImportsIdRowsParamsAction defines parameters for GetV1AdminCustomerImportsIdRows.
 type GetV1AdminCustomerImportsIdRowsParamsAction string
+
+// PutAdminEventHoldProfileParams defines parameters for PutAdminEventHoldProfile.
+type PutAdminEventHoldProfileParams struct {
+	// XAdminReason Human-readable business reason for this change. It is stored in the audit log.
+	XAdminReason string `json:"X-Admin-Reason"`
+}
+
+// PutAdminHoldPolicyParams defines parameters for PutAdminHoldPolicy.
+type PutAdminHoldPolicyParams struct {
+	// XAdminReason Human-readable business reason for this change. It is stored in the audit log.
+	XAdminReason string `json:"X-Admin-Reason"`
+}
 
 // ListLegalDocumentsParams defines parameters for ListLegalDocuments.
 type ListLegalDocumentsParams struct {
@@ -27567,6 +28004,12 @@ type GetPublicFeedEventParams struct {
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// CreatePublicHoldParams defines parameters for CreatePublicHold.
+type CreatePublicHoldParams struct {
+	// IdempotencyKey Optional client-generated key, one per click. The same key and body replay the stored answer.
+	IdempotencyKey *string `json:"Idempotency-Key,omitempty"`
+}
+
 // CreateSiteMarketingSubscriptionParams defines parameters for CreateSiteMarketingSubscription.
 type CreateSiteMarketingSubscriptionParams struct {
 	// IdempotencyKey Optional client-generated key, one per submission (at most 255
@@ -27889,6 +28332,9 @@ type PostV1AdminBillingWhiteLabelEndJSONRequestBody = BillingEndWhiteLabelReques
 // PostV1AdminCustomerImportsJSONRequestBody defines body for PostV1AdminCustomerImports for application/json ContentType.
 type PostV1AdminCustomerImportsJSONRequestBody = CreateCustomerImportRequest
 
+// PutAdminEventHoldProfileJSONRequestBody defines body for PutAdminEventHoldProfile for application/json ContentType.
+type PutAdminEventHoldProfileJSONRequestBody = EventHoldProfileRequest
+
 // PostV1AdminGeoCitiesJSONRequestBody defines body for PostV1AdminGeoCities for application/json ContentType.
 type PostV1AdminGeoCitiesJSONRequestBody = GeoCreateCityRequest
 
@@ -27900,6 +28346,9 @@ type PostV1AdminGeoCountriesJSONRequestBody = GeoCreateCountryRequest
 
 // PatchV1AdminGeoCountriesIso2JSONRequestBody defines body for PatchV1AdminGeoCountriesIso2 for application/json ContentType.
 type PatchV1AdminGeoCountriesIso2JSONRequestBody = GeoUpdateCountryRequest
+
+// PutAdminHoldPolicyJSONRequestBody defines body for PutAdminHoldPolicy for application/json ContentType.
+type PutAdminHoldPolicyJSONRequestBody = HoldPolicyPutRequest
 
 // PostV1AdminImpersonateJSONRequestBody defines body for PostV1AdminImpersonate for application/json ContentType.
 type PostV1AdminImpersonateJSONRequestBody = ImpersonateRequest
@@ -28567,8 +29016,14 @@ type TransitionPaymentIntentJSONRequestBody = TransitionPaymentIntentRequest
 // AttachPublicCheckoutBuyerJSONRequestBody defines body for AttachPublicCheckoutBuyer for application/json ContentType.
 type AttachPublicCheckoutBuyerJSONRequestBody = CheckoutBuyerAttachRequest
 
+// CancelPublicCheckoutJSONRequestBody defines body for CancelPublicCheckout for application/json ContentType.
+type CancelPublicCheckoutJSONRequestBody = CheckoutCancelRequest
+
 // UpdatePublicCheckoutTrackingConsentJSONRequestBody defines body for UpdatePublicCheckoutTrackingConsent for application/json ContentType.
 type UpdatePublicCheckoutTrackingConsentJSONRequestBody = TrackingConsent
+
+// SubscribePublicCheckoutMarketingJSONRequestBody defines body for SubscribePublicCheckoutMarketing for application/json ContentType.
+type SubscribePublicCheckoutMarketingJSONRequestBody = CheckoutMarketingRequest
 
 // QuotePublicFeedCheckoutJSONRequestBody defines body for QuotePublicFeedCheckout for application/json ContentType.
 type QuotePublicFeedCheckoutJSONRequestBody = PublicFeedCheckoutQuoteRequest
@@ -28578,6 +29033,9 @@ type StartPublicFeedCheckoutJSONRequestBody = PublicFeedCheckoutStartRequest
 
 // PostPublicFeedFunnelEventsJSONRequestBody defines body for PostPublicFeedFunnelEvents for application/json ContentType.
 type PostPublicFeedFunnelEventsJSONRequestBody = WidgetFunnelEventsBatch
+
+// CreatePublicHoldJSONRequestBody defines body for CreatePublicHold for application/json ContentType.
+type CreatePublicHoldJSONRequestBody = HoldCreateRequest
 
 // CreateSiteMarketingSubscriptionJSONRequestBody defines body for CreateSiteMarketingSubscription for application/json ContentType.
 type CreateSiteMarketingSubscriptionJSONRequestBody = SiteMarketingSubscriptionRequest
@@ -28597,11 +29055,20 @@ type TrackSiteEventJSONRequestBody = SiteTrackRequest
 // PostPublicFunnelJSONRequestBody defines body for PostPublicFunnel for application/json ContentType.
 type PostPublicFunnelJSONRequestBody = SalesFunnelRequest
 
+// RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody defines body for RequestPublicMyTicketsLinkAllOrganizers for application/json ContentType.
+type RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody = MyTicketsGeneralLinkRequest
+
 // ExchangePublicMyTicketsLinkJSONRequestBody defines body for ExchangePublicMyTicketsLink for application/json ContentType.
 type ExchangePublicMyTicketsLinkJSONRequestBody = MyTicketsExchangeRequest
 
 // SendOrganizerContactJSONRequestBody defines body for SendOrganizerContact for application/json ContentType.
 type SendOrganizerContactJSONRequestBody = OrganizerContactRequest
+
+// PostPublicSeriesPageConversionJSONRequestBody defines body for PostPublicSeriesPageConversion for application/json ContentType.
+type PostPublicSeriesPageConversionJSONRequestBody = PageConversionRequest
+
+// PostPublicPageConversionJSONRequestBody defines body for PostPublicPageConversion for application/json ContentType.
+type PostPublicPageConversionJSONRequestBody = PageConversionRequest
 
 // PostPublicPageTrackJSONRequestBody defines body for PostPublicPageTrack for application/json ContentType.
 type PostPublicPageTrackJSONRequestBody = PageTrackRequest

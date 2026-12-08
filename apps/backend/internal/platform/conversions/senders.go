@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat/money"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
 )
@@ -48,6 +49,111 @@ type Purchase struct {
 	Context BuyerContext
 	Email   string
 	Phone   string
+
+	// Items are the sessions bought (what, where and when); empty when unknown.
+	Items []PurchaseItem
+}
+
+// PurchaseItem is one session of a purchase. Price is a major-unit unit price.
+// The JSON tags are the stored form inside a SiteEvent payload.
+type PurchaseItem struct {
+	SessionID string    `json:"session_id"`
+	EventID   string    `json:"event_id,omitempty"`
+	EventName string    `json:"event_name,omitempty"`
+	StartAt   time.Time `json:"start_at"` // zero when unknown
+	// SessionDate is the YYYY-MM-DD of StartAt in the venue's time zone (UTC
+	// fallback); Meta custom_data and GA4 params carry it as session_date.
+	SessionDate string  `json:"session_date,omitempty"`
+	Venue       string  `json:"venue,omitempty"`
+	City        string  `json:"city,omitempty"`
+	Country     string  `json:"country,omitempty"`
+	Quantity    int     `json:"quantity"`
+	Price       float64 `json:"price"`
+}
+
+// purchaseItems maps the order's sessions to Purchase items.
+func purchaseItems(od OrderData) []PurchaseItem {
+	var out []PurchaseItem
+	for _, s := range od.Sessions {
+		if s.SessionID == "" {
+			continue
+		}
+		out = append(out, PurchaseItem{
+			SessionID: s.SessionID, EventID: s.EventID, EventName: s.EventName, StartAt: s.StartAt,
+			SessionDate: s.SessionDate, Venue: s.Venue, City: s.City, Country: s.Country, Quantity: s.Quantity,
+			Price: money.MajorScale(s.UnitPrice, money.ScaleFor(od.Currency)),
+		})
+	}
+	return out
+}
+
+// contentName is "<event name> — <city>" without a date (the date travels as
+// session_date, spec 68 §3.5); the city is left out when unknown, and it is
+// empty without an event name.
+func (it PurchaseItem) contentName() string {
+	if it.EventName == "" {
+		return ""
+	}
+	if it.City != "" {
+		return it.EventName + " — " + it.City
+	}
+	return it.EventName
+}
+
+// addSessionDate puts the first item's session_date into m (Meta custom_data
+// or GA4 params) when it is known.
+func addSessionDate(m map[string]any, items []PurchaseItem) {
+	if len(items) > 0 && items[0].SessionDate != "" {
+		m["session_date"] = items[0].SessionDate
+	}
+}
+
+// addMetaItems adds the what/where/when of the purchase to Meta custom_data.
+func addMetaItems(custom map[string]any, items []PurchaseItem) {
+	if len(items) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(items))
+	contents := make([]map[string]any, 0, len(items))
+	num := 0
+	for _, it := range items {
+		ids = append(ids, it.SessionID)
+		contents = append(contents, map[string]any{"id": it.SessionID, "quantity": it.Quantity, "item_price": it.Price})
+		num += it.Quantity
+	}
+	first := items[0]
+	custom["content_ids"] = ids
+	custom["content_type"] = "product"
+	custom["contents"] = contents
+	custom["num_items"] = num
+	if n := first.contentName(); n != "" {
+		custom["content_name"] = n
+	}
+	addSessionDate(custom, items)
+	for k, v := range map[string]string{
+		"event_id": first.EventID, "event_name": first.EventName, "city": first.City,
+		"country": first.Country, "venue": first.Venue,
+	} {
+		if v != "" {
+			custom[k] = v
+		}
+	}
+}
+
+// ga4Items is the purchase items array.
+func ga4Items(items []PurchaseItem) []any {
+	out := make([]any, 0, len(items))
+	for _, it := range items {
+		m := map[string]any{"item_id": it.SessionID, "quantity": it.Quantity, "price": it.Price}
+		if n := it.contentName(); n != "" {
+			m["item_name"] = n
+		}
+		if it.City != "" {
+			m["item_category"] = it.City
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // SendError says whether a retry can help.
@@ -174,17 +280,19 @@ func (m MetaSender) Send(ctx context.Context, pixelID, token, testEventCode stri
 	if fbc != "" {
 		user["fbc"] = fbc
 	}
+	custom := map[string]any{
+		"currency": strings.ToUpper(p.Currency),
+		"value":    p.Value,
+		"order_id": p.OrderNumber,
+	}
+	addMetaItems(custom, p.Items)
 	ev := map[string]any{
 		"event_name":    "Purchase",
 		"event_time":    p.EventTime.Unix(),
 		"event_id":      p.OrderID,
 		"action_source": "website",
 		"user_data":     user,
-		"custom_data": map[string]any{
-			"currency": strings.ToUpper(p.Currency),
-			"value":    p.Value,
-			"order_id": p.OrderNumber,
-		},
+		"custom_data":   custom,
 	}
 	if p.Context.PageURL != "" {
 		ev["event_source_url"] = p.Context.PageURL
@@ -221,16 +329,18 @@ func (g GA4Sender) Send(ctx context.Context, measurementID, apiSecret string, p 
 	if cid == "" {
 		cid = FallbackClientID(p.OrderNumber, p.EventTime)
 	}
+	params := map[string]any{
+		"transaction_id": p.OrderNumber,
+		"value":          p.Value,
+		"currency":       strings.ToUpper(p.Currency),
+	}
+	if len(p.Items) > 0 {
+		params["items"] = ga4Items(p.Items)
+		addSessionDate(params, p.Items)
+	}
 	body, err := json.Marshal(map[string]any{
 		"client_id": cid,
-		"events": []any{map[string]any{
-			"name": "purchase",
-			"params": map[string]any{
-				"transaction_id": p.OrderNumber,
-				"value":          p.Value,
-				"currency":       strings.ToUpper(p.Currency),
-			},
-		}},
+		"events":    []any{map[string]any{"name": "purchase", "params": params}},
 	})
 	if err != nil {
 		return &SendError{Msg: "encode", Permanent: true}
@@ -249,6 +359,20 @@ var metaEventNames = map[string]string{
 	KindInitiateCheckout: "InitiateCheckout",
 	KindLead:             "Lead",
 	KindSubscribe:        "CompleteRegistration",
+	KindAddToCart:        "AddToCart",
+	KindTicketsClick:     "TicketsClick",
+	KindAddPaymentInfo:   "AddPaymentInfo",
+	KindAcceptTerms:      "AcceptTerms",
+}
+
+// cartKind reports a kind that carries a widget cart's sessions (items) and
+// value like a Purchase does.
+func cartKind(kind string) bool {
+	switch kind {
+	case KindAddToCart, KindInitiateCheckout, KindAddPaymentInfo, KindAcceptTerms:
+		return true
+	}
+	return false
 }
 
 var ga4EventNames = map[string]string{
@@ -257,6 +381,10 @@ var ga4EventNames = map[string]string{
 	KindInitiateCheckout: "begin_checkout",
 	KindLead:             "generate_lead",
 	KindSubscribe:        "sign_up",
+	KindAddToCart:        "add_to_cart",
+	KindTicketsClick:     "tickets_click",
+	KindAddPaymentInfo:   "add_payment_info",
+	KindAcceptTerms:      "accept_terms",
 }
 
 func eventTime(ev SiteEvent) time.Time {
@@ -310,12 +438,19 @@ func (m MetaSender) SendEvent(ctx context.Context, pixelID, token, testEventCode
 	}
 	custom := map[string]any{}
 	switch ev.Kind {
-	case KindViewContent:
+	case KindViewContent, KindTicketsClick:
+		// An event page or a site names what was viewed or clicked: its own
+		// content id and name first, the session items otherwise.
+		addMetaItems(custom, ev.Items)
 		if ev.ContentID != "" {
 			custom["content_ids"] = []string{ev.ContentID}
 		}
+		if ev.ContentName != "" {
+			custom["content_name"] = ev.ContentName
+		}
 		custom["content_type"] = "product"
-	case KindInitiateCheckout:
+	}
+	if ev.Kind == KindInitiateCheckout || ev.Kind == KindTicketsClick {
 		if ev.Seller != "" {
 			custom["seller"] = ev.Seller
 		}
@@ -325,8 +460,15 @@ func (m MetaSender) SendEvent(ctx context.Context, pixelID, token, testEventCode
 		if ev.CheckoutType != "" {
 			custom["checkout_type"] = ev.CheckoutType
 		}
-		if ev.ContentID != "" {
+		if ev.Kind == KindInitiateCheckout && ev.ContentID != "" {
 			custom["content_ids"] = []string{ev.ContentID}
+		}
+	}
+	// A widget cart names its sessions like a Purchase does (what, where, when).
+	if cartKind(ev.Kind) {
+		addMetaItems(custom, ev.Items)
+		if ev.SeatsConsidered > 0 {
+			custom["seats_considered"] = ev.SeatsConsidered
 		}
 	}
 	if ev.Value != 0 && ev.Currency != "" {
@@ -383,12 +525,20 @@ func (g GA4Sender) SendEvent(ctx context.Context, measurementID, apiSecret strin
 		params["page_location"] = ev.Context.PageURL
 	}
 	switch ev.Kind {
-	case KindViewContent, KindInitiateCheckout:
+	case KindViewContent, KindInitiateCheckout, KindTicketsClick:
 		if ev.ContentID != "" || ev.ContentName != "" {
 			params["items"] = []any{map[string]any{"item_id": ev.ContentID, "item_name": ev.ContentName}}
 		}
 	}
-	if ev.Kind == KindInitiateCheckout {
+	itemKind := cartKind(ev.Kind) ||
+		((ev.Kind == KindViewContent || ev.Kind == KindTicketsClick) && ev.ContentID == "" && ev.ContentName == "")
+	if itemKind && len(ev.Items) > 0 {
+		params["items"] = ga4Items(ev.Items)
+	}
+	if len(ev.Items) > 0 && (cartKind(ev.Kind) || ev.Kind == KindViewContent || ev.Kind == KindTicketsClick) {
+		addSessionDate(params, ev.Items)
+	}
+	if ev.Kind == KindInitiateCheckout || ev.Kind == KindTicketsClick {
 		if ev.Seller != "" {
 			params["affiliation"] = ev.Seller
 		}

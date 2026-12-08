@@ -43,8 +43,8 @@
     steps: PaymentSteps;
     onPaid: (status: CheckoutStatusResponse) => void;
     onTerminal: (status: CheckoutStatusResponse) => void;
-    /** "Start again": the order cannot be paid here any more. */
-    onRestart: () => void;
+    /** "Start again": the order cannot be paid here any more. Absent: no button. */
+    onRestart?: () => void;
     /** "Back" to the contacts screen; the hold is kept. Absent: no link. */
     onBack?: () => void;
     /** Replaceable in tests and by the host: navigates to the hosted page. */
@@ -63,6 +63,8 @@
     onHandle?: (token: string, handle: DeferredPaymentHandle | null) => void;
     /** Deferred: the hidden form failed; the widget pays the classic way. */
     onDeferredFailure?: (token: string) => void;
+    /** Spec 67 §4.8: called right before Stripe confirms (never awaited). */
+    onBeforeConfirm?: (token: string) => void;
   }
 
   const {
@@ -87,6 +89,7 @@
     shown = true,
     onHandle,
     onDeferredFailure,
+    onBeforeConfirm,
   }: Props = $props();
 
   const s = $derived(getPaymentStrings(locale));
@@ -178,6 +181,7 @@
       lateSettleMaxMs: lateSettleMs(),
       deferred: mountedDeferred,
       onDeferredFailure: () => failCb?.(mountedToken),
+      onBeforeConfirm: () => onBeforeConfirm?.(mountedToken),
     });
     if (mountedDeferred) {
       handleCb?.(mountedToken, {
@@ -247,10 +251,10 @@
 
   {#if timeUp}
     <p class="pay-note error" role="alert" data-testid="payment-time-up">{s.time_up}</p>
-    <button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>
+    {#if onRestart}<button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>{/if}
   {:else if ui.phase === 'unavailable'}
     <p class="pay-note error" role="alert" data-testid="payment-unavailable">{s.cannot_open}</p>
-    <button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>
+    {#if onRestart}<button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>{/if}
   {:else if ui.phase === 'falling_back'}
     <p class="pay-note" aria-live="polite" aria-busy="true">{s.opening_hosted}</p>
   {:else if ui.phase === 'confirming'}

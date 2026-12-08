@@ -144,6 +144,8 @@ export interface SeatStatusResponse {
   status_version: number;
   seats: Record<string, SeatStatusValue>;
   delta: boolean;
+  /** Spec 67 §4.9: how often to ask again (3000 usually, 1500 at high demand). */
+  poll_interval_ms?: number;
 }
 
 // ─── Feed (public event list / detail) ───────────────────────────────────────
@@ -250,6 +252,12 @@ export interface FeedSession {
    * promo field only then. Absent on older backends (treated as false).
    */
   promo_codes_available?: boolean;
+  /**
+   * True when a payment started on this feed would be embedded in the page
+   * (Stripe.js is then worth loading before "Pay"). Absent on older backends
+   * (treated as false).
+   */
+  embedded_payment?: boolean;
   /**
    * True when the event is bound to a specific date, so the statutory right
    * of withdrawal does not apply: the cart sheet then prints a notice above
@@ -396,6 +404,8 @@ export interface FeedEvent {
    */
   poster_media_id?: string | null;
   poster_url?: string | null;
+  /** Address of the event's own page on the organizer's site; "" when unknown. Absent on older backends. */
+  page_url?: string;
   created_at: string;
   updated_at: string;
   sessions: FeedSession[];
@@ -412,6 +422,14 @@ export interface FeedEventDetailResponse {
  * comes from the per-event detail endpoint.
  */
 export type FeedEventSummary = Omit<FeedEvent, 'sessions'>;
+
+/** Response from GET /v1/public/feeds/{token}/site. */
+export interface FeedSiteResponse {
+  thank_you: { title: string; text: string; promo_code: string | null; url: string | null } | null;
+  socials: Array<{ network: string; url: string }>;
+  /** Show posters on the "You may also like" cards. Absent on older backends = true. */
+  thank_you_posters?: boolean;
+}
 
 /** Response from GET /v1/public/feeds/{token}/events (list). */
 export interface FeedEventsListResponse {

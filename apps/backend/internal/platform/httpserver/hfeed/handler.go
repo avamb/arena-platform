@@ -113,8 +113,11 @@ type Handler struct {
 	myTicketsCaptcha MyTicketsCaptcha
 	// myTicketsPage decides whether the link request's page_url lies on the
 	// feed token's own site (settings.site.origins); nil never accepts one.
-	myTicketsPage     MyTicketsPageCheck
-	saleSubscribeSalt string
+	myTicketsPage MyTicketsPageCheck
+	// myTicketsGeneralCaptcha is the Turnstile gate of the general entry
+	// without a feed token (my_tickets_general.go); nil answers 503.
+	myTicketsGeneralCaptcha MyTicketsGeneralCaptcha
+	saleSubscribeSalt       string
 	// paymentStarter creates the provider-hosted payment page after the
 	// checkout transaction has committed. Nil means this deployment cannot
 	// take money for a paid cart: checkout/start then answers
@@ -171,6 +174,15 @@ type Handler struct {
 	// paymentApplier runs a payment the provider reports as paid through
 	// the webhook's own state machine (the buyer-cancel pre-check, П-2).
 	paymentApplier ConfirmedPaymentApplier
+
+	// cartConversions queues the cart's AddToCart / InitiateCheckout for
+	// Meta and GA4 (WithCartConversions, cart_conversions.go); nil = off.
+	cartConversions CartConversions
+
+	// holdPricedHook runs between the pricing and the confirmation
+	// transaction of a checkout from a hold of the click (WithHoldPricedHook,
+	// checkout_hold.go). Tests only; nil in production.
+	holdPricedHook func(reservationID uuid.UUID)
 }
 
 // WithContactForm configures the hosted page's "Write to the organizer" form:

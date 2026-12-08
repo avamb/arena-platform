@@ -13,11 +13,13 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hbil24"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/mytickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/secretbox"
 )
 
 // ─── handler construction ─────────────────────────────────────────────────────
@@ -69,9 +71,30 @@ func (s *Server) feedHandler() *hfeed.Handler {
 		WithMyTickets(s.myTicketsService(), s.saleSubscriptionSalt()).
 		WithMyTicketsCaptcha(s.myTicketsCaptcha()).
 		WithMyTicketsPageCheck(s.myTicketsPageCheck()).
+		WithMyTicketsGeneral(s.myTicketsGeneralCaptcha()).
 		WithTicketAccessLog(s.ticketAccessRecorder()).
 		WithCheckoutIdempotency(s.checkoutStartIdempotency()).
-		WithPaymentApplier(s.confirmedPaymentApplier())
+		WithPaymentApplier(s.confirmedPaymentApplier()).
+		WithCartConversions(s.cartConversions()).
+		WithHoldPricedHook(s.holdPricedHook)
+}
+
+// cartConversions queues the widget cart's AddToCart / InitiateCheckout; nil
+// without a pool, never a typed-nil interface.
+func (s *Server) cartConversions() hfeed.CartConversions {
+	if s.pgxPool == nil {
+		return nil
+	}
+	store := conversions.NewPGStore(s.pgxPool)
+	// Without the token box the store treats every Meta connection as off, so
+	// an organization connected through the Meta app would get no AddToCart /
+	// InitiateCheckout (the worker's store gets the same box, conversions_wiring.go).
+	if c := s.cfg; c != nil && c.MetaEnabled() {
+		if box, err := secretbox.ParseKeys(c.MetaTokenEncKey); err == nil {
+			store = store.WithMetaBox(box)
+		}
+	}
+	return store
 }
 
 // ticketAccessRecorder is the buyer's ticket access log (migration 0184); nil
@@ -101,6 +124,14 @@ func (s *Server) myTicketsService() *mytickets.Service {
 
 func (s *Server) handleMyTicketsRequestLink(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandleMyTicketsRequestLink(w, r)
+}
+
+func (s *Server) handleMyTicketsGeneralLink(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsGeneralLink(w, r)
+}
+
+func (s *Server) handleMyTicketsConfig(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsConfig(w, r)
 }
 
 func (s *Server) handleMyTicketsExchange(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +248,10 @@ func (s *Server) handlePublicFeedSeries(w http.ResponseWriter, r *http.Request) 
 	s.feedHandler().HandlePublicFeedSeries(w, r)
 }
 
+func (s *Server) handlePublicFeedSite(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandlePublicFeedSite(w, r)
+}
+
 func (s *Server) handlePublicFeedSeriesItem(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandlePublicFeedSeriesItem(w, r)
 }
@@ -238,6 +273,16 @@ func (s *Server) handlePublicPromoterPage(w http.ResponseWriter, r *http.Request
 // handlePublicPageTrack counts one hit of the page statistics beacon (HP-2a).
 func (s *Server) handlePublicPageTrack(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandlePublicPageTrack(w, r)
+}
+
+// handlePublicPageConversion queues ViewContent / TicketsClick of an event page (spec 68).
+func (s *Server) handlePublicPageConversion(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandlePublicPageConversion(w, r)
+}
+
+// handlePublicSeriesPageConversion is the same for a tour page (spec 68).
+func (s *Server) handlePublicSeriesPageConversion(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandlePublicSeriesPageConversion(w, r)
 }
 
 // handlePublicFunnel counts one step of the buyer funnel (spec 50 A7).

@@ -10,12 +10,15 @@
       cover: { type: 'String', attribute: 'cover' },
       sessions: { type: 'String', attribute: 'sessions' },
       frame: { type: 'String', attribute: 'frame' },
+      layout: { type: 'String', attribute: 'layout' },
+      checkout: { type: 'String', attribute: 'checkout' },
       materials: { type: 'String', attribute: 'materials' },
       funnel: { type: 'String', attribute: 'funnel' },
       promo: { type: 'String', attribute: 'promo' },
       trackingConsent: { type: 'String', attribute: 'tracking-consent' },
       trackingConsentVersion: { type: 'String', attribute: 'tracking-consent-version' },
       preloadPayment: { type: 'String', attribute: 'preload-payment' },
+      statusOnly: { type: 'String', attribute: 'status-only' },
     },
   }}
 />
@@ -29,9 +32,9 @@
    */
   import { onMount, untrack } from 'svelte';
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
-  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
+  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
-  import type { BuyerFormValues, CheckoutPreparePayload } from './lib/checkout.js';
+  import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
   import { cartTotal } from './lib/cart.js';
   import {
@@ -59,12 +62,17 @@
   import { buyerErrorText } from './lib/errorI18n.js';
   import { pausedSalesState } from './lib/saleSubscribe.js';
   import { buildTierColorMap } from './lib/seatmap-render.js';
-  import { consentErrorMessage, consentPayload, forceConsent } from './lib/consent.js';
+  import { createPaymentInfoNotifier } from './lib/paymentInfo.js';
+  import { consentErrorMessage, consentForTotal, consentPayload, forceConsent } from './lib/consent.js';
   import { isMarketingRewardRefusal, marketingErrorMessage, marketingPayload } from './lib/marketing.js';
   import { captureAttribution, type AttributionPayload } from './lib/attribution.js';
-  import { buildBuyerContext, captureClickIds, isTrackingGranted, persistClickIds, readBrowserCookies, type ClickIds } from './lib/buyerContext.js';
+  import { buildBuyerContext, captureClickIds, isTrackingGranted, persistClickIds, readBrowserCookies, type BuyerContextPayload, type ClickIds } from './lib/buyerContext.js';
+  import { createAddToCartTrigger, initialAddToCartState, trackCartChange, withAddToCart } from './lib/addToCart.js';
   import { createFunnel, parseFunnelHost, type Funnel, type FunnelStep } from './lib/funnel.js';
   import { seatCapBlocks, toggleSeatSelection } from './lib/selection.js';
+  import { holdSecondsLeft, postCheckoutPaying } from './lib/holdBasics.js';
+  // Types only: the hold runtime loads lazily (lib/holdRuntime.ts, spec 67).
+  import type { HoldController, HoldView } from './lib/holds.js';
   import { dispatchWidgetEvent, ARENA_EVENTS } from './lib/events.js';
   import {
     saveCheckoutToken,
@@ -102,7 +110,7 @@
   import GaAreaPopover from './components/GaAreaPopover.svelte';
   import OrderStatus from './components/OrderStatus.svelte';
   import PaymentScreen from './components/PaymentScreen.svelte';
-  import { loadStripeJs } from './lib/stripeElements.js';
+  import { loadStripeJs, preconnectStripe } from './lib/stripeElements.js';
   import { createPaymentStepsRegistry } from './lib/paymentSteps.js';
   import type { PaymentBlock } from './lib/checkout.js';
   import Materials from './components/Materials.svelte';
@@ -141,6 +149,16 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
+    /** 'wide' fits the seated plan into one screen from 1000px: date chips,
+     * doors line and price legend share one row, the "pick your seats" card
+     * goes when there are no general-admission cards, the frame takes
+     * --arena-frame-height, the map fills what is left of it, and under the map
+     * there is always a bar: the cart, or the "pick your seats" line. States
+     * without a plan keep their own height. Anything else (or absent) changes
+     * nothing. */
+    layout?: string;
+    /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
+    checkout?: string;
     /** 'hidden' drops the event's materials block (gallery, videos, map,
      * "where else to buy", photo report). A host page that already shows
      * the same material itself — the hosted tickets page does — sets it so
@@ -169,9 +187,14 @@
      * (lib/preparedCheckout.ts). Anything else (or absent) loads Stripe.js
      * only when the platform answers with it. */
     preloadPayment?: string;
+    /** Present with any value but "false": the widget only shows the status of
+     * the order it came back with (a pending one can still be paid). It has no
+     * way to the ticket picker and never loads the feed: for a page that mounts
+     * the widget for a payment return it cannot tie to one event. */
+    statusOnly?: string | null;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '', statusOnly: statusOnlyAttribute = null }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -188,8 +211,12 @@
   // Case- and space-insensitive so cover="Hidden" behaves; any other value
   // keeps the cover, since a typo must not silently strip the artwork.
   const coverHidden = $derived(cover.trim().toLowerCase() === 'hidden');
+  const oneStep = $derived(checkout.trim().toLowerCase() === 'one-step');
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
+  const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
+  // A bare `status-only` arrives as '', so only absent and "false" switch it off.
+  const statusOnly = $derived(statusOnlyAttribute != null && statusOnlyAttribute.trim().toLowerCase() !== 'false');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -263,16 +290,59 @@
   let stage = $state<WidgetStage>('selecting');
   let cartSheetOpen = $state(false);
 
+  // The host page sees the checkout as `data-cart-open` on <arena-tickets>, so it can hide
+  // its own "Buy tickets" buttons with CSS alone while the buyer pays: the sheet is open, or
+  // the widget has left seat selection (an inline payment step closes the sheet first).
+  $effect(() => {
+    if (!host) return;
+    if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
+    else host.removeAttribute('data-cart-open');
+  });
+
+  // The same for the full screen seat map: `data-map-expanded`, so a host page
+  // that stacks the widget can lift it over its own fixed bars meanwhile.
+  let mapExpanded = $state(false);
+  $effect(() => {
+    if (!host) return;
+    if (mapExpanded) host.setAttribute('data-map-expanded', '');
+    else host.removeAttribute('data-map-expanded');
+  });
+
   // Stripe.js takes ~0.3 s plus its own connections; loaded after "Pay" it sat
   // on the critical path to the card form. With preload-payment="stripe" it
   // starts when the sheet opens. loadStripeJs is one shared promise, so the
   // payment screen reuses it; a failure here is ignored and retried there.
-  // preload-payment="checkout" implies it.
+  // preload-payment="checkout" implies it. With the attribute absent (auto) it
+  // happens only when the session's payment is embedded (`embedded_payment`).
   const preload = $derived(preloadMode(preloadPayment));
+  const stripeEarly = $derived(loadsStripeEarly(preload, selectedSession?.embedded_payment));
   $effect(() => {
-    if (cartSheetOpen && loadsStripeEarly(preload)) {
+    if (cartSheetOpen && stripeEarly) {
       loadStripeJs().catch(() => {});
     }
+  });
+  // The buyer's first press or key anywhere in the widget (the host element,
+  // which covers the shadow root). Until then the preconnect waits: a
+  // preselected quantity must not warm js.stripe.com on page load.
+  let buyerActed = $state(false);
+  $effect(() => {
+    const el = host;
+    const mark = () => {
+      buyerActed = true;
+      el.removeEventListener('pointerdown', mark);
+      el.removeEventListener('keydown', mark);
+    };
+    el.addEventListener('pointerdown', mark);
+    el.addEventListener('keydown', mark);
+    return () => {
+      el.removeEventListener('pointerdown', mark);
+      el.removeEventListener('keydown', mark);
+    };
+  });
+  // The first ticket or seat in the cart warms the connection to js.stripe.com
+  // (one tag per page); never on page load, never before a buyer action.
+  $effect(() => {
+    if (cartCount > 0 && stripeEarly && buyerActed) preconnectStripe();
   });
 
   // ── Selection state ────────────────────────────────────────────────────────
@@ -414,12 +484,19 @@
   // them into the `arena:checkout` CustomEvent for the host page. Nothing is
   // sent to any analytics system from the widget.
   // One bus per checkout token, so a second purchase in this tab reports again.
-  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }) => {
+  // Spec 68: the one step that also tells the platform (AddPaymentInfo), with consent only.
+  const paymentInfo = createPaymentInfoNotifier({
+    granted: () => isTrackingGranted(trackingConsent),
+    send: (token) => postCheckoutPaymentInfo(token, resolvedApiBase),
+  });
+  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }, token) => {
     dispatchWidgetEvent(host, ARENA_EVENTS.CHECKOUT, { step, ...rest });
+    paymentInfo.onStep(step, token);
   });
   function clearPaymentBlock(): void {
     paymentBlock = null;
     paymentAwaitReturn = false;
+    payingNotice = false;
   }
   let orderActionLoading = $state(false);
   let orderActionError = $state<string | null>(null);
@@ -445,7 +522,7 @@
    * postCheckoutStart / postCheckoutRecover so the countdown timer in
    * MiniCart and CartSheet has a real value to tick down from.
    */
-  const effectiveCart = $derived({ ...cart, expiresAt: holdExpiresAt });
+  const effectiveCart = $derived({ ...cart, expiresAt: cartExpiresAt });
 
   const cartCount = $derived(totalSelectionCount(selectedSeatKeys, gaQuantities));
 
@@ -453,6 +530,87 @@
   $effect(() => {
     const sid = selectedSession?.id;
     if (cartCount > 0 && sid) untrack(() => sendFunnel('seats_chosen', sid));
+  });
+
+  // ── AddToCart for server-side Meta / GA4 (lib/addToCart.ts) ────────────────
+  //
+  // One id per cart, from its first item until it empties or a checkout
+  // starts; the seats the buyer selected in it are remembered. Every quote
+  // carries them, but only with the buyer's explicit tracking yes.
+
+  let addToCart = initialAddToCartState();
+  let addToCartSentFor: string | null = null;
+
+  $effect(() => {
+    const n = cartCount;
+    const keys = selectedSeatKeys;
+    untrack(() => {
+      addToCart = trackCartChange(addToCart, n, keys);
+    });
+  });
+
+  /** The buyer context now (the host's attribute may change after mount). */
+  function buyerContextNow(): BuyerContextPayload | null {
+    return buildBuyerContext({
+      consent: trackingConsent,
+      consentVersion: trackingConsentVersion,
+      clickIds,
+      cookies: readBrowserCookies(),
+      pageUrl: window.location.origin + window.location.pathname,
+    });
+  }
+
+  let initiateCheckoutSentFor: string | null = null;
+
+  /** A quote with no tracking fields (promo, marketing tick): spec 68 keeps them out of it. */
+  function postPlainQuote(payload: CheckoutQuotePayload, signal?: AbortSignal): Promise<CheckoutQuoteResponse> {
+    if (!normFeedToken) return Promise.reject(new Error('no feed token'));
+    return postCheckoutQuote(normFeedToken, payload, resolvedApiBase, signal);
+  }
+
+  /**
+   * The tracked quote of this cart: AddToCart, or InitiateCheckout. Best effort.
+   * Returns true only when the quote went out with its tracking fields.
+   */
+  function postTrackedQuote(event: 'add_to_cart' | 'initiate_checkout'): boolean {
+    if (!normFeedToken || !selectedSession || !addToCart.id) return false;
+    if (!isTrackingGranted(trackingConsent)) return false;
+    const payload = buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), promo.code);
+    const tracked = withAddToCart(payload, buyerContextNow(), addToCart, gaQuantities, event);
+    if (!tracked.add_to_cart_id) return false;
+    void postCheckoutQuote(normFeedToken, tracked, resolvedApiBase).catch(() => {});
+    return true;
+  }
+
+  /**
+   * AddToCart: once per cart id. The id is marked only when the quote was
+   * sent, so a buyer who grants tracking later still gets it.
+   */
+  function sendAddToCart(): void {
+    if (!addToCart.id || addToCartSentFor === addToCart.id) return;
+    if (postTrackedQuote('add_to_cart')) addToCartSentFor = addToCart.id;
+  }
+
+  /** InitiateCheckout: once per cart id; AddToCart goes first if its debounce has not fired. */
+  function sendInitiateCheckout(): void {
+    if (!addToCart.id || initiateCheckoutSentFor === addToCart.id) return;
+    addToCartScheduler.cancel();
+    sendAddToCart();
+    initiateCheckoutSentFor = addToCart.id;
+    postTrackedQuote('initiate_checkout');
+  }
+
+  // AddToCart goes out once the selection has stayed unchanged for 1.5 s.
+  // Only after an explicit buyer action in this cart (seat click, quantity
+  // change): a preset or restored cart never starts it.
+  const addToCartScheduler = createAddToCartTrigger(() => {
+    if (cartCount > 0) sendAddToCart();
+  });
+
+  $effect(() => {
+    void cartKey;
+    const n = cartCount;
+    untrack(() => addToCartScheduler.cartChanged(n));
   });
 
   // ── Promo code ─────────────────────────────────────────────────────────────
@@ -478,10 +636,7 @@
     getCartKey: () => cartKey,
     buildPayload: (code) =>
       selectedSession ? buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), code) : null,
-    quote: (payload, signal) => {
-      if (!normFeedToken) return Promise.reject(new Error('no feed token'));
-      return postCheckoutQuote(normFeedToken, payload, resolvedApiBase, signal);
-    },
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     strings: () => promoStrings,
     conflictText: (err) => (parseConflictsFromApiError(err).length > 0 ? t.conflict_notice : null),
     errorCode: (err) => (err instanceof ApiError ? err.code : undefined),
@@ -532,10 +687,7 @@
       selectedSession
         ? marketingPayload(selectedSession.marketing_optin, true, marketingDiscountUsedFor === selectedSession.id)
         : undefined,
-    quote: (payload, signal) => {
-      if (!normFeedToken) return Promise.reject(new Error('no feed token'));
-      return postCheckoutQuote(normFeedToken, payload, resolvedApiBase, signal);
-    },
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     onChange: (next) => {
       marketingQ = next;
     },
@@ -550,6 +702,178 @@
     untrack(() => void marketingQuoter.refresh(ticked));
   });
 
+  // ── Seat hold on click (spec 67) ───────────────────────────────────────────
+  //
+  // On a seated session a click on a free seat holds it at once (lib/holds.ts).
+  // The seats of the cart ARE the hold's seats (held + clicked-but-not-answered),
+  // and the order sheet starts the checkout with the hold's key instead of the
+  // seat list. Without a feed token or a plan the old path (seats at checkout)
+  // stays.
+
+  const emptyHoldView: HoldView = {
+    held: new Set(),
+    pending: new Set(),
+    holdToken: null,
+    step: null,
+    expiresAt: null,
+    extendAvailable: false,
+    policy: null,
+    expired: false,
+    busy: false,
+  };
+  let holdView = $state.raw<HoldView>(emptyHoldView);
+  // A plain variable: the controller of the selected session (one per session).
+  let holdCtl: HoldController | null = null;
+  // The platform answered hold.disabled: for the rest of this page view the
+  // selection lives in memory and the seats go with the order, as before.
+  let holdDisabled = false;
+  // The words under the map after a click (taken seat, limit, extension, ...).
+  let holdNotice = $state<string | null>(null);
+  let holdNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+  // "Payment in progress" was sent to the platform: the screen says so.
+  let payingNotice = $state(false);
+  let nowMs = $state(Date.now());
+  // Rendered seat map: refresh the statuses now, light the nearest free seats.
+  let seatMap = $state<{ refreshStatuses(): Promise<void>; highlightNearest(seatKey: string): number; collapse(): void } | null>(null);
+  // seat key -> "row/number" for the list of seats taken meanwhile.
+  let seatLabels = new Map<string, string>();
+
+  // The hold code is a lazy chunk, loaded only for a session with a plan.
+  type HoldRuntime = typeof import('./lib/holdRuntime.js');
+  let holdRt = $state.raw<HoldRuntime | null>(null);
+  let holdRtLoad: Promise<HoldRuntime> | null = null;
+  function loadHoldRuntime(): Promise<HoldRuntime> {
+    if (!holdRtLoad) {
+      const p = import('./lib/holdRuntime.js').then((m) => {
+        holdRt = m;
+        return m;
+      });
+      holdRtLoad = p;
+      p.catch(() => {
+        if (holdRtLoad === p) holdRtLoad = null;
+      });
+    }
+    return holdRtLoad;
+  }
+  // A late chunk of an older session switch starts nothing.
+  let holdGen = 0;
+  let holdLoadingSid = '';
+  // Taps while the chunk loads, replayed in order once it is there.
+  let holdTapQueue: { sid: string; seatKey: string; status: SeatStatusValue }[] = [];
+
+  const holdShown = $derived(holdView.held.size > 0 && holdView.expiresAt !== null);
+  // One expiry for the sheet and the bar: the hold's own (spec 67 §3.3).
+  const cartExpiresAt = $derived(holdView.holdToken ? holdView.expiresAt : holdExpiresAt);
+
+  function showHoldNotice(text: string | null, forMs = 0): void {
+    if (holdNoticeTimer) clearTimeout(holdNoticeTimer);
+    holdNoticeTimer = null;
+    holdNotice = text;
+    if (text && forMs > 0) {
+      holdNoticeTimer = setTimeout(() => {
+        holdNotice = null;
+      }, forMs);
+    }
+  }
+
+  function applyHoldView(v: HoldView): void {
+    holdView = v;
+    selectedSeatKeys = new Set([...v.held, ...v.pending]);
+  }
+
+  function switchHold(sessionId: string, feed: string, base: string): void {
+    holdGen += 1;
+    holdCtl?.destroy();
+    holdCtl = null;
+    holdView = emptyHoldView;
+    payingNotice = false;
+    holdLoadingSid = '';
+    holdTapQueue = [];
+    if (!sessionId || !feed || holdDisabled) return;
+    if (holdRt) {
+      startHold(holdRt, sessionId, feed, base);
+      return;
+    }
+    const gen = holdGen;
+    holdLoadingSid = sessionId;
+    loadHoldRuntime().then(
+      (rt) => {
+        if (gen !== holdGen) return;
+        holdLoadingSid = '';
+        startHold(rt, sessionId, feed, base);
+        replayHoldTaps();
+      },
+      () => {
+        if (gen !== holdGen) return;
+        holdLoadingSid = '';
+        // No chunk: the plain seat choice for this page view, as hold.disabled.
+        holdDisabled = true;
+        replayHoldTaps();
+      },
+    );
+  }
+
+  function replayHoldTaps(): void {
+    const taps = holdTapQueue;
+    holdTapQueue = [];
+    for (const tap of taps) {
+      if (selectedSession?.id === tap.sid) seatTapNow(tap.seatKey, tap.status);
+    }
+  }
+
+  function startHold(rt: HoldRuntime, sessionId: string, feed: string, base: string): void {
+    const ctl: HoldController = rt.startWidgetHold({
+      sessionId,
+      feed,
+      base,
+      locale: () => normLocale,
+      current: (c) => holdCtl === c,
+      beforeMutate: async () => {
+        preparedCtl.update(false, cartKey);
+        await preparedCtl.settled();
+      },
+      view: applyHoldView,
+      disabled: (c, keys) => {
+        holdDisabled = true;
+        holdCtl = null;
+        c.destroy();
+        holdView = emptyHoldView;
+        selectedSeatKeys = new Set([...selectedSeatKeys, ...keys]);
+      },
+      notice: showHoldNotice,
+      seatMap: () => seatMap,
+      seatLabel: (k) => seatLabels.get(k),
+    });
+    holdCtl = ctl;
+    void ctl.restore();
+  }
+
+  // One controller per session on a plan; a date switch leaves the old hold to
+  // run out on its own (its key stays in storage and comes back with the date).
+  $effect(() => {
+    const sid = selectedSession?.schema_url ? selectedSession.id : '';
+    const feed = normFeedToken;
+    const base = resolvedApiBase;
+    untrack(() => switchHold(sid, feed, base));
+  });
+
+  // The hold's clock: one tick a second while there is something to count; at
+  // zero the platform is asked whether the hold is over (spec 67 §8.1).
+  $effect(() => {
+    if (!holdView.expiresAt) return;
+    nowMs = Date.now();
+    const id = setInterval(() => {
+      nowMs = Date.now();
+      if (holdSecondsLeft(holdView.expiresAt, nowMs) === 0) void holdCtl?.checkExpiry();
+    }, 1000);
+    return () => clearInterval(id);
+  });
+
+  /** The order sheet's answer carried the hold's clock on its payment step. */
+  function noteOrderExpiry(expiresAt: string | null | undefined): void {
+    holdCtl?.noteExpiry(expiresAt, 'payment');
+  }
+
   // ── Early order (preload-payment="checkout") ───────────────────────────────
   //
   // A plain cart (no promo code, no marketing tick, total > 0) is prepared when
@@ -561,11 +885,15 @@
   // memory only, like paymentBlock).
   let preparedView = $state.raw<PreparedCheckout | null>(null);
 
+  // Spec 67: not while a click on a seat is still on its way (the hold would be
+  // out of date). Comments sit outside the expressions: inside they ship.
   const prepareWanted = $derived(
     preload === 'checkout' &&
       cartSheetOpen &&
       stage === 'selecting' &&
       !checkoutToken &&
+      !holdView.busy &&
+      !holdView.expired &&
       !!selectedSession &&
       !!normFeedToken &&
       isPlainCart({
@@ -586,7 +914,9 @@
     };
     const seats = [...selectedSeatKeys];
     const gaItems = buildGaItems(gaQuantities);
-    if (seats.length > 0) payload.seats = seats;
+    // Spec 67 §4.4: seats come from the hold, never both.
+    if (holdView.holdToken) payload.hold_token = holdView.holdToken;
+    else if (seats.length > 0) payload.seats = seats;
     if (gaItems.length > 0) payload.ga_items = gaItems;
     const returnUrl = buildReturnUrl();
     if (returnUrl) payload.return_url = returnUrl;
@@ -603,15 +933,24 @@
     return attribution ? { ...payload, attribution } : payload;
   }
 
+  // True while "Pay" takes the prepared order over (it is not cancelled then).
+  let consumingPrepared = false;
+
+  // Spec 67 §4.5 (cancel): with a hold the order goes and the seats stay in the hold.
   const preparedCtl = createPreparedCheckout({
     prepare: (idempotencyKey) =>
       postCheckoutPrepare(normFeedToken, buildPreparePayload(), resolvedApiBase, idempotencyKey),
     attach: (token, body) => postCheckoutBuyer(token, body, resolvedApiBase),
-    cancel: (token) => postCheckoutCancel(token, resolvedApiBase, { keepalive: true }),
+    cancel: (token) =>
+      postCheckoutCancel(token, resolvedApiBase, { keepalive: true, keepHold: holdView.holdToken !== null }),
     onChange: (p) => {
+      const had = preparedView !== null;
       preparedView = p;
       // The sheet's countdown runs on the prepared hold.
       if (!checkoutToken) holdExpiresAt = p ? p.expiresAt : null;
+      if (p) noteOrderExpiry(p.expiresAt);
+      // The order went (not to be paid): the hold is back on its selection step.
+      else if (had && !consumingPrepared) void preparedCtl.settled().then(() => holdCtl?.refresh());
     },
   });
 
@@ -635,6 +974,9 @@
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
       preparedCtl.destroy();
+      holdGen += 1;
+      holdCtl?.destroy();
+      if (holdNoticeTimer) clearTimeout(holdNoticeTimer);
     };
   });
 
@@ -718,7 +1060,7 @@
       return;
     }
 
-    if (!normFeedToken) return;
+    if (!normFeedToken || statusOnly) return;
 
     // Load real event data from the public feed API.
     void resolveAndLoadFromFeed(normFeedToken);
@@ -843,6 +1185,14 @@
   // ── Schema loaded callback ─────────────────────────────────────────────────
 
   function onSchemaLoaded(geometry: Geometry, categoryPrices: CategoryPrice[]): void {
+    // Spec 67: "row/seat" names for the list of seats taken meanwhile.
+    const labels = new Map<string, string>();
+    for (const section of geometry.sections) {
+      for (const row of section.rows) {
+        for (const seat of row.seats) labels.set(seat.key, `${row.name}/${seat.number}`);
+      }
+    }
+    seatLabels = labels;
     seatCategoryIndex = buildSeatCategoryIndex(geometry);
     categoryByCategoryIndex = buildCategoryByIndex(categoryPrices);
     tierById = selectedSession ? buildTierById(selectedSession.tiers) : new Map();
@@ -883,7 +1233,41 @@
 
   function onSeatTap(seatKey: string, status: SeatStatusValue): void {
     openedSession();
+    if (holdLoadingSid && selectedSession?.schema_url && selectedSession.id === holdLoadingSid) {
+      holdTapQueue.push({ sid: holdLoadingSid, seatKey, status });
+      return;
+    }
+    seatTapNow(seatKey, status);
+  }
+
+  function seatTapNow(seatKey: string, status: SeatStatusValue): void {
     const prev = selectedSeatKeys;
+    addToCartScheduler.touch();
+    // Spec 67: on a plan the click holds the seat (or lets an own seat go).
+    const ctl = holdCtl;
+    if (ctl && selectedSession?.schema_url) {
+      showHoldNotice(null);
+      const own = holdView.held.has(seatKey) || holdView.pending.has(seatKey);
+      if (!own && status !== 'available') return;
+      if (!own && seatCapBlocks(prev, seatKey, status, MAX_CART_SEATS)) {
+        cartLimitNotice = seatCapMessage(normLocale);
+        return;
+      }
+      cartLimitNotice = null;
+      const sid = selectedSession.id;
+      const done = ctl.tap(seatKey);
+      if (done === 'add') {
+        dispatchWidgetEvent(host, ARENA_EVENTS.SEAT_SELECTED, { seatKey, sessionId: sid });
+      } else if (done === 'remove') {
+        if (conflictKeys.has(seatKey)) {
+          const remainingConflicts = new Set(conflictKeys);
+          remainingConflicts.delete(seatKey);
+          conflictKeys = remainingConflicts;
+        }
+        dispatchWidgetEvent(host, ARENA_EVENTS.SEAT_RELEASED, { seatKey, sessionId: sid });
+      }
+      return;
+    }
     // One order holds at most MAX_CART_SEATS seats (the platform refuses more):
     // say so instead of letting the buyer find out at the payment step.
     if (seatCapBlocks(prev, seatKey, status, MAX_CART_SEATS)) {
@@ -912,6 +1296,7 @@
 
   function onGaQuantityChange(tierId: string, qty: number): void {
     openedSession();
+    addToCartScheduler.touch();
     const next = new Map(gaQuantities);
     next.set(tierId, qty);
     gaQuantities = next;
@@ -921,6 +1306,7 @@
 
   function openCartSheet(): void {
     cartSheetOpen = true;
+    sendInitiateCheckout();
     // WID-T2: notify host page that the cart sheet was opened (view_cart analytics).
     const sessionId = selectedSession?.id ?? '';
     dispatchWidgetEvent(host, ARENA_EVENTS.CART_OPENED, { sessionId, itemCount: cartCount });
@@ -938,7 +1324,13 @@
     const line = cart.lines[idx];
     if (!line) return;
     const sessionId = selectedSession?.id ?? '';
-    if (line.type === 'seated') {
+    if (line.type === 'seated' && holdCtl && selectedSession?.schema_url) {
+      // Spec 67: the seats go off the hold; the selection follows its answer.
+      holdCtl.release(line.seatKeys);
+      for (const key of line.seatKeys) {
+        dispatchWidgetEvent(host, ARENA_EVENTS.SEAT_RELEASED, { seatKey: key, sessionId });
+      }
+    } else if (line.type === 'seated') {
       // Remove these specific seat keys from selection.
       const next = new Set(selectedSeatKeys);
       for (const key of line.seatKeys) {
@@ -1006,10 +1398,13 @@
     const p = outcome.prepared;
     // All in one synchronous step: the payment screen keeps its key (the token)
     // while it turns from hidden to shown, so Stripe is not mounted again.
+    consumingPrepared = true;
     preparedCtl.consume(p.token);
+    consumingPrepared = false;
     rememberCheckoutToken(p.token);
     checkoutToken = p.token;
     holdExpiresAt = outcome.attach?.expires_at ?? p.expiresAt;
+    noteOrderExpiry(holdExpiresAt);
     dispatchWidgetEvent(host, ARENA_EVENTS.PAYMENT_STARTED, {
       checkoutToken: p.token,
       sessionId: session.id,
@@ -1050,7 +1445,10 @@
     checkoutSubmitting = true;
     checkoutError = null;
     try {
-      const seats = [...selectedSeatKeys];
+      // Spec 67: a click still on its way is answered first, so the hold is the cart.
+      if (holdCtl) await holdCtl.idle();
+      const holdToken = holdCtl?.view.holdToken ?? null;
+      const seats = holdToken ? [] : [...selectedSeatKeys];
       const gaItems = buildGaItems(gaQuantities);
       const payload = buildCheckoutPayload(
         selectedSession.id,
@@ -1064,6 +1462,7 @@
       // only — the backend appends `?checkout_token=…` itself, which is what
       // `getCheckoutTokenFromSearch` reads on the next load, so any query
       // string or hash we sent along would be dropped or would collide.
+      if (holdToken) payload.hold_token = holdToken;
       const returnUrl = buildReturnUrl();
       if (returnUrl) payload.return_url = returnUrl;
       // Spec 65: say the widget can pay on its own page. A platform that does
@@ -1071,16 +1470,9 @@
       payload.capabilities = ['stripe_elements'];
       // Tracking context for server-side Meta / GA4: only when the host page
       // answered granted or denied; read now, the attribute may change later.
-      const cookies = readBrowserCookies();
       // Consent given after mount: the ids seen on this page are kept now.
       if (isTrackingGranted(trackingConsent)) persistClickIds(normFeedToken, clickIds);
-      const buyerCtx = buildBuyerContext({
-        consent: trackingConsent,
-        consentVersion: trackingConsentVersion,
-        clickIds,
-        cookies,
-        pageUrl: window.location.origin + window.location.pathname,
-      });
+      const buyerCtx = buyerContextNow();
       if (buyerCtx) payload.buyer_context = buyerCtx;
       // Spec 43: the sales link / utm touch, when there is one. The platform
       // cleans it and never refuses a purchase over it.
@@ -1101,13 +1493,21 @@
       // P2: a ticked consent box goes along with the language it was read in.
       const consent = consentPayload(values.consentAccepted === true, normLocale);
       if (consent) payload.consent = consent;
+      // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
+      sendInitiateCheckout();
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase);
+      // The checkout started: the next cart is a new one for AddToCart.
+      addToCartScheduler.cancel();
+      addToCart = initialAddToCartState();
+      addToCartSentFor = null;
+      initiateCheckoutSentFor = null;
       // Save token in case user returns after the payment page.
       rememberCheckoutToken(response.checkout_token);
       checkoutToken = response.checkout_token;
       // Store the hold expiry so MiniCart/CartSheet can show the countdown
       // during the brief redirecting stage (WID-S1 fix #3 + #4).
       holdExpiresAt = response.expires_at;
+      noteOrderExpiry(response.expires_at);
       // WID-S5: notify host page that payment flow has started.
       dispatchWidgetEvent(host, ARENA_EVENTS.PAYMENT_STARTED, {
         checkoutToken: response.checkout_token,
@@ -1188,6 +1588,18 @@
         conflictKeys = new Set();
         checkoutError = makeCheckoutError('other', marketingErrorMessage(err.code, normLocale) ?? '');
         if (isMarketingRewardRefusal(err.code)) marketingDiscountUsedFor = selectedSession?.id ?? null;
+      } else if (err instanceof ApiError && err.code.startsWith('hold.')) {
+        // Spec 67: the hold is over (hold.expired) or sits on another order.
+        conflictKeys = new Set();
+        if (err.code === 'hold.expired') {
+          cartSheetOpen = false;
+          void holdCtl?.checkExpiry();
+        }
+        // A hold.* answer comes for a hold_token, so the hold chunk is there.
+        checkoutError = makeCheckoutError(
+          'other',
+          holdRt?.holdErrorText(err.code, normLocale, err.details) ?? buyerErrorText(err, normLocale, t.error_checkout),
+        );
       } else if (err instanceof ApiError && cartLimitMessage(err.code, normLocale) !== null) {
         // The platform refused the size of the cart: say so in the buyer's language.
         conflictKeys = new Set();
@@ -1249,6 +1661,8 @@
         forgetCheckoutToken();
       }
       if (status === 'paid') {
+        // The hold became the order: its key is of no use any more.
+        holdCtl?.forget();
         dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
           checkoutToken: token,
           // The order number of the ticket e-mail and the PDF.
@@ -1287,7 +1701,7 @@
           loadError = buyerErrorText(recoveryErr, normLocale, t.error_recovery);
           stage = 'selecting';
           // Re-load event data so the widget is not left blank.
-          if (normFeedToken && normEventId) {
+          if (!statusOnly && normFeedToken && normEventId) {
             void loadFromFeed(normFeedToken, normEventId);
           }
           return;
@@ -1300,7 +1714,7 @@
         loadError = buyerErrorText(err, normLocale, t.error_order_status);
         stage = 'selecting';
         // Re-load event data so the widget is not left blank.
-        if (normFeedToken && normEventId) {
+        if (!statusOnly && normFeedToken && normEventId) {
           void loadFromFeed(normFeedToken, normEventId);
         }
         return;
@@ -1373,8 +1787,19 @@
    * The Stripe secret is dropped.
    */
   function backToContacts(): void {
+    const leaving = checkoutToken;
     clearPaymentBlock();
     checkoutError = null;
+    if (leaving && holdView.holdToken) {
+      // Spec 67 section 4.5: the order goes, the seats stay in the hold; the next
+      // "continue" starts a new order on the same hold.
+      const hold = holdCtl;
+      forgetCheckoutToken();
+      checkoutToken = null;
+      void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
+        .catch(() => null)
+        .then(() => hold?.refresh());
+    }
     stage = 'selecting';
     cartSheetOpen = true;
   }
@@ -1391,7 +1816,9 @@
     forgetCheckoutToken();
     checkoutToken = null;
     orderStatus = null;
-    selectedSeatKeys = new Set();
+    // Spec 67: the seats are the hold's; ask the platform what is left of it.
+    if (holdCtl && holdView.holdToken) void holdCtl.refresh();
+    else selectedSeatKeys = new Set();
     gaQuantities = new Map();
     holdExpiresAt = null;
     conflictKeys = new Set(); // WID-S2: clear conflict highlights on retry
@@ -1415,6 +1842,7 @@
     clearPaymentBlock();
     checkoutToken = null;
     orderStatus = null;
+    holdCtl?.forget();
     selectedSeatKeys = new Set();
     gaQuantities = new Map();
     holdExpiresAt = null;
@@ -1451,10 +1879,12 @@
         locale={normLocale}
         expiresAt={holdExpiresAt}
         onRecover={handleRecover}
-        onRetry={handleRetry}
-        onDone={orderStatus.status === 'paid' ? handleDone : undefined}
+        onRetry={statusOnly ? undefined : handleRetry}
+        onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
         apiBase={resolvedApiBase}
         {checkoutToken}
+        feedToken={normFeedToken}
+        {event}
         actionLoading={orderActionLoading}
         actionError={orderActionError}
       />
@@ -1470,6 +1900,15 @@
       <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.redirecting_to_payment}</div>
     </div>
 
+  {:else if statusOnly}
+    <!-- status-only: there is no picker to fall back to, only the wait for the
+         status or the reason it could not be read. -->
+    {#if loadError}
+      <div class="arena-tickets-error" role="alert">{loadError}</div>
+    {:else if stage === 'order-status'}
+      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
+    {/if}
+
   {:else if hasToken}
     <!-- ── Selecting / cart stage ─────────────────────────────────────────── -->
     <!-- The 400px floor exists so a seat map has room to draw. A session
@@ -1480,6 +1919,8 @@
       class="arena-tickets-frame"
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
+      class:arena-tickets-frame--wide={wideLayout}
+      class:arena-tickets-frame--plan={wideLayout && !loading && !loadError && !salesClosed && !salesPaused && !salesExternal && !!selectedSession?.schema_url}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1515,6 +1956,8 @@
             // from a different session don't carry over (WID-S1 fix #6).
             if (s?.id !== selectedSession?.id) {
               selectedSeatKeys = new Set();
+              holdView = emptyHoldView;
+              showHoldNotice(null);
               gaQuantities = new Map();
               holdExpiresAt = null;
               conflictKeys = new Set();
@@ -1547,6 +1990,9 @@
         {#if cartLimitNotice}
           <p class="arena-tickets-limit" role="status">{cartLimitNotice}</p>
         {/if}
+        {#if holdNotice}
+          <p class="arena-tickets-limit" role="status" data-testid="hold-notice">{holdNotice}</p>
+        {/if}
         <!-- A date sold by a partner box office: no map, no steppers, no cart; one button to the partner's site. -->
         {#if salesExternal && selectedSession}
           <ExternalSaleNotice session={selectedSession} locale={normLocale} />
@@ -1554,7 +2000,7 @@
         {#if !salesExternal}
         <!-- The seated category has no stepper, so it gets a card of the same kind that says where it is taken. -->
         {#if !salesClosed && !salesPaused && selectedSession?.schema_url && seatedTiers.length > 0}
-          <div class="ga-tiers-section">
+          <div class="ga-tiers-section" class:ga-tiers-section--hint-only={gaTiers.length === 0}>
             <SeatedTierCard
               tiers={seatedTiers}
               note={tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid}
@@ -1563,6 +2009,30 @@
           </div>
         {/if}
 
+        <!-- Footer of the full screen seat map: the same cart bar, and the GA popover so it shows over the map. -->
+        {#snippet footer()}
+          {#if openGaArea}
+            <GaAreaPopover
+              area={openGaArea}
+              quantity={gaQuantities.get(openGaArea.tierId) ?? 0}
+              onQuantityChange={onGaQuantityChange}
+              onClose={closeGaAreaPopover}
+            />
+          {/if}
+          {#if selectedSession && !salesClosed && (!salesPaused || cart.lines.length > 0)}
+            <MiniCart
+              lines={cart.lines}
+              expiresAt={holdShown ? null : holdExpiresAt}
+              locale={normLocale}
+              onOpen={() => {
+                seatMap?.collapse();
+                openCartSheet();
+              }}
+              cta={t.continue_to_payment}
+            />
+          {/if}
+        {/snippet}
+
         <!-- Seat map (only for sessions with schema_url) -->
         {#if !salesClosed && !salesPaused && selectedSession && selectedSession.schema_url}
           <div class="arena-tickets-map-wrap">
@@ -1570,11 +2040,17 @@
               session={selectedSession}
               locale={normLocale}
               selectedKeys={selectedSeatKeys}
+              heldKeys={holdView.held}
+              pendingKeys={holdView.pending}
+              holdDraw={holdRt}
+              bind:this={seatMap}
               {conflictKeys}
               {onSeatTap}
               {onGaAreaTap}
               {onSchemaLoaded}
               apiBase={resolvedApiBase}
+              {footer}
+              onExpandedChange={(open) => (mapExpanded = open)}
             />
             {#if openGaArea}
               <GaAreaPopover
@@ -1602,15 +2078,33 @@
           </div>
         {/if}
 
+        <!-- Spec 67: the hold's clock, the extension and the end of the hold -->
+        {#if holdRt}
+          <holdRt.HoldClock
+            view={holdView}
+            locale={normLocale}
+            {nowMs}
+            shown={holdShown}
+            onRehold={() => void holdCtl?.rehold()}
+            onExtend={() => void holdCtl?.extend()}
+          />
+        {/if}
+
         <!-- Mini cart bar -->
         {#if selectedSession && !salesClosed && (!salesPaused || cart.lines.length > 0)}
           <MiniCart
             lines={cart.lines}
-            expiresAt={holdExpiresAt}
+            expiresAt={holdShown ? null : holdExpiresAt}
             locale={normLocale}
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
           />
+        {/if}
+        <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
+        {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint" aria-hidden="true">
+            <span>{seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}</span>
+          </p>
         {/if}
         {/if}
 
@@ -1645,13 +2139,14 @@
     {#if cartSheetOpen && selectedSession}
       <CartSheet
         cart={effectiveCart}
+        {oneStep}
         buyerFields={selectedSession.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[]}
         serviceFeePercent={selectedSession.service_fee_percent}
         promoAvailable={selectedSession.promo_codes_available === true || wantedPromo !== null}
         promoExpanded={wantedPromo !== null}
         promoPrefill={wantedPromo ?? ''}
         showWithdrawalNotice={selectedSession.show_withdrawal_notice === true}
-        consent={forceConsent(selectedSession.consent, consentForcedFor === selectedSession.id)}
+        consent={forceConsent(consentForTotal(selectedSession.consent, cartTotal(cart.lines).amount), consentForcedFor === selectedSession.id)}
         marketing={selectedSession.marketing_optin ?? null}
         marketingDiscountUsed={marketingDiscountUsedFor === selectedSession.id}
         {marketingTicked}
@@ -1720,11 +2215,20 @@
             shown={payView.shown}
             onHandle={preparedCtl.setHandle}
             onDeferredFailure={preparedCtl.markFailed}
+            onBeforeConfirm={(token) => {
+              // Spec 67 section 4.8: tell the platform the payment is going on (never awaited).
+              if (!holdView.holdToken) return;
+              postCheckoutPaying(token, resolvedApiBase);
+              payingNotice = true;
+            }}
             onPaid={finishPayment}
             onTerminal={finishPayment}
-            onRestart={restartPayment}
-            onBack={cart.lines.length > 0 ? backToContacts : undefined}
+            onRestart={statusOnly ? undefined : restartPayment}
+            onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}
           />
+          {#if payingNotice && payView.shown}
+            <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>
+          {/if}
         </div>
       </div>
     {/key}
@@ -1903,6 +2407,7 @@
   }
 
   .arena-tickets-platform {
+    display: var(--arena-platform-badge, block);
     margin: 12px 0 0;
     font-size: 12px;
     line-height: 1.4;
@@ -1920,6 +2425,120 @@
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--_border);
+  }
+
+  /* No stray line at the top of the frame when there is no date header, and no
+     double line under it on a date without a plan. */
+  .arena-tickets-frame > :global(:first-child),
+  .arena-tickets-frame--flat > :global(.session-list + *) {
+    border-top: none;
+  }
+
+  .arena-tickets-dockhint {
+    display: none;
+  }
+
+  /* The bar only holds its place: the text is not shown, its box stays. */
+  .arena-tickets-dockhint > span {
+    visibility: hidden;
+  }
+
+  /* layout="wide": the seated plan fits one screen. */
+  @media (min-width: 1000px) {
+    /* min-height, not height: the map takes what is left, and content that
+       does not fit (many general-admission cards) grows the frame instead of
+       being clipped. */
+    .arena-tickets-frame--plan {
+      --_dock-height: 5rem;
+      --_clock-height: 2rem;
+      box-sizing: border-box;
+      height: auto;
+      min-height: var(--arena-frame-height, max(520px, calc(100vh - 112px)));
+    }
+
+    .arena-tickets-frame--plan .arena-tickets-map-wrap,
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded)) {
+      flex: 1 0 auto;
+    }
+
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded) .seat-map-container) {
+      aspect-ratio: auto !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      max-height: none;
+    }
+
+    /* The bar under the map has one height: the cart, the hint, or the hold's
+       clock plus a lower cart. Direct children only: the full screen footer
+       keeps its own cart bar. */
+    .arena-tickets-frame--plan > .arena-tickets-dockhint,
+    .arena-tickets-frame--plan > :global(.mini-cart) {
+      box-sizing: border-box;
+      height: var(--_dock-height);
+      flex: none;
+    }
+
+    .arena-tickets-frame--plan > :global(.mini-cart .mini-cart-btn) {
+      height: 100%;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > .arena-tickets-dockhint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 0 1rem;
+      border-top: 1px solid var(--_border);
+      text-align: center;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--_accent);
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold) {
+      box-sizing: border-box;
+      height: var(--_clock-height);
+      flex: none;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold .arena-hold-btn) {
+      padding-block: 0.1rem;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .mini-cart),
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .arena-tickets-dockhint) {
+      height: calc(var(--_dock-height) - var(--_clock-height));
+    }
+
+    /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
+    .arena-tickets-frame--wide {
+      overflow: clip;
+    }
+
+    .arena-tickets-frame--wide :global(.session-list) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    /* Many dates: the row takes a whole line and scrolls. */
+    .arena-tickets-frame--wide :global(.chips-row) {
+      min-width: 0;
+      max-width: 100%;
+      padding-bottom: 0;
+    }
+
+    .arena-tickets-frame--wide .ga-tiers-section--hint-only {
+      display: none;
+    }
+
+    .arena-tickets-frame--wide :global(.seat-map-toolbar) {
+      padding-block: 0.25rem;
+    }
   }
 
   /* ── RTL layout adjustments ─────────────────────────────────────────────── */

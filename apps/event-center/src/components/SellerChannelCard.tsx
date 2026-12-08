@@ -42,10 +42,27 @@ export function SellerChannelCard({ orgId, channel }: { orgId: string; channel: 
   }, [channel.public_contact?.email, channel.public_contact?.phone]);
 
   const save = useMutation({
-    mutationFn: (contact: { email?: string | null; phone?: string | null }) => patchSellerDisplay(orgId, channel.id, contact),
+    mutationFn: (contact: { email?: string | null; phone?: string | null }) => patchSellerDisplay(orgId, channel.id, { public_contact: contact }),
     onSuccess: (profile) => {
       queryClient.setQueryData(["sellerProfile", orgId], profile);
       setNote("saved");
+    },
+  });
+
+  // The posters switch saves at once, like a toggle, and leaves the contact form alone.
+  const savePosters = useMutation({
+    mutationFn: (on: boolean) => patchSellerDisplay(orgId, channel.id, { thank_you_posters: on }),
+    onSuccess: (profile) => {
+      queryClient.setQueryData(["sellerProfile", orgId], profile);
+    },
+  });
+
+  // The phone switch saves at once too; the stored number is not touched.
+  const phoneShown = channel.public_contact?.phone_hidden !== true;
+  const savePhoneShown = useMutation({
+    mutationFn: (on: boolean) => patchSellerDisplay(orgId, channel.id, { public_contact: { phone_hidden: !on } }),
+    onSuccess: (profile) => {
+      queryClient.setQueryData(["sellerProfile", orgId], profile);
     },
   });
 
@@ -91,6 +108,9 @@ export function SellerChannelCard({ orgId, channel }: { orgId: string; channel: 
               <li key={k}>{t(k)}</li>
             ))}
           </ul>
+          <p className="notice" role="status" data-testid="seller-channel-missing-reminder">
+            {t("orgData.page.missingReminder")}
+          </p>
         </>
       )}
       <p className="muted">{t("orgData.page.where")}</p>
@@ -120,11 +140,39 @@ export function SellerChannelCard({ orgId, channel }: { orgId: string; channel: 
           error={err("phone")}
           testId="seller-phone"
         />
+        <label className="check" data-testid="seller-show-phone-row">
+          <input
+            type="checkbox"
+            checked={savePhoneShown.isPending ? (savePhoneShown.variables ?? phoneShown) : phoneShown}
+            disabled={savePhoneShown.isPending}
+            onChange={(e) => {
+              savePhoneShown.reset();
+              savePhoneShown.mutate(e.target.checked);
+            }}
+            data-testid="seller-show-phone"
+          />{" "}
+          {t("orgData.page.showPhone")}
+        </label>
+        {savePhoneShown.error !== null && <SellerErrorNotice error={savePhoneShown.error} testId="seller-show-phone-error" />}
         {personal && looksPersonalEmail(stored.email) && (
           <p className="notice" role="status" data-testid="seller-personal-hint">
             {t("orgData.page.personal")}
           </p>
         )}
+        <label className="check" data-testid="seller-thank-you-posters-row">
+          <input
+            type="checkbox"
+            checked={savePosters.isPending ? (savePosters.variables ?? channel.thank_you_posters) : channel.thank_you_posters}
+            disabled={savePosters.isPending}
+            onChange={(e) => {
+              savePosters.reset();
+              savePosters.mutate(e.target.checked);
+            }}
+            data-testid="seller-thank-you-posters"
+          />{" "}
+          {t("orgData.page.thankYouPosters")}
+        </label>
+        {savePosters.error !== null && <SellerErrorNotice error={savePosters.error} testId="seller-posters-error" />}
         {save.error !== null && <SellerErrorNotice error={save.error} testId="seller-save-error" />}
         {note === "saved" && (
           <p className="notice notice-ok" role="status" data-testid="seller-saved">

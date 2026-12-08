@@ -26,6 +26,7 @@ import (
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/accountclaim"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/authemail"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/geoslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sellerinfo"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/users"
@@ -282,6 +283,9 @@ func freeSlug(ctx context.Context, q *gen.Queries, name string) (string, error) 
 		slug := base
 		if i > 1 {
 			slug = fmt.Sprintf("%s-%d", base, i)
+		}
+		if eventslug.ReservedPageSlug(slug) {
+			continue
 		}
 		taken, err := q.PromoterSlugTaken(ctx, slug)
 		if err != nil {

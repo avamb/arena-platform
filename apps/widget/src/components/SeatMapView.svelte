@@ -12,6 +12,7 @@
    */
 
   import { onMount, onDestroy, tick } from 'svelte';
+  import type { Snippet } from 'svelte';
   import type { FeedSession, CategoryPrice, SeatStatusValue } from '../types.js';
   import { fetchSessionSchema } from '../api.js';
   import { getCheckoutI18n } from '../lib/checkout.js';
@@ -25,10 +26,15 @@
     buildCategoryColorMap,
     buildPriceLabel,
   } from '../lib/seatmap-render.js';
+  import type { HoldDraw, SeatPulser } from '../lib/holdDraw.js';
   import { createSeatCard, seatCardModel, type SeatCard, type SeatCardInput } from '../lib/seat-card.js';
   import {
     IDENTITY,
     fitTransform,
+    fitBoxTransform,
+    contentBox,
+    type Box,
+    type DrawnBox,
     wheelZoom,
     pan,
     pinchZoom,
@@ -51,6 +57,18 @@
     conflictKeys?: ReadonlySet<string>;
     /** Set of currently selected seat keys for highlight rendering. */
     selectedKeys?: ReadonlySet<string>;
+    /**
+     * Spec 67: seats held for THIS buyer (drawn in the own-hold colour, taken
+     * from the hold's answer, not from the poll) and seats whose click is on its
+     * way (drawn half transparent).
+     */
+    heldKeys?: ReadonlySet<string>;
+    pendingKeys?: ReadonlySet<string>;
+    /**
+     * Spec 67: the drawing of the own hold, from the lazy hold chunk. Null until
+     * that chunk is loaded; there is no hold to draw before it.
+     */
+    holdDraw?: HoldDraw | null;
     /** Called when user taps/clicks a seat circle. */
     onSeatTap?: (seatKey: string, status: SeatStatusValue) => void;
     /**
@@ -68,9 +86,13 @@
      * cross-origin embeds reach the correct backend.
      */
     apiBase?: string;
+    /** Drawn at the bottom of the map ONLY while it is expanded to full screen (the cart bar). */
+    footer?: Snippet;
+    /** Told when the full screen view opens and closes (also when the map goes away while open). */
+    onExpandedChange?: (expanded: boolean) => void;
   }
 
-  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '' }: Props = $props();
+  const { session, locale = 'en', conflictKeys, selectedKeys = new Set(), heldKeys = new Set(), pendingKeys = new Set(), holdDraw = null, onSeatTap, onGaAreaTap, onSchemaLoaded, apiBase = '', footer, onExpandedChange }: Props = $props();
 
   // ── i18n ────────────────────────────────────────────────────────────────────
   const t = $derived(getCheckoutI18n(locale));
@@ -210,7 +232,11 @@
         // WID-T4: pass current conflictKeys so the poller does not overwrite
         // the WCAG-AA error-red conflict highlight on seats still in conflict.
         if (svgContainer) {
-          applySeatStatusUpdate(svgContainer, seats, catColorMap, conflictKeys ?? new Set());
+          // The buyer's own seats are drawn from the hold, not from the poll
+          // (which reports them as somebody's hold): skip them like conflicts.
+          let skip: ReadonlySet<string> = conflictKeys ?? new Set();
+          if (heldKeys.size > 0 || pendingKeys.size > 0) skip = new Set([...skip, ...heldKeys, ...pendingKeys]);
+          applySeatStatusUpdate(svgContainer, seats, catColorMap, skip);
         }
       },
       onError(err) {
@@ -221,18 +247,253 @@
     poller.start();
   }
 
+  // ── Spec 67: refresh at once, light the nearest free seats ──────────────────
+
+  /** Ask the seat-status route now (after a click found its seat taken). */
+  export async function refreshStatuses(): Promise<void> {
+    await poller?.refresh();
+  }
+
+  let pulser: SeatPulser | null = null;
+
+  /**
+   * Pulse up to 4 free seats of the tapped seat's category and price for 6 s
+   * (holdDraw.createPulser). Returns how many seats were lit.
+   */
+  export function highlightNearest(seatKey: string): number {
+    if (!holdDraw) return 0;
+    pulser ??= holdDraw.createPulser(() => svgContainer);
+    return pulser.highlight(seatKey, categoryPrices);
+  }
+
   // ── Fit/reset ───────────────────────────────────────────────────────────────
+
+  /** The host page asks to fit the drawn plan, not the whole canvas. */
+  function wantsContentFit(): boolean {
+    return !!svgContainer && getComputedStyle(svgContainer).getPropertyValue('--arena-seatmap-fit').trim() === 'content';
+  }
+
+  /** Box of the drawn plan in canvas units, or null (no getBBox, nothing drawn). */
+  function drawnPlanBox(): Box | null {
+    const root = svgContainer?.querySelector<SVGSVGElement>('.seat-map-inner > svg');
+    if (!root) return null;
+    const boxes: DrawnBox[] = [];
+    try {
+      // Screen matrices of both ends: the CSS pan/zoom of the wrapper cancels out.
+      const toCanvas = root.getScreenCTM?.()?.inverse();
+      for (const el of root.querySelectorAll<SVGGraphicsElement>(
+        'circle, ellipse, rect, line, polyline, polygon, path, text, image, use',
+      )) {
+        if (el.closest('defs, clipPath, mask, marker, pattern, symbol')) continue;
+        const b = el.getBBox();
+        const own = el.getScreenCTM?.();
+        const m = toCanvas && own ? toCanvas.multiply(own) : null;
+        let { x, y, width, height } = b;
+        if (m && (width > 0 || height > 0)) {
+          const xs: number[] = [];
+          const ys: number[] = [];
+          for (const [px, py] of [[x, y], [x + width, y], [x, y + height], [x + width, y + height]] as const) {
+            xs.push(m.a * px + m.c * py + m.e);
+            ys.push(m.b * px + m.d * py + m.f);
+          }
+          x = Math.min(...xs);
+          y = Math.min(...ys);
+          width = Math.max(...xs) - x;
+          height = Math.max(...ys) - y;
+        }
+        boxes.push({ x, y, width, height, rect: el.localName === 'rect' });
+      }
+    } catch {
+      return null;
+    }
+    return contentBox(boxes, canvasW, canvasH);
+  }
 
   function applyFit(): void {
     if (!svgContainer) return;
     hideSeatCard();
     const { offsetWidth: w, offsetHeight: h } = svgContainer;
-    transform = fitTransform(canvasW, canvasH, w, h);
+    const box = !rotated && wantsContentFit() ? drawnPlanBox() : null;
+    if (box) {
+      transform = fitBoxTransform(box, w, h);
+      return;
+    }
+    // A rotated plan is canvasH wide and canvasW tall on the screen.
+    transform = rotated ? fitTransform(canvasH, canvasW, w, h) : fitTransform(canvasW, canvasH, w, h);
   }
 
   function applyReset(): void {
     hideSeatCard();
     transform = IDENTITY;
+  }
+
+  // ── Expand (full screen inside the page) and rotate ─────────────────────────
+  // The same DOM stays: only a class on the wrapper changes, so the SVG is never
+  // rebuilt. Needed because Telegram's in-app browser has no element fullscreen.
+
+  let expanded = $state(false);
+  let rotated = $state(false);
+  let vpPortrait = $state(false);
+  let wrapEl: HTMLDivElement | undefined = $state();
+  let expandBtn: HTMLButtonElement | undefined = $state();
+  let closeBtn: HTMLButtonElement | undefined = $state();
+
+  let savedBodyOverflow = '';
+  let savedHtmlOverflow = '';
+  let scrollLocked = false;
+  let pushedState = false;
+  let fsEntered = false;
+
+  $effect(() => {
+    if (!expanded) return;
+    onExpandedChange?.(true);
+    return () => onExpandedChange?.(false);
+  });
+
+  // The rotate button is offered for a wide plan on a portrait screen only.
+  const canRotate = $derived(expanded && canvasW > canvasH && vpPortrait);
+
+  $effect(() => {
+    if (!canRotate && rotated) {
+      rotated = false;
+      void tick().then(applyFit);
+    }
+  });
+
+  function updateViewport(): void {
+    vpPortrait = window.innerHeight > window.innerWidth;
+  }
+
+  function lockScroll(): void {
+    if (scrollLocked) return;
+    scrollLocked = true;
+    savedBodyOverflow = document.body.style.overflow;
+    savedHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+  }
+
+  function unlockScroll(): void {
+    if (!scrollLocked) return;
+    scrollLocked = false;
+    document.body.style.overflow = savedBodyOverflow;
+    document.documentElement.style.overflow = savedHtmlOverflow;
+  }
+
+  function onPopState(): void {
+    // The Back button already popped our history entry.
+    closeExpanded(true);
+  }
+
+  function onFullscreenChange(): void {
+    if (fsEntered && expanded && !document.fullscreenElement) {
+      fsEntered = false;
+      closeExpanded();
+    }
+  }
+
+  function removeExpandListeners(): void {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('popstate', onPopState);
+    window.removeEventListener('resize', updateViewport);
+    document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }
+
+  async function openExpanded(): Promise<void> {
+    if (expanded) return;
+    expanded = true;
+    hideSeatCard();
+    updateViewport();
+    lockScroll();
+    try {
+      history.pushState({ arenaSeatmap: true }, '');
+      pushedState = true;
+    } catch {
+      pushedState = false;
+    }
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('resize', updateViewport);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    await tick();
+    closeBtn?.focus();
+    // Real fullscreen is only an enhancement: iOS and Telegram do not have it.
+    try {
+      const req = wrapEl?.requestFullscreen?.();
+      if (req) {
+        fsEntered = true;
+        req.catch(() => {
+          fsEntered = false;
+        });
+      }
+    } catch {
+      fsEntered = false;
+    }
+    applyFit();
+  }
+
+  function closeExpanded(fromPop = false): void {
+    if (!expanded) return;
+    expanded = false;
+    rotated = false;
+    hideSeatCard();
+    removeExpandListeners();
+    unlockScroll();
+    if (fromPop) {
+      pushedState = false;
+    } else if (pushedState) {
+      pushedState = false;
+      if (history.state?.arenaSeatmap) history.back();
+    }
+    fsEntered = false;
+    if (document.fullscreenElement) {
+      try {
+        void document.exitFullscreen?.()?.catch(() => {});
+      } catch {
+        /* nothing to exit */
+      }
+    }
+    void tick().then(() => {
+      applyFit();
+      expandBtn?.focus();
+    });
+  }
+
+  /** Leave the full screen view (the parent calls it before opening the cart sheet). */
+  export function collapse(): void {
+    closeExpanded();
+  }
+
+  async function toggleRotate(): Promise<void> {
+    rotated = !rotated;
+    await tick();
+    applyFit();
+  }
+
+  const FOCUSABLE =
+    'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function onWrapKeydown(e: KeyboardEvent): void {
+    if (!expanded || !wrapEl) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeExpanded();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = Array.from(wrapEl.querySelectorAll<HTMLElement>(FOCUSABLE));
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = (wrapEl.getRootNode() as Document | ShadowRoot).activeElement;
+    if (e.shiftKey) {
+      if (active === first || !active || !wrapEl.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !active || !wrapEl.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 
   // ── Pointer / wheel events ──────────────────────────────────────────────────
@@ -527,6 +788,7 @@
   }
 
   function onWheel(e: WheelEvent): void {
+    // The wheel zooms the plan inside its own clipped window (owner decision 24.11, as Ticket Tailor does).
     e.preventDefault();
     if (!svgContainer) return;
     hideSeatCard();
@@ -552,6 +814,8 @@
         startPoller(sessionId);
         // Auto-fit after schema loads.
         if (svgContainer) applyFit();
+        // A content fit measures the plan, which is in the DOM only after a tick.
+        if (wantsContentFit()) void tick().then(applyFit);
       }
     });
 
@@ -579,7 +843,17 @@
   });
 
   onDestroy(() => {
+    removeExpandListeners();
+    unlockScroll();
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      try {
+        void document.exitFullscreen?.()?.catch(() => {});
+      } catch {
+        /* nothing to exit */
+      }
+    }
     poller?.stop();
+    pulser?.dispose();
     seatCard?.destroy();
     seatCard = null;
     if (svgContainer) {
@@ -607,6 +881,27 @@
     if (!svgContainer || !svgHTML) return;
     applySelectionHighlights(svgContainer, selectedKeys, prevSelectedKeys);
     prevSelectedKeys = selectedKeys;
+  });
+
+  // ── Own hold (spec 67) ──────────────────────────────────────────────────────
+  // Plain variables: writing them inside the effect must not re-run it.
+  let prevHoldKeys: ReadonlySet<string> = new Set();
+  let prevHoldSvg = '';
+
+  $effect(() => {
+    if (!svgContainer || !svgHTML) return;
+    const held = heldKeys;
+    const pending = pendingKeys;
+    // No hold chunk yet: no hold either, nothing to draw.
+    const draw = holdDraw;
+    if (!draw) return;
+    // A new plan was drawn: nothing of the old marks is on it.
+    if (prevHoldSvg !== svgHTML) {
+      prevHoldSvg = svgHTML;
+      prevHoldKeys = new Set();
+    }
+    draw.applyHoldStyles(svgContainer, held, pending, prevHoldKeys, catColorMap, seatStatuses);
+    prevHoldKeys = new Set([...held, ...pending]);
   });
 
   // ── Conflict highlight (WID-S2) ─────────────────────────────────────────────
@@ -642,12 +937,24 @@
   });
 </script>
 
-<div class="seat-map-wrap" data-locale={locale}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class="seat-map-wrap"
+  class:expanded
+  data-locale={locale}
+  bind:this={wrapEl}
+  role={expanded ? 'dialog' : undefined}
+  aria-modal={expanded ? 'true' : undefined}
+  aria-label={expanded ? t.seatmap_dialog_label : undefined}
+  onkeydown={onWrapKeydown}
+>
   <!-- ── Toolbar ── -->
   <div class="seat-map-toolbar" aria-label={t.seatmap_controls_label}>
     <button class="ctrl-btn" onclick={applyFit} title={t.seatmap_fit_title} aria-label={t.seatmap_fit_aria}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M1 5V2h3M12 1h3v3M15 11v3h-3M4 15H1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="1" y="1" width="14" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/>
+        <rect x="5" y="5.5" width="6" height="5" rx="0.5" stroke="currentColor" stroke-width="1.2"/>
       </svg>
     </button>
     <button class="ctrl-btn" onclick={applyReset} title={t.seatmap_reset_title} aria-label={t.seatmap_reset_aria}>
@@ -655,6 +962,46 @@
         <path d="M8 1v3l3-3-3-3v3a6 6 0 1 0 5.66 4H12a4 4 0 1 1-4-4z" fill="currentColor"/>
       </svg>
     </button>
+    {#if canRotate}
+      <button
+        class="ctrl-btn ctrl-btn-text"
+        onclick={toggleRotate}
+        aria-pressed={rotated}
+        aria-label={t.seatmap_rotate_aria}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="1.5" y="6" width="8.5" height="8.5" rx="1" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M6 2.5h4.5a3 3 0 0 1 3 3V8M11.5 6l2 2 2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>{t.seatmap_rotate}</span>
+      </button>
+    {/if}
+    {#if expanded}
+      <button
+        class="ctrl-btn ctrl-btn-text ctrl-btn-end"
+        bind:this={closeBtn}
+        onclick={() => closeExpanded()}
+        aria-label={t.seatmap_close_aria}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span>{t.seatmap_close}</span>
+      </button>
+    {:else}
+      <button
+        class="ctrl-btn ctrl-btn-text ctrl-btn-end"
+        bind:this={expandBtn}
+        onclick={openExpanded}
+        title={t.seatmap_expand_aria}
+        aria-label={t.seatmap_expand_aria}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M1 5V2h3M12 1h3v3M15 11v3h-3M4 15H1v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>{t.seatmap_expand}</span>
+      </button>
+    {/if}
   </div>
 
   <!-- ── Map container ──
@@ -666,7 +1013,7 @@
        comment is needed.  The accessible name is supplied by aria-label. -->
   <div
     class="seat-map-container"
-    style="aspect-ratio: {canvasW} / {canvasH}"
+    style={expanded ? undefined : `aspect-ratio: ${canvasW} / ${canvasH}`}
     bind:this={svgContainer}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
@@ -691,11 +1038,14 @@
            NOT aria-hidden: the SVG inside carries interactive, focusable seats
            (role="button"/tabindex) and an accessible group name; only the
            decorative decor layer inside the SVG is aria-hidden. -->
-      <div class="seat-map-inner" style="transform: {cssTransform}">
+      <div class="seat-map-inner" style="transform: {cssTransform}{rotated ? ` translate(${canvasH}px, 0) rotate(90deg)` : ''}">
         {@html svgHTML}
       </div>
     {/if}
   </div>
+  {#if expanded && footer}
+    <div class="seat-map-footer">{@render footer()}</div>
+  {/if}
 </div>
 
 <style>
@@ -707,8 +1057,53 @@
     position: relative;
   }
 
+  .seat-map-wrap.expanded {
+    position: fixed;
+    inset: 0;
+    height: 100dvh;
+    z-index: 2147483000;
+    background: var(--_bg, #fff);
+    color: inherit;
+    flex: none;
+  }
+
+  .seat-map-wrap.expanded .seat-map-container {
+    aspect-ratio: auto !important;
+    max-height: none;
+    min-height: 0;
+    flex: 1 1 0;
+  }
+
+  .seat-map-footer {
+    flex: none;
+    position: relative;
+  }
+
+  .seat-map-footer :global(.ga-popover) {
+    bottom: 100%;
+    inset-inline-start: 0.75rem;
+  }
+
+  .seat-map-footer :global(.mini-cart) {
+    position: static;
+  }
+
+  /* Two classes: .ctrl-btn below sets width 32px with the same specificity. */
+  .ctrl-btn.ctrl-btn-text {
+    width: auto;
+    gap: 0.375rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+
+  .ctrl-btn-end {
+    margin-inline-start: auto;
+  }
+
   .seat-map-toolbar {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.375rem;
     padding: 0.5rem 0.75rem;
     border-bottom: 1px solid var(--_border, #e5e7eb);

@@ -157,6 +157,11 @@ export interface CheckoutStartPayload {
   session_id: string;
   holder_email: string;
   seats?: string[];
+  /**
+   * Spec 67 §4.4: the key of the hold the buyer took by clicking seats. With it
+   * `seats` are NOT sent (422 checkout.hold_and_seats): the places come from the hold.
+   */
+  hold_token?: string;
   ga_items?: PublicGAItem[];
   buyer?: {
     email: string;
@@ -230,6 +235,8 @@ export interface CheckoutStartPayload {
 export interface CheckoutPreparePayload {
   session_id: string;
   seats?: string[];
+  /** Spec 67 §4.4: the hold's key instead of `seats`. */
+  hold_token?: string;
   ga_items?: PublicGAItem[];
   return_url?: string;
   locale?: string;
@@ -282,6 +289,17 @@ export interface CheckoutQuotePayload {
   promo_code?: string;
   /** The mailing tick (spec 51-1); ticked, it may earn the organizer's reward code. */
   marketing_consent?: import('./marketing.js').MarketingConsentPayload;
+  /**
+   * AddToCart for server-side Meta / GA4 (lib/addToCart.ts): sent only with
+   * a `buyer_context` whose `tracking_consent` is true.
+   */
+  buyer_context?: import('./buyerContext.js').BuyerContextPayload;
+  /** This cart's id, the AddToCart dedup key ([A-Za-z0-9_-], at most 64). */
+  add_to_cart_id?: string;
+  /** Distinct seats toggled in this cart plus the GA tickets in it (0..1000). */
+  seats_considered?: number;
+  /** Which funnel event the tracked quote is: absent or add_to_cart, or initiate_checkout (spec 68). */
+  cart_event?: 'add_to_cart' | 'initiate_checkout';
 }
 
 /**
@@ -402,6 +420,8 @@ export interface CheckoutStatusResponse {
   payment?: PaymentBlock | null;
   items: CheckoutStatusItem[];
   tickets: CheckoutStatusTicketItem[];
+  /** The mailing subscription the thank-you page may offer; null or absent when none. */
+  marketing_offer?: { org_name: string; text_version: string } | null;
 }
 
 /** Response from POST /v1/public/checkout/{token}/recover. */
@@ -837,6 +857,20 @@ export interface CheckoutI18nStrings {
   seatmap_reset_title: string;
   /** Accessible label for the "reset view" button. */
   seatmap_reset_aria: string;
+  /** Seat map toolbar: "expand to full screen" button text. */
+  seatmap_expand: string;
+  /** Accessible label of the expand button. */
+  seatmap_expand_aria: string;
+  /** Seat map toolbar: "close full screen" button text. */
+  seatmap_close: string;
+  /** Accessible label of the close button. */
+  seatmap_close_aria: string;
+  /** Seat map toolbar: "rotate plan 90 degrees" button text. */
+  seatmap_rotate: string;
+  /** Accessible label of the rotate button. */
+  seatmap_rotate_aria: string;
+  /** Accessible name of the expanded (full screen) seat map dialog. */
+  seatmap_dialog_label: string;
   /** Seat card: the word before a sector name. */
   seatcard_sector: string;
   /** Seat card: the word before a row name. */
@@ -922,6 +956,13 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     seatmap_fit_aria: 'Fit seat map to screen',
     seatmap_reset_title: 'Reset view',
     seatmap_reset_aria: 'Reset seat map view',
+    seatmap_expand: 'Expand',
+    seatmap_expand_aria: 'Expand the seat map to full screen',
+    seatmap_close: 'Close',
+    seatmap_close_aria: 'Close the full screen seat map',
+    seatmap_rotate: 'Rotate plan',
+    seatmap_rotate_aria: 'Rotate the seat map by 90 degrees',
+    seatmap_dialog_label: 'Seat map, full screen',
     seatcard_sector: 'Sector',
     seatcard_row: 'Row',
     seatcard_seat: 'Seat',
@@ -991,6 +1032,13 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     seatmap_fit_aria: 'Вписать схему зала в экран',
     seatmap_reset_title: 'Сбросить вид',
     seatmap_reset_aria: 'Сбросить вид схемы зала',
+    seatmap_expand: 'Развернуть',
+    seatmap_expand_aria: 'Развернуть схему зала на весь экран',
+    seatmap_close: 'Закрыть',
+    seatmap_close_aria: 'Закрыть схему зала на весь экран',
+    seatmap_rotate: 'Повернуть схему',
+    seatmap_rotate_aria: 'Повернуть схему зала на 90 градусов',
+    seatmap_dialog_label: 'Схема зала на весь экран',
     seatcard_sector: 'Сектор',
     seatcard_row: 'Ряд',
     seatcard_seat: 'Место',
@@ -1060,6 +1108,13 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     seatmap_fit_aria: 'Přizpůsobit mapu sedadel obrazovce',
     seatmap_reset_title: 'Obnovit zobrazení',
     seatmap_reset_aria: 'Obnovit zobrazení mapy sedadel',
+    seatmap_expand: 'Zvětšit',
+    seatmap_expand_aria: 'Zvětšit mapu sedadel na celou obrazovku',
+    seatmap_close: 'Zavřít',
+    seatmap_close_aria: 'Zavřít mapu sedadel na celou obrazovku',
+    seatmap_rotate: 'Otočit plán',
+    seatmap_rotate_aria: 'Otočit mapu sedadel o 90 stupňů',
+    seatmap_dialog_label: 'Mapa sedadel na celou obrazovku',
     seatcard_sector: 'Sektor',
     seatcard_row: 'Řada',
     seatcard_seat: 'Sedadlo',
@@ -1128,6 +1183,13 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     seatmap_fit_aria: 'התאם מפת מושבים למסך',
     seatmap_reset_title: 'אפס תצוגה',
     seatmap_reset_aria: 'אפס תצוגת מפת המושבים',
+    seatmap_expand: 'הרחב',
+    seatmap_expand_aria: 'הרחב את מפת המושבים למסך מלא',
+    seatmap_close: 'סגור',
+    seatmap_close_aria: 'סגור את מפת המושבים במסך מלא',
+    seatmap_rotate: 'סובב מפה',
+    seatmap_rotate_aria: 'סובב את מפת המושבים ב-90 מעלות',
+    seatmap_dialog_label: 'מפת מושבים במסך מלא',
     seatcard_sector: 'אזור',
     seatcard_row: 'שורה',
     seatcard_seat: 'מושב',
@@ -1196,6 +1258,13 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     seatmap_fit_aria: 'Ajustar el plano de asientos a la pantalla',
     seatmap_reset_title: 'Restablecer vista',
     seatmap_reset_aria: 'Restablecer la vista del plano de asientos',
+    seatmap_expand: 'Ampliar',
+    seatmap_expand_aria: 'Ampliar el plano de asientos a pantalla completa',
+    seatmap_close: 'Cerrar',
+    seatmap_close_aria: 'Cerrar el plano de asientos a pantalla completa',
+    seatmap_rotate: 'Girar plano',
+    seatmap_rotate_aria: 'Girar el plano de asientos 90 grados',
+    seatmap_dialog_label: 'Plano de asientos a pantalla completa',
     seatcard_sector: 'Sector',
     seatcard_row: 'Fila',
     seatcard_seat: 'Asiento',

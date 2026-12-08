@@ -274,10 +274,14 @@ func sellerFromRow(r gen.LegalTermsSellerRow) Seller {
 	var phone string
 	if len(r.PublicContact) > 0 {
 		var c struct {
-			Phone any `json:"phone"`
+			Phone       any `json:"phone"`
+			PhoneHidden any `json:"phone_hidden"`
 		}
 		if json.Unmarshal(r.PublicContact, &c) == nil {
-			phone, _ = c.Phone.(string)
+			// A number the organizer hid from buyers is not printed.
+			if hidden, _ := c.PhoneHidden.(bool); !hidden {
+				phone, _ = c.Phone.(string)
+			}
 		}
 	}
 	if r.PaymentMode == "merchant_of_record" {

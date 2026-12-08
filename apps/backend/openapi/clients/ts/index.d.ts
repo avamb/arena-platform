@@ -5544,7 +5544,8 @@ export interface paths {
          * @description Writes `settings.hosted_page.public_contact`, the legacy
          *     `show_seller`, the operator's `seller_hidden` and the buyer consent
          *     switch `consent_required` (P2) of one hosted-page channel of the
-         *     organization; every other setting is kept. The seller
+         *     organization; every other setting is kept. `public_contact.phone_hidden`
+         *     hides the phone from buyers without erasing it. The seller
          *     block is shown by default once the profile is complete; only a platform
          *     superadmin (with `X-Admin-Reason`) can hide it with `seller_hidden`. Requires `org.update` in the
          *     organization. A channel of another organization, or one without a hosted
@@ -8378,6 +8379,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/feeds/{feed_token}/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the public settings of a static site
+         * @description Returns the organizer's own block for the "thank you" page of a static
+         *     site, read from the sales channel of the feed token. Only the
+         *     `thank_you` block and the `socials` links are ever returned, no other
+         *     channel setting. No JWT
+         *     required: the feed token in the path is the credential. Rate-limited
+         *     per token and per IP. Cached publicly for a short time.
+         */
+        get: operations["getPublicFeedSite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/feeds/{feed_token}/series": {
         parameters: {
             query?: never;
@@ -8488,6 +8514,12 @@ export interface paths {
          *         and not used up. The widget shows its promo field only then.
          *         It reveals that such a code exists, never which one, and not
          *         whether one fits a cart: `checkout/quote` decides that.
+         *       * `embedded_payment` — boolean. True when a payment started on
+         *         this feed would be embedded in the page (the deployment
+         *         switch is on, the channel does not force the hosted page and
+         *         the organization's provider config holds the browser key).
+         *         The widget loads the provider's script early only then.
+         *         Carries no key.
          *       * `show_withdrawal_notice` — boolean. True when the seller
          *         organization is in the EU/EEA (the country of its legal
          *         address, else the organization country: the 27 EU states
@@ -8656,6 +8688,57 @@ export interface paths {
          *     counts them from the orders.
          */
         post: operations["postPublicFunnel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/pages/{org_slug}/{event_slug}/conversion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report ViewContent or TicketsClick of a hosted page
+         * @description Spec 68 section 3.4. The page tells the organization's Meta / GA4
+         *     conversions that the visitor saw the event (`view_content`) or went
+         *     on to the tickets (`tickets_click`). No JWT. Nothing is queued and
+         *     nothing is stored without an explicit yes to tracking in
+         *     `buyer_context` (`tracking_consent` true with its text version);
+         *     the answer is 204 either way. `event_id` is the dedup key.
+         *
+         *     The page is resolved like `POST .../track` and every miss answers the
+         *     same `404 page.not_found`. Rate limited by the page and by client IP
+         *     (429 `track.rate_limited`).
+         */
+        post: operations["postPublicPageConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/pages/{org_slug}/series/{series_slug}/conversion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report ViewContent or TicketsClick of a tour page
+         * @description Spec 68 section 3.4, the same as
+         *     `POST /v1/public/pages/{org_slug}/{event_slug}/conversion` for the
+         *     page of a tour. `404 page.not_found` for every miss.
+         */
+        post: operations["postPublicSeriesPageConversion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8997,13 +9080,71 @@ export interface paths {
          *     bought. The link works for 30 minutes and is spent only by
          *     `POST /v1/public/my-tickets/session`, never by opening the page. Limits:
          *     3 letters an hour per address, 10 an hour per client address, and the
-         *     feed-token and per-IP buckets. `page_url` is used only when its origin is
-         *     on the return-URL allow-list. When the channel lists site origins
+         *     feed-token and per-IP buckets. `page_url` is used only when it lies on
+         *     the channel's site origins or is the tickets site's
+         *     `/{slug}/my-tickets` page of the token's own organization or promoter.
+         *     When the channel lists site origins
          *     (`settings.site.origins`) the request also needs a `turnstile_token`
          *     (action `my_tickets`), checked by the same guard as the site forms;
          *     any other channel is not gated by a captcha. No JWT is required.
          */
         post: operations["requestPublicMyTicketsLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * E-mail a buyer one-time links to their tickets of every organizer
+         * @description The general "my tickets" entry of the tickets site
+         *     (`{tickets site}/my-tickets`), without a feed token. Every organization
+         *     that has paid ticket orders for the address gets its own letter with a
+         *     one-time link; the session it opens shows that ONE organization's
+         *     orders. The answer is always `202`: a known address, an unknown
+         *     address and a request swallowed by the limits look the same. The
+         *     Turnstile token (action `my_tickets`, solved on the tickets site) is
+         *     always required. The request does the same work for every address
+         *     and only queues the search; the letters follow within a minute.
+         *     Limits: 10 requests an hour per client address (every address
+         *     counted, known or not), the per-IP bucket, and 3 letters an hour per
+         *     address across all organizations (the ones with the newest orders
+         *     first). A letter links the
+         *     organization's `{tickets site}/{org_slug}/my-tickets` page when it has
+         *     a hosted page, else `{tickets site}/my-tickets`. No JWT is required.
+         */
+        post: operations["requestPublicMyTicketsLinkAllOrganizers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settings of the general "my tickets" entry
+         * @description What the tickets site's general "my tickets" page needs before it
+         *     sends `POST /v1/public/my-tickets/link`: the Turnstile site key. No
+         *     JWT is required.
+         */
+        get: operations["getPublicMyTicketsConfig"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9465,6 +9606,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/checkout/{checkout_token}/marketing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe the order's buyer to the organizer's mailings
+         * @description The buyer on the thank-you page of a static site agrees to the
+         *     organizer's mailings. The address is the PAID order's own buyer e-mail
+         *     (never one in the body). Double opt-in: a pending subscription is
+         *     stored, the grant is journaled (source `site`) and the confirmation
+         *     letter is queued in the same transaction, like
+         *     `POST /v1/public/feeds/{feed_token}/marketing-subscriptions`, with the
+         *     same hourly limits: 10 grants per client IP answer 429, 3 per address
+         *     are absorbed as a quiet `pending`. No captcha: the opaque
+         *     `checkout_token` is the credential. A confirmed address writes
+         *     nothing and answers `already_confirmed`; a grant already made for
+         *     this order answers `pending` without a new letter. Rate-limited per
+         *     token and per IP like the other public checkout routes.
+         */
+        post: operations["subscribePublicCheckoutMarketing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/checkout/{checkout_token}/referral": {
         parameters: {
             query?: never;
@@ -9569,8 +9741,253 @@ export interface paths {
          *
          *     Idempotent: a repeat answers `cancelled: true` again and writes
          *     nothing. No JWT: the `checkout_token` is the credential.
+         *
+         *     The body is optional. `{"keep_hold": true}` (spec 67 section 4.5)
+         *     keeps the seats of a seat hold of the click: the order is cancelled
+         *     and the hold is back on the select step with its `expires_at`; the
+         *     answer then carries `hold_kept`.
          */
         post: operations["cancelPublicCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/checkout/{checkout_token}/paying": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The payment of an order is in progress
+         * @description Spec 67 section 4.8. The widget sends it right before it confirms
+         *     the payment (before 3-D Secure). The seat hold of the click then
+         *     gets `paying_until` = now + the profile's `paying_seconds`, once,
+         *     and the order does not expire before it. While `paying_until` has
+         *     not passed, the expiry job does not close the payment page.
+         *
+         *     A repeat changes nothing and answers 200 again. A checkout of the
+         *     old path (no hold) changes nothing and answers 200 with
+         *     `paying_until` null. An order that is already paid answers 200 with
+         *     `status: paid`. After the expiry job began closing the page, or when
+         *     the hold's time is over, the answer is 409 `hold.expired`.
+         *
+         *     No JWT: the `checkout_token` is the credential.
+         */
+        post: operations["markPublicCheckoutPaying"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/feeds/{feed_token}/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hold seats at the click
+         * @description Spec 67 section 4.1. Holds the seats of a seated session for the
+         *     visitor at the moment of the click, before any order.
+         *
+         *     * With `hold_token`, the seats are added to that hold.
+         *     * Without it, the open hold of the same `device_id` on this session
+         *       takes the seats; failing that, a new hold is created (201). A new
+         *       hold of the same device soon after the last one closed keeps that
+         *       one's select deadline and used extensions.
+         *     * With `rehold_of`, the seats of an expired hold are held again
+         *       (once per chain, within ten minutes of the expiry).
+         *
+         *     Seats that cannot be held are listed in `conflicts` of a 200/201
+         *     answer when others were held; when none could be held the answer is
+         *     409. A visitor cannot hold again at once the seats of a hold of
+         *     theirs that expired unpaid (`paused`).
+         *
+         *     An optional `Idempotency-Key` header makes a retry safe (kept one
+         *     hour; only a 2xx answer is stored). No JWT: the feed token is the
+         *     credential. Rate-limited per feed token and per IP. With
+         *     `HOLD_ON_CLICK_ENABLED` off every hold route answers 404
+         *     `hold.disabled`.
+         */
+        post: operations["createPublicHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/holds/{hold_token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a seat hold
+         * @description Spec 67 section 4.1. The hold addressed by its token, with
+         *     `checkout_token` while an order waits for payment (then
+         *     `step` is `payment`). An unknown token is 404 whoever's it is.
+         *     No JWT: the hold token is the credential. With
+         *     `HOLD_ON_CLICK_ENABLED` off the answer is 404 `hold.disabled`.
+         */
+        get: operations["getPublicHold"];
+        put?: never;
+        post?: never;
+        /**
+         * Release every seat of a hold
+         * @description Spec 67 section 4.3. Frees all the seats of the hold and cancels it.
+         *     Answers the hold as it stands after the call. A hold that is
+         *     already cancelled answers 200 again (an empty hold). A hold with an
+         *     order waiting for payment is refused: go back to the seating plan
+         *     first. No JWT: the hold token is the credential.
+         */
+        delete: operations["releasePublicHold"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/holds/{hold_token}/seats/{seat_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Release one seat of a hold
+         * @description Spec 67 section 4.2. Frees one seat of the hold. A seat the hold
+         *     does not hold is already free: the answer is the same. Removing the
+         *     last seat cancels the hold. Answers the hold as it stands after the
+         *     call. A hold with an order waiting for payment is refused. No JWT:
+         *     the hold token is the credential.
+         */
+        delete: operations["releasePublicHoldSeat"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/holds/{hold_token}/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend a seat hold
+         * @description Spec 67 section 4.7. Adds the policy's `extend_seconds` to the hold,
+         *     on either step, while the hold has extensions left, only in its last
+         *     75 seconds (`extend_available` of the hold answer) and never after
+         *     the expiry job began closing the payment page. On the payment step
+         *     the order waiting for payment gets the same expiry. No JWT: the hold
+         *     token is the credential. There is no body.
+         */
+        post: operations["extendPublicHold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/hold-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin - list the seat hold profiles
+         * @description Spec 67 section 7.2. Returns the two hold profiles, `standard` and `high_demand`. Requires JWT, superadmin.read and a platform superadmin.
+         */
+        get: operations["listAdminHoldPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/hold-policy/{profile}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Admin - replace a seat hold profile
+         * @description Spec 67 section 7.2. Replaces every number of one profile. The values are checked (`hold_policy.invalid` when one is outside its range). Requires JWT, superadmin.read, a platform superadmin and X-Admin-Reason. Writes an audit row with the old and the new values in the same transaction; without a durable audit writer nothing is changed (503 `dependency.audit_unavailable`).
+         */
+        put: operations["putAdminHoldPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/events/{event_id}/hold-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Admin - pick the seat hold profile of an event
+         * @description Spec 67 section 7.2. Sets the profile the event's sessions use: `standard`, `high_demand`, or null for the standard one. The key `profile` must be present. Requires JWT, superadmin.read, a platform superadmin and X-Admin-Reason. Writes an audit row with the old and the new value.
+         */
+        put: operations["putAdminEventHoldProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/checkout/{checkout_token}/payment-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The buyer's payment form is complete
+         * @description Spec 68 section 3.2. The widget sends it once when the embedded
+         *     payment form reports it is complete. The body is empty (or `{}`) and
+         *     no card data travels. The server queues AddPaymentInfo for the
+         *     organization's Meta / GA4 from what the checkout stored, only with
+         *     the checkout's explicit yes to tracking. A repeat is a no-op. The
+         *     answer is 204 whatever was queued.
+         *
+         *     No JWT: the `checkout_token` is the credential.
+         */
+        post: operations["postPublicCheckoutPaymentInfo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24621,6 +25038,11 @@ export interface components {
             /** @description Public feed only. True when the translation served was made from an older original than the current one; it is still served. */
             translation_stale?: boolean;
             /**
+             * @description Public feed only. The buyers' hosted page of the event, `<PUBLIC_TICKETS_BASE_URL>/<page slug>/<event slug>` (the promoter's slug when the event has an active promoter with a page, else the organization's). Empty string when the event has no slug or the server has no tickets base. It is an address, not a sign that the page is reachable.
+             * @example https://tickets.arenasoldout.com/teatrkolibel/silver-hoof
+             */
+            page_url?: string;
+            /**
              * @description Event genre/category (AB-45c). E.g. "concert", "festival", "theatre".
              *     Tri-state PATCH: absent=keep, null=clear, value=set.
              * @example festival
@@ -25128,6 +25550,48 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description The organizer's block for the thank-you page of a static site, trimmed and length-capped by the server. */
+        FeedSiteThankYou: {
+            /** @description Heading of the block, at most 120 characters. May be empty when the text is set. */
+            title: string;
+            /** @description Body text, at most 1000 characters. May be empty when the title is set. */
+            text: string;
+            /** @description Promo code to show to the buyer, at most 64 characters, or null. */
+            promo_code: string | null;
+            /** @description Absolute https link of the block, or null. */
+            url: string | null;
+        };
+        /** @description One social-network link of the organizer. */
+        FeedSiteSocial: {
+            /** @description Network key, lower case: `facebook`, `instagram`, `telegram`, `tiktok`, `youtube`, `x`, `whatsapp`, `linkedin`, `vk` or `threads`. */
+            network: string;
+            /** @description Absolute https link of the organizer's page there, at most 2048 characters, without a user name. */
+            url: string;
+        };
+        /** @description Public settings of a static site that sells through a feed token. */
+        FeedSiteSettings: {
+            /** @description The thank-you block, or null when the organizer set none. */
+            thank_you: components["schemas"]["FeedSiteThankYou"] | null;
+            /** @description The organizer's social-network links, at most 8, in the organizer's order. An empty list when none are set or none is valid. */
+            socials: components["schemas"]["FeedSiteSocial"][];
+            /** @description Whether the "You may also like" block of the thank-you page shows posters. The organizer switches it per sales channel (`settings.site.thank_you_posters`); true when never set. */
+            thank_you_posters: boolean;
+        };
+        /** @description Body of `POST /v1/public/checkout/{checkout_token}/marketing`. The e-mail is never in the body; it is the order's own buyer e-mail. */
+        CheckoutMarketingRequest: {
+            /** @description The version of the consent text the page showed. Only the `marketing_offer.text_version` of the order status is accepted (`marketing-thankyou-2026-11-25`: the text names the organizer). Stored with the grant as the evidence of what was agreed to. */
+            text_version: string;
+            /** @description The page the buyer was on, an https link of at most 2048 characters without a user name. The confirmation sends the buyer back to it when it lies on one of the sales channel's site origins, else to the hosted tickets page. Optional. */
+            page_url?: string;
+        };
+        /** @description Answer of `POST /v1/public/checkout/{checkout_token}/marketing`. */
+        CheckoutMarketingResponse: {
+            /**
+             * @description `pending`: the confirmation letter is on its way (or was sent for this order already); `already_confirmed`: the address is subscribed, nothing was written.
+             * @enum {string}
+             */
+            status: "pending" | "already_confirmed";
+        };
         /** @description List-tours response of a feed. */
         FeedSeriesListEnvelope: {
             /** @description Tours with at least one event visible in this feed. */
@@ -25314,8 +25778,9 @@ export interface components {
             /**
              * @description The venues of the event's visible sessions with their own postal
              *     address and the session starts held there (never the seller's
-             *     address). Empty when the event has no visible session. Absent on
-             *     older backends and in the promoter page's event list.
+             *     address). Filled on the single-event page and in the event lists
+             *     of the promoter and tour pages. Empty when the event has no
+             *     visible session. Absent on older backends.
              */
             venues?: components["schemas"]["PublicEventVenue"][];
             /**
@@ -25358,12 +25823,20 @@ export interface components {
              */
             first_session_doors_at?: string | null;
             /**
+             * @description True when at least one date of the event is sold on a hall plan
+             *     (not cancelled, sold by the platform, not general admission). The
+             *     tickets page picks its desktop layout from it. Present on the
+             *     single-event page only; absent means unknown.
+             * @example false
+             */
+            has_seat_map?: boolean;
+            /**
              * @description Opaque feed token the event is published through — the same
              *     value `HostedPageResponse.feed_token` carries for that event on
              *     its own page. Present ONLY on the items of
-             *     `HostedPromoterPageResponse.events`, where every date renders
-             *     its own ticket picker and a picker cannot be mounted without
-             *     one; omitted on the single-event response, whose token lives on
+             *     `HostedPromoterPageResponse.events`, where the page uses it to
+             *     show the status of an order a buyer returned from payment
+             *     with; omitted on the single-event response, whose token lives on
              *     the envelope instead of being repeated. It is per event rather
              *     than per page because two events of one organization can be
              *     published through different channels.
@@ -25436,6 +25909,23 @@ export interface components {
              * @example https://arenasoldout.com/legal/privacy
              */
             privacy_url?: string;
+        };
+        /**
+         * @description What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+         *     needs to request a link through
+         *     POST /v1/public/feeds/{feed_token}/my-tickets/link.
+         */
+        HostedPageMyTickets: {
+            /**
+             * @description The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+             * @example ft_live_abc123
+             */
+            feed_token: string;
+            /**
+             * @description Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
         };
         /** @description A buyer's message to the organizer of a hosted page. */
         OrganizerContactRequest: {
@@ -25783,10 +26273,15 @@ export interface components {
              */
             email?: string;
             /**
-             * @description Public phone number of the channel.
+             * @description Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
              * @example +34 600 000 000
              */
             phone?: string;
+            /**
+             * @description True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /** @description One channel of the organization that runs a hosted sales page. */
         SellerProfileChannel: {
@@ -25819,11 +26314,16 @@ export interface components {
              */
             consent_required: boolean;
             /**
-             * @description Whether checkout asks for the consent now: `consent_required` and
-             *     the data is complete. A profile emptied after the switch was set
-             *     turns the question off until it is complete again.
+             * @description Whether the stored switch and the data allow the consent. Since
+             *     spec 68 section 5.1 it no longer decides checkout: the tick is
+             *     required for every paid sale (a free order needs none).
              */
             consent_active: boolean;
+            /**
+             * @description Whether the "You may also like" block of the thank-you page shows
+             *     posters (`settings.site.thank_you_posters`). True when never set.
+             */
+            thank_you_posters: boolean;
             /** @description The channel's published contact, null when it has none. */
             public_contact: components["schemas"]["SellerProfileContact"] | null;
             /**
@@ -25927,7 +26427,7 @@ export interface components {
              */
             provider_receipt_forced?: boolean;
         };
-        /** @description Tri-state contact change; an absent key keeps, null or "" clears. */
+        /** @description Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null. */
         SellerDisplayContactPatch: {
             /**
              * @description Public role e-mail (400 `seller.invalid_email` when malformed).
@@ -25939,6 +26439,11 @@ export interface components {
              * @example +34 600 000 000
              */
             phone?: string | null;
+            /**
+             * @description True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /**
          * @description Change of one hosted-page channel's seller block. Absent members keep
@@ -25957,14 +26462,18 @@ export interface components {
             /** @description True keeps the seller block off this channel's sales page even when the data is complete; false shows it again. Only a platform superadmin (with `X-Admin-Reason`) may change it. */
             seller_hidden?: boolean;
             /**
-             * @description True makes checkout ask the buyer to accept the organizer's sale
-             *     terms and the platform policy before paying (P2); a cart without
+             * @description The stored switch of the buyer consent (P2). Since spec 68 section
+             *     5.1 checkout asks every buyer of a paid sale to accept the
+             *     organizer's sale terms and the platform policy whatever this
+             *     switch says (a free order needs no tick); a paid cart without
              *     the tick is refused with 422 `checkout.consent_required`. May be
              *     switched on only while the seller data is complete (422
              *     `seller.incomplete` with details.missing). False switches it off.
              */
             consent_required?: boolean;
-            /** @description The published contact; null removes it. */
+            /** @description True shows posters in the "You may also like" block of the thank-you page, false shows names and dates only. Absent keeps the stored value. Never refused for missing seller data. */
+            thank_you_posters?: boolean;
+            /** @description The published contact; null removes it, the `phone_hidden` flag included. */
             public_contact?: components["schemas"]["SellerDisplayContactPatch"] | null;
         };
         /**
@@ -26516,6 +27025,26 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * @description Body of POST /v1/public/pages/{org_slug}/{event_slug}/conversion and
+         *     of the tour page's twin (spec 68 section 3.4). Unknown fields are
+         *     ignored.
+         */
+        PageConversionRequest: {
+            /**
+             * @description What the visitor did, `view_content` or `tickets_click`. Any other value is refused with 400 `track.invalid_body`.
+             * @example view_content
+             */
+            kind: string;
+            /** @description The page's id of this moment, the dedup key of the event. 1 to 64 characters of `A-Za-z0-9_-`. */
+            event_id: string;
+            /**
+             * @description The browser's tracking context, the object `checkout/start` takes.
+             *     Nothing is queued unless its `tracking_consent` is true with
+             *     `tracking_consent_text_version`. A malformed object is ignored.
+             */
+            buyer_context?: components["schemas"]["PublicCheckoutBuyerContext"];
+        };
+        /**
          * @description Body of POST /v1/public/pages/{org_slug}/{event_slug}/track, the hosted
          *     page's statistics beacon (HP-2a). Unknown fields are ignored.
          */
@@ -26894,9 +27423,8 @@ export interface components {
          *     promoter running several one-off dates under one organizer (e.g. six
          *     separate master-class sessions) can share a single link. Each item
          *     reuses `HostedPageEvent` and, unlike the single-event response,
-         *     carries its own `feed_token`: the page renders a ticket picker
-         *     under every date, so a six-date season resolves in ONE request
-         *     instead of one per date.
+         *     carries its own `feed_token`. The page itself shows only poster
+         *     cards that link to the event pages, where tickets are chosen.
          */
         HostedPromoterPageResponse: {
             /** @description Public-safe organization branding. */
@@ -26934,6 +27462,12 @@ export interface components {
              *     without a public e-mail link this form as <page>#contact.
              */
             contact_form?: components["schemas"]["HostedPageContactForm"];
+            /**
+             * @description The feed token and Turnstile site key of the page's "my tickets"
+             *     screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+             *     token lookup fails.
+             */
+            my_tickets?: components["schemas"]["HostedPageMyTickets"];
         };
         /**
          * @description Create-time payload for POST /v1/organizations/{org_id}/events.
@@ -27956,7 +28490,7 @@ export interface components {
             email: string;
             /** @description Phone number; empty when none. It is stored even when hidden. */
             phone: string;
-            /** @description True when the phone must not appear in letters to buyers. */
+            /** @description True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`. */
             phone_hidden: boolean;
             /** @description True when buyers have an e-mail address to write to. */
             complete: boolean;
@@ -31529,17 +32063,40 @@ export interface components {
              * @description The site page the letter links to (it receives the token in the URL
              *     fragment, `#t=<token>`, never in the query). Used only
              *     when its origin is one of the feed token's own channel site origins
-             *     (`settings.site.origins`); otherwise the letter links the tickets
-             *     site's `/my-tickets` page.
+             *     (`settings.site.origins`), or when it is the tickets site's
+             *     `/{slug}/my-tickets` page and the slug is the feed token's own
+             *     organization slug or one of its promoter slugs; otherwise the
+             *     letter links the tickets site's `/my-tickets` page.
              */
             page_url?: string;
             /**
              * @description Cloudflare Turnstile token solved with the action `my_tickets` on
-             *     one of the channel's site origins (`settings.site.origins`).
+             *     one of the channel's site origins (`settings.site.origins`) or on
+             *     the tickets site.
              *     Required when the channel lists site origins (a static site such
              *     as Vino&Co), ignored for any other channel.
              */
             turnstile_token?: string;
+        };
+        /** @description Body of `POST /v1/public/my-tickets/link`. */
+        MyTicketsGeneralLinkRequest: {
+            /**
+             * @description The buyer's e-mail address.
+             * @example buyer@example.com
+             */
+            email: string;
+            /** @description Language of the letters (a short tag such as `ru`); each organization's language when omitted. */
+            locale?: string;
+            /** @description Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site. */
+            turnstile_token: string;
+        };
+        /** @description Answer of `GET /v1/public/my-tickets/config`. */
+        MyTicketsConfig: {
+            /**
+             * @description Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
         };
         /** @description Body of `POST /v1/public/my-tickets/session`. */
         MyTicketsExchangeRequest: {
@@ -31713,12 +32270,11 @@ export interface components {
             /**
              * @description The buyer's tick on "I accept the sale terms (seller: <legal
              *     name>) and the privacy policy" (P2). Required (with
-             *     `accepted: true`) when the feed session's `consent.required` is
-             *     true. Only then is it recorded with the checkout session, together
+             *     `accepted: true`) for every paid sale (spec 68 section 5.1; a
+             *     free order needs none). A ticked consent is recorded with the checkout session, together
              *     with the buyer's IP address and browser string at purchase, the
              *     site the buyer bought on and what the checkbox showed (dispute
-             *     evidence, never answered on a public route). Sent to a channel
-             *     that does not ask for it, it is ignored and nothing is stored.
+             *     evidence, never answered on a public route).
              */
             consent?: components["schemas"]["PublicCheckoutConsent"];
             /**
@@ -31739,7 +32295,9 @@ export interface components {
              *     are NOT kept in the context: they are stored on the checkout (the
              *     same place `PATCH /v1/public/checkout/{checkout_token}/consent`
              *     updates) and read from there at send time. Without an explicit yes
-             *     stored at send time no conversion leaves the platform.
+             *     stored at send time no conversion leaves the platform. With an
+             *     explicit `tracking_consent: true` the created checkout is also
+             *     queued as InitiateCheckout (event id `ic:<checkout session id>`).
              */
             buyer_context?: components["schemas"]["PublicCheckoutBuyerContext"];
             /**
@@ -31793,6 +32351,19 @@ export interface components {
              *     `prepared: true`.
              */
             prepare?: boolean;
+            /**
+             * @description Spec 67 section 4.4, optional. The key of a seat hold taken at
+             *     the click (`POST /v1/public/feeds/{feed_token}/holds`): the
+             *     seats come from the hold and no new hold is taken. `seats`,
+             *     `ga_items`, `tier_id` and `qty` must then be absent (422
+             *     `checkout.hold_and_seats`). Works with `prepare` and on the
+             *     classic path alike. An unknown token is 404 `hold.not_found`, a
+             *     hold of another session 422 `checkout.hold_session_mismatch`, a
+             *     hold that is over 409 `hold.expired`, a hold that already has an
+             *     open order 409 `hold.in_payment`. A refusal never releases the
+             *     seats.
+             */
+            hold_token?: string;
             /**
              * @deprecated
              * @description Deprecated alias of `buyer_context.tracking_consent` +
@@ -31871,6 +32442,314 @@ export interface components {
             status: string;
             /** @description True when the order is cancelled (now or by an earlier call). */
             cancelled: boolean;
+            /**
+             * @description Present only when the request sent `keep_hold: true` and the
+             *     order was cancelled by this call. True when the seats stayed in
+             *     their seat hold of the click (the hold is back on the select
+             *     step with its `expires_at`); false when the hold could not be
+             *     kept and the seats were released as on the old path.
+             */
+            hold_kept?: boolean;
+        };
+        /**
+         * @description Optional body of `POST /v1/public/checkout/{checkout_token}/cancel`.
+         *     An empty body is the same as `{}`.
+         */
+        CheckoutCancelRequest: {
+            /**
+             * @description Spec 67 section 4.5. `true`: cancel the order but keep the seats
+             *     of a seat hold of the click in the hold. Ignored on the old path
+             *     (a checkout that has no hold token).
+             */
+            keep_hold?: boolean;
+        };
+        /**
+         * @description Body of `POST /v1/public/feeds/{feed_token}/holds` (spec 67 section
+         *     4.1). At most 16 KiB. Send at least one seat in `seat_keys`, unless
+         *     `rehold_of` is set (then the seats of the expired hold are held
+         *     again).
+         */
+        HoldCreateRequest: {
+            /**
+             * Format: uuid
+             * @description UUID of the seated session the seats belong to.
+             */
+            session_id: string;
+            /** @description Seat keys to hold. At most 50, each only once. */
+            seat_keys?: string[];
+            /**
+             * @description Token of the visitor's open hold on this session and channel.
+             *     Present: the seats are added to that hold. Absent: the hold of
+             *     the same device is used when it has one, else a new hold is
+             *     created.
+             */
+            hold_token?: string;
+            /**
+             * @description Random id the widget keeps on the device (a UUID v4). It counts
+             *     the visitor's open holds and pauses the seats of an expired
+             *     hold. A click without it is limited by the client address
+             *     exactly like a device (open holds, pause, one open hold).
+             */
+            device_id?: string;
+            /**
+             * @description Token of an expired hold of the same device and session, at
+             *     most ten minutes after its expiry, never held again. The new
+             *     hold takes its seats (or `seat_keys` when sent) and starts the
+             *     select step anew.
+             */
+            rehold_of?: string;
+        };
+        /** @description The times of the hold's policy snapshot, taken when the hold was created. */
+        HoldPolicyAnswer: {
+            /**
+             * Format: int64
+             * @description How long the seats are held on the select step, in seconds.
+             */
+            select_seconds: number;
+            /**
+             * Format: int64
+             * @description How long the seats are held on the payment step, in seconds.
+             */
+            payment_seconds: number;
+            /**
+             * Format: int64
+             * @description How many seconds one extension adds. Zero means extensions are off.
+             */
+            extend_seconds: number;
+            /** @description How many extensions the policy allows per hold. */
+            extend_count: number;
+        };
+        /** @description One seat the request could not hold. */
+        HoldConflict: {
+            /** @description The seat key. */
+            seat_key: string;
+            /**
+             * @description Why the seat was not held: `paused` (this visitor held it and
+             *     let it expire a moment ago) or the seat's current status
+             *     (`held`, `sold`, `unavailable`).
+             */
+            status: string;
+        };
+        /**
+         * @description A seat hold of the click (spec 67 section 4.1), the answer of every
+         *     hold route.
+         */
+        HoldAnswer: {
+            /**
+             * @description The key of the hold, 43 URL-safe characters. The same hold
+             *     always has the same token, so a device that lost it gets it
+             *     back from `POST .../holds`.
+             */
+            hold_token: string;
+            /**
+             * Format: uuid
+             * @description The session the seats belong to.
+             */
+            session_id: string;
+            /**
+             * @description The state of the hold's reservation (`draft` and `active` are
+             *     open; `expired`, `cancelled` and the like are closed). An open hold of the select step past
+             *     its `expires_at` already reads `expired`.
+             */
+            state: string;
+            /**
+             * @description `select` (no order yet), `payment` (an order waits for payment)
+             *     or `closed` (the hold is over).
+             */
+            step: string;
+            /**
+             * @description The seats the hold holds now; for a closed hold the seats it
+             *     held last, or an empty list.
+             */
+            seat_keys: string[];
+            /**
+             * Format: date-time
+             * @description When the hold ends (RFC 3339, UTC).
+             */
+            expires_at: string;
+            /**
+             * @description True when `POST .../extend` would be taken right now: the hold
+             *     is open, has extensions left and is in its last 75 seconds.
+             */
+            extend_available: boolean;
+            /** @description How many extensions the hold still has. */
+            extensions_left: number;
+            /** @description The hold's policy snapshot, in seconds. */
+            policy: components["schemas"]["HoldPolicyAnswer"];
+            /**
+             * @description Only in the answer of `POST .../holds`: the requested seats that
+             *     were not held (the rest were), sorted by `seat_key`. Omitted when
+             *     there is none.
+             */
+            conflicts?: components["schemas"]["HoldConflict"][];
+            /**
+             * @description Only in the answer of `GET /v1/public/holds/{hold_token}` while
+             *     an order waits for payment: the checkout token of that order.
+             */
+            checkout_token?: string;
+        };
+        /** @description Response of `POST /v1/public/checkout/{checkout_token}/paying`. */
+        CheckoutPayingResponse: {
+            /** @description The checkout token, echoed. */
+            checkout_token: string;
+            /**
+             * @description The public status of the order: `paid` when the payment came
+             *     first (nothing was marked), else `pending`.
+             */
+            status: string;
+            /**
+             * Format: date-time
+             * @description Until when the expiry job does not close the payment page,
+             *     present when the status is `pending`. Null on a checkout of the
+             *     old path (it has no hold to keep).
+             */
+            paying_until?: string | null;
+            /**
+             * Format: date-time
+             * @description The order's expiry after the mark (RFC 3339, UTC). Absent when the status is `paid`.
+             */
+            expires_at?: string;
+        };
+        /** @description One seat hold profile (spec 67 section 7.2). Times are in seconds, the poll interval in milliseconds. */
+        HoldPolicyProfile: {
+            /** @description Name of the profile, `standard` or `high_demand`. */
+            profile: string;
+            /**
+             * Format: int32
+             * @description How long seats are held on the select step.
+             */
+            select_seconds: number;
+            /**
+             * Format: int32
+             * @description How long seats are held on the payment step.
+             */
+            payment_seconds: number;
+            /**
+             * Format: int32
+             * @description How many seconds one extension adds. Zero turns extensions off.
+             */
+            extend_seconds: number;
+            /**
+             * Format: int32
+             * @description How many extensions one hold may take.
+             */
+            extend_count: number;
+            /**
+             * Format: int32
+             * @description How long the expiry job leaves the payment page open after the buyer pressed pay.
+             */
+            paying_seconds: number;
+            /**
+             * Format: int32
+             * @description The most seats one hold may have.
+             */
+            max_seats_per_hold: number;
+            /**
+             * Format: int32
+             * @description The most open holds one device may have.
+             */
+            max_active_per_device: number;
+            /**
+             * Format: int32
+             * @description The most open holds one address may have (when the address limit is on).
+             */
+            max_active_per_ip: number;
+            /**
+             * Format: int32
+             * @description How long a visitor cannot hold again the seats of a hold that expired unpaid.
+             */
+            rehold_pause_seconds: number;
+            /**
+             * Format: int32
+             * @description How often the widget asks for the seat status, in milliseconds.
+             */
+            poll_interval_ms: number;
+            /**
+             * Format: date-time
+             * @description When the profile was last changed.
+             */
+            updated_at: string;
+            /**
+             * Format: uuid
+             * @description The user who changed it last, null for the seeded values.
+             */
+            updated_by: string | null;
+        };
+        /** @description Response of `GET /v1/admin/hold-policy`. */
+        HoldPolicyListResponse: {
+            /** @description Both profiles. */
+            profiles: components["schemas"]["HoldPolicyProfile"][];
+        };
+        /** @description Body of `PUT /v1/admin/hold-policy/{profile}`. Every field is required; an unknown field is refused. */
+        HoldPolicyPutRequest: {
+            /**
+             * Format: int32
+             * @description How long seats are held on the select step.
+             */
+            select_seconds: number;
+            /**
+             * Format: int32
+             * @description How long seats are held on the payment step.
+             */
+            payment_seconds: number;
+            /**
+             * Format: int32
+             * @description How many seconds one extension adds. Zero turns extensions off.
+             */
+            extend_seconds: number;
+            /**
+             * Format: int32
+             * @description How many extensions one hold may take.
+             */
+            extend_count: number;
+            /**
+             * Format: int32
+             * @description How long the expiry job leaves the payment page open after the buyer pressed pay.
+             */
+            paying_seconds: number;
+            /**
+             * Format: int32
+             * @description The most seats one hold may have.
+             */
+            max_seats_per_hold: number;
+            /**
+             * Format: int32
+             * @description The most open holds one device may have.
+             */
+            max_active_per_device: number;
+            /**
+             * Format: int32
+             * @description The most open holds one address may have.
+             */
+            max_active_per_ip: number;
+            /**
+             * Format: int32
+             * @description How long a visitor cannot hold again the seats of a hold that expired unpaid.
+             */
+            rehold_pause_seconds: number;
+            /**
+             * Format: int32
+             * @description How often the widget asks for the seat status, in milliseconds.
+             */
+            poll_interval_ms: number;
+        };
+        /** @description Body of `PUT /v1/admin/events/{event_id}/hold-profile`. */
+        EventHoldProfileRequest: {
+            /**
+             * @description `standard`, `high_demand`, or null to return the event to the
+             *     standard profile. The key must be present.
+             */
+            profile: string | null;
+        };
+        /** @description Response of `PUT /v1/admin/events/{event_id}/hold-profile`. */
+        EventHoldProfileResponse: {
+            /**
+             * Format: uuid
+             * @description The event.
+             */
+            event_id: string;
+            /** @description The profile now set, null for the standard one. */
+            profile: string | null;
         };
         /**
          * @description Browser identifiers for server-side conversions. Every string is at most
@@ -32307,12 +33186,13 @@ export interface components {
          *     whether the widget must show the checkbox "I accept the sale terms
          *     (seller: <seller_legal_name>) and the privacy policy" with links to
          *     `terms_url` and `privacy_url`, and keep the pay button disabled until
-         *     it is ticked. Required only while the sales channel's
-         *     `consent_required` switch is on AND the seller data is complete; a
-         *     seller block hidden by the operator does not switch it off.
+         *     it is ticked. Since spec 68 section 5.1 the tick is required for
+         *     every paid sale on every channel: the channel's `consent_required`
+         *     switch and the completeness of the seller data no longer decide it.
+         *     A free order (total 0) needs no tick.
          */
         PublicCheckoutConsentBlock: {
-            /** @description True when checkout/start refuses a cart without the consent. */
+            /** @description True when checkout/start refuses a paid cart without the consent (always true since spec 68; a free cart is never refused). */
             required: boolean;
             /**
              * @description Legal name of the seller the checkbox names; present only when `required` is true.
@@ -32708,9 +33588,19 @@ export interface components {
         /**
          * @description The cart to price, in the shape of `PublicFeedCheckoutStartRequest`
          *     (seated `seats`, general-admission `ga_items`, or both) plus the
-         *     optional promo code. The quote takes no buyer details.
+         *     optional promo code. The quote takes no buyer details; the optional
+         *     tracking fields only feed the cart's AddToCart or InitiateCheckout
+         *     event.
          */
         PublicFeedCheckoutQuoteRequest: {
+            /**
+             * @description Which event the cart queues for Meta / GA4 (spec 68 section 3.1):
+             *     `add_to_cart` (the default when absent) or `initiate_checkout`
+             *     (dedup id `ic:<add_to_cart_id>`, `seats_considered` is not used).
+             *     Any other value queues nothing and never fails the quote.
+             * @example add_to_cart
+             */
+            cart_event?: string;
             /**
              * Format: uuid
              * @description UUID of the event session the cart belongs to.
@@ -32731,6 +33621,30 @@ export interface components {
              *     checked at `checkout/start`, where the e-mail is known.
              */
             marketing_consent?: components["schemas"]["PublicMarketingConsent"];
+            /**
+             * @description The browser's tracking context, the object `checkout/start` takes,
+             *     optional. Only when its `tracking_consent` is true (with
+             *     `tracking_consent_text_version`) and `add_to_cart_id` is usable
+             *     does the quote queue the cart's AddToCart for the organization's
+             *     server-side Meta CAPI and GA4; the server adds the client IP and
+             *     User-Agent itself. Nothing of it is stored with the quote. A
+             *     malformed object is ignored, never an error.
+             */
+            buyer_context?: components["schemas"]["PublicCheckoutBuyerContext"];
+            /**
+             * @description The widget's id of this cart, optional. It is the dedup key of
+             *     the AddToCart event (`atc:<id>`): quotes that repeat the same id
+             *     queue the event once. A value outside the pattern or longer than
+             *     64 characters sends no event and never fails the quote.
+             */
+            add_to_cart_id?: string;
+            /**
+             * @description How many distinct seats the buyer selected in this cart, including
+             *     ones they removed again, optional. Sent with AddToCart as
+             *     `seats_considered` when above zero. A value outside 0..1000 is
+             *     ignored, never an error.
+             */
+            seats_considered?: number;
         };
         /** @description The priced cart. Nothing was held, reserved or created. */
         PublicFeedCheckoutQuoteResponse: {
@@ -32927,6 +33841,13 @@ export interface components {
             items: components["schemas"]["CheckoutStatusItem"][];
             /** @description Issued tickets; non-empty only when status is `paid`. */
             tickets: components["schemas"]["CheckoutStatusTicketItem"][];
+            /** @description Always present. The mailing subscription the thank-you page may offer the buyer, or null when the order is not paid, the organizer does not offer mailings, the organization is deleted, or the order's buyer e-mail already has a pending or confirmed subscription to the organizer's mailings. */
+            marketing_offer: {
+                /** @description The organizer's name the consent text names. */
+                org_name: string;
+                /** @description The consent text version to send to `POST /v1/public/checkout/{checkout_token}/marketing`; the route accepts only this one. */
+                text_version: string;
+            } | null;
         };
         /**
          * @description Request body for `POST /v1/checkout/start`. Creates a new checkout
@@ -34653,6 +35574,11 @@ export interface components {
             };
             /** @description `true` when the response is a since_version delta, `false` when it is a full snapshot. */
             delta: boolean;
+            /**
+             * Format: int64
+             * @description How often the widget should ask again, in milliseconds. It is the poll interval of the session's seat hold profile (spec 67 section 4.9), the standard profile's when the profile cannot be read.
+             */
+            poll_interval_ms: number;
         };
         /**
          * @description A sales channel belonging to an organization. Channels represent
@@ -54110,6 +55036,16 @@ export interface operations {
              *     `mode=live` config may only be active for a KYB-verified
              *     organization (`organizations.kyb_status = verified`); test-mode
              *     configs are unrestricted.
+             *
+             *     `payment_config.publishable_key_refused`: Stripe answered 401 to
+             *     the supplied `publishable_key`, so it does not exist or was
+             *     revoked; nothing is saved.
+             *
+             *     `payment_config.publishable_key_account_mismatch`: the
+             *     `publishable_key` belongs to another Stripe account than the
+             *     secret key (stored or supplied); nothing is saved. A check that
+             *     could not be made (timeout, network error, restricted key, any
+             *     other answer) never blocks a save.
              */
             422: {
                 headers: {
@@ -54497,6 +55433,16 @@ export interface operations {
              *     `mode=live` config may only be active for a KYB-verified
              *     organization (`organizations.kyb_status = verified`); test-mode
              *     configs are unrestricted.
+             *
+             *     `payment_config.publishable_key_refused`: Stripe answered 401 to
+             *     the supplied `publishable_key`, so it does not exist or was
+             *     revoked; nothing is saved.
+             *
+             *     `payment_config.publishable_key_account_mismatch`: the
+             *     `publishable_key` belongs to another Stripe account than the
+             *     secret key (stored or supplied); nothing is saved. A check that
+             *     could not be made (timeout, network error, restricted key, any
+             *     other answer) never blocks a save.
              */
             422: {
                 headers: {
@@ -70238,6 +71184,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is larger than MEDIA_UPLOAD_MAX_BYTES (32 MiB by default) (`http.payload_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Media storage backend is not configured (MEDIA_BACKEND unset). */
             503: {
                 headers: {
@@ -71268,6 +72223,56 @@ export interface operations {
             };
         };
     };
+    getPublicFeedSite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque feed token (from `agent_feed_tokens.token`). */
+                feed_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The site settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedSiteSettings"];
+                };
+            };
+            /** @description Unknown or inactive feed token (`feed.token_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database not available. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listPublicFeedSeries: {
         parameters: {
             query?: {
@@ -71625,6 +72630,114 @@ export interface operations {
             };
         };
     };
+    postPublicPageConversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization or promoter slug, matched case-insensitively. */
+                org_slug: string;
+                /** @description Event slug, matched case-insensitively. */
+                event_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageConversionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted (queued or ignored for lack of consent). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not a JSON object, the kind is not allowed or the event_id is not usable (`track.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Page not found (`page.not_found`), one outcome for every miss. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`track.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postPublicSeriesPageConversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization or promoter slug, matched case-insensitively. */
+                org_slug: string;
+                /** @description Tour slug, matched case-insensitively. */
+                series_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageConversionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted (queued or ignored for lack of consent). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not a JSON object, the kind is not allowed or the event_id is not usable (`track.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Page not found (`page.not_found`), one outcome for every miss. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`track.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getPublicPromoterPage: {
         parameters: {
             query?: never;
@@ -71870,8 +72983,21 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description `hold.not_found` when `hold_token` is sent and no hold has it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /**
-             * @description Seat conflict (reservation.seats_conflict with conflicts[]),
+             * @description `hold.expired` (with `hold_token`: the hold is over or its seats
+             *     went back) or `hold.in_payment` (the hold already has an open
+             *     order; finish it or cancel it first).
+             *
+             *     Seat conflict (reservation.seats_conflict with conflicts[]),
              *     capacity exceeded (reservation.over_capacity), or a category that
              *     is closed (`tier.closed`) or outside its sale window or past the
              *     session's sales end (`tier.not_on_sale`), or a session that was
@@ -71913,13 +73039,19 @@ export interface operations {
              *     BEFORE the reservation becomes durable, so a refused checkout
              *     leaves no hold, no held seats and no reserved capacity behind.
              *
-             *     `checkout.consent_required` when the session's `consent.required`
-             *     is true and the body carries no `consent` with `accepted: true`;
-             *     refused before any hold is taken.
+             *     `checkout.consent_required` when the cart is paid (total above
+             *     zero) and the body carries no `consent` with `accepted: true`
+             *     (spec 68 section 5.1: every paid sale, a free order needs no
+             *     tick); refused before any hold is taken.
              *
              *     `checkout.prepare_unavailable` for `prepare: true` without the
              *     `stripe_elements` capability or with a buyer, a promo code, a
              *     marketing tick or a consent (`details.reason`).
+             *
+             *     `checkout.hold_and_seats` when `hold_token` comes together with
+             *     `seats`, `ga_items`, `tier_id` or `qty` (`details.field` is
+             *     `seats`); `checkout.hold_session_mismatch` when the hold is for
+             *     another session (`details.field` is `session_id`).
              */
             422: {
                 headers: {
@@ -72320,6 +73452,95 @@ export interface operations {
             };
             /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    requestPublicMyTicketsLinkAllOrganizers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTicketsGeneralLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. Letters are on their way if the address has orders. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSaleSubscriptionAccepted"];
+                };
+            };
+            /** @description `my_tickets.invalid_json` or `my_tickets.invalid_email`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.captcha_failed` - the Turnstile token is missing or wrong. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicMyTicketsConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTicketsConfig"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -73576,6 +74797,87 @@ export interface operations {
             };
         };
     };
+    subscribePublicCheckoutMarketing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque checkout token (64 lowercase hex characters) minted when the checkout started. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutMarketingRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutMarketingResponse"];
+                };
+            };
+            /** @description The body is not readable or a field is wrong (`checkout.invalid_body`, `checkout.invalid_text_version`, `checkout.invalid_page_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No checkout for this token, or its organization is deleted (`checkout.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order is not paid (`checkout.not_paid`) or the organizer does not offer mailings (`marketing.not_offered`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order's e-mail cannot receive mailings (`subscription.invalid_email`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`checkout.rate_limited`, `subscription.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable (`dependency.database_unavailable`, `subscription.failed`); retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getPublicCheckoutReferral: {
         parameters: {
             query?: never;
@@ -73748,7 +75050,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CheckoutCancelRequest"];
+            };
+        };
         responses: {
             /**
              * @description The order's status after the call (`cancelled`, `paid`,
@@ -73760,6 +75066,18 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckoutCancelResponse"];
+                };
+            };
+            /**
+             * @description The body could not be read (`checkout.invalid_body`) or is not
+             *     valid JSON (`checkout.invalid_json`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description No checkout for this token (`checkout.not_found`). */
@@ -73797,6 +75115,754 @@ export interface operations {
              *     checkout could not be read (`checkout.lookup_failed`) or the
              *     cancel could not be written (`checkout.cancel_failed`); retry.
              */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    markPublicCheckoutPaying: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque checkout token from `checkout/start`. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark is written, was written before, or the order is paid. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutPayingResponse"];
+                };
+            };
+            /** @description No checkout for this token (`checkout.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The order or the hold is over, or the payment page is being
+             *     closed (`hold.expired`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`checkout.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description Database unavailable (`dependency.database_unavailable`), or the
+             *     mark could not be saved (`checkout.unavailable`); retry.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createPublicHold: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional client-generated key, one per click. The same key and body replay the stored answer. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Public feed token that scopes the available sessions. */
+                feed_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The seats were added to an existing hold (or it already had them). */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /** @description A new hold was created. */
+            201: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /**
+             * @description `hold.invalid_body` (not JSON or empty), `hold.invalid_session`
+             *     (`session_id` is not a UUID), `hold.invalid_device` (`device_id`
+             *     over 128 characters) or `hold.invalid_seats` (a seat twice, or
+             *     no seat and no `rehold_of`); `details.field` names the field.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The session is not on sale for this feed token (`feed.session_not_on_feed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.disabled` (the feature is off), `hold.not_found` (no such
+             *     hold, or it belongs to another session or channel) or
+             *     `reservation.session_not_found`.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.seats_taken` (`details.conflicts`: the seats others hold
+             *     or `paused` ones), `hold.expired` (the hold of `hold_token` is
+             *     over), `hold.in_payment` (the hold has an order waiting for
+             *     payment), `hold.rehold_paused` (every seat is paused;
+             *     `details.retry_after_seconds`, `details.conflicts` and the
+             *     header `Retry-After`), `hold.rehold_used` (the hold was already
+             *     held again) or `hold.rehold_unavailable` (it cannot be held
+             *     again). A session that is closed for sale answers the usual
+             *     session and category codes (`session.cancelled`,
+             *     `session.sales_not_started`, `session.sold_out`, `tier.closed`,
+             *     `tier.not_on_sale`).
+             */
+            409: {
+                headers: {
+                    /** @description Seconds until the paused seats can be held (`hold.rehold_paused` only). */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.too_many_seats` (`details.max_seats`), `hold.not_seated`
+             *     (the session has no seating plan) or `hold.rehold_foreign_seat`
+             *     (`rehold_of` with a seat that was not in the old hold;
+             *     `details.field` is `seat_keys`, `details.seat_key` names the
+             *     seat).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.too_many_active` (`details.max_active`: the device or the
+             *     address has too many open holds; a request without `device_id`
+             *     is counted by its address like a device) or `feed.rate_limited`.
+             */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.failed` or `dependency.database_unavailable`; retry. Never
+             *     502: Cloudflare would replace it.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold token from `POST /v1/public/feeds/{feed_token}/holds`. */
+                hold_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hold. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /** @description `hold.disabled` or `hold.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`hold.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.failed` or `dependency.database_unavailable`; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    releasePublicHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold token. */
+                hold_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hold after the release. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /** @description `hold.disabled` or `hold.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.expired` (the hold is over or was paid) or `hold.in_payment` (an order waits for payment). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`hold.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.failed` or `dependency.database_unavailable`; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    releasePublicHoldSeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold token. */
+                hold_token: string;
+                /** @description The seat key, URL-encoded. */
+                seat_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hold after the removal. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /** @description The seat key in the path is empty or malformed (`hold.invalid_seats`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.disabled` or `hold.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.expired` (the hold is over or was paid) or `hold.in_payment` (an order waits for payment). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`hold.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.failed` or `dependency.database_unavailable`; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    extendPublicHold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The hold token. */
+                hold_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hold with its new `expires_at`. */
+            200: {
+                headers: {
+                    /** @description Always `no-store`. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldAnswer"];
+                };
+            };
+            /** @description `hold.disabled` or `hold.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `hold.expired` (over, or the page is being closed),
+             *     `hold.extend_used` (no extension left, or extensions are off) or
+             *     `hold.extend_not_yet` (more than 75 seconds are left;
+             *     `details.available_at` says when).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`hold.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `hold.failed` or `dependency.database_unavailable`; retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listAdminHoldPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Both profiles. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldPolicyListResponse"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission denied: the caller is not a platform superadmin (`hold_policy.superadmin_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The profiles could not be read (`hold_policy.admin_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putAdminHoldPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Human-readable business reason for this change. It is stored in the audit log. */
+                "X-Admin-Reason": string;
+            };
+            path: {
+                /** @description Name of the profile: `standard` or `high_demand`. */
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldPolicyPutRequest"];
+            };
+        };
+        responses: {
+            /** @description The profile after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldPolicyProfile"];
+                };
+            };
+            /** @description Missing X-Admin-Reason, or the body is not valid JSON of the expected shape (`hold_policy.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission denied: the caller is not a platform superadmin (`hold_policy.superadmin_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The profile is not `standard` or `high_demand` (`hold_policy.profile_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A field is missing or a value is outside the allowed range (`hold_policy.invalid`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Nothing was changed (`hold_policy.admin_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database or audit log unavailable (`dependency.database_unavailable`, `dependency.audit_unavailable`); nothing was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putAdminEventHoldProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Human-readable business reason for this change. It is stored in the audit log. */
+                "X-Admin-Reason": string;
+            };
+            path: {
+                /** @description UUID of the event. */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventHoldProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description The profile now set on the event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventHoldProfileResponse"];
+                };
+            };
+            /** @description Missing X-Admin-Reason, or the body is not valid JSON of the expected shape (`hold_policy.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission denied: the caller is not a platform superadmin (`hold_policy.superadmin_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The event does not exist (`event.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `event_id` is not a UUID (`hold_policy.invalid_event_id`), or `profile` is missing or not one of the allowed values (`hold_policy.invalid`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Nothing was changed (`hold_policy.admin_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database or audit log unavailable (`dependency.database_unavailable`, `dependency.audit_unavailable`); nothing was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postPublicCheckoutPaymentInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque checkout token from `checkout/start`. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No checkout for this token (`checkout.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`checkout.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable (`dependency.database_unavailable`) or the checkout could not be read (`checkout.unavailable`); retry. */
             503: {
                 headers: {
                     [name: string]: unknown;

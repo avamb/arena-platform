@@ -114,7 +114,7 @@ describe('words exist in every language', () => {
 describe('SessionList keeps the date of an external session', () => {
   it('shows the chip with the date and no state label', () => {
     const out = render(SessionList, {
-      props: { sessions: [session()], selectedSession: null, onSelectSession: () => {}, locale: 'en' },
+      props: { sessions: [session(), session({ id: 'other' })], selectedSession: null, onSelectSession: () => {}, locale: 'en' },
     }).body;
     expect(out).toContain('chip-date');
     expect(out).not.toContain('session-state-label');

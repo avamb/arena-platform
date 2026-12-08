@@ -138,12 +138,15 @@ type Config struct {
 	// -------------------------------------------------------------------------
 	// HTTP
 	// -------------------------------------------------------------------------
-	HTTPListenAddr     string        `env:"HTTP_LISTEN_ADDR"         required:"true"  default:":8080"`
-	WorkerMetricsAddr  string        `env:"WORKER_METRICS_ADDR"      required:"false" default:":9091"`
-	BodyLimitBytes     int64         `env:"BODY_LIMIT_BYTES"         required:"false" default:"1048576"`
-	RequestTimeout     time.Duration `env:"REQUEST_TIMEOUT_SECONDS"  required:"false" default:"30s"`
-	CORSAllowedOrigins []string      `env:"CORS_ALLOWED_ORIGINS"     required:"false" default:"*"`
-	ShutdownTimeout    time.Duration `env:"SHUTDOWN_TIMEOUT"         required:"false" default:"20s"`
+	HTTPListenAddr    string `env:"HTTP_LISTEN_ADDR"         required:"true"  default:":8080"`
+	WorkerMetricsAddr string `env:"WORKER_METRICS_ADDR"      required:"false" default:":9091"`
+	BodyLimitBytes    int64  `env:"BODY_LIMIT_BYTES"         required:"false" default:"1048576"`
+	// MediaUploadMaxBytes caps the body of POST /v1/media (multipart upload,
+	// the bot's posters among them) instead of BODY_LIMIT_BYTES.
+	MediaUploadMaxBytes int64         `env:"MEDIA_UPLOAD_MAX_BYTES"   required:"false" default:"33554432"`
+	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT_SECONDS"  required:"false" default:"30s"`
+	CORSAllowedOrigins  []string      `env:"CORS_ALLOWED_ORIGINS"     required:"false" default:"*"`
+	ShutdownTimeout     time.Duration `env:"SHUTDOWN_TIMEOUT"         required:"false" default:"20s"`
 	// HealthAddr is the address queried by healthcheck probes and the
 	// arena-healthcheck binary. When empty it defaults to the process-specific
 	// address (HTTPListenAddr for arena-api, WorkerMetricsAddr for arena-worker).
@@ -271,6 +274,21 @@ type Config struct {
 	// payment of every channel to the hosted page without a deploy; existing
 	// embedded sessions keep working.
 	StripeElementsEnabled bool `env:"STRIPE_ELEMENTS_ENABLED" required:"false" default:"true"`
+
+	// HoldOnClickEnabled switches on the public seat hold at the click (spec
+	// 08_architecture/67, section 4): POST /v1/public/feeds/{feed_token}/holds
+	// and the /v1/public/holds/{hold_token} routes. Off (the default) every
+	// one of them answers 404 hold.disabled.
+	HoldOnClickEnabled bool `env:"HOLD_ON_CLICK_ENABLED" required:"false" default:"false"`
+	// HoldIPLimitEnabled switches on the per-address limits of the hold at
+	// the click (spec 67 section 6.1): the open holds per address and the
+	// address pause of a request without a device id. Off until the client
+	// address behind Cloudflare and Traefik is verified.
+	HoldIPLimitEnabled bool `env:"HOLD_IP_LIMIT_ENABLED" required:"false" default:"false"`
+	// HoldVisitorKey keys the HMAC-SHA256 of the visitor's device id and
+	// address and derives the hold tokens (spec 67 section 6.1). Required when
+	// HOLD_ON_CLICK_ENABLED is on; at least 32 characters in production.
+	HoldVisitorKey string `env:"HOLD_VISITOR_KEY" required:"false" default:""`
 
 	// FlittAPIBaseURL is the same seam for Flitt (default
 	// https://pay.flitt.com/api). TEST AND DEVELOPMENT ONLY: Validate()
@@ -1101,6 +1119,12 @@ func LoadFor(role Role) (*Config, error) {
 	}
 	cfg.BodyLimitBytes = v
 
+	vMedia, err := getenvInt64("MEDIA_UPLOAD_MAX_BYTES", 33554432)
+	if err != nil {
+		parseErrs = append(parseErrs, err)
+	}
+	cfg.MediaUploadMaxBytes = vMedia
+
 	// TRUSTED_PROXY_COUNT — number of trusted reverse-proxy hops. Defaults to
 	// 0 (ignore XFF, use RemoteAddr for rate limiting). See TrustedClientIP.
 	iTPC, err := getenvInt("TRUSTED_PROXY_COUNT", 0)
@@ -1240,6 +1264,19 @@ func LoadFor(role Role) (*Config, error) {
 	} else {
 		cfg.StripeElementsEnabled = elements
 	}
+	// HOLD_ON_CLICK_ENABLED / HOLD_IP_LIMIT_ENABLED / HOLD_VISITOR_KEY — the
+	// seat hold at the click (spec 67), off by default.
+	if v, err := getenvBool("HOLD_ON_CLICK_ENABLED", false); err != nil {
+		parseErrs = append(parseErrs, err)
+	} else {
+		cfg.HoldOnClickEnabled = v
+	}
+	if v, err := getenvBool("HOLD_IP_LIMIT_ENABLED", false); err != nil {
+		parseErrs = append(parseErrs, err)
+	} else {
+		cfg.HoldIPLimitEnabled = v
+	}
+	cfg.HoldVisitorKey = strings.TrimSpace(getenv("HOLD_VISITOR_KEY", ""))
 	// FLITT_API_BASE_URL — test/dev only, rejected in production by Validate.
 	cfg.FlittAPIBaseURL = strings.TrimRight(strings.TrimSpace(getenv("FLITT_API_BASE_URL", "")), "/")
 	// ALLPAY_API_BASE_URL — test/dev only, rejected in production by Validate.
@@ -1625,6 +1662,11 @@ func (c *Config) Validate() error {
 			"BODY_LIMIT_BYTES must be > 0 (got %d)", c.BodyLimitBytes,
 		))
 	}
+	if c.MediaUploadMaxBytes <= 0 {
+		errs = append(errs, fmt.Errorf(
+			"MEDIA_UPLOAD_MAX_BYTES must be > 0 (got %d)", c.MediaUploadMaxBytes,
+		))
+	}
 	if c.RequestTimeout <= 0 {
 		errs = append(errs, errors.New("REQUEST_TIMEOUT_SECONDS must be > 0"))
 	}
@@ -1708,6 +1750,9 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// --- Seat hold at the click (api, spec 67) -------------------------------
+	errs = append(errs, c.validateHoldOnClick()...)
+
 	// --- Meta connection (api, worker) ------------------------------------
 	if c.uses(capMeta) && c.MetaGraphVersion != "" && !metaGraphVersionPattern.MatchString(c.MetaGraphVersion) {
 		errs = append(errs, fmt.Errorf(
@@ -1733,6 +1778,24 @@ func (c *Config) Validate() error {
 		return nil
 	}
 	return errors.Join(errs...)
+}
+
+// validateHoldOnClick checks the settings of the seat hold at the click
+// (spec 67): with HOLD_ON_CLICK_ENABLED on, arena-api needs HOLD_VISITOR_KEY,
+// at least 32 characters in production. Only the api role reads them.
+func (c *Config) validateHoldOnClick() []error {
+	if !c.uses(capEdge) || !c.HoldOnClickEnabled {
+		return nil
+	}
+	key := strings.TrimSpace(c.HoldVisitorKey)
+	switch {
+	case key == "":
+		return []error{errors.New("HOLD_VISITOR_KEY is required when HOLD_ON_CLICK_ENABLED is true")}
+	case c.IsProduction() && len(key) < 32:
+		return []error{fmt.Errorf(
+			"HOLD_VISITOR_KEY must be at least 32 characters in production (got %d)", len(key))}
+	}
+	return nil
 }
 
 // validateOutbox checks OUTBOX_MODE and the settings its webhook mode needs.

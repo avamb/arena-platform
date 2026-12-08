@@ -44,6 +44,11 @@ const (
 	// without its checkout session reaching 'completed' before it is
 	// CRITICAL.
 	paymentNotCompletedAge = 3 * time.Minute
+	// cancelRefundMissingAge is how long a ticket cancelled with
+	// refund_mode=automatic may sit without its refund before it is
+	// CRITICAL (the refund is written right after the cancellation commits;
+	// a failure there leaves the ticket cancelled and the buyer unpaid).
+	cancelRefundMissingAge = 5 * time.Minute
 	// pendingJobLagThreshold is how old the oldest pending worker_jobs row
 	// may be before the queue is considered stuck (WARN).
 	pendingJobLagThreshold = 5 * time.Minute
@@ -85,6 +90,7 @@ const (
 	fpPaidNoTickets     = "paid_no_tickets"
 	fpPaymentNotDone    = "payment_not_completed"
 	fpManualReview      = "manual_review"
+	fpCancelRefundMiss  = "cancel_refund_missing"
 	fpLag               = "lag"
 	fpWatchdogSelfCheck = "watchdog_check_failing"
 )
@@ -260,6 +266,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"paid_no_tickets", r.checkPaidNoTickets},
 		{"payment_not_completed", r.checkPaymentNotCompleted},
 		{"manual_review", r.checkManualReview},
+		{"cancel_refund_missing", r.checkCancelRefundMissing},
 		{"dead_letters", r.checkDeadLetters},
 		{"lag", r.checkLag},
 		{"refunds_feed", r.checkRefundsFeed},
