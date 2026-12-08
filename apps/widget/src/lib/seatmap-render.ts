@@ -61,14 +61,14 @@ export function buildPriceLabel(
 /** Fill color overrides for non-available seat statuses. */
 export const STATUS_COLORS: Readonly<Record<string, string>> = {
   available: '', // resolved per-seat from category color
-  held: '#f59e0b',
+  held: '#a8a29e',
   sold: '#6b7280',
   unavailable: '#d1d5db',
 } as const;
 
 /**
  * Fill of a seat that is held for THIS buyer (spec 67 §8.1). Deliberately not
- * the amber of somebody else's hold (`held`) and not a category colour.
+ * the neutral grey of somebody else's hold (`held`) and not a category colour.
  */
 export const OWN_HOLD_COLOR = '#0f766e';
 

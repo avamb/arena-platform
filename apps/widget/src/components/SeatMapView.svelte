@@ -1062,8 +1062,8 @@
     inset: 0;
     height: 100dvh;
     z-index: 2147483000;
-    background: var(--_bg, #fff);
-    color: inherit;
+    background: var(--_bg, var(--arena-bg, #fff));
+    color: var(--arena-color-primary, #1a1a1a);
     flex: none;
   }
 
