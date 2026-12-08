@@ -171,7 +171,7 @@ func ImportSBTSVG(raw []byte) (SBTPlan, []ValidationError, ValidationErrors) {
 	}
 
 	return SBTPlan{
-		Geometry:      Canonicalize(g),
+		Geometry:      blankNonHexColors(Canonicalize(g)),
 		Categories:    cats,
 		SoldSeatIDs:   collectSBTSoldSeatIDs(root),
 		StatusVersion: parseInt64Attr(sbtAttr(root, "statusVersion")),

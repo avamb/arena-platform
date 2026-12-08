@@ -424,6 +424,18 @@ var strictHexRE = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 var strictHexAnyRE = regexp.MustCompile(`(?i)^#([0-9a-f]{6}|[0-9a-f]{3})$`)
 
+// blankNonHexColors clears every category colour that is not a whole-string
+// #rrggbb. Importers call it after Canonicalize so a source colour such as
+// "red" never fails the import; direct geometry writes keep the 422.
+func blankNonHexColors(g Geometry) Geometry {
+	for i := range g.Categories {
+		if !strictHexRE.MatchString(g.Categories[i].Color) {
+			g.Categories[i].Color = ""
+		}
+	}
+	return g
+}
+
 // canonicalCategoryColor expands and lowercases a whole-string hex colour.
 // Anything else is kept as given (lower-cased), never "repaired" by pulling a
 // hex fragment out of it, so ValidateForPlanType can refuse it.

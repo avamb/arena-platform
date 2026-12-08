@@ -130,7 +130,7 @@ func ImportSVG(raw []byte) (Geometry, []ValidationError, ValidationErrors) {
 		Tables:        []Table{},
 		DecorSVG:      decor,
 	}
-	g = Canonicalize(g)
+	g = blankNonHexColors(Canonicalize(g))
 	return g, warnings, errs
 }
 
