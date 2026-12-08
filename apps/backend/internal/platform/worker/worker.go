@@ -29,8 +29,9 @@
 // longest job.
 //
 // This implementation is intentionally minimal — it is the foundation
-// scaffold for future business-domain jobs. Backoff policy, batch
-// claiming, and Prometheus metrics are out of scope for this milestone
+// scaffold for future business-domain jobs. The retry delay is flat or
+// doubling up to a cap (Options.RetryBackoffMax, RetryDelay); batch
+// claiming and Prometheus metrics are out of scope for this milestone
 // but the seams (HandlerFunc signature, registry, Queue interface) are
 // already shaped to accommodate them.
 package worker
@@ -368,6 +369,15 @@ type Options struct {
 	// racing against the timer even on a heavily loaded container.
 	RetryBackoff time.Duration
 
+	// RetryBackoffMax turns on a growing retry delay. When positive, a
+	// failed job is rescheduled RetryDelay(attempts, RetryBackoff,
+	// RetryBackoffMax) away: RetryBackoff after the first failure, doubling
+	// on every next one, never above RetryBackoffMax. Zero keeps the flat
+	// RetryBackoff delay. With growth on, the worker's own pause after a
+	// failure is capped at max(3*PollInterval, 50ms) so one failing job does
+	// not hold up the rest of the queue.
+	RetryBackoffMax time.Duration
+
 	// StaleClaimTimeout is how long a row may remain in status='claimed'
 	// before the reaper considers it stranded and resets it to 'pending'.
 	// A worker that crashes or is OOM-killed between ClaimNext and
@@ -395,6 +405,8 @@ type Worker struct {
 	instanceID         string
 	pollInterval       time.Duration
 	retryBackoff       time.Duration
+	retryBackoffMax    time.Duration
+	loopRetryPause     time.Duration
 	staleClaimTimeout  time.Duration
 	staleClaimInterval time.Duration
 	shutdownTimeout    time.Duration
@@ -439,13 +451,25 @@ func New(opts Options) (*Worker, error) {
 	// The 50ms floor ensures that even with a tiny pollInterval (e.g. 5ms in
 	// tests) the retried row stays observable for 10 poll cycles before the
 	// worker can re-claim it, eliminating the timer-race on loaded containers.
+	const minRetryBackoff = 50 * time.Millisecond
+	shortPause := pollInterval * 3
+	if shortPause < minRetryBackoff {
+		shortPause = minRetryBackoff
+	}
 	retryBackoff := opts.RetryBackoff
 	if retryBackoff <= 0 {
-		retryBackoff = pollInterval * 3
-		const minRetryBackoff = 50 * time.Millisecond
-		if retryBackoff < minRetryBackoff {
-			retryBackoff = minRetryBackoff
-		}
+		retryBackoff = shortPause
+	}
+
+	// With growth on, the row's scheduled_at carries the long delay; the
+	// run loop only pauses briefly so other jobs keep flowing.
+	retryBackoffMax := opts.RetryBackoffMax
+	if retryBackoffMax < 0 {
+		retryBackoffMax = 0
+	}
+	loopRetryPause := retryBackoff
+	if retryBackoffMax > 0 && loopRetryPause > shortPause {
+		loopRetryPause = shortPause
 	}
 
 	shutdownTimeout := opts.ShutdownTimeout
@@ -470,6 +494,8 @@ func New(opts Options) (*Worker, error) {
 		instanceID:         instanceID,
 		pollInterval:       pollInterval,
 		retryBackoff:       retryBackoff,
+		retryBackoffMax:    retryBackoffMax,
+		loopRetryPause:     loopRetryPause,
 		staleClaimTimeout:  staleClaimTimeout,
 		staleClaimInterval: staleClaimInterval,
 		shutdownTimeout:    shutdownTimeout,
@@ -615,7 +641,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		// state before the next worker pick-up, and implements a minimal
 		// back-off that prevents a hot spin on a permanently-failing job type.
 		if !succeeded {
-			if !w.waitOrStop(ctx, w.retryBackoff) {
+			if !w.waitOrStop(ctx, w.loopRetryPause) {
 				return nil
 			}
 		}
@@ -725,7 +751,7 @@ func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr er
 		// re-claimed. This implements the documented at-least-once-with-backoff
 		// contract and gives operators a reliable observation window between
 		// consecutive attempts.
-		scheduledAt := time.Now().Add(w.retryBackoff)
+		scheduledAt := time.Now().Add(RetryDelay(job.Attempts, w.retryBackoff, w.retryBackoffMax))
 		if err := w.queue.MarkRetry(context.WithoutCancel(ctx), job.ID, errText, scheduledAt); err != nil {
 			w.logger.Error("schedule retry failed",
 				"job_id", job.ID,
@@ -751,6 +777,30 @@ func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr er
 		"max_attempts", job.MaxAttempts,
 		"last_error", errText,
 	)
+}
+
+// RetryDelay is the pause before the next attempt of a job that has just
+// failed its attempts-th attempt: base after the first failure, doubling on
+// every next one, never above max. A max of zero or less means no growth:
+// every retry waits base. attempts below 1 count as 1.
+func RetryDelay(attempts int, base, max time.Duration) time.Duration {
+	if max <= 0 {
+		return base
+	}
+	if base <= 0 || base >= max {
+		if base <= 0 {
+			return 0
+		}
+		return max
+	}
+	d := base
+	for i := 1; i < attempts; i++ {
+		if d >= max/2 {
+			return max
+		}
+		d *= 2
+	}
+	return d
 }
 
 // waitOrStop sleeps for d, but returns early when ctx is cancelled or

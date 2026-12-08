@@ -397,6 +397,29 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 		}
 	}
 
+	// ── Letters (feature #141, task 23) ──────────────────────────────────────
+	// The letters of the newly issued tickets are queued on THIS transaction:
+	// a failure rolls the issuance back and the worker's retry issues the
+	// tickets again with their letters, so an issued ticket never stays
+	// without its letter and a retry never queues a second one. Existing
+	// tickets already got theirs (EnqueueDeliveryJobs is the best-effort
+	// variant for callers outside the issuance). Gateway-originated orders
+	// opt out entirely (spec §7.9 step 6, #494); a pdf_only invitation is
+	// skipped inside.
+	switch {
+	case len(newTickets) == 0:
+		// nothing to deliver
+	case opts.SuppressDelivery:
+		h.logger.Info("tickets: delivery suppressed by caller",
+			slog.String("checkout_session_id", cs.ID.String()),
+			slog.Int("new_tickets_issued", len(newTickets)),
+		)
+	default:
+		if err := h.enqueueDeliveryJobsTx(ctx, tx, newTickets); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: queue letters for %s: %w", cs.ID.String(), err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: commit tx for %s: %w",
 			cs.ID.String(), err)
@@ -420,22 +443,6 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	// Only newly issued tickets are published to avoid duplicate events on replay.
 	if len(newTickets) > 0 && h.publishTicketIssuedEvents != nil {
 		h.publishTicketIssuedEvents(ctx, newTickets)
-	}
-
-	// Enqueue email delivery jobs for each newly issued ticket (feature #141).
-	// Best-effort: errors are logged internally, not returned.
-	// Only new tickets get delivery jobs; existing ones were already enqueued.
-	// Gateway-originated orders opt out entirely (spec §7.9 step 6, #494).
-	switch {
-	case len(newTickets) == 0:
-		// nothing to deliver
-	case opts.SuppressDelivery:
-		h.logger.Info("tickets: delivery suppressed by caller",
-			slog.String("checkout_session_id", cs.ID.String()),
-			slog.Int("new_tickets_issued", len(newTickets)),
-		)
-	default:
-		h.EnqueueDeliveryJobs(ctx, newTickets)
 	}
 
 	return allTickets, nil

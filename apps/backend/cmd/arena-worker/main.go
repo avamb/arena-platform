@@ -481,13 +481,7 @@ func run() error {
 	}()
 
 	// 9. Worker loop ----------------------------------------------------------
-	w, err := worker.New(worker.Options{
-		Pool:            pool,
-		Registry:        registry,
-		Logger:          logger,
-		PollInterval:    cfg.WorkerPollInterval,
-		ShutdownTimeout: cfg.ShutdownTimeout,
-	})
+	w, err := worker.New(buildWorkerOptions(cfg, pool, registry, logger))
 	if err != nil {
 		return fmt.Errorf("construct worker: %w", err)
 	}
@@ -565,6 +559,22 @@ func run() error {
 
 	logger.Info("arena-worker stopped cleanly")
 	return nil
+}
+
+// buildWorkerOptions maps the config onto the worker loop. The retry pause
+// grows from WORKER_RETRY_BACKOFF_BASE to WORKER_RETRY_BACKOFF_MAX, so a
+// job such as checkout.issue_tickets survives an outage of an hour instead
+// of spending all its attempts within seconds.
+func buildWorkerOptions(cfg *config.Config, pool *database.Pool, registry *worker.Registry, logger *slog.Logger) worker.Options {
+	return worker.Options{
+		Pool:            pool,
+		Registry:        registry,
+		Logger:          logger,
+		PollInterval:    cfg.WorkerPollInterval,
+		RetryBackoff:    cfg.WorkerRetryBackoffBase,
+		RetryBackoffMax: cfg.WorkerRetryBackoffMax,
+		ShutdownTimeout: cfg.ShutdownTimeout,
+	}
 }
 
 // registerBuiltinHandlers attaches every job type the foundation

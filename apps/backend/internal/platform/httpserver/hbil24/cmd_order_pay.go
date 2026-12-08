@@ -829,7 +829,7 @@ func payEnqueueIssuance(ctx context.Context, tx pgx.Tx, checkoutSessionID uuid.U
 	const insertWorkerJobSQL = `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
 		VALUES ($1, $2::jsonb, $3, 'pending', now())`
-	_, err = tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, payload, 5)
+	_, err = tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, payload, issuejob.MaxAttempts)
 	return err
 }
 

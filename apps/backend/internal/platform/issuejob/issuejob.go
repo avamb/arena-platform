@@ -55,6 +55,11 @@ import (
 // atomic transaction) and when registering the handler in arena-worker.
 const JobType = "checkout.issue_tickets"
 
+// MaxAttempts is the max_attempts of every checkout.issue_tickets row. With
+// the worker's growing retry delay (10s doubling up to 10m) twenty attempts
+// keep a paid order's issuance alive through an outage of about two hours.
+const MaxAttempts = 20
+
 // Payload is the JSON payload stored in worker_jobs.payload for a
 // checkout.issue_tickets job. The checkout_session_id is enough to reconstruct
 // the full issuance context at handler time.

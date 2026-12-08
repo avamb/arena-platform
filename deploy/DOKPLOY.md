@@ -369,6 +369,7 @@ defaults to `true` (dev tokens accepted by the api). Each binary then logs a
 | `OUTBOX_MODE` (`webhook`/`disabled`) | — | ✅ | — | — |
 | `OUTBOX_WEBHOOK_URL`, `OUTBOX_SIGNING_SECRET` | — | ✅ with `OUTBOX_MODE=webhook` | — | — |
 | `OUTBOX_POLL_INTERVAL`, `WORKER_POLL_INTERVAL`, `WORKER_METRICS_ADDR`, `SENDER_VERIFICATION_POLL_INTERVAL` | — | ● | — | — |
+| `WORKER_RETRY_BACKOFF_BASE` (default `10s`), `WORKER_RETRY_BACKOFF_MAX` (default `10m`; the pause before a failed job's next attempt doubles from the base up to the max, `0` = a flat pause of the base) | — | ● | — | — |
 | `OPS_TELEGRAM_BOT_TOKEN`, `OPS_TELEGRAM_CHAT_ID`, `OPS_ALERT_ENV_LABEL`, `OPS_WATCHDOG_HEARTBEAT_HOUR_UTC` | — | ● | — | — |
 | `VENUE_GEN_URL` (origin of the venue SVG generator on the internal network, e.g. `http://venue-gen:8090`), `VENUE_GEN_TOKEN` (secret, the generator's bearer token). Both empty = no generator: a hall plan intake without a clean SVG goes to an administrator with the reason `no_generator` | — | ● | — | — |
 | `SALES_TELEGRAM_BOT_TOKEN` (the bot also receives the delivery group's buttons and `/connect`, spec 61 §7b.3; needs `BOT_SERVICE_TOKEN` there) | — | ● | ● | — |
@@ -397,7 +398,7 @@ defaults to `true` (dev tokens accepted by the api). Each binary then logs a
 | `HOLD_ON_CLICK_ENABLED` (default `false`; on = the seat hold at the click, spec 67, routes `/v1/public/feeds/{feed_token}/holds` and `/v1/public/holds/...`; off = they answer 404 `hold.disabled`), `HOLD_IP_LIMIT_ENABLED` (default `false`; the per-address hold limits, switch on only after the client address behind Cloudflare and Traefik is verified), `HOLD_VISITOR_KEY` (secret; HMAC key of the visitor hashes and the hold tokens, required when `HOLD_ON_CLICK_ENABLED` is on, at least 32 characters in production) | ● | — | — | — |
 | `ENABLE_DEV_AUTH`, `DB_LOG_QUERIES`, `DEBUG_ROUTES_ENABLED`, `FAULT_INJECT_OUTBOX_AFTER_AUDIT` (leave unset; `true` is refused in production) | — | — | — | — |
 | `STRIPE_API_BASE_URL`, `FLITT_API_BASE_URL`, `ALLPAY_API_BASE_URL`, `PAYPLUS_API_BASE_URL`, `META_GRAPH_BASE_URL` (test seams; refused in production) | — | — | — | — |
-| `REDIS_URL`, `IDEMPOTENCY_TTL`, `IDEMPOTENCY_KEY_MAX_LENGTH`, `WORKER_CONCURRENCY`, `WORKER_JOB_TIMEOUT`, `WORKER_RETRY_BACKOFF_BASE`, `WORKER_RETRY_BACKOFF_MAX`, `OUTBOX_BATCH_SIZE` (parsed, but no binary uses them today) | — | — | — | — |
+| `REDIS_URL`, `IDEMPOTENCY_TTL`, `IDEMPOTENCY_KEY_MAX_LENGTH`, `WORKER_CONCURRENCY`, `WORKER_JOB_TIMEOUT`, `OUTBOX_BATCH_SIZE` (parsed, but no binary uses them today) | — | — | — | — |
 
 Never set in production, on any service: `ENABLE_DEV_AUTH=true`,
 `DB_LOG_QUERIES=true`, `DEBUG_ROUTES_ENABLED=true`,
