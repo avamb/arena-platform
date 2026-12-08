@@ -109,7 +109,7 @@ func TestMigrateUp_TwoConcurrentRunsSerialize(t *testing.T) {
 	}
 	// Lock must be free again.
 	var free bool
-	if err := db.QueryRowContext(ctx, `SELECT count(*) = 0 FROM pg_locks WHERE locktype = 'advisory'`).Scan(&free); err != nil || !free {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) = 0 FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&free); err != nil || !free {
 		t.Fatalf("advisory lock still held (err=%v)", err)
 	}
 }
