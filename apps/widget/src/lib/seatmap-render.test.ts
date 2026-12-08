@@ -20,6 +20,7 @@ import {
   buildPriceLabel,
   xmlAttr,
   cssAttrEscape,
+  normalizeColor,
   STATUS_COLORS,
   FALLBACK_COLOR,
   CONFLICT_COLOR,
@@ -127,7 +128,7 @@ describe('buildTierColorMap', () => {
   it('maps each tier to the colour of its category', () => {
     const cp: CategoryPrice[] = [
       { index: 1, name: 'Nave', color: '#3949AB', tier_id: 't-nave' },
-      { index: 2, name: 'VIP', color: 'dc2626', tier_id: 't-vip' },
+      { index: 2, name: 'VIP', color: '#DC2626', tier_id: 't-vip' },
     ];
     const map = buildTierColorMap(cp);
     expect(map.get('t-nave')).toBe('#3949ab');
@@ -172,10 +173,10 @@ describe('buildCategoryColorMap', () => {
     expect(map.get(2)).toBe('#0000ff'); // from geometry
   });
 
-  it('normalises color without # prefix', () => {
+  it('a colour without # prefix is refused (fallback), as on the backend', () => {
     const cp: CategoryPrice[] = [{ index: 1, name: 'Parter', color: 'ff0000' }];
     const map = buildCategoryColorMap(cp, []);
-    expect(map.get(1)).toBe('#ff0000');
+    expect(map.get(1)).toBe(FALLBACK_COLOR);
   });
 
   it('returns empty map for empty inputs', () => {
@@ -1019,6 +1020,13 @@ describe('category colour never changes the markup', () => {
     expect(svg).not.toContain('alert(1)');
     expect(buildCategoryColorMap(prices, geom.categories).get(1)).toBe(FALLBACK_COLOR);
     expect(buildTierColorMap(prices).get('t2')).toBe(FALLBACK_COLOR);
+  });
+
+  it('normalizeColor needs a leading # and never passes a keyword or a quote', () => {
+    expect(normalizeColor('abc')).toBe(FALLBACK_COLOR);
+    expect(normalizeColor('red')).toBe(FALLBACK_COLOR);
+    expect(normalizeColor(evil)).toBe(FALLBACK_COLOR);
+    expect(normalizeColor('#ABC')).toBe('#aabbcc');
   });
 
   it('keeps a valid hex colour, normalised', () => {

@@ -43,6 +43,18 @@ func TestSeatingPlanVerify_DecideVisibilityChange(t *testing.T) {
 	}
 }
 
+func TestSeatingPlanVerify_StoredGeometryWithKeywordColorStillValid(t *testing.T) {
+	raw := `{"schema_version":1,"canvas":{"width":10,"height":10},` +
+		`"categories":[{"index":1,"name":"A","color":"red"}],` +
+		`"sections":[{"key":"a","name":"A","rows":[{"key":"r","name":"1","seats":` +
+		`[{"key":"a|r|1","number":"1","category_index":1}]}]}]}`
+	for _, e := range validateStoredGeometry([]byte(raw), "assigned_seats") {
+		if e.Code == "category_color_invalid" {
+			t.Fatalf("old plan refused for its colour: %v", e)
+		}
+	}
+}
+
 func TestSeatingPlanVerify_ForkableByOtherOrganization(t *testing.T) {
 	verified, unverified, needsFix := "verified", "unverified", "needs_fix"
 	cases := []struct {

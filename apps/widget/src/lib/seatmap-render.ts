@@ -169,7 +169,7 @@ export function buildTierColorMap(categoryPrices: CategoryPrice[]): Map<string, 
  */
 export function normalizeColor(hex: string): string {
   const s = String(hex).trim().toLowerCase();
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
   if (!m) return FALLBACK_COLOR;
   const d = m[1];
   const full = d.length === 3 ? d[0] + d[0] + d[1] + d[1] + d[2] + d[2] : d;

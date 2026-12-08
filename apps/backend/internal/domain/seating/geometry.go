@@ -436,6 +436,10 @@ func blankNonHexColors(g Geometry) Geometry {
 	return g
 }
 
+// BlankNonHexColors is blankNonHexColors for callers outside the package
+// (verification of an already stored plan version).
+func BlankNonHexColors(g Geometry) Geometry { return blankNonHexColors(g) }
+
 // canonicalCategoryColor expands and lowercases a whole-string hex colour.
 // Anything else is kept as given (lower-cased), never "repaired" by pulling a
 // hex fragment out of it, so ValidateForPlanType can refuse it.
