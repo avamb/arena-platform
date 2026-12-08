@@ -11,6 +11,7 @@
   import { doorsOpenLabel, sessionChipLabel } from '../lib/session-label.js';
   import { priceLabelBesideName } from '../lib/priceLabel.js';
   import { isSessionCancelled, legendTiersOf } from '../lib/store.js';
+  import { getCheckoutI18n, interpolate } from '../lib/checkout.js';
   import { getSaleStateStrings, pausedSalesState } from '../lib/saleSubscribe.js';
 
   interface Props {
@@ -23,6 +24,15 @@
   }
 
   const { sessions, selectedSession, onSelectSession, locale = 'en', tierColors = new Map() }: Props = $props();
+
+  // The legend and the seat tooltip show list prices. A channel's service
+  // charge comes on top at payment, so the legend says so in one short line.
+  const feeNote = $derived.by(() => {
+    const pct = Number.parseFloat((selectedSession?.service_fee_percent ?? '').trim());
+    if (!Number.isFinite(pct) || pct <= 0) return null;
+    if (!legendTiers.some((tier) => tier.pricing_mode !== 'free' && (tier.current_price ?? tier.price_amount) > 0)) return null;
+    return interpolate(getCheckoutI18n(locale).legend_fee_note, { pct: String(Number(pct.toFixed(2))) });
+  });
 
   const saleWords = $derived(getSaleStateStrings(locale));
 
@@ -102,6 +112,9 @@
             {/if}
           </div>
         {/each}
+        {#if feeNote}
+          <span class="legend-fee" data-testid="legend-fee-note">{feeNote}</span>
+        {/if}
       </div>
     {/if}
   </div>
@@ -208,6 +221,11 @@
   }
 
   .legend-price {
+    opacity: 0.7;
+  }
+
+  .legend-fee {
+    font-size: 0.78rem;
     opacity: 0.7;
   }
 </style>

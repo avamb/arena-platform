@@ -56,7 +56,8 @@
     type CheckoutErrorChange,
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
-  import { createMarketingQuoter, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
+  import { cancelOrderOnLeave } from './lib/leavePayment.js';
+  import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
   import { forgetWantedPromo, resolveWantedPromo } from './lib/referral.js';
@@ -654,6 +655,13 @@
   const cartKey = $derived(
     selectedSession ? cartQuoteKey(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities)) : '',
   );
+
+  // The cart bar names the same total as the Pay button: with a platform quote
+  // of this cart (promo code or the mailing tick) it shows that quote.
+  const miniQuote = $derived.by(() => {
+    const q = sheetQuote(promo.quote, marketingQ, marketingTicked, cartKey, promo.code);
+    return q && q.cartKey === cartKey ? { total: q.total, fee: q.fee, currency: q.currency } : null;
+  });
 
   const promoCtl = createPromoController({
     getCartKey: () => cartKey,
@@ -1844,6 +1852,15 @@
       void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
         .catch(() => null)
         .then(() => hold?.refresh());
+    } else if (leaving) {
+      // No hold to keep: the order itself must be closed on the server, never
+      // a paid one (the route answers "paid" and the status is shown instead).
+      void cancelOrderOnLeave(leaving, resolvedApiBase).then((outcome) => {
+        if (checkoutToken !== leaving) return;
+        if (outcome === 'status') void finishPayment();
+        else handleRetry();
+      });
+      return;
     }
     handleRetry();
   }
@@ -2078,6 +2095,7 @@
               }}
               cta={t.continue_to_payment}
               serviceFeePercent={selectedSession.service_fee_percent}
+              quote={miniQuote}
             />
           {/if}
         {/snippet}
@@ -2148,6 +2166,7 @@
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
             serviceFeePercent={selectedSession.service_fee_percent}
+            quote={miniQuote}
           />
         {/if}
         <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->

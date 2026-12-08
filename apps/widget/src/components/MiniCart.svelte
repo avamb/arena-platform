@@ -25,16 +25,26 @@
      * for, so the total includes the charge and the sub-line says so.
      */
     serviceFeePercent?: string | null;
+    /**
+     * The platform's quote of THIS cart (an applied promo code or the mailing
+     * tick's discount), as the cart sheet shows it. When set, the bar shows the
+     * quoted total and fee, so it cannot differ from the Pay button.
+     */
+    quote?: { total: number; fee: number; currency: string } | null;
   }
-  const { lines, expiresAt, locale = 'en', onOpen, cta = null, serviceFeePercent = null }: Props = $props();
+  const { lines, expiresAt, locale = 'en', onOpen, cta = null, serviceFeePercent = null, quote = null }: Props = $props();
 
   const t = $derived(getCheckoutI18n(locale));
 
   const count = $derived(cartItemCount(lines));
   const subtotal = $derived(cartTotal(lines));
   // The same basis-point floor as the platform and the cart sheet (cartServiceFee).
-  const fee = $derived(cartServiceFee(subtotal.amount, serviceFeePercent));
-  const total = $derived({ amount: subtotal.amount + fee, currency: subtotal.currency });
+  const fee = $derived(quote ? quote.fee : cartServiceFee(subtotal.amount, serviceFeePercent));
+  const total = $derived(
+    quote
+      ? { amount: quote.total, currency: quote.currency || subtotal.currency }
+      : { amount: subtotal.amount + fee, currency: subtotal.currency },
+  );
   const feeNote = $derived(
     fee > 0 && total.currency
       ? interpolate(t.cart_fee_included, { fee: formatPrice(fee, total.currency) })
