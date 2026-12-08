@@ -707,6 +707,12 @@ func (r *runner) deliverFeed(ctx context.Context, cursorKey string, rows []feedR
 			break
 		}
 		if err := r.engine.SendConfirmed(ctx, rows[i].msg); err != nil {
+			if errors.Is(err, opsalert.ErrPermanent) {
+				// Telegram refuses this row for good: skip it, never block the feed.
+				r.logger.Warn("ops.watchdog: feed row refused by Telegram for good, skipped", "cursor", cursorKey, "row_id", rows[i].id, "error", err.Error())
+				last = &rows[i]
+				continue
+			}
 			r.logger.Warn("ops.watchdog: feed notify failed, will retry next pass", "cursor", cursorKey, "error", err.Error())
 			return r.advanceTo(ctx, cursorKey, last)
 		}
@@ -714,6 +720,10 @@ func (r *runner) deliverFeed(ctx context.Context, cursorKey string, rows []feedR
 	}
 	if len(rows) > digestThreshold {
 		if err := r.engine.SendConfirmed(ctx, digest()); err != nil {
+			if errors.Is(err, opsalert.ErrPermanent) {
+				r.logger.Warn("ops.watchdog: feed digest refused by Telegram for good, skipped", "cursor", cursorKey, "error", err.Error())
+				return r.advanceTo(ctx, cursorKey, &rows[len(rows)-1])
+			}
 			r.logger.Warn("ops.watchdog: feed digest notify failed, will retry next pass", "cursor", cursorKey, "error", err.Error())
 			return r.advanceTo(ctx, cursorKey, last)
 		}

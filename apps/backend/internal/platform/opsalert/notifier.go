@@ -249,6 +249,9 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 			"max_attempts", maxSendAttempts,
 			"error", lastErr.Error(),
 		)
+		if errors.Is(lastErr, ErrPermanent) {
+			return fmt.Errorf("opsalert: Telegram send refused: %w", lastErr)
+		}
 	}
 
 	// Never log n.botToken — only the fact that delivery failed and why.
@@ -276,10 +279,20 @@ func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []b
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("telegram responded with status %d", resp.StatusCode)
+		err := fmt.Errorf("telegram responded with status %d", resp.StatusCode)
+		// A 4xx other than 429 (message too long, bad entities, chat gone)
+		// will not pass on a second try: the message itself is refused.
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", ErrPermanent, err)
+		}
+		return err
 	}
 	return nil
 }
+
+// ErrPermanent marks a refusal that repeating cannot fix (Telegram 4xx other
+// than 429). SendConfirmed returns it wrapped; test with errors.Is.
+var ErrPermanent = errors.New("opsalert: Telegram refused the message for good")
 
 // truncate cuts s to at most max runes, appending truncationMarker when it
 // had to cut (the marker itself counts toward max so the result never

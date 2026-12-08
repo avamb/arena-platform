@@ -176,7 +176,9 @@ func (e *AlertEngine) SendConfirmed(ctx context.Context, text string) error {
 	} else {
 		err = e.Notifier.Send(ctx, text)
 	}
-	if err != nil {
+	// A permanent refusal says nothing about Telegram's health: the gate
+	// closes for transient failures only.
+	if err != nil && !errors.Is(err, opsalert.ErrPermanent) {
 		e.passFailed.Store(true)
 	}
 	return err
