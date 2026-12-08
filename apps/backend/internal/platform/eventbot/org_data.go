@@ -22,6 +22,8 @@ package eventbot
 //	og:tx           clear the tax number    og:k:<CC>   set the address country
 //	og:cv:<ch>      a channel's card        og:ce:<ch>  ask its e-mail  og:cp:<ch> ask its phone
 //	og:cxe:<ch>     clear the e-mail        og:cxp:<ch> clear the phone
+//	og:cph:<ch>     hide the phone from buyers  og:cps:<ch> show it again
+//	                (the number stays stored)
 //	og:on:<ch> / og:off:<ch>  retired show/hide switch (P1a): an old button
 //	                only redraws the page card, the block is shown by itself
 //	                once the data is complete and only the operator can hide it
@@ -274,7 +276,7 @@ func (b *Bot) orgDataCallback(ctx context.Context, chatID int64, msgID int, from
 			return
 		}
 		b.orgApplyFormTelegram(ctx, chatID, &msgID, id, jwt, st, arg == "1")
-	case "cv", "ce", "cp", "cxe", "cxp", "on", "off":
+	case "cv", "ce", "cp", "cxe", "cxp", "cph", "cps", "on", "off":
 		chID, err := uuid.Parse(arg)
 		if err != nil {
 			return
@@ -312,6 +314,12 @@ func (b *Bot) orgChannelPress(ctx context.Context, chatID int64, msgID *int, id 
 		b.orgApplyDisplay(ctx, chatID, msgID, id, jwt, st, ch, map[string]any{"public_contact": map[string]any{"email": nil}}, "bot.og.cleared")
 	case "cxp":
 		b.orgApplyDisplay(ctx, chatID, msgID, id, jwt, st, ch, map[string]any{"public_contact": map[string]any{"phone": nil}}, "bot.og.cleared")
+	case "cph", "cps":
+		done := "bot.og.phone_shown_saved"
+		if kind == "cph" {
+			done = "bot.og.phone_hidden_saved"
+		}
+		b.orgApplyDisplay(ctx, chatID, msgID, id, jwt, st, ch, map[string]any{"public_contact": map[string]any{"phone_hidden": kind == "cph"}}, done)
 	case "on", "off":
 		// A button of an older screen: nothing is sent, the card shows the
 		// real state and what is missing.
@@ -590,6 +598,37 @@ func (b *Bot) orgRenderCard(ctx context.Context, chatID int64, msgID *int, id *I
 		&models.InlineKeyboardMarkup{InlineKeyboard: b.orgCardRows(loc, p)})
 }
 
+// orgPhoneHidden reports whether the channel keeps its phone from buyers.
+func orgPhoneHidden(ch openapi.SellerProfileChannel) bool {
+	return ch.PublicContact != nil && ch.PublicContact.PhoneHidden != nil && *ch.PublicContact.PhoneHidden
+}
+
+// orgPhoneLine is the card's phone line: the number, marked when buyers do
+// not see it.
+func (b *Bot) orgPhoneLine(loc string, ch openapi.SellerProfileChannel) string {
+	phone := ""
+	if ch.PublicContact != nil && ch.PublicContact.Phone != nil {
+		phone = *ch.PublicContact.Phone
+	}
+	value := b.orgValue(loc, phone)
+	if phone != "" && orgPhoneHidden(ch) {
+		value += b.texts.T(loc, "bot.og.phone_hidden_mark", nil)
+	}
+	return b.texts.T(loc, "bot.og.line_phone", map[string]any{"Value": value})
+}
+
+// orgPhoneToggleRow is the hide / show button of the phone. Nil when there is
+// neither a number to hide nor a hidden flag to take back.
+func (b *Bot) orgPhoneToggleRow(loc string, ch openapi.SellerProfileChannel) []models.InlineKeyboardButton {
+	if orgPhoneHidden(ch) {
+		return []models.InlineKeyboardButton{{Text: b.texts.T(loc, "bot.og.btn_phone_show", nil), CallbackData: "og:cps:" + ch.Id.String()}}
+	}
+	if ch.PublicContact == nil || ch.PublicContact.Phone == nil || *ch.PublicContact.Phone == "" {
+		return nil
+	}
+	return []models.InlineKeyboardButton{{Text: b.texts.T(loc, "bot.og.btn_phone_hide", nil), CallbackData: "og:cph:" + ch.Id.String()}}
+}
+
 // orgRenderChannel is a sales page's card: its contact, the switch, and what
 // is missing before the switch may be turned on.
 func (b *Bot) orgRenderChannel(ctx context.Context, chatID int64, msgID *int, id *Identity, st orgDataDialog, ch openapi.SellerProfileChannel, note string) {
@@ -599,14 +638,9 @@ func (b *Bot) orgRenderChannel(ctx context.Context, chatID int64, msgID *int, id
 		st.MsgID = *msgID
 	}
 	b.saveOrgData(ctx, id.Link.TelegramUserID, st, ogStepCard)
-	email, phone := "", ""
-	if ch.PublicContact != nil {
-		if ch.PublicContact.Email != nil {
-			email = *ch.PublicContact.Email
-		}
-		if ch.PublicContact.Phone != nil {
-			phone = *ch.PublicContact.Phone
-		}
+	email := ""
+	if ch.PublicContact != nil && ch.PublicContact.Email != nil {
+		email = *ch.PublicContact.Email
 	}
 	state := b.orgSellerState(loc, ch)
 	var sb strings.Builder
@@ -614,7 +648,7 @@ func (b *Bot) orgRenderChannel(ctx context.Context, chatID int64, msgID *int, id
 	sb.WriteString(b.texts.T(loc, "bot.og.page_card", map[string]any{"Name": Esc(ch.Name)}))
 	sb.WriteString("\n" + b.texts.T(loc, "bot.og.page_where", nil) + "\n")
 	sb.WriteString("\n" + b.texts.T(loc, "bot.og.line_email", map[string]any{"Value": b.orgValue(loc, email)}))
-	sb.WriteString("\n" + b.texts.T(loc, "bot.og.line_phone", map[string]any{"Value": b.orgValue(loc, phone)}))
+	sb.WriteString("\n" + b.orgPhoneLine(loc, ch))
 	sb.WriteString("\n" + b.texts.T(loc, "bot.og.line_state", map[string]any{"Value": state}))
 	if ch.EmailLooksPersonal && !strings.Contains(note, b.texts.T(loc, "bot.og.personal_email", nil)) {
 		sb.WriteString("\n\n" + b.texts.T(loc, "bot.og.personal_email", nil))
@@ -625,6 +659,9 @@ func (b *Bot) orgRenderChannel(ctx context.Context, chatID int64, msgID *int, id
 	cid := ch.Id.String()
 	rows := [][]models.InlineKeyboardButton{
 		{{Text: b.texts.T(loc, "bot.og.btn_email", nil), CallbackData: "og:ce:" + cid}, {Text: b.texts.T(loc, "bot.og.btn_phone", nil), CallbackData: "og:cp:" + cid}},
+	}
+	if row := b.orgPhoneToggleRow(loc, ch); row != nil {
+		rows = append(rows, row)
 	}
 	rows = append(rows, []models.InlineKeyboardButton{
 		{Text: "« " + b.texts.T(loc, "bot.btn_back", nil), CallbackData: "og:h"},

@@ -1,17 +1,57 @@
 import type { PageLocale } from './locale.ts';
 import { isRtlLocale, toWidgetLocale } from './locale.ts';
 import { t } from './i18n.ts';
+import { renderLanguageSwitcher } from './lang-switcher.ts';
 import { hasDescription, plainText, renderDescription, renderRichText } from './richtext.ts';
 import { renderSellerBlock } from './seller.ts';
 import { renderContactButton } from './contact.ts';
 import { renderMaterials } from './materials.ts';
-import { observeOnce, trackFunnelView } from './track.ts';
+import { mountBuyBar, removeBuyBar } from './buy-bar.ts';
 import type { HostedPageEvent, HostedPageResponse, HostedPromoterPageResponse } from './api.ts';
 
 /** Clears a container's children (avoids innerHTML = '' churn semantics
  * differences and keeps this file free of innerHTML entirely). */
 function clear(el: HTMLElement): void {
   while (el.firstChild) el.removeChild(el.firstChild);
+  el.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
+  // The bar lives on <body> and belongs to the widget being thrown away.
+  removeBuyBar();
+}
+
+/** On <main> of an event page with a poster: the two-column desktop layout
+ * (style.css, min-width 1000px only). */
+const POSTER_LAYOUT_CLASS = 'asa-main--poster';
+
+/** The other desktop layout, for an event with a poster and NO seat map: two
+ * even columns. */
+const SPLIT_LAYOUT_CLASS = 'asa-main--split';
+
+/** The "read more" button of a clamped description. It is shown only while the
+ * text does not fit (style.css clamps from 1000px only, so below that nothing
+ * overflows). */
+function descriptionToggle(box: HTMLElement, locale: PageLocale): HTMLButtonElement {
+  const strings = t(locale);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'asa-desc-toggle';
+  button.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+  button.textContent = strings.readMore;
+  button.addEventListener('click', () => {
+    const open = box.classList.toggle('asa-hero-description--open');
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = open ? strings.showLess : strings.readMore;
+  });
+  // Without the observer nothing is clamped (the class is not set).
+  if (typeof ResizeObserver === 'function') {
+    box.classList.add('asa-hero-description--clamp');
+    new ResizeObserver(() => {
+      // An open text does not overflow; its button stays.
+      if (box.classList.contains('asa-hero-description--open')) return;
+      button.hidden = box.scrollHeight <= box.clientHeight + 1;
+    }).observe(box);
+  }
+  return button;
 }
 
 /** Preserves every query parameter except none are stripped — used when
@@ -129,18 +169,29 @@ function hasSeveralSessions(event: HostedPageEvent): boolean {
  * this soon after midnight is counted on the day before it. */
 const LATE_NIGHT_GRACE_MS = 6 * 60 * 60 * 1000;
 
-/** True when the event's first start and last END fall on different
- * calendar days of the venue's zone. `last_session_at` is the end of the
- * last session, so a 20:00–00:00 concert would otherwise read as two
- * days — an end within the late-night grace still counts as the start's
- * day (a festival pass ending at 21:00 two days later stays multi-day). */
+/** The moment that names the event's LAST day: the latest session start
+ * when the venues list several. Otherwise `last_session_at`, which is the
+ * END of the last session, less the late-night grace — so a 20:00–00:00
+ * concert does not read as two days, while a festival pass (one session)
+ * ending at 21:00 two days later stays multi-day. Never before the first
+ * start. */
+function lastDayOf(event: HostedPageEvent): Date {
+  const first = Date.parse(event.first_session_at ?? '');
+  const starts = (event.venues ?? [])
+    .flatMap((venue) => venue.session_starts ?? [])
+    .map((iso) => Date.parse(iso))
+    .filter((ms) => !Number.isNaN(ms));
+  if (starts.length > 1) return new Date(Math.max(first, ...starts));
+  const end = Date.parse(event.last_session_at ?? event.first_session_at ?? '');
+  return new Date(Math.max(first, end - LATE_NIGHT_GRACE_MS));
+}
+
+/** True when the event's first and last day differ on the calendar of the
+ * venue's zone. */
 function spansSeveralDays(event: HostedPageEvent, tz: string | undefined): boolean {
   if (!event.first_session_at) return false;
-  const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(Math.max(start.getTime(), Date.parse(endISO) - LATE_NIGHT_GRACE_MS));
   const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: tz });
-  return dayKeyFmt.format(start) !== dayKeyFmt.format(end);
+  return dayKeyFmt.format(new Date(event.first_session_at)) !== dayKeyFmt.format(lastDayOf(event));
 }
 
 /** The "when" line of the event heading: "Saturday 19 December 2026 at
@@ -160,8 +211,7 @@ export function formatEventWhen(event: HostedPageEvent, locale: PageLocale): str
   try {
     const start = new Date(event.first_session_at);
     if (spansSeveralDays(event, tz)) {
-      const end = new Date(event.last_session_at ?? event.first_session_at);
-      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, end);
+      return new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).formatRange(start, lastDayOf(event));
     }
     if (hasSeveralSessions(event)) {
       return new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: tz }).format(start);
@@ -235,12 +285,15 @@ export function renderEvent(
   hero.setAttribute('aria-label', data.event.title);
 
   const imageURL = data.event.poster_url ?? data.event.image_url;
+  // Only an explicit false: an older backend keeps the seat map layout.
+  const split = Boolean(imageURL) && data.event.has_seat_map === false;
   if (imageURL) {
     const img = document.createElement('img');
     img.className = 'asa-hero-image';
     img.src = imageURL;
     img.alt = data.event.title;
     hero.appendChild(img);
+    container.classList.add(split ? SPLIT_LAYOUT_CLASS : POSTER_LAYOUT_CLASS);
   }
 
   const heroBody = document.createElement('div');
@@ -255,9 +308,6 @@ export function renderEvent(
   meta.className = 'asa-hero-meta';
   const metaParts: string[] = [];
   const when = formatEventWhen(data.event, locale);
-  if (when) {
-    metaParts.push(when);
-  }
   const doors = formatEventDoors(data.event, locale);
   if (doors) {
     metaParts.push(doors);
@@ -268,8 +318,16 @@ export function renderEvent(
   if (data.event.age_rating) {
     metaParts.push(data.event.age_rating);
   }
+  if (when) {
+    const strong = document.createElement('strong');
+    strong.className = 'asa-hero-when';
+    strong.textContent = when;
+    meta.appendChild(strong);
+  }
   if (metaParts.length > 0) {
-    meta.textContent = metaParts.join(' · ');
+    meta.append(`${when ? ' · ' : ''}${metaParts.join(' · ')}`);
+  }
+  if (meta.hasChildNodes()) {
     heroBody.appendChild(meta);
   }
 
@@ -286,10 +344,21 @@ export function renderEvent(
         : renderRichText(document, data.event.short_description ?? ''),
     );
     heroBody.appendChild(box);
+    if (split) heroBody.appendChild(descriptionToggle(box, locale));
   }
 
-  hero.appendChild(heroBody);
-  container.appendChild(hero);
+  // The split layout needs the right column as one box: heading, purchase and
+  // materials. It is a plain div, so below 1000px the page reads as before.
+  const column = split ? document.createElement('div') : null;
+  if (column) {
+    column.className = 'asa-column';
+    column.appendChild(heroBody);
+    container.append(hero, column);
+  } else {
+    hero.appendChild(heroBody);
+    container.appendChild(hero);
+  }
+  const buyColumn = column ?? container;
 
   const widgetSection = document.createElement('section');
   widgetSection.className = 'asa-widget-wrap';
@@ -314,6 +383,9 @@ export function renderEvent(
   // would print the same picture a second time, cropped.
   if (imageURL) {
     widget.setAttribute('cover', 'hidden');
+    // Beside the poster the seat map must fit the screen: a compact top. The
+    // split layout has no map and does not ask for it.
+    if (!split) widget.setAttribute('layout', 'wide');
   }
   // The page itself draws the gallery, videos, map, other sellers and the
   // photo report below (renderMaterials); the widget must not repeat them.
@@ -329,7 +401,7 @@ export function renderEvent(
     widget.setAttribute('api-base', options.apiBase);
   }
   widgetSection.appendChild(widget);
-  container.appendChild(widgetSection);
+  buyColumn.appendChild(widgetSection);
 
   // A paid order (fresh, or a return from the hosted payment page with an
   // already-paid checkout_token: the widget fires the event on both paths)
@@ -337,6 +409,10 @@ export function renderEvent(
   // buyer sees; the title and the date/venue line stay.
   widget.addEventListener('arena:order_paid', () => {
     hero.classList.add('asa-hero--paid');
+    column?.classList.add('asa-hero--paid');
+    container.classList.remove(POSTER_LAYOUT_CLASS, SPLIT_LAYOUT_CLASS);
+    removeBuyBar();
+    widget.removeAttribute('layout');
     const reduce =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -353,7 +429,7 @@ export function renderEvent(
     onPartnerClick: options.onPartnerClick,
   }, data.event.venues ?? []);
   if (materials) {
-    container.appendChild(materials);
+    buyColumn.appendChild(materials);
   }
 
   // Who the buyer's contract is with — under the purchase card, only when
@@ -383,51 +459,11 @@ export function renderEvent(
     requestAnimationFrame(() => {
       widgetSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  } else {
+    mountBuyBar(widgetSection, widget, locale);
   }
 
   return widgetSection;
-}
-
-/** The artwork that stands for the WHOLE promoter page, or null when the
- * events do not agree on one.
- *
- * This is what turns a flat list of events into the owner's "tour" shape:
- * a promoter runs a season off one announcement image (the first live
- * client's six master classes all carry the same one), so that image
- * belongs at the top of the page, once, at full size — not repeated as a
- * thumbnail on every row, which made six different classes look like the
- * same thing six times. The moment two events carry DIFFERENT artwork the
- * page is not a tour any more and no poster is promoted: showing one
- * event's poster over another event's row would be a lie. Events with no
- * image of their own do not veto the shared one — a season where only the
- * first date was given the artwork is still one season. */
-function sharedPosterURL(events: HostedPageEvent[]): string | null {
-  let shared: string | null = null;
-  for (const event of events) {
-    const url = event.poster_url ?? event.image_url;
-    if (!url) continue;
-    if (shared === null) shared = url;
-    else if (shared !== url) return null;
-  }
-  return shared;
-}
-
-/** True when the page should be a poster catalog rather than a tour.
- *
- * A tour is one season off one artwork (the master classes): the dates ARE
- * the shop, so every picker is open on the page. A catalog is several
- * separate shows, each with its own artwork (a festival next to a one-night
- * reading): a buyer there first picks WHICH show, and every show has its
- * own page with its own sessions. The two are told apart by the artwork
- * itself — two or more different pictures mean separate shows — so an
- * organizer needs no setting and a tour keeps its shape untouched. */
-export function isPosterCatalog(events: HostedPageEvent[]): boolean {
-  const posters = new Set<string>();
-  for (const event of events) {
-    const url = event.poster_url ?? event.image_url;
-    if (url) posters.add(url);
-  }
-  return events.length >= 2 && posters.size >= 2;
 }
 
 /** Earliest start and latest end across the page's events, as a localized
@@ -437,25 +473,28 @@ export function isPosterCatalog(events: HostedPageEvent[]): boolean {
 function formatSpanOfDates(events: HostedPageEvent[], locale: PageLocale): string {
   const starts: number[] = [];
   const ends: number[] = [];
+  let timeZone: string | undefined;
   for (const event of events) {
     const start = event.first_session_at ? Date.parse(event.first_session_at) : NaN;
-    if (!Number.isNaN(start)) starts.push(start);
-    const endISO = event.last_session_at ?? event.first_session_at;
-    const end = endISO ? Date.parse(endISO) : NaN;
+    if (Number.isNaN(start)) continue;
+    // The zone of the earliest date names the days of the whole span.
+    if (starts.every((other) => start < other)) timeZone = event.first_session_timezone ?? undefined;
+    starts.push(start);
+    const end = lastDayOf(event).getTime();
     if (!Number.isNaN(end)) ends.push(end);
   }
   if (starts.length === 0) return '';
   const from = new Date(Math.min(...starts));
   const to = new Date(Math.max(...ends, ...starts));
   try {
-    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric' });
+    const fmt = new Intl.DateTimeFormat(intlLocale(locale), { day: 'numeric', month: 'long', year: 'numeric', timeZone });
     return fmt.formatRange(from, to);
   } catch {
     return '';
   }
 }
 
-/** True once the event's last session is over. Such a date stays on the
+/** True once the event's last session is over. Such an event stays on the
  * page (the public feed has no cutoff) but must not offer tickets. */
 function isPast(event: HostedPageEvent, now: number): boolean {
   const endISO = event.last_session_at ?? event.first_session_at;
@@ -468,8 +507,11 @@ interface DateParts {
   /** Day number, or "16–18" when the event spans several days. */
   day: string;
   month: string;
+  /** "27 февр – 4 мар" when the days fall in different months or years: it
+   * replaces both `day` and `month`. */
+  range?: string;
   /** Weekday and clock time; the weekday alone for an event with several
-   * sessions on that day (each chip below names its own time); empty for
+   * sessions on that day (the event page names their times); empty for
    * a multi-day event, which has no single start a buyer could rely on. */
   time: string;
 }
@@ -478,16 +520,23 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
   if (!event.first_session_at) return null;
   const tz = event.first_session_timezone ?? undefined;
   const start = new Date(event.first_session_at);
-  const endISO = event.last_session_at ?? event.first_session_at;
-  const end = new Date(endISO);
   const tag = intlLocale(locale);
   try {
     const dayFmt = new Intl.DateTimeFormat(tag, { day: 'numeric', timeZone: tz });
     const monthFmt = new Intl.DateTimeFormat(tag, { month: 'short', timeZone: tz });
     const multiDay = spansSeveralDays(event, tz);
 
+    const end = lastDayOf(event);
     const day = multiDay ? `${dayFmt.format(start)}–${dayFmt.format(end)}` : dayFmt.format(start);
     const month = monthFmt.format(start).replace(/\.$/, '');
+    let range: string | undefined;
+    const monthKeyFmt = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', timeZone: tz });
+    if (multiDay && monthKeyFmt.format(start) !== monthKeyFmt.format(end)) {
+      range = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'short', timeZone: tz })
+        .formatRange(start, end)
+        // Abbreviated months lose their dot, as `month` does above.
+        .replace(/(\p{L}{2,})\./gu, '$1');
+    }
     let time = '';
     if (!multiDay) {
       time = hasSeveralSessions(event)
@@ -500,7 +549,7 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
             timeZone: tz,
           }).format(start);
     }
-    return { day, month, time };
+    return { day, month, range, time };
   } catch {
     return null;
   }
@@ -512,16 +561,26 @@ function dateParts(event: HostedPageEvent, locale: PageLocale): DateParts | null
  * Duplicated from `apps/widget/src/lib/store.ts` (`CHECKOUT_TOKEN_KEY` +
  * `checkoutTokenKey`) on purpose: the widget ships as its own bundle and
  * this page cannot import from it. Keep the two in step — the coupling is
- * what lets the page find which row a buyer was paying for when Stripe
- * sends them back here, since the return URL carries no event id. */
+ * what lets the page find which event a buyer was paying for when a payment
+ * return lands here, since the return URL carries no event id. */
 const WIDGET_CHECKOUT_TOKEN_PREFIX = 'arena_checkout_token:';
 
-/** The event on this page the buyer has a checkout open for, or null.
- *
- * Stripe returns a buyer to the page they left, which is the whole date
- * list — not the row they were buying from. Without this the buyer lands
- * on a list of closed rows and nothing tells them the payment went
- * through, which is exactly what happened to the first real purchase. */
+/** The listed event whose stored checkout is exactly `token`, or null: a
+ * payment return to `/{org}?checkout_token=…` belongs on that event's page. */
+export function eventForCheckoutToken(
+  events: HostedPageEvent[],
+  token: string,
+  storage: Storage | null,
+): HostedPageEvent | null {
+  if (!storage) return null;
+  try {
+    return events.find((event) => storage.getItem(WIDGET_CHECKOUT_TOKEN_PREFIX + event.id) === token) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The event on this page the buyer has a checkout open for, or null. */
 export function eventIDWithOpenCheckout(
   events: HostedPageEvent[],
   storage: Storage | null,
@@ -538,223 +597,42 @@ export function eventIDWithOpenCheckout(
   return null;
 }
 
-/** Takes `checkout_token` out of the page URL, returning what it held.
- *
- * Stripe returns a buyer to `…/{org}?checkout_token=…`, and the widget
- * reads that parameter itself. On a single-event page that is right. On
- * the date list it is not: the token names a checkout, not an event, so
- * EVERY row that opened afterwards mounted a widget that found it and
- * showed that order — a buyer who had just paid saw "payment successful"
- * on every other master class and could not buy a second one. Reloading
- * did not help, because the token was still in the address.
- *
- * So the list consumes it once, before any widget mounts, and the widget
- * resumes from the copy it stored under the event it belongs to. History
- * is replaced rather than pushed: the buyer must not be able to go "back"
- * into the stale URL. */
-export function consumeCheckoutTokenFromURL(loc: Location, history: History): string | null {
-  try {
-    const url = new URL(loc.href);
-    const token = url.searchParams.get('checkout_token');
-    if (!token) return null;
-    url.searchParams.delete('checkout_token');
-    history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
-    return token;
-  } catch {
-    return null;
-  }
-}
-
-/** Everything a date card needs to render its own ticket picker. */
 export interface PromoterPageOptions {
   apiBase: string;
-  /** Id of the event whose card should scroll into view — a buyer coming
-   * back from the payment page. */
+  /** Id of the event whose card should scroll into view — a buyer with a
+   * checkout still stored for it. */
   openEventID?: string | null;
+  /** `checkout_token` of a payment return no listed event could be matched
+   * to: the order status is shown above the cards. */
+  returnToken?: string | null;
 }
 
-/** One card of the date list: when and what at the top, the event's own
- * words under it, and its ticket picker already open at the bottom — one
- * block per date, nothing to press before a quantity can be chosen.
- *
- * The card used to be a link to a per-event page, then a row that unfolded
- * a picker when pressed. Both are gone: a promoter's date list IS the
- * shop, so every step between arriving and saying "two, please" is a step
- * that loses buyers. Direct links to /{org}/{event} still work and still
- * render the full page — the list simply no longer routes through it.
- *
- * Unlike the tour page this is modelled on, the card leads with the DATE
- * and then names the event: on that site every date of a tour is the same
- * show in a different city, so the city distinguished them; here the six
- * master classes have different titles and different teachers, so the
- * title has to be first-class. */
-function renderDateRow(
-  event: HostedPageEvent,
-  orgSlug: string,
-  locale: PageLocale,
-  now: number,
-  options: PromoterPageOptions,
-): HTMLLIElement {
-  const li = document.createElement('li');
-  li.className = 'asa-date-item';
-
-  const past = isPast(event, now);
-  // A past date keeps its link to the event page — there is nothing to
-  // pick, and the page is where a buyer checks what they attended. A live
-  // one is not a control at all any more: the picker below it is.
-  const a = document.createElement(past ? 'a' : 'div') as HTMLElement;
-  a.className = past ? 'asa-date-row asa-date-row--past' : 'asa-date-row';
-  if (past) {
-    (a as HTMLAnchorElement).href = `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(event.slug)}${currentSearch()}`;
-  }
-
-  const parts = dateParts(event, locale);
-  if (parts) {
-    const when = document.createElement('span');
-    when.className = 'asa-date-row__when';
-
-    const day = document.createElement('span');
-    day.className = 'asa-date-row__day';
-    day.textContent = parts.day;
-    when.appendChild(day);
-
-    const month = document.createElement('span');
-    month.className = 'asa-date-row__month';
-    month.textContent = parts.month;
-    when.appendChild(month);
-
-    if (parts.time) {
-      const time = document.createElement('span');
-      time.className = 'asa-date-row__time';
-      time.textContent = parts.time;
-      when.appendChild(time);
-    }
-    const doors = formatEventDoors(event, locale);
-    if (doors) {
-      const d = document.createElement('span');
-      d.className = 'asa-date-row__time asa-date-row__doors';
-      d.textContent = doors;
-      when.appendChild(d);
-    }
-
-    a.appendChild(when);
-  }
-
-  const what = document.createElement('span');
-  what.className = 'asa-date-row__what';
-
-  const title = document.createElement('span');
-  title.className = 'asa-date-row__title';
-  title.textContent = event.title;
-  what.appendChild(title);
-
-  if (event.venue_names.length > 0) {
-    const venue = document.createElement('span');
-    venue.className = 'asa-date-row__venue';
-    venue.textContent = event.venue_names.join(', ');
-    what.appendChild(venue);
-  }
-
-  a.appendChild(what);
-
-  if (past) {
-    const cta = document.createElement('span');
-    cta.className = 'asa-button asa-date-row__cta asa-button--ghost';
-    cta.setAttribute('aria-hidden', 'true');
-    cta.textContent = t(locale).eventPast;
-    a.appendChild(cta);
-    li.className = 'asa-date-item asa-date-item--past';
-    li.appendChild(a);
-    return li;
-  }
-
-  li.appendChild(a);
-
-  const panel = document.createElement('div');
-  panel.className = 'asa-date-panel';
-  panel.id = `asa-panel-${event.id}`;
-  li.appendChild(panel);
-  mountTicketPicker(panel, event, orgSlug, locale, options);
-
-  return li;
+/** The address of an event's own page. */
+export function eventPageHref(orgSlug: string, eventSlug: string, search: string): string {
+  return `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(eventSlug)}${search}`;
 }
 
-/** Fills a card's lower half: the event's own words, then its picker.
- *
- * No fetch of its own — `feed_token` arrives with the promoter list, so a
- * six-date season renders from ONE request. It used to be resolved per
- * event, which is why the picker was behind a button: six dates meant six
- * requests to open six pickers. With the token in hand there is nothing
- * left to defer, and nothing left to press. */
-function mountTicketPicker(
-  panel: HTMLElement,
-  event: HostedPageEvent,
-  orgSlug: string,
-  locale: PageLocale,
-  options: PromoterPageOptions,
-): void {
-  clear(panel);
+/** The query string without `checkout_token`: the token names one order, so a
+ * link to another event must not carry it. Everything else survives. */
+function withoutCheckoutToken(search: string): string {
+  const params = new URLSearchParams(search);
+  if (!params.has('checkout_token')) return search;
+  params.delete('checkout_token');
+  const rest = params.toString();
+  return rest ? `?${rest}` : '';
+}
 
-  // What the event is about is the one thing the card header does NOT say,
-  // so it stays. The artwork and the date do not: the season's poster is
-  // at the top of the page and the date is in the header a line above, and
-  // showing either again here is what made the old event page feel like a
-  // pointless extra step.
-  if (event.short_description || hasDescription(event)) {
-    const box = document.createElement('div');
-    box.className = 'asa-date-panel__description';
-    box.appendChild(
-      event.short_description
-        ? renderRichText(document, event.short_description)
-        : renderDescription(document, event),
-    );
-    panel.appendChild(box);
-  }
-
-  // An event published through no token we can see cannot be sold from
-  // here. That should not happen — the list only returns events resolved
-  // THROUGH a token — but the field is optional in the schema, and a card
-  // that silently offers nothing is worse than one that sends the buyer
-  // to the page that does work.
-  if (!event.feed_token) {
-    const fallback = document.createElement('a');
-    fallback.className = 'asa-button';
-    fallback.href = `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(event.slug)}${currentSearch()}`;
-    fallback.textContent = t(locale).ticketsCta;
-    panel.appendChild(fallback);
-    return;
-  }
-
-  const widget = document.createElement('arena-tickets');
-  widget.setAttribute('feed-token', event.feed_token);
-  widget.setAttribute('event-id', event.id);
-  widget.setAttribute('cover', 'hidden');
-  widget.setAttribute('sessions', 'hidden');
-  // The card is already a box. Without this the picker draws a second one
-  // inside it, and one date reads as two separate things.
-  widget.setAttribute('frame', 'hidden');
-  // A catalog/promoter card is only a picker; its event page shows the materials.
-  widget.setAttribute('materials', 'hidden');
-  // Buyer funnel (spec 50 A7): every card of the page mounts a widget on load,
-  // so a widget that merely loaded proves nothing about the buyer. The widget
-  // leaves the `view` to this page, which sends it once, when the card first
-  // scrolls into view (below). Its session_open and seats_chosen need a buyer
-  // action, so the widget still sends those itself.
-  widget.setAttribute('funnel', 'tickets_page');
-  // No separate cart screen: the cart lines and the buyer form share one
-  // screen, as on the Lampyris site (owner decision 26.11).
-  widget.setAttribute('checkout', 'one-step');
-  widget.setAttribute('locale', toWidgetLocale(locale));
-  if (options.apiBase) {
-    widget.setAttribute('api-base', options.apiBase);
-  }
-  panel.appendChild(widget);
-  observeOnce(panel, () =>
-    trackFunnelView(
-      { apiBase: options.apiBase, slug: orgSlug, eventSlug: event.slug, search: currentSearch() },
-      'tickets_page',
-    ),
+/** The venue line of a card: the venue names, then each city once unless a
+ * venue name already says it. */
+function venueLine(event: HostedPageEvent): string {
+  const names = event.venue_names.join(', ');
+  const lowerNames = event.venue_names.map((name) => name.toLowerCase());
+  const cities = new Set(
+    (event.venues ?? [])
+      .map((venue) => venue.city?.trim() ?? '')
+      .filter((city) => city && !lowerNames.some((name) => name.includes(city.toLowerCase()))),
   );
+  return [names, [...cities].join(', ')].filter(Boolean).join(' · ');
 }
 
 /** One poster card of the catalog: the artwork, the title, when and where,
@@ -772,7 +650,9 @@ export function renderCatalogCard(
 
   const a = document.createElement('a');
   a.className = 'asa-card';
-  a.href = `/${encodeURIComponent(orgSlug)}/${encodeURIComponent(event.slug)}${currentSearch()}`;
+  // Leads to ticket selection of that event: a TicketsClick for the conversion events.
+  if (!past) a.setAttribute('data-asa-tickets-click', '1');
+  a.href = eventPageHref(orgSlug, event.slug, withoutCheckoutToken(currentSearch()));
 
   const imageURL = event.poster_url ?? event.image_url;
   if (imageURL) {
@@ -796,14 +676,15 @@ export function renderCatalogCard(
   if (parts) {
     const when = document.createElement('p');
     when.className = 'asa-card__when';
-    when.textContent = [`${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
+    when.textContent = [parts.range ?? `${parts.day} ${parts.month}`, parts.time, formatEventDoors(event, locale)].filter(Boolean).join(' · ');
     body.appendChild(when);
   }
 
-  if (event.venue_names.length > 0) {
+  const where = venueLine(event);
+  if (where) {
     const venue = document.createElement('p');
     venue.className = 'asa-card__venue';
-    venue.textContent = event.venue_names.join(', ');
+    venue.textContent = where;
     body.appendChild(venue);
   }
 
@@ -819,10 +700,10 @@ export function renderCatalogCard(
 }
 
 /**
- * renderPromoterPage mounts the page in the shape of a tour: the season's
- * one poster at the top, whole and uncropped, and beneath it the list of
- * dates a buyer picks from — or the localized empty state when the org has
- * none. Backs `/{org_slug}`.
+ * renderPromoterPage mounts the organizer's name and logo and beneath them one
+ * card per event — or the localized empty state when the org has none. Nothing
+ * is sold here: tickets are chosen on the event's own page. Backs
+ * `/{org_slug}`.
  */
 export function renderPromoterPage(
   container: HTMLElement,
@@ -832,18 +713,9 @@ export function renderPromoterPage(
 ): void {
   clear(container);
   const strings = t(locale);
-  const poster = sharedPosterURL(data.events);
 
   const header = document.createElement('section');
-  header.className = poster ? 'asa-promoter-header asa-promoter-header--poster' : 'asa-promoter-header';
-
-  if (poster) {
-    const img = document.createElement('img');
-    img.className = 'asa-promoter-poster';
-    img.src = poster;
-    img.alt = data.org.name;
-    header.appendChild(img);
-  }
+  header.className = 'asa-promoter-header';
 
   const headerText = document.createElement('div');
   headerText.className = 'asa-promoter-header__text';
@@ -869,13 +741,27 @@ export function renderPromoterPage(
     headerText.appendChild(range);
   }
 
-  // The tour page this is modelled on also carries a "choose a date ↓"
-  // button here, because its hero is a full-bleed 88vh image and the list
-  // is genuinely far below. Ours is a bounded poster with the labelled
-  // list immediately under it, so the button would only repeat the
-  // heading a finger-width away. Left out on purpose.
   header.appendChild(headerText);
   container.appendChild(header);
+
+  // A payment return that matched no event: the widget reads the token from
+  // the address and shows the order status. No event-id on purpose, and
+  // status-only so it can never open a picker for some other event.
+  const feedToken = data.events[0]?.feed_token ?? data.my_tickets?.feed_token;
+  if (options.returnToken && feedToken) {
+    const widgetSection = document.createElement('section');
+    widgetSection.className = 'asa-widget-wrap';
+    const widget = document.createElement('arena-tickets');
+    widget.setAttribute('feed-token', feedToken);
+    widget.setAttribute('locale', toWidgetLocale(locale));
+    if (options.apiBase) {
+      widget.setAttribute('api-base', options.apiBase);
+    }
+    widget.setAttribute('materials', 'hidden');
+    widget.setAttribute('status-only', '');
+    widgetSection.appendChild(widget);
+    container.appendChild(widgetSection);
+  }
 
   if (data.events.length === 0) {
     const empty = document.createElement('section');
@@ -900,54 +786,30 @@ export function renderPromoterPage(
   if (data.events.length > 1) {
     const h2 = document.createElement('h2');
     h2.className = 'asa-dates__head';
-    h2.textContent = isPosterCatalog(data.events) ? strings.promoterPickEvent : strings.promoterPickDate;
+    h2.textContent = strings.promoterPickEvent;
     section.appendChild(h2);
   }
 
   const now = Date.now();
-
-  if (isPosterCatalog(data.events)) {
-    const grid = document.createElement('ul');
-    grid.className = 'asa-card-grid';
-    grid.setAttribute('aria-label', `${data.org.name} — ${strings.promoterPickEvent}`);
-    for (const event of data.events) {
-      grid.appendChild(renderCatalogCard(event, data.org.slug, locale, now));
-    }
-    section.appendChild(grid);
-    container.appendChild(section);
-    return;
-  }
-
-  const list = document.createElement('ul');
-  list.className = 'asa-date-list';
-  list.setAttribute('aria-label', `${data.org.name} — ${strings.promoterPickDate}`);
+  const grid = document.createElement('ul');
+  grid.className = 'asa-card-grid';
+  grid.setAttribute('aria-label', `${data.org.name} — ${strings.promoterPickEvent}`);
+  let openCard: HTMLElement | null = null;
   for (const event of data.events) {
-    list.appendChild(renderDateRow(event, data.org.slug, locale, now, options));
+    const card = renderCatalogCard(event, data.org.slug, locale, now);
+    if (event.id === options.openEventID) openCard = card;
+    grid.appendChild(card);
   }
-  section.appendChild(list);
+  section.appendChild(grid);
   container.appendChild(section);
 
-  // A buyer returning from the payment page: put their card on screen, so
-  // the order's outcome is the first thing they see rather than a list
-  // that behaves as if nothing happened. Every card is open already —
-  // only the scroll is left to do.
-  if (options.openEventID) {
-    const panel = list.querySelector(`#asa-panel-${cssEscape(options.openEventID)}`);
-    const card = panel?.closest('.asa-date-item');
-    if (card instanceof HTMLElement) {
-      requestAnimationFrame(() => {
-        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-    }
+  // A buyer with a checkout still stored: put that event's card on screen.
+  if (openCard) {
+    const card = openCard;
+    requestAnimationFrame(() => {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   }
-}
-
-/** Escapes a value for use inside an attribute selector. Event ids are
- * UUIDs today, but a selector built from data must never be able to break
- * out of it. */
-function cssEscape(value: string): string {
-  const api = (window as unknown as { CSS?: { escape?: (s: string) => string } }).CSS;
-  return api?.escape ? api.escape(value) : value.replace(/["\\]/g, '\\$&');
 }
 
 /** Sets document-level chrome: <html lang/dir>, <title>, meta description,
@@ -976,8 +838,54 @@ export function applyDocumentChrome(
     }
   }
 
+  renderFooterLinks(locale);
+  renderLanguageSwitcher(locale);
+
+  const cookieNote = document.getElementById('asa-footer-cookie-note');
+  if (cookieNote) cookieNote.textContent = t(locale).footerCookieNote;
+
+  // English in every language.
   const footerText = document.getElementById('asa-footer-text');
   if (footerText) {
-    footerText.textContent = `© ${new Date().getFullYear()} ${t(locale).footerRights}`;
+    const home = document.createElement('a');
+    home.href = siteHome(locale);
+    home.target = '_blank';
+    home.rel = 'noopener';
+    home.textContent = 'ArenaSoldOut.com';
+    footerText.replaceChildren(`© 2019–${new Date().getFullYear()} · Ticket processing: `, home, ' · ABH TEAM OÜ · EU');
+  }
+}
+
+/** arenasoldout.com has its own ru and es versions; every other page
+ * language gets the unprefixed one. */
+function siteHome(locale: PageLocale): string {
+  return `https://arenasoldout.com${locale === 'ru' || locale === 'es' ? `/${locale}` : ''}`;
+}
+
+/** The legal and help pages live on arenasoldout.com. */
+function renderFooterLinks(locale: PageLocale): void {
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav) return;
+  const s = t(locale);
+  const base = siteHome(locale);
+  const links: Array<[string, string]> = [
+    [s.footerTerms, '/legal/terms'],
+    [s.footerPrivacy, '/legal/privacy'],
+    [s.footerDataDeletion, '/legal/data-deletion'],
+    [s.footerSecurity, '/security'],
+    [s.footerHelp, '/help/tickets'],
+  ];
+  // Only these five are replaced: "My tickets" stays before them, the contact
+  // and cookie buttons after them.
+  nav.querySelectorAll('.asa-footer__legal').forEach((el) => el.remove());
+  const after = nav.querySelector('#asa-footer-contact, #asa-footer-cookies');
+  for (const [label, path] of links) {
+    const a = document.createElement('a');
+    a.className = 'asa-footer__legal';
+    a.href = base + path;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = label;
+    nav.insertBefore(a, after);
   }
 }

@@ -10,6 +10,7 @@
       cover: { type: 'String', attribute: 'cover' },
       sessions: { type: 'String', attribute: 'sessions' },
       frame: { type: 'String', attribute: 'frame' },
+      layout: { type: 'String', attribute: 'layout' },
       checkout: { type: 'String', attribute: 'checkout' },
       materials: { type: 'String', attribute: 'materials' },
       funnel: { type: 'String', attribute: 'funnel' },
@@ -17,6 +18,7 @@
       trackingConsent: { type: 'String', attribute: 'tracking-consent' },
       trackingConsentVersion: { type: 'String', attribute: 'tracking-consent-version' },
       preloadPayment: { type: 'String', attribute: 'preload-payment' },
+      statusOnly: { type: 'String', attribute: 'status-only' },
     },
   }}
 />
@@ -30,7 +32,7 @@
    */
   import { onMount, untrack } from 'svelte';
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
-  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
+  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
   import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
@@ -60,11 +62,12 @@
   import { buyerErrorText } from './lib/errorI18n.js';
   import { pausedSalesState } from './lib/saleSubscribe.js';
   import { buildTierColorMap } from './lib/seatmap-render.js';
-  import { consentErrorMessage, consentPayload, forceConsent } from './lib/consent.js';
+  import { createPaymentInfoNotifier } from './lib/paymentInfo.js';
+  import { consentErrorMessage, consentForTotal, consentPayload, forceConsent } from './lib/consent.js';
   import { isMarketingRewardRefusal, marketingErrorMessage, marketingPayload } from './lib/marketing.js';
   import { captureAttribution, type AttributionPayload } from './lib/attribution.js';
   import { buildBuyerContext, captureClickIds, isTrackingGranted, persistClickIds, readBrowserCookies, type BuyerContextPayload, type ClickIds } from './lib/buyerContext.js';
-  import { initialAddToCartState, trackCartChange, withAddToCart } from './lib/addToCart.js';
+  import { createAddToCartTrigger, initialAddToCartState, trackCartChange, withAddToCart } from './lib/addToCart.js';
   import { createFunnel, parseFunnelHost, type Funnel, type FunnelStep } from './lib/funnel.js';
   import { seatCapBlocks, toggleSeatSelection } from './lib/selection.js';
   import { holdSecondsLeft, postCheckoutPaying } from './lib/holdBasics.js';
@@ -146,6 +149,14 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
+    /** 'wide' fits the seated plan into one screen from 1000px: date chips,
+     * doors line and price legend share one row, the "pick your seats" card
+     * goes when there are no general-admission cards, the frame takes
+     * --arena-frame-height, the map fills what is left of it, and under the map
+     * there is always a bar: the cart, or the "pick your seats" line. States
+     * without a plan keep their own height. Anything else (or absent) changes
+     * nothing. */
+    layout?: string;
     /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
     checkout?: string;
     /** 'hidden' drops the event's materials block (gallery, videos, map,
@@ -176,9 +187,14 @@
      * (lib/preparedCheckout.ts). Anything else (or absent) loads Stripe.js
      * only when the platform answers with it. */
     preloadPayment?: string;
+    /** Present with any value but "false": the widget only shows the status of
+     * the order it came back with (a pending one can still be paid). It has no
+     * way to the ticket picker and never loads the feed: for a page that mounts
+     * the widget for a payment return it cannot tie to one event. */
+    statusOnly?: string | null;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '', statusOnly: statusOnlyAttribute = null }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -198,6 +214,9 @@
   const oneStep = $derived(checkout.trim().toLowerCase() === 'one-step');
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
+  const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
+  // A bare `status-only` arrives as '', so only absent and "false" switch it off.
+  const statusOnly = $derived(statusOnlyAttribute != null && statusOnlyAttribute.trim().toLowerCase() !== 'false');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -278,6 +297,15 @@
     if (!host) return;
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
+  });
+
+  // The same for the full screen seat map: `data-map-expanded`, so a host page
+  // that stacks the widget can lift it over its own fixed bars meanwhile.
+  let mapExpanded = $state(false);
+  $effect(() => {
+    if (!host) return;
+    if (mapExpanded) host.setAttribute('data-map-expanded', '');
+    else host.removeAttribute('data-map-expanded');
   });
 
   // Stripe.js takes ~0.3 s plus its own connections; loaded after "Pay" it sat
@@ -456,8 +484,14 @@
   // them into the `arena:checkout` CustomEvent for the host page. Nothing is
   // sent to any analytics system from the widget.
   // One bus per checkout token, so a second purchase in this tab reports again.
-  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }) => {
+  // Spec 68: the one step that also tells the platform (AddPaymentInfo), with consent only.
+  const paymentInfo = createPaymentInfoNotifier({
+    granted: () => isTrackingGranted(trackingConsent),
+    send: (token) => postCheckoutPaymentInfo(token, resolvedApiBase),
+  });
+  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }, token) => {
     dispatchWidgetEvent(host, ARENA_EVENTS.CHECKOUT, { step, ...rest });
+    paymentInfo.onStep(step, token);
   });
   function clearPaymentBlock(): void {
     paymentBlock = null;
@@ -526,21 +560,58 @@
     });
   }
 
-  /** A quote of this cart, with the AddToCart fields when the buyer said yes. */
-  function postTrackedQuote(payload: CheckoutQuotePayload, signal?: AbortSignal): Promise<CheckoutQuoteResponse> {
+  let initiateCheckoutSentFor: string | null = null;
+
+  /** A quote with no tracking fields (promo, marketing tick): spec 68 keeps them out of it. */
+  function postPlainQuote(payload: CheckoutQuotePayload, signal?: AbortSignal): Promise<CheckoutQuoteResponse> {
     if (!normFeedToken) return Promise.reject(new Error('no feed token'));
-    const tracked = withAddToCart(payload, buyerContextNow(), addToCart, gaQuantities);
-    if (tracked.add_to_cart_id) addToCartSentFor = tracked.add_to_cart_id;
-    return postCheckoutQuote(normFeedToken, tracked, resolvedApiBase, signal);
+    return postCheckoutQuote(normFeedToken, payload, resolvedApiBase, signal);
   }
 
-  /** Opening the cart is the AddToCart moment: one quote per cart, best effort. */
-  function sendAddToCart(): void {
-    if (!selectedSession || !addToCart.id || addToCartSentFor === addToCart.id) return;
-    if (!isTrackingGranted(trackingConsent)) return;
+  /**
+   * The tracked quote of this cart: AddToCart, or InitiateCheckout. Best effort.
+   * Returns true only when the quote went out with its tracking fields.
+   */
+  function postTrackedQuote(event: 'add_to_cart' | 'initiate_checkout'): boolean {
+    if (!normFeedToken || !selectedSession || !addToCart.id) return false;
+    if (!isTrackingGranted(trackingConsent)) return false;
     const payload = buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), promo.code);
-    void postTrackedQuote(payload).catch(() => {});
+    const tracked = withAddToCart(payload, buyerContextNow(), addToCart, gaQuantities, event);
+    if (!tracked.add_to_cart_id) return false;
+    void postCheckoutQuote(normFeedToken, tracked, resolvedApiBase).catch(() => {});
+    return true;
   }
+
+  /**
+   * AddToCart: once per cart id. The id is marked only when the quote was
+   * sent, so a buyer who grants tracking later still gets it.
+   */
+  function sendAddToCart(): void {
+    if (!addToCart.id || addToCartSentFor === addToCart.id) return;
+    if (postTrackedQuote('add_to_cart')) addToCartSentFor = addToCart.id;
+  }
+
+  /** InitiateCheckout: once per cart id; AddToCart goes first if its debounce has not fired. */
+  function sendInitiateCheckout(): void {
+    if (!addToCart.id || initiateCheckoutSentFor === addToCart.id) return;
+    addToCartScheduler.cancel();
+    sendAddToCart();
+    initiateCheckoutSentFor = addToCart.id;
+    postTrackedQuote('initiate_checkout');
+  }
+
+  // AddToCart goes out once the selection has stayed unchanged for 1.5 s.
+  // Only after an explicit buyer action in this cart (seat click, quantity
+  // change): a preset or restored cart never starts it.
+  const addToCartScheduler = createAddToCartTrigger(() => {
+    if (cartCount > 0) sendAddToCart();
+  });
+
+  $effect(() => {
+    void cartKey;
+    const n = cartCount;
+    untrack(() => addToCartScheduler.cartChanged(n));
+  });
 
   // ── Promo code ─────────────────────────────────────────────────────────────
   //
@@ -565,7 +636,7 @@
     getCartKey: () => cartKey,
     buildPayload: (code) =>
       selectedSession ? buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), code) : null,
-    quote: (payload, signal) => postTrackedQuote(payload, signal),
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     strings: () => promoStrings,
     conflictText: (err) => (parseConflictsFromApiError(err).length > 0 ? t.conflict_notice : null),
     errorCode: (err) => (err instanceof ApiError ? err.code : undefined),
@@ -616,7 +687,7 @@
       selectedSession
         ? marketingPayload(selectedSession.marketing_optin, true, marketingDiscountUsedFor === selectedSession.id)
         : undefined,
-    quote: (payload, signal) => postTrackedQuote(payload, signal),
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     onChange: (next) => {
       marketingQ = next;
     },
@@ -989,7 +1060,7 @@
       return;
     }
 
-    if (!normFeedToken) return;
+    if (!normFeedToken || statusOnly) return;
 
     // Load real event data from the public feed API.
     void resolveAndLoadFromFeed(normFeedToken);
@@ -1171,6 +1242,7 @@
 
   function seatTapNow(seatKey: string, status: SeatStatusValue): void {
     const prev = selectedSeatKeys;
+    addToCartScheduler.touch();
     // Spec 67: on a plan the click holds the seat (or lets an own seat go).
     const ctl = holdCtl;
     if (ctl && selectedSession?.schema_url) {
@@ -1224,6 +1296,7 @@
 
   function onGaQuantityChange(tierId: string, qty: number): void {
     openedSession();
+    addToCartScheduler.touch();
     const next = new Map(gaQuantities);
     next.set(tierId, qty);
     gaQuantities = next;
@@ -1233,7 +1306,7 @@
 
   function openCartSheet(): void {
     cartSheetOpen = true;
-    sendAddToCart();
+    sendInitiateCheckout();
     // WID-T2: notify host page that the cart sheet was opened (view_cart analytics).
     const sessionId = selectedSession?.id ?? '';
     dispatchWidgetEvent(host, ARENA_EVENTS.CART_OPENED, { sessionId, itemCount: cartCount });
@@ -1420,10 +1493,14 @@
       // P2: a ticked consent box goes along with the language it was read in.
       const consent = consentPayload(values.consentAccepted === true, normLocale);
       if (consent) payload.consent = consent;
+      // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
+      sendInitiateCheckout();
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase);
       // The checkout started: the next cart is a new one for AddToCart.
+      addToCartScheduler.cancel();
       addToCart = initialAddToCartState();
       addToCartSentFor = null;
+      initiateCheckoutSentFor = null;
       // Save token in case user returns after the payment page.
       rememberCheckoutToken(response.checkout_token);
       checkoutToken = response.checkout_token;
@@ -1624,7 +1701,7 @@
           loadError = buyerErrorText(recoveryErr, normLocale, t.error_recovery);
           stage = 'selecting';
           // Re-load event data so the widget is not left blank.
-          if (normFeedToken && normEventId) {
+          if (!statusOnly && normFeedToken && normEventId) {
             void loadFromFeed(normFeedToken, normEventId);
           }
           return;
@@ -1637,7 +1714,7 @@
         loadError = buyerErrorText(err, normLocale, t.error_order_status);
         stage = 'selecting';
         // Re-load event data so the widget is not left blank.
-        if (normFeedToken && normEventId) {
+        if (!statusOnly && normFeedToken && normEventId) {
           void loadFromFeed(normFeedToken, normEventId);
         }
         return;
@@ -1802,8 +1879,8 @@
         locale={normLocale}
         expiresAt={holdExpiresAt}
         onRecover={handleRecover}
-        onRetry={handleRetry}
-        onDone={orderStatus.status === 'paid' ? handleDone : undefined}
+        onRetry={statusOnly ? undefined : handleRetry}
+        onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
         apiBase={resolvedApiBase}
         {checkoutToken}
         feedToken={normFeedToken}
@@ -1823,6 +1900,15 @@
       <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.redirecting_to_payment}</div>
     </div>
 
+  {:else if statusOnly}
+    <!-- status-only: there is no picker to fall back to, only the wait for the
+         status or the reason it could not be read. -->
+    {#if loadError}
+      <div class="arena-tickets-error" role="alert">{loadError}</div>
+    {:else if stage === 'order-status'}
+      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
+    {/if}
+
   {:else if hasToken}
     <!-- ── Selecting / cart stage ─────────────────────────────────────────── -->
     <!-- The 400px floor exists so a seat map has room to draw. A session
@@ -1833,6 +1919,8 @@
       class="arena-tickets-frame"
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
+      class:arena-tickets-frame--wide={wideLayout}
+      class:arena-tickets-frame--plan={wideLayout && !loading && !loadError && !salesClosed && !salesPaused && !salesExternal && !!selectedSession?.schema_url}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1912,7 +2000,7 @@
         {#if !salesExternal}
         <!-- The seated category has no stepper, so it gets a card of the same kind that says where it is taken. -->
         {#if !salesClosed && !salesPaused && selectedSession?.schema_url && seatedTiers.length > 0}
-          <div class="ga-tiers-section">
+          <div class="ga-tiers-section" class:ga-tiers-section--hint-only={gaTiers.length === 0}>
             <SeatedTierCard
               tiers={seatedTiers}
               note={tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid}
@@ -1962,6 +2050,7 @@
               {onSchemaLoaded}
               apiBase={resolvedApiBase}
               {footer}
+              onExpandedChange={(open) => (mapExpanded = open)}
             />
             {#if openGaArea}
               <GaAreaPopover
@@ -2011,6 +2100,12 @@
             cta={t.continue_to_payment}
           />
         {/if}
+        <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
+        {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint" aria-hidden="true">
+            <span>{seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}</span>
+          </p>
+        {/if}
         {/if}
 
         <!-- Event materials (task 2-2): gallery, videos, map, partner links,
@@ -2051,7 +2146,7 @@
         promoExpanded={wantedPromo !== null}
         promoPrefill={wantedPromo ?? ''}
         showWithdrawalNotice={selectedSession.show_withdrawal_notice === true}
-        consent={forceConsent(selectedSession.consent, consentForcedFor === selectedSession.id)}
+        consent={forceConsent(consentForTotal(selectedSession.consent, cartTotal(cart.lines).amount), consentForcedFor === selectedSession.id)}
         marketing={selectedSession.marketing_optin ?? null}
         marketingDiscountUsed={marketingDiscountUsedFor === selectedSession.id}
         {marketingTicked}
@@ -2128,8 +2223,8 @@
             }}
             onPaid={finishPayment}
             onTerminal={finishPayment}
-            onRestart={restartPayment}
-            onBack={cart.lines.length > 0 ? backToContacts : undefined}
+            onRestart={statusOnly ? undefined : restartPayment}
+            onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}
           />
           {#if payingNotice && payView.shown}
             <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>
@@ -2312,6 +2407,7 @@
   }
 
   .arena-tickets-platform {
+    display: var(--arena-platform-badge, block);
     margin: 12px 0 0;
     font-size: 12px;
     line-height: 1.4;
@@ -2329,6 +2425,120 @@
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--_border);
+  }
+
+  /* No stray line at the top of the frame when there is no date header, and no
+     double line under it on a date without a plan. */
+  .arena-tickets-frame > :global(:first-child),
+  .arena-tickets-frame--flat > :global(.session-list + *) {
+    border-top: none;
+  }
+
+  .arena-tickets-dockhint {
+    display: none;
+  }
+
+  /* The bar only holds its place: the text is not shown, its box stays. */
+  .arena-tickets-dockhint > span {
+    visibility: hidden;
+  }
+
+  /* layout="wide": the seated plan fits one screen. */
+  @media (min-width: 1000px) {
+    /* min-height, not height: the map takes what is left, and content that
+       does not fit (many general-admission cards) grows the frame instead of
+       being clipped. */
+    .arena-tickets-frame--plan {
+      --_dock-height: 5rem;
+      --_clock-height: 2rem;
+      box-sizing: border-box;
+      height: auto;
+      min-height: var(--arena-frame-height, max(520px, calc(100vh - 112px)));
+    }
+
+    .arena-tickets-frame--plan .arena-tickets-map-wrap,
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded)) {
+      flex: 1 0 auto;
+    }
+
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded) .seat-map-container) {
+      aspect-ratio: auto !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      max-height: none;
+    }
+
+    /* The bar under the map has one height: the cart, the hint, or the hold's
+       clock plus a lower cart. Direct children only: the full screen footer
+       keeps its own cart bar. */
+    .arena-tickets-frame--plan > .arena-tickets-dockhint,
+    .arena-tickets-frame--plan > :global(.mini-cart) {
+      box-sizing: border-box;
+      height: var(--_dock-height);
+      flex: none;
+    }
+
+    .arena-tickets-frame--plan > :global(.mini-cart .mini-cart-btn) {
+      height: 100%;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > .arena-tickets-dockhint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 0 1rem;
+      border-top: 1px solid var(--_border);
+      text-align: center;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--_accent);
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold) {
+      box-sizing: border-box;
+      height: var(--_clock-height);
+      flex: none;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold .arena-hold-btn) {
+      padding-block: 0.1rem;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .mini-cart),
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .arena-tickets-dockhint) {
+      height: calc(var(--_dock-height) - var(--_clock-height));
+    }
+
+    /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
+    .arena-tickets-frame--wide {
+      overflow: clip;
+    }
+
+    .arena-tickets-frame--wide :global(.session-list) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    /* Many dates: the row takes a whole line and scrolls. */
+    .arena-tickets-frame--wide :global(.chips-row) {
+      min-width: 0;
+      max-width: 100%;
+      padding-bottom: 0;
+    }
+
+    .arena-tickets-frame--wide .ga-tiers-section--hint-only {
+      display: none;
+    }
+
+    .arena-tickets-frame--wide :global(.seat-map-toolbar) {
+      padding-block: 0.25rem;
+    }
   }
 
   /* ── RTL layout adjustments ─────────────────────────────────────────────── */

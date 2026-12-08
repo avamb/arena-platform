@@ -140,6 +140,30 @@ export interface TrackingOptions {
 
 let observer: MutationObserver | null = null;
 let current: boolean | null = null;
+const listeners = new Set<(granted: boolean) => void>();
+
+/** The choice in force now: true granted, false denied, null none (or tracking off). */
+export function getTrackingConsent(): boolean | null {
+  return current;
+}
+
+/** Calls fn whenever a choice becomes known (made now, or read from storage). Returns the unsubscribe. */
+export function onConsentChange(fn: (granted: boolean) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+function notifyConsent(granted: boolean): void {
+  for (const fn of [...listeners]) {
+    try {
+      fn(granted);
+    } catch {
+      /* a listener must never break the banner */
+    }
+  }
+}
 
 function safeLocalStorage(): Storage | null {
   try {
@@ -157,6 +181,7 @@ function decide(granted: boolean): void {
   current = granted;
   applyConsentToAll(document, granted);
   removeBanner();
+  notifyConsent(granted);
 }
 
 function removeBanner(): void {
@@ -207,18 +232,17 @@ export function showBanner(opts: TrackingOptions): void {
 
 function addFooterLink(opts: TrackingOptions): void {
   document.getElementById(LINK_ID)?.remove();
-  const inner = document.querySelector('.asa-footer__in');
-  if (!inner) return;
-  const p = document.createElement('p');
-  p.id = LINK_ID;
-  p.className = 'asa-footer__cookies';
+  const nav = document.getElementById('asa-footer-links');
+  if (!nav) return;
+  const item = document.createElement('span');
+  item.id = LINK_ID;
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = 'asa-contact-btn asa-contact-btn--footer';
+  b.className = 'asa-footer__btn';
   b.textContent = t(opts.locale).cookieSettings;
   b.addEventListener('click', () => showBanner(opts));
-  p.appendChild(b);
-  inner.insertBefore(p, document.getElementById('asa-footer-text'));
+  item.appendChild(b);
+  nav.appendChild(item);
 }
 
 /**
@@ -241,6 +265,7 @@ export function initTracking(opts: TrackingOptions): void {
     // only if they are missing.
     if (stored.granted) setTrackingCookies();
     applyConsentToAll(document, stored.granted);
+    notifyConsent(stored.granted);
   } else {
     showBanner(opts);
   }

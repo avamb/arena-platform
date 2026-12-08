@@ -764,7 +764,7 @@ export async function patchSellerProfile(orgId: string, patch: SellerProfilePatc
 
 /** What the web changes on one sales-page channel; send only what changes. */
 export type SellerDisplayPatch = {
-  public_contact?: { email?: string | null; phone?: string | null };
+  public_contact?: { email?: string | null; phone?: string | null; phone_hidden?: boolean };
   /** Posters in the "You may also like" block of the thank-you page. */
   thank_you_posters?: boolean;
 };

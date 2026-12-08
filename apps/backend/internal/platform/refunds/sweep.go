@@ -180,6 +180,9 @@ func (e *Engine) Sweep(ctx context.Context, now time.Time, notifier Notifier) (S
 		if perr := e.purgeScanTraces(ctx, now); perr != nil && err == nil {
 			err = perr
 		}
+		if perr := e.purgeEarlyRefunds(ctx, now); perr != nil && err == nil {
+			err = perr
+		}
 		return err
 	})
 	section(t/2, "retry", func(ctx context.Context) error {

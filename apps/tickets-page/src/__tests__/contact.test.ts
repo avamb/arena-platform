@@ -41,7 +41,7 @@ function submit(overlay: HTMLElement): void {
 }
 
 beforeEach(() => {
-  document.body.innerHTML = '<footer><div class="asa-footer__in"><p id="asa-footer-text">© Arena</p></div></footer>';
+  document.body.innerHTML = '<footer><div class="asa-footer__in"><nav id="asa-footer-links"></nav><p id="asa-footer-text">© Arena</p></div></footer>';
 });
 
 afterEach(() => {

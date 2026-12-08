@@ -273,6 +273,96 @@ func (r *runner) checkManualReview(ctx context.Context) error {
 	return r.engine.Sync(ctx, fpManualReview, current, nil)
 }
 
+// checkCancelRefundMissing — POST /v1/tickets/{id}/cancel with
+// refund_mode=automatic writes the refund AFTER the cancellation committed
+// (htickets/cancel.go). When that step fails the ticket stays cancelled with
+// no refund and the only other trace is refund_task_failed in one HTTP answer
+// (money-checks 2026-12, D1). The buyer is owed money: alert until a refund
+// speaks for the ticket (tickets.refund_id or refund_date set, or a live
+// refund naming the ticket). Deliberately no automatic retry: the usual
+// remedy is an operator's own refund of the payment, and a retry racing it
+// could return the same money twice. Ticket and order system numbers only —
+// never the buyer.
+func (r *runner) checkCancelRefundMissing(ctx context.Context) error {
+	cutoff := r.clk.Now().Add(-cancelRefundMissingAge)
+
+	const q = `
+		SELECT t.id::text, t.system_ticket_id,
+		       (SELECT o.system_id FROM orders o
+		         WHERE o.checkout_session_id = t.checkout_session_id
+		         ORDER BY o.created_at LIMIT 1),
+		       org.name, t.cancelled_at
+		  FROM tickets t
+		  JOIN sessions s ON s.id = t.session_id
+		  JOIN events ev ON ev.id = s.event_id
+		  JOIN organizations org ON org.id = ev.org_id
+		 WHERE t.cancelled_at IS NOT NULL
+		   AND t.cancelled_at < $1
+		   AND t.status = 'cancelled'
+		   AND t.refund_mode = 'automatic'
+		   AND t.refund_id IS NULL
+		   AND t.refund_date IS NULL
+		   AND NOT EXISTS (
+		         SELECT 1 FROM refunds rf
+		          WHERE (rf.cancelled_ticket_id = t.id OR rf.ticket_id = t.id)
+		            AND rf.state NOT IN ('failed', 'rejected')
+		       )
+		   -- The documented remedy, a refund of the payment filed by hand
+		   -- (POST /v1/refunds) or made in the provider dashboard, names no
+		   -- ticket: one that names no other ticket either settles the alert.
+		   -- An operator may refund in the dashboard FIRST and cancel the
+		   -- ticket afterwards, so a refund from 24 hours before the
+		   -- cancellation on counts too.
+		   AND NOT EXISTS (
+		         SELECT 1 FROM refunds rf
+		           JOIN payment_intents pi ON pi.id = rf.payment_intent_id
+		          WHERE pi.checkout_session_id = t.checkout_session_id
+		            AND rf.cancelled_ticket_id IS NULL AND rf.ticket_id IS NULL
+		            AND rf.requested_at >= t.cancelled_at - interval '24 hours'
+		            AND rf.state NOT IN ('failed', 'rejected')
+		       )
+		 ORDER BY t.cancelled_at ASC
+		 LIMIT $2
+	`
+	rows, err := r.pool.Query(ctx, q, cutoff, checkRowLimit)
+	if err != nil {
+		return fmt.Errorf("cancel_refund_missing: query: %w", err)
+	}
+	defer rows.Close()
+
+	var current []AlertInput
+	for rows.Next() {
+		var ticketID, orgName string
+		var ticketNo, orderNo *int64
+		var cancelledAt time.Time
+		if err := rows.Scan(&ticketID, &ticketNo, &orderNo, &orgName, &cancelledAt); err != nil {
+			return fmt.Errorf("cancel_refund_missing: scan: %w", err)
+		}
+		details := map[string]any{
+			"org":          orgName,
+			"cancelled_at": cancelledAt.Format(time.RFC3339),
+			"action":       "refund the ticket's payment by hand (POST /v1/refunds or the provider dashboard)",
+		}
+		if ticketNo != nil {
+			details["ticket"] = fmt.Sprintf("%d", *ticketNo)
+		}
+		if orderNo != nil {
+			details["order"] = fmt.Sprintf("%d", *orderNo)
+		}
+		current = append(current, AlertInput{
+			Fingerprint: fpCancelRefundMiss + ":" + ticketID,
+			Severity:    "critical",
+			Title:       "ticket cancelled with automatic refund, but no refund was created",
+			Details:     details,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("cancel_refund_missing: iterate: %w", err)
+	}
+
+	return r.engine.Sync(ctx, fpCancelRefundMiss, current, nil)
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // (d) Dead letters — worker_dead_letter, outbox_events, delivery_jobs
 // ─────────────────────────────────────────────────────────────────────────

@@ -189,6 +189,86 @@ func TestPublicPageIntegration_Resolves200WithToken(t *testing.T) {
 	}
 }
 
+// TestPublicPageIntegration_HasSeatMap: event.has_seat_map is false for a
+// general-admission event, true once a date is sold on a hall plan, and false
+// again when that date is cancelled.
+func TestPublicPageIntegration_HasSeatMap(t *testing.T) {
+	pool := publicPageIntegrationPool(t)
+	ctx := context.Background()
+	f := newPublicPageFixture(t, ctx, pool, true)
+
+	venueID, planID, versionID, seatedID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	suffix := venueID.String()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("exec %.60s: %v", sql, err)
+		}
+	}
+	// Runs before the fixture's own cleanup (LIFO).
+	t.Cleanup(func() {
+		for _, s := range []struct {
+			sql string
+			id  uuid.UUID
+		}{
+			{`DELETE FROM sessions WHERE event_id = $1`, f.eventID},
+			{`DELETE FROM seating_plan_versions WHERE id = $1`, versionID},
+			{`DELETE FROM seating_plans WHERE id = $1`, planID},
+			{`DELETE FROM venues WHERE id = $1`, venueID},
+		} {
+			if _, err := pool.Exec(context.Background(), s.sql, s.id); err != nil {
+				t.Logf("cleanup %.60s: %v", s.sql, err)
+			}
+		}
+	})
+
+	hasSeatMap := func() bool {
+		t.Helper()
+		w := httptest.NewRecorder()
+		publicPageHandler(pool).HandlePublicPage(w, pageRequest(f.orgSlug, f.eventSlug))
+		if w.Code != 200 {
+			t.Fatalf("status = %d, want 200 (body: %s)", w.Code, w.Body.String())
+		}
+		var body struct {
+			Event struct {
+				HasSeatMap *bool `json:"has_seat_map"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
+		if body.Event.HasSeatMap == nil {
+			t.Fatalf("has_seat_map missing: %s", w.Body.String())
+		}
+		return *body.Event.HasSeatMap
+	}
+
+	exec(`INSERT INTO venues (id, org_id, name, timezone) VALUES ($1, $2, $3, 'Europe/Prague')`,
+		venueID, f.orgID, "Seat Map Venue "+suffix)
+	exec(`INSERT INTO sessions (event_id, venue_id, start_at, end_at, capacity_total, status, admission_mode, currency, currency_source)
+	      VALUES ($1, $2, now() + interval '30 days', now() + interval '30 days 2 hours', 10, 'scheduled', 'general_admission', 'EUR', 'override')`,
+		f.eventID, venueID)
+	if hasSeatMap() {
+		t.Errorf("general admission event: has_seat_map = true, want false")
+	}
+
+	exec(`INSERT INTO seating_plans (id, venue_id, owner_org_id, name, plan_type, status) VALUES ($1, $2, $3, $4, 'assigned_seats', 'active')`,
+		planID, venueID, f.orgID, "Seat Map Plan "+suffix)
+	exec(`INSERT INTO seating_plan_versions (id, seating_plan_id, version_number, geometry, geometry_checksum, capacity_seated)
+	      VALUES ($1, $2, 1, '{}'::jsonb, $3, 2)`, versionID, planID, "seatmap-"+suffix)
+	exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, status, admission_mode, currency, currency_source, seating_plan_version_id)
+	      VALUES ($1, $2, $3, now() + interval '31 days', now() + interval '31 days 2 hours', 2, 'scheduled', 'assigned_seats', 'EUR', 'override', $4)`,
+		seatedID, f.eventID, venueID, versionID)
+	if !hasSeatMap() {
+		t.Errorf("event with a seated date: has_seat_map = false, want true")
+	}
+
+	exec(`UPDATE sessions SET status = 'cancelled' WHERE id = $1`, seatedID)
+	if hasSeatMap() {
+		t.Errorf("seated date cancelled: has_seat_map = true, want false")
+	}
+}
+
 // TestPublicPageIntegration_HostedPageDisabled_404 verifies that a channel
 // without settings.hosted_page.enabled=true never resolves, even though the
 // event is published to it and otherwise eligible.

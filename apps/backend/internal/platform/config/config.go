@@ -138,12 +138,15 @@ type Config struct {
 	// -------------------------------------------------------------------------
 	// HTTP
 	// -------------------------------------------------------------------------
-	HTTPListenAddr     string        `env:"HTTP_LISTEN_ADDR"         required:"true"  default:":8080"`
-	WorkerMetricsAddr  string        `env:"WORKER_METRICS_ADDR"      required:"false" default:":9091"`
-	BodyLimitBytes     int64         `env:"BODY_LIMIT_BYTES"         required:"false" default:"1048576"`
-	RequestTimeout     time.Duration `env:"REQUEST_TIMEOUT_SECONDS"  required:"false" default:"30s"`
-	CORSAllowedOrigins []string      `env:"CORS_ALLOWED_ORIGINS"     required:"false" default:"*"`
-	ShutdownTimeout    time.Duration `env:"SHUTDOWN_TIMEOUT"         required:"false" default:"20s"`
+	HTTPListenAddr    string `env:"HTTP_LISTEN_ADDR"         required:"true"  default:":8080"`
+	WorkerMetricsAddr string `env:"WORKER_METRICS_ADDR"      required:"false" default:":9091"`
+	BodyLimitBytes    int64  `env:"BODY_LIMIT_BYTES"         required:"false" default:"1048576"`
+	// MediaUploadMaxBytes caps the body of POST /v1/media (multipart upload,
+	// the bot's posters among them) instead of BODY_LIMIT_BYTES.
+	MediaUploadMaxBytes int64         `env:"MEDIA_UPLOAD_MAX_BYTES"   required:"false" default:"33554432"`
+	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT_SECONDS"  required:"false" default:"30s"`
+	CORSAllowedOrigins  []string      `env:"CORS_ALLOWED_ORIGINS"     required:"false" default:"*"`
+	ShutdownTimeout     time.Duration `env:"SHUTDOWN_TIMEOUT"         required:"false" default:"20s"`
 	// HealthAddr is the address queried by healthcheck probes and the
 	// arena-healthcheck binary. When empty it defaults to the process-specific
 	// address (HTTPListenAddr for arena-api, WorkerMetricsAddr for arena-worker).
@@ -1150,6 +1153,12 @@ func LoadFor(role Role) (*Config, error) {
 	}
 	cfg.BodyLimitBytes = v
 
+	vMedia, err := getenvInt64("MEDIA_UPLOAD_MAX_BYTES", 33554432)
+	if err != nil {
+		parseErrs = append(parseErrs, err)
+	}
+	cfg.MediaUploadMaxBytes = vMedia
+
 	// TRUSTED_PROXY_COUNT — number of trusted reverse-proxy hops. Defaults to
 	// 0 (ignore XFF, use RemoteAddr for rate limiting). See TrustedClientIP.
 	iTPC, err := getenvInt("TRUSTED_PROXY_COUNT", 0)
@@ -1697,6 +1706,11 @@ func (c *Config) Validate() error {
 	if c.BodyLimitBytes <= 0 {
 		errs = append(errs, fmt.Errorf(
 			"BODY_LIMIT_BYTES must be > 0 (got %d)", c.BodyLimitBytes,
+		))
+	}
+	if c.MediaUploadMaxBytes <= 0 {
+		errs = append(errs, fmt.Errorf(
+			"MEDIA_UPLOAD_MAX_BYTES must be > 0 (got %d)", c.MediaUploadMaxBytes,
 		))
 	}
 	if c.RequestTimeout <= 0 {

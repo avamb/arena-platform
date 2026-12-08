@@ -51,9 +51,10 @@ function session(id: string, salesState: string | undefined, status = 'scheduled
   } as unknown as FeedSession;
 }
 
+/** Chips exist only with two or more dates, so a plain open date is added. */
 function listHtml(sessions: FeedSession[], locale = 'en'): string {
   return render(SessionList, {
-    props: { sessions, selectedSession: null, onSelectSession: () => {}, locale },
+    props: { sessions: [...sessions, session('other', 'open')], selectedSession: null, onSelectSession: () => {}, locale },
   }).body;
 }
 

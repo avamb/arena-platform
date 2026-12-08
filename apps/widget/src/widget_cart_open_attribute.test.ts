@@ -20,3 +20,29 @@ describe('data-cart-open on the host element', () => {
     expect(widgetSource).toContain('{#if cartSheetOpen && selectedSession}');
   });
 });
+
+describe('data-map-expanded on the host element', () => {
+  it('mirrors the full screen seat map on the host', () => {
+    expect(widgetSource).toMatch(/if \(mapExpanded\) host\.setAttribute\('data-map-expanded', ''\);/);
+    expect(widgetSource).toMatch(/else host\.removeAttribute\('data-map-expanded'\);/);
+    expect(widgetSource).toContain('onExpandedChange={(open) => (mapExpanded = open)}');
+  });
+});
+
+describe('layout="wide": the bar under the map', () => {
+  it('holds the cart bar place with the hint while no seat is chosen', () => {
+    expect(widgetSource).toContain('cart.lines.length === 0}');
+    expect(widgetSource).toContain('data-testid="dock-hint"');
+  });
+
+  it('shows no hint text, only holds its height', () => {
+    expect(widgetSource).toContain('data-testid="dock-hint" aria-hidden="true"');
+    expect(widgetSource).toMatch(/\.arena-tickets-dockhint > span \{\s*visibility: hidden;/);
+  });
+
+  it('takes the frame height from the host only on a wide screen', () => {
+    const wide = widgetSource.slice(widgetSource.indexOf('@media (min-width: 1000px)'));
+    expect(wide).toContain('min-height: var(--arena-frame-height,');
+    expect(widgetSource).not.toContain('--arena-seatmap-max-height');
+  });
+});

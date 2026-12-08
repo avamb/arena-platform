@@ -88,10 +88,18 @@ func TestWebhookFix_AuthenticatedTransitionEndpoint_StaysStrict(t *testing.T) {
 }
 
 func TestWebhookFix_TerminalStatesStayTerminalInWebhookTable(t *testing.T) {
-	for _, s := range []string{"succeeded", "failed"} {
-		if targets := validWebhookTransitions[s]; len(targets) != 0 {
-			t.Errorf("validWebhookTransitions[%q] = %v, want empty (terminal state)", s, targets)
-		}
+	if targets := validWebhookTransitions["succeeded"]; len(targets) != 0 {
+		t.Errorf("validWebhookTransitions[succeeded] = %v, want empty (terminal state)", targets)
+	}
+	// failed admits exactly one webhook move: a paid event for a failed intent
+	// parks it in manual_review (money-checks 2026-12, D3). It can never
+	// become succeeded, and the strict table keeps it terminal.
+	failed := validWebhookTransitions["failed"]
+	if len(failed) != 1 || !failed["manual_review"] {
+		t.Errorf("validWebhookTransitions[failed] = %v, want only manual_review", failed)
+	}
+	if len(validPaymentIntentTransitions["failed"]) != 0 {
+		t.Errorf("validPaymentIntentTransitions[failed] = %v, want empty", validPaymentIntentTransitions["failed"])
 	}
 }
 
@@ -245,5 +253,19 @@ func TestWebhookFix_WebhookEventTypeMapping_StripeAmountCapturableUpdated(t *tes
 	if !ok || got != "authorized" {
 		t.Errorf("webhookEventTypeToState[%q] = (%q, %v), want (authorized, true)",
 			"payment_intent.amount_capturable_updated", got, ok)
+	}
+}
+
+// Every state a paid event may arrive in lists manual_review in the webhook
+// table, because the early-refund check (D2, money-checks 2026-12) parks the
+// payment from any of them. The strict table is not widened.
+func TestWebhookFix_PaidSourceStatesMayBeParked(t *testing.T) {
+	for _, s := range []string{"created", "requires_action", "processing", "authorized", "failed"} {
+		if !validWebhookTransition(s, "manual_review") {
+			t.Errorf("validWebhookTransition(%q, manual_review) = false, want true", s)
+		}
+	}
+	if validPaymentIntentTransitions["authorized"]["manual_review"] {
+		t.Error("the strict table must not allow authorized -> manual_review")
 	}
 }

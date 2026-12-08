@@ -13,7 +13,9 @@
 // may hold a person's private login address. Since the contact form (HP
 // contact form, 2026-10-13) not even the channel's public e-mail is
 // published: buyers write through the form (contact_form), the address only
-// receives the messages. The public phone is still printed.
+// receives the messages. The public phone is still printed, unless the
+// organizer hid it (public_contact.phone_hidden): the number stays stored,
+// buyers get neither it nor the flag.
 package hfeed
 
 import (
@@ -47,6 +49,8 @@ type hostedPageSellerAddress struct {
 type hostedPageSellerContact struct {
 	Email string `json:"email,omitempty"`
 	Phone string `json:"phone,omitempty"`
+	// PhoneHidden is read from the settings and never sent to buyers.
+	PhoneHidden bool `json:"-"`
 }
 
 // hostedPageSellerResponse is the legal identity of the seller of record.
@@ -126,11 +130,11 @@ func buildSeller(row gen.HostedPageSellerRow) *hostedPageSellerResponse {
 }
 
 // publishedContact is the part of public_contact the page may print: the
-// phone. The e-mail is never published; it only receives the contact form's
-// messages.
+// phone, when the organizer did not hide it. The e-mail is never published;
+// it only receives the contact form's messages.
 func publishedContact(raw []byte) *hostedPageSellerContact {
 	c := parsePublicContact(raw)
-	if c == nil || c.Phone == "" {
+	if c == nil || c.Phone == "" || c.PhoneHidden {
 		return nil
 	}
 	return &hostedPageSellerContact{Phone: c.Phone}
@@ -176,8 +180,9 @@ func parsePublicContact(raw []byte) *hostedPageSellerContact {
 		return nil
 	}
 	var in struct {
-		Email any `json:"email"`
-		Phone any `json:"phone"`
+		Email       any `json:"email"`
+		Phone       any `json:"phone"`
+		PhoneHidden any `json:"phone_hidden"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil
@@ -186,7 +191,8 @@ func parsePublicContact(raw []byte) *hostedPageSellerContact {
 		s, _ := v.(string)
 		return strings.TrimSpace(s)
 	}
-	c := hostedPageSellerContact{Email: str(in.Email), Phone: str(in.Phone)}
+	hidden, _ := in.PhoneHidden.(bool)
+	c := hostedPageSellerContact{Email: str(in.Email), Phone: str(in.Phone), PhoneHidden: hidden}
 	if c.Email == "" && c.Phone == "" {
 		return nil
 	}

@@ -43,8 +43,8 @@
     steps: PaymentSteps;
     onPaid: (status: CheckoutStatusResponse) => void;
     onTerminal: (status: CheckoutStatusResponse) => void;
-    /** "Start again": the order cannot be paid here any more. */
-    onRestart: () => void;
+    /** "Start again": the order cannot be paid here any more. Absent: no button. */
+    onRestart?: () => void;
     /** "Back" to the contacts screen; the hold is kept. Absent: no link. */
     onBack?: () => void;
     /** Replaceable in tests and by the host: navigates to the hosted page. */
@@ -251,10 +251,10 @@
 
   {#if timeUp}
     <p class="pay-note error" role="alert" data-testid="payment-time-up">{s.time_up}</p>
-    <button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>
+    {#if onRestart}<button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>{/if}
   {:else if ui.phase === 'unavailable'}
     <p class="pay-note error" role="alert" data-testid="payment-unavailable">{s.cannot_open}</p>
-    <button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>
+    {#if onRestart}<button type="button" class="pay-secondary" onclick={onRestart}>{s.start_again}</button>{/if}
   {:else if ui.phase === 'falling_back'}
     <p class="pay-note" aria-live="polite" aria-busy="true">{s.opening_hosted}</p>
   {:else if ui.phase === 'confirming'}

@@ -702,6 +702,12 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The widget thank-you page: /site, page_url, a separate newsletter consent by checkout token with its own text version
 * The widget bundle is an ES module: an organizer's site needs ACAO on /widget/v1/ and its origin in API CORS
 * GET /v1/public/feeds/{feed_token}/site returns only thank_you from the channel's site settings
+* Since spec 68 every paid sale needs the sale-terms tick; funnel event moments and ids (atc:, ic:, terms:, api:, page conversion route)
+* The event page's desktop layout is a grid on main plus three widget opt-ins (layout=wide, frame height, content fit); overflow hidden kills the sticky cart bar
+* An event with no seat map has two even desktop columns, chosen by event.has_seat_map of the page answer (only an explicit false), never by the widget
+* "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
+* The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
+* A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

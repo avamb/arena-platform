@@ -787,6 +787,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 		TicketsBaseURL: cfg.PublicTicketsBaseURL,
 		Logger:         logger,
 	}))
+	// The tickets site's general entry (no feed token): one job per request
+	// fans out to one link letter per organization with orders for the address.
+	reg.Register(mytickets.JobTypeGeneralLink, mytickets.New(pool, nil).GeneralLinkHandler(cfg.PublicTicketsBaseURL))
 
 	// Spec 51-1: the one reminder about an unpaid widget order (the sweep
 	// picks the orders, the letter checks them again) and the confirmation of

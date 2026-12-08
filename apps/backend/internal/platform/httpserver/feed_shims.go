@@ -71,6 +71,7 @@ func (s *Server) feedHandler() *hfeed.Handler {
 		WithMyTickets(s.myTicketsService(), s.saleSubscriptionSalt()).
 		WithMyTicketsCaptcha(s.myTicketsCaptcha()).
 		WithMyTicketsPageCheck(s.myTicketsPageCheck()).
+		WithMyTicketsGeneral(s.myTicketsGeneralCaptcha()).
 		WithTicketAccessLog(s.ticketAccessRecorder()).
 		WithCheckoutIdempotency(s.checkoutStartIdempotency()).
 		WithPaymentApplier(s.confirmedPaymentApplier()).
@@ -123,6 +124,14 @@ func (s *Server) myTicketsService() *mytickets.Service {
 
 func (s *Server) handleMyTicketsRequestLink(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandleMyTicketsRequestLink(w, r)
+}
+
+func (s *Server) handleMyTicketsGeneralLink(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsGeneralLink(w, r)
+}
+
+func (s *Server) handleMyTicketsConfig(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandleMyTicketsConfig(w, r)
 }
 
 func (s *Server) handleMyTicketsExchange(w http.ResponseWriter, r *http.Request) {
@@ -264,6 +273,16 @@ func (s *Server) handlePublicPromoterPage(w http.ResponseWriter, r *http.Request
 // handlePublicPageTrack counts one hit of the page statistics beacon (HP-2a).
 func (s *Server) handlePublicPageTrack(w http.ResponseWriter, r *http.Request) {
 	s.feedHandler().HandlePublicPageTrack(w, r)
+}
+
+// handlePublicPageConversion queues ViewContent / TicketsClick of an event page (spec 68).
+func (s *Server) handlePublicPageConversion(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandlePublicPageConversion(w, r)
+}
+
+// handlePublicSeriesPageConversion is the same for a tour page (spec 68).
+func (s *Server) handlePublicSeriesPageConversion(w http.ResponseWriter, r *http.Request) {
+	s.feedHandler().HandlePublicSeriesPageConversion(w, r)
 }
 
 // handlePublicFunnel counts one step of the buyer funnel (spec 50 A7).

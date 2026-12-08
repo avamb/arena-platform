@@ -5539,7 +5539,8 @@ export interface paths {
          * @description Writes `settings.hosted_page.public_contact`, the legacy
          *     `show_seller`, the operator's `seller_hidden` and the buyer consent
          *     switch `consent_required` (P2) of one hosted-page channel of the
-         *     organization; every other setting is kept. The seller
+         *     organization; every other setting is kept. `public_contact.phone_hidden`
+         *     hides the phone from buyers without erasing it. The seller
          *     block is shown by default once the profile is complete; only a platform
          *     superadmin (with `X-Admin-Reason`) can hide it with `seller_hidden`. Requires `org.update` in the
          *     organization. A channel of another organization, or one without a hosted
@@ -9439,6 +9440,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/pages/{org_slug}/{event_slug}/conversion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report ViewContent or TicketsClick of a hosted page
+         * @description Spec 68 section 3.4. The page tells the organization's Meta / GA4
+         *     conversions that the visitor saw the event (`view_content`) or went
+         *     on to the tickets (`tickets_click`). No JWT. Nothing is queued and
+         *     nothing is stored without an explicit yes to tracking in
+         *     `buyer_context` (`tracking_consent` true with its text version);
+         *     the answer is 204 either way. `event_id` is the dedup key.
+         *
+         *     The page is resolved like `POST .../track` and every miss answers the
+         *     same `404 page.not_found`. Rate limited by the page and by client IP
+         *     (429 `track.rate_limited`).
+         */
+        post: operations["postPublicPageConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/pages/{org_slug}/series/{series_slug}/conversion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report ViewContent or TicketsClick of a tour page
+         * @description Spec 68 section 3.4, the same as
+         *     `POST /v1/public/pages/{org_slug}/{event_slug}/conversion` for the
+         *     page of a tour. `404 page.not_found` for every miss.
+         */
+        post: operations["postPublicSeriesPageConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/pages/{org_slug}": {
         parameters: {
             query?: never;
@@ -9774,13 +9826,71 @@ export interface paths {
          *     bought. The link works for 30 minutes and is spent only by
          *     `POST /v1/public/my-tickets/session`, never by opening the page. Limits:
          *     3 letters an hour per address, 10 an hour per client address, and the
-         *     feed-token and per-IP buckets. `page_url` is used only when its origin is
-         *     on the return-URL allow-list. When the channel lists site origins
+         *     feed-token and per-IP buckets. `page_url` is used only when it lies on
+         *     the channel's site origins or is the tickets site's
+         *     `/{slug}/my-tickets` page of the token's own organization or promoter.
+         *     When the channel lists site origins
          *     (`settings.site.origins`) the request also needs a `turnstile_token`
          *     (action `my_tickets`), checked by the same guard as the site forms;
          *     any other channel is not gated by a captcha. No JWT is required.
          */
         post: operations["requestPublicMyTicketsLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * E-mail a buyer one-time links to their tickets of every organizer
+         * @description The general "my tickets" entry of the tickets site
+         *     (`{tickets site}/my-tickets`), without a feed token. Every organization
+         *     that has paid ticket orders for the address gets its own letter with a
+         *     one-time link; the session it opens shows that ONE organization's
+         *     orders. The answer is always `202`: a known address, an unknown
+         *     address and a request swallowed by the limits look the same. The
+         *     Turnstile token (action `my_tickets`, solved on the tickets site) is
+         *     always required. The request does the same work for every address
+         *     and only queues the search; the letters follow within a minute.
+         *     Limits: 10 requests an hour per client address (every address
+         *     counted, known or not), the per-IP bucket, and 3 letters an hour per
+         *     address across all organizations (the ones with the newest orders
+         *     first). A letter links the
+         *     organization's `{tickets site}/{org_slug}/my-tickets` page when it has
+         *     a hosted page, else `{tickets site}/my-tickets`. No JWT is required.
+         */
+        post: operations["requestPublicMyTicketsLinkAllOrganizers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/my-tickets/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settings of the general "my tickets" entry
+         * @description What the tickets site's general "my tickets" page needs before it
+         *     sends `POST /v1/public/my-tickets/link`: the Turnstile site key. No
+         *     JWT is required.
+         */
+        get: operations["getPublicMyTicketsConfig"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10597,6 +10707,33 @@ export interface paths {
          */
         put: operations["putAdminEventHoldProfile"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/checkout/{checkout_token}/payment-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The buyer's payment form is complete
+         * @description Spec 68 section 3.2. The widget sends it once when the embedded
+         *     payment form reports it is complete. The body is empty (or `{}`) and
+         *     no card data travels. The server queues AddPaymentInfo for the
+         *     organization's Meta / GA4 from what the checkout stored, only with
+         *     the checkout's explicit yes to tracking. A repeat is a no-op. The
+         *     answer is 204 whatever was queued.
+         *
+         *     No JWT: the `checkout_token` is the credential.
+         */
+        post: operations["postPublicCheckoutPaymentInfo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26486,8 +26623,9 @@ export interface components {
             /**
              * @description The venues of the event's visible sessions with their own postal
              *     address and the session starts held there (never the seller's
-             *     address). Empty when the event has no visible session. Absent on
-             *     older backends and in the promoter page's event list.
+             *     address). Filled on the single-event page and in the event lists
+             *     of the promoter and tour pages. Empty when the event has no
+             *     visible session. Absent on older backends.
              */
             venues?: components["schemas"]["PublicEventVenue"][];
             /**
@@ -26530,12 +26668,20 @@ export interface components {
              */
             first_session_doors_at?: string | null;
             /**
+             * @description True when at least one date of the event is sold on a hall plan
+             *     (not cancelled, sold by the platform, not general admission). The
+             *     tickets page picks its desktop layout from it. Present on the
+             *     single-event page only; absent means unknown.
+             * @example false
+             */
+            has_seat_map?: boolean;
+            /**
              * @description Opaque feed token the event is published through — the same
              *     value `HostedPageResponse.feed_token` carries for that event on
              *     its own page. Present ONLY on the items of
-             *     `HostedPromoterPageResponse.events`, where every date renders
-             *     its own ticket picker and a picker cannot be mounted without
-             *     one; omitted on the single-event response, whose token lives on
+             *     `HostedPromoterPageResponse.events`, where the page uses it to
+             *     show the status of an order a buyer returned from payment
+             *     with; omitted on the single-event response, whose token lives on
              *     the envelope instead of being repeated. It is per event rather
              *     than per page because two events of one organization can be
              *     published through different channels.
@@ -26608,6 +26754,23 @@ export interface components {
              * @example https://arenasoldout.com/legal/privacy
              */
             privacy_url?: string;
+        };
+        /**
+         * @description What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+         *     needs to request a link through
+         *     POST /v1/public/feeds/{feed_token}/my-tickets/link.
+         */
+        HostedPageMyTickets: {
+            /**
+             * @description The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+             * @example ft_live_abc123
+             */
+            feed_token: string;
+            /**
+             * @description Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
         };
         /** @description A buyer's message to the organizer of a hosted page. */
         OrganizerContactRequest: {
@@ -26955,10 +27118,15 @@ export interface components {
              */
             email?: string;
             /**
-             * @description Public phone number of the channel.
+             * @description Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
              * @example +34 600 000 000
              */
             phone?: string;
+            /**
+             * @description True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /** @description One channel of the organization that runs a hosted sales page. */
         SellerProfileChannel: {
@@ -26991,9 +27159,9 @@ export interface components {
              */
             consent_required: boolean;
             /**
-             * @description Whether checkout asks for the consent now: `consent_required` and
-             *     the data is complete. A profile emptied after the switch was set
-             *     turns the question off until it is complete again.
+             * @description Whether the stored switch and the data allow the consent. Since
+             *     spec 68 section 5.1 it no longer decides checkout: the tick is
+             *     required for every paid sale (a free order needs none).
              */
             consent_active: boolean;
             /**
@@ -27104,7 +27272,7 @@ export interface components {
              */
             provider_receipt_forced?: boolean;
         };
-        /** @description Tri-state contact change; an absent key keeps, null or "" clears. */
+        /** @description Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null. */
         SellerDisplayContactPatch: {
             /**
              * @description Public role e-mail (400 `seller.invalid_email` when malformed).
@@ -27116,6 +27284,11 @@ export interface components {
              * @example +34 600 000 000
              */
             phone?: string | null;
+            /**
+             * @description True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+             * @example true
+             */
+            phone_hidden?: boolean;
         };
         /**
          * @description Change of one hosted-page channel's seller block. Absent members keep
@@ -27134,8 +27307,10 @@ export interface components {
             /** @description True keeps the seller block off this channel's sales page even when the data is complete; false shows it again. Only a platform superadmin (with `X-Admin-Reason`) may change it. */
             seller_hidden?: boolean;
             /**
-             * @description True makes checkout ask the buyer to accept the organizer's sale
-             *     terms and the platform policy before paying (P2); a cart without
+             * @description The stored switch of the buyer consent (P2). Since spec 68 section
+             *     5.1 checkout asks every buyer of a paid sale to accept the
+             *     organizer's sale terms and the platform policy whatever this
+             *     switch says (a free order needs no tick); a paid cart without
              *     the tick is refused with 422 `checkout.consent_required`. May be
              *     switched on only while the seller data is complete (422
              *     `seller.incomplete` with details.missing). False switches it off.
@@ -27143,7 +27318,7 @@ export interface components {
             consent_required?: boolean;
             /** @description True shows posters in the "You may also like" block of the thank-you page, false shows names and dates only. Absent keeps the stored value. Never refused for missing seller data. */
             thank_you_posters?: boolean;
-            /** @description The published contact; null removes it. */
+            /** @description The published contact; null removes it, the `phone_hidden` flag included. */
             public_contact?: components["schemas"]["SellerDisplayContactPatch"] | null;
         };
         /**
@@ -27695,6 +27870,26 @@ export interface components {
             next_cursor: string | null;
         };
         /**
+         * @description Body of POST /v1/public/pages/{org_slug}/{event_slug}/conversion and
+         *     of the tour page's twin (spec 68 section 3.4). Unknown fields are
+         *     ignored.
+         */
+        PageConversionRequest: {
+            /**
+             * @description What the visitor did, `view_content` or `tickets_click`. Any other value is refused with 400 `track.invalid_body`.
+             * @example view_content
+             */
+            kind: string;
+            /** @description The page's id of this moment, the dedup key of the event. 1 to 64 characters of `A-Za-z0-9_-`. */
+            event_id: string;
+            /**
+             * @description The browser's tracking context, the object `checkout/start` takes.
+             *     Nothing is queued unless its `tracking_consent` is true with
+             *     `tracking_consent_text_version`. A malformed object is ignored.
+             */
+            buyer_context?: components["schemas"]["PublicCheckoutBuyerContext"];
+        };
+        /**
          * @description Body of POST /v1/public/pages/{org_slug}/{event_slug}/track, the hosted
          *     page's statistics beacon (HP-2a). Unknown fields are ignored.
          */
@@ -28073,9 +28268,8 @@ export interface components {
          *     promoter running several one-off dates under one organizer (e.g. six
          *     separate master-class sessions) can share a single link. Each item
          *     reuses `HostedPageEvent` and, unlike the single-event response,
-         *     carries its own `feed_token`: the page renders a ticket picker
-         *     under every date, so a six-date season resolves in ONE request
-         *     instead of one per date.
+         *     carries its own `feed_token`. The page itself shows only poster
+         *     cards that link to the event pages, where tickets are chosen.
          */
         HostedPromoterPageResponse: {
             /** @description Public-safe organization branding. */
@@ -28113,6 +28307,12 @@ export interface components {
              *     without a public e-mail link this form as <page>#contact.
              */
             contact_form?: components["schemas"]["HostedPageContactForm"];
+            /**
+             * @description The feed token and Turnstile site key of the page's "my tickets"
+             *     screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+             *     token lookup fails.
+             */
+            my_tickets?: components["schemas"]["HostedPageMyTickets"];
         };
         /**
          * @description Create-time payload for POST /v1/organizations/{org_id}/events.
@@ -29135,7 +29335,7 @@ export interface components {
             email: string;
             /** @description Phone number; empty when none. It is stored even when hidden. */
             phone: string;
-            /** @description True when the phone must not appear in letters to buyers. */
+            /** @description True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`. */
             phone_hidden: boolean;
             /** @description True when buyers have an e-mail address to write to. */
             complete: boolean;
@@ -32708,17 +32908,40 @@ export interface components {
              * @description The site page the letter links to (it receives the token in the URL
              *     fragment, `#t=<token>`, never in the query). Used only
              *     when its origin is one of the feed token's own channel site origins
-             *     (`settings.site.origins`); otherwise the letter links the tickets
-             *     site's `/my-tickets` page.
+             *     (`settings.site.origins`), or when it is the tickets site's
+             *     `/{slug}/my-tickets` page and the slug is the feed token's own
+             *     organization slug or one of its promoter slugs; otherwise the
+             *     letter links the tickets site's `/my-tickets` page.
              */
             page_url?: string;
             /**
              * @description Cloudflare Turnstile token solved with the action `my_tickets` on
-             *     one of the channel's site origins (`settings.site.origins`).
+             *     one of the channel's site origins (`settings.site.origins`) or on
+             *     the tickets site.
              *     Required when the channel lists site origins (a static site such
              *     as Vino&Co), ignored for any other channel.
              */
             turnstile_token?: string;
+        };
+        /** @description Body of `POST /v1/public/my-tickets/link`. */
+        MyTicketsGeneralLinkRequest: {
+            /**
+             * @description The buyer's e-mail address.
+             * @example buyer@example.com
+             */
+            email: string;
+            /** @description Language of the letters (a short tag such as `ru`); each organization's language when omitted. */
+            locale?: string;
+            /** @description Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site. */
+            turnstile_token: string;
+        };
+        /** @description Answer of `GET /v1/public/my-tickets/config`. */
+        MyTicketsConfig: {
+            /**
+             * @description Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+             * @example 0x4AAAAAAAxxxxxxxxxxxxxx
+             */
+            turnstile_site_key?: string;
         };
         /** @description Body of `POST /v1/public/my-tickets/session`. */
         MyTicketsExchangeRequest: {
@@ -32892,12 +33115,11 @@ export interface components {
             /**
              * @description The buyer's tick on "I accept the sale terms (seller: <legal
              *     name>) and the privacy policy" (P2). Required (with
-             *     `accepted: true`) when the feed session's `consent.required` is
-             *     true. Only then is it recorded with the checkout session, together
+             *     `accepted: true`) for every paid sale (spec 68 section 5.1; a
+             *     free order needs none). A ticked consent is recorded with the checkout session, together
              *     with the buyer's IP address and browser string at purchase, the
              *     site the buyer bought on and what the checkbox showed (dispute
-             *     evidence, never answered on a public route). Sent to a channel
-             *     that does not ask for it, it is ignored and nothing is stored.
+             *     evidence, never answered on a public route).
              */
             consent?: components["schemas"]["PublicCheckoutConsent"];
             /**
@@ -33809,12 +34031,13 @@ export interface components {
          *     whether the widget must show the checkbox "I accept the sale terms
          *     (seller: <seller_legal_name>) and the privacy policy" with links to
          *     `terms_url` and `privacy_url`, and keep the pay button disabled until
-         *     it is ticked. Required only while the sales channel's
-         *     `consent_required` switch is on AND the seller data is complete; a
-         *     seller block hidden by the operator does not switch it off.
+         *     it is ticked. Since spec 68 section 5.1 the tick is required for
+         *     every paid sale on every channel: the channel's `consent_required`
+         *     switch and the completeness of the seller data no longer decide it.
+         *     A free order (total 0) needs no tick.
          */
         PublicCheckoutConsentBlock: {
-            /** @description True when checkout/start refuses a cart without the consent. */
+            /** @description True when checkout/start refuses a paid cart without the consent (always true since spec 68; a free cart is never refused). */
             required: boolean;
             /**
              * @description Legal name of the seller the checkbox names; present only when `required` is true.
@@ -34211,9 +34434,18 @@ export interface components {
          * @description The cart to price, in the shape of `PublicFeedCheckoutStartRequest`
          *     (seated `seats`, general-admission `ga_items`, or both) plus the
          *     optional promo code. The quote takes no buyer details; the optional
-         *     tracking fields only feed the cart's AddToCart event.
+         *     tracking fields only feed the cart's AddToCart or InitiateCheckout
+         *     event.
          */
         PublicFeedCheckoutQuoteRequest: {
+            /**
+             * @description Which event the cart queues for Meta / GA4 (spec 68 section 3.1):
+             *     `add_to_cart` (the default when absent) or `initiate_checkout`
+             *     (dedup id `ic:<add_to_cart_id>`, `seats_considered` is not used).
+             *     Any other value queues nothing and never fails the quote.
+             * @example add_to_cart
+             */
+            cart_event?: string;
             /**
              * Format: uuid
              * @description UUID of the event session the cart belongs to.
@@ -72750,6 +72982,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The request body is larger than MEDIA_UPLOAD_MAX_BYTES (32 MiB by default) (`http.payload_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Media storage backend is not configured (MEDIA_BACKEND unset). */
             503: {
                 headers: {
@@ -76051,6 +76292,114 @@ export interface operations {
             };
         };
     };
+    postPublicPageConversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization or promoter slug, matched case-insensitively. */
+                org_slug: string;
+                /** @description Event slug, matched case-insensitively. */
+                event_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageConversionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted (queued or ignored for lack of consent). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not a JSON object, the kind is not allowed or the event_id is not usable (`track.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Page not found (`page.not_found`), one outcome for every miss. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`track.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postPublicSeriesPageConversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization or promoter slug, matched case-insensitively. */
+                org_slug: string;
+                /** @description Tour slug, matched case-insensitively. */
+                series_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageConversionRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted (queued or ignored for lack of consent). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not a JSON object, the kind is not allowed or the event_id is not usable (`track.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Page not found (`page.not_found`), one outcome for every miss. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`track.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getPublicPromoterPage: {
         parameters: {
             query?: never;
@@ -76352,9 +76701,10 @@ export interface operations {
              *     BEFORE the reservation becomes durable, so a refused checkout
              *     leaves no hold, no held seats and no reserved capacity behind.
              *
-             *     `checkout.consent_required` when the session's `consent.required`
-             *     is true and the body carries no `consent` with `accepted: true`;
-             *     refused before any hold is taken.
+             *     `checkout.consent_required` when the cart is paid (total above
+             *     zero) and the body carries no `consent` with `accepted: true`
+             *     (spec 68 section 5.1: every paid sale, a free order needs no
+             *     tick); refused before any hold is taken.
              *
              *     `checkout.prepare_unavailable` for `prepare: true` without the
              *     `stripe_elements` capability or with a buyer, a promo code, a
@@ -76764,6 +77114,95 @@ export interface operations {
             };
             /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    requestPublicMyTicketsLinkAllOrganizers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTicketsGeneralLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. Letters are on their way if the address has orders. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicSaleSubscriptionAccepted"];
+                };
+            };
+            /** @description `my_tickets.invalid_json` or `my_tickets.invalid_email`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.captcha_failed` - the Turnstile token is missing or wrong. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry; `my_tickets.captcha_not_configured` or `my_tickets.captcha_unavailable` - the anti-robot check cannot run now. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicMyTicketsConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTicketsConfig"];
+                };
+            };
+            /** @description `my_tickets.rate_limited` - too many requests. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -79038,6 +79477,54 @@ export interface operations {
                 };
             };
             /** @description Database or audit log unavailable (`dependency.database_unavailable`, `dependency.audit_unavailable`); nothing was changed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postPublicCheckoutPaymentInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque checkout token from `checkout/start`. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No checkout for this token (`checkout.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit exceeded (`checkout.rate_limited`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable (`dependency.database_unavailable`) or the checkout could not be read (`checkout.unavailable`); retry. */
             503: {
                 headers: {
                     [name: string]: unknown;

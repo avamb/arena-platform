@@ -2,9 +2,10 @@
   /**
    * SessionList — date chips for session selection + price-category legend.
    *
-   * Renders a horizontal scrollable row of date chips (one per session).
-   * When a seated/hybrid session is selected, its price categories are shown
-   * as colored swatches below the chips.
+   * Renders a horizontal scrollable row of date chips (one per session) when
+   * there are two or more dates to choose from.
+   * When the selected session has a plan (schema_url: seats or zones), its price
+   * categories are shown as colored swatches below the chips.
    */
   import type { FeedSession, Tier } from '../types.js';
   import { doorsOpenLabel, sessionChipLabel } from '../lib/session-label.js';
@@ -35,61 +36,76 @@
   /** A cancelled session is hidden entirely: the buyer never sees its chip. */
   const visibleSessions = $derived(sessions.filter((s) => !isSessionCancelled(s)));
 
+  /**
+   * One date is no choice, so it gets no chip. Its sales state is not lost: the
+   * widget body prints the sold out / coming soon notice for the selection.
+   */
+  const showChips = $derived(visibleSessions.length > 1);
+
   /** "Doors open 19:30" of the selected session; empty when none was given. */
   const doorsLine = $derived(
     selectedSession ? doorsOpenLabel(selectedSession.doors_open_at, locale, selectedSession.timezone) : '',
   );
 
-  const legendTiers = $derived(selectedSession ? legendTiersOf(selectedSession.tiers, tierColors) : []);
+  // The legend explains the colours of a plan. A session without schema_url draws
+  // none and its ticket cards already give name and price. schema_url comes with
+  // the feed, so the legend never appears and then disappears while loading.
+  const legendTiers = $derived(
+    selectedSession?.schema_url ? legendTiersOf(selectedSession.tiers, tierColors) : [],
+  );
 
 </script>
 
-<div class="session-list">
-  <!-- ── Date chips ── -->
-  <div class="chips-row" role="tablist" aria-label="Event sessions">
-    {#each visibleSessions as session (session.id)}
-      {@const isSelected = selectedSession?.id === session.id}
-      {@const label = sessionChipLabel(session.start_at, session.end_at, locale, session.timezone)}
-      <button
-        role="tab"
-        aria-selected={isSelected}
-        class="chip"
-        class:chip--selected={isSelected}
-        onclick={() => onSelectSession(session)}
-      >
-        <span class="chip-date">{label.date}</span>
-        {#if label.time}
-          <span class="chip-time">{label.time}</span>
-        {/if}
-        {#if pausedSalesState(session)}
-          <!-- "soon" / "sold_out": the date stays selectable (its notice and the notify form are under the chips). -->
-          <span class="chip-cancelled-label" data-testid="session-state-label">
-            {pausedSalesState(session) === 'soon' ? saleWords.soon_label : saleWords.sold_out_label}
-          </span>
-        {/if}
-      </button>
-    {/each}
+{#if showChips || doorsLine || legendTiers.length > 0}
+  <div class="session-list">
+    <!-- ── Date chips ── -->
+    {#if showChips}
+      <div class="chips-row" role="tablist" aria-label="Event sessions">
+        {#each visibleSessions as session (session.id)}
+          {@const isSelected = selectedSession?.id === session.id}
+          {@const label = sessionChipLabel(session.start_at, session.end_at, locale, session.timezone)}
+          <button
+            role="tab"
+            aria-selected={isSelected}
+            class="chip"
+            class:chip--selected={isSelected}
+            onclick={() => onSelectSession(session)}
+          >
+            <span class="chip-date">{label.date}</span>
+            {#if label.time}
+              <span class="chip-time">{label.time}</span>
+            {/if}
+            {#if pausedSalesState(session)}
+              <!-- "soon" / "sold_out": the date stays selectable (its notice and the notify form are under the chips). -->
+              <span class="chip-cancelled-label" data-testid="session-state-label">
+                {pausedSalesState(session) === 'soon' ? saleWords.soon_label : saleWords.sold_out_label}
+              </span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if doorsLine}
+      <p class="doors" data-testid="doors-open">{doorsLine}</p>
+    {/if}
+
+    <!-- ── Price-category legend ── -->
+    {#if legendTiers.length > 0}
+      <div class="legend" aria-label="Price categories">
+        {#each legendTiers as tier (tier.id)}
+          <div class="legend-item">
+            <span class="legend-dot" style="background:{tierColors.get(tier.id) ?? (tier.currency ? '#4f46e5' : '#d1d5db')}"></span>
+            <span class="legend-name">{tier.name}</span>
+            {#if priceLabelBesideName(tier.name, formatPrice(tier))}
+              <span class="legend-price">{formatPrice(tier)}</span>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
   </div>
-
-  {#if doorsLine}
-    <p class="doors" data-testid="doors-open">{doorsLine}</p>
-  {/if}
-
-  <!-- ── Price-category legend ── -->
-  {#if legendTiers.length > 0}
-    <div class="legend" aria-label="Price categories">
-      {#each legendTiers as tier (tier.id)}
-        <div class="legend-item">
-          <span class="legend-dot" style="background:{tierColors.get(tier.id) ?? (tier.currency ? '#4f46e5' : '#d1d5db')}"></span>
-          <span class="legend-name">{tier.name}</span>
-          {#if priceLabelBesideName(tier.name, formatPrice(tier))}
-            <span class="legend-price">{formatPrice(tier)}</span>
-          {/if}
-        </div>
-      {/each}
-    </div>
-  {/if}
-</div>
+{/if}
 
 <style>
   .doors {

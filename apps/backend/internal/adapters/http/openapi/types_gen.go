@@ -10658,9 +10658,9 @@ type HostedPageEvent struct {
 	// FeedToken Opaque feed token the event is published through — the same
 	// value `HostedPageResponse.feed_token` carries for that event on
 	// its own page. Present ONLY on the items of
-	// `HostedPromoterPageResponse.events`, where every date renders
-	// its own ticket picker and a picker cannot be mounted without
-	// one; omitted on the single-event response, whose token lives on
+	// `HostedPromoterPageResponse.events`, where the page uses it to
+	// show the status of an order a buyer returned from payment
+	// with; omitted on the single-event response, whose token lives on
 	// the envelope instead of being repeated. It is per event rather
 	// than per page because two events of one organization can be
 	// published through different channels.
@@ -10681,6 +10681,12 @@ type HostedPageEvent struct {
 	// when the event has no sessions yet or the venue has no timezone
 	// configured.
 	FirstSessionTimezone *string `json:"first_session_timezone"`
+
+	// HasSeatMap True when at least one date of the event is sold on a hall plan
+	// (not cancelled, sold by the platform, not general admission). The
+	// tickets page picks its desktop layout from it. Present on the
+	// single-event page only; absent means unknown.
+	HasSeatMap *bool `json:"has_seat_map,omitempty"`
 
 	// Id UUIDv7 primary key of the event row.
 	Id openapi_types.UUID `json:"id"`
@@ -10718,9 +10724,21 @@ type HostedPageEvent struct {
 
 	// Venues The venues of the event's visible sessions with their own postal
 	// address and the session starts held there (never the seller's
-	// address). Empty when the event has no visible session. Absent on
-	// older backends and in the promoter page's event list.
+	// address). Filled on the single-event page and in the event lists
+	// of the promoter and tour pages. Empty when the event has no
+	// visible session. Absent on older backends.
 	Venues *[]PublicEventVenue `json:"venues,omitempty"`
+}
+
+// HostedPageMyTickets What the tickets site's "my tickets" page ({tickets site}/{org_slug}/my-tickets)
+// needs to request a link through
+// POST /v1/public/feeds/{feed_token}/my-tickets/link.
+type HostedPageMyTickets struct {
+	// FeedToken The newest active feed token of a non-deleted channel of the organization with the hosted page enabled; present even when the organization has no visible events.
+	FeedToken string `json:"feed_token"`
+
+	// TurnstileSiteKey Cloudflare Turnstile site key for the link request (the contact form's key); omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
 }
 
 // HostedPageOrg Public-safe organization branding slice returned by
@@ -10866,9 +10884,8 @@ type HostedPageSellerContact struct {
 // promoter running several one-off dates under one organizer (e.g. six
 // separate master-class sessions) can share a single link. Each item
 // reuses `HostedPageEvent` and, unlike the single-event response,
-// carries its own `feed_token`: the page renders a ticket picker
-// under every date, so a six-date season resolves in ONE request
-// instead of one per date.
+// carries its own `feed_token`. The page itself shows only poster
+// cards that link to the event pages, where tickets are chosen.
 type HostedPromoterPageResponse struct {
 	// ContactForm Present when the page offers the "Write to the organizer" form: the
 	// channel has a public e-mail or the organization has its own
@@ -10887,6 +10904,11 @@ type HostedPromoterPageResponse struct {
 	// properly configured hosted-page channel but no visible events
 	// (still a 200, not a 404).
 	Events []HostedPageEvent `json:"events"`
+
+	// MyTickets The feed token and Turnstile site key of the page's "my tickets"
+	// screen ({tickets site}/{org_slug}/my-tickets). Omitted when the
+	// token lookup fails.
+	MyTickets *HostedPageMyTickets `json:"my_tickets,omitempty"`
 
 	// Org Public-safe organization branding.
 	Org HostedPageOrg `json:"org"`
@@ -12863,10 +12885,28 @@ type MetaWebhookPayload struct {
 	Object *string `json:"object,omitempty"`
 }
 
+// MyTicketsConfig Answer of `GET /v1/public/my-tickets/config`.
+type MyTicketsConfig struct {
+	// TurnstileSiteKey Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
+	TurnstileSiteKey *string `json:"turnstile_site_key,omitempty"`
+}
+
 // MyTicketsExchangeRequest Body of `POST /v1/public/my-tickets/session`.
 type MyTicketsExchangeRequest struct {
 	// Token The one-time token from the e-mailed link (fragment `#t=`; links mailed before the switch carry it as the query parameter `t`).
 	Token string `json:"token"`
+}
+
+// MyTicketsGeneralLinkRequest Body of `POST /v1/public/my-tickets/link`.
+type MyTicketsGeneralLinkRequest struct {
+	// Email The buyer's e-mail address.
+	Email string `json:"email"`
+
+	// Locale Language of the letters (a short tag such as `ru`); each organization's language when omitted.
+	Locale *string `json:"locale,omitempty"`
+
+	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on the tickets site.
+	TurnstileToken string `json:"turnstile_token"`
 }
 
 // MyTicketsLinkRequest Body of `POST /v1/public/feeds/{feed_token}/my-tickets/link`.
@@ -12880,12 +12920,15 @@ type MyTicketsLinkRequest struct {
 	// PageUrl The site page the letter links to (it receives the token in the URL
 	// fragment, `#t=<token>`, never in the query). Used only
 	// when its origin is one of the feed token's own channel site origins
-	// (`settings.site.origins`); otherwise the letter links the tickets
-	// site's `/my-tickets` page.
+	// (`settings.site.origins`), or when it is the tickets site's
+	// `/{slug}/my-tickets` page and the slug is the feed token's own
+	// organization slug or one of its promoter slugs; otherwise the
+	// letter links the tickets site's `/my-tickets` page.
 	PageUrl *string `json:"page_url,omitempty"`
 
 	// TurnstileToken Cloudflare Turnstile token solved with the action `my_tickets` on
-	// one of the channel's site origins (`settings.site.origins`).
+	// one of the channel's site origins (`settings.site.origins`) or on
+	// the tickets site.
 	// Required when the channel lists site origins (a static site such
 	// as Vino&Co), ignored for any other channel.
 	TurnstileToken *string `json:"turnstile_token,omitempty"`
@@ -15566,7 +15609,7 @@ type OrganizerContact struct {
 	// Phone Phone number; empty when none. It is stored even when hidden.
 	Phone string `json:"phone"`
 
-	// PhoneHidden True when the phone must not appear in letters to buyers.
+	// PhoneHidden True when the phone must not appear in letters to buyers, because the promoter or organization hides it, or because a sales channel of the organization hides the same number (compared by digits) with `public_contact.phone_hidden`.
 	PhoneHidden bool `json:"phone_hidden"`
 
 	// Source `promoter` or `organization`; empty when nobody has an e-mail.
@@ -15673,6 +15716,22 @@ type OutboundClicksSource struct {
 
 	// UtmSource The source; empty for direct visits.
 	UtmSource string `json:"utm_source"`
+}
+
+// PageConversionRequest Body of POST /v1/public/pages/{org_slug}/{event_slug}/conversion and
+// of the tour page's twin (spec 68 section 3.4). Unknown fields are
+// ignored.
+type PageConversionRequest struct {
+	// BuyerContext The browser's tracking context, the object `checkout/start` takes.
+	// Nothing is queued unless its `tracking_consent` is true with
+	// `tracking_consent_text_version`. A malformed object is ignored.
+	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
+
+	// EventId The page's id of this moment, the dedup key of the event. 1 to 64 characters of `A-Za-z0-9_-`.
+	EventId string `json:"event_id"`
+
+	// Kind What the visitor did, `view_content` or `tickets_click`. Any other value is refused with 400 `track.invalid_body`.
+	Kind string `json:"kind"`
 }
 
 // PageStatsCounts A pair of counters of one kind.
@@ -17148,7 +17207,8 @@ type PublicEventVenue struct {
 // PublicFeedCheckoutQuoteRequest The cart to price, in the shape of `PublicFeedCheckoutStartRequest`
 // (seated `seats`, general-admission `ga_items`, or both) plus the
 // optional promo code. The quote takes no buyer details; the optional
-// tracking fields only feed the cart's AddToCart event.
+// tracking fields only feed the cart's AddToCart or InitiateCheckout
+// event.
 type PublicFeedCheckoutQuoteRequest struct {
 	// AddToCartId The widget's id of this cart, optional. It is the dedup key of
 	// the AddToCart event (`atc:<id>`): quotes that repeat the same id
@@ -17164,6 +17224,12 @@ type PublicFeedCheckoutQuoteRequest struct {
 	// User-Agent itself. Nothing of it is stored with the quote. A
 	// malformed object is ignored, never an error.
 	BuyerContext *PublicCheckoutBuyerContext `json:"buyer_context,omitempty"`
+
+	// CartEvent Which event the cart queues for Meta / GA4 (spec 68 section 3.1):
+	// `add_to_cart` (the default when absent) or `initiate_checkout`
+	// (dedup id `ic:<add_to_cart_id>`, `seats_considered` is not used).
+	// Any other value queues nothing and never fails the quote.
+	CartEvent *string `json:"cart_event,omitempty"`
 
 	// GaItems GA items for GA or hybrid sessions.
 	GaItems *[]PublicGAItem `json:"ga_items,omitempty"`
@@ -17250,12 +17316,11 @@ type PublicFeedCheckoutStartRequest struct {
 
 	// Consent The buyer's tick on "I accept the sale terms (seller: <legal
 	// name>) and the privacy policy" (P2). Required (with
-	// `accepted: true`) when the feed session's `consent.required` is
-	// true. Only then is it recorded with the checkout session, together
+	// `accepted: true`) for every paid sale (spec 68 section 5.1; a
+	// free order needs none). A ticked consent is recorded with the checkout session, together
 	// with the buyer's IP address and browser string at purchase, the
 	// site the buyer bought on and what the checkbox showed (dispute
-	// evidence, never answered on a public route). Sent to a channel
-	// that does not ask for it, it is ignored and nothing is stored.
+	// evidence, never answered on a public route).
 	Consent *PublicCheckoutConsent `json:"consent,omitempty"`
 
 	// ExpectedTotal Optional. The cart total, in minor units, that the selling site
@@ -21236,13 +21301,16 @@ type SeatingSeatStatusResponse struct {
 	StatusVersion int64 `json:"status_version"`
 }
 
-// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears.
+// SellerDisplayContactPatch Tri-state contact change; an absent key keeps, null or "" clears the e-mail or the phone. `phone_hidden` is true or false, never null.
 type SellerDisplayContactPatch struct {
 	// Email Public role e-mail (400 `seller.invalid_email` when malformed).
 	Email *string `json:"email"`
 
 	// Phone Public phone, 6-15 digits (400 `seller.invalid_phone` when malformed).
 	Phone *string `json:"phone"`
+
+	// PhoneHidden True hides the phone from buyers without erasing it, false shows it again; absent keeps the stored value, null is refused (400 `seller.invalid_body`, details.field `public_contact.phone_hidden`). The flag survives clearing or retyping the phone and the e-mail.
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfile The owner's "Organization data": the legal data the sales page prints in
@@ -21312,9 +21380,9 @@ type SellerProfileChannel struct {
 	// Complete True when no required data is missing for this channel (`missing` is empty).
 	Complete bool `json:"complete"`
 
-	// ConsentActive Whether checkout asks for the consent now: `consent_required` and
-	// the data is complete. A profile emptied after the switch was set
-	// turns the question off until it is complete again.
+	// ConsentActive Whether the stored switch and the data allow the consent. Since
+	// spec 68 section 5.1 it no longer decides checkout: the tick is
+	// required for every paid sale (a free order needs none).
 	ConsentActive bool `json:"consent_active"`
 
 	// ConsentRequired The stored switch `settings.hosted_page.consent_required` (P2): the
@@ -21363,8 +21431,11 @@ type SellerProfileContact struct {
 	// Email Public role e-mail of the channel.
 	Email *string `json:"email,omitempty"`
 
-	// Phone Public phone number of the channel.
+	// Phone Public phone number of the channel. Buyers do not see it while `phone_hidden` is true.
 	Phone *string `json:"phone,omitempty"`
+
+	// PhoneHidden True when the organizer hides the phone from buyers; the number stays stored. Omitted when the phone is shown (the default).
+	PhoneHidden *bool `json:"phone_hidden,omitempty"`
 }
 
 // SellerProfileEnvelope Envelope of the seller-profile routes.
@@ -25693,14 +25764,16 @@ type UpdateSeatingPlanRequestVisibility string
 // data is empty, and so is clearing the e-mail of a channel that keeps
 // the consent on.
 type UpdateSellerDisplayRequest struct {
-	// ConsentRequired True makes checkout ask the buyer to accept the organizer's sale
-	// terms and the platform policy before paying (P2); a cart without
+	// ConsentRequired The stored switch of the buyer consent (P2). Since spec 68 section
+	// 5.1 checkout asks every buyer of a paid sale to accept the
+	// organizer's sale terms and the platform policy whatever this
+	// switch says (a free order needs no tick); a paid cart without
 	// the tick is refused with 422 `checkout.consent_required`. May be
 	// switched on only while the seller data is complete (422
 	// `seller.incomplete` with details.missing). False switches it off.
 	ConsentRequired *bool `json:"consent_required,omitempty"`
 
-	// PublicContact The published contact; null removes it.
+	// PublicContact The published contact; null removes it, the `phone_hidden` flag included.
 	PublicContact *SellerDisplayContactPatch `json:"public_contact"`
 
 	// SellerHidden True keeps the seller block off this channel's sales page even when the data is complete; false shows it again. Only a platform superadmin (with `X-Admin-Reason`) may change it.
@@ -29981,11 +30054,20 @@ type TrackSiteEventJSONRequestBody = SiteTrackRequest
 // PostPublicFunnelJSONRequestBody defines body for PostPublicFunnel for application/json ContentType.
 type PostPublicFunnelJSONRequestBody = SalesFunnelRequest
 
+// RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody defines body for RequestPublicMyTicketsLinkAllOrganizers for application/json ContentType.
+type RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody = MyTicketsGeneralLinkRequest
+
 // ExchangePublicMyTicketsLinkJSONRequestBody defines body for ExchangePublicMyTicketsLink for application/json ContentType.
 type ExchangePublicMyTicketsLinkJSONRequestBody = MyTicketsExchangeRequest
 
 // SendOrganizerContactJSONRequestBody defines body for SendOrganizerContact for application/json ContentType.
 type SendOrganizerContactJSONRequestBody = OrganizerContactRequest
+
+// PostPublicSeriesPageConversionJSONRequestBody defines body for PostPublicSeriesPageConversion for application/json ContentType.
+type PostPublicSeriesPageConversionJSONRequestBody = PageConversionRequest
+
+// PostPublicPageConversionJSONRequestBody defines body for PostPublicPageConversion for application/json ContentType.
+type PostPublicPageConversionJSONRequestBody = PageConversionRequest
 
 // PostPublicPageTrackJSONRequestBody defines body for PostPublicPageTrack for application/json ContentType.
 type PostPublicPageTrackJSONRequestBody = PageTrackRequest
