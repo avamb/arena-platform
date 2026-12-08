@@ -388,26 +388,6 @@ func (h *Handler) AppendTicketRefundedV1EventsTx(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-// AppendInboundRefundEventsTx writes the events of a full inbound provider
-// refund (the legacy refund webhook) on the cancellation's transaction: the
-// Bil24-shaped v1.scanner.ticket.refunded once per refund and
-// v1.ticket.refunded once per cancelled ticket. Without an outbox writer it
-// writes nothing.
-func (h *Handler) AppendInboundRefundEventsTx(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error {
-	if h.outboxWriter == nil {
-		return nil
-	}
-	if err := h.outboxWriter.Append(ctx, tx, outbox.Event{
-		AggregateType: ScannerAggregateType,
-		AggregateID:   refundID,
-		EventType:     ScannerEventTicketRefunded,
-		Payload:       BuildTicketRefundedPayload(checkoutSessionID, refundID, currency, amount),
-	}); err != nil {
-		return err
-	}
-	return h.AppendTicketRefundedV1EventsTx(ctx, tx, ticketIDs, checkoutSessionID, refundID, currency, amount)
-}
-
 // PublishSessionCancelledEvent emits a single v1.session.cancelled outbox event
 // when a session status transitions to "cancelled".  Called from
 // handleUpdateSession after the UPDATE succeeds, but only when the status

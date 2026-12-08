@@ -141,13 +141,6 @@ func (s *Server) appendTicketRefundedV1EventsTx(ctx context.Context, tx pgx.Tx, 
 	return s.scannerHandler().AppendTicketRefundedV1EventsTx(ctx, tx, ticketIDs, checkoutSessionID, refundID, currency, amount)
 }
 
-// appendInboundRefundEventsTx forwards to hscanner.AppendInboundRefundEventsTx
-// (the legacy refund webhook writes its refund events on the cancellation's
-// transaction).
-func (s *Server) appendInboundRefundEventsTx(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error {
-	return s.scannerHandler().AppendInboundRefundEventsTx(ctx, tx, ticketIDs, checkoutSessionID, refundID, currency, amount)
-}
-
 // publishSessionCancelledEvent forwards to hscanner.PublishSessionCancelledEvent.
 // Kept as a *Server method because catalog_shims.go passes it as a func value
 // into hcatalog.New (the session PATCH handler fires it on cancellation) and

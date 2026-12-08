@@ -110,6 +110,9 @@ type CancelTicketError struct {
 	Code string
 	// Message is the human-readable message.
 	Message string
+	// Details is the error envelope's details object, nil when there is none
+	// (the scanned refusal carries ticket_id and reason).
+	Details map[string]any
 	// Err is the underlying database error, when there was one.
 	Err error
 }
@@ -130,8 +133,11 @@ func (e *CancelTicketError) Unwrap() error { return e.Err }
 // barcode/credential revocation, the audit row and the v1.ticket.cancelled
 // outbox event — then commits.
 //
-// It performs NO money operation: the refund (automatic) or the outstanding
-// obligation (manual) is the caller's business, strictly after this returns.
+// It calls no payment provider. A refund decision it books itself comes in
+// through p.Refund (money returned outside arena) or p.RefundID (a refund the
+// provider already accepted). The operator route's refund_mode=automatic does
+// not come through here: cancelWithRefundTx runs CancelTicketInTx and books
+// the refund row in one transaction under the payment's refund lock.
 func (h *Handler) CancelTicketTx(ctx context.Context, p CancelTicketParams) (CancelTicketOutcome, *CancelTicketError) {
 	var out CancelTicketOutcome
 	if h.ticketQueries == nil || h.pool == nil {
@@ -228,7 +234,7 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 		}
 		if blocked {
 			e := refunds.ScannedRefusal(p.TicketID)
-			return out, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message}
+			return out, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message, Details: e.Details}
 		}
 	}
 

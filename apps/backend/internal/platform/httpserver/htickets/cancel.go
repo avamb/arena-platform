@@ -187,6 +187,12 @@ func (h *Handler) HandleCancelTicket(w http.ResponseWriter, r *http.Request) {
 		ScanGuard:    true,
 	}, refundIntent, refundAmount)
 	if cancelErr != nil {
+		if cancelErr.Details != nil {
+			httputil.WriteJSON(w, cancelErr.Status, httputil.ErrorEnvelopeWithDetails(
+				cancelErr.Code, cancelErr.Message, r, cancelErr.Details,
+			))
+			return
+		}
 		httputil.WriteJSON(w, cancelErr.Status, httputil.ErrorEnvelope(
 			cancelErr.Code, cancelErr.Message, r,
 		))
@@ -372,7 +378,7 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 				Message: "refund_amount exceeds the remaining refundable balance of the order's payment"}
 		case errors.Is(rerr, errAutomaticRefundScanned):
 			e := refunds.ScannedRefusal(out.Ticket.ID)
-			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message}
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message, Details: e.Details}
 		case rerr != nil:
 			h.logger.Error("ticket.cancel: automatic refund record failed",
 				slog.String("ticket_id", out.Ticket.ID.String()), slog.String("error", rerr.Error()))

@@ -67083,7 +67083,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. */
+            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. Whether the ticket was scanned could not be checked, or the payment's refund lock could not be taken for refund_mode=automatic (`refund.engine_unavailable`): nothing was cancelled, try again. */
             503: {
                 headers: {
                     [name: string]: unknown;
