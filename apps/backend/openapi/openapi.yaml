@@ -69626,6 +69626,11 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: review_hold
+          description: When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400.
+          in: query
+          required: false
+          schema: { type: boolean }
       responses:
         "200":
           description: Paginated list of tickets across all tenants.
@@ -69648,11 +69653,14 @@ paths:
                         category: { type: [string, "null"], description: "Ticket tier display name, null for an untiered/GA ticket." }
                         order_system_id: { type: [integer, "null"], format: int64, description: "orders.system_id, the site-visible order number." }
                         barcode: { type: string, description: "EAN-13 credential, or the derived platform code when none was issued yet." }
+                        review_hold: { type: boolean, description: "True while the ticket is parked for review." }
+                        review_hold_reason: { type: [string, "null"], description: "Why the ticket is parked for review, null when not held." }
                   total: { type: integer }
         "400":
           description: |
             `superadmin.invalid_event_id` / `superadmin.invalid_session_id` -
-            event_id or session_id is not a valid UUID.
+            event_id or session_id is not a valid UUID;
+            `superadmin.invalid_review_hold` - review_hold is not `true`.
           content:
             application/json:
               schema:

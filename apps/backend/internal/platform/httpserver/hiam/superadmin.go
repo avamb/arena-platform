@@ -413,8 +413,19 @@ func (h *Handler) HandleSuperadminListTickets(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// review_hold=true narrows the list to tickets parked for review.
+	reviewHoldOnly := false
+	if v := strings.TrimSpace(r.URL.Query().Get("review_hold")); v != "" {
+		if v != "true" {
+			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("superadmin.invalid_review_hold",
+				"review_hold must be true when set", r))
+			return
+		}
+		reviewHoldOnly = true
+	}
+
 	rows, err := h.superadminQueries.ListTicketsForReconciliation(
-		r.Context(), orgID, statusFilter, eventID, sessionID, limit, offset)
+		r.Context(), orgID, statusFilter, eventID, sessionID, limit, offset, reviewHoldOnly)
 	if err != nil {
 		h.logger.Error("superadmin: list tickets failed", slog.Any("error", err))
 		httputil.WriteJSON(w, http.StatusInternalServerError,
@@ -434,6 +445,9 @@ func (h *Handler) HandleSuperadminListTickets(w http.ResponseWriter, r *http.Req
 	}
 	if sessionID != nil {
 		filters["session_id"] = sessionID.String()
+	}
+	if reviewHoldOnly {
+		filters["review_hold"] = true
 	}
 	h.logSuperadminAudit(r, "tickets", reason, filters)
 
