@@ -115,7 +115,7 @@ func buildScanCrossOrgHandler(t *testing.T, channelOrg, ticketOrg uuid.UUID, tok
 	ticket := gen.TicketRow{
 		ID:             ticketID,
 		SessionID:      sessionID,
-		Status:         "issued",
+		Status:         "active",
 		SystemTicketID: 9001,
 	}
 	scanQ := &fakeScanQ{
