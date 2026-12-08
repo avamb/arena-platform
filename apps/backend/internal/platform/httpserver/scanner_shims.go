@@ -9,6 +9,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hscanner"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
@@ -124,11 +126,26 @@ func (s *Server) publishTicketRevokedV1Events(ctx context.Context, ticketIDs []s
 	s.scannerHandler().PublishTicketRevokedV1Events(ctx, ticketIDs, complimentaryIssuanceID, reason)
 }
 
-// publishTicketCancelledEvent forwards to hscanner.PublishTicketCancelledEvent
-// (AB-49 operator cancellation). Kept as a *Server method because
+// appendTicketCancelledEventTx forwards to
+// hscanner.AppendTicketCancelledEventTx: v1.ticket.cancelled is written on
+// the cancellation's own transaction. Kept as a *Server method because
 // tickets_shims.go passes it as a func value into htickets.New.
-func (s *Server) publishTicketCancelledEvent(ctx context.Context, ticket gen.TicketRow, reason, refundMode string) {
-	s.scannerHandler().PublishTicketCancelledEvent(ctx, ticket, reason, refundMode)
+func (s *Server) appendTicketCancelledEventTx(ctx context.Context, tx pgx.Tx, ticket gen.TicketRow, reason, refundMode string) error {
+	return s.scannerHandler().AppendTicketCancelledEventTx(ctx, tx, ticket, reason, refundMode)
+}
+
+// appendTicketRefundedV1EventsTx forwards to
+// hscanner.AppendTicketRefundedV1EventsTx (the refund engine writes
+// v1.ticket.refunded on its publish-claim transaction).
+func (s *Server) appendTicketRefundedV1EventsTx(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error {
+	return s.scannerHandler().AppendTicketRefundedV1EventsTx(ctx, tx, ticketIDs, checkoutSessionID, refundID, currency, amount)
+}
+
+// appendInboundRefundEventsTx forwards to hscanner.AppendInboundRefundEventsTx
+// (the legacy refund webhook writes its refund events on the cancellation's
+// transaction).
+func (s *Server) appendInboundRefundEventsTx(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error {
+	return s.scannerHandler().AppendInboundRefundEventsTx(ctx, tx, ticketIDs, checkoutSessionID, refundID, currency, amount)
 }
 
 // publishSessionCancelledEvent forwards to hscanner.PublishSessionCancelledEvent.

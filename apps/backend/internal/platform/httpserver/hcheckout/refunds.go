@@ -1244,6 +1244,21 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// RefundEventsAppender writes the refund events of a full inbound provider
+// refund (v1.scanner.ticket.refunded and one v1.ticket.refunded per
+// cancelled ticket) on the cancellation's transaction
+// (hscanner.AppendInboundRefundEventsTx). An error rolls the cancellation
+// back.
+type RefundEventsAppender func(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error
+
+// WithRefundEventsTx makes a full inbound refund write its events on the
+// cancellation's transaction, so the cancelled tickets and the events
+// commit together. Returns h so it can be chained.
+func (h *Handler) WithRefundEventsTx(fn RefundEventsAppender) *Handler {
+	h.appendRefundEvents = fn
+	return h
+}
+
 // applyFullInboundRefundCancellation handles a FULL inbound provider
 // refund: cancels every active ticket of the order and releases their
 // inventory in one transaction (AB-49 step 6 — the defensive secondary
@@ -1328,6 +1343,22 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 	// Revoke barcodes + credentials so refunded tickets stop scanning.
 	htickets.RevokeTicketArtifactsTx(ctx, h.logger, h.ticketQueries, h.ticketQueries, tx, cancelled)
 
+	ticketIDs := make([]string, 0, len(cancelled))
+	for _, t := range cancelled {
+		ticketIDs = append(ticketIDs, t.ID.String())
+	}
+	// The refund events go out with the cancellation or not at all.
+	if h.appendRefundEvents != nil {
+		if err := h.appendRefundEvents(ctx, tx, ticketIDs,
+			checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount); err != nil {
+			h.logger.Error("refund_webhook: refund events write failed, cancellation rolled back",
+				slog.String("refund_id", refund.ID.String()),
+				slog.String("error", err.Error()),
+			)
+			return
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		h.logger.Error("refund_webhook: cancellation tx commit failed",
 			slog.String("refund_id", refund.ID.String()),
@@ -1343,18 +1374,18 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 		slog.Int("rows_released", rowReleases),
 	)
 
-	// Publish Bil24-compatible scanner refund events (feature #143) and
-	// per-ticket v1.ticket.refunded events (feature S-1). Best-effort.
+	if h.appendRefundEvents != nil {
+		return
+	}
+	// Without the in-transaction writer: publish Bil24-compatible scanner
+	// refund events (feature #143) and per-ticket v1.ticket.refunded events
+	// (feature S-1) after the commit. Best-effort.
 	if h.publishRefunded != nil {
 		h.publishRefunded(ctx,
 			checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount,
 		)
 	}
 	if len(cancelled) > 0 && h.publishRefundedV1 != nil {
-		ticketIDs := make([]string, 0, len(cancelled))
-		for _, t := range cancelled {
-			ticketIDs = append(ticketIDs, t.ID.String())
-		}
 		h.publishRefundedV1(ctx,
 			ticketIDs, checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount,
 		)

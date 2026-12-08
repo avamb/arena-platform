@@ -6812,9 +6812,10 @@ export interface paths {
          *     ticket, returns its assigned seat (`sold -> available`, the only
          *     legal way a sold seat re-enters sale) or one GA unit of its
          *     reservation, restores `inventory_ledger` capacity, revokes
-         *     barcodes and credentials, writes an audit event, and emits a
+         *     barcodes and credentials, writes an audit event, and writes a
          *     `v1.ticket.cancelled` outbox event so the external scanning
-         *     service stops admitting it.
+         *     service stops admitting it. When the event cannot be written,
+         *     nothing is cancelled.
          *
          *     The refund decision travels with the request:
          *
@@ -67071,7 +67072,8 @@ export interface operations {
              *     `ticket.lookup_failed`, `ticket.cancel_failed`,
              *     `ticket.release_failed`, `ticket.capacity_restore_failed`,
              *     `ticket.refund_record_failed`, `ticket.audit_failed`,
-             *     `ticket.commit_failed`.
+             *     `ticket.event_failed` (the `v1.ticket.cancelled` event could
+             *     not be written, nothing was cancelled), `ticket.commit_failed`.
              */
             500: {
                 headers: {

@@ -127,8 +127,8 @@ func (e *CancelTicketError) Unwrap() error { return e.Err }
 
 // CancelTicketTx runs the whole AB-49 cancellation transaction for one
 // ticket: status transition, inventory release, ledger capacity restore,
-// barcode/credential revocation and the audit row — then commits and fires
-// the v1.ticket.cancelled outbox event.
+// barcode/credential revocation, the audit row and the v1.ticket.cancelled
+// outbox event — then commits.
 //
 // It performs NO money operation: the refund (automatic) or the outstanding
 // obligation (manual) is the caller's business, strictly after this returns.
@@ -166,26 +166,15 @@ func (h *Handler) CancelTicketTx(ctx context.Context, p CancelTicketParams) (Can
 			Err:     err,
 		}
 	}
-
-	h.PublishTicketCancelled(ctx, out, p)
 	return out, nil
-}
-
-// PublishTicketCancelled fires the v1.ticket.cancelled outbox event of a
-// COMMITTED cancellation: the ticket no longer admits, and the scanner
-// pipeline (AB-50 feeds MACS from these events) must hear it. A caller of
-// CancelTicketInTx calls it once per outcome, after its own commit.
-func (h *Handler) PublishTicketCancelled(ctx context.Context, out CancelTicketOutcome, p CancelTicketParams) {
-	if h.publishTicketCancelledEvent != nil {
-		h.publishTicketCancelledEvent(ctx, out.Ticket, p.Reason, p.RefundMode)
-	}
 }
 
 // CancelTicketInTx is the body of CancelTicketTx on the CALLER's
 // transaction, so several tickets (a staff invitation, spec 46) are
-// cancelled together or not at all. It neither commits nor fires the
-// outbox event: the caller commits and then calls PublishTicketCancelled
-// for every outcome. Any error leaves the transaction to be rolled back.
+// cancelled together or not at all. It does not commit. Its last step
+// writes the v1.ticket.cancelled outbox event on the same transaction (the
+// scanner pipeline, AB-50, feeds MACS from it), so the cancellation and its
+// event commit together. Any error leaves the transaction to be rolled back.
 func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicketParams) (CancelTicketOutcome, *CancelTicketError) {
 	var out CancelTicketOutcome
 	if h.ticketQueries == nil {
@@ -376,6 +365,22 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 				Code:    "ticket.audit_failed",
 				Message: "failed to write audit event",
 				Err:     auditErr,
+			}
+		}
+	}
+
+	// The ticket stops admitting: the scanner pipeline hears it through the
+	// outbox event written on this transaction. Without the event the
+	// cancellation is not committed.
+	if h.appendTicketCancelledEvent != nil {
+		if evErr := h.appendTicketCancelledEvent(ctx, tx, cancelled, p.Reason, p.RefundMode); evErr != nil {
+			h.logger.Error("ticket.cancel: cancellation event write failed",
+				slog.String("id", p.TicketID.String()), slog.String("error", evErr.Error()))
+			return out, &CancelTicketError{
+				Status:  http.StatusInternalServerError,
+				Code:    "ticket.event_failed",
+				Message: "failed to record the cancellation event",
+				Err:     evErr,
 			}
 		}
 	}

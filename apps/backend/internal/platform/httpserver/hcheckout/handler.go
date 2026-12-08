@@ -274,6 +274,10 @@ type Handler struct {
 	issueTickets      func(ctx context.Context, cs gen.CheckoutSessionRow) ([]gen.TicketRow, error)
 	publishRefunded   func(ctx context.Context, checkoutSessionID, refundID, currency string, amount int64)
 	publishRefundedV1 func(ctx context.Context, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64)
+	// appendRefundEvents, when set, writes the refund events of a full
+	// inbound refund on the cancellation's transaction (WithRefundEventsTx)
+	// instead of publishRefunded/publishRefundedV1 after the commit.
+	appendRefundEvents RefundEventsAppender
 
 	// metrics records payment-webhook counters. Nil in bare test handlers —
 	// every recording site must be nil-safe, because a missing metric must

@@ -396,7 +396,6 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 			Err:     err,
 		}
 	}
-	h.PublishTicketCancelled(ctx, out, p)
 	return out, summary, nil
 }
 
