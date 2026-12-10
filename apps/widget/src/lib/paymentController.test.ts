@@ -272,6 +272,41 @@ describe('declines', () => {
   });
 });
 
+// The shapes Checkout Elements `confirm()` really answers (@stripe/stripe-js
+// types): no `type` at all; a refusal is code 'paymentFailed' with the bank's
+// reason nested in paymentFailed.declineCode, anything else is code null.
+describe('declines in the real Checkout Elements shape', () => {
+  it.each([
+    [{ code: 'paymentFailed', message: 'Your card has insufficient funds.', paymentFailed: { declineCode: 'insufficient_funds' } }, 'no_funds'],
+    [{ code: 'paymentFailed', message: 'Your card was declined.', paymentFailed: { declineCode: 'generic_decline' } }, 'bank_declined'],
+    [{ code: 'paymentFailed', message: 'Your card was declined.', paymentFailed: { declineCode: 'some_new_code' } }, 'other'],
+    [{ code: 'paymentFailed', message: 'Your card was declined.', paymentFailed: { declineCode: 'do_not_honor' } }, 'bank_declined'],
+    [{ code: 'paymentFailed', message: 'Your card has expired.', paymentFailed: { declineCode: 'expired_card' } }, 'input_error'],
+    [{ code: 'paymentFailed', message: 'Your card was declined.', paymentFailed: { declineCode: null } }, 'other'],
+    [{ code: 'paymentFailed', message: 'Your card was declined.' }, 'other'],
+  ])('%j keeps the buyer on the form as %s', async (error, group) => {
+    const h = setup([{ type: 'error', error }], [status('pending')]);
+    await ready(h);
+    await h.ctrl.submit();
+    expect(h.postHosted).not.toHaveBeenCalled();
+    expect(h.redirect).not.toHaveBeenCalled();
+    expect(h.last().phase).toBe('declined');
+    expect(h.last().group).toBe(group);
+    h.ctrl.destroy();
+  });
+
+  it('code null is not a decline: the hosted fallback as before', async () => {
+    const { isCardDecline } = await import('./paymentController.js');
+    expect(isCardDecline({ code: null, message: 'Something went wrong.' })).toBe(false);
+    const h = setup([{ type: 'error', error: { code: null, message: 'Something went wrong.' } }], [status('pending')]);
+    await ready(h);
+    await h.ctrl.submit();
+    expect(h.postHosted).toHaveBeenCalledTimes(1);
+    expect(h.redirect).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_live_x');
+    h.ctrl.destroy();
+  });
+});
+
 describe('hosted fallback', () => {
   function failingOpen() {
     return vi.fn(async () => {

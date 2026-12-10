@@ -57,6 +57,16 @@
     actionLoading?: boolean;
     /** Error from a recovery or resend action. */
     actionError?: string | null;
+    /**
+     * A pending order becomes "not paid yet" (no spinner, a way on and a way
+     * out) after this many ms: 0 at once (Back, a restored tab), about 8 s on
+     * a return from the payment page (its cancel arrow uses the same address
+     * as success). null keeps the plain spinner (status-only widget, a payment
+     * that is going through).
+     */
+    unpaidAfterMs?: number | null;
+    /** "Cancel and choose seats" on the not-paid-yet view. */
+    onChooseSeats?: () => void;
   }
 
   const {
@@ -73,7 +83,30 @@
     event = null,
     actionLoading = false,
     actionError = null,
+    unpaidAfterMs = null,
+    onChooseSeats,
   }: Props = $props();
+
+  // The not-paid-yet view of a pending order (see unpaidAfterMs). The parent
+  // keeps polling the status, so a late payment still turns this into "paid".
+  const isPending = $derived(status.status === 'pending');
+  let unpaidShown = $state(false);
+  $effect(() => {
+    const wait = unpaidAfterMs;
+    if (!isPending || wait == null) {
+      unpaidShown = false;
+      return;
+    }
+    if (wait <= 0) {
+      unpaidShown = true;
+      return;
+    }
+    unpaidShown = false;
+    const timer = setTimeout(() => {
+      unpaidShown = true;
+    }, wait);
+    return () => clearTimeout(timer);
+  });
 
   const t = $derived(getCheckoutI18n(locale));
 
@@ -146,7 +179,40 @@
 
 <div class="order-status" data-status={status.status}>
 
-  {#if status.status === 'pending'}
+  {#if status.status === 'pending' && unpaidShown}
+    <!-- ── Pending, not paid yet: a way on and a way out ─────────────────────── -->
+    <div class="status-unpaid" role="status" data-testid="order-unpaid">
+      <div class="status-icon warning" aria-hidden="true">!</div>
+      <h2 class="status-title">{t.unpaid_title}</h2>
+      <p class="status-message">{t.unpaid_note}</p>
+      {#if holdCountdown}
+        <p class="hold-countdown" class:warn={holdIsWarning} data-testid="hold-countdown">
+          ⏱ {holdCountdown} {t.remaining}
+        </p>
+      {/if}
+      {#if actionError}
+        <p class="action-error" role="alert">{actionError}</p>
+      {/if}
+      {#if paymentUrl}
+        <a class="action-btn primary" href={paymentUrl} data-testid="continue-payment">
+          {t.unpaid_continue}
+        </a>
+      {/if}
+      {#if onChooseSeats}
+        <button
+          type="button"
+          class="action-btn secondary"
+          onclick={onChooseSeats}
+          disabled={actionLoading}
+          aria-busy={actionLoading}
+          data-testid="choose-other-seats"
+        >
+          {t.unpaid_choose_seats}
+        </button>
+      {/if}
+    </div>
+
+  {:else if status.status === 'pending'}
     <!-- ── Pending ─────────────────────────────────────────────────────────── -->
     <div class="status-pending" aria-live="polite" aria-busy="true">
       <span class="spinner large" aria-hidden="true"></span>
@@ -327,6 +393,7 @@
 
   /* Paid / expired / failed share the same layout */
   .status-paid,
+  .status-unpaid,
   .status-expired,
   .status-failed {
     display: flex;

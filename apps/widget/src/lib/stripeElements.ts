@@ -39,10 +39,17 @@ export function stripeLocale(locale: string): string {
 
 export interface StripeErrorLike {
   type?: string;
-  code?: string;
+  /**
+   * Checkout Elements `confirm()` answers `'paymentFailed'` for every refusal
+   * by the card or the bank (the reason is in `paymentFailed.declineCode`), or
+   * `null` for anything else. Older shapes carry a Stripe error code here.
+   */
+  code?: string | null;
   decline_code?: string;
   declineCode?: string;
   message?: string;
+  /** Checkout Elements: the bank's reason for a `paymentFailed` error. */
+  paymentFailed?: { declineCode?: string | null } | null;
 }
 
 export type ConfirmResultLike =

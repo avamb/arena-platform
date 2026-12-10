@@ -56,7 +56,7 @@
     type CheckoutErrorChange,
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
-  import { cancelOrderOnLeave } from './lib/leavePayment.js';
+  import { cancelOrderOnLeave, cancelUnpaidOrder } from './lib/leavePayment.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
@@ -81,6 +81,9 @@
     saveCheckoutToken,
     restoreCheckoutToken,
     clearCheckoutToken,
+    saveDurableCheckoutToken,
+    restoreDurableCheckoutToken,
+    clearDurableCheckoutToken,
     getCheckoutTokenFromSearch,
     buildCartFromSelection,
     buildSeatCategoryIndex,
@@ -233,12 +236,16 @@
    */
   const tokenScope = $derived(normEventId || normSessionId || '');
 
+  // The tab's copy (sessionStorage) and a time-limited copy for a new tab
+  // (localStorage, same key): a closed tab must not lose an unpaid order.
   function rememberCheckoutToken(token: string): void {
     saveCheckoutToken(token, undefined, tokenScope);
+    saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
 
   function forgetCheckoutToken(): void {
     clearCheckoutToken(undefined, tokenScope);
+    clearDurableCheckoutToken(normFeedToken, tokenScope);
   }
   const hasToken = $derived(normFeedToken !== '');
   const dir = $derived(isRtlLocale(normLocale) ? 'rtl' : 'ltr');
@@ -493,6 +500,23 @@
    */
   let conflictKeys = $state<ReadonlySet<string>>(new Set());
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
+  // When a pending order on the status view turns into "not paid yet" with
+  // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
+  // null: the plain spinner (status-only, or a payment going through here).
+  let orderUnpaidAfterMs = $state<number | null>(null);
+  // The hosted page's cancel arrow returns to the same address as success.
+  const UNPAID_AFTER_RETURN_MS = 8000;
+  // A pending order on the status view is asked again this often, so a late
+  // webhook still turns the view into "paid".
+  const PENDING_POLL_MS = 3000;
+  // Order outcomes already told to the host page ("paid:<token>", ...).
+  const announcedOutcomes = new Set<string>();
+  /** True the first time a key is seen: the caller announces it then. */
+  function announceOnce(key: string): boolean {
+    if (announcedOutcomes.has(key)) return false;
+    announcedOutcomes.add(key);
+    return true;
+  }
 
   // Spec 65 E4: the on-page payment screen. The block carries the Stripe
   // client secret, so it lives in memory only (never in a storage or a URL)
@@ -1084,14 +1108,24 @@
     const resumeToken = urlToken ?? storedToken;
 
     if (resumeToken) {
-      // Restore order status view.
+      // Restore order status view. Opened without the token in the address
+      // (Back, a restored tab), a pending order is "not paid yet" at once; a
+      // return from the payment page waits a little for the webhook first.
       checkoutToken = resumeToken;
+      orderUnpaidAfterMs = statusOnly ? null : urlToken !== null ? UNPAID_AFTER_RETURN_MS : 0;
       stage = 'order-status';
       void loadOrderStatus(resumeToken, true, urlToken !== null);
       return;
     }
 
     if (!normFeedToken || statusOnly) return;
+
+    // A new tab: an order left unpaid in a closed tab of this event.
+    const durableToken = restoreDurableCheckoutToken(normFeedToken, tokenScope);
+    if (durableToken) {
+      void resumeFromOtherTab(durableToken);
+      return;
+    }
 
     // Load real event data from the public feed API.
     void resolveAndLoadFromFeed(normFeedToken);
@@ -1567,6 +1601,7 @@
         // No hosted payment page to send the buyer to (e.g. no return URL is
         // configured on the channel). Stay put and show the order status for
         // the token we already hold instead of navigating to "".
+        orderUnpaidAfterMs = null;
         stage = 'order-status';
         await loadOrderStatus(response.checkout_token);
         return;
@@ -1694,14 +1729,16 @@
       if (status === 'paid') {
         // The hold became the order: its key is of no use any more.
         holdCtl?.forget();
-        dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
+        // The status can be read again (polling, a reload of the view): the
+        // host page hears about a paid order once.
+        if (announceOnce(`paid:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
           checkoutToken: token,
           // The order number of the ticket e-mail and the PDF.
           orderRef: orderStatus.order_number != null ? String(orderStatus.order_number) : null,
           totalMinorUnits: orderStatus.total ?? null,
           currency: orderStatus.currency ?? null,
         });
-      } else if (status === 'failed' || status === 'expired' || status === 'cancelled') {
+      } else if ((status === 'failed' || status === 'expired' || status === 'cancelled') && announceOnce(`${status}:${token}`)) {
         dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_FAILED, {
           checkoutToken: token,
           reason: status,
@@ -1755,6 +1792,124 @@
     }
   }
 
+  /**
+   * A new tab found the token a closed tab kept (localStorage). It is resumed
+   * ONLY while the order is still pending. A definite other status, or 404,
+   * drops it silently (no status screen, no host-page event); any other error
+   * keeps it for a later page. Both show the picker.
+   */
+  async function resumeFromOtherTab(token: string): Promise<void> {
+    loading = true;
+    let verdict: 'pending' | 'drop' | 'keep';
+    try {
+      const s = await getCheckoutStatus(token, resolvedApiBase);
+      verdict = s.status === 'pending' ? 'pending' : 'drop';
+    } catch (err) {
+      verdict = (err as ApiError)?.status === 404 ? 'drop' : 'keep';
+    }
+    loading = false;
+    if (verdict !== 'pending') {
+      if (verdict === 'drop') clearDurableCheckoutToken(normFeedToken, tokenScope);
+      if (normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+      return;
+    }
+    // This tab's own copy only: the durable one keeps its first saved_at, so
+    // the time limit still counts from the checkout.
+    saveCheckoutToken(token, undefined, tokenScope);
+    checkoutToken = token;
+    orderUnpaidAfterMs = 0;
+    stage = 'order-status';
+    await loadOrderStatus(token, true, false);
+  }
+
+  /**
+   * "Cancel and choose seats" on the not-paid-yet view. With a hold the order
+   * goes and the seats stay (keep_hold); without one the order is closed. The
+   * answer decides, never the picker by default:
+   *  - cancelled: the picker (the hold's seats come back with it);
+   *  - any other status (paid above all): that status, never the picker;
+   *  - 409: the payment page is still open (a Stripe hosted page always
+   *    answers so until it expires): keep the token, stay, say so;
+   *  - an unknown failure: stay with a generic error.
+   */
+  function leaveUnpaidOrder(): void {
+    const leaving = checkoutToken;
+    if (!leaving) {
+      handleRetry();
+      if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+      return;
+    }
+    const hold = holdView.holdToken ? holdCtl : null;
+    orderActionLoading = true;
+    orderActionError = null;
+    void cancelUnpaidOrder(leaving, resolvedApiBase, hold !== null).then((answer) => {
+      orderActionLoading = false;
+      if (checkoutToken !== leaving) return;
+      if (answer === 'cancelled') {
+        handleRetry();
+        if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+        return;
+      }
+      if (answer === 'status') {
+        // Paid or otherwise settled after all: the plain status, never "cancel".
+        orderUnpaidAfterMs = null;
+        void loadOrderStatus(leaving);
+        return;
+      }
+      orderActionError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+    });
+  }
+
+  // A pending order on the status view is asked again until it settles; the
+  // ordinary path then shows it and tells the host page.
+  // One request at a time: a slow answer never overlaps the next tick, and once
+  // the order has settled no further tick runs (ORDER_PAID is also announced
+  // once per token, see announceOnce).
+  $effect(() => {
+    const token = checkoutToken;
+    if (stage !== 'order-status' || orderStatus?.status !== 'pending' || !token) return;
+    let alive = true;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight || !alive) return;
+      inFlight = true;
+      void getCheckoutStatus(token, resolvedApiBase)
+        .then(
+          async (s) => {
+            if (!alive || checkoutToken !== token || stage !== 'order-status') return;
+            if (s.status !== 'pending') {
+              alive = false;
+              clearInterval(timer);
+              await loadOrderStatus(token);
+            }
+          },
+          () => {
+            /* a failed poll says nothing: ask again */
+          },
+        )
+        .finally(() => {
+          inFlight = false;
+        });
+    }, PENDING_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  });
+
+  // Back from the hosted payment page may restore this page from the
+  // back-forward cache, still on "redirecting": ask the platform again.
+  onMount(() => {
+    const onPageShow = (e: PageTransitionEvent): void => {
+      if (!e.persisted || stage !== 'redirecting' || !checkoutToken || statusOnly) return;
+      orderUnpaidAfterMs = 0;
+      stage = 'order-status';
+      void loadOrderStatus(checkoutToken, true, false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  });
+
   async function handleRecover(): Promise<void> {
     if (!checkoutToken) return;
     orderActionLoading = true;
@@ -1807,6 +1962,7 @@
    */
   async function finishPayment(): Promise<void> {
     clearPaymentBlock();
+    orderUnpaidAfterMs = null;
     stage = 'order-status';
     if (checkoutToken) await loadOrderStatus(checkoutToken);
   }
@@ -1819,18 +1975,31 @@
    */
   function backToContacts(): void {
     const leaving = checkoutToken;
-    clearPaymentBlock();
-    checkoutError = null;
     if (leaving && holdView.holdToken) {
       // Spec 67 section 4.5: the order goes, the seats stay in the hold; the next
-      // "continue" starts a new order on the same hold.
+      // "continue" starts a new order on the same hold. Only on the server's
+      // word: "cancelled" opens the contacts, a paid (or otherwise settled)
+      // order shows its status, a 409 or a failure keeps the token and this
+      // screen.
       const hold = holdCtl;
-      forgetCheckoutToken();
-      checkoutToken = null;
-      void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
-        .catch(() => null)
-        .then(() => hold?.refresh());
+      void cancelUnpaidOrder(leaving, resolvedApiBase, true).then((answer) => {
+        if (checkoutToken !== leaving) return;
+        if (answer === 'cancelled') {
+          clearPaymentBlock();
+          checkoutError = null;
+          forgetCheckoutToken();
+          checkoutToken = null;
+          void hold?.refresh();
+          stage = 'selecting';
+          cartSheetOpen = true;
+        } else if (answer === 'status') {
+          void finishPayment();
+        }
+      });
+      return;
     }
+    clearPaymentBlock();
+    checkoutError = null;
     stage = 'selecting';
     cartSheetOpen = true;
   }
@@ -1848,10 +2017,15 @@
     }
     const leaving = checkoutToken;
     if (leaving && holdView.holdToken) {
-      const hold = holdCtl;
-      void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
-        .catch(() => null)
-        .then(() => hold?.refresh());
+      // The order goes, the seats stay in the hold, but only on the server's
+      // word: a paid order shows its status, a 409 (payment going through)
+      // keeps the token and this screen, and only "cancelled" goes back.
+      void cancelUnpaidOrder(leaving, resolvedApiBase, true).then((answer) => {
+        if (checkoutToken !== leaving) return;
+        if (answer === 'cancelled') handleRetry();
+        else if (answer === 'status') void finishPayment();
+      });
+      return;
     } else if (leaving) {
       // No hold to keep: the order itself must be closed on the server, never
       // a paid one (the route answers "paid" and the status is shown instead).
@@ -1877,6 +2051,7 @@
     forgetCheckoutToken();
     checkoutToken = null;
     orderStatus = null;
+    orderUnpaidAfterMs = null;
     // Spec 67: the seats are the hold's; ask the platform what is left of it.
     if (holdCtl && holdView.holdToken) void holdCtl.refresh();
     else selectedSeatKeys = new Set();
@@ -1904,6 +2079,7 @@
     clearPaymentBlock();
     checkoutToken = null;
     orderStatus = null;
+    orderUnpaidAfterMs = null;
     holdCtl?.forget();
     selectedSeatKeys = new Set();
     gaQuantities = new Map();
@@ -1943,6 +2119,8 @@
         onRecover={handleRecover}
         onRetry={statusOnly ? undefined : handleRetry}
         onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
+        unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}
+        onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}
         apiBase={resolvedApiBase}
         {checkoutToken}
         feedToken={normFeedToken}
