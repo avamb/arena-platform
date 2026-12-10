@@ -531,6 +531,22 @@ describe('identifyGaAreas', () => {
     expect(areas[0]!.polygon).toHaveLength(4);
   });
 
+  it('names the area after the session tier, and after the plan category without one', () => {
+    const geom = makeGeom([
+      { index: 1, name: 'Plan zone', color: '#10b981', kind: 'general_admission', capacity: 10, polygon },
+      { index: 2, name: 'Plan balcony', color: '#10b981', kind: 'general_admission', capacity: 10, polygon },
+    ]);
+    const cps: CategoryPrice[] = [
+      { index: 1, name: 'Plan zone', color: '#10b981', tier_id: 't1', tier_name: 'Dance floor' },
+      { index: 2, name: 'Plan balcony', color: '#10b981', tier_id: 't2' },
+    ];
+    const areas = identifyGaAreas(geom, cps);
+    expect(areas.map((a) => [a.name, a.tierName])).toEqual([
+      ['Dance floor', 'Dance floor'],
+      ['Plan balcony', 'Plan balcony'],
+    ]);
+  });
+
   it('skips GA categories without a polygon (hand-entered GA-only path)', () => {
     const geom = makeGeom([
       { index: 1, name: 'GA', color: '#10b981', kind: 'general_admission', capacity: 500 },

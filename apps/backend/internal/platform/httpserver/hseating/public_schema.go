@@ -161,7 +161,9 @@ func (h *Handler) serveSessionSchema(w http.ResponseWriter, r *http.Request, adm
 		))
 		return
 	}
-	res := resolveSeatCategories(geom, seats, tiers, seatKeyIndex(geom)).withTierColors(tierColors)
+	res := resolveSeatCategories(geom, seats, tiers, seatKeyIndex(geom)).
+		withTierColors(tierColors).
+		withSharedHomeColors(geom)
 
 	// AB-48: resolve scheduled prices once for all tiers (ONE resolver).
 	effPrices, err := priceresolve.ForTiers(ctx, h.queries, tiers, time.Now().UTC())

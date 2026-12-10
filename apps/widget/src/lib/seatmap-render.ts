@@ -265,9 +265,11 @@ export function buildSeatMapSVG(
       const tierId = cp?.tier_id ?? '';
       const priceLabel = buildPriceLabel(cat.index, categoryPrices);
       const capText = cat.capacity && cat.capacity > 0 ? `${cat.capacity} places` : 'general admission';
+      // The session's category name (legend, cart) wins over the plan's own.
+      const areaName = cp?.tier_name || cat.name;
       const labelText = priceLabel
-        ? `${cat.name} · ${capText} · ${priceLabel}`
-        : `${cat.name} · ${capText}`;
+        ? `${areaName} · ${capText} · ${priceLabel}`
+        : `${areaName} · ${capText}`;
       const ariaLabel = xmlAttr(labelText);
 
       // Centroid for label placement.

@@ -505,6 +505,14 @@ export const PARITY: readonly ParityRow[] = [
   },
   {
     area: "Категории",
+    fn: "Удалить пустую категорию",
+    bot: "—",
+    web: "R4",
+    routes: [`DELETE ${O}/events/{event_id}/sessions/{session_id}/tiers/{id}`],
+    note: "Только категория без мест, продаж и броней и вне цепочки; с подтверждением. Нужно право tier.delete.",
+  },
+  {
+    area: "Категории",
     fn: "Умная цена: пресет роста цены",
     bot: "smart_price.go, `sp:`",
     web: "R4",

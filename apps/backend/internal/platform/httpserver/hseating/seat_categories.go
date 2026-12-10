@@ -209,6 +209,38 @@ func (r seatCategoryResolution) withTierColors(colors map[uuid.UUID]string) seat
 	return r
 }
 
+// withSharedHomeColors gives plan categories that share ONE home tier one
+// colour: that of the lowest-index one (its PlanColor, else the plan's own).
+// They are one category of the date, sold under one name and price, so the
+// legend has one row and one swatch for all of them.
+func (r seatCategoryResolution) withSharedHomeColors(g seating.Geometry) seatCategoryResolution {
+	cats := append([]seating.Category(nil), g.Categories...)
+	sort.SliceStable(cats, func(i, j int) bool { return cats[i].Index < cats[j].Index })
+
+	plan := make(map[int]string, len(r.PlanColor)+len(r.Home))
+	for idx, c := range r.PlanColor {
+		plan[idx] = c
+	}
+	lead := make(map[uuid.UUID]string, len(r.Home))
+	for _, cat := range cats {
+		tier, ok := r.Home[cat.Index]
+		if !ok {
+			continue
+		}
+		if c, seen := lead[tier.ID]; seen {
+			plan[cat.Index] = c
+			continue
+		}
+		c := plan[cat.Index]
+		if c == "" {
+			c = cat.Color
+		}
+		lead[tier.ID] = c
+	}
+	r.PlanColor = plan
+	return r
+}
+
 // EffectiveIndex returns the category index a seat shows: the override when
 // the seat was repainted, otherwise its plan category.
 func (r seatCategoryResolution) EffectiveIndex(seatKey string, planIndex int) int {

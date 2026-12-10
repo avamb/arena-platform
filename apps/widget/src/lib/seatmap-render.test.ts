@@ -960,6 +960,14 @@ describe('buildSeatMapSVG — GA polygons on the same hall map (AB-40D)', () => 
     expect(svg).toContain('45.00 EUR');
   });
 
+  it('labels the GA area with the session tier name, not the plan category name', () => {
+    const prices: CategoryPrice[] = hybridPrices.map((p) => (p.index === 3 ? { ...p, tier_name: 'Dance floor' } : p));
+    const svg = buildSeatMapSVG(makeHybridGeometry(), prices, {});
+    expect(svg).toContain('<title>Dance floor · 120 places');
+    expect(svg).toContain('aria-label="Dance floor · 120 places');
+    expect(svg).not.toContain('Fan Zone ·');
+  });
+
   it('makes the GA area keyboard-focusable via role and tabindex', () => {
     const svg = buildSeatMapSVG(makeHybridGeometry(), hybridPrices, {});
     // Both role="button" and tabindex are needed for keyboard AT to reach

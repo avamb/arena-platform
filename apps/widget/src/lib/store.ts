@@ -308,12 +308,13 @@ export function identifyGaAreas(
     if (!cp || !cp.tier_id) continue;
     areas.push({
       categoryIndex: cat.index,
-      name: cat.name,
+      // The session's category name (legend, cart) wins over the plan's own.
+      name: cp.tier_name || cat.name,
       color: cp.color || cat.color || '#4f46e5',
       capacity: cat.capacity ?? 0,
       polygon: cat.polygon,
       tierId: cp.tier_id,
-      tierName: cp.tier_name ?? cat.name,
+      tierName: cp.tier_name || cat.name,
       priceAmount: cp.price_amount ?? 0,
       currency: cp.currency ?? '',
     });

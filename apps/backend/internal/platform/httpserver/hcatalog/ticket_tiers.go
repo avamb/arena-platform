@@ -519,10 +519,11 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 
 	// AB-48 step 3: seat count / GA capacity beside each category.
 	var counts []gen.SessionSeatTierCountRow
+	countsOK := false
 	if c, cntErr := h.tierQueries.CountSessionSeatsByTier(ctx, sessionID); cntErr != nil {
 		h.logger.Warn("tier: seat counts failed (non-fatal)", slog.String("error", cntErr.Error()))
 	} else {
-		counts = c
+		counts, countsOK = c, true
 	}
 	seatCounts, gaCounts, seatStats := tierInventory(counts)
 
@@ -588,7 +589,11 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 			tr.SellLimit = sellLimit[t.ID]
 		}
 		sc, gc := seatCounts[t.ID], gaCounts[t.ID]
-		tr.SeatCount, tr.GAUnitCount = &sc, &gc
+		// A failed count is not "owns nothing": the clients offer to remove
+		// a category only when both counters arrive as zero.
+		if countsOK {
+			tr.SeatCount, tr.GAUnitCount = &sc, &gc
+		}
 
 		// A category is SEATED exactly when it owns coordinate-bearing
 		// seats — the same rule gaquota.CategoryKind applies, derived here
