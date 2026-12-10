@@ -43,7 +43,9 @@ Windows host, Docker Desktop, bash allowlist, lint and format tooling, git hygie
   `GOLANGCI_LINT_CACHE=/tmp/golangci-cache go.exe run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest run ./apps/backend/...`
   The cache path MUST be absolute — a relative path (`.golangci-cache`) fails
   with "not an absolute path". Pin to `@latest` — CI uses the action's
-  `latest`; an older pin (v2.1.6) reports G115 false positives.
+  `latest`; an older pin (v2.1.6) reports G115 false positives. A new release
+  can turn Lint red on files nobody touched (v2.16.0, 2026-12-10: two gosec
+  G602): lint the whole tree with the version printed in the CI log.
 - **go on Windows**: `go.exe` works directly in bash without PATH tricks
   when the harness allowlist includes it. Prefer `go.exe <cmd>` over
   `cmd.exe /c "set PATH=...&& go <cmd>"` — the latter swallows output

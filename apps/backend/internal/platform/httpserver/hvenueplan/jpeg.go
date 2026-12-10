@@ -66,8 +66,8 @@ func stripJPEGMetadata(in []byte) (out []byte, orientation int, err error) {
 		payload := in[i+2 : i+segLen]
 		switch marker {
 		case markerAPP1:
-			if bytes.HasPrefix(payload, []byte("Exif\x00\x00")) {
-				if o := exifOrientation(payload[6:]); o > 0 && orientation == 0 {
+			if tiff, ok := bytes.CutPrefix(payload, []byte("Exif\x00\x00")); ok {
+				if o := exifOrientation(tiff); o > 0 && orientation == 0 {
 					orientation = o
 				}
 				if exifSlot < 0 {

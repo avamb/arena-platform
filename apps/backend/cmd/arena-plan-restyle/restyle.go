@@ -1558,18 +1558,16 @@ func buildHouse(g seating.Geometry, cats []seating.Category, decor string, scale
 			{si.minX, above, si.minX + w, above + size},
 			{si.maxX - w, above, si.maxX, above + size},
 		}
-		chosen := -1
-		for ci, c := range cands {
-			if free(c) && freeOfLabels(c) {
-				chosen = ci
+		c, found := cands[0], false
+		for _, cand := range cands {
+			if free(cand) && freeOfLabels(cand) {
+				c, found = cand, true
 				break
 			}
 		}
-		if chosen < 0 {
-			chosen = 0
+		if !found {
 			review = append(review, "sector title overlaps: "+si.name)
 		}
-		c := cands[chosen]
 		generated = append(generated, c)
 		secLabels[i].WriteString(textElem((c.x0+c.x1)/2, (c.y0+c.y1)/2, size, si.name))
 		secLabels[i].WriteByte('\n')
