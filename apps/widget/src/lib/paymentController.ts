@@ -194,6 +194,11 @@ function errorCode(err: unknown): string {
  */
 export function isCardDecline(err: StripeErrorLike | null | undefined): boolean {
   if (!err) return false;
+  // Checkout Elements `confirm()` (the API this widget uses) has no `type`:
+  // a refusal by the card or the bank is `code: 'paymentFailed'`, whatever
+  // `paymentFailed.declineCode` says (it may be absent or unknown). Anything
+  // else there is `code: null` and keeps the fallback below.
+  if ((err.code ?? '').toLowerCase() === 'paymentfailed') return true;
   // A known decline code wins whatever the type: a 3-D Secure failure comes
   // typed `invalid_request_error` (payment_intent_authentication_failure) and
   // is still the bank's answer, so the buyer stays on the form.

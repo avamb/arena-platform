@@ -241,8 +241,13 @@ test.describe('sales-link attribution', () => {
     const stored = await page.evaluate((k) => localStorage.getItem(k), STORAGE_KEY);
     expect(JSON.parse(stored!)).toMatchObject({ ref: 'x7k2qpm', utm_source: 'qr' });
 
-    // A later purchase from a clean address still carries that touch.
-    await page.evaluate(() => sessionStorage.clear());
+    // A later purchase from a clean address still carries that touch. The
+    // unpaid order's token is dropped from both stores (a new tab would
+    // otherwise resume the still-pending order, by design).
+    await page.evaluate(() => {
+      sessionStorage.clear();
+      for (const k of Object.keys(localStorage)) if (k.startsWith('arena_checkout_token')) localStorage.removeItem(k);
+    });
     await buyTwoTickets(page, '');
     await expect.poll(() => starts.length).toBe(1);
     expect(starts[0]!['attribution']).toMatchObject({ ref: 'x7k2qpm', utm_source: 'qr' });

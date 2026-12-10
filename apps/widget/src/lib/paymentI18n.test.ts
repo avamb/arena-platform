@@ -83,6 +83,16 @@ describe('decline groups', () => {
     expect(declineGroup({})).toBe('other');
   });
 
+  it('reads the Checkout Elements shape: paymentFailed.declineCode', () => {
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: 'insufficient_funds' } })).toBe('no_funds');
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: 'stolen_card' } })).toBe('bank_declined');
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: 'incorrect_cvc' } })).toBe('input_error');
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: 'generic_decline' } })).toBe('bank_declined');
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: 'some_new_code' } })).toBe('other');
+    expect(declineGroup({ code: 'paymentFailed', paymentFailed: { declineCode: null } })).toBe('other');
+    expect(declineGroup({ code: null })).toBe('other');
+  });
+
   it('has a distinct sentence for each group', () => {
     const s = PAYMENT_I18N.en!;
     const texts = (['no_funds', 'bank_declined', 'input_error', 'auth_failed', 'other'] as const).map((g) =>

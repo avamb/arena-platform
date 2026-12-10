@@ -54,3 +54,59 @@ describe('paid order panel', () => {
     }
   });
 });
+
+// A pending order seen after Back, a restored tab or a return without payment
+// was an endless "Processing your order…" spinner with no way on or out.
+describe('pending order that is not paid yet', () => {
+  it('offers "Continue payment" and "Cancel and choose seats", without a spinner', () => {
+    expect(orderStatusSource).toContain('data-testid="order-unpaid"');
+    expect(orderStatusSource).toContain('{t.unpaid_continue}');
+    expect(orderStatusSource).toContain('data-testid="choose-other-seats"');
+    const unpaid = orderStatusSource.slice(
+      orderStatusSource.indexOf('data-testid="order-unpaid"'),
+      orderStatusSource.indexOf("{:else if status.status === 'pending'}"),
+    );
+    expect(unpaid).not.toContain('spinner');
+  });
+
+  it('never on a status-only widget, and the pending status keeps being asked', () => {
+    expect(widgetSource).toContain('unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}');
+    expect(widgetSource).toContain('onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}');
+    expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*cancelOrderOnLeave\(leaving, resolvedApiBase\)/);
+    expect(widgetSource).toContain('PENDING_POLL_MS');
+  });
+
+  it('a token from a closed tab is resumed only while the order is pending', () => {
+    expect(widgetSource).toMatch(/function resumeFromOtherTab[\s\S]*s\.status === 'pending'[\s\S]*=== 404 \? 'drop' : 'keep'[\s\S]*clearDurableCheckoutToken\(normFeedToken, tokenScope\)/);
+    expect(widgetSource).toMatch(/function forgetCheckoutToken\(\): void \{[\s\S]*?clearDurableCheckoutToken\(normFeedToken, tokenScope\)/);
+  });
+
+  it('a cancel goes back to the picker only on "cancelled", from the unpaid view and from the payment screen', () => {
+    expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, hold !== null\)/);
+    expect(widgetSource).toMatch(/function backToCart[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, true\)[\s\S]*?answer === 'cancelled'\) handleRetry\(\)/);
+    expect(widgetSource).toContain("answer === 'in_progress' ? t.unpaid_payment_open");
+    // Back to the contacts with a hold: the token is dropped only after "cancelled".
+    const contacts = widgetSource.slice(
+      widgetSource.indexOf('function backToContacts'),
+      widgetSource.indexOf('function backToCart'),
+    );
+    expect(contacts).toContain('cancelUnpaidOrder(leaving, resolvedApiBase, true)');
+    expect(contacts).not.toContain('postCheckoutCancel');
+    const beforeAnswer = contacts.slice(0, contacts.indexOf("answer === 'cancelled'"));
+    expect(beforeAnswer).not.toContain('forgetCheckoutToken()');
+    expect(beforeAnswer).not.toContain('checkoutToken = null');
+    expect(contacts).toMatch(/answer === 'cancelled'\) \{[\s\S]*?forgetCheckoutToken\(\)[\s\S]*?cartSheetOpen = true/);
+    expect(contacts).toMatch(/answer === 'status'\) \{\s*void finishPayment\(\)/);
+    expect(widgetSource).toContain('announceOnce(`paid:${token}`)');
+  });
+
+  it('localizes the new words in every supported locale', () => {
+    for (const key of ['unpaid_title', 'unpaid_note', 'unpaid_continue', 'unpaid_choose_seats', 'unpaid_payment_open'] as const) {
+      for (const locale of SUPPORTED_LOCALES) {
+        const label = CHECKOUT_I18N[locale]?.[key];
+        expect(label, `${key} missing for ${locale}`).toBeTruthy();
+        if (locale !== 'en') expect(label, `${key} not translated for ${locale}`).not.toBe(CHECKOUT_I18N.en[key]);
+      }
+    }
+  });
+});

@@ -27,3 +27,34 @@ export async function cancelOrderOnLeave(
     return 'picker';
   }
 }
+
+/**
+ * What a cancel of an unpaid order answered, read strictly:
+ *  - `cancelled`: the order is closed, the buyer may choose again;
+ *  - `status`: the order is in another state (paid above all): show its status,
+ *    never the picker;
+ *  - `in_progress`: 409, the payment page is still open (a Stripe hosted page
+ *    always answers so until it expires): keep the token and stay;
+ *  - `error`: nothing is known: keep the token and stay.
+ */
+export type CancelAnswer = 'cancelled' | 'status' | 'in_progress' | 'error';
+
+export async function cancelUnpaidOrder(
+  checkoutToken: string,
+  apiBase: string,
+  keepHold: boolean,
+  cancel: (
+    token: string,
+    base: string,
+    opts: { keepalive?: boolean; keepHold?: boolean },
+  ) => Promise<CheckoutCancelResponse | null> = postCheckoutCancel,
+): Promise<CancelAnswer> {
+  try {
+    const res = await cancel(checkoutToken, apiBase, keepHold ? { keepalive: true, keepHold: true } : { keepalive: true });
+    if (res?.status === 'cancelled') return 'cancelled';
+    return 'status';
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) return 'in_progress';
+    return 'error';
+  }
+}

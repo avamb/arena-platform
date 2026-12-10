@@ -11,6 +11,11 @@ import {
   restoreCheckoutToken,
   clearCheckoutToken,
   checkoutTokenKey,
+  saveDurableCheckoutToken,
+  durableCheckoutTokenKey,
+  restoreDurableCheckoutToken,
+  clearDurableCheckoutToken,
+  DURABLE_CHECKOUT_TOKEN_MAX_AGE_MS,
   totalSelectionCount,
   buildGaItems,
   buildCartFromSelection,
@@ -140,6 +145,42 @@ describe('storage helpers', () => {
 
   beforeEach(() => {
     storage = makeMockStorage();
+  });
+
+  // A closed tab loses sessionStorage: a time-limited copy in localStorage
+  // lets a new tab find the unfinished order.
+  it('the durable copy is read back within the time limit, keyed by feed and scope', () => {
+    saveDurableCheckoutToken('tok-d', 'feed-1', 'event-a', storage, 1_000);
+    expect(storage.getItem(durableCheckoutTokenKey('feed-1', 'event-a'))).toContain('tok-d');
+    expect(restoreDurableCheckoutToken('feed-1', 'event-a', storage, 1_000 + 59 * 60_000)).toBe('tok-d');
+    expect(restoreDurableCheckoutToken('feed-1', 'event-b', storage, 1_000)).toBeNull();
+    expect(restoreDurableCheckoutToken('feed-2', 'event-a', storage, 1_000)).toBeNull();
+  });
+
+  // An embed with no event or session id has an empty scope: two feeds on one
+  // origin must still not share the copy.
+  it('unscoped embeds of two feeds keep separate copies', () => {
+    saveDurableCheckoutToken('tok-1', 'feed-1', '', storage, 0);
+    saveDurableCheckoutToken('tok-2', 'feed-2', '', storage, 0);
+    expect(restoreDurableCheckoutToken('feed-1', '', storage, 0)).toBe('tok-1');
+    expect(restoreDurableCheckoutToken('feed-2', '', storage, 0)).toBe('tok-2');
+  });
+
+  it('an old durable copy is dropped, and so is a broken one', () => {
+    saveDurableCheckoutToken('tok-old', 'f', 'event-a', storage, 0);
+    expect(restoreDurableCheckoutToken('f', 'event-a', storage, DURABLE_CHECKOUT_TOKEN_MAX_AGE_MS + 1)).toBeNull();
+    expect(storage.getItem(durableCheckoutTokenKey('f', 'event-a'))).toBeNull();
+    storage.setItem(durableCheckoutTokenKey('f', 'event-a'), 'not json');
+    expect(restoreDurableCheckoutToken('f', 'event-a', storage, 0)).toBeNull();
+    expect(storage.getItem(durableCheckoutTokenKey('f', 'event-a'))).toBeNull();
+  });
+
+  it('clearDurableCheckoutToken removes the copy; no storage is a no-op', () => {
+    saveDurableCheckoutToken('tok-c', 'f', 'event-a', storage, 0);
+    clearDurableCheckoutToken('f', 'event-a', storage);
+    expect(restoreDurableCheckoutToken('f', 'event-a', storage, 0)).toBeNull();
+    expect(() => saveDurableCheckoutToken('x', 'f', 'e', null)).not.toThrow();
+    expect(restoreDurableCheckoutToken('f', 'e', null)).toBeNull();
   });
 
   it('restoreCheckoutToken returns null when nothing is stored', () => {

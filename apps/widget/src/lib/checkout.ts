@@ -817,6 +817,16 @@ export interface CheckoutI18nStrings {
   recover_label: string;
   /** CTA label sending a buyer back to the unfinished hosted payment page. */
   continue_to_payment: string;
+  /** Pending order seen after Back, a restored tab or a return without payment: title (no spinner). */
+  unpaid_title: string;
+  /** Line under that title. */
+  unpaid_note: string;
+  /** Link back to the open payment page of that order. */
+  unpaid_continue: string;
+  /** Cancels the unpaid order and shows the picker again. */
+  unpaid_choose_seats: string;
+  /** The cancel was refused (409): the payment page of this order is still open. */
+  unpaid_payment_open: string;
   /** Label on the date chip of a cancelled session. */
   session_cancelled: string;
   /** Notice shown instead of the picker when the selected date was cancelled. */
@@ -947,6 +957,11 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     retry_label: 'Try again',
     recover_label: 'Reclaim seats',
     continue_to_payment: 'Continue to payment',
+    unpaid_title: 'Your order is not paid yet',
+    unpaid_note: 'You can continue the payment, or cancel the order and choose again.',
+    unpaid_continue: 'Continue payment',
+    unpaid_choose_seats: 'Cancel and choose seats',
+    unpaid_payment_open: 'The payment page of this order is still open. Finish the payment there, or wait until it closes and try again.',
     session_cancelled: 'Cancelled',
     session_cancelled_notice: 'This date has been cancelled.',
     download_pdf: 'Download PDF',
@@ -1024,6 +1039,11 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     retry_label: 'Попробовать снова',
     recover_label: 'Восстановить бронирование',
     continue_to_payment: 'Перейти к оплате',
+    unpaid_title: 'Заказ ещё не оплачен',
+    unpaid_note: 'Можно продолжить оплату или отменить заказ и выбрать заново.',
+    unpaid_continue: 'Продолжить оплату',
+    unpaid_choose_seats: 'Отменить и выбрать места',
+    unpaid_payment_open: 'Страница оплаты этого заказа ещё открыта. Завершите оплату там или дождитесь, пока она закроется, и попробуйте снова.',
     session_cancelled: 'Отменено',
     session_cancelled_notice: 'Эта дата отменена.',
     download_pdf: 'Скачать PDF',
@@ -1102,6 +1122,11 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     retry_label: 'Zkusit znovu',
     recover_label: 'Obnovit rezervaci',
     continue_to_payment: 'Pokračovat k platbě',
+    unpaid_title: 'Objednávka zatím není zaplacena',
+    unpaid_note: 'Můžete pokračovat v platbě, nebo objednávku zrušit a vybrat znovu.',
+    unpaid_continue: 'Pokračovat v platbě',
+    unpaid_choose_seats: 'Zrušit a vybrat místa',
+    unpaid_payment_open: 'Platební stránka této objednávky je stále otevřená. Dokončete platbu tam, nebo počkejte, až se zavře, a zkuste to znovu.',
     session_cancelled: 'Zrušeno',
     session_cancelled_notice: 'Tento termín byl zrušen.',
     download_pdf: 'Stáhnout PDF',
@@ -1180,6 +1205,11 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     retry_label: 'נסה שוב',
     recover_label: 'שחזר הזמנה',
     continue_to_payment: 'המשך לתשלום',
+    unpaid_title: 'ההזמנה עדיין לא שולמה',
+    unpaid_note: 'אפשר להמשיך בתשלום, או לבטל את ההזמנה ולבחור מחדש.',
+    unpaid_continue: 'להמשיך בתשלום',
+    unpaid_choose_seats: 'לבטל ולבחור מקומות',
+    unpaid_payment_open: 'דף התשלום של ההזמנה עדיין פתוח. השלימו שם את התשלום, או המתינו עד שייסגר ונסו שוב.',
     session_cancelled: 'בוטל',
     session_cancelled_notice: 'המועד הזה בוטל.',
     download_pdf: 'הורד PDF',
@@ -1257,6 +1287,11 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     retry_label: 'Intentarlo de nuevo',
     recover_label: 'Recuperar los asientos',
     continue_to_payment: 'Continuar al pago',
+    unpaid_title: 'Tu pedido aún no está pagado',
+    unpaid_note: 'Puedes continuar con el pago, o cancelar el pedido y elegir de nuevo.',
+    unpaid_continue: 'Continuar el pago',
+    unpaid_choose_seats: 'Cancelar y elegir asientos',
+    unpaid_payment_open: 'La página de pago de este pedido sigue abierta. Termina el pago allí, o espera a que se cierre y vuelve a intentarlo.',
     session_cancelled: 'Cancelada',
     session_cancelled_notice: 'Esta fecha ha sido cancelada.',
     download_pdf: 'Descargar PDF',
