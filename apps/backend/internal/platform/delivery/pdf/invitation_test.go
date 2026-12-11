@@ -35,7 +35,7 @@ func TestInvitation_PrintsTheWordInEveryLocaleAndTheSameCodesAsATicket(t *testin
 			if err != nil {
 				t.Fatalf("Render: %v", err)
 			}
-			if !bytes.Contains(out, pdfText(word)) {
+			if !bytes.Contains(out, pdfText(visualText(word, dirAuto))) {
 				t.Errorf("the invitation PDF does not print %q in the Price cell", word)
 			}
 			// The barcode's human-readable digit groups: lead digit, then 6 + 6.
