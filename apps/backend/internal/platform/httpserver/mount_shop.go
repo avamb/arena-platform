@@ -239,6 +239,19 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		// it carries the refund permissions and the password check as well.
 		pr.Post(base+"/orders/{order_id}/resolve", s.orgGated(s.shopOrders(h.HandleResolveOrder)))
 	})
+	r.Group(func(pr chi.Router) {
+		// The goods an event sells with its tickets (spec 71 section 5): an
+		// event setting that names shop products, so the same role needs
+		// event.update and shop.read. The handler ties {event_id} to
+		// {org_id}. GET also answers without the module (it reports why the
+		// offers cannot sell); a change needs the module today.
+		s.applyAuth(pr, "event.update", "events")
+		pr.Use(s.orgScoped("shop.read"))
+		pr.Use(permissions.RequirePermission(s.perms, "shop.read", "shop"))
+		const offers = "/organizations/{org_id}/events/{event_id}/shop-offers"
+		pr.Get(offers, s.orgGated(h.HandleGetEventOffers))
+		pr.Put(offers, s.orgGated(s.shopFull(h.HandlePutEventOffers)))
+	})
 }
 
 // shopFull lets a shop route through only while the organization has the

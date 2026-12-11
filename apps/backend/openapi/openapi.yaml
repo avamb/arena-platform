@@ -32531,6 +32531,223 @@ components:
             format: uuid
             description: A variant id.
 
+    EventShopOffers:
+      type: object
+      description: The shop products an event sells with its tickets (spec 71), as the organizer sees them.
+      required: [version, offers, currency]
+      properties:
+        version:
+          type: string
+          description: Opaque version of the list (also the `ETag`); send it back in `If-Match` to change the list. `"0.0"` for an empty list.
+        offers:
+          type: array
+          description: The offers in display order; `[]` when none.
+          items:
+            $ref: "#/components/schemas/EventShopOffer"
+        currency:
+          type: string
+          description: The shop's currency (ISO 4217); variant prices are in its minor units.
+
+    EventShopOffer:
+      type: object
+      description: One product the event offers in its ticket cart.
+      required: [product_id, position, max_per_order, cutoff_minutes, product, variants, sellable, unsellable_reason]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: The shop product.
+        position:
+          type: integer
+          format: int32
+          description: Display order, from 0.
+        max_per_order:
+          type: integer
+          format: int32
+          description: How many units of the product one order may hold (1-99).
+        cutoff_minutes:
+          type: integer
+          format: int32
+          description: How many minutes before each session starts the product stops selling for that session (0-43200).
+        product:
+          description: The product's card.
+          allOf:
+            - $ref: "#/components/schemas/EventShopOfferProduct"
+        variants:
+          type: array
+          description: The product's live variants in order.
+          items:
+            $ref: "#/components/schemas/EventShopOfferVariant"
+        sellable:
+          type: boolean
+          description: True when the offer can sell now (`unsellable_reason` is null).
+        unsellable_reason:
+          type: [string, "null"]
+          enum: [product_archived, product_not_physical, out_of_stock, shop_disabled, module_closed, currency_mismatch]
+          description: |
+            Why the offer cannot sell now, null when it can: `module_closed` (the shop
+            module is not connected today), `shop_disabled` (the storefront is closed),
+            `currency_mismatch` (a session of the event is sold in another currency),
+            `product_archived` (the product is archived, a draft or deleted),
+            `product_not_physical` (the product is digital or a service), `out_of_stock`
+            (no variant has stock). The first reason that applies, in this order.
+
+    EventShopOfferProduct:
+      type: object
+      description: The card of an offered product.
+      required: [title, slug, status, kind, image]
+      properties:
+        title:
+          type: string
+          description: Product title.
+        slug:
+          type: string
+          description: Storefront address of the product.
+        status:
+          type: string
+          description: "`draft`, `active` or `archived` (a deleted product reads `archived`)."
+        kind:
+          type: string
+          description: "`physical`, `digital` or `service`."
+        image:
+          type: [string, "null"]
+          description: Signed URL of the product's first picture, null when it has none.
+
+    EventShopOfferVariant:
+      type: object
+      description: A variant of an offered product.
+      required: [id, title, price_minor, available]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The variant.
+        title:
+          type: string
+          description: Variant title.
+        price_minor:
+          type: integer
+          format: int64
+          description: Price in minor units of the shop's currency.
+        available:
+          type: integer
+          description: What the variant can still sell (stock minus pending holds); -1 when it does not track stock.
+
+    EventShopOffersReplaceRequest:
+      type: object
+      description: The complete offers list of an event.
+      required: [offers]
+      properties:
+        offers:
+          type: array
+          maxItems: 20
+          description: The offers in display order (the array order is the position); `[]` removes every offer.
+          items:
+            $ref: "#/components/schemas/EventShopOfferInput"
+        version:
+          type: [string, "null"]
+          description: The list's version the editor loaded, used when the `If-Match` header is absent.
+
+    EventShopOfferInput:
+      type: object
+      description: One offer of a replace request.
+      required: [product_id]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: An active physical product of the organization's shop.
+        max_per_order:
+          type: [integer, "null"]
+          description: Units of the product one order may hold, 1-99; absent or null is 6.
+        cutoff_minutes:
+          type: [integer, "null"]
+          description: Minutes before each session starts when the product stops selling, 0-43200 (30 days); absent or null is 1440 (24 hours).
+
+    PublicShopOffers:
+      type: object
+      description: The goods a buyer may add to the ticket cart of an event (spec 71).
+      required: [age_gate_min_age, currency, items]
+      properties:
+        age_gate_min_age:
+          type: [integer, "null"]
+          description: The shop's age gate (the buyer confirms this age before buying goods), null for none.
+        currency:
+          type: string
+          description: Currency of the prices (ISO 4217), the currency of the event's tickets.
+        items:
+          type: array
+          description: The products in display order; never empty (the block is null instead).
+          items:
+            $ref: "#/components/schemas/PublicShopOfferItem"
+
+    PublicShopOfferItem:
+      type: object
+      description: A product a buyer may add to the ticket cart.
+      required: [product_id, title, description, image_url, max_per_order, variants, sessions]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: The shop product.
+        title:
+          type: string
+          description: Product title.
+        description:
+          type: string
+          description: Short plain-text description (up to 300 characters), "" when none.
+        image_url:
+          type: [string, "null"]
+          description: URL of the product's first picture at 640 pixels wide (`/v1/media-files/{id}?w=640`, signed), null when it has none.
+        max_per_order:
+          type: integer
+          format: int32
+          description: How many units of the product one order may hold.
+        variants:
+          type: array
+          description: The variants that have stock, in order; never empty.
+          items:
+            $ref: "#/components/schemas/PublicShopOfferVariant"
+        sessions:
+          type: array
+          description: The sessions of the event this product can be ordered for now (the goods are handed over at the session); never empty.
+          items:
+            $ref: "#/components/schemas/PublicShopOfferSession"
+
+    PublicShopOfferVariant:
+      type: object
+      description: A variant a buyer may pick.
+      required: [id, title, price_minor, available]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The variant.
+        title:
+          type: string
+          description: Variant title.
+        price_minor:
+          type: integer
+          format: int64
+          description: Price in minor units of `currency`.
+        available:
+          type: integer
+          description: Units left, 1-10; 10 means "10 or more" (the exact stock is never shown).
+
+    PublicShopOfferSession:
+      type: object
+      description: A session a product can still be ordered for.
+      required: [session_id, order_until]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: The session.
+        order_until:
+          type: string
+          format: date-time
+          description: The last moment the product can be ordered for this session (its start minus the offer's cutoff).
+
     ShopImageAddRequest:
       type: object
       description: A picture to attach.
@@ -64217,6 +64434,17 @@ paths:
                         required: [materials, venues]
                         description: Fields added to the event on this route.
                         properties:
+                          shop_offers:
+                            description: |
+                              The organizer's goods a buyer may add to the ticket cart
+                              (spec 71), null unless the step is available: the storefront
+                              is open, the shop module is connected today, the feed's sales
+                              channel is not merchant of record, the shop's currency is the
+                              event's, and at least one product has stock and a session that
+                              is on sale now and before the product's order deadline.
+                            oneOf:
+                              - $ref: "#/components/schemas/PublicShopOffers"
+                              - type: "null"
                           venues:
                             type: array
                             description: |
@@ -83814,6 +84042,198 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
           description: Caller lacks the `shop.manage` permission or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`shop.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/events/{event_id}/shop-offers:
+    get:
+      operationId: getEventShopOffers
+      summary: List the shop products an event sells with its tickets
+      description: |
+        The products of the organization's shop that the event offers in its
+        ticket cart (spec 71), in display order, with their variants and stock,
+        and for each one whether it can sell now and, if not, why. Also answers
+        while the shop module is not connected (the reason is then
+        `module_closed`). The answer's `version` is also sent as the `ETag`
+        header; send it back in `If-Match` to change the list.
+
+        Requires JWT or API key + the `event.update` AND `shop.read` permissions
+        in the organization, and membership of the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: UUID of the event (an event of another organization answers 404).
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The event's offers.
+          headers:
+            ETag:
+              description: The list's `version` in double quotes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventShopOffers"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks the `event.update` or the `shop.read` permission or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such event in this organization (`event.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`shop.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: replaceEventShopOffers
+      summary: Replace the shop products an event sells with its tickets
+      description: |
+        Makes the event's offers exactly the list sent, in its order (at most
+        20, a product once). Every product must be an active physical product of
+        the organization's shop, and the shop's currency must be the currency of
+        every session of the event that is not cancelled. An empty list removes
+        every offer. The change is refused unless `If-Match` (or the body's
+        `version`) carries the list's current version, so a colleague's change
+        made meanwhile is never overwritten.
+
+        Requires JWT or API key + the `event.update` AND `shop.read` permissions
+        in the organization, membership of the organization and the shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: UUID of the event (an event of another organization answers 404).
+          schema:
+            type: string
+            format: uuid
+        - name: If-Match
+          in: header
+          required: false
+          description: The `version` (or `ETag`) of the list the editor loaded. Required unless the body carries `version`.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventShopOffersReplaceRequest"
+      responses:
+        "200":
+          description: The event's offers after the change.
+          headers:
+            ETag:
+              description: The list's new `version` in double quotes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventShopOffers"
+        "400":
+          description: The body is not valid JSON for this route, `offers` is missing or a `product_id` is not a UUID (`shop.invalid_body`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks the `event.update` or the `shop.read` permission or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such event in this organization (`event.not_found`), or `shop.module_not_enabled` when the organization does not have the shop module today.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The list changed since the editor loaded it (`event_shop.changed`, details carry the current `version`); nothing was applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: |
+            The list is refused: more than 20 offers (`event_shop.too_many_offers`), a
+            product twice (`event_shop.duplicate_product`), a `max_per_order` or
+            `cutoff_minutes` out of range (`event_shop.invalid_max_per_order`,
+            `event_shop.invalid_cutoff`), a product that is not an active physical
+            product of this shop (`event_shop.product_not_allowed`, details carry
+            `product_id` and `reason`), or the shop's currency differs from the
+            event's (`event_shop.currency_mismatch`, details carry `shop_currency`
+            and `session_currencies`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "428":
+          description: Neither `If-Match` nor the body's `version` was sent (`event_shop.version_required`).
           content:
             application/json:
               schema:
