@@ -113,6 +113,10 @@ type tierResponse struct {
 	// ticket of the same session; its free places do not keep the session
 	// on sale (migration 0197).
 	IsAddon bool `json:"is_addon"`
+	// Admits is false for a category whose tickets do not admit: goods
+	// handed over by the ticket's barcode (migration 0238). Only an add-on
+	// category may be one.
+	Admits bool `json:"admits"`
 }
 
 // TierResponse is the exported alias of tierResponse for use by the httpserver
@@ -137,6 +141,7 @@ func tierFromRow(t gen.TicketTierRow) tierResponse {
 		Capacity:    t.Capacity,
 		SortOrder:   t.SortOrder,
 		IsOpen:      t.IsOpen,
+		Admits:      true,
 		CreatedAt:   t.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:   t.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -174,6 +179,9 @@ type createTierRequest struct {
 	Color optionalString `json:"color"`
 	// IsAddon marks an add-on category (migration 0197).
 	IsAddon bool `json:"is_addon"`
+	// Admits false makes a category whose tickets do not admit (migration
+	// 0238); it needs IsAddon. Absent = admits.
+	Admits *bool `json:"admits"`
 }
 
 func (h *Handler) HandleCreateTier(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +309,10 @@ func (h *Handler) HandleCreateTier(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if req.Admits != nil && !*req.Admits && !req.IsAddon {
+		writeAdmitsRequiresAddon(w, r)
+		return
+	}
 
 	// The session must be this organization's (after the cheap 400s above).
 	if !h.requireSessionInOrg(w, r, sessionID, orgID) {
@@ -373,10 +385,8 @@ func (h *Handler) HandleCreateTier(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if req.IsAddon {
-			if err := txq.SetTicketTierAddon(ctx, row.ID, true); err != nil {
-				return err
-			}
+		if err := txq.SetTicketTierFlags(ctx, row.ID, newTierAddonFlag(req.IsAddon), req.Admits); err != nil {
+			return err
 		}
 		if quantity <= 0 {
 			// No quantity and none derivable: the tier is a pure pricing /
@@ -408,6 +418,10 @@ func (h *Handler) HandleCreateTier(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(
 				"session.not_found", "session not found", r,
 			))
+			return
+		}
+		if gen.IsTierAdmitsRequiresAddon(err) {
+			writeAdmitsRequiresAddon(w, r)
 			return
 		}
 		h.logger.Error("tier: insert failed", slog.String("error", err.Error()))
@@ -566,6 +580,17 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 	if addonErr != nil {
 		h.logger.Warn("tier: add-on flags failed (non-fatal)", slog.String("error", addonErr.Error()))
 	}
+	// Unlike the counters, a failed admits read fails the list: a client that
+	// edits from it (the bot) would send the wrong "admits" back and let
+	// goods admit at the gate again.
+	goods, goodsErr := h.tierQueries.ListNonAdmittingTierIDsBySessions(ctx, []uuid.UUID{sessionID})
+	if goodsErr != nil {
+		h.logger.Error("tier: admits flags failed", slog.String("error", goodsErr.Error()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"tier.list_failed", "failed to list ticket tiers", r,
+		))
+		return
+	}
 
 	result := make([]tierResponse, 0, len(rows))
 	for _, t := range rows {
@@ -575,6 +600,7 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 			tr.Color = &cc
 		}
 		tr.IsAddon = addons[t.ID]
+		tr.Admits = !goods[t.ID]
 		if eff, ok := effective[t.ID]; ok && effErr == nil {
 			amount := eff.Amount
 			tr.CurrentPrice = &amount
@@ -746,6 +772,10 @@ type updateTierRequest struct {
 	// IsAddon marks or unmarks an add-on category (migration 0197);
 	// omitting the key leaves the flag alone.
 	IsAddon *bool `json:"is_addon"`
+	// Admits false makes the category's tickets goods that do not admit,
+	// true makes them admit again (migration 0238); omitting the key leaves
+	// the flag alone. A category that does not admit must be an add-on.
+	Admits *bool `json:"admits"`
 }
 
 func (h *Handler) HandleUpdateTier(w http.ResponseWriter, r *http.Request) {
@@ -906,6 +936,7 @@ func (h *Handler) HandleUpdateTier(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	admitsBefore := h.tierAdmits(ctx, tierID, req.Admits)
 	var updated gen.TicketTierRow
 	err = gaquota.InTx(ctx, h.pool, h.tierQueries, func(txq *gen.Queries) error {
 		// An explicit `capacity: null` is a request to CLEAR the quantity,
@@ -962,10 +993,8 @@ func (h *Handler) HandleUpdateTier(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		if req.IsAddon != nil {
-			if err := txq.SetTicketTierAddon(ctx, tierID, *req.IsAddon); err != nil {
-				return err
-			}
+		if err := txq.SetTicketTierFlags(ctx, tierID, req.IsAddon, req.Admits); err != nil {
+			return err
 		}
 		if req.IsOpen != nil && *req.IsOpen != row.IsOpen {
 			if err := gaquota.SetOpen(ctx, txq, sessionID, tierID, *req.IsOpen); err != nil {
@@ -1028,6 +1057,9 @@ func (h *Handler) HandleUpdateTier(w http.ResponseWriter, r *http.Request) {
 			h.logger.Error("tier: price audit write failed — price change is NOT in the audit log",
 				slog.String("tier_id", tierID.String()), slog.String("error", err.Error()))
 		}
+	}
+	if admitsBefore != nil && *admitsBefore != *req.Admits {
+		h.auditAdmitsChange(ctx, r, sessionID, updated, *admitsBefore, *req.Admits)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1133,6 +1165,9 @@ func parseOptionalTime(
 func writeQuotaError(w http.ResponseWriter, r *http.Request, err error) bool {
 	var belowUsed *gaquota.BelowUsedError
 	switch {
+	case gen.IsTierAdmitsRequiresAddon(err):
+		writeAdmitsRequiresAddon(w, r)
+		return true
 	case errors.Is(err, errQuantityRequired):
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"tier.capacity_required",
