@@ -845,6 +845,13 @@ func (e *Engine) applyStatus(ctx context.Context, id uuid.UUID, pay Payment, res
 		}
 		if cur.State != StateProviderPending {
 			updated = cur
+			if cur.State == StateSucceeded && res.Status == payments.RefundSucceeded &&
+				deref(cur.RequestedBy) == "provider_dashboard" {
+				// A repeated event of a dashboard refund: the shop order is
+				// recomputed from the payment's refunds, so nothing doubles
+				// and an order that did not follow the refund catches up.
+				return e.projectPaymentTx(ctx, tx, pay)
+			}
 			return nil
 		}
 		var sql string
