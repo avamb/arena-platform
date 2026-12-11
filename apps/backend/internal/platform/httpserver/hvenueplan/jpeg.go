@@ -67,7 +67,7 @@ func stripJPEGMetadata(in []byte) (out []byte, orientation int, err error) {
 		switch marker {
 		case markerAPP1:
 			if bytes.HasPrefix(payload, []byte("Exif\x00\x00")) {
-				if o := exifOrientation(payload[6:]); o > 0 && orientation == 0 {
+				if o := exifOrientation(payload[6:]); o > 0 && orientation == 0 { //nolint:gosec // G602: HasPrefix guarantees six bytes
 					orientation = o
 				}
 				if exifSlot < 0 {
