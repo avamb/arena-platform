@@ -32,6 +32,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ratelimit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/redissession"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesfunnel"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/textformat"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/venueplan"
 )
@@ -98,6 +99,7 @@ type Server struct {
 	analytics             *analytics.Writer   // product analytics buffer, one per process, built on first use (mount_analytics.go)
 	analyticsMu           sync.Mutex          // guards analytics and analyticsClosed
 	analyticsClosed       bool
+	scannerHub            *scannerapp.Hub        // hint sockets of the scanner app, one per process (mount_scanner_ws.go)
 	brevoWebhookRL        *publicFeedRateLimiter // per-IP limit of the Brevo delivery-status webhook
 	sessionQueries        *gen.Queries
 	gdprQueries           *gen.Queries

@@ -316,6 +316,11 @@ export const API = {
   eventContact: { method: "PUT", path: "/v1/organizations/{org_id}/events/{event_id}/contact" },
   // V1: the organizer's private VIP mark of a ticket (never printed, never mailed).
   ticketVip: { method: "PATCH", path: "/v1/organizations/{org_id}/tickets/{ticket_id}/vip" },
+  // The message the door controller sees at a scan. The message of a ticket replaces the message of its order.
+  orderScannerMessage: { method: "GET", path: "/v1/organizations/{org_id}/orders/{order_id}/scanner-message" },
+  orderScannerMessageSave: { method: "PUT", path: "/v1/organizations/{org_id}/orders/{order_id}/scanner-message" },
+  ticketScannerMessage: { method: "GET", path: "/v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message" },
+  ticketScannerMessageSave: { method: "PUT", path: "/v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message" },
   // 2-3: statistics of the event's hosted page (page views, video plays, partner clicks).
   eventPageStats: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/page-stats" },
   eventPageStatsCsv: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/page-stats.csv" },

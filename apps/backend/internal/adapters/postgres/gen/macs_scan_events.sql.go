@@ -100,6 +100,8 @@ type MACSScanTicketRow struct {
 	Status         string     `json:"status"`
 	UsedAt         *time.Time `json:"used_at"`
 	SystemTicketID int64      `json:"system_ticket_id"`
+	// VIP is tickets.vip, carried on the v1.ticket.scanned event.
+	VIP bool `json:"vip"`
 	// BarcodeRevoked is set only by ResolveMACSScanTicketByBarcode: the code
 	// MACS sent was taken back (spec 63, R-1).
 	BarcodeRevoked bool `json:"barcode_revoked"`
@@ -108,13 +110,13 @@ type MACSScanTicketRow struct {
 func scanMACSScanTicketRow(row pgx.Row) (MACSScanTicketRow, error) {
 	var r MACSScanTicketRow
 	err := row.Scan(&r.TicketID, &r.SessionID, &r.EventID, &r.OrgID,
-		&r.Status, &r.UsedAt, &r.SystemTicketID)
+		&r.Status, &r.UsedAt, &r.SystemTicketID, &r.VIP)
 	return r, err
 }
 
 const resolveMACSScanTicketBySystemID = `-- name: ResolveMACSScanTicketBySystemID :one
 SELECT t.id, t.session_id, s.event_id, e.org_id, t.status, t.used_at,
-       t.system_ticket_id
+       t.system_ticket_id, t.vip
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 JOIN   events   e ON e.id = s.event_id
@@ -132,7 +134,7 @@ func (q *Queries) ResolveMACSScanTicketBySystemID(ctx context.Context, systemTic
 
 const resolveMACSScanTicketByBarcode = `-- name: ResolveMACSScanTicketByBarcode :one
 SELECT t.id, t.session_id, s.event_id, e.org_id, t.status, t.used_at,
-       t.system_ticket_id, (b.status = 'revoked') AS barcode_revoked
+       t.system_ticket_id, t.vip, (b.status = 'revoked') AS barcode_revoked
 FROM   barcodes b
 JOIN   tickets  t ON t.id = b.ticket_id
 JOIN   sessions s ON s.id = t.session_id
@@ -153,6 +155,6 @@ func (q *Queries) ResolveMACSScanTicketByBarcode(ctx context.Context, barcode st
 	var r MACSScanTicketRow
 	err := q.db.QueryRow(ctx, resolveMACSScanTicketByBarcode, barcode, orgID).Scan(
 		&r.TicketID, &r.SessionID, &r.EventID, &r.OrgID,
-		&r.Status, &r.UsedAt, &r.SystemTicketID, &r.BarcodeRevoked)
+		&r.Status, &r.UsedAt, &r.SystemTicketID, &r.VIP, &r.BarcodeRevoked)
 	return r, err
 }

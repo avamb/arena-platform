@@ -108,7 +108,7 @@ func (it screenItem) label() string {
 var helpItemIDs = []string{
 	"el.filters", "el.search", "el.event", "el.paging", "el.clear",
 	"ec.publish", "ec.link", "ec.s", "ec.e", "ec.p", "ec.m",
-	"gs.summary", "gs.orders", "gs.guests", "gs.csv", "gs.dates", "gs.shop",
+	"gs.summary", "gs.orders", "gs.guests", "gs.controllers", "gs.csv", "gs.dates", "gs.shop",
 	"eo.add", "eo.offer",
 	"ge.edit", "ge.sessions", "ge.cat", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series",
 	"tr.lang", "tr.machine",

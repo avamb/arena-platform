@@ -4129,6 +4129,57 @@ other = "⭐ Marcar la n.º {{.Num}} como VIP"
 ["bot.ord.vip_off_btn"]
 other = "Quitar VIP de la n.º {{.Num}}"
 
+["bot.ord.note_line"]
+other = "💬 Mensaje para el controlador: {{.Text}}"
+
+["bot.ord.note_ticket_line"]
+other = "💬 Para el controlador, entrada n.º {{.Num}}: {{.Text}}"
+
+["bot.ord.note_btn"]
+other = "💬 Mensaje para el controlador"
+
+["bot.ord.note_menu"]
+other = "💬 <b>Mensaje para el controlador · pedido n.º {{.Num}}</b>\n\nEl controlador ve este mensaje cuando escanea una entrada. El comprador no lo ve. El mensaje de una entrada sustituye al mensaje del pedido para esa entrada.\n\nElige todo el pedido o una entrada."
+
+["bot.ord.note_whole_btn"]
+other = "Todo el pedido"
+
+["bot.ord.note_ticket_btn"]
+other = "Entrada n.º {{.Num}}"
+
+["bot.ord.note_edit_order"]
+other = "💬 <b>Mensaje para el controlador · todo el pedido n.º {{.Num}}</b>\n\n{{.Now}}\n\nEscribe el mensaje nuevo y envíalo. Máximo {{.Limit}} caracteres."
+
+["bot.ord.note_edit_ticket"]
+other = "💬 <b>Mensaje para el controlador · entrada n.º {{.Num}}</b>\n\n{{.Now}}\n\nEscribe el mensaje nuevo y envíalo. Máximo {{.Limit}} caracteres."
+
+["bot.ord.note_current"]
+other = "Ahora:\n{{.Text}}"
+
+["bot.ord.note_none"]
+other = "Todavía no hay mensaje."
+
+["bot.ord.note_remove_btn"]
+other = "🗑 Quitar mensaje"
+
+["bot.ord.note_saved"]
+other = "✅ Mensaje guardado."
+
+["bot.ord.note_removed"]
+other = "✅ Mensaje quitado."
+
+["bot.ord.note_err_empty"]
+other = "El mensaje está vacío. Escribe el texto."
+
+["bot.ord.note_err_long"]
+other = "El mensaje es demasiado largo. El máximo es {{.Limit}} caracteres. Acorta el texto y envíalo otra vez."
+
+["bot.ord.note_not_saved"]
+other = "El mensaje no se ha guardado. Pulsa el botón para intentarlo otra vez."
+
+["bot.ord.note_retry_btn"]
+other = "↻ Reintentar"
+
 ["bot.inv.vip_line"]
 other = "⭐ Las invitaciones se marcan como VIP. El invitado no ve la marca."
 
@@ -7861,3 +7912,260 @@ other = "Añade al evento un producto de tu tienda."
 
 ["bot.hp.i.eo.offer"]
 other = "Bajo cada producto hay tres botones: el límite por pedido, el plazo de venta antes del inicio y quitar. El número del botón es el del producto en el texto."
+["bot.scan.ctrl_btn"]
+other = "🛂 Controladores"
+
+["bot.scan.app_btn"]
+other = "📲 App de control"
+
+["bot.scan.list_head"]
+other = "<b>Pases de controladores</b>\n{{.Name}}\n\nUn pase permite al personal de la puerta comprobar entradas con la app escáner. Tú envías un enlace y no hace falta ninguna cuenta."
+
+["bot.scan.list_empty"]
+other = "Todavía no hay pases. Pulsa «Nuevo pase»."
+
+["bot.scan.list_more"]
+other = "No se muestran {{.Count}} pases más antiguos."
+
+["bot.scan.new_btn"]
+other = "➕ Nuevo pase"
+
+["bot.scan.list_btn"]
+other = "Pases"
+
+["bot.scan.cancel_btn"]
+other = "Cancelar"
+
+["bot.scan.next_btn"]
+other = "Siguiente »"
+
+["bot.scan.label_q"]
+other = "Pon nombre al nuevo pase de «{{.Name}}». Por ejemplo: Puerta principal. Envía el nombre en un mensaje."
+
+["bot.scan.err_label_empty"]
+other = "El nombre está vacío. Envía un nombre de hasta 80 caracteres."
+
+["bot.scan.err_label_long"]
+other = "El nombre es demasiado largo. Envía un nombre de hasta 80 caracteres."
+
+["bot.scan.dates_q"]
+other = "<b>{{.Label}}</b>\n\n¿Qué fechas comprobará este pase? Pulsa una fecha para activarla o desactivarla.\n\nFechas activas: {{.Count}}."
+
+["bot.scan.dates_none"]
+other = "«{{.Name}}» no tiene fechas próximas, así que el pase no tiene nada que comprobar. Añade una fecha y vuelve a intentarlo."
+
+["bot.scan.err_dates_none"]
+other = "Activa al menos una fecha."
+
+["bot.scan.devices_q"]
+other = "¿Cuántos teléfonos pueden usar este pase a la vez?"
+
+["bot.scan.st_on"]
+other = "activo"
+
+["bot.scan.st_off"]
+other = "desactivado"
+
+["bot.scan.st_closed"]
+other = "cerrado"
+
+["bot.scan.line"]
+other = "<b>{{.Label}}</b>: {{.State}}"
+
+["bot.scan.line_window"]
+other = "Horario: {{.When}} – {{.Until}}"
+
+["bot.scan.line_phones"]
+other = "Teléfonos: {{.N}} de {{.Total}}"
+
+["bot.scan.line_dates"]
+other = "Fechas: {{.Count}}"
+
+["bot.scan.note_off"]
+other = "El pase está desactivado. Los teléfonos pueden enviar sus últimos escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+
+["bot.scan.note_closed"]
+other = "El horario del pase ha terminado. Los teléfonos pueden enviar sus últimos escaneos durante 24 horas. Para abrir el pase de nuevo, amplía el horario."
+
+["bot.scan.off_btn"]
+other = "Desactivar"
+
+["bot.scan.link_btn"]
+other = "Nuevo enlace"
+
+["bot.scan.ext_btn"]
+other = "+{{.Hours}} h"
+
+["bot.scan.devs_btn"]
+other = "Teléfonos ({{.N}})"
+
+["bot.scan.back_card_btn"]
+other = "Pase"
+
+["bot.scan.created"]
+other = "El pase «{{.Label}}» está listo. Reenvía el enlace o el código QR al controlador."
+
+["bot.scan.link_text"]
+other = "<b>{{.Label}}</b>\n\nEnlace para el controlador:\n<code>{{.URL}}</code>\n\nSi el enlace no abre la app, el controlador escribe en la app este código:\n<code>{{.Code}}</code>\n\nEl enlace sirve para {{.N}} teléfonos."
+
+["bot.scan.link_done"]
+other = "El nuevo enlace está listo. El enlace anterior ya no funciona."
+
+["bot.scan.off_done"]
+other = "El pase está desactivado. Los teléfonos pueden enviar sus escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
+
+["bot.scan.ext_done"]
+other = "Hecho. El pase funciona hasta {{.Until}}."
+
+["bot.scan.ext_none"]
+other = "Este pase no tiene hora de fin que ampliar."
+
+["bot.scan.devs_head"]
+other = "<b>Teléfonos del pase «{{.Label}}»</b>\nAhora: {{.N}} de {{.Total}}."
+
+["bot.scan.devs_none"]
+other = "Ningún teléfono usa todavía este pase."
+
+["bot.scan.dev_line"]
+other = "• {{.Name}}: última actividad {{.When}}"
+
+["bot.scan.dev_never"]
+other = "sin actividad todavía"
+
+["bot.scan.dev_unnamed"]
+other = "Teléfono"
+
+["bot.scan.dev_remove_btn"]
+other = "Quitar: {{.Name}}"
+
+["bot.scan.dev_removed"]
+other = "El teléfono se ha quitado. Ya no puede escanear."
+
+["bot.scan.err_revoked"]
+other = "El pase está desactivado. Pulsa «Nuevo enlace» para activarlo de nuevo."
+
+["bot.scan.err_window_ended"]
+other = "El horario del pase ha terminado. Primero amplía el horario y después crea un nuevo enlace."
+
+["bot.scan.err_window"]
+other = "La hora de fin no es válida. Inténtalo de nuevo."
+
+["bot.scan.err_session"]
+other = "Una de las fechas ya no está disponible. Empieza de nuevo."
+
+["bot.scan.err_membership"]
+other = "Tu cuenta no tiene permiso para comprobar entradas en esta organización."
+
+["bot.scan.gone"]
+other = "Este pase ya no existe o es de otra organización."
+
+["bot.scan.dev_gone"]
+other = "Este teléfono ya no existe o ya se quitó."
+
+["bot.scan.app_text"]
+other = "<b>App de control</b>\n\nVincula tu propio teléfono con la app escáner. Primero instala la app. Después pulsa «Enlace y QR para mi teléfono» y abre el enlace en ese teléfono."
+
+["bot.scan.app_pair_btn"]
+other = "Enlace y QR para mi teléfono"
+
+["bot.scan.app_devs_btn"]
+other = "Mis dispositivos"
+
+["bot.scan.app_code_text"]
+other = "<b>Tu teléfono</b>\n\nAbre este enlace en el teléfono con la app escáner:\n<code>{{.URL}}</code>\n\nO escribe en la app este código:\n<code>{{.Code}}</code>\n\nEl código sirve una vez y durante 15 minutos."
+
+["bot.scan.app_code_sent"]
+other = "El código QR y el enlace están arriba. El código sirve una vez y durante 15 minutos."
+
+["bot.scan.mydev_head"]
+other = "<b>Tus teléfonos en la app de control</b>"
+
+["bot.scan.mydev_none"]
+other = "Todavía no hay ningún teléfono vinculado."
+
+["bot.scan.mydev_removed"]
+other = "El teléfono se ha quitado. Ya no puede escanear."
+
+["bot.scan.entry_all"]
+other = "Acceso: todas las categorías"
+
+["bot.scan.entry_tiers"]
+other = "Acceso: categorías {{.List}}"
+
+["bot.scan.entry_sectors"]
+other = "Acceso: sectores {{.List}}"
+
+["bot.scan.entry_mixed"]
+other = "Acceso: los límites son distintos según la fecha"
+
+["bot.scan.entry_nothing"]
+other = "Acceso: no deja pasar a nadie, las categorías marcadas ya no existen"
+
+["bot.scan.entry_limited"]
+other = "Acceso: limitado"
+
+["bot.scan.entry_empty"]
+other = "No hay nada marcado."
+
+["bot.scan.entry_btn"]
+other = "🚪 Cambiar el acceso"
+
+["bot.scan.entry_limit_btn"]
+other = "🚪 Limitar por categorías"
+
+["bot.scan.advice"]
+other = "💡 Esta fecha ya tiene un pase. Asigna categorías al acceso: es la única forma de evitar un doble paso sin conexión."
+
+["bot.scan.entry_q_tiers"]
+other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca las categorías que pasan por este acceso. Si no marcas nada, pasan todas las categorías. Las marcas se aplican a todas las fechas del pase."
+
+["bot.scan.entry_q_sectors"]
+other = "<b>Acceso del pase «{{.Label}}»</b>\n\nMarca los sectores que pasan por este acceso. Si no marcas nada, pasan todas las entradas. Una entrada sin asiento pasa con cualquier selección de sectores. Las marcas se aplican a todas las fechas del pase."
+
+["bot.scan.entry_all_btn"]
+other = "Todas las categorías"
+
+["bot.scan.entry_by_sectors_btn"]
+other = "Por sectores"
+
+["bot.scan.entry_by_tiers_btn"]
+other = "Por categorías"
+
+["bot.scan.entry_done_btn"]
+other = "Listo"
+
+["bot.scan.entry_mixed_note"]
+other = "⚠️ Ahora los límites son distintos según la fecha. El botón «Listo» pone tus marcas en todas las fechas."
+
+["bot.scan.entry_hidden_note"]
+other = "⚠️ Ahora el acceso está limitado por sectores, pero aquí no se pueden mostrar. El botón «Listo» sustituye ese límite por tus marcas."
+
+["bot.scan.entry_gone_note"]
+other = "⚠️ Ahora este acceso no deja pasar a nadie: las categorías marcadas ya no existen. Marca otras o pulsa «Todas las categorías»."
+
+["bot.scan.entry_saved"]
+other = "El acceso ha cambiado."
+
+["bot.scan.err_entry_date_tiers"]
+other = "La fecha {{.Date}} no tiene ninguna categoría marcada. Marca también una categoría de esa fecha o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_date_sectors"]
+other = "La fecha {{.Date}} no tiene ningún sector marcado. Marca también un sector de esa fecha o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_pick"]
+other = "Marca al menos una opción o pulsa «Todas las categorías»."
+
+["bot.scan.err_entry_again"]
+other = "Tu selección de acceso anterior ya no sirve. Elige el acceso otra vez."
+
+["bot.scan.err_entry_changed"]
+other = "El pase cambió mientras elegías. Revisa las marcas otra vez."
+
+["bot.scan.err_tier"]
+other = "Las categorías de una fecha han cambiado. Elige el acceso otra vez."
+
+["bot.scan.err_invalid"]
+other = "El servidor no aceptó este límite de acceso. Puede que el plano de la sala haya cambiado. Elige el acceso otra vez."
+
+["bot.hp.i.gs.controllers"]
+other = "Abre los pases del personal de la puerta para este evento."
