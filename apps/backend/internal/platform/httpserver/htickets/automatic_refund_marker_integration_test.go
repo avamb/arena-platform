@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 func TestAutomaticRefundCarriesItsTicketMarker(t *testing.T) {
@@ -84,9 +85,20 @@ func TestAutomaticRefundCarriesItsTicketMarker(t *testing.T) {
 		t.Fatalf("payment intent: %v", err)
 	}
 	h := New(q, q, nil, q, q, q, nil, nil, pool, pool, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil, nil)
-	row, err := h.insertAutomaticRefund(ctx, &pi, ticket, 2500, "adult ticket cancelled", "ticket.cancel:"+ticket.String())
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("insertAutomaticRefund: %v", err)
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if err := refunds.LockPayment(ctx, tx, pi.ID); err != nil {
+		t.Fatalf("lock payment: %v", err)
+	}
+	row, _, err := h.recordAutomaticRefundTx(ctx, tx, &pi, ticket, 2500, "adult ticket cancelled", "ticket.cancel:"+ticket.String())
+	if err != nil {
+		t.Fatalf("recordAutomaticRefundTx: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 	var marker *uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT cancelled_ticket_id FROM refunds WHERE id = $1`, row.ID).Scan(&marker); err != nil {
