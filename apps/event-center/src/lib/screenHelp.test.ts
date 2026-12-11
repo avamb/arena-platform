@@ -8,7 +8,7 @@ import { CARD_HELP, ITEM_HELP, STATUS_HELP, helpLineId, helpLineIds, screenHelp,
 
 const ACTIONS: Exclude<ItemId, "status">[] = [
   "edit", "translations", "sample", "orders", "csv", "guests", "funnel", "qr", "promo", "invitations", "links",
-  "totals", "pageStats", "poster", "sessions", "salesSwitch", "materials", "emailNote", "referral",
+  "totals", "pageStats", "poster", "sessions", "salesSwitch", "materials", "emailNote", "referral", "shopOffers",
 ];
 const STATUS: StatusAction[] = ["publish", "off", "archive", "delete"];
 
@@ -45,6 +45,7 @@ function rights(can: (p: string) => boolean, status: string): ItemRights {
     salesSwitch: can("session.read"),
     materials: true,
     emailNote: can("event.update"),
+    shopOffers: can("event.update") && can("shop.read"),
     referral: can("promo.read"),
     status: statusActions(status, canStatus).length > 0,
   };
@@ -168,6 +169,7 @@ describe("screen help: lines follow what the person sees", () => {
       "action-funnel",
       "block-totals",
       "block-pageStats",
+      "block-shopOffers",
       "action-edit",
       "action-translations",
       "block-poster",

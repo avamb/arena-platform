@@ -368,6 +368,8 @@ export const API = {
   shopSettings: { method: "GET", path: "/v1/organizations/{org_id}/shop/settings" },
   shopSettingsPut: { method: "PUT", path: "/v1/organizations/{org_id}/shop/settings" },
   shopStorefront: { method: "PUT", path: "/v1/organizations/{org_id}/shop/storefront" },
+  eventShopOffers: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },
+  eventShopOffersPut: { method: "PUT", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },
   shopProducts: { method: "GET", path: "/v1/organizations/{org_id}/shop/products" },
   shopProductCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/products" },
   shopProduct: { method: "GET", path: "/v1/organizations/{org_id}/shop/products/{product_id}" },
