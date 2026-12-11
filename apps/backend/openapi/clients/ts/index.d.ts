@@ -6812,23 +6812,28 @@ export interface paths {
          *     ticket, returns its assigned seat (`sold -> available`, the only
          *     legal way a sold seat re-enters sale) or one GA unit of its
          *     reservation, restores `inventory_ledger` capacity, revokes
-         *     barcodes and credentials, writes an audit event, and emits a
+         *     barcodes and credentials, writes an audit event, and writes a
          *     `v1.ticket.cancelled` outbox event so the external scanning
-         *     service stops admitting it.
+         *     service stops admitting it. When the event cannot be written,
+         *     nothing is cancelled.
          *
-         *     The refund decision travels with the request but NEVER gates the
-         *     above:
+         *     The refund decision travels with the request:
          *
          *       * `none` — nothing owed (comp ticket, no-refund policy).
          *       * `manual` — the organizer refunds from the provider's own
          *         dashboard; the platform records an outstanding obligation
          *         and performs no financial operation.
-         *       * `automatic` — after the cancellation commits, the platform
-         *         creates a refunds row for the confirmed `refund_amount`
-         *         (validated against the remaining refundable balance). A
-         *         failure here surfaces as `refund_task_failed: true` — the
-         *         ticket stays cancelled and the seat stays on sale; retry the
-         *         money via `POST /v1/refunds`.
+         *       * `automatic` — in the same transaction as the cancellation,
+         *         the platform books a refunds row for the confirmed
+         *         `refund_amount`, checked against the remaining refundable
+         *         balance under the payment's refund lock and against what is
+         *         left of the ticket's price (its order line total, service
+         *         charge share included, less the ticket's earlier refunds; a
+         *         ticket without an order line is capped by the payment only).
+         *         When the refund cannot be booked, the request fails (422
+         *         `ticket.refund_amount_exceeds_refundable` or
+         *         `ticket.refund_amount_exceeds_ticket`, 409
+         *         `refund.ticket_scanned`) and the ticket stays active.
          *
          *     Re-selling the released seat works immediately: the same request
          *     that receives this 200 can be followed by a new reservation for
@@ -14410,7 +14415,12 @@ export interface paths {
          *     that already has an external refund answers 409
          *     `order.external_refund_exists` with the amount recorded in `details`,
          *     and a ticket cannot be refunded twice. The amount of a ticket may not
-         *     exceed what the buyer paid for it. A ticket already scanned at the gate
+         *     exceed what the buyer paid for it. While a refund of the ticket, or of
+         *     the whole payment, through the payment provider is not finished
+         *     (requested, being sent, or waiting for a manual review), the call
+         *     answers 409 `refund.in_flight`: settle that refund first. An external
+         *     refund counts against the payment, so a later refund of the payment
+         *     through the provider cannot return the same money. A ticket already scanned at the gate
          *     is refused like in the ticket cancellation route. Any refusal rolls the
          *     whole call back. Requires the `refund.create` permission; the web asks
          *     for the password again.
@@ -30532,6 +30542,15 @@ export interface components {
              */
             is_addon?: boolean;
             /**
+             * @description Whether the category's tickets admit at the gate (migration 0238).
+             *     `false` marks goods sold as a category, such as a bottle of wine:
+             *     the buyer still gets a ticket with a barcode, by which the goods
+             *     are handed over, but the ticket never reaches MACS as an entry
+             *     ticket and is not on the guest list. Only an add-on category can
+             *     be one. True when absent.
+             */
+            admits?: boolean;
+            /**
              * @description The category's own colour on the seat map, `#rrggbb` (lower-case),
              *     or null when it has none - then the colour of the geometry category
              *     is used (task S1d, migration 0171). Admin reads and writes only.
@@ -30794,6 +30813,13 @@ export interface components {
              *     Defaults to false.
              */
             is_addon?: boolean;
+            /**
+             * @description `false` creates a category whose tickets do not admit (migration
+             *     0238): goods handed over by the ticket's barcode. Needs
+             *     `is_addon: true`, otherwise 422 `tier.admits_requires_addon`.
+             *     Defaults to true.
+             */
+            admits?: boolean;
         };
         /**
          * @description Partial update for PATCH
@@ -30897,6 +30923,17 @@ export interface components {
              *     on sale. Omitting the key leaves the flag unchanged.
              */
             is_addon?: boolean | null;
+            /**
+             * @description `false` makes the category's tickets goods that do not admit
+             *     (migration 0238), `true` makes them admit again; omitting the key
+             *     leaves the flag unchanged. A category that does not admit must be
+             *     an add-on: `false` on a main category, or `is_addon: false` on a
+             *     category that does not admit, answers 422
+             *     `tier.admits_requires_addon`. Tickets already sent to MACS stay
+             *     there: the MACS export's revoked list names them from the moment
+             *     of the change. The change is audited (`v1.tier.admits.update`).
+             */
+            admits?: boolean | null;
         };
         /** @description Single ticket-tier response envelope. */
         TicketTierEnvelope: {
@@ -31070,7 +31107,8 @@ export interface components {
              * Format: int64
              * @description Confirmed refund amount in minor units - required for
              *     `refund_mode=automatic`, validated against the remaining
-             *     refundable balance of the order's succeeded payment intent.
+             *     refundable balance of the order's succeeded payment intent
+             *     and against what is left of the ticket's price.
              *     Full or partial (editable down). Ignored for other modes.
              */
             refund_amount?: number | null;
@@ -31094,8 +31132,8 @@ export interface components {
         };
         /**
          * @description 200 response for `POST /v1/tickets/{id}/cancel`. The ticket is
-         *     cancelled and its inventory released regardless of the refund
-         *     fields - a failed refund task never rolls back a cancellation.
+         *     cancelled and its inventory released. For refund_mode=automatic
+         *     the refunds row was booked in the same transaction.
          */
         CancelTicketResponse: {
             /** @description The cancelled ticket with its refund record. */
@@ -31119,9 +31157,10 @@ export interface components {
              */
             refund?: components["schemas"]["CancelTicketRefundSummary"];
             /**
-             * @description True when refund_mode=automatic was requested but the refund
-             *     task failed. The ticket IS cancelled and the seat IS
-             *     released - retry the money side via POST /v1/refunds.
+             * @description Always false. The refund of refund_mode=automatic is booked
+             *     in the cancellation transaction: a refund that cannot be
+             *     booked fails the whole request and nothing is cancelled.
+             *     Kept for clients that read it.
              */
             refund_task_failed: boolean;
         };
@@ -39102,6 +39141,15 @@ export interface components {
              *     .../event-bundle only when true.
              */
             isAddon?: boolean;
+            /**
+             * @description Arena extension, source=arena only (migration 0238): `false`
+             *     makes the category's tickets goods that do not admit, handed over
+             *     by the barcode; it needs `isAddon` (otherwise 422
+             *     `tier.admits_requires_addon`). `true` makes them admit again;
+             *     absent keeps the stored flag. Written by GET .../event-bundle only
+             *     when false.
+             */
+            admits?: boolean;
             /**
              * Format: int64
              * @description Bil24 category-price identifier. Must be positive and below 1e9
@@ -65292,6 +65340,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Internal server error (`tier.insert_failed`). */
             500: {
                 headers: {
@@ -65814,6 +65871,15 @@ export interface operations {
              *     read-only).
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -68880,9 +68946,13 @@ export interface operations {
                 };
             };
             /**
-             * @description The automatic-refund target could not be validated. Possible
-             *     error codes - `ticket.no_succeeded_payment`,
+             * @description The automatic-refund target could not be validated, or the
+             *     refund could not be booked in the cancellation transaction;
+             *     nothing was cancelled. Possible error codes -
+             *     `ticket.no_succeeded_payment`,
              *     `ticket.refund_amount_exceeds_refundable`,
+             *     `ticket.refund_amount_exceeds_ticket` (`details.remaining` is
+             *     what is left of the ticket's price),
              *     `ticket.refund_unavailable`.
              */
             422: {
@@ -68897,7 +68967,9 @@ export interface operations {
              * @description Internal server error. Possible codes -
              *     `ticket.lookup_failed`, `ticket.cancel_failed`,
              *     `ticket.release_failed`, `ticket.capacity_restore_failed`,
-             *     `ticket.audit_failed`, `ticket.commit_failed`.
+             *     `ticket.refund_record_failed`, `ticket.audit_failed`,
+             *     `ticket.event_failed` (the `v1.ticket.cancelled` event could
+             *     not be written, nothing was cancelled), `ticket.commit_failed`.
              */
             500: {
                 headers: {
@@ -68907,7 +68979,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. */
+            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. Whether the ticket was scanned could not be checked, or the payment's refund lock could not be taken for refund_mode=automatic (`refund.engine_unavailable`): nothing was cancelled, try again. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -92233,7 +92305,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), or is not active (`ticket.not_active`). */
+            /** @description The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), is not active (`ticket.not_active`), or a refund of the ticket or of the whole payment through the payment provider is not finished (`refund.in_flight`, `details.refund_id` names it). */
             409: {
                 headers: {
                     [name: string]: unknown;

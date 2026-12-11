@@ -324,6 +324,11 @@ type ImportSessionCategory struct {
 	// add-on category, sold only together with a main category ticket of
 	// the same session: true sets it, false clears it, absent keeps it.
 	IsAddon *bool `json:"isAddon,omitempty"`
+	// Admits (arena extension, source=arena only, migration 0238) false
+	// makes the category's tickets goods that do not admit (handed over by
+	// the barcode); it needs IsAddon. true makes them admit again, absent
+	// keeps the stored flag.
+	Admits *bool `json:"admits,omitempty"`
 }
 
 // ImportPriceWindow is one scheduled price: Price (MAJOR units, like the

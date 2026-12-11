@@ -429,6 +429,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The buyer's refund letter is ONE letter per group…
 * A ticket that was already scanned at the gate is N…
 * The web refund (task 8-1, apps/event-center/src/co…
+* An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
+* v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
+* External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -519,6 +522,8 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
+* A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
