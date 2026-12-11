@@ -339,10 +339,10 @@ func (b *Bot) eoChange(ctx context.Context, chatID int64, editMsgID *int, id *Id
 			}})
 			return
 		}
-		switch {
-		case api.Status == http.StatusConflict:
+		switch api.Status {
+		case http.StatusConflict:
 			b.eoShow(ctx, chatID, editMsgID, id, jwt, eventID, b.texts.T(loc, "bot.eo.changed", nil)+"\n\n")
-		case api.Status == http.StatusUnprocessableEntity:
+		case http.StatusUnprocessableEntity:
 			b.eoListScreen(ctx, chatID, editMsgID, id, eventID, cur, b.texts.T(loc, eoRefusalKey(api.Code), nil)+"\n\n")
 		default:
 			b.eoError(ctx, chatID, editMsgID, id, err, eventID)
