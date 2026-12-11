@@ -44,6 +44,10 @@ type HoldMutators struct {
 	Extend func(ctx context.Context, reservationID uuid.UUID, tiers []TierQuantity) error
 	// Shrink releases Quantity units of each tier from the reservation.
 	Shrink func(ctx context.Context, reservationID uuid.UUID, tiers []TierQuantity) error
+	// Replace, when set, does both in ONE transaction: drop, then add, then
+	// whatever rule the final cart must keep. ReconcileLines then calls it
+	// instead of Shrink and Extend, so a refusal leaves the hold untouched.
+	Replace func(ctx context.Context, reservationID uuid.UUID, drop, add []TierQuantity) error
 }
 
 // ReconcileStore is the query surface ReconcileLines needs.
@@ -171,14 +175,23 @@ func ReconcileLines(ctx context.Context, q ReconcileStore, m HoldMutators, in Re
 	// Shrink first: releasing before acquiring keeps the peak footprint at
 	// the larger of the two carts rather than their sum, so a site swapping
 	// one category for another never trips capacity it already owns.
-	if len(toDrop) > 0 {
-		if err := m.Shrink(ctx, in.ReservationID, toDrop); err != nil {
+	if m.Replace != nil && (len(toDrop) > 0 || len(toAdd) > 0) {
+		if err := m.Replace(ctx, in.ReservationID, toDrop, toAdd); err != nil {
+			if len(toAdd) > 0 {
+				return ReconcileResult{}, fmt.Errorf("%w: %w", ErrCapacityUnavailable, err)
+			}
 			return ReconcileResult{}, fmt.Errorf("ordering: shrink hold: %w", err)
 		}
-	}
-	if len(toAdd) > 0 {
-		if err := m.Extend(ctx, in.ReservationID, toAdd); err != nil {
-			return ReconcileResult{}, fmt.Errorf("%w: %w", ErrCapacityUnavailable, err)
+	} else {
+		if len(toDrop) > 0 {
+			if err := m.Shrink(ctx, in.ReservationID, toDrop); err != nil {
+				return ReconcileResult{}, fmt.Errorf("ordering: shrink hold: %w", err)
+			}
+		}
+		if len(toAdd) > 0 {
+			if err := m.Extend(ctx, in.ReservationID, toAdd); err != nil {
+				return ReconcileResult{}, fmt.Errorf("%w: %w", ErrCapacityUnavailable, err)
+			}
 		}
 	}
 

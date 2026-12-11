@@ -162,6 +162,9 @@ other = "משהו השתבש אצלנו. נסו שוב בעוד דקה."
 ["bil24.sample_ticket"]
 other = "זה כרטיס לדוגמה. הוא לא מקנה כניסה."
 
+["bil24.ticket_not_admitting"]
+other = "זה לא כרטיס כניסה: פריט למסירה."
+
 ["contact.email.subject"]
 other = "הודעה מקונה: {{.Name}}"
 

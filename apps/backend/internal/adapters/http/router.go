@@ -497,7 +497,12 @@ func prometheusMiddleware(m *observability.Metrics) func(http.Handler) http.Hand
 			statusStr := strconv.Itoa(status)
 			elapsed := time.Since(start).Seconds()
 
-			m.HTTPRequestDuration.WithLabelValues(r.Method, route, statusStr).Observe(elapsed)
+			// A WebSocket (101 Switching Protocols, the scanner app's hint
+			// socket) returns only when the socket closes, hours later: it is
+			// counted, but its lifetime is not a request duration.
+			if status != http.StatusSwitchingProtocols {
+				m.HTTPRequestDuration.WithLabelValues(r.Method, route, statusStr).Observe(elapsed)
+			}
 			m.HTTPRequestsTotal.WithLabelValues(r.Method, route, statusStr).Inc()
 		})
 	}

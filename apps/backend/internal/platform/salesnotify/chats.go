@@ -50,6 +50,9 @@ type Chat struct {
 	Allowed          bool       `json:"allowed"`
 	OnOrderPaid      bool       `json:"on_order_paid"`
 	OnTicketRefunded bool       `json:"on_ticket_refunded"`
+	OnVIPScan        bool       `json:"on_vip_scan"`
+	OnScanConflict   bool       `json:"on_scan_conflict"`
+	OnSessionReport  bool       `json:"on_session_report"`
 	LastError        *string    `json:"last_error"`
 	BotRemovedAt     *time.Time `json:"bot_removed_at"`
 	ConnectedAt      *time.Time `json:"connected_at"`
@@ -58,12 +61,12 @@ type Chat struct {
 }
 
 const chatColumns = `id::text, org_id::text, name, chat_id, chat_title, kinds, allowed, on_order_paid,
-       on_ticket_refunded, last_error, bot_removed_at, connected_at, created_at, updated_at`
+       on_ticket_refunded, on_vip_scan, on_scan_conflict, on_session_report, last_error, bot_removed_at, connected_at, created_at, updated_at`
 
 func scanChat(row interface{ Scan(dest ...any) error }) (Chat, error) {
 	var c Chat
 	err := row.Scan(&c.ID, &c.OrgID, &c.Name, &c.ChatID, &c.ChatTitle, &c.Kinds, &c.Allowed, &c.OnOrderPaid,
-		&c.OnTicketRefunded, &c.LastError, &c.BotRemovedAt, &c.ConnectedAt, &c.CreatedAt, &c.UpdatedAt)
+		&c.OnTicketRefunded, &c.OnVIPScan, &c.OnScanConflict, &c.OnSessionReport, &c.LastError, &c.BotRemovedAt, &c.ConnectedAt, &c.CreatedAt, &c.UpdatedAt)
 	if len(c.Kinds) == 0 {
 		c.Kinds = []string{KindTickets}
 	}
@@ -143,6 +146,12 @@ type ChatPatch struct {
 	Name    *string
 	Kinds   []string
 	Allowed *bool
+	// OnVIPScan / OnScanConflict switch the door-control announcements
+	// (spec 69 MA-17, MA-18).
+	OnVIPScan      *bool
+	OnScanConflict *bool
+	// OnSessionReport switches the report after a date (migration 0235).
+	OnSessionReport *bool
 }
 
 // PatchChat applies an edit to a chat that is not deleted.
@@ -168,9 +177,12 @@ func PatchChat(ctx context.Context, db gen.DBTX, id uuid.UUID, p ChatPatch) (Cha
 		   SET name = COALESCE($2, name),
 		       kinds = COALESCE($3::text[], kinds),
 		       allowed = COALESCE($4, allowed),
+		       on_vip_scan = COALESCE($5, on_vip_scan),
+		       on_scan_conflict = COALESCE($6, on_scan_conflict),
+		       on_session_report = COALESCE($7, on_session_report),
 		       updated_at = now()
 		 WHERE id = $1 AND deleted_at IS NULL
-		RETURNING `+chatColumns, id, name, kinds, p.Allowed))
+		RETURNING `+chatColumns, id, name, kinds, p.Allowed, p.OnVIPScan, p.OnScanConflict, p.OnSessionReport))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Chat{}, ErrChatNotFound
 	}

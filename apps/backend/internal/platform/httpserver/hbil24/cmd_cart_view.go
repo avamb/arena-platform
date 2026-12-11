@@ -616,6 +616,9 @@ func (h *Handler) writeCartHoldError(
 			h.localizeDesc(req.Locale, cc.locale, "bil24.category_sold_out",
 				"Category is sold out", params),
 		))
+	case errors.Is(err, hcheckout.ErrAddonWithoutMain):
+		// A removal that would leave an order's hold with add-ons only.
+		h.writeAddonRequiresMain(w, req, cc)
 	case errors.Is(err, hcheckout.ErrCategoryNotFound):
 		h.writeCartNotFound(w, req, cc)
 	case errors.Is(err, hcheckout.ErrHoldPricingModeUnsupported):
