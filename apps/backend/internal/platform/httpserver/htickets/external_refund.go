@@ -13,8 +13,8 @@
 //
 // The rule is one final refund per ticket: a ticket that already has an
 // external refund answers 409 with the amount recorded. The amount may not
-// exceed what the buyer paid for the ticket (order_items.total). After the
-// commit v1.ticket.cancelled is published once per ticket, which the sites and
+// exceed what the buyer paid for the ticket (order_items.total). The same
+// transaction writes v1.ticket.cancelled once per ticket, which the sites and
 // MACS hear as ticket.refunded. Nothing here e-mails the buyer: the refund
 // letter is driven by the provider refund engine's operations, and the
 // external path (like the gateway's REFUND_TICKET) has none.
@@ -300,8 +300,6 @@ func (h *Handler) ExternalRefundOrder(ctx context.Context, p ExternalRefundParam
 
 	now := time.Now().UTC()
 	actor := p.ActorID
-	var outcomes []CancelTicketOutcome
-	var cancelParams []CancelTicketParams
 	for _, it := range p.Items {
 		amount := it.AmountMinor
 		cp := CancelTicketParams{
@@ -317,13 +315,10 @@ func (h *Handler) ExternalRefundOrder(ctx context.Context, p ExternalRefundParam
 				Reason: externalRefundReason, RequestedBy: actor,
 			},
 		}
-		out, cerr := h.CancelTicketInTx(ctx, tx, cp)
-		if cerr != nil {
+		if _, cerr := h.CancelTicketInTx(ctx, tx, cp); cerr != nil {
 			return res, &ExternalRefundError{Status: cerr.Status, Code: cerr.Code, Message: cerr.Message,
 				Details: map[string]any{"ticket_id": it.TicketID.String()}, Err: cerr.Err}
 		}
-		outcomes = append(outcomes, out)
-		cancelParams = append(cancelParams, cp)
 		var refundID uuid.UUID
 		if rerr := tx.QueryRow(ctx, `
 			UPDATE refunds SET external_ref = NULLIF($2, ''), updated_at = now()
@@ -380,9 +375,6 @@ func (h *Handler) ExternalRefundOrder(ctx context.Context, p ExternalRefundParam
 	}
 	if cerr := tx.Commit(ctx); cerr != nil {
 		return res, extInternal("order.external_refund_failed", "failed to commit the refund", cerr)
-	}
-	for i := range outcomes {
-		h.PublishTicketCancelled(ctx, outcomes[i], cancelParams[i])
 	}
 	res.OrderStatus = status
 	res.Currency = order.Currency

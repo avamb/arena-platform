@@ -11,7 +11,7 @@
 //  3. Dispatch order.paid for all 3 via the MACS dispatcher.
 //  4. Cancel ticket[0] via the REAL htickets.HandleCancelTicket handler
 //     (not cancelTicketInDB) — verifies the full cancel pipeline.
-//  5. A test callback (publishTicketCancelledEvent) writes the resulting
+//  5. A test callback (appendTicketCancelledEvent) writes the resulting
 //     v1.ticket.cancelled event directly to outbox_events.
 //  6. The REAL OutboxEventsDispatcher (PGOutboxEventStore) claims and
 //     delivers the row. The stub first returns 503 → MarkFailed is called;
@@ -42,6 +42,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
@@ -203,8 +204,8 @@ func TestMACS_AB50g_RealCancelRoundTrip(t *testing.T) {
 	// publishCancelled writes v1.ticket.cancelled to outbox_events so that
 	// the real OutboxEventsDispatcher (backed by PGOutboxEventStore) can
 	// claim and deliver it.
-	publishCancelled := func(cancelCtx context.Context, ticket gen.TicketRow, reason, refundMode string) {
-		_, dbErr := pool.Exec(cancelCtx, `
+	publishCancelled := func(cancelCtx context.Context, tx pgx.Tx, ticket gen.TicketRow, reason, refundMode string) error {
+		_, dbErr := tx.Exec(cancelCtx, `
 			INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, occurred_at)
 			VALUES ('ticket', $1::text, 'v1.ticket.cancelled',
 				jsonb_build_object(
@@ -220,6 +221,7 @@ func TestMACS_AB50g_RealCancelRoundTrip(t *testing.T) {
 		if dbErr != nil {
 			t.Logf("publishCancelled: insert outbox_events failed: %v", dbErr)
 		}
+		return dbErr
 	}
 
 	genQ := gen.New(pool)
@@ -238,7 +240,7 @@ func TestMACS_AB50g_RealCancelRoundTrip(t *testing.T) {
 		slog.Default(),
 		nil,              // publishTicketIssuedEvents
 		nil,              // publishTicketRevokedV1Events
-		publishCancelled, // publishTicketCancelledEvent
+		publishCancelled, // appendTicketCancelledEvent
 	)
 
 	cancelBody, _ := json.Marshal(map[string]any{
