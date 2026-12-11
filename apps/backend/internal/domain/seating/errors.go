@@ -39,6 +39,10 @@ const (
 	ErrSeatsMissing        = "seats_missing"
 	ErrSeatsNotAllowed     = "seats_not_allowed"
 
+	// ErrCategoryColorInvalid: a category colour that is not #rrggbb. The colour is
+	// drawn into SVG attributes by the clients, so only hex is stored.
+	ErrCategoryColorInvalid = "category_color_invalid"
+
 	// §13.3: sbt-SVG import (ImportSBTSVG). These codes are distinct
 	// from the Inkscape-convention ones above because the offending
 	// element is described in sbt terms (sbt:cat, sbt:id) — an operator
