@@ -698,6 +698,18 @@ other = "Al menos una categoría debe ser principal: las adicionales solo se ven
 ["bot.wz.addon_mark"]
 other = "(adicional)"
 
+["bot.wz.ask_t_cat_goods"]
+other = "\n\n🍷 «Producto» marca una categoría adicional sin entrada, por ejemplo una botella de vino: el comprador recibe una entrada con código de barras y con ella le entregas el producto. Esa entrada no da acceso y no está en la lista de invitados."
+
+["bot.wz.goods_btn"]
+other = "producto"
+
+["bot.wz.goods_mark"]
+other = "(producto, sin entrada)"
+
+["bot.wz.goods_warning"]
+other = "\n\n⚠️ «{{.Name}}»: {{.Count}} entradas vendidas no dan acceso después de guardar. Las entradas que ya se enviaron a MACS siguen allí: el operador de MACS debe tacharlas a mano. Están en la lista de revocadas de la exportación de MACS."
+
 ["bot.wz.t_cat_done_btn"]
 other = "Listo →"
 

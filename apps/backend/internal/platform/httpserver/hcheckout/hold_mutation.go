@@ -92,6 +92,12 @@ type HoldMutationInput struct {
 	GATiers       []HoldTierQuantity
 	TTL           time.Duration
 	Now           time.Time
+
+	// The two settings of ReplaceHoldLinesTx's shrink half: the add-on rule
+	// is judged on the final cart, not after the shrink, and a shrink that
+	// empties the hold leaves it open for the extension that follows.
+	deferAddonCheck bool
+	keepOpenEmpty   bool
 }
 
 func (in HoldMutationInput) now() time.Time {

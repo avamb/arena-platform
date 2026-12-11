@@ -171,6 +171,9 @@ other = "Something went wrong on our side. Try again in a minute."
 ["bil24.sample_ticket"]
 other = "This is a sample ticket. It does not give entry."
 
+["bil24.ticket_not_admitting"]
+other = "Not an entry ticket: goods to hand over."
+
 # ---------------------------------------------------------------------------
 # Telegram event-center bot (internal/platform/eventbot, spec 28). Every key
 # here must also exist in ru.toml; eventbot.MessageKeys lists them and
@@ -868,6 +871,18 @@ other = "Minimum one category must be a main category. We sell add-ons only toge
 
 ["bot.wz.addon_mark"]
 other = "(add-on)"
+
+["bot.wz.ask_t_cat_goods"]
+other = "\n\n🍷 «Goods» marks an add-on that does not admit, such as a bottle of wine: the buyer gets a ticket with a barcode, and you hand over the goods by it. The ticket does not open the gate and is not on the guest list."
+
+["bot.wz.goods_btn"]
+other = "goods"
+
+["bot.wz.goods_mark"]
+other = "(goods, no entry)"
+
+["bot.wz.goods_warning"]
+other = "\n\n⚠️ «{{.Name}}»: {{.Count}} sold tickets do not admit after you save. Tickets already sent to MACS stay there: the MACS operator must strike them by hand. They are in the revoked list of the MACS export."
 
 ["bot.wz.t_cat_done_btn"]
 other = "Done →"

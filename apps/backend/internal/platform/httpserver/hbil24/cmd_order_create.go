@@ -433,7 +433,7 @@ func (h *Handler) orderReconcile(
 		lines = append(lines, ordering.Line{TierID: t.TierID, Quantity: t.Quantity})
 	}
 
-	_, rerr := ordering.ReconcileLines(ctx, h.orderDeps.Q, ordering.HoldMutators{
+	mutators := ordering.HoldMutators{
 		Extend: func(ctx context.Context, reservationID uuid.UUID, tq []ordering.TierQuantity) error {
 			_, err := h.cartDeps.Extend(ctx, hcheckout.HoldMutationInput{
 				ReservationID: reservationID, GATiers: orderHoldTiers(tq), TTL: cc.ttl,
@@ -446,14 +446,33 @@ func (h *Handler) orderReconcile(
 			})
 			return err
 		},
-	}, ordering.ReconcileInput{
+	}
+	if h.orderDeps.Pool != nil && h.orderDeps.Q != nil {
+		// One transaction for the whole reconciliation: a swap of one main
+		// category for another next to an add-on is judged on the final cart,
+		// and a refusal (no places, add-on alone) leaves the hold untouched.
+		mutators.Replace = func(ctx context.Context, reservationID uuid.UUID, drop, add []ordering.TierQuantity) error {
+			_, err := hcheckout.ReplaceHoldLines(ctx, h.orderDeps.Pool, h.orderDeps.Q, hcheckout.ReplaceHoldInput{
+				ReservationID: reservationID, Drop: orderHoldTiers(drop), Add: orderHoldTiers(add), TTL: cc.ttl,
+			})
+			return err
+		}
+	}
+	_, rerr := ordering.ReconcileLines(ctx, h.orderDeps.Q, mutators, ordering.ReconcileInput{
 		ReservationID: res.ID,
 		Lines:         lines,
 		Actor:         orderActor(req),
 	})
 	if rerr != nil {
+		if errors.Is(rerr, hcheckout.ErrAddonWithoutMain) {
+			// The lines would shrink an open order's hold to add-ons only.
+			h.writeAddonRequiresMain(w, req, cc)
+			return false
+		}
 		if errors.Is(rerr, ordering.ErrCapacityUnavailable) {
-			h.writeCartHoldError(w, req, cc, nil, cartPricing{}, errors.Unwrap(rerr))
+			// rerr itself, never errors.Unwrap(rerr): it wraps two errors, and
+			// Unwrap of a two-%w error is nil.
+			h.writeCartHoldError(w, req, cc, nil, cartPricing{}, rerr)
 			return false
 		}
 		h.orderTransient(w, req, cc, "cart reconciliation failed", rerr)
@@ -656,6 +675,7 @@ func (h *Handler) orderPersist(
 	// pool BEFORE the order transaction; inside it only the resolved values
 	// are written.
 	ga := h.orderAttribution(ctx, req, cc)
+	runOrderPricedHook(res.ID)
 
 	tx, err := h.orderDeps.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -664,6 +684,13 @@ func (h *Handler) orderPersist(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	txq := gen.New(tx)
+
+	// The cart was priced before this transaction; a RESERVE / UN_RESERVE
+	// may have changed it since. Lock the hold FIRST (lock order: the
+	// reservation row before anything else) and judge what it holds now.
+	if !h.orderHoldUnchangedTx(ctx, w, req, cc, txq, res.ID, units) {
+		return
+	}
 
 	// Payment window (owner decision 2026-09-13): every CREATE_ORDER_EXT — a
 	// fresh order or a same-cart update-in-place — restarts the buyer's
@@ -1057,10 +1084,15 @@ func (h *Handler) orderAddonsOK(ctx context.Context, w http.ResponseWriter, req 
 		h.orderTransient(w, req, cc, "add-on check failed", err)
 		return false
 	}
+	h.writeAddonRequiresMain(w, req, cc)
+	return false
+}
+
+// writeAddonRequiresMain answers 101 bil24.addon_requires_main.
+func (h *Handler) writeAddonRequiresMain(w http.ResponseWriter, req bil24Request, cc cartCtx) {
 	writeBil24JSON(w, http.StatusOK, bil24Error(
 		req.Command, ResultCodeUserVisible,
 		h.localizeDesc(req.Locale, cc.locale, "bil24.addon_requires_main",
 			"This ticket can only be bought together with a main ticket for the same session.", nil),
 	))
-	return false
 }
