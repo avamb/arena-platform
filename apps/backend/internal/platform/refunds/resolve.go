@@ -124,7 +124,7 @@ func (e *Engine) Resolve(ctx context.Context, in ResolveInput) (Refund, error) {
 		// always does.
 		withThis := func() (int64, error) {
 			var others int64
-			err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
+			err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
 				WHERE payment_intent_id = $1 AND id <> $2 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
 				*piID, cur.ID).Scan(&others)
 			return others + cur.Amount, err

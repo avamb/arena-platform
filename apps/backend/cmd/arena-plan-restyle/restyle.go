@@ -1569,7 +1569,7 @@ func buildHouse(g seating.Geometry, cats []seating.Category, decor string, scale
 			chosen = 0
 			review = append(review, "sector title overlaps: "+si.name)
 		}
-		c := cands[chosen]
+		c := cands[chosen] //nolint:gosec // G602 false positive: chosen is an index of cands, which has four elements.
 		generated = append(generated, c)
 		secLabels[i].WriteString(textElem((c.x0+c.x1)/2, (c.y0+c.y1)/2, size, si.name))
 		secLabels[i].WriteByte('\n')

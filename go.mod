@@ -6,6 +6,7 @@ toolchain go1.26.9
 
 require (
 	github.com/BurntSushi/toml v1.6.0
+	github.com/coder/websocket v1.8.15
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/go-telegram/bot v1.27.0
 	github.com/golang-jwt/jwt/v5 v5.3.1

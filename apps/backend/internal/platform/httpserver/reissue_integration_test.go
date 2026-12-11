@@ -221,6 +221,138 @@ func (f *ecOrdersFixture) reissueSnap(order uuid.UUID) reissueSnapshot {
 	return s
 }
 
+func TestReissue_OrderBusyEventuallyReturnsRetryable(t *testing.T) {
+	f := newECOrdersFixture(t)
+	order := f.paidOrder
+	email := "pay-lock-" + uuid.NewString() + "@example.org"
+	f.reissueCleanup([]uuid.UUID{order}, []string{email})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pay, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pay.Rollback(context.Background())
+	if _, err = pay.Exec(ctx, `SELECT id FROM orders WHERE id=$1 FOR UPDATE`, order); err != nil {
+		t.Fatal(err)
+	}
+	path := reissuePath(f.orgA, order, "reissue-tickets")
+	key := uuid.NewString()
+	body := `{"email":"` + email + `","reason":"sent_to_wrong_address"}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.ts.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.managerTok)
+	req.Header.Set("Idempotency-Key", key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || envelope.Error.Code != "reissue.order_busy" || resp.Header.Get("Retry-After") != "1" {
+		t.Fatalf("status=%d code=%q retry-after=%q body=%s", resp.StatusCode, envelope.Error.Code, resp.Header.Get("Retry-After"), raw)
+	}
+	if _, err = pay.Exec(ctx, `UPDATE checkout_sessions SET updated_at=now() WHERE id=(SELECT checkout_session_id FROM orders WHERE id=$1)`, order); err != nil {
+		t.Fatalf("payment could not update checkout after retry exhaustion: %v", err)
+	}
+	if err = pay.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, retryBody := f.reissueDo(http.MethodPost, path, f.managerTok, key, body)
+	if status != http.StatusOK || retryBody["replayed"] != false {
+		t.Fatalf("same-key retry status=%d body=%v", status, retryBody)
+	}
+	status, replayBody := f.reissueDo(http.MethodPost, path, f.managerTok, key, body)
+	if status != http.StatusOK || replayBody["replayed"] != true || replayBody["reissue_id"] != retryBody["reissue_id"] {
+		t.Fatalf("idempotent replay status=%d body=%v", status, replayBody)
+	}
+}
+
+func TestReissue_LocksCheckoutBeforeOrder(t *testing.T) {
+	f := newECOrdersFixture(t)
+	order := f.paidOrder
+	email := "lock-" + uuid.NewString() + "@example.org"
+	f.reissueCleanup([]uuid.UUID{order}, []string{email})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	checkoutTx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer checkoutTx.Rollback(context.Background())
+	// Match the checkout lock held by issuance before it locks the order.
+	if _, err := checkoutTx.Exec(ctx, `SELECT cs.id
+		FROM orders o JOIN checkout_sessions cs ON cs.id = o.checkout_session_id
+		WHERE o.id = $1 FOR KEY SHARE OF cs`, order); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"email":"` + email + `","reason":"sent_to_wrong_address"}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		f.ts.URL+reissuePath(f.orgA, order, "reissue-tickets"), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+f.managerTok)
+	req.Header.Set("Idempotency-Key", uuid.NewString())
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = checkoutTx.Rollback(context.Background())
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("reissue worker did not stop")
+		}
+	}()
+	var status int
+	var response []byte
+	var requestErr error
+	go func() {
+		defer close(done)
+		resp, err := f.ts.Client().Do(req)
+		if err != nil {
+			requestErr = err
+			return
+		}
+		defer resp.Body.Close()
+		status = resp.StatusCode
+		response, requestErr = io.ReadAll(resp.Body)
+	}()
+
+	waitForDatabaseBlocker(t, ctx, f.pool, checkoutTx.Conn().PgConn().PID(), done)
+	if _, err := checkoutTx.Exec(ctx, `SELECT id FROM orders WHERE id=$1 FOR SHARE NOWAIT`, order); err != nil {
+		t.Fatalf("reissue locked the order before the checkout: %v", err)
+	}
+	if err := checkoutTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatalf("reissue did not resume after checkout release: %v", ctx.Err())
+	}
+	if requestErr != nil || status != http.StatusOK {
+		t.Fatalf("reissue returned %d %s, error %v", status, response, requestErr)
+	}
+}
+
 func TestReissue_Integration(t *testing.T) {
 	f := newECOrdersFixture(t)
 	ctx := context.Background()

@@ -62,6 +62,17 @@ components:
         validates the bearer against `agent_feed_tokens` and resolves
         the scanner scope (organization + sales channel) before persisting
         any scan rows. Pass as `Authorization: Bearer <agent_feed_token>`.
+    scannerDeviceAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: ScannerDeviceToken
+      description: |
+        Access token of a door-scanner device of the door-control app
+        (spec 69, MA-10): `sdt_` followed by 43 base64url characters, valid
+        for one hour. Pass as `Authorization: Bearer sdt_...`. It is accepted
+        ONLY by the `/v1/scanner-app/` routes; on every other route a request
+        that carries it is answered `404 http.not_found`, and the
+        `/v1/scanner-app/` routes accept no JWT and no organization API key.
 
   headers:
     X-Request-Id:
@@ -91,6 +102,15 @@ components:
         example: "4bf92f3577b34da6a3ce929d0e0e4736"
 
   schemas:
+    ScannerControllerMessage:
+      type: object
+      description: A private message shown to a controller.
+      required: [message]
+      properties:
+        message:
+          type: [string, "null"]
+          maxLength: 500
+          description: The message, or null to remove it.
     ErrorEnvelope:
       type: object
       required: [error]
@@ -8544,13 +8564,14 @@ components:
     SummaryAdmission:
       type: object
       required: [source, tickets, scans]
-      description: The admitted scans of one source (scan_events.source, migration 0154).
+      description: The admitted scans of one source (scan_events.source, migration 0154, and the records of the door-control app).
       properties:
         source:
           type: string
           description: |
-            `arena_scanner` (POST /v1/scanner/scan-events) or `macs`
-            (POST /v1/macs/scan-events).
+            `arena_scanner` (POST /v1/scanner/scan-events), `macs`
+            (POST /v1/macs/scan-events) or `arena_app` (the door-control app,
+            POST /v1/scanner-app/scans; counted from its own records).
         tickets:
           type: integer
           format: int64
@@ -16598,6 +16619,15 @@ components:
             keep the session on sale: once every main category is gone the
             session reads `sold_out` and the public feed offers the add-on
             no place (`available` 0).
+        admits:
+          type: boolean
+          description: |
+            Whether the category's tickets admit at the gate (migration 0238).
+            `false` marks goods sold as a category, such as a bottle of wine:
+            the buyer still gets a ticket with a barcode, by which the goods
+            are handed over, but the ticket never reaches MACS as an entry
+            ticket and is not on the guest list. Only an add-on category can
+            be one. True when absent.
         color:
           type: [string, "null"]
           description: |
@@ -16900,6 +16930,13 @@ components:
             Create the category as an add-on (migration 0197): sold only
             together with a main category ticket of the same session.
             Defaults to false.
+        admits:
+          type: boolean
+          description: |
+            `false` creates a category whose tickets do not admit (migration
+            0238): goods handed over by the ticket's barcode. Needs
+            `is_addon: true`, otherwise 422 `tier.admits_requires_addon`.
+            Defaults to true.
 
     UpdateTicketTierRequest:
       type: object
@@ -17005,6 +17042,17 @@ components:
             (migration 0197): sold only together with a main category ticket
             of the same session, and its free places do not keep the session
             on sale. Omitting the key leaves the flag unchanged.
+        admits:
+          type: [boolean, "null"]
+          description: |
+            `false` makes the category's tickets goods that do not admit
+            (migration 0238), `true` makes them admit again; omitting the key
+            leaves the flag unchanged. A category that does not admit must be
+            an add-on: `false` on a main category, or `is_addon: false` on a
+            category that does not admit, answers 422
+            `tier.admits_requires_addon`. Tickets already sent to MACS stay
+            there: the MACS export's revoked list names them from the moment
+            of the change. The change is audited (`v1.tier.admits.update`).
 
     TicketTierEnvelope:
       type: object
@@ -17210,7 +17258,8 @@ components:
           description: |
             Confirmed refund amount in minor units - required for
             `refund_mode=automatic`, validated against the remaining
-            refundable balance of the order's succeeded payment intent.
+            refundable balance of the order's succeeded payment intent
+            and against what is left of the ticket's price.
             Full or partial (editable down). Ignored for other modes.
 
     CancelTicketRefundSummary:
@@ -17243,8 +17292,8 @@ components:
         - refund_task_failed
       description: |
         200 response for `POST /v1/tickets/{id}/cancel`. The ticket is
-        cancelled and its inventory released regardless of the refund
-        fields - a failed refund task never rolls back a cancellation.
+        cancelled and its inventory released. For refund_mode=automatic
+        the refunds row was booked in the same transaction.
       properties:
         ticket:
           allOf:
@@ -17273,9 +17322,10 @@ components:
         refund_task_failed:
           type: boolean
           description: |
-            True when refund_mode=automatic was requested but the refund
-            task failed. The ticket IS cancelled and the seat IS
-            released - retry the money side via POST /v1/refunds.
+            Always false. The refund of refund_mode=automatic is booked
+            in the cancellation transaction: a refund that cannot be
+            booked fails the whole request and nothing is cancelled.
+            Kept for clients that read it.
 
     TicketListResponse:
       type: object
@@ -22961,6 +23011,1252 @@ components:
           items:
             $ref: "#/components/schemas/ScannerScanResult"
 
+    ScannerAppDevice:
+      type: object
+      required: [id, label, platform]
+      description: The scanner device that made the request.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the device (scanner_devices.id). It is never a user id.
+        label:
+          type: string
+          description: Name of the device given at pairing, for example "Gate 1". Can be empty.
+        platform:
+          type: string
+          description: Platform of the device, one of `ios`, `android` or `other`.
+
+    ScannerAppOrganization:
+      type: object
+      required: [id, name]
+      description: The organization of the device, taken from the device row and never from the request.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the organization.
+        name:
+          type: string
+          description: Name of the organization.
+
+    ScannerAppPassSession:
+      type: object
+      required: [session_id, event_id, all_tiers, tier_ids, plan_version_id, sector_keys]
+      description: One date that the controller pass may check.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Id of the date (session). Always a date of the device's organization.
+        event_id:
+          type: string
+          format: uuid
+          description: Id of the event of the date.
+        all_tiers:
+          type: boolean
+          description: |
+            In sector mode this field is true and sector_keys controls access.
+            `true`: the pass may check every category of the date, and
+            `tier_ids` is empty. `false`: the pass may check ONLY the
+            categories in `tier_ids`; when `tier_ids` is empty (its categories
+            were deleted) the pass checks nothing on this date. A restricted
+            date never becomes "every category".
+        tier_ids:
+          type: array
+          description: |
+            Ids of the price categories of the date that the pass may check
+            when `all_tiers` is `false`. Always an empty array when
+            `all_tiers` is `true`.
+          items:
+            type: string
+            format: uuid
+        plan_version_id:
+          type: [string, "null"]
+          format: uuid
+          description: Bound seating plan version for sector mode, or null in category mode.
+        sector_keys:
+          type: [array, "null"]
+          description: Exact section keys from the bound geometry, or null in category mode.
+          items:
+            type: string
+
+    ScannerAppPass:
+      type: object
+      required: [id, label, kind, valid_from, valid_until, state, closed_at, upload_until, sessions, show_guest_names]
+      description: The controller pass of a pass device.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the controller pass.
+        label:
+          type: string
+          description: Name of the pass given by the organizer.
+        kind:
+          type: string
+          description: |
+            Kind of the pass: `standard` (works inside its time window) or
+            `demo` (no time window, for a review of the app).
+        valid_from:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            Start of the time window of a standard pass, in UTC. Null for a
+            demo pass.
+        valid_until:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            End of the time window of a standard pass, in UTC; at this time
+            the pass closes and the device goes to "upload only". JSON
+            `null` for a demo pass.
+        state:
+          type: string
+          description: |
+            `active` while the pass is open; `closed` once it is turned off
+            or its window ended. The device of a closed pass is in "upload
+            only" until `upload_until`: it stops scanning, uploads the scans
+            it kept offline and may refresh its tokens. Other scanner-app
+            routes answer it `403 scanner_app.pass_closed`.
+        closed_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When the pass closed, in UTC: the time it was turned off, or
+            `valid_until` when the window ended first. Null while it is
+            active.
+        upload_until:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            End of "upload only", in UTC: `closed_at` plus 24 hours. After
+            it the device is revoked (`401`). Null while the pass is active.
+        sessions:
+          type: array
+          description: The dates that the pass may check, in date order.
+          items:
+            $ref: "#/components/schemas/ScannerAppPassSession"
+        show_guest_names:
+          type: boolean
+          description: True when the ticket cards of a scan answer carry the guest name.
+
+    ScannerAppSessionCounters:
+      type: object
+      required: [tickets_total, entered]
+      description: The door counters of a date; they count the whole date, whatever categories a pass takes.
+      properties:
+        tickets_total:
+          type: integer
+          format: int64
+          description: Active tickets of the date (refunded and cancelled ones are not counted).
+        entered:
+          type: integer
+          format: int64
+          description: Of them, the tickets that already passed the door.
+
+    ScannerAppSession:
+      type: object
+      required: [session_id, event_id, title, venue_name, venue_timezone, start_at, end_at, doors_open_at, status, control_only, exit_enabled, counters]
+      description: One date as the door-control app lists it.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Id of the date.
+        event_id:
+          type: string
+          format: uuid
+          description: Id of the event of the date.
+        title:
+          type: string
+          description: Name of the event.
+        venue_name:
+          type: [string, "null"]
+          description: Name of the venue; null when the date has no venue.
+        venue_timezone:
+          type: [string, "null"]
+          description: IANA time zone of the venue; null when the date has no venue.
+        start_at:
+          type: string
+          format: date-time
+          description: Start of the date, in UTC.
+        end_at:
+          type: string
+          format: date-time
+          description: End of the date, in UTC.
+        doors_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the doors open, in UTC; null when the organizer set no time.
+        status:
+          type: string
+          description: "`scheduled`, `completed` or `cancelled`."
+        control_only:
+          type: boolean
+          description: True for a date made for control only (uploaded codes, no sales on arena).
+        exit_enabled:
+          type: boolean
+          description: True when the date records exits; the app shows the exit mode only then.
+        counters:
+          description: The door counters of the date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppSessionCounters"
+
+    ScannerAppSessionList:
+      type: object
+      required: [server_time, has_more, sessions]
+      description: Body of `GET /v1/scanner-app/sessions`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC; the phone uses it to notice a wrong clock.
+        has_more:
+          type: boolean
+          description: True when there were more than 200 dates and only the nearest ones are listed.
+        sessions:
+          type: array
+          description: The dates, by start then id.
+          items:
+            $ref: "#/components/schemas/ScannerAppSession"
+
+    ScannerAppSessionOne:
+      type: object
+      required: [server_time, session_id, event_id, title, venue_name, venue_timezone, start_at, end_at, doors_open_at, status, control_only, exit_enabled, counters]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}`, the item of the list plus `server_time`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: Id of the date.
+        event_id:
+          type: string
+          format: uuid
+          description: Id of the event of the date.
+        title:
+          type: string
+          description: Name of the event.
+        venue_name:
+          type: [string, "null"]
+          description: Name of the venue; null when the date has no venue.
+        venue_timezone:
+          type: [string, "null"]
+          description: IANA time zone of the venue; null when the date has no venue.
+        start_at:
+          type: string
+          format: date-time
+          description: Start of the date, in UTC.
+        end_at:
+          type: string
+          format: date-time
+          description: End of the date, in UTC.
+        doors_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the doors open, in UTC; null when the organizer set no time.
+        status:
+          type: string
+          description: "`scheduled`, `completed` or `cancelled`."
+        control_only:
+          type: boolean
+          description: True for a date made for control only.
+        exit_enabled:
+          type: boolean
+          description: True when the date records exits.
+        counters:
+          description: The door counters of the date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppSessionCounters"
+
+    ScannerAppConflictEntry:
+      type: object
+      required: [at, gate, controller_name, device_id, device_label, source, offline, time_suspect]
+      description: One entry of a ticket in a conflict.
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: The corrected time of the entry, in UTC.
+        gate:
+          type: string
+          description: Label of the pass or of the device at the moment of the entry; may be empty.
+        controller_name:
+          type: string
+          description: The controller's name at the moment of the entry; may be empty.
+        device_id:
+          type: [string, "null"]
+          format: uuid
+          description: Id of the app device; null for an entry made outside the app.
+        device_label:
+          type: [string, "null"]
+          description: Label of the app device; null for an entry made outside the app.
+        source:
+          type: string
+          description: "`arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`)."
+        offline:
+          type: boolean
+          description: True when the entry came from a phone's offline queue.
+        time_suspect:
+          type: boolean
+          description: True when the time of the entry is not trustworthy.
+
+    ScannerAppConflict:
+      type: object
+      required: [scan_record_id, ticket_id, ticket_number, holder_name, first, second]
+      description: A ticket that got in twice.
+      properties:
+        scan_record_id:
+          type: string
+          format: uuid
+          description: Id of the conflicting record (the later entry).
+        ticket_id:
+          type: string
+          format: uuid
+          description: Id of the ticket.
+        ticket_number:
+          type: integer
+          format: int64
+          description: The ticket number the guest and the controller see.
+        holder_name:
+          type: [string, "null"]
+          description: The guest's name; null when the ticket has none.
+        first:
+          description: The first entry of the ticket by time; it stays the first.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppConflictEntry"
+        second:
+          description: The later entry, the conflict.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppConflictEntry"
+
+    ScannerAppConflictList:
+      type: object
+      required: [server_time, session_id, has_more, conflicts]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: Id of the date.
+        has_more:
+          type: boolean
+          description: True when the date has more conflicts than the 200 returned.
+        conflicts:
+          type: array
+          description: The conflicting entries, the earliest first.
+          items:
+            $ref: "#/components/schemas/ScannerAppConflict"
+
+    ScannerAppCopySession:
+      type: object
+      required: [start_at, end_at, doors_open_at, status, exit_enabled]
+      description: The date as the copy describes it.
+      properties:
+        start_at:
+          type: string
+          format: date-time
+          description: Start of the date, in UTC.
+        end_at:
+          type: string
+          format: date-time
+          description: End of the date, in UTC.
+        doors_open_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the doors open, in UTC; null when the organizer set no time.
+        status:
+          type: string
+          description: "`scheduled`, `completed` or `cancelled`."
+        exit_enabled:
+          type: boolean
+          description: True when the date records exits.
+
+    ScannerAppCopyCategory:
+      type: object
+      required: [tier_id, name]
+      description: A category of the date that is in the copy of the device.
+      properties:
+        tier_id:
+          type: string
+          format: uuid
+          description: Id of the category.
+        name:
+          type: string
+          description: Name of the category.
+
+    ScannerAppCopyCode:
+      type: object
+      required: [code, source, revoked]
+      description: One code of a ticket.
+      properties:
+        code:
+          type: string
+          description: The code as the server stores it.
+        source:
+          type: string
+          description: "`barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number)."
+        revoked:
+          type: boolean
+          description: True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket.
+
+    ScannerAppCopyTicket:
+      type: object
+      required: [ticket_id, number, order_number, tier_id, seat, vip, message, state, entered_at, inside, first_entry, codes]
+      description: |
+        A ticket in the copy with all its codes. `holder_name` is present
+        only when `names_included` of the answer is true; the e-mail and the
+        phone of a guest are never present.
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+          description: Id of the ticket.
+        number:
+          type: string
+          description: The number of the ticket for the screen.
+        order_number:
+          type: [string, "null"]
+          description: The number of the order; null for an invitation without an order.
+        tier_id:
+          type: [string, "null"]
+          format: uuid
+          description: The category; null for a ticket without a category.
+        seat:
+          type: [string, "null"]
+          description: Sector, row and seat joined by a comma; null for a ticket without a seat.
+        vip:
+          type: boolean
+          description: True for a VIP ticket.
+        message:
+          type: [string, "null"]
+          description: The private ticket message or inherited order message, or null when unset.
+        state:
+          type: string
+          description: "`active`, `refunded` or `cancelled`, by the rule of the scan reason."
+        entered_at:
+          type: [string, "null"]
+          format: date-time
+          description: The first pass of the ticket from any source, in UTC; null before it.
+        inside:
+          type: boolean
+          description: True when the person is inside now (with the exit mode; without it, the same as "passed").
+        first_entry:
+          description: The first pass; null before it.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanFirstEntry"
+            - type: "null"
+        holder_name:
+          type: string
+          description: Name of the ticket holder (or the buyer); present only when `names_included` is true.
+        codes:
+          type: array
+          description: The codes of the ticket, in the order barcode, qr, human, number.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCode"
+
+    ScannerAppCopyPage:
+      type: object
+      required: [server_time, session_id, cursor, next_page_token, valid_until, names_erase_at, names_included, session, categories, samples, tickets]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/copy`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: The date.
+        cursor:
+          type: string
+          description: Opaque; the same on every page of one download; the first `after` of the changes.
+        next_page_token:
+          type: [string, "null"]
+          description: Opaque; the `page_token` of the next page, null on the last one.
+        valid_until:
+          type: string
+          format: date-time
+          description: End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+        names_erase_at:
+          type: string
+          format: date-time
+          description: The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+        names_included:
+          type: boolean
+          description: True when the tickets carry `holder_name`.
+        session:
+          description: The date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppCopySession"
+        categories:
+          type: array
+          description: The categories of the date that are in the copy.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCategory"
+        samples:
+          type: array
+          description: The sample codes of the date; on the first page only, empty on the others.
+          items:
+            type: string
+        tickets:
+          type: array
+          description: The tickets of the page, by ticket id.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyTicket"
+
+    ScannerAppCopyChanges:
+      type: object
+      required: [server_time, session_id, cursor, has_more, valid_until, names_erase_at, names_included, session, categories, tickets, removed_ticket_ids, samples]
+      description: Body of `GET /v1/scanner-app/sessions/{session_id}/changes`.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        session_id:
+          type: string
+          format: uuid
+          description: The date.
+        cursor:
+          type: string
+          description: Opaque; the new cursor, the `after` of the next request.
+        has_more:
+          type: boolean
+          description: True when more rows wait; the phone asks again at once.
+        valid_until:
+          type: string
+          format: date-time
+          description: End of the life of the copy, in UTC.
+        names_erase_at:
+          type: string
+          format: date-time
+          description: The phone erases the guest names at this time, in UTC.
+        names_included:
+          type: boolean
+          description: True when the tickets carry `holder_name`.
+        session:
+          description: The date.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppCopySession"
+        categories:
+          type: array
+          description: The categories of the date that are in the copy.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyCategory"
+        tickets:
+          type: array
+          description: The current records of the changed tickets; the phone replaces a ticket whole, with its codes.
+          items:
+            $ref: "#/components/schemas/ScannerAppCopyTicket"
+        removed_ticket_ids:
+          type: array
+          description: Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes.
+          items:
+            type: string
+            format: uuid
+        samples:
+          type: [array, "null"]
+          description: Null when the sample codes did not change, else the full new list.
+          items:
+            type: string
+
+    ScannerAppScanOffline:
+      type: object
+      required: [verdict]
+      description: The decision a phone took without the server; its presence makes a record a fact.
+      properties:
+        verdict:
+          type: string
+          description: "`admitted`, `refused` or `needs_decision`."
+        reason:
+          type: string
+          maxLength: 64
+          description: The reason the phone gave for a refusal or a question.
+
+    ScannerAppScanRecord:
+      type: object
+      required: [scan_id, kind, session_ids, scanned_at]
+      description: One record of a batch. The fields a kind needs are listed in the description of each field.
+      properties:
+        scan_id:
+          type: string
+          format: uuid
+          description: Made by the phone before the first send and never changed; with the device it is the key of the record.
+        kind:
+          type: string
+          description: "`entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`."
+        session_ids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device.
+          items:
+            type: string
+            format: uuid
+        code:
+          type: string
+          description: The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. A code that is blank, longer than 512 characters or holds control characters does not fail the batch; the record is stored and answered `not_found`.
+        ticket_id:
+          type: string
+          format: uuid
+          description: For `manual`, and for `undo` of an organizer device.
+        target_scan_id:
+          type: string
+          format: uuid
+          description: For `undo` (the own entry) and `override` (the record the decision is about).
+        decision:
+          type: string
+          description: For `override`, `admit` or `deny`.
+        scanned_at:
+          type: string
+          format: date-time
+          description: When the code was read by the clock of the phone, with its correction.
+        clock_synced:
+          type: boolean
+          description: False (or absent) when the phone never synced its clock with the server; the time is then marked `time_suspect`.
+        offline:
+          description: Present on a record from the offline queue.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppScanOffline"
+
+    ScannerAppScanBatch:
+      type: object
+      required: [scans]
+      description: Body of `POST /v1/scanner-app/scans`.
+      properties:
+        scans:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: The records, in the order they are answered.
+          items:
+            $ref: "#/components/schemas/ScannerAppScanRecord"
+
+    ScannerAppScanOrderPosition:
+      type: object
+      required: [index, total]
+      description: Ticket `index` of `total` of the order.
+      properties:
+        index:
+          type: integer
+          format: int64
+          description: Position of the ticket in the order, from 1.
+        total:
+          type: integer
+          format: int64
+          description: Tickets of the order.
+
+    ScannerAppScanTicket:
+      type: object
+      required: [ticket_id, number, order_number, session_id, category, seat, vip, message, order_position, order_not_entered]
+      description: |
+        The ticket as the controller sees it. `holder_name` is present only
+        for an organizer device and for a pass with `show_guest_names`; the
+        e-mail and the phone of a guest are never present.
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+          description: Id of the ticket.
+        number:
+          type: string
+          description: The number of the ticket for the screen.
+        order_number:
+          type: [string, "null"]
+          description: The number of the order; null for an invitation without an order.
+        session_id:
+          type: string
+          format: uuid
+          description: The date of the ticket.
+        category:
+          type: [string, "null"]
+          description: Name of the price category.
+        seat:
+          type: [string, "null"]
+          description: Sector, row and seat joined by a comma; null for a ticket without a seat.
+        vip:
+          type: boolean
+          description: True for a VIP ticket.
+        message:
+          type: [string, "null"]
+          description: The private ticket message or inherited order message, or null when unset.
+        order_position:
+          description: Position in the order; null without an order.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanOrderPosition"
+            - type: "null"
+        order_not_entered:
+          type: [integer, "null"]
+          format: int64
+          description: Active tickets of the order that have not entered yet; null without an order.
+        holder_name:
+          type: string
+          description: Name of the ticket holder (or the buyer); see the description of the object.
+
+    ScannerAppScanFirstEntry:
+      type: object
+      required: [at, gate, controller_name]
+      description: The first pass of a ticket.
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When the ticket first passed, in UTC.
+        gate:
+          type: string
+          description: The name of the pass or of the device, or the scanner name of an old entry.
+        controller_name:
+          type: string
+          description: Name of the controller; empty for an old entry.
+
+    ScannerAppScanCounters:
+      type: object
+      required: [session_id, tickets_total, entered]
+      description: The counters of the ticket's date after the record.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: The date.
+        tickets_total:
+          type: integer
+          format: int64
+          description: Active tickets of the date.
+        entered:
+          type: integer
+          format: int64
+          description: Tickets of the date that already passed the door.
+
+    ScannerAppScanResult:
+      type: object
+      required: [scan_id, kind, verdict, reason, marked, replayed, conflict, time_suspect, ticket, first_entry, allowed_gates, opens_at, counters]
+      description: The answer to one record, always with the `scan_id` of the request.
+      properties:
+        scan_id:
+          type: string
+          format: uuid
+          description: As in the request.
+        kind:
+          type: string
+          description: As in the request.
+        verdict:
+          type: string
+          description: "`admitted` (the record is accepted and the state changed) or `refused` (see `reason`)."
+        reason:
+          type: [string, "null"]
+          description: |
+            Null when admitted. Otherwise one of `not_found`, `already_used`,
+            `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
+            `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+            `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
+        marked:
+          type: boolean
+          description: True when the record changed the state of the ticket; always false for `check`.
+        replayed:
+          type: boolean
+          description: True when the server already stored this `scan_id` and returned the original verdict.
+        conflict:
+          type: boolean
+          description: True when the pass turned out not to be the first one in time (facts from the queue).
+        time_suspect:
+          type: boolean
+          description: True when the time of the record is not trusted.
+        ticket:
+          description: The ticket card; null when no ticket was found.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanTicket"
+            - type: "null"
+        first_entry:
+          description: For `already_used`, the first pass; otherwise null.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanFirstEntry"
+            - type: "null"
+        allowed_gates:
+          type: [array, "null"]
+          description: For `wrong_gate`, the names of the other passes that take the category; otherwise null.
+          items:
+            type: string
+        opens_at:
+          type: [string, "null"]
+          format: date-time
+          description: For `doors_not_open`, when the entrance opens, in UTC; otherwise null.
+        counters:
+          description: The counters of the ticket's date after the record; null when no ticket was found.
+          oneOf:
+            - $ref: "#/components/schemas/ScannerAppScanCounters"
+            - type: "null"
+
+    ScannerAppScanBatchResponse:
+      type: object
+      required: [server_time, results]
+      description: Body of a parsed batch, one result per record in request order.
+      properties:
+        server_time:
+          type: string
+          format: date-time
+          description: The server time, in UTC.
+        results:
+          type: array
+          description: The results.
+          items:
+            $ref: "#/components/schemas/ScannerAppScanResult"
+
+    ScannerAppMeResponse:
+      type: object
+      required: [device, organization, kind, permissions]
+      description: Body of `GET /v1/scanner-app/me`, what the authenticated device is.
+      properties:
+        device:
+          description: The device that made the request.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppDevice"
+        organization:
+          description: The organization of the device.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppOrganization"
+        kind:
+          type: string
+          description: |
+            Kind of the device: `organizer` (paired by a person of the
+            organization) or `pass` (paired with a controller pass).
+        permissions:
+          type: array
+          description: |
+            The fixed permission list of every scanner device
+            (`scan.perform`, `scan.read`). It never depends on the roles of
+            a person.
+          items:
+            type: string
+        pass:
+          description: The controller pass of a pass device. Absent for an organizer device.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppPass"
+
+    ScannerAppPairRequest:
+      type: object
+      required: [code, platform]
+      description: Body of `POST /v1/scanner-app/pair`, a pairing code to exchange for a device.
+      properties:
+        code:
+          type: string
+          description: |
+            The pairing code as typed or read from the link: 8 characters of
+            `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Case, spaces and hyphens do not
+            matter.
+        platform:
+          type: string
+          description: Platform of the phone, one of `ios`, `android` or `other`.
+        device_label:
+          type: string
+          maxLength: 80
+          description: Name of the phone, for example "Gate 1". Can be empty.
+        controller_name:
+          type: string
+          maxLength: 80
+          description: |
+            Name of the controller who uses a controller pass. Ignored for an
+            organizer's own code.
+
+    ScannerAppPairResponse:
+      type: object
+      required: [access_token, access_expires_at, refresh_token, refresh_expires_at, me]
+      description: Body of a successful pairing. The tokens are shown only once.
+      properties:
+        access_token:
+          type: string
+          description: Access token of the device (`sdt_` and 43 characters), valid for one hour.
+        access_expires_at:
+          type: string
+          format: date-time
+          description: When the access token stops working, in UTC.
+        refresh_token:
+          type: string
+          description: |
+            Refresh token of the device (`sdr_` and 43 characters). It is never
+            accepted as a Bearer token; send it only to
+            `POST /v1/scanner-app/token/refresh`.
+        refresh_expires_at:
+          type: string
+          format: date-time
+          description: When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+        me:
+          description: The same body as `GET /v1/scanner-app/me` for the new device.
+          allOf:
+            - $ref: "#/components/schemas/ScannerAppMeResponse"
+
+    ScannerAppSocketTicket:
+      type: object
+      required: [ticket, expires_at, expires_in_seconds]
+      description: Body of `POST /v1/scanner-app/ws-ticket`.
+      properties:
+        ticket:
+          type: string
+          description: The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`.
+        expires_at:
+          type: string
+          format: date-time
+          description: When the ticket stops opening a socket, in UTC.
+        expires_in_seconds:
+          type: integer
+          description: The life of the ticket, in seconds (30).
+
+    ScannerAppSocketMessage:
+      type: object
+      required: [type]
+      description: One message of the hint socket `GET /v1/scanner-app/ws`.
+      properties:
+        type:
+          type: string
+          description: '`changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone.'
+        session_id:
+          type: string
+          format: uuid
+          description: The date whose changes to ask; only with `type` `changes`.
+
+    ScannerAppRefreshRequest:
+      type: object
+      required: [refresh_token]
+      description: Body of `POST /v1/scanner-app/token/refresh`.
+      properties:
+        refresh_token:
+          type: string
+          description: The refresh token of the device.
+
+    ScannerAppTokenPair:
+      type: object
+      required: [access_token, access_expires_at, refresh_token, refresh_expires_at]
+      description: A new token pair of a device. Both tokens replace the old ones.
+      properties:
+        access_token:
+          type: string
+          description: New access token of the device, valid for one hour.
+        access_expires_at:
+          type: string
+          format: date-time
+          description: When the new access token stops working, in UTC.
+        refresh_token:
+          type: string
+          description: New refresh token of the device.
+        refresh_expires_at:
+          type: string
+          format: date-time
+          description: When the new refresh token stops working, in UTC.
+
+    ScannerPairingLink:
+      type: object
+      required: [code, link, qr_png]
+      description: A pairing code of the scanner app with its link and QR picture. Shown only once.
+      properties:
+        code:
+          type: string
+          description: The pairing code, 8 characters.
+        link:
+          type: string
+          description: The pairing link `<API host>/scan/pair#<code>`; the same address is in the QR picture.
+        expires_at:
+          type: string
+          format: date-time
+          description: |
+            When an organizer's code stops working (15 minutes), in UTC. Absent
+            for the code of a controller pass, which works until the pass
+            window ends.
+        qr_png:
+          type: [string, "null"]
+          description: The QR picture of `link`, a base64 PNG of 320 pixels. Null when it could not be drawn.
+
+    ScannerDevice:
+      type: object
+      required: [id, kind, label, platform, controller_name, pass_id, pass_label, user_id, created_at, last_seen_at]
+      description: A live (not revoked) scanner device of an organization.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the device.
+        kind:
+          type: string
+          description: "`organizer` (the phone of a person of the organization) or `pass` (paired with a controller pass)."
+        label:
+          type: string
+          description: Name of the phone given at pairing. Can be empty.
+        platform:
+          type: string
+          description: "`ios`, `android` or `other`."
+        controller_name:
+          type: string
+          description: Name of the controller typed at pairing with a pass. Empty for an organizer device.
+        pass_id:
+          type: [string, "null"]
+          format: uuid
+          description: The controller pass of a pass device; null for an organizer device.
+        pass_label:
+          type: [string, "null"]
+          description: Name of that pass; null for an organizer device.
+        user_id:
+          type: [string, "null"]
+          format: uuid
+          description: The person of an organizer device; null for a pass device.
+        created_at:
+          type: string
+          format: date-time
+          description: When the device was paired, in UTC.
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+          description: The last request of the device, in UTC (written at most once a minute); null before the first one.
+
+    ScannerDeviceList:
+      type: object
+      required: [devices]
+      description: Live scanner devices, newest first.
+      properties:
+        devices:
+          type: array
+          description: The devices.
+          items:
+            $ref: "#/components/schemas/ScannerDevice"
+
+    ScannerPassSessionInput:
+      type: object
+      required: [session_id]
+      description: One date of a controller pass in a request.
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: Id of a live date (session) of the organization.
+        tier_ids:
+          type: array
+          description: |
+            Price categories of that date the pass may check. Absent or empty:
+            every category of the date.
+          items:
+            type: string
+            format: uuid
+        plan_version_id:
+          type: [string, "null"]
+          format: uuid
+          description: Current bound seating plan version; required with nonempty sector_keys.
+        sector_keys:
+          type: array
+          description: |
+            Exact section keys from the bound geometry. Sector mode requires
+            plan_version_id and cannot be combined with tier_ids. A null seat
+            and a verified general admission unit pass every sector; an unknown
+            seat key is denied. Duplicate or ambiguous section and seat keys
+            are refused. An empty section key is allowed when unique.
+          items:
+            type: string
+
+    ScannerPassCreateRequest:
+      type: object
+      required: [label, sessions]
+      description: Body of `POST .../scanner/passes`.
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Name of the pass, for example "Main door".
+        kind:
+          type: string
+          description: |
+            Kind of the pass. `standard` (default) works inside its time window. `demo` has no
+            window and may be created only by a platform superadmin.
+        sessions:
+          type: array
+          minItems: 1
+          description: The dates the pass may check.
+          items:
+            $ref: "#/components/schemas/ScannerPassSessionInput"
+        max_devices:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: How many phones may use the pass at the same time. Default 2.
+        valid_from:
+          type: string
+          format: date-time
+          description: |
+            Start of the window. Send both `valid_from` and `valid_until` or
+            neither; without them the window is from 4 hours before the
+            earliest doors opening (or start) of the dates to 6 hours after
+            the latest start. Not allowed for a demo pass.
+        valid_until:
+          type: string
+          format: date-time
+          description: End of the window, after `valid_from`. Not allowed for a demo pass.
+        show_guest_names:
+          type: boolean
+          description: Show the guest name on the ticket cards of the pass's devices. Default false.
+
+    ScannerPassPatchRequest:
+      type: object
+      description: Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one.
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: New name of the pass.
+        valid_from:
+          type: string
+          format: date-time
+          description: New start of the window (standard pass only).
+        valid_until:
+          type: string
+          format: date-time
+          description: New end of the window, after the start (standard pass only).
+        max_devices:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: New number of phones; not lower than the phones that already use the pass.
+        sessions:
+          type: array
+          minItems: 1
+          description: The new dates of the pass; they replace the old dates as a whole.
+          items:
+            $ref: "#/components/schemas/ScannerPassSessionInput"
+        show_guest_names:
+          type: boolean
+          description: Turn the guest name on the ticket cards of the pass's devices on or off.
+
+    ScannerPassDevice:
+      type: object
+      required: [id, controller_name, label, platform, created_at, last_seen_at]
+      description: A live device of a controller pass.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the device.
+        controller_name:
+          type: string
+          description: Name of the controller typed at pairing. Can be empty.
+        label:
+          type: string
+          description: Name of the phone. Can be empty.
+        platform:
+          type: string
+          description: "`ios`, `android` or `other`."
+        created_at:
+          type: string
+          format: date-time
+          description: When the device was paired, in UTC.
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+          description: The last request of the device, in UTC; null before the first one.
+
+    ScannerPass:
+      type: object
+      required: [id, label, kind, valid_from, valid_until, max_devices, accepted, created_at, revoked_at, state, closed_at, upload_until, sessions, devices, show_guest_names]
+      description: A controller pass with its dates and its live devices ("accepted N of M").
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Id of the pass.
+        label:
+          type: string
+          description: Name of the pass.
+        kind:
+          type: string
+          description: "`standard` or `demo`."
+        valid_from:
+          type: [string, "null"]
+          format: date-time
+          description: Start of the window, in UTC; null for a demo pass.
+        valid_until:
+          type: [string, "null"]
+          format: date-time
+          description: End of the window, in UTC; null for a demo pass.
+        max_devices:
+          type: integer
+          description: How many phones may use the pass at the same time (M).
+        accepted:
+          type: integer
+          description: How many live phones use the pass now (N).
+        created_at:
+          type: string
+          format: date-time
+          description: When the pass was created, in UTC.
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the pass was turned off, in UTC; null while it is on.
+        state:
+          type: string
+          description: |
+            `active` while the pass is open; `closed` once it is turned off
+            or its window ended. The phones of a closed pass only upload the
+            scans they kept offline until `upload_until`.
+        closed_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When the pass closed, in UTC: `revoked_at`, or `valid_until` when
+            the window ended first. Null while it is active.
+        upload_until:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            End of "upload only" for the phones of a closed pass, in UTC:
+            `closed_at` plus 24 hours. Null while the pass is active.
+        sessions:
+          type: array
+          description: The live dates of the pass in the organization.
+          items:
+            $ref: "#/components/schemas/ScannerAppPassSession"
+        devices:
+          type: array
+          description: The live devices of the pass, oldest first.
+          items:
+            $ref: "#/components/schemas/ScannerPassDevice"
+        show_guest_names:
+          type: boolean
+          description: True when the ticket cards of the pass's devices carry the guest name.
+
+    ScannerPassList:
+      type: object
+      required: [passes, sectors_enabled]
+      description: Controller passes of an organization, newest first, at most 100.
+      properties:
+        passes:
+          type: array
+          description: The passes, turned-off ones included.
+          items:
+            $ref: "#/components/schemas/ScannerPass"
+        sectors_enabled:
+          type: boolean
+          description: |
+            True when this server accepts `sector_keys` in the dates of a
+            pass. When false, a request with `sector_keys` is refused.
+
+    ScannerPassCreateResponse:
+      type: object
+      required: [pass, pairing]
+      description: A new controller pass and its pairing link.
+      properties:
+        pass:
+          description: The new pass.
+          allOf:
+            - $ref: "#/components/schemas/ScannerPass"
+        pairing:
+          description: The pairing link of the pass; it works for every phone until the pass is full or its window ends.
+          allOf:
+            - $ref: "#/components/schemas/ScannerPairingLink"
+
     MACSScanInput:
       type: object
       required: [scan_id, result, scanned_at]
@@ -25566,6 +26862,15 @@ components:
             ticket of the same session; `false` makes it a main category
             again; absent keeps the stored flag. Written by GET
             .../event-bundle only when true.
+        admits:
+          type: boolean
+          description: |
+            Arena extension, source=arena only (migration 0238): `false`
+            makes the category's tickets goods that do not admit, handed over
+            by the barcode; it needs `isAddon` (otherwise 422
+            `tier.admits_requires_addon`). `true` makes them admit again;
+            absent keeps the stored flag. Written by GET .../event-bundle only
+            when false.
         categoryPriceId:
           type: integer
           format: int64
@@ -31672,7 +32977,7 @@ components:
     SalesChat:
       type: object
       description: A Telegram chat of the sales bot (sales_notification_subscriptions), as the admin screen shows it.
-      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, last_error, bot_removed_at, connected_at, created_at, updated_at]
+      required: [id, org_id, name, chat_id, chat_title, kinds, allowed, on_order_paid, on_ticket_refunded, on_vip_scan, on_scan_conflict, on_session_report, last_error, bot_removed_at, connected_at, created_at, updated_at]
       properties:
         id:
           type: string
@@ -31706,6 +33011,15 @@ components:
         on_ticket_refunded:
           type: boolean
           description: The chat hears refunds.
+        on_vip_scan:
+          type: boolean
+          description: The chat hears that a VIP ticket has entered (an organization chat only; on by default).
+        on_scan_conflict:
+          type: boolean
+          description: The chat hears that a ticket entered twice (an organization chat only; on by default).
+        on_session_report:
+          type: boolean
+          description: The chat hears the entry report after a date (an organization chat only; on by default).
         last_error:
           type: [string, "null"]
           description: The last delivery error reported by Telegram, null after a success.
@@ -31801,6 +33115,15 @@ components:
         allowed:
           type: boolean
           description: Switch the chat on or off.
+        on_vip_scan:
+          type: boolean
+          description: Switch the "VIP entered" message on or off.
+        on_scan_conflict:
+          type: boolean
+          description: Switch the "ticket entered twice" message on or off.
+        on_session_report:
+          type: boolean
+          description: Switch the entry report after a date on or off.
 
     SalesChatDeleted:
       type: object
@@ -51672,6 +52995,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: Internal server error (`tier.insert_failed`).
           content:
@@ -52181,6 +53510,12 @@ paths:
             now), `tier.seated_category` (the category's places come
             from the seating-plan geometry, so its quantity is
             read-only).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`).
           content:
             application/json:
               schema:
@@ -55348,23 +56683,28 @@ paths:
         ticket, returns its assigned seat (`sold -> available`, the only
         legal way a sold seat re-enters sale) or one GA unit of its
         reservation, restores `inventory_ledger` capacity, revokes
-        barcodes and credentials, writes an audit event, and emits a
+        barcodes and credentials, writes an audit event, and writes a
         `v1.ticket.cancelled` outbox event so the external scanning
-        service stops admitting it.
+        service stops admitting it. When the event cannot be written,
+        nothing is cancelled.
 
-        The refund decision travels with the request but NEVER gates the
-        above:
+        The refund decision travels with the request:
 
           * `none` — nothing owed (comp ticket, no-refund policy).
           * `manual` — the organizer refunds from the provider's own
             dashboard; the platform records an outstanding obligation
             and performs no financial operation.
-          * `automatic` — after the cancellation commits, the platform
-            creates a refunds row for the confirmed `refund_amount`
-            (validated against the remaining refundable balance). A
-            failure here surfaces as `refund_task_failed: true` — the
-            ticket stays cancelled and the seat stays on sale; retry the
-            money via `POST /v1/refunds`.
+          * `automatic` — in the same transaction as the cancellation,
+            the platform books a refunds row for the confirmed
+            `refund_amount`, checked against the remaining refundable
+            balance under the payment's refund lock and against what is
+            left of the ticket's price (its order line total, service
+            charge share included, less the ticket's earlier refunds; a
+            ticket without an order line is capped by the payment only).
+            When the refund cannot be booked, the request fails (422
+            `ticket.refund_amount_exceeds_refundable` or
+            `ticket.refund_amount_exceeds_ticket`, 409
+            `refund.ticket_scanned`) and the ticket stays active.
 
         Re-selling the released seat works immediately: the same request
         that receives this 200 can be followed by a new reservation for
@@ -55462,9 +56802,13 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: |
-            The automatic-refund target could not be validated. Possible
-            error codes - `ticket.no_succeeded_payment`,
+            The automatic-refund target could not be validated, or the
+            refund could not be booked in the cancellation transaction;
+            nothing was cancelled. Possible error codes -
+            `ticket.no_succeeded_payment`,
             `ticket.refund_amount_exceeds_refundable`,
+            `ticket.refund_amount_exceeds_ticket` (`details.remaining` is
+            what is left of the ticket's price),
             `ticket.refund_unavailable`.
           content:
             application/json:
@@ -55475,13 +56819,15 @@ paths:
             Internal server error. Possible codes -
             `ticket.lookup_failed`, `ticket.cancel_failed`,
             `ticket.release_failed`, `ticket.capacity_restore_failed`,
-            `ticket.audit_failed`, `ticket.commit_failed`.
+            `ticket.refund_record_failed`, `ticket.audit_failed`,
+            `ticket.event_failed` (the `v1.ticket.cancelled` event could
+            not be written, nothing was cancelled), `ticket.commit_failed`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
-          description: "Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed."
+          description: "Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. Whether the ticket was scanned could not be checked, or the payment's refund lock could not be taken for refund_mode=automatic (`refund.engine_unavailable`): nothing was cancelled, try again."
           content:
             application/json:
               schema:
@@ -60529,6 +61875,1810 @@ paths:
             route is always mounted so the openapi-drift coverage
             check can see it; the handler self-gates on the
             missing dependency.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/me:
+    get:
+      operationId: getScannerAppMe
+      summary: Scanner app — what the authenticated device is
+      description: |
+        The door-control app (spec 69, MA-10) asks what its device is: the
+        device, its organization, the kind of the device, the fixed
+        permission list and, for a device paired with a controller pass, the
+        pass with its time window and its dates. Everything comes from the
+        device row of the presented token; the request has no parameters.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`).
+        A JWT, an organization API key or no header is `401`. A revoked
+        device, an expired access token, a person who lost the right to scan
+        in the organization and an archived organization are all the same
+        `401 auth.invalid_token`.
+
+        A device of a closed pass (turned off, or its window ended) still
+        gets `200` here for 24 hours after `pass.closed_at` (spec 69 B.1):
+        `pass.state` is `closed` and `pass.upload_until` says when the
+        "upload only" ends. After `upload_until` the device is `401`.
+        A device token sent to any route outside `/v1/scanner-app/` is
+        answered `404 http.not_found`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      responses:
+        "200":
+          description: The device, its organization and, for a pass device, its pass.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppMeResponse"
+        "401":
+          description: |
+            No device token (`auth.missing_token`), or a token that is not a
+            valid device token (`auth.invalid_token`). The response carries
+            `WWW-Authenticate: Bearer realm="arena"`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The permission gate refused the device: its actor does not hold
+            `scan.read` (`permissions.denied`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The device could not be read (`auth.device_check_failed`, `scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: |
+            The database is not wired (`dependency.database_unavailable`). The
+            route is always mounted so the OpenAPI drift check can see it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/pair:
+    post:
+      operationId: pairScannerAppDevice
+      summary: Scanner app — exchange a pairing code for a device
+      description: |
+        The door-control app (spec 69 A.2, MA-11) turns a pairing code into a
+        device of the code's organization and gets its tokens. No
+        authorization header: the code in the body is the credential.
+
+        An organizer's code (`POST .../scanner/pairing-codes`) works once and
+        for 15 minutes and pairs the phone of that person; the person must
+        still hold `scan.perform` through a membership of the organization.
+        A controller pass code works until the pass window ends and until the
+        pass has `max_devices` live phones; two phones on the last place get
+        one `201` and one `409`.
+
+        The attempts are limited in the database, in a window of 15 minutes:
+        10 failed attempts or 30 attempts of one client address, and 10
+        failed attempts of one code. A refusal by the limit is not counted
+        itself. A body that is not valid (400) is not an attempt either. The
+        pairing is audited as `v1.scanner_app.pair` with the device as the
+        actor (`actor_type` `device`).
+      tags: [v1, scanner]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerAppPairRequest"
+      responses:
+        "201":
+          description: The new device, its tokens and its description.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppPairResponse"
+        "400":
+          description: |
+            The body is not a JSON object (`scanner_app.invalid_body`), or the
+            platform, the device label or the controller name is wrong
+            (`scanner_app.invalid_device`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: |
+            `scanner_app.code_not_found`: the code is unknown, expired, already
+            used, the pass is turned off or its window ended, the person lost
+            the right to scan, or the organization is archived. One answer for
+            all of them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`scanner_app.pass_full`: the pass already has its number of phones."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: |
+            `scanner_app.too_many_attempts`: the attempt limit of the address
+            or of the code is reached. `Retry-After` carries the seconds to
+            wait, also in `error.details.retry_after_seconds`.
+          headers:
+            Retry-After:
+              description: Seconds until the next attempt can be made, at least 1.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The pairing failed (`scanner_app.pair_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/token/refresh:
+    post:
+      operationId: refreshScannerAppToken
+      summary: Scanner app — a new token pair for a refresh token
+      description: |
+        Spec 69 A.3 (MA-11). No authorization header; the body carries the
+        refresh token. Every call replaces both tokens. The server keeps the
+        previous refresh token alive until the new pair is used for the first
+        time (the new access token on any `/v1/scanner-app/` route, or the
+        new refresh token here), so a lost answer can be repeated with the
+        old token: the repeat gets a new pair instead of the unused one. Two
+        refreshes with the same token at the same time both get `200`, and
+        only the pair of the later one works.
+
+        A refresh token that was already replaced and is presented again
+        revokes the device (`refresh_token_reuse`): it is a sign of a copied
+        token. A device whose refresh token expired (30 days without a
+        refresh), whose organization is archived or whose person lost the
+        right to scan is revoked here with that reason; the revoke is
+        audited as `v1.scanner_app.device_revoke` with the device as the
+        actor.
+
+        A device of a closed pass (turned off, or its window ended) keeps
+        refreshing for 24 hours after the pass closed, so it can upload the
+        scans it kept offline (spec 69 B.1); the new `access_expires_at` is
+        never later than the end of that term. After it, the refresh revokes
+        the device (`pass_revoked` or `pass_ended`) and answers `401`.
+      tags: [v1, scanner]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerAppRefreshRequest"
+      responses:
+        "200":
+          description: The new token pair.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppTokenPair"
+        "400":
+          description: The body is not a JSON object (`scanner_app.invalid_body`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: |
+            `scanner_app.device_revoked`, the one refusal: the device is
+            revoked, the pass closed more than 24 hours ago, the person has
+            no membership with `scan.perform`, or the token is unknown. The app
+            deletes the tokens of this organization and shows the pairing
+            screen.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The refresh failed (`scanner_app.refresh_failed`); the app keeps its tokens.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/device:
+    delete:
+      operationId: unpairScannerAppDevice
+      summary: Scanner app — the device unpairs itself
+      description: |
+        Spec 69 A.4 (MA-11). The device of the presented access token is
+        revoked (`self_unpaired`) and, for a pass device, its place in the
+        pass is freed. A repeat answers `401`, because the token no longer
+        works. Audited as `v1.scanner_app.device_revoke` with the device as
+        the actor.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      responses:
+        "204":
+          description: The device is revoked.
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The permission gate refused the device (`permissions.denied`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The device could not be revoked (`scanner_app.unpair_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions:
+    get:
+      operationId: listScannerAppSessions
+      summary: Scanner app - the dates the device checks
+      description: |
+        Spec 69 appendix B (MA-13). The dates the authenticated device sees,
+        by `start_at` then `session_id`, with the door counters of each. The
+        organization comes from the device. An organizer device sees the
+        `scheduled`, `completed` and `cancelled` dates of its organization
+        that ended at most 30 days ago, and every later one; a pass device
+        sees the dates of its pass. Drafts, deleted dates and partner dates
+        (`sales_mode` external) are never listed. With more than 200 dates
+        the 200 nearest to the current time are returned and `has_more` is
+        true. The body carries no guest names, orders or prices.
+
+        The answer carries an `ETag` (a hash of the body without
+        `server_time`); a request with the same value in `If-None-Match`
+        gets `304` without a body.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.read`. A device of a closed pass ("upload only")
+        is `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of the list the app already holds; a match answers `304`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The dates of the device.
+          headers:
+            ETag:
+              description: Hash of the body without `server_time`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSessionList"
+        "304":
+          description: The list did not change since the `ETag` of `If-None-Match`; no body.
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.read` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The dates could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}:
+    get:
+      operationId: getScannerAppSession
+      summary: Scanner app - one date of the device
+      description: |
+        Spec 69 appendix B (MA-13). The same object as an item of the list,
+        plus `server_time`; the app rereads the counters from it every 30
+        seconds. `ETag` and `If-None-Match` work as on the list.
+
+        `404 scanner_app.session_not_found` is the one answer for a date that
+        does not exist, belongs to another organization, is not one of the
+        dates the device sees (not in its pass, a draft, a partner date) or
+        whose id is not a UUID.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The `ETag` of the date the app already holds; a match answers `304`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The date.
+          headers:
+            ETag:
+              description: Hash of the body without `server_time`.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSessionOne"
+        "304":
+          description: The date did not change since the `ETag` of `If-None-Match`; no body.
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.read` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The date could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/conflicts:
+    get:
+      operationId: getScannerAppSessionConflicts
+      summary: Scanner app - the double entries of a date
+      description: |
+        Spec 69 sections 5.4 and 5.7 (MA-18). A ticket got in twice: the
+        first entry by the corrected time stays the first, every later entry
+        of the same ticket is a conflict (usually a phone's offline queue
+        uploaded after another device had already let the ticket in; a late
+        earlier entry turns the stored one into the conflict). The list has
+        one item per conflicting entry, by its time, with the first entry of
+        its ticket beside it. Nothing is removed: both entries stay in the
+        journal.
+
+        Only a device of the organizer reads the list: a device of a pass
+        answers `403 scanner_app.organizer_only`. The guest's name
+        (`holder_name`) is in the answer because the device is the
+        organizer's; the e-mail and the phone never are. The same conflict is
+        told once to the organization's Telegram sales chats.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.read`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The conflicts of the date (at most 200, the earliest first).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppConflictList"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.read` (`permissions.denied`), its pass is
+            closed (`scanner_app.pass_closed`), or it is a device of a pass
+            (`scanner_app.organizer_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The conflicts could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/scan-log.csv:
+    get:
+      operationId: getScannerAppSessionScanLogCsv
+      summary: Scanner app - the scan log of a date as a CSV file
+      description: |
+        Spec 69 MA-1B. The journal of the door for the date, so the app can
+        share it. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+        `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+        `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+        Gate, Controller, Device, Source (`arena_app`, `macs`,
+        `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+        Besides every record of the app the file has the first admitted scan
+        of each ticket that was recorded outside the app. The header is
+        localized (`en`, `ru`, `es`); the values stay as the API spells them.
+        The e-mail and the phone are never in the file. The Guest column
+        (holder name) is present only for a person (never for an API key) and
+        only until the names cutoff, two hours after the end of the date;
+        after it the column is absent.
+
+        Only a device of the organizer reads it: a device of a pass answers
+        `403 scanner_app.organizer_only`. Authentication: ONLY a scanner
+        device token (`scannerDeviceAuth`) and the permission `scan.read`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: locale
+          in: query
+          required: false
+          description: Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            The CSV attachment, `Content-Disposition: attachment;
+            filename="scan-log_<event>_<YYYY-MM-DD>.csv"`.
+          headers:
+            X-Row-Count:
+              description: Number of data rows in the file, the header row not counted.
+              schema: { type: integer }
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: One line per record.
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The device lacks `scan.read`, its pass is closed (`scanner_app.pass_closed`), or it is a device of a pass (`scanner_app.organizer_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: More than 50 000 lines (`export.too_many_rows`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The log could not be read (`scanner_app.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/copy:
+    get:
+      operationId: getScannerAppSessionCopy
+      summary: Scanner app - one page of the offline copy of a date
+      description: |
+        Spec 69 appendix D (MA-15). The first page (no `page_token`) opens a
+        download: the server stores it (device, date, journal bound, scope of
+        the device), writes the audit row `v1.scanner_app.copy_downloaded`
+        and answers the `cursor` that every page of the download repeats.
+        The next pages follow `next_page_token`, by ticket id; the last one
+        has `next_page_token` null. What changes during the download comes
+        back through `GET .../changes` with the `cursor`.
+
+        A pass limited to some categories gets the tickets of those
+        categories and the tickets without a category; an organizer device
+        and a pass of every category get the whole date. Tickets of any
+        state are in the copy. `holder_name` is present only when
+        `names_included` is true. The e-mail and the phone of a guest are
+        never present.
+
+        The answer is gzip-compressed (`Content-Encoding: gzip`) when the
+        request sends `Accept-Encoding: gzip`.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: page_token
+          in: query
+          required: false
+          description: The `next_page_token` of the previous page; absent on the first page.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: One page of the copy.
+          headers:
+            Content-Encoding:
+              description: "`gzip` when the request sent `Accept-Encoding: gzip`."
+              schema:
+                type: string
+            Vary:
+              description: "`Accept-Encoding`."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppCopyPage"
+        "400":
+          description: The `page_token` cannot be read, or it is not of a download of this device on this date (`scanner_app.invalid_cursor`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: |
+            The download of the `page_token` is older than one hour, or the
+            scope of the device on the date changed (categories, the right to
+            guest names): download the copy again (`scanner_app.copy_stale`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: |
+            More than 10 downloads of this date by this device in the last
+            hour (`scanner_app.too_many_downloads`). `Retry-After` and
+            `error.details.retry_after_seconds` carry the wait in seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The copy could not be read (`scanner_app.copy_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/sessions/{session_id}/changes:
+    get:
+      operationId: getScannerAppSessionChanges
+      summary: Scanner app - the changes of a date after a cursor
+      description: |
+        Spec 69 appendix D (MA-15). The current records of the tickets whose
+        journal rows follow `after`, the tickets that left the copy of this
+        device, the sample codes when they changed, and the new `cursor`.
+        `has_more` true means the phone asks again at once with the new
+        cursor; a request without changes answers empty lists and a new
+        cursor. A cursor lives 24 hours after it was issued. The journal
+        shows a change only after the transaction that made it ended, so a
+        change can arrive a little late, never lost.
+
+        The answer is gzip-compressed when the request sends
+        `Accept-Encoding: gzip`.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          description: UUID of the date.
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: true
+          description: The `cursor` of the copy or of the previous answer of changes.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum).
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: The changes after the cursor.
+          headers:
+            Content-Encoding:
+              description: "`gzip` when the request sent `Accept-Encoding: gzip`."
+              schema:
+                type: string
+            Vary:
+              description: "`Accept-Encoding`."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppCopyChanges"
+        "400":
+          description: '`after` is missing or cannot be read (`scanner_app.invalid_cursor`).'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The date is not found for this device (`scanner_app.session_not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: |
+            The cursor is older than 24 hours, or the scope of the device on
+            the date changed (categories, the right to guest names): download
+            the copy again (`scanner_app.copy_stale`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The changes could not be read (`scanner_app.copy_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/scans:
+    post:
+      operationId: recordScannerAppScans
+      summary: Scanner app - record scans of the door
+      description: |
+        Spec 69 appendix C (MA-14). A batch of 1 to 100 records: an entry, an
+        exit, a check without a mark, a manual mark, an undo of a mark or the
+        decision of a controller. A record without `offline` is a question:
+        the server decides. A record with `offline` is a fact the phone took
+        without the server: it is stored always and answered with the server's
+        own verdict, but a refusal after the fact is impossible. The key of a
+        record is the device plus `scan_id`; a repeat of a stored `scan_id`
+        returns the original verdict with `replayed: true`.
+
+        The whole batch is checked before anything is written (`400
+        scanner_app.invalid_batch`); then each record is written in its own
+        transaction and answered in request order, always with the `scan_id`
+        of the request. A ticket is looked up only in the organization of the
+        device, among the `session_ids` of the record and inside the dates of
+        the device (an organizer device: the organization's dates, a pass
+        device: the dates of its pass); anything else is `not_found` without
+        a ticket card. The body is limited to 512 KB.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is allowed
+        here: its facts are saved, its questions are answered `refused` with
+        reason `pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerAppScanBatch"
+      responses:
+        "200":
+          description: One result per record, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppScanBatchResponse"
+        "400":
+          description: |
+            The body cannot be parsed, is empty, holds more than 100 records or
+            a record has a structural fault: no `scan_id`, an unknown `kind`,
+            a bad `scanned_at` or `session_ids` (`scanner_app.invalid_batch`);
+            nothing was saved. A faulty code is not a structural fault.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The device lacks `scan.perform` (`permissions.denied`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: |
+            A database failure (`scanner_app.scan_failed`). The records before
+            the failing one are saved; the phone sends the batch again and
+            gets them back as repeats.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/ws-ticket:
+    post:
+      operationId: createScannerAppSocketTicket
+      summary: Scanner app - a one-time ticket to open the hint socket
+      description: |
+        Spec 69 section 5.3 (MA-16). Returns a one-time ticket for
+        `GET /v1/scanner-app/ws?ticket=...`, so the device token never goes
+        into a URL. The ticket lives 30 seconds and opens one socket at most:
+        the connect deletes it whatever happens next. Only its SHA-256 is
+        stored. A device may hold 10 unused tickets at once.
+
+        Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+        the permission `scan.perform`. A device of a closed pass is
+        `403 scanner_app.pass_closed`.
+      tags: [v1, scanner]
+      security:
+        - scannerDeviceAuth: []
+      responses:
+        "200":
+          description: The ticket.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSocketTicket"
+        "401":
+          description: No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            The device lacks `scan.perform` (`permissions.denied`), or its pass
+            is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: The device holds 10 unused tickets (`scanner_app.too_many_ws_tickets`); `Retry-After` says when one expires.
+          headers:
+            Retry-After:
+              description: Seconds until an unused ticket expires.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The ticket could not be stored (`scanner_app.ws_ticket_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/scanner-app/ws:
+    get:
+      operationId: openScannerAppSocket
+      summary: Scanner app - the hint socket (WebSocket)
+      description: |
+        Spec 69 section 5.3 (MA-16). A WebSocket upgrade; the only credential
+        is the one-time `ticket` of `POST /v1/scanner-app/ws-ticket` (no
+        Authorization header). The socket goes only DOWN; each text frame is
+        one `ScannerAppSocketMessage`:
+
+        - `{"type":"changes","session_id":"..."}` - the change journal of a
+          date the device sees got new rows (a scan on another device, a
+          ticket sold, cancelled, refunded, reissued...). The phone asks
+          `GET /v1/scanner-app/sessions/{session_id}/changes` with its
+          cursor. The server reads the journal about once a second and hints
+          a change once the change route can return it (the transaction that
+          made it ended); at most one hint per date every half second. The
+          message never carries a guest name, a code or ticket data.
+        - `{"type":"ping"}` - every 25 seconds. The server also sends a
+          protocol ping and closes a socket that does not answer it.
+        - `{"type":"revoked"}` - the device was revoked or lost the right to
+          scan; the socket closes with code 4401. The phone acts as on
+          `401 scanner_app.device_revoked`.
+        - `{"type":"pass_closed"}` - the pass of the device closed; the
+          socket closes with code 4403. The phone acts as on
+          `403 scanner_app.pass_closed`.
+
+        The socket hears only the dates the device sees now (the filter of
+        `GET /v1/scanner-app/sessions/{session_id}`); a change of the device
+        or of its pass is applied within seconds. A device keeps at most 3
+        sockets on one server: a fourth closes the oldest with code 4409.
+        Anything the phone sends closes the socket (1008). A server that stops
+        closes it with 1001; a re-check of the device that fails on the
+        server closes it with 1013. Connects are limited per client address
+        (`429`). After any close the phone reconnects with a growing pause
+        (a new ticket each time) and asks the changes of its dates by cursor:
+        a hint lost while it was away is not sent again.
+      tags: [v1, scanner]
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          description: The one-time ticket of `POST /v1/scanner-app/ws-ticket`.
+          schema:
+            type: string
+      responses:
+        "101":
+          description: The socket is open; every text frame is one message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerAppSocketMessage"
+        "401":
+          description: |
+            The ticket is missing, malformed, unknown, already used or expired,
+            or the device was revoked since (`auth.invalid_token`). The phone
+            gets a new ticket; a second `401` on the ticket route means the
+            device is revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The pass of the device is closed (`scanner_app.pass_closed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "426":
+          description: The request is not a WebSocket upgrade.
+        "429":
+          description: |
+            The client address made too many connects, or too many failed
+            ones, in the last 15 minutes (`scanner_app.too_many_socket_attempts`);
+            the ticket is not used. `Retry-After` says when to try again.
+          headers:
+            Retry-After:
+              description: Seconds to wait before the next connect.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The ticket could not be checked (`scanner_app.socket_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/pairing-codes:
+    post:
+      operationId: createScannerPairingCode
+      summary: A pairing code of the scanner app for the caller's own phone
+      description: |
+        Spec 69 A.6 (MA-11). A one-time code for 15 minutes; a new code
+        deletes the caller's earlier unused codes in this organization. No
+        body. Requires a JWT and `scan.perform`; the code is issued only to a
+        person whose OWN membership of the organization holds `scan.perform`
+        (a platform role does not count): otherwise `403
+        scanner.membership_required`. An organization API key cannot hold
+        `scan.*` and is refused by the permission gate. Audited as
+        `v1.scanner.pairing_code_issue` (the code itself is never stored).
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: The code, its link, its end and its QR picture.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPairingLink"
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            No `scan.perform` (`permissions.denied`), no membership of the
+            organization (`org.access_denied`), not a person
+            (`scanner.user_only`), or no own membership whose role holds
+            `scan.perform` (`scanner.membership_required`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The code could not be issued (`scanner.code_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/devices:
+    get:
+      operationId: listScannerDevices
+      summary: Live scanner devices of the organization
+      description: |
+        Spec 69 A.6 (MA-11). With `scan.perform` the caller sees only their
+        own organizer phones; with `scanner_pass.manage` too, every live
+        device of the organization (organizer and pass devices). Revoked
+        devices are never listed. Newest first.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The devices.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerDeviceList"
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scan.perform` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The devices could not be read (`scanner.read_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/devices/{device_id}:
+    delete:
+      operationId: revokeScannerDevice
+      summary: Revoke a scanner device of the organization
+      description: |
+        Spec 69 A.6 (MA-11). With `scan.perform` the caller revokes only their
+        own organizer phone; with `scanner_pass.manage` any device of the
+        organization. The device stops working at once and a pass device
+        frees its place (`revoked_by_user`, audited as
+        `v1.scanner_app.device_revoke`). A device that is already revoked
+        answers `204` again. A device of another organization, an unknown one
+        and, for a caller without `scanner_pass.manage`, a device of another
+        person are the same `404 scanner.device_not_found`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: device_id
+          in: path
+          required: true
+          description: UUID of the scanner device.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The device is revoked.
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scan.perform` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "`scanner.device_not_found`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The device could not be revoked (`scanner.revoke_failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/passes:
+    post:
+      operationId: createScannerPass
+      summary: Create a controller pass with its pairing link
+      description: |
+        Spec 69 A.6 (MA-12). A controller pass lets the phones of hired door
+        staff check the listed dates without an account. Requires a JWT and
+        `scanner_pass.manage` (an organization API key never holds it). A
+        demo pass (no window, for the review of the app by a store) may be
+        created only by a platform superadmin (`403
+        scanner_pass.demo_forbidden`). Without `valid_from` and `valid_until`
+        the window is from 4 hours before the earliest doors opening (or
+        start) of the dates until 6 hours after the latest start. The answer
+        carries the pass and its pairing link. Audited as
+        `v1.scanner_pass.create`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerPassCreateRequest"
+      responses:
+        "201":
+          description: The new pass and its pairing link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPassCreateResponse"
+        "400":
+          description: The body is not a JSON object (`scanner_pass.invalid_body`) or org_id is not a UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: |
+            No `scanner_pass.manage` (`permissions.denied`), no membership
+            (`org.access_denied`), not a person (`scanner.user_only`), or a
+            demo pass asked by someone who is not a platform superadmin
+            (`scanner_pass.demo_forbidden`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: |
+            `scanner_pass.invalid` (label, kind, max_devices or no dates),
+            `scanner_pass.invalid_window` (only one end, the end not after the
+            start, or a window on a demo pass), `scanner_pass.invalid_session`
+            (a date that is not a live date of this organization),
+            `scanner_pass.invalid_tier` (a category that is not of its date)
+            or `scanner_pass.window_ended` (the window is already over).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The pass could not be created (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    get:
+      operationId: listScannerPasses
+      summary: Controller passes of the organization
+      description: |
+        Spec 69 A.6 (MA-12). Up to 100 passes, newest first, turned-off ones
+        included, each with its dates and live devices. Requires
+        `scanner_pass.manage`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: query
+          required: false
+          description: Keep only the passes with a date of this event.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The passes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPassList"
+        "400":
+          description: event_id is not a UUID (`scanner_pass.invalid_filter`) or org_id is not a UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The passes could not be read (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/passes/{pass_id}:
+    get:
+      operationId: getScannerPass
+      summary: One controller pass
+      description: |
+        Spec 69 A.6 (MA-12). The pass with its dates and live devices.
+        Requires `scanner_pass.manage`. A pass of another organization is
+        `404 scanner_pass.not_found`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: pass_id
+          in: path
+          required: true
+          description: UUID of the controller pass.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The pass.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPass"
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "`scanner_pass.not_found`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The pass could not be read (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: updateScannerPass
+      summary: Change a controller pass
+      description: |
+        Spec 69 A.6 (MA-12). Changes the name, the window, the number of
+        phones or the dates (the list replaces the old dates as a whole) of a
+        pass. A pass that is turned off can be changed too, and it stays off:
+        only a new link (`POST .../link`) turns it on. A `valid_until` that
+        moves an ended window past now opens the pass again: its phones still
+        inside the 24 hours of "upload only" work in full again, the phones
+        past it are revoked (`pass_ended`) in the same transaction, each
+        audited as `v1.scanner_app.device_revoke`. A change that does not
+        open the pass again revokes no phone. Requires
+        `scanner_pass.manage`. Audited as `v1.scanner_pass.update`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: pass_id
+          in: path
+          required: true
+          description: UUID of the controller pass.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerPassPatchRequest"
+      responses:
+        "200":
+          description: The changed pass.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPass"
+        "400":
+          description: The body is not a JSON object or names no field (`scanner_pass.invalid_body`), or org_id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "`scanner_pass.not_found`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: |
+            `scanner_pass.invalid`, `scanner_pass.invalid_window`,
+            `scanner_pass.max_devices_below_accepted` (fewer places than the
+            phones that already use the pass), `scanner_pass.invalid_session`
+            or `scanner_pass.invalid_tier`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The pass could not be changed (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    delete:
+      operationId: revokeScannerPass
+      summary: Turn a controller pass off
+      description: |
+        Spec 69 A.6 (MA-12), B.1. In one transaction the pass is turned off
+        and its pairing codes are deleted. Its phones are NOT revoked: they
+        stay in "upload only" for 24 hours to upload the scans they kept
+        offline, then they are revoked (`pass_revoked`). A lost phone is
+        revoked at once with `DELETE .../scanner/devices/{device_id}`. A
+        pass that is already off answers `204` again. A new link
+        (`POST .../link`) turns it on. Requires `scanner_pass.manage`.
+        Audited as `v1.scanner_pass.revoke`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: pass_id
+          in: path
+          required: true
+          description: UUID of the controller pass.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The pass is off; its phones are in "upload only" for 24 hours.
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "`scanner_pass.not_found`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The pass could not be turned off (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/scanner/passes/{pass_id}/link:
+    post:
+      operationId: createScannerPassLink
+      summary: A new pairing link of a controller pass
+      description: |
+        Spec 69 A.6 (MA-12). The earlier codes of the pass stop working (phones
+        already paired keep working). A pass that was turned off is turned on
+        again: its phones still inside the 24 hours of "upload only" work in
+        full again, the phones past it are revoked (`pass_ended`) in the same
+        transaction, each audited as `v1.scanner_app.device_revoke`. A
+        standard pass whose window is over is refused (`422
+        scanner_pass.window_ended`): move `valid_until` first. No body.
+        Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: pass_id
+          in: path
+          required: true
+          description: UUID of the controller pass.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The new code, its link and its QR picture (no `expires_at`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerPairingLink"
+        "400":
+          description: org_id is not a valid UUID (`org.invalid_id`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "`scanner_pass.not_found`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`scanner_pass.window_ended`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: The link could not be issued (`scanner_pass.failed`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The database is not wired (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /scan/pair:
+    get:
+      operationId: getScannerPairPage
+      summary: Pairing page of the scanner app
+      description: |
+        Spec 69 A.1. The page a pairing link opens when the app is not
+        installed or the phone does not hand the link to the app: a button
+        "Open the app" (Android: an `intent://` link to
+        `com.arenasoldout.macs` with the store as the fallback), links to
+        both stores, and the code in large letters with a "Copy" button. The
+        code is read by the page script from the URL fragment (`#<code>`),
+        which never reaches the server; the page holds no state and spends
+        nothing. English or Russian by `Accept-Language`. No credential.
+        Headers: a `Content-Security-Policy` without outside sources (the
+        script is `/scan/pair.js`, the style is allowed by its hash),
+        `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
+      tags: [scanner]
+      security: []
+      responses:
+        "200":
+          description: The HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /scan/pair.js:
+    get:
+      operationId: getScannerPairPageScript
+      summary: Script of the pairing page
+      description: |
+        The script of `GET /scan/pair`: reads the code from the fragment,
+        shows it, copies it and builds the Android `intent://` link. A fixed
+        file; same headers as the page.
+      tags: [scanner]
+      security: []
+      responses:
+        "200":
+          description: The JavaScript file.
+          content:
+            text/javascript:
+              schema:
+                type: string
+
+  /.well-known/apple-app-site-association:
+    get:
+      operationId: getAppleAppSiteAssociation
+      summary: iOS association file of the scanner app
+      description: |
+        Lets iOS open the scanner app (`<SCANNER_IOS_TEAM_ID>.com.arenasoldout.macs`)
+        from a link on `/scan/pair`. While `SCANNER_IOS_TEAM_ID` is empty the
+        route answers `404 http.not_found`. No credential;
+        `Cache-Control: public, max-age=3600`.
+      tags: [scanner]
+      security: []
+      responses:
+        "200":
+          description: The `applinks` file, JSON.
+          content:
+            application/json:
+              schema:
+                type: object
+                description: The Apple `applinks` document with one app id and the path `/scan/pair*`.
+        "404":
+          description: Not configured on this server (`http.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /.well-known/assetlinks.json:
+    get:
+      operationId: getAndroidAssetLinks
+      summary: Android association file of the scanner app
+      description: |
+        Lets Android open the scanner app (`com.arenasoldout.macs`) from a
+        link on this host. The fingerprints come from
+        `SCANNER_ANDROID_CERT_SHA256` (comma-separated); while it is empty the
+        route answers `404 http.not_found`. No credential;
+        `Cache-Control: public, max-age=3600`.
+      tags: [scanner]
+      security: []
+      responses:
+        "200":
+          description: The Digital Asset Links statement list, JSON.
+          content:
+            application/json:
+              schema:
+                type: array
+                description: One `delegate_permission/common.handle_all_urls` statement for the scanner app.
+                items:
+                  type: object
+                  description: One statement.
+        "404":
+          description: Not configured on this server (`http.not_found`).
           content:
             application/json:
               schema:
@@ -73396,6 +76546,103 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/organizations/{org_id}/sessions/{session_id}/scan-log.csv:
+    get:
+      operationId: getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv
+      summary: Scan log of a session as a CSV file
+      description: |
+        Spec 69 MA-1B. The journal of the door for the date, for the web
+        event center and the Telegram bot. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+        `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+        `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+        Gate, Controller, Device, Source (`arena_app`, `macs`,
+        `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+        Besides every record of the app the file has the first admitted scan
+        of each ticket that was recorded outside the app. The header is
+        localized (`en`, `ru`, `es`); the values stay as the API spells them.
+        The e-mail and the phone are never in the file. The Guest column
+        (holder name) is present only for a person (never for an API key) and
+        only until the names cutoff, two hours after the end of the date;
+        after it the column is absent.
+
+        Requires `scan_event.read` AND `session.read`; a session of another
+        organization is a 404.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the organization
+          schema: { type: string, format: uuid }
+        - name: session_id
+          in: path
+          required: true
+          description: UUIDv7 of the session
+          schema: { type: string, format: uuid }
+        - name: locale
+          in: query
+          required: false
+          description: Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            The CSV attachment, `Content-Disposition: attachment;
+            filename="scan-log_<event>_<YYYY-MM-DD of the session>.csv"`.
+          headers:
+            X-Row-Count:
+              description: Number of data rows in the file, the header row not counted.
+              schema: { type: integer }
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: One line per record.
+        "400":
+          description: org_id or session_id path parameter is not a valid UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authorization header missing or JWT verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Actor lacks `scan_event.read` or `session.read`, or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session not found, or not part of this organization (`session.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: More than 50 000 lines (`export.too_many_rows`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`export.internal`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Export queries unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/organizations/{org_id}/events/{event_id}/guest-list.xlsx:
     get:
       operationId: getV1OrganizationsOrgIdEventsEventIdGuestListXlsx
@@ -75473,7 +78720,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
-          description: Ticket store unavailable (database not wired).
+          description: Ticket store unavailable, or the order stayed busy after retries (`reissue.order_busy`); retry the same request and idempotency key.
+          headers:
+            Retry-After:
+              description: Suggested delay in seconds when the order is busy.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -75952,7 +79204,12 @@ paths:
         that already has an external refund answers 409
         `order.external_refund_exists` with the amount recorded in `details`,
         and a ticket cannot be refunded twice. The amount of a ticket may not
-        exceed what the buyer paid for it. A ticket already scanned at the gate
+        exceed what the buyer paid for it. While a refund of the ticket, or of
+        the whole payment, through the payment provider is not finished
+        (requested, being sent, or waiting for a manual review), the call
+        answers 409 `refund.in_flight`: settle that refund first. An external
+        refund counts against the payment, so a later refund of the payment
+        through the provider cannot return the same money. A ticket already scanned at the gate
         is refused like in the ticket cancellation route. Any refusal rolls the
         whole call back. Requires the `refund.create` permission; the web asks
         for the password again.
@@ -76008,7 +79265,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), or is not active (`ticket.not_active`).
+          description: The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), is not active (`ticket.not_active`), or a refund of the ticket or of the whole payment through the payment provider is not finished (`refund.in_flight`, `details.refund_id` names it).
           content:
             application/json:
               schema:
@@ -77738,6 +80995,148 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: "Database not wired."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message:
+    parameters:
+      - name: org_id
+        in: path
+        required: true
+        description: Organization identifier.
+        schema: { type: string, format: uuid }
+      - name: ticket_id
+        in: path
+        required: true
+        description: Ticket identifier.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getTicketScannerMessage
+      summary: Read the ticket's controller message
+      description: Requires ticket.update and organization membership. Returns the ticket-specific message, or null when unset.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The ticket-specific message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerControllerMessage"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The ticket does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: putTicketScannerMessage
+      summary: Set or clear a ticket's controller message
+      description: Requires ticket.update and organization membership. The ticket message overrides its order message; null removes the override.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerControllerMessage"
+      responses:
+        "204":
+          description: The message is stored.
+        "400":
+          description: Invalid message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The ticket does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/orders/{order_id}/scanner-message:
+    parameters:
+      - name: org_id
+        in: path
+        required: true
+        description: Organization identifier.
+        schema: { type: string, format: uuid }
+      - name: order_id
+        in: path
+        required: true
+        description: Order identifier.
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getOrderScannerMessage
+      summary: Read an order's controller message
+      description: Requires ticket.update and organization membership. Returns the order message or null.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The order message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerControllerMessage"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The order does not exist in this organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: putOrderScannerMessage
+      summary: Set or clear an order's controller message
+      description: Requires ticket.update and organization membership. Tickets inherit this message unless they have their own override.
+      tags: [v1]
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerControllerMessage"
+      responses:
+        "204":
+          description: The message is stored.
+        "400":
+          description: Invalid message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: The caller is not an authorized organization member.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The order does not exist in this organization.
           content:
             application/json:
               schema:

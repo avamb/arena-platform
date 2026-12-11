@@ -153,6 +153,17 @@
     onSubmit(values);
   }
 
+  // The sticky pay bar can cover the consent tick on a phone: a press on the
+  // waiting button scrolls to the tick and focuses it instead of submitting.
+  function onSubmitClick(e: MouseEvent): void {
+    if (!payWaitsForConsent) return;
+    e.preventDefault();
+    const root = (e.currentTarget as HTMLElement).getRootNode() as Document | ShadowRoot;
+    const box = root.querySelector?.('[data-testid="checkout-consent-box"]') as HTMLInputElement | null;
+    box?.scrollIntoView?.({ block: 'center' });
+    box?.focus();
+  }
+
   // Derived field visibility
   const nameField = $derived(buyerFields.find((f) => f.key === 'name'));
   const phoneField = $derived(buyerFields.find((f) => f.key === 'phone'));
@@ -296,9 +307,6 @@
           {/each}
         </span>
       </label>
-      {#if payWaitsForConsent}
-        <p id="bf-consent-hint" class="consent-hint">{consentWords.hint}</p>
-      {/if}
     </div>
   {/if}
 
@@ -327,7 +335,17 @@
   {/if}
 
   <div class="submit-bar">
-    <button type="submit" class="submit-btn" disabled={submitting || payWaitsForConsent} aria-busy={submitting}>
+    {#if payWaitsForConsent && !submitting}
+      <p id="bf-consent-hint" class="consent-hint submit-hint" data-testid="submit-consent-hint">{consentWords.hint}</p>
+    {/if}
+    <button
+      type="submit"
+      class="submit-btn"
+      disabled={submitting}
+      aria-disabled={payWaitsForConsent ? 'true' : undefined}
+      aria-busy={submitting}
+      onclick={onSubmitClick}
+    >
       {#if submitting}
         <span class="spinner" aria-hidden="true"></span>
       {/if}
@@ -508,8 +526,12 @@
     transition: background-color 0.15s;
   }
 
-  .submit-btn:hover:not(:disabled) {
+  .submit-btn:hover:not(:disabled):not([aria-disabled='true']) {
     background: var(--_btn-bg-hover, #f5d23a);
+  }
+
+  .submit-hint {
+    margin-block-end: 0.375rem;
   }
 
   .submit-btn:focus-visible {
@@ -519,7 +541,8 @@
 
   /* opacity stays 1: a washed-out yellow still looks pressable, so the fill
      itself goes neutral instead. */
-  .submit-btn:disabled {
+  .submit-btn:disabled,
+  .submit-btn[aria-disabled='true'] {
     background: var(--_btn-disabled-bg, #e5e7eb);
     color: var(--_btn-disabled-text, #6b7280);
     opacity: 1;

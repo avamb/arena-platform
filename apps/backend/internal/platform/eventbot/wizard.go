@@ -281,6 +281,13 @@ type DraftCategory struct {
 	// with a main category ticket of the same date ("extra child" next to
 	// "child + adult"), and its free places do not keep the date on sale.
 	Addon bool `json:"addon,omitempty"`
+	// Goods marks an add-on whose tickets do not admit (migration 0238):
+	// goods handed over by the barcode, such as a bottle of wine. Only an
+	// add-on can be goods. Sold is how many tickets of an existing category
+	// were sold when the draft read it back, for the warning that a change
+	// of Goods affects them.
+	Goods bool `json:"goods,omitempty"`
+	Sold  int  `json:"sold,omitempty"`
 }
 
 // DraftPriceStep is one "from date → price" row of the single category.
@@ -847,7 +854,7 @@ func (d *Draft) cancelEdit() {
 func (d *Draft) carryTierID(c *DraftCategory) {
 	for _, p := range d.Scratch.PrevCats {
 		if strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(c.Name)) {
-			c.TierID, c.Addon = p.TierID, p.Addon
+			c.TierID, c.Addon, c.Goods, c.Sold = p.TierID, p.Addon, p.Goods, p.Sold
 			return
 		}
 	}
@@ -1524,6 +1531,13 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		case strings.HasPrefix(data, "ad:"):
 			if i, err := strconv.Atoi(strings.TrimPrefix(data, "ad:")); err == nil && i >= 0 && i < len(tk.Categories) {
 				tk.Categories[i].Addon = !tk.Categories[i].Addon
+				if !tk.Categories[i].Addon {
+					tk.Categories[i].Goods = false // only an add-on can be goods
+				}
+			}
+		case strings.HasPrefix(data, "gd:"):
+			if i, err := strconv.Atoi(strings.TrimPrefix(data, "gd:")); err == nil && i >= 0 && i < len(tk.Categories) && tk.Categories[i].Addon {
+				tk.Categories[i].Goods = !tk.Categories[i].Goods
 			}
 		case data == "done":
 			if allAddon(tk.Categories) {
