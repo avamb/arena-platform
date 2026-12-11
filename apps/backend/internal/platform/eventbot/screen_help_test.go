@@ -38,6 +38,12 @@ func helpScreens(t *testing.T, b *Bot, loc string) map[string]screenItems {
 		}
 	}
 
+	// the shop at the event: the sales group of a person who may use it, and its own screen
+	shopOwner := &Identity{Current: &Membership{Role: membershipRoleOwner, Modules: []string{shopModuleName}}}
+	out["group-s/shop"] = b.cardGroupItems(loc, shopOwner, ev, cardGroupSales, published)
+	out["offers/empty"] = b.eoItems(loc, ev, nil)
+	out["offers/some"] = b.eoItems(loc, ev, []openapi.EventShopOffer{{ProductId: uuid.New()}})
+
 	trList := openapi.ContentTranslationList{ContentLocale: "ru", SupportedLocales: []string{"en", "ru", "uk"}, MachineAvailable: true}
 	out["translations/machine"] = b.trItems(loc, ev, trList)
 	trList.MachineAvailable = false

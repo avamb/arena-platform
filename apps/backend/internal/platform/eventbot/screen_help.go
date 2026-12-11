@@ -39,6 +39,7 @@ const (
 	hpSettings = "set"  // section: Settings
 	hpShop     = "sh"   // the shop home
 	hpTrans    = "tr"   // the languages of the event's translations
+	hpOffers   = "eo"   // the shop products an event sells with its tickets
 )
 
 // screenItem is one control of a screen. Rows are its buttons (several rows for
@@ -107,7 +108,8 @@ func (it screenItem) label() string {
 var helpItemIDs = []string{
 	"el.filters", "el.search", "el.event", "el.paging", "el.clear",
 	"ec.publish", "ec.link", "ec.s", "ec.e", "ec.p", "ec.m",
-	"gs.summary", "gs.orders", "gs.guests", "gs.csv", "gs.dates",
+	"gs.summary", "gs.orders", "gs.guests", "gs.csv", "gs.dates", "gs.shop",
+	"eo.add", "eo.offer",
 	"ge.edit", "ge.sessions", "ge.cat", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series",
 	"tr.lang", "tr.machine",
 	"gp.promo", "gp.invite", "gp.links", "gp.referral",
@@ -284,6 +286,29 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 		name = b.texts.T(loc, "bot.tr.btn", nil)
 		path = []string{menu, events, b.texts.T(loc, "bot.hp.p_event", nil), event.Name, b.texts.T(loc, cardGroupTitleKey(cardGroupEdit), nil), name}
 		back = trData("l", eventID)
+	case hpOffers:
+		eventID, err := uuid.Parse(arg)
+		if err != nil {
+			return
+		}
+		if !canEventOffers(id) {
+			b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.backKeyboard(loc, "home"))
+			return
+		}
+		event, err := b.cardEvent(ctx, jwt, id.Current.OrgID, eventID)
+		if err != nil {
+			b.ecError(ctx, chatID, &msgID, id, err, "el:b")
+			return
+		}
+		v, err := b.arena.EventShopOffers(ctx, jwt, id.Current.OrgID, eventID)
+		if err != nil {
+			b.eoError(ctx, chatID, &msgID, id, err, eventID)
+			return
+		}
+		items = b.eoItems(loc, eventID, v.Offers)
+		name = b.texts.T(loc, "bot.eo.btn", nil)
+		path = []string{menu, events, b.texts.T(loc, "bot.hp.p_event", nil), event.Name, b.texts.T(loc, cardGroupTitleKey(cardGroupSales), nil), name}
+		back = eoData("o", eventID)
 	case hpOrders, hpPromoSec, hpDoor, hpSettings:
 		if b.sectionHelpRefused(loc, id, screen) {
 			b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.backKeyboard(loc, "home"))
