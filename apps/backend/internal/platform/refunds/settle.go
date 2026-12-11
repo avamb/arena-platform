@@ -329,14 +329,34 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	return err
 }
 
-// publish emits v1.ticket.refunded for the refund AT MOST ONCE: it first
-// claims refunds.refunded_published_at, so two settles (a request and a
-// sweep repair, or two sweep chains) can never both publish. The claim is
-// committed before the outbox write; a crash between the two loses that one
-// publish (spec 36 §14) rather than ever sending it twice. It reports
-// whether the publish is done (claimed now or before, or nothing to send).
+// publish emits v1.ticket.refunded for the refund EXACTLY ONCE: it claims
+// refunds.refunded_published_at, so two settles (a request and a sweep
+// repair, or two sweep chains) can never both publish. With AppendRefunded
+// the claim and the outbox rows are one transaction: a failure leaves the
+// claim unset and the sweep repair retries. The older PublishRefunded path
+// commits the claim before the outbox write; a crash between the two loses
+// that one publish (spec 36 §14). It reports whether the publish is done
+// (claimed now or before, or nothing to send).
 func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, ticketIDs []string) bool {
-	if e.publishRefunded == nil || len(ticketIDs) == 0 {
+	if (e.publishRefunded == nil && e.appendRefunded == nil) || len(ticketIDs) == 0 {
+		return true
+	}
+	cs := ""
+	if pay.CheckoutSessionID != nil {
+		cs = pay.CheckoutSessionID.String()
+	}
+	if e.appendRefunded != nil {
+		if err := e.inTx(ctx, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `UPDATE refunds SET refunded_published_at = now()
+				WHERE id = $1 AND refunded_published_at IS NULL`, r.ID)
+			if err != nil || tag.RowsAffected() != 1 {
+				return err
+			}
+			return e.appendRefunded(ctx, tx, ticketIDs, cs, r.ID.String(), r.Currency, r.Amount)
+		}); err != nil {
+			e.logger.Error("refunds: writing the refunded events failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
+			return false
+		}
 		return true
 	}
 	claimed := false
@@ -351,10 +371,6 @@ func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, ticketIDs [
 	}
 	if !claimed {
 		return true
-	}
-	cs := ""
-	if pay.CheckoutSessionID != nil {
-		cs = pay.CheckoutSessionID.String()
 	}
 	e.publishRefunded(ctx, ticketIDs, cs, r.ID.String(), r.Currency, r.Amount)
 	return true

@@ -5632,8 +5632,8 @@ type CancelTicketRequest struct {
 type CancelTicketRequestRefundMode string
 
 // CancelTicketResponse 200 response for `POST /v1/tickets/{id}/cancel`. The ticket is
-// cancelled and its inventory released regardless of the refund
-// fields - a failed refund task never rolls back a cancellation.
+// cancelled and its inventory released. For refund_mode=automatic
+// the refunds row was booked in the same transaction.
 type CancelTicketResponse struct {
 	// CapacityRestored True when inventory_ledger.capacity_sold was decremented.
 	CapacityRestored bool `json:"capacity_restored"`
@@ -5647,9 +5647,10 @@ type CancelTicketResponse struct {
 	// created. Null/absent for none/manual.
 	Refund *CancelTicketRefundSummary `json:"refund,omitempty"`
 
-	// RefundTaskFailed True when refund_mode=automatic was requested but the refund
-	// task failed. The ticket IS cancelled and the seat IS
-	// released - retry the money side via POST /v1/refunds.
+	// RefundTaskFailed Always false. The refund of refund_mode=automatic is booked
+	// in the cancellation transaction: a refund that cannot be
+	// booked fails the whole request and nothing is cancelled.
+	// Kept for clients that read it.
 	RefundTaskFailed bool `json:"refund_task_failed"`
 
 	// SeatReleased True when the ticket's assigned seat moved sold -> available

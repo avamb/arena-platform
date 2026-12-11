@@ -39,7 +39,7 @@ func (s *Server) ticketsHandler() *htickets.Handler {
 		s.logger,
 		s.publishTicketIssuedEvents,
 		s.publishTicketRevokedV1Events,
-		s.publishTicketCancelledEvent,
+		s.appendTicketCancelledEventTx,
 	).WithOutboxWriter(s.outboxWriter).WithRowOrgAccess(s.rowOrgAccess)
 }
 

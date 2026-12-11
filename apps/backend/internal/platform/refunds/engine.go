@@ -174,6 +174,11 @@ type CancelTicketFunc func(ctx context.Context, req CancelRequest) error
 // went back (hscanner.PublishTicketRefundedV1Events).
 type PublishRefundedFunc func(ctx context.Context, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64)
 
+// AppendRefundedFunc writes v1.ticket.refunded per ticket on the caller's
+// transaction (hscanner.AppendTicketRefundedV1EventsTx). An error rolls that
+// transaction back.
+type AppendRefundedFunc func(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error
+
 // Actor is who asked for a refund, for the audit trail. ID must be a uuid
 // string or empty (audit_events.actor_id is a uuid column).
 type Actor struct {
@@ -187,9 +192,15 @@ type Options struct {
 	Modules         ModuleSource
 	CancelTicket    CancelTicketFunc
 	PublishRefunded PublishRefundedFunc
-	Audit           audit.Writer
-	Metrics         *observability.Metrics
-	Logger          *slog.Logger
+	// AppendRefunded, when set, writes v1.ticket.refunded on the SAME
+	// transaction that claims refunds.refunded_published_at, so the claim
+	// and the events commit together or not at all (a failure is retried by
+	// the sweep repair). It takes precedence over PublishRefunded, which
+	// writes after the claim committed and can lose the events.
+	AppendRefunded AppendRefundedFunc
+	Audit          audit.Writer
+	Metrics        *observability.Metrics
+	Logger         *slog.Logger
 	// CallTimeout bounds one provider call; DefaultCallTimeout when zero.
 	CallTimeout time.Duration
 	// SweepOrgs restricts refund.sweep to these organizations. Tests only:
@@ -219,6 +230,7 @@ type Engine struct {
 	modules         ModuleSource
 	cancelTicket    CancelTicketFunc
 	publishRefunded PublishRefundedFunc
+	appendRefunded  AppendRefundedFunc
 	audit           audit.Writer
 	metrics         *observability.Metrics
 	logger          *slog.Logger
@@ -252,7 +264,7 @@ func New(o Options) *Engine {
 	}
 	return &Engine{
 		db: o.DB, modules: o.Modules, cancelTicket: o.CancelTicket, publishRefunded: o.PublishRefunded,
-		audit: o.Audit, metrics: o.Metrics, logger: o.Logger, callTimeout: o.CallTimeout, sweepOrgs: o.SweepOrgs,
+		appendRefunded: o.AppendRefunded, audit: o.Audit, metrics: o.Metrics, logger: o.Logger, callTimeout: o.CallTimeout, sweepOrgs: o.SweepOrgs,
 		sweepPassTimeout: o.SweepPassTimeout, sweepMaxCalls: o.SweepMaxCalls, projectPayment: o.ProjectPayment,
 	}
 }
