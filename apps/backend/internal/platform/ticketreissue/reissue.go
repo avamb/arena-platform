@@ -103,7 +103,25 @@ func Reissue(ctx context.Context, db Beginner, in Input) (Result, error) {
 	if in.IssuanceID != uuid.Nil {
 		run = reissueInvitationTx
 	}
-	res, err := run(ctx, db, in, fp)
+	var res Result
+	var err error
+	// An order-first payment may need the checkout row we just locked. Do
+	// not wait on its order lock while holding checkout: roll back this whole
+	// attempt and retry, allowing payment to complete. Only the explicit
+	// NOWAIT order-lock conflict is retried, never arbitrary failures.
+	for attempt := 0; attempt < 60; attempt++ {
+		res, err = run(ctx, db, in, fp)
+		if !errors.Is(err, ErrOrderBusy) || attempt == 59 {
+			break
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return Result{}, ctx.Err()
+		}
+	}
 	if err == nil {
 		return res, nil
 	}
@@ -178,7 +196,20 @@ func reissueTx(ctx context.Context, db Beginner, in Input, fp string) (Result, e
 		return res, err
 	}
 
-	// Lock order: the order row, then its tickets by id (spec 63 section 4.4).
+	// Issuance and buyer cancellation lock the checkout before the order.
+	// Take the lock needed to rotate its unique token before either the order
+	// or the tickets, so a concurrent issuer cannot hold the checkout first.
+	var checkoutID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT cs.id
+		FROM orders o JOIN checkout_sessions cs ON cs.id = o.checkout_session_id
+		WHERE o.id = $1 AND o.org_id = $2 FOR UPDATE OF cs`, in.OrderID, in.OrgID).Scan(&checkoutID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Result{}, ErrOrderNotFound
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("ticketreissue: lock checkout: %w", err)
+	}
+	// Lock the order row, then its tickets by id (spec 63 section 4.4).
 	o, err := loadOrder(ctx, tx, in.OrgID, in.OrderID, true)
 	if err != nil {
 		return Result{}, err

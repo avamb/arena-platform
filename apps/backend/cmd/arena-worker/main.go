@@ -93,6 +93,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scanreport"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/tierchain"
 	venueplangenerate "github.com/abhteam/arena_new/apps/backend/internal/platform/venueplan/generate"
@@ -303,6 +304,11 @@ func run() error {
 	registerMediaGCHandler(registry, pool.Pool, cfg, mediaRepo, logger)
 	registerOpsWatchdogHandler(registry, pool.Pool, cfg, opsNotifier, logger)
 	registerEventWatchHandler(registry, pool.Pool, cfg, salesNotifier, logger)
+	// scanner.session_report: the door report of a date to the organization's
+	// own sales chats, two hours after it ended (spec 69 MA-1B).
+	registry.Register(scanreport.JobType, scanreport.New(scanreport.Options{
+		Pool: pool.Pool, Announcer: salesNotifier, Logger: logger, Interval: scanreport.DefaultInterval,
+	}).Handler())
 	registerSalesAlertWatch(registry, pool.Pool, salesNotifier, logger)
 	registerContactFormHandler(registry, pool.Pool, cfg, salesNotifier, opsNotifier, logger)
 	registerOnboardingHandlers(registry, pool.Pool, cfg, opsNotifier, logger)
@@ -423,6 +429,10 @@ func run() error {
 	if err := guestlistteam.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
 		// Non-fatal: the first team guest list goes out five minutes later.
 		logger.Warn("could not schedule initial team guest list job", "error", err.Error())
+	}
+	if err := scanreport.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
+		// Non-fatal: the first door report goes out five minutes later.
+		logger.Warn("could not schedule initial scanner session report job", "error", err.Error())
 	}
 
 	// 7e. Ops watchdog startup scheduling -------------------------------------

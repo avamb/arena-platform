@@ -8292,6 +8292,757 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/scanner-app/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app — what the authenticated device is
+         * @description The door-control app (spec 69, MA-10) asks what its device is: the
+         *     device, its organization, the kind of the device, the fixed
+         *     permission list and, for a device paired with a controller pass, the
+         *     pass with its time window and its dates. Everything comes from the
+         *     device row of the presented token; the request has no parameters.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`).
+         *     A JWT, an organization API key or no header is `401`. A revoked
+         *     device, an expired access token, a person who lost the right to scan
+         *     in the organization and an archived organization are all the same
+         *     `401 auth.invalid_token`.
+         *
+         *     A device of a closed pass (turned off, or its window ended) still
+         *     gets `200` here for 24 hours after `pass.closed_at` (spec 69 B.1):
+         *     `pass.state` is `closed` and `pass.upload_until` says when the
+         *     "upload only" ends. After `upload_until` the device is `401`.
+         *     A device token sent to any route outside `/v1/scanner-app/` is
+         *     answered `404 http.not_found`.
+         */
+        get: operations["getScannerAppMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app — exchange a pairing code for a device
+         * @description The door-control app (spec 69 A.2, MA-11) turns a pairing code into a
+         *     device of the code's organization and gets its tokens. No
+         *     authorization header: the code in the body is the credential.
+         *
+         *     An organizer's code (`POST .../scanner/pairing-codes`) works once and
+         *     for 15 minutes and pairs the phone of that person; the person must
+         *     still hold `scan.perform` through a membership of the organization.
+         *     A controller pass code works until the pass window ends and until the
+         *     pass has `max_devices` live phones; two phones on the last place get
+         *     one `201` and one `409`.
+         *
+         *     The attempts are limited in the database, in a window of 15 minutes:
+         *     10 failed attempts or 30 attempts of one client address, and 10
+         *     failed attempts of one code. A refusal by the limit is not counted
+         *     itself. A body that is not valid (400) is not an attempt either. The
+         *     pairing is audited as `v1.scanner_app.pair` with the device as the
+         *     actor (`actor_type` `device`).
+         */
+        post: operations["pairScannerAppDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/token/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app — a new token pair for a refresh token
+         * @description Spec 69 A.3 (MA-11). No authorization header; the body carries the
+         *     refresh token. Every call replaces both tokens. The server keeps the
+         *     previous refresh token alive until the new pair is used for the first
+         *     time (the new access token on any `/v1/scanner-app/` route, or the
+         *     new refresh token here), so a lost answer can be repeated with the
+         *     old token: the repeat gets a new pair instead of the unused one. Two
+         *     refreshes with the same token at the same time both get `200`, and
+         *     only the pair of the later one works.
+         *
+         *     A refresh token that was already replaced and is presented again
+         *     revokes the device (`refresh_token_reuse`): it is a sign of a copied
+         *     token. A device whose refresh token expired (30 days without a
+         *     refresh), whose organization is archived or whose person lost the
+         *     right to scan is revoked here with that reason; the revoke is
+         *     audited as `v1.scanner_app.device_revoke` with the device as the
+         *     actor.
+         *
+         *     A device of a closed pass (turned off, or its window ended) keeps
+         *     refreshing for 24 hours after the pass closed, so it can upload the
+         *     scans it kept offline (spec 69 B.1); the new `access_expires_at` is
+         *     never later than the end of that term. After it, the refresh revokes
+         *     the device (`pass_revoked` or `pass_ended`) and answers `401`.
+         */
+        post: operations["refreshScannerAppToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Scanner app — the device unpairs itself
+         * @description Spec 69 A.4 (MA-11). The device of the presented access token is
+         *     revoked (`self_unpaired`) and, for a pass device, its place in the
+         *     pass is freed. A repeat answers `401`, because the token no longer
+         *     works. Audited as `v1.scanner_app.device_revoke` with the device as
+         *     the actor.
+         */
+        delete: operations["unpairScannerAppDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the dates the device checks
+         * @description Spec 69 appendix B (MA-13). The dates the authenticated device sees,
+         *     by `start_at` then `session_id`, with the door counters of each. The
+         *     organization comes from the device. An organizer device sees the
+         *     `scheduled`, `completed` and `cancelled` dates of its organization
+         *     that ended at most 30 days ago, and every later one; a pass device
+         *     sees the dates of its pass. Drafts, deleted dates and partner dates
+         *     (`sales_mode` external) are never listed. With more than 200 dates
+         *     the 200 nearest to the current time are returned and `has_more` is
+         *     true. The body carries no guest names, orders or prices.
+         *
+         *     The answer carries an `ETag` (a hash of the body without
+         *     `server_time`); a request with the same value in `If-None-Match`
+         *     gets `304` without a body.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.read`. A device of a closed pass ("upload only")
+         *     is `403 scanner_app.pass_closed`.
+         */
+        get: operations["listScannerAppSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - one date of the device
+         * @description Spec 69 appendix B (MA-13). The same object as an item of the list,
+         *     plus `server_time`; the app rereads the counters from it every 30
+         *     seconds. `ETag` and `If-None-Match` work as on the list.
+         *
+         *     `404 scanner_app.session_not_found` is the one answer for a date that
+         *     does not exist, belongs to another organization, is not one of the
+         *     dates the device sees (not in its pass, a draft, a partner date) or
+         *     whose id is not a UUID.
+         */
+        get: operations["getScannerAppSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the double entries of a date
+         * @description Spec 69 sections 5.4 and 5.7 (MA-18). A ticket got in twice: the
+         *     first entry by the corrected time stays the first, every later entry
+         *     of the same ticket is a conflict (usually a phone's offline queue
+         *     uploaded after another device had already let the ticket in; a late
+         *     earlier entry turns the stored one into the conflict). The list has
+         *     one item per conflicting entry, by its time, with the first entry of
+         *     its ticket beside it. Nothing is removed: both entries stay in the
+         *     journal.
+         *
+         *     Only a device of the organizer reads the list: a device of a pass
+         *     answers `403 scanner_app.organizer_only`. The guest's name
+         *     (`holder_name`) is in the answer because the device is the
+         *     organizer's; the e-mail and the phone never are. The same conflict is
+         *     told once to the organization's Telegram sales chats.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.read`.
+         */
+        get: operations["getScannerAppSessionConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}/scan-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the scan log of a date as a CSV file
+         * @description Spec 69 MA-1B. The journal of the door for the date, so the app can
+         *     share it. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+         *     `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+         *     `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+         *     Gate, Controller, Device, Source (`arena_app`, `macs`,
+         *     `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+         *     Besides every record of the app the file has the first admitted scan
+         *     of each ticket that was recorded outside the app. The header is
+         *     localized (`en`, `ru`, `es`); the values stay as the API spells them.
+         *     The e-mail and the phone are never in the file. The Guest column
+         *     (holder name) is present only for a person (never for an API key) and
+         *     only until the names cutoff, two hours after the end of the date;
+         *     after it the column is absent.
+         *
+         *     Only a device of the organizer reads it: a device of a pass answers
+         *     `403 scanner_app.organizer_only`. Authentication: ONLY a scanner
+         *     device token (`scannerDeviceAuth`) and the permission `scan.read`.
+         */
+        get: operations["getScannerAppSessionScanLogCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - one page of the offline copy of a date
+         * @description Spec 69 appendix D (MA-15). The first page (no `page_token`) opens a
+         *     download: the server stores it (device, date, journal bound, scope of
+         *     the device), writes the audit row `v1.scanner_app.copy_downloaded`
+         *     and answers the `cursor` that every page of the download repeats.
+         *     The next pages follow `next_page_token`, by ticket id; the last one
+         *     has `next_page_token` null. What changes during the download comes
+         *     back through `GET .../changes` with the `cursor`.
+         *
+         *     A pass limited to some categories gets the tickets of those
+         *     categories and the tickets without a category; an organizer device
+         *     and a pass of every category get the whole date. Tickets of any
+         *     state are in the copy. `holder_name` is present only when
+         *     `names_included` is true. The e-mail and the phone of a guest are
+         *     never present.
+         *
+         *     The answer is gzip-compressed (`Content-Encoding: gzip`) when the
+         *     request sends `Accept-Encoding: gzip`.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        get: operations["getScannerAppSessionCopy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/sessions/{session_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the changes of a date after a cursor
+         * @description Spec 69 appendix D (MA-15). The current records of the tickets whose
+         *     journal rows follow `after`, the tickets that left the copy of this
+         *     device, the sample codes when they changed, and the new `cursor`.
+         *     `has_more` true means the phone asks again at once with the new
+         *     cursor; a request without changes answers empty lists and a new
+         *     cursor. A cursor lives 24 hours after it was issued. The journal
+         *     shows a change only after the transaction that made it ended, so a
+         *     change can arrive a little late, never lost.
+         *
+         *     The answer is gzip-compressed when the request sends
+         *     `Accept-Encoding: gzip`.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        get: operations["getScannerAppSessionChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app - record scans of the door
+         * @description Spec 69 appendix C (MA-14). A batch of 1 to 100 records: an entry, an
+         *     exit, a check without a mark, a manual mark, an undo of a mark or the
+         *     decision of a controller. A record without `offline` is a question:
+         *     the server decides. A record with `offline` is a fact the phone took
+         *     without the server: it is stored always and answered with the server's
+         *     own verdict, but a refusal after the fact is impossible. The key of a
+         *     record is the device plus `scan_id`; a repeat of a stored `scan_id`
+         *     returns the original verdict with `replayed: true`.
+         *
+         *     The whole batch is checked before anything is written (`400
+         *     scanner_app.invalid_batch`); then each record is written in its own
+         *     transaction and answered in request order, always with the `scan_id`
+         *     of the request. A ticket is looked up only in the organization of the
+         *     device, among the `session_ids` of the record and inside the dates of
+         *     the device (an organizer device: the organization's dates, a pass
+         *     device: the dates of its pass); anything else is `not_found` without
+         *     a ticket card. The body is limited to 512 KB.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is allowed
+         *     here: its facts are saved, its questions are answered `refused` with
+         *     reason `pass_closed`.
+         */
+        post: operations["recordScannerAppScans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/ws-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scanner app - a one-time ticket to open the hint socket
+         * @description Spec 69 section 5.3 (MA-16). Returns a one-time ticket for
+         *     `GET /v1/scanner-app/ws?ticket=...`, so the device token never goes
+         *     into a URL. The ticket lives 30 seconds and opens one socket at most:
+         *     the connect deletes it whatever happens next. Only its SHA-256 is
+         *     stored. A device may hold 10 unused tickets at once.
+         *
+         *     Authentication: ONLY a scanner device token (`scannerDeviceAuth`) and
+         *     the permission `scan.perform`. A device of a closed pass is
+         *     `403 scanner_app.pass_closed`.
+         */
+        post: operations["createScannerAppSocketTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scanner-app/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner app - the hint socket (WebSocket)
+         * @description Spec 69 section 5.3 (MA-16). A WebSocket upgrade; the only credential
+         *     is the one-time `ticket` of `POST /v1/scanner-app/ws-ticket` (no
+         *     Authorization header). The socket goes only DOWN; each text frame is
+         *     one `ScannerAppSocketMessage`:
+         *
+         *     - `{"type":"changes","session_id":"..."}` - the change journal of a
+         *       date the device sees got new rows (a scan on another device, a
+         *       ticket sold, cancelled, refunded, reissued...). The phone asks
+         *       `GET /v1/scanner-app/sessions/{session_id}/changes` with its
+         *       cursor. The server reads the journal about once a second and hints
+         *       a change once the change route can return it (the transaction that
+         *       made it ended); at most one hint per date every half second. The
+         *       message never carries a guest name, a code or ticket data.
+         *     - `{"type":"ping"}` - every 25 seconds. The server also sends a
+         *       protocol ping and closes a socket that does not answer it.
+         *     - `{"type":"revoked"}` - the device was revoked or lost the right to
+         *       scan; the socket closes with code 4401. The phone acts as on
+         *       `401 scanner_app.device_revoked`.
+         *     - `{"type":"pass_closed"}` - the pass of the device closed; the
+         *       socket closes with code 4403. The phone acts as on
+         *       `403 scanner_app.pass_closed`.
+         *
+         *     The socket hears only the dates the device sees now (the filter of
+         *     `GET /v1/scanner-app/sessions/{session_id}`); a change of the device
+         *     or of its pass is applied within seconds. A device keeps at most 3
+         *     sockets on one server: a fourth closes the oldest with code 4409.
+         *     Anything the phone sends closes the socket (1008). A server that stops
+         *     closes it with 1001; a re-check of the device that fails on the
+         *     server closes it with 1013. Connects are limited per client address
+         *     (`429`). After any close the phone reconnects with a growing pause
+         *     (a new ticket each time) and asks the changes of its dates by cursor:
+         *     a hint lost while it was away is not sent again.
+         */
+        get: operations["openScannerAppSocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/pairing-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A pairing code of the scanner app for the caller's own phone
+         * @description Spec 69 A.6 (MA-11). A one-time code for 15 minutes; a new code
+         *     deletes the caller's earlier unused codes in this organization. No
+         *     body. Requires a JWT and `scan.perform`; the code is issued only to a
+         *     person whose OWN membership of the organization holds `scan.perform`
+         *     (a platform role does not count): otherwise `403
+         *     scanner.membership_required`. An organization API key cannot hold
+         *     `scan.*` and is refused by the permission gate. Audited as
+         *     `v1.scanner.pairing_code_issue` (the code itself is never stored).
+         */
+        post: operations["createScannerPairingCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live scanner devices of the organization
+         * @description Spec 69 A.6 (MA-11). With `scan.perform` the caller sees only their
+         *     own organizer phones; with `scanner_pass.manage` too, every live
+         *     device of the organization (organizer and pass devices). Revoked
+         *     devices are never listed. Newest first.
+         */
+        get: operations["listScannerDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a scanner device of the organization
+         * @description Spec 69 A.6 (MA-11). With `scan.perform` the caller revokes only their
+         *     own organizer phone; with `scanner_pass.manage` any device of the
+         *     organization. The device stops working at once and a pass device
+         *     frees its place (`revoked_by_user`, audited as
+         *     `v1.scanner_app.device_revoke`). A device that is already revoked
+         *     answers `204` again. A device of another organization, an unknown one
+         *     and, for a caller without `scanner_pass.manage`, a device of another
+         *     person are the same `404 scanner.device_not_found`.
+         */
+        delete: operations["revokeScannerDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/passes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Controller passes of the organization
+         * @description Spec 69 A.6 (MA-12). Up to 100 passes, newest first, turned-off ones
+         *     included, each with its dates and live devices. Requires
+         *     `scanner_pass.manage`.
+         */
+        get: operations["listScannerPasses"];
+        put?: never;
+        /**
+         * Create a controller pass with its pairing link
+         * @description Spec 69 A.6 (MA-12). A controller pass lets the phones of hired door
+         *     staff check the listed dates without an account. Requires a JWT and
+         *     `scanner_pass.manage` (an organization API key never holds it). A
+         *     demo pass (no window, for the review of the app by a store) may be
+         *     created only by a platform superadmin (`403
+         *     scanner_pass.demo_forbidden`). Without `valid_from` and `valid_until`
+         *     the window is from 4 hours before the earliest doors opening (or
+         *     start) of the dates until 6 hours after the latest start. The answer
+         *     carries the pass and its pairing link. Audited as
+         *     `v1.scanner_pass.create`.
+         */
+        post: operations["createScannerPass"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/passes/{pass_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One controller pass
+         * @description Spec 69 A.6 (MA-12). The pass with its dates and live devices.
+         *     Requires `scanner_pass.manage`. A pass of another organization is
+         *     `404 scanner_pass.not_found`.
+         */
+        get: operations["getScannerPass"];
+        put?: never;
+        post?: never;
+        /**
+         * Turn a controller pass off
+         * @description Spec 69 A.6 (MA-12), B.1. In one transaction the pass is turned off
+         *     and its pairing codes are deleted. Its phones are NOT revoked: they
+         *     stay in "upload only" for 24 hours to upload the scans they kept
+         *     offline, then they are revoked (`pass_revoked`). A lost phone is
+         *     revoked at once with `DELETE .../scanner/devices/{device_id}`. A
+         *     pass that is already off answers `204` again. A new link
+         *     (`POST .../link`) turns it on. Requires `scanner_pass.manage`.
+         *     Audited as `v1.scanner_pass.revoke`.
+         */
+        delete: operations["revokeScannerPass"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a controller pass
+         * @description Spec 69 A.6 (MA-12). Changes the name, the window, the number of
+         *     phones or the dates (the list replaces the old dates as a whole) of a
+         *     pass. A pass that is turned off can be changed too, and it stays off:
+         *     only a new link (`POST .../link`) turns it on. A `valid_until` that
+         *     moves an ended window past now opens the pass again: its phones still
+         *     inside the 24 hours of "upload only" work in full again, the phones
+         *     past it are revoked (`pass_ended`) in the same transaction, each
+         *     audited as `v1.scanner_app.device_revoke`. A change that does not
+         *     open the pass again revokes no phone. Requires
+         *     `scanner_pass.manage`. Audited as `v1.scanner_pass.update`.
+         */
+        patch: operations["updateScannerPass"];
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/scanner/passes/{pass_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new pairing link of a controller pass
+         * @description Spec 69 A.6 (MA-12). The earlier codes of the pass stop working (phones
+         *     already paired keep working). A pass that was turned off is turned on
+         *     again: its phones still inside the 24 hours of "upload only" work in
+         *     full again, the phones past it are revoked (`pass_ended`) in the same
+         *     transaction, each audited as `v1.scanner_app.device_revoke`. A
+         *     standard pass whose window is over is refused (`422
+         *     scanner_pass.window_ended`): move `valid_until` first. No body.
+         *     Requires `scanner_pass.manage`. Audited as `v1.scanner_pass.link`.
+         */
+        post: operations["createScannerPassLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pairing page of the scanner app
+         * @description Spec 69 A.1. The page a pairing link opens when the app is not
+         *     installed or the phone does not hand the link to the app: a button
+         *     "Open the app" (Android: an `intent://` link to
+         *     `com.arenasoldout.macs` with the store as the fallback), links to
+         *     both stores, and the code in large letters with a "Copy" button. The
+         *     code is read by the page script from the URL fragment (`#<code>`),
+         *     which never reaches the server; the page holds no state and spends
+         *     nothing. English or Russian by `Accept-Language`. No credential.
+         *     Headers: a `Content-Security-Policy` without outside sources (the
+         *     script is `/scan/pair.js`, the style is allowed by its hash),
+         *     `Cache-Control: no-store`, `Referrer-Policy: no-referrer`.
+         */
+        get: operations["getScannerPairPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scan/pair.js": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Script of the pairing page
+         * @description The script of `GET /scan/pair`: reads the code from the fragment,
+         *     shows it, copies it and builds the Android `intent://` link. A fixed
+         *     file; same headers as the page.
+         */
+        get: operations["getScannerPairPageScript"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/apple-app-site-association": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * iOS association file of the scanner app
+         * @description Lets iOS open the scanner app (`<SCANNER_IOS_TEAM_ID>.com.arenasoldout.macs`)
+         *     from a link on `/scan/pair`. While `SCANNER_IOS_TEAM_ID` is empty the
+         *     route answers `404 http.not_found`. No credential;
+         *     `Cache-Control: public, max-age=3600`.
+         */
+        get: operations["getAppleAppSiteAssociation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/assetlinks.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Android association file of the scanner app
+         * @description Lets Android open the scanner app (`com.arenasoldout.macs`) from a
+         *     link on this host. The fingerprints come from
+         *     `SCANNER_ANDROID_CERT_SHA256` (comma-separated); while it is empty the
+         *     route answers `404 http.not_found`. No credential;
+         *     `Cache-Control: public, max-age=3600`.
+         */
+        get: operations["getAndroidAssetLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/macs/scan-events": {
         parameters: {
             query?: never;
@@ -12839,6 +13590,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/sessions/{session_id}/scan-log.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scan log of a session as a CSV file
+         * @description Spec 69 MA-1B. The journal of the door for the date, for the web
+         *     event center and the Telegram bot. Columns: Time (venue zone, with seconds), Record (`entry`, `exit`, `undo`,
+         *     `manual`, `override`; plain checks are left out), Verdict (`admitted`,
+         *     `refused`), Reason, Ticket, Order number, Category, Sector, Row, Seat,
+         *     Gate, Controller, Device, Source (`arena_app`, `macs`,
+         *     `arena_scanner`), Offline and Double entry (`yes`/`no`), then Guest.
+         *     Besides every record of the app the file has the first admitted scan
+         *     of each ticket that was recorded outside the app. The header is
+         *     localized (`en`, `ru`, `es`); the values stay as the API spells them.
+         *     The e-mail and the phone are never in the file. The Guest column
+         *     (holder name) is present only for a person (never for an API key) and
+         *     only until the names cutoff, two hours after the end of the date;
+         *     after it the column is absent.
+         *
+         *     Requires `scan_event.read` AND `session.read`; a session of another
+         *     organization is a 404.
+         */
+        get: operations["getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/events/{event_id}/guest-list.xlsx": {
         parameters: {
             query?: never;
@@ -14188,6 +14974,64 @@ export interface paths {
          *     repeats it. Platform superadmin only, with X-Admin-Reason.
          */
         post: operations["postV1OrganizationsOrgIdTicketsTicketIdReviewHoldClear"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the ticket's controller message
+         * @description Requires ticket.update and organization membership. Returns the ticket-specific message, or null when unset.
+         */
+        get: operations["getTicketScannerMessage"];
+        /**
+         * Set or clear a ticket's controller message
+         * @description Requires ticket.update and organization membership. The ticket message overrides its order message; null removes the override.
+         */
+        put: operations["putTicketScannerMessage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/orders/{order_id}/scanner-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read an order's controller message
+         * @description Requires ticket.update and organization membership. Returns the order message or null.
+         */
+        get: operations["getOrderScannerMessage"];
+        /**
+         * Set or clear an order's controller message
+         * @description Requires ticket.update and organization membership. Tickets inherit this message unless they have their own override.
+         */
+        put: operations["putOrderScannerMessage"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15828,6 +16672,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A private message shown to a controller. */
+        ScannerControllerMessage: {
+            /** @description The message, or null to remove it. */
+            message: string | null;
+        };
         ErrorEnvelope: {
             /** @description Error details object containing machine-readable code, human-readable message, and correlation IDs. */
             error: {
@@ -22802,11 +23651,12 @@ export interface components {
              */
             by_source: components["schemas"]["SummaryAdmission"][];
         };
-        /** @description The admitted scans of one source (scan_events.source, migration 0154). */
+        /** @description The admitted scans of one source (scan_events.source, migration 0154, and the records of the door-control app). */
         SummaryAdmission: {
             /**
-             * @description `arena_scanner` (POST /v1/scanner/scan-events) or `macs`
-             *     (POST /v1/macs/scan-events).
+             * @description `arena_scanner` (POST /v1/scanner/scan-events), `macs`
+             *     (POST /v1/macs/scan-events) or `arena_app` (the door-control app,
+             *     POST /v1/scanner-app/scans; counted from its own records).
              */
             source: string;
             /**
@@ -35104,6 +35954,974 @@ export interface components {
             /** @description One entry per request `scans` entry, in the same order. */
             results: components["schemas"]["ScannerScanResult"][];
         };
+        /** @description The scanner device that made the request. */
+        ScannerAppDevice: {
+            /**
+             * Format: uuid
+             * @description Id of the device (scanner_devices.id). It is never a user id.
+             */
+            id: string;
+            /** @description Name of the device given at pairing, for example "Gate 1". Can be empty. */
+            label: string;
+            /** @description Platform of the device, one of `ios`, `android` or `other`. */
+            platform: string;
+        };
+        /** @description The organization of the device, taken from the device row and never from the request. */
+        ScannerAppOrganization: {
+            /**
+             * Format: uuid
+             * @description Id of the organization.
+             */
+            id: string;
+            /** @description Name of the organization. */
+            name: string;
+        };
+        /** @description One date that the controller pass may check. */
+        ScannerAppPassSession: {
+            /**
+             * Format: uuid
+             * @description Id of the date (session). Always a date of the device's organization.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event of the date.
+             */
+            event_id: string;
+            /**
+             * @description In sector mode this field is true and sector_keys controls access.
+             *     `true`: the pass may check every category of the date, and
+             *     `tier_ids` is empty. `false`: the pass may check ONLY the
+             *     categories in `tier_ids`; when `tier_ids` is empty (its categories
+             *     were deleted) the pass checks nothing on this date. A restricted
+             *     date never becomes "every category".
+             */
+            all_tiers: boolean;
+            /**
+             * @description Ids of the price categories of the date that the pass may check
+             *     when `all_tiers` is `false`. Always an empty array when
+             *     `all_tiers` is `true`.
+             */
+            tier_ids: string[];
+            /**
+             * Format: uuid
+             * @description Bound seating plan version for sector mode, or null in category mode.
+             */
+            plan_version_id: string | null;
+            /** @description Exact section keys from the bound geometry, or null in category mode. */
+            sector_keys: string[] | null;
+        };
+        /** @description The controller pass of a pass device. */
+        ScannerAppPass: {
+            /**
+             * Format: uuid
+             * @description Id of the controller pass.
+             */
+            id: string;
+            /** @description Name of the pass given by the organizer. */
+            label: string;
+            /**
+             * @description Kind of the pass: `standard` (works inside its time window) or
+             *     `demo` (no time window, for a review of the app).
+             */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description Start of the time window of a standard pass, in UTC. Null for a
+             *     demo pass.
+             */
+            valid_from: string | null;
+            /**
+             * Format: date-time
+             * @description End of the time window of a standard pass, in UTC; at this time
+             *     the pass closes and the device goes to "upload only". JSON
+             *     `null` for a demo pass.
+             */
+            valid_until: string | null;
+            /**
+             * @description `active` while the pass is open; `closed` once it is turned off
+             *     or its window ended. The device of a closed pass is in "upload
+             *     only" until `upload_until`: it stops scanning, uploads the scans
+             *     it kept offline and may refresh its tokens. Other scanner-app
+             *     routes answer it `403 scanner_app.pass_closed`.
+             */
+            state: string;
+            /**
+             * Format: date-time
+             * @description When the pass closed, in UTC: the time it was turned off, or
+             *     `valid_until` when the window ended first. Null while it is
+             *     active.
+             */
+            closed_at: string | null;
+            /**
+             * Format: date-time
+             * @description End of "upload only", in UTC: `closed_at` plus 24 hours. After
+             *     it the device is revoked (`401`). Null while the pass is active.
+             */
+            upload_until: string | null;
+            /** @description The dates that the pass may check, in date order. */
+            sessions: components["schemas"]["ScannerAppPassSession"][];
+            /** @description True when the ticket cards of a scan answer carry the guest name. */
+            show_guest_names: boolean;
+        };
+        /** @description The door counters of a date; they count the whole date, whatever categories a pass takes. */
+        ScannerAppSessionCounters: {
+            /**
+             * Format: int64
+             * @description Active tickets of the date (refunded and cancelled ones are not counted).
+             */
+            tickets_total: number;
+            /**
+             * Format: int64
+             * @description Of them, the tickets that already passed the door.
+             */
+            entered: number;
+        };
+        /** @description One date as the door-control app lists it. */
+        ScannerAppSession: {
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event of the date.
+             */
+            event_id: string;
+            /** @description Name of the event. */
+            title: string;
+            /** @description Name of the venue; null when the date has no venue. */
+            venue_name: string | null;
+            /** @description IANA time zone of the venue; null when the date has no venue. */
+            venue_timezone: string | null;
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True for a date made for control only (uploaded codes, no sales on arena). */
+            control_only: boolean;
+            /** @description True when the date records exits; the app shows the exit mode only then. */
+            exit_enabled: boolean;
+            /** @description The door counters of the date. */
+            counters: components["schemas"]["ScannerAppSessionCounters"];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions`. */
+        ScannerAppSessionList: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC; the phone uses it to notice a wrong clock.
+             */
+            server_time: string;
+            /** @description True when there were more than 200 dates and only the nearest ones are listed. */
+            has_more: boolean;
+            /** @description The dates, by start then id. */
+            sessions: components["schemas"]["ScannerAppSession"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}`, the item of the list plus `server_time`. */
+        ScannerAppSessionOne: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the event of the date.
+             */
+            event_id: string;
+            /** @description Name of the event. */
+            title: string;
+            /** @description Name of the venue; null when the date has no venue. */
+            venue_name: string | null;
+            /** @description IANA time zone of the venue; null when the date has no venue. */
+            venue_timezone: string | null;
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True for a date made for control only. */
+            control_only: boolean;
+            /** @description True when the date records exits. */
+            exit_enabled: boolean;
+            /** @description The door counters of the date. */
+            counters: components["schemas"]["ScannerAppSessionCounters"];
+        };
+        /** @description One entry of a ticket in a conflict. */
+        ScannerAppConflictEntry: {
+            /**
+             * Format: date-time
+             * @description The corrected time of the entry, in UTC.
+             */
+            at: string;
+            /** @description Label of the pass or of the device at the moment of the entry; may be empty. */
+            gate: string;
+            /** @description The controller's name at the moment of the entry; may be empty. */
+            controller_name: string;
+            /**
+             * Format: uuid
+             * @description Id of the app device; null for an entry made outside the app.
+             */
+            device_id: string | null;
+            /** @description Label of the app device; null for an entry made outside the app. */
+            device_label: string | null;
+            /** @description `arena_app` for an entry of the app, otherwise the source of the scan event (`arena_scanner`, `macs`). */
+            source: string;
+            /** @description True when the entry came from a phone's offline queue. */
+            offline: boolean;
+            /** @description True when the time of the entry is not trustworthy. */
+            time_suspect: boolean;
+        };
+        /** @description A ticket that got in twice. */
+        ScannerAppConflict: {
+            /**
+             * Format: uuid
+             * @description Id of the conflicting record (the later entry).
+             */
+            scan_record_id: string;
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /**
+             * Format: int64
+             * @description The ticket number the guest and the controller see.
+             */
+            ticket_number: number;
+            /** @description The guest's name; null when the ticket has none. */
+            holder_name: string | null;
+            /** @description The first entry of the ticket by time; it stays the first. */
+            first: components["schemas"]["ScannerAppConflictEntry"];
+            /** @description The later entry, the conflict. */
+            second: components["schemas"]["ScannerAppConflictEntry"];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/conflicts`. */
+        ScannerAppConflictList: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description Id of the date.
+             */
+            session_id: string;
+            /** @description True when the date has more conflicts than the 200 returned. */
+            has_more: boolean;
+            /** @description The conflicting entries, the earliest first. */
+            conflicts: components["schemas"]["ScannerAppConflict"][];
+        };
+        /** @description The date as the copy describes it. */
+        ScannerAppCopySession: {
+            /**
+             * Format: date-time
+             * @description Start of the date, in UTC.
+             */
+            start_at: string;
+            /**
+             * Format: date-time
+             * @description End of the date, in UTC.
+             */
+            end_at: string;
+            /**
+             * Format: date-time
+             * @description When the doors open, in UTC; null when the organizer set no time.
+             */
+            doors_open_at: string | null;
+            /** @description `scheduled`, `completed` or `cancelled`. */
+            status: string;
+            /** @description True when the date records exits. */
+            exit_enabled: boolean;
+        };
+        /** @description A category of the date that is in the copy of the device. */
+        ScannerAppCopyCategory: {
+            /**
+             * Format: uuid
+             * @description Id of the category.
+             */
+            tier_id: string;
+            /** @description Name of the category. */
+            name: string;
+        };
+        /** @description One code of a ticket. */
+        ScannerAppCopyCode: {
+            /** @description The code as the server stores it. */
+            code: string;
+            /** @description `barcode`, `qr`, `human` or `number` (the code of the old formula by the ticket number). */
+            source: string;
+            /** @description True for a code that no longer admits (for example after a reissue); the phone answers it as a cancelled ticket. */
+            revoked: boolean;
+        };
+        /**
+         * @description A ticket in the copy with all its codes. `holder_name` is present
+         *     only when `names_included` of the answer is true; the e-mail and the
+         *     phone of a guest are never present.
+         */
+        ScannerAppCopyTicket: {
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /** @description The number of the ticket for the screen. */
+            number: string;
+            /** @description The number of the order; null for an invitation without an order. */
+            order_number: string | null;
+            /**
+             * Format: uuid
+             * @description The category; null for a ticket without a category.
+             */
+            tier_id: string | null;
+            /** @description Sector, row and seat joined by a comma; null for a ticket without a seat. */
+            seat: string | null;
+            /** @description True for a VIP ticket. */
+            vip: boolean;
+            /** @description The private ticket message or inherited order message, or null when unset. */
+            message: string | null;
+            /** @description `active`, `refunded` or `cancelled`, by the rule of the scan reason. */
+            state: string;
+            /**
+             * Format: date-time
+             * @description The first pass of the ticket from any source, in UTC; null before it.
+             */
+            entered_at: string | null;
+            /** @description True when the person is inside now (with the exit mode; without it, the same as "passed"). */
+            inside: boolean;
+            /** @description The first pass; null before it. */
+            first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
+            /** @description Name of the ticket holder (or the buyer); present only when `names_included` is true. */
+            holder_name?: string;
+            /** @description The codes of the ticket, in the order barcode, qr, human, number. */
+            codes: components["schemas"]["ScannerAppCopyCode"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/copy`. */
+        ScannerAppCopyPage: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /** @description Opaque; the same on every page of one download; the first `after` of the changes. */
+            cursor: string;
+            /** @description Opaque; the `page_token` of the next page, null on the last one. */
+            next_page_token: string | null;
+            /**
+             * Format: date-time
+             * @description End of the life of the copy, in UTC (12 hours, and not later than the window of a standard pass).
+             */
+            valid_until: string;
+            /**
+             * Format: date-time
+             * @description The phone erases the guest names at this time, in UTC (end of the date plus 2 hours).
+             */
+            names_erase_at: string;
+            /** @description True when the tickets carry `holder_name`. */
+            names_included: boolean;
+            /** @description The date. */
+            session: components["schemas"]["ScannerAppCopySession"];
+            /** @description The categories of the date that are in the copy. */
+            categories: components["schemas"]["ScannerAppCopyCategory"][];
+            /** @description The sample codes of the date; on the first page only, empty on the others. */
+            samples: string[];
+            /** @description The tickets of the page, by ticket id. */
+            tickets: components["schemas"]["ScannerAppCopyTicket"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/sessions/{session_id}/changes`. */
+        ScannerAppCopyChanges: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /** @description Opaque; the new cursor, the `after` of the next request. */
+            cursor: string;
+            /** @description True when more rows wait; the phone asks again at once. */
+            has_more: boolean;
+            /**
+             * Format: date-time
+             * @description End of the life of the copy, in UTC.
+             */
+            valid_until: string;
+            /**
+             * Format: date-time
+             * @description The phone erases the guest names at this time, in UTC.
+             */
+            names_erase_at: string;
+            /** @description True when the tickets carry `holder_name`. */
+            names_included: boolean;
+            /** @description The date. */
+            session: components["schemas"]["ScannerAppCopySession"];
+            /** @description The categories of the date that are in the copy. */
+            categories: components["schemas"]["ScannerAppCopyCategory"][];
+            /** @description The current records of the changed tickets; the phone replaces a ticket whole, with its codes. */
+            tickets: components["schemas"]["ScannerAppCopyTicket"][];
+            /** @description Tickets that are no longer in the copy of this device (moved to another date or to a category of another pass); the phone deletes them with their codes. */
+            removed_ticket_ids: string[];
+            /** @description Null when the sample codes did not change, else the full new list. */
+            samples: string[] | null;
+        };
+        /** @description The decision a phone took without the server; its presence makes a record a fact. */
+        ScannerAppScanOffline: {
+            /** @description `admitted`, `refused` or `needs_decision`. */
+            verdict: string;
+            /** @description The reason the phone gave for a refusal or a question. */
+            reason?: string;
+        };
+        /** @description One record of a batch. The fields a kind needs are listed in the description of each field. */
+        ScannerAppScanRecord: {
+            /**
+             * Format: uuid
+             * @description Made by the phone before the first send and never changed; with the device it is the key of the record.
+             */
+            scan_id: string;
+            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`. */
+            kind: string;
+            /** @description The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device. */
+            session_ids: string[];
+            /** @description The read string without spaces at the ends, for `entry`, `exit` and `check`. The server matches it with the codes, including the leading zero of EAN-13. A code that is blank, longer than 512 characters or holds control characters does not fail the batch; the record is stored and answered `not_found`. */
+            code?: string;
+            /**
+             * Format: uuid
+             * @description For `manual`, and for `undo` of an organizer device.
+             */
+            ticket_id?: string;
+            /**
+             * Format: uuid
+             * @description For `undo` (the own entry) and `override` (the record the decision is about).
+             */
+            target_scan_id?: string;
+            /** @description For `override`, `admit` or `deny`. */
+            decision?: string;
+            /**
+             * Format: date-time
+             * @description When the code was read by the clock of the phone, with its correction.
+             */
+            scanned_at: string;
+            /** @description False (or absent) when the phone never synced its clock with the server; the time is then marked `time_suspect`. */
+            clock_synced?: boolean;
+            /** @description Present on a record from the offline queue. */
+            offline?: components["schemas"]["ScannerAppScanOffline"];
+        };
+        /** @description Body of `POST /v1/scanner-app/scans`. */
+        ScannerAppScanBatch: {
+            /** @description The records, in the order they are answered. */
+            scans: components["schemas"]["ScannerAppScanRecord"][];
+        };
+        /** @description Ticket `index` of `total` of the order. */
+        ScannerAppScanOrderPosition: {
+            /**
+             * Format: int64
+             * @description Position of the ticket in the order, from 1.
+             */
+            index: number;
+            /**
+             * Format: int64
+             * @description Tickets of the order.
+             */
+            total: number;
+        };
+        /**
+         * @description The ticket as the controller sees it. `holder_name` is present only
+         *     for an organizer device and for a pass with `show_guest_names`; the
+         *     e-mail and the phone of a guest are never present.
+         */
+        ScannerAppScanTicket: {
+            /**
+             * Format: uuid
+             * @description Id of the ticket.
+             */
+            ticket_id: string;
+            /** @description The number of the ticket for the screen. */
+            number: string;
+            /** @description The number of the order; null for an invitation without an order. */
+            order_number: string | null;
+            /**
+             * Format: uuid
+             * @description The date of the ticket.
+             */
+            session_id: string;
+            /** @description Name of the price category. */
+            category: string | null;
+            /** @description Sector, row and seat joined by a comma; null for a ticket without a seat. */
+            seat: string | null;
+            /** @description True for a VIP ticket. */
+            vip: boolean;
+            /** @description The private ticket message or inherited order message, or null when unset. */
+            message: string | null;
+            /** @description Position in the order; null without an order. */
+            order_position: components["schemas"]["ScannerAppScanOrderPosition"] | null;
+            /**
+             * Format: int64
+             * @description Active tickets of the order that have not entered yet; null without an order.
+             */
+            order_not_entered: number | null;
+            /** @description Name of the ticket holder (or the buyer); see the description of the object. */
+            holder_name?: string;
+        };
+        /** @description The first pass of a ticket. */
+        ScannerAppScanFirstEntry: {
+            /**
+             * Format: date-time
+             * @description When the ticket first passed, in UTC.
+             */
+            at: string;
+            /** @description The name of the pass or of the device, or the scanner name of an old entry. */
+            gate: string;
+            /** @description Name of the controller; empty for an old entry. */
+            controller_name: string;
+        };
+        /** @description The counters of the ticket's date after the record. */
+        ScannerAppScanCounters: {
+            /**
+             * Format: uuid
+             * @description The date.
+             */
+            session_id: string;
+            /**
+             * Format: int64
+             * @description Active tickets of the date.
+             */
+            tickets_total: number;
+            /**
+             * Format: int64
+             * @description Tickets of the date that already passed the door.
+             */
+            entered: number;
+        };
+        /** @description The answer to one record, always with the `scan_id` of the request. */
+        ScannerAppScanResult: {
+            /**
+             * Format: uuid
+             * @description As in the request.
+             */
+            scan_id: string;
+            /** @description As in the request. */
+            kind: string;
+            /** @description `admitted` (the record is accepted and the state changed) or `refused` (see `reason`). */
+            verdict: string;
+            /**
+             * @description Null when admitted. Otherwise one of `not_found`, `already_used`,
+             *     `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
+             *     `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+             *     `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
+             */
+            reason: string | null;
+            /** @description True when the record changed the state of the ticket; always false for `check`. */
+            marked: boolean;
+            /** @description True when the server already stored this `scan_id` and returned the original verdict. */
+            replayed: boolean;
+            /** @description True when the pass turned out not to be the first one in time (facts from the queue). */
+            conflict: boolean;
+            /** @description True when the time of the record is not trusted. */
+            time_suspect: boolean;
+            /** @description The ticket card; null when no ticket was found. */
+            ticket: components["schemas"]["ScannerAppScanTicket"] | null;
+            /** @description For `already_used`, the first pass; otherwise null. */
+            first_entry: components["schemas"]["ScannerAppScanFirstEntry"] | null;
+            /** @description For `wrong_gate`, the names of the other passes that take the category; otherwise null. */
+            allowed_gates: string[] | null;
+            /**
+             * Format: date-time
+             * @description For `doors_not_open`, when the entrance opens, in UTC; otherwise null.
+             */
+            opens_at: string | null;
+            /** @description The counters of the ticket's date after the record; null when no ticket was found. */
+            counters: components["schemas"]["ScannerAppScanCounters"] | null;
+        };
+        /** @description Body of a parsed batch, one result per record in request order. */
+        ScannerAppScanBatchResponse: {
+            /**
+             * Format: date-time
+             * @description The server time, in UTC.
+             */
+            server_time: string;
+            /** @description The results. */
+            results: components["schemas"]["ScannerAppScanResult"][];
+        };
+        /** @description Body of `GET /v1/scanner-app/me`, what the authenticated device is. */
+        ScannerAppMeResponse: {
+            /** @description The device that made the request. */
+            device: components["schemas"]["ScannerAppDevice"];
+            /** @description The organization of the device. */
+            organization: components["schemas"]["ScannerAppOrganization"];
+            /**
+             * @description Kind of the device: `organizer` (paired by a person of the
+             *     organization) or `pass` (paired with a controller pass).
+             */
+            kind: string;
+            /**
+             * @description The fixed permission list of every scanner device
+             *     (`scan.perform`, `scan.read`). It never depends on the roles of
+             *     a person.
+             */
+            permissions: string[];
+            /** @description The controller pass of a pass device. Absent for an organizer device. */
+            pass?: components["schemas"]["ScannerAppPass"];
+        };
+        /** @description Body of `POST /v1/scanner-app/pair`, a pairing code to exchange for a device. */
+        ScannerAppPairRequest: {
+            /**
+             * @description The pairing code as typed or read from the link: 8 characters of
+             *     `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Case, spaces and hyphens do not
+             *     matter.
+             */
+            code: string;
+            /** @description Platform of the phone, one of `ios`, `android` or `other`. */
+            platform: string;
+            /** @description Name of the phone, for example "Gate 1". Can be empty. */
+            device_label?: string;
+            /**
+             * @description Name of the controller who uses a controller pass. Ignored for an
+             *     organizer's own code.
+             */
+            controller_name?: string;
+        };
+        /** @description Body of a successful pairing. The tokens are shown only once. */
+        ScannerAppPairResponse: {
+            /** @description Access token of the device (`sdt_` and 43 characters), valid for one hour. */
+            access_token: string;
+            /**
+             * Format: date-time
+             * @description When the access token stops working, in UTC.
+             */
+            access_expires_at: string;
+            /**
+             * @description Refresh token of the device (`sdr_` and 43 characters). It is never
+             *     accepted as a Bearer token; send it only to
+             *     `POST /v1/scanner-app/token/refresh`.
+             */
+            refresh_token: string;
+            /**
+             * Format: date-time
+             * @description When the refresh token stops working (30 days, renewed on every refresh), in UTC.
+             */
+            refresh_expires_at: string;
+            /** @description The same body as `GET /v1/scanner-app/me` for the new device. */
+            me: components["schemas"]["ScannerAppMeResponse"];
+        };
+        /** @description Body of `POST /v1/scanner-app/ws-ticket`. */
+        ScannerAppSocketTicket: {
+            /** @description The one-time ticket, the `ticket` query parameter of `GET /v1/scanner-app/ws`. */
+            ticket: string;
+            /**
+             * Format: date-time
+             * @description When the ticket stops opening a socket, in UTC.
+             */
+            expires_at: string;
+            /** @description The life of the ticket, in seconds (30). */
+            expires_in_seconds: number;
+        };
+        /** @description One message of the hint socket `GET /v1/scanner-app/ws`. */
+        ScannerAppSocketMessage: {
+            /** @description `changes`, `ping`, `revoked` or `pass_closed`. An unknown type is ignored by the phone. */
+            type: string;
+            /**
+             * Format: uuid
+             * @description The date whose changes to ask; only with `type` `changes`.
+             */
+            session_id?: string;
+        };
+        /** @description Body of `POST /v1/scanner-app/token/refresh`. */
+        ScannerAppRefreshRequest: {
+            /** @description The refresh token of the device. */
+            refresh_token: string;
+        };
+        /** @description A new token pair of a device. Both tokens replace the old ones. */
+        ScannerAppTokenPair: {
+            /** @description New access token of the device, valid for one hour. */
+            access_token: string;
+            /**
+             * Format: date-time
+             * @description When the new access token stops working, in UTC.
+             */
+            access_expires_at: string;
+            /** @description New refresh token of the device. */
+            refresh_token: string;
+            /**
+             * Format: date-time
+             * @description When the new refresh token stops working, in UTC.
+             */
+            refresh_expires_at: string;
+        };
+        /** @description A pairing code of the scanner app with its link and QR picture. Shown only once. */
+        ScannerPairingLink: {
+            /** @description The pairing code, 8 characters. */
+            code: string;
+            /** @description The pairing link `<API host>/scan/pair#<code>`; the same address is in the QR picture. */
+            link: string;
+            /**
+             * Format: date-time
+             * @description When an organizer's code stops working (15 minutes), in UTC. Absent
+             *     for the code of a controller pass, which works until the pass
+             *     window ends.
+             */
+            expires_at?: string;
+            /** @description The QR picture of `link`, a base64 PNG of 320 pixels. Null when it could not be drawn. */
+            qr_png: string | null;
+        };
+        /** @description A live (not revoked) scanner device of an organization. */
+        ScannerDevice: {
+            /**
+             * Format: uuid
+             * @description Id of the device.
+             */
+            id: string;
+            /** @description `organizer` (the phone of a person of the organization) or `pass` (paired with a controller pass). */
+            kind: string;
+            /** @description Name of the phone given at pairing. Can be empty. */
+            label: string;
+            /** @description `ios`, `android` or `other`. */
+            platform: string;
+            /** @description Name of the controller typed at pairing with a pass. Empty for an organizer device. */
+            controller_name: string;
+            /**
+             * Format: uuid
+             * @description The controller pass of a pass device; null for an organizer device.
+             */
+            pass_id: string | null;
+            /** @description Name of that pass; null for an organizer device. */
+            pass_label: string | null;
+            /**
+             * Format: uuid
+             * @description The person of an organizer device; null for a pass device.
+             */
+            user_id: string | null;
+            /**
+             * Format: date-time
+             * @description When the device was paired, in UTC.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The last request of the device, in UTC (written at most once a minute); null before the first one.
+             */
+            last_seen_at: string | null;
+        };
+        /** @description Live scanner devices, newest first. */
+        ScannerDeviceList: {
+            /** @description The devices. */
+            devices: components["schemas"]["ScannerDevice"][];
+        };
+        /** @description One date of a controller pass in a request. */
+        ScannerPassSessionInput: {
+            /**
+             * Format: uuid
+             * @description Id of a live date (session) of the organization.
+             */
+            session_id: string;
+            /**
+             * @description Price categories of that date the pass may check. Absent or empty:
+             *     every category of the date.
+             */
+            tier_ids?: string[];
+            /**
+             * Format: uuid
+             * @description Current bound seating plan version; required with nonempty sector_keys.
+             */
+            plan_version_id?: string | null;
+            /**
+             * @description Exact section keys from the bound geometry. Sector mode requires
+             *     plan_version_id and cannot be combined with tier_ids. A null seat
+             *     and a verified general admission unit pass every sector; an unknown
+             *     seat key is denied. Duplicate or ambiguous section and seat keys
+             *     are refused. An empty section key is allowed when unique.
+             */
+            sector_keys?: string[];
+        };
+        /** @description Body of `POST .../scanner/passes`. */
+        ScannerPassCreateRequest: {
+            /** @description Name of the pass, for example "Main door". */
+            label: string;
+            /**
+             * @description Kind of the pass. `standard` (default) works inside its time window. `demo` has no
+             *     window and may be created only by a platform superadmin.
+             */
+            kind?: string;
+            /** @description The dates the pass may check. */
+            sessions: components["schemas"]["ScannerPassSessionInput"][];
+            /** @description How many phones may use the pass at the same time. Default 2. */
+            max_devices?: number;
+            /**
+             * Format: date-time
+             * @description Start of the window. Send both `valid_from` and `valid_until` or
+             *     neither; without them the window is from 4 hours before the
+             *     earliest doors opening (or start) of the dates to 6 hours after
+             *     the latest start. Not allowed for a demo pass.
+             */
+            valid_from?: string;
+            /**
+             * Format: date-time
+             * @description End of the window, after `valid_from`. Not allowed for a demo pass.
+             */
+            valid_until?: string;
+            /** @description Show the guest name on the ticket cards of the pass's devices. Default false. */
+            show_guest_names?: boolean;
+        };
+        /** @description Body of `PATCH .../scanner/passes/{pass_id}`. An absent field stays as it is; send at least one. */
+        ScannerPassPatchRequest: {
+            /** @description New name of the pass. */
+            label?: string;
+            /**
+             * Format: date-time
+             * @description New start of the window (standard pass only).
+             */
+            valid_from?: string;
+            /**
+             * Format: date-time
+             * @description New end of the window, after the start (standard pass only).
+             */
+            valid_until?: string;
+            /** @description New number of phones; not lower than the phones that already use the pass. */
+            max_devices?: number;
+            /** @description The new dates of the pass; they replace the old dates as a whole. */
+            sessions?: components["schemas"]["ScannerPassSessionInput"][];
+            /** @description Turn the guest name on the ticket cards of the pass's devices on or off. */
+            show_guest_names?: boolean;
+        };
+        /** @description A live device of a controller pass. */
+        ScannerPassDevice: {
+            /**
+             * Format: uuid
+             * @description Id of the device.
+             */
+            id: string;
+            /** @description Name of the controller typed at pairing. Can be empty. */
+            controller_name: string;
+            /** @description Name of the phone. Can be empty. */
+            label: string;
+            /** @description `ios`, `android` or `other`. */
+            platform: string;
+            /**
+             * Format: date-time
+             * @description When the device was paired, in UTC.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The last request of the device, in UTC; null before the first one.
+             */
+            last_seen_at: string | null;
+        };
+        /** @description A controller pass with its dates and its live devices ("accepted N of M"). */
+        ScannerPass: {
+            /**
+             * Format: uuid
+             * @description Id of the pass.
+             */
+            id: string;
+            /** @description Name of the pass. */
+            label: string;
+            /** @description `standard` or `demo`. */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description Start of the window, in UTC; null for a demo pass.
+             */
+            valid_from: string | null;
+            /**
+             * Format: date-time
+             * @description End of the window, in UTC; null for a demo pass.
+             */
+            valid_until: string | null;
+            /** @description How many phones may use the pass at the same time (M). */
+            max_devices: number;
+            /** @description How many live phones use the pass now (N). */
+            accepted: number;
+            /**
+             * Format: date-time
+             * @description When the pass was created, in UTC.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the pass was turned off, in UTC; null while it is on.
+             */
+            revoked_at: string | null;
+            /**
+             * @description `active` while the pass is open; `closed` once it is turned off
+             *     or its window ended. The phones of a closed pass only upload the
+             *     scans they kept offline until `upload_until`.
+             */
+            state: string;
+            /**
+             * Format: date-time
+             * @description When the pass closed, in UTC: `revoked_at`, or `valid_until` when
+             *     the window ended first. Null while it is active.
+             */
+            closed_at: string | null;
+            /**
+             * Format: date-time
+             * @description End of "upload only" for the phones of a closed pass, in UTC:
+             *     `closed_at` plus 24 hours. Null while the pass is active.
+             */
+            upload_until: string | null;
+            /** @description The live dates of the pass in the organization. */
+            sessions: components["schemas"]["ScannerAppPassSession"][];
+            /** @description The live devices of the pass, oldest first. */
+            devices: components["schemas"]["ScannerPassDevice"][];
+            /** @description True when the ticket cards of the pass's devices carry the guest name. */
+            show_guest_names: boolean;
+        };
+        /** @description Controller passes of an organization, newest first, at most 100. */
+        ScannerPassList: {
+            /** @description The passes, turned-off ones included. */
+            passes: components["schemas"]["ScannerPass"][];
+            /**
+             * @description True when this server accepts `sector_keys` in the dates of a
+             *     pass. When false, a request with `sector_keys` is refused.
+             */
+            sectors_enabled: boolean;
+        };
+        /** @description A new controller pass and its pairing link. */
+        ScannerPassCreateResponse: {
+            /** @description The new pass. */
+            pass: components["schemas"]["ScannerPass"];
+            /** @description The pairing link of the pass; it works for every phone until the pass is full or its window ends. */
+            pairing: components["schemas"]["ScannerPairingLink"];
+        };
         /**
          * @description One scan as MACS reports it. The ticket is named by
          *     `system_ticket_id`, by `barcode`, or by both (they must then name
@@ -42375,6 +44193,12 @@ export interface components {
             on_order_paid: boolean;
             /** @description The chat hears refunds. */
             on_ticket_refunded: boolean;
+            /** @description The chat hears that a VIP ticket has entered (an organization chat only; on by default). */
+            on_vip_scan: boolean;
+            /** @description The chat hears that a ticket entered twice (an organization chat only; on by default). */
+            on_scan_conflict: boolean;
+            /** @description The chat hears the entry report after a date (an organization chat only; on by default). */
+            on_session_report: boolean;
             /** @description The last delivery error reported by Telegram, null after a success. */
             last_error: string | null;
             /**
@@ -42444,6 +44268,12 @@ export interface components {
             kinds?: string[];
             /** @description Switch the chat on or off. */
             allowed?: boolean;
+            /** @description Switch the "VIP entered" message on or off. */
+            on_vip_scan?: boolean;
+            /** @description Switch the "ticket entered twice" message on or off. */
+            on_scan_conflict?: boolean;
+            /** @description Switch the entry report after a date on or off. */
+            on_session_report?: boolean;
         };
         /** @description The chat was marked deleted. */
         SalesChatDeleted: {
@@ -72049,6 +73879,1870 @@ export interface operations {
             };
         };
     };
+    getScannerAppMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device, its organization and, for a pass device, its pass. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppMeResponse"];
+                };
+            };
+            /**
+             * @description No device token (`auth.missing_token`), or a token that is not a
+             *     valid device token (`auth.invalid_token`). The response carries
+             *     `WWW-Authenticate: Bearer realm="arena"`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The permission gate refused the device: its actor does not hold
+             *     `scan.read` (`permissions.denied`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device could not be read (`auth.device_check_failed`, `scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The database is not wired (`dependency.database_unavailable`). The
+             *     route is always mounted so the OpenAPI drift check can see it.
+             */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pairScannerAppDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAppPairRequest"];
+            };
+        };
+        responses: {
+            /** @description The new device, its tokens and its description. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppPairResponse"];
+                };
+            };
+            /**
+             * @description The body is not a JSON object (`scanner_app.invalid_body`), or the
+             *     platform, the device label or the controller name is wrong
+             *     (`scanner_app.invalid_device`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_app.code_not_found`: the code is unknown, expired, already
+             *     used, the pass is turned off or its window ended, the person lost
+             *     the right to scan, or the organization is archived. One answer for
+             *     all of them.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_app.pass_full`: the pass already has its number of phones. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_app.too_many_attempts`: the attempt limit of the address
+             *     or of the code is reached. `Retry-After` carries the seconds to
+             *     wait, also in `error.details.retry_after_seconds`.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds until the next attempt can be made, at least 1. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pairing failed (`scanner_app.pair_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refreshScannerAppToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAppRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description The new token pair. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppTokenPair"];
+                };
+            };
+            /** @description The body is not a JSON object (`scanner_app.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_app.device_revoked`, the one refusal: the device is
+             *     revoked, the pass closed more than 24 hours ago, the person has
+             *     no membership with `scan.perform`, or the token is unknown. The app
+             *     deletes the tokens of this organization and shows the pairing
+             *     screen.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The refresh failed (`scanner_app.refresh_failed`); the app keeps its tokens. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unpairScannerAppDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The permission gate refused the device (`permissions.denied`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device could not be revoked (`scanner_app.unpair_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listScannerAppSessions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the list the app already holds; a match answers `304`. */
+                "If-None-Match"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dates of the device. */
+            200: {
+                headers: {
+                    /** @description Hash of the body without `server_time`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSessionList"];
+                };
+            };
+            /** @description The list did not change since the `ETag` of `If-None-Match`; no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The dates could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` of the date the app already holds; a match answers `304`. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The date. */
+            200: {
+                headers: {
+                    /** @description Hash of the body without `server_time`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSessionOne"];
+                };
+            };
+            /** @description The date did not change since the `ETag` of `If-None-Match`; no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionConflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conflicts of the date (at most 200, the earliest first). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppConflictList"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.read` (`permissions.denied`), its pass is
+             *     closed (`scanner_app.pass_closed`), or it is a device of a pass
+             *     (`scanner_app.organizer_only`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The conflicts could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionScanLogCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (`en`, `ru`, `es`); an unknown tag falls back to Accept-Language, then `en`. */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The CSV attachment, `Content-Disposition: attachment;
+             *     filename="scan-log_<event>_<YYYY-MM-DD>.csv"`.
+             */
+            200: {
+                headers: {
+                    /** @description Number of data rows in the file, the header row not counted. */
+                    "X-Row-Count"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device lacks `scan.read`, its pass is closed (`scanner_app.pass_closed`), or it is a device of a pass (`scanner_app.organizer_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 50 000 lines (`export.too_many_rows`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The log could not be read (`scanner_app.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionCopy: {
+        parameters: {
+            query?: {
+                /** @description The `next_page_token` of the previous page; absent on the first page. */
+                page_token?: string;
+                /** @description Tickets on the page; 1000 by default, 2000 at most (a value out of range is taken as the default or the maximum). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the copy. */
+            200: {
+                headers: {
+                    /** @description `gzip` when the request sent `Accept-Encoding: gzip`. */
+                    "Content-Encoding"?: string;
+                    /** @description `Accept-Encoding`. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppCopyPage"];
+                };
+            };
+            /** @description The `page_token` cannot be read, or it is not of a download of this device on this date (`scanner_app.invalid_cursor`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The download of the `page_token` is older than one hour, or the
+             *     scope of the device on the date changed (categories, the right to
+             *     guest names): download the copy again (`scanner_app.copy_stale`).
+             */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description More than 10 downloads of this date by this device in the last
+             *     hour (`scanner_app.too_many_downloads`). `Retry-After` and
+             *     `error.details.retry_after_seconds` carry the wait in seconds.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The copy could not be read (`scanner_app.copy_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerAppSessionChanges: {
+        parameters: {
+            query: {
+                /** @description The `cursor` of the copy or of the previous answer of changes. */
+                after: string;
+                /** @description Journal rows read by the request; 500 by default, 1000 at most (a value out of range is taken as the default or the maximum). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the date. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes after the cursor. */
+            200: {
+                headers: {
+                    /** @description `gzip` when the request sent `Accept-Encoding: gzip`. */
+                    "Content-Encoding"?: string;
+                    /** @description `Accept-Encoding`. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppCopyChanges"];
+                };
+            };
+            /** @description `after` is missing or cannot be read (`scanner_app.invalid_cursor`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The date is not found for this device (`scanner_app.session_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The cursor is older than 24 hours, or the scope of the device on
+             *     the date changed (categories, the right to guest names): download
+             *     the copy again (`scanner_app.copy_stale`).
+             */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The changes could not be read (`scanner_app.copy_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    recordScannerAppScans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAppScanBatch"];
+            };
+        };
+        responses: {
+            /** @description One result per record, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppScanBatchResponse"];
+                };
+            };
+            /**
+             * @description The body cannot be parsed, is empty, holds more than 100 records or
+             *     a record has a structural fault: no `scan_id`, an unknown `kind`,
+             *     a bad `scanned_at` or `session_ids` (`scanner_app.invalid_batch`);
+             *     nothing was saved. A faulty code is not a structural fault.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device lacks `scan.perform` (`permissions.denied`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description A database failure (`scanner_app.scan_failed`). The records before
+             *     the failing one are saved; the phone sends the batch again and
+             *     gets them back as repeats.
+             */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createScannerAppSocketTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSocketTicket"];
+                };
+            };
+            /** @description No device token (`auth.missing_token`) or a token that is not valid (`auth.invalid_token`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The device lacks `scan.perform` (`permissions.denied`), or its pass
+             *     is closed (`scanner_app.pass_closed`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device holds 10 unused tickets (`scanner_app.too_many_ws_tickets`); `Retry-After` says when one expires. */
+            429: {
+                headers: {
+                    /** @description Seconds until an unused ticket expires. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket could not be stored (`scanner_app.ws_ticket_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    openScannerAppSocket: {
+        parameters: {
+            query: {
+                /** @description The one-time ticket of `POST /v1/scanner-app/ws-ticket`. */
+                ticket: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The socket is open; every text frame is one message. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAppSocketMessage"];
+                };
+            };
+            /**
+             * @description The ticket is missing, malformed, unknown, already used or expired,
+             *     or the device was revoked since (`auth.invalid_token`). The phone
+             *     gets a new ticket; a second `401` on the ticket route means the
+             *     device is revoked.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass of the device is closed (`scanner_app.pass_closed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The request is not a WebSocket upgrade. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The client address made too many connects, or too many failed
+             *     ones, in the last 15 minutes (`scanner_app.too_many_socket_attempts`);
+             *     the ticket is not used. `Retry-After` says when to try again.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before the next connect. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket could not be checked (`scanner_app.socket_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database or the socket hub is not wired (`dependency.database_unavailable`, `scanner_app.socket_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createScannerPairingCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, its link, its end and its QR picture. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPairingLink"];
+                };
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description No `scan.perform` (`permissions.denied`), no membership of the
+             *     organization (`org.access_denied`), not a person
+             *     (`scanner.user_only`), or no own membership whose role holds
+             *     `scan.perform` (`scanner.membership_required`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The code could not be issued (`scanner.code_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listScannerDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The devices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerDeviceList"];
+                };
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scan.perform` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The devices could not be read (`scanner.read_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revokeScannerDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the scanner device. */
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scan.perform` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner.device_not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The device could not be revoked (`scanner.revoke_failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listScannerPasses: {
+        parameters: {
+            query?: {
+                /** @description Keep only the passes with a date of this event. */
+                event_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPassList"];
+                };
+            };
+            /** @description event_id is not a UUID (`scanner_pass.invalid_filter`) or org_id is not a UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The passes could not be read (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createScannerPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerPassCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The new pass and its pairing link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPassCreateResponse"];
+                };
+            };
+            /** @description The body is not a JSON object (`scanner_pass.invalid_body`) or org_id is not a UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description No `scanner_pass.manage` (`permissions.denied`), no membership
+             *     (`org.access_denied`), not a person (`scanner.user_only`), or a
+             *     demo pass asked by someone who is not a platform superadmin
+             *     (`scanner_pass.demo_forbidden`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_pass.invalid` (label, kind, max_devices or no dates),
+             *     `scanner_pass.invalid_window` (only one end, the end not after the
+             *     start, or a window on a demo pass), `scanner_pass.invalid_session`
+             *     (a date that is not a live date of this organization),
+             *     `scanner_pass.invalid_tier` (a category that is not of its date)
+             *     or `scanner_pass.window_ended` (the window is already over).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass could not be created (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the controller pass. */
+                pass_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pass. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPass"];
+                };
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass could not be read (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revokeScannerPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the controller pass. */
+                pass_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pass is off; its phones are in "upload only" for 24 hours. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass could not be turned off (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateScannerPass: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the controller pass. */
+                pass_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerPassPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description The changed pass. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPass"];
+                };
+            };
+            /** @description The body is not a JSON object or names no field (`scanner_pass.invalid_body`), or org_id is not a UUID. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description `scanner_pass.invalid`, `scanner_pass.invalid_window`,
+             *     `scanner_pass.max_devices_below_accepted` (fewer places than the
+             *     phones that already use the pass), `scanner_pass.invalid_session`
+             *     or `scanner_pass.invalid_tier`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pass could not be changed (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createScannerPassLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the controller pass. */
+                pass_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new code, its link and its QR picture (no `expires_at`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerPairingLink"];
+                };
+            };
+            /** @description org_id is not a valid UUID (`org.invalid_id`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No `scanner_pass.manage` (`permissions.denied`), no membership (`org.access_denied`) or not a person (`scanner.user_only`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `scanner_pass.window_ended`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link could not be issued (`scanner_pass.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is not wired (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getScannerPairPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HTML page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    getScannerPairPageScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JavaScript file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/javascript": string;
+                };
+            };
+        };
+    };
+    getAppleAppSiteAssociation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The `applinks` file, JSON. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description Not configured on this server (`http.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getAndroidAssetLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Digital Asset Links statement list, JSON. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>[];
+                };
+            };
+            /** @description Not configured on this server (`http.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     postMACSScanEvents: {
         parameters: {
             query?: never;
@@ -85634,6 +89328,102 @@ export interface operations {
             };
         };
     };
+    getV1OrganizationsOrgIdSessionsSessionIdScanLogCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (`en`, `ru`, `es`); an unknown tag falls back to `lang`, then Accept-Language, then `en`. */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the organization */
+                org_id: string;
+                /** @description UUIDv7 of the session */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description The CSV attachment, `Content-Disposition: attachment;
+             *     filename="scan-log_<event>_<YYYY-MM-DD of the session>.csv"`.
+             */
+            200: {
+                headers: {
+                    /** @description Number of data rows in the file, the header row not counted. */
+                    "X-Row-Count"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description org_id or session_id path parameter is not a valid UUID. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authorization header missing or JWT verification failed. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Actor lacks `scan_event.read` or `session.read`, or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session not found, or not part of this organization (`session.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 50 000 lines (`export.too_many_rows`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`export.internal`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export queries unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getV1OrganizationsOrgIdEventsEventIdGuestListXlsx: {
         parameters: {
             query?: {
@@ -87918,9 +91708,11 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ticket store unavailable (database not wired). */
+            /** @description Ticket store unavailable, or the order stayed busy after retries (`reissue.order_busy`); retry the same request and idempotency key. */
             503: {
                 headers: {
+                    /** @description Suggested delay in seconds when the order is busy. */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -90430,6 +94222,200 @@ export interface operations {
             };
             /** @description Database not wired. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getTicketScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ticket-specific message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerControllerMessage"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putTicketScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Ticket identifier. */
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerControllerMessage"];
+            };
+        };
+        responses: {
+            /** @description The message is stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The ticket does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getOrderScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The order message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerControllerMessage"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order does not exist in this organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putOrderScannerMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization identifier. */
+                org_id: string;
+                /** @description Order identifier. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerControllerMessage"];
+            };
+        };
+        responses: {
+            /** @description The message is stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an authorized organization member. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order does not exist in this organization. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
