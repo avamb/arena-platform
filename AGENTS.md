@@ -36,7 +36,7 @@ Rules that bite in every session (details in the items named in the index):
 
 ## Build & run
 
-- Backend is Go; this host has Go natively AND docker (golang:1.26.9 image used
+- Backend is Go; this host has Go natively AND docker (golang:1.26.12 image used
   for pinned-version verification).
 - **The Go version is pinned in five places that must move together:** `go.mod`
   (`go` + `toolchain`), the `Dockerfile` builder stage, every `setup-go` step of
