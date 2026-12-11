@@ -6826,9 +6826,13 @@ export interface paths {
          *       * `automatic` — in the same transaction as the cancellation,
          *         the platform books a refunds row for the confirmed
          *         `refund_amount`, checked against the remaining refundable
-         *         balance under the payment's refund lock. When the refund
-         *         cannot be booked, the request fails (422
-         *         `ticket.refund_amount_exceeds_refundable`, 409
+         *         balance under the payment's refund lock and against what is
+         *         left of the ticket's price (its order line total, service
+         *         charge share included, less the ticket's earlier refunds; a
+         *         ticket without an order line is capped by the payment only).
+         *         When the refund cannot be booked, the request fails (422
+         *         `ticket.refund_amount_exceeds_refundable` or
+         *         `ticket.refund_amount_exceeds_ticket`, 409
          *         `refund.ticket_scanned`) and the ticket stays active.
          *
          *     Re-selling the released seat works immediately: the same request
@@ -13625,7 +13629,12 @@ export interface paths {
          *     that already has an external refund answers 409
          *     `order.external_refund_exists` with the amount recorded in `details`,
          *     and a ticket cannot be refunded twice. The amount of a ticket may not
-         *     exceed what the buyer paid for it. A ticket already scanned at the gate
+         *     exceed what the buyer paid for it. While a refund of the ticket, or of
+         *     the whole payment, through the payment provider is not finished
+         *     (requested, being sent, or waiting for a manual review), the call
+         *     answers 409 `refund.in_flight`: settle that refund first. An external
+         *     refund counts against the payment, so a later refund of the payment
+         *     through the provider cannot return the same money. A ticket already scanned at the gate
          *     is refused like in the ticket cancellation route. Any refusal rolls the
          *     whole call back. Requires the `refund.create` permission; the web asks
          *     for the password again.
@@ -30221,7 +30230,8 @@ export interface components {
              * Format: int64
              * @description Confirmed refund amount in minor units - required for
              *     `refund_mode=automatic`, validated against the remaining
-             *     refundable balance of the order's succeeded payment intent.
+             *     refundable balance of the order's succeeded payment intent
+             *     and against what is left of the ticket's price.
              *     Full or partial (editable down). Ignored for other modes.
              */
             refund_amount?: number | null;
@@ -67057,6 +67067,8 @@ export interface operations {
              *     nothing was cancelled. Possible error codes -
              *     `ticket.no_succeeded_payment`,
              *     `ticket.refund_amount_exceeds_refundable`,
+             *     `ticket.refund_amount_exceeds_ticket` (`details.remaining` is
+             *     what is left of the ticket's price),
              *     `ticket.refund_unavailable`.
              */
             422: {
@@ -88447,7 +88459,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), or is not active (`ticket.not_active`). */
+            /** @description The order is not paid (`order.not_refundable`), the ticket already has a refund (`order.external_refund_exists`), is not active (`ticket.not_active`), or a refund of the ticket or of the whole payment through the payment provider is not finished (`refund.in_flight`, `details.refund_id` names it). */
             409: {
                 headers: {
                     [name: string]: unknown;
