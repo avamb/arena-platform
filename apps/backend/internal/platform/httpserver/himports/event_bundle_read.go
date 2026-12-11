@@ -147,6 +147,9 @@ type bundleSessionSource struct {
 	Stats   map[uuid.UUID]gaquota.Stats
 	// Addon holds the session's add-on categories (migration 0197).
 	Addon map[uuid.UUID]bool
+	// NotAdmitting holds the categories whose tickets do not admit
+	// (migration 0238).
+	NotAdmitting map[uuid.UUID]bool
 	// Geometry and Seats are loaded for a session bound to a seating plan
 	// version only (task S1b): they say which plan category each category
 	// prices and which categories are seated.
@@ -331,6 +334,9 @@ func loadBundleSource(ctx context.Context, q *gen.Queries, orgID, eventID uuid.U
 			return bundleSource{}, fmt.Errorf("list ticket tiers: %w", err)
 		}
 		if ss.Addon, err = q.ListAddonTierIDsBySessions(ctx, []uuid.UUID{s.ID}); err != nil {
+			return bundleSource{}, err
+		}
+		if ss.NotAdmitting, err = q.ListNonAdmittingTierIDsBySessions(ctx, []uuid.UUID{s.ID}); err != nil {
 			return bundleSource{}, err
 		}
 		if ss.Chain, err = q.ListTierChainForSession(ctx, s.ID); err != nil {
@@ -638,6 +644,10 @@ func bundleCategories(
 		if ss.Addon[t.ID] {
 			isAddon := true
 			c.IsAddon = &isAddon
+		}
+		if ss.NotAdmitting[t.ID] {
+			admits := false
+			c.Admits = &admits
 		}
 		if idx, ok := homes[t.ID]; ok {
 			c.PlanCategoryIndex = &idx

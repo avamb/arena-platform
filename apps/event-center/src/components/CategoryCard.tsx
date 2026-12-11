@@ -41,11 +41,12 @@ interface Notice {
   params?: Params;
 }
 
-type Mode = "none" | "price" | "priceConfirm" | "qty" | "windowStart" | "windowEnd";
+type Mode = "none" | "price" | "priceConfirm" | "qty" | "windowStart" | "windowEnd" | "goodsConfirm";
 
 type Action =
   | { kind: "toggle"; open: boolean }
   | { kind: "addon"; addon: boolean }
+  | { kind: "goods"; goods: boolean }
   | { kind: "price"; amount: number }
   | { kind: "qty"; value: number }
   | { kind: "window"; edge: "start" | "end"; day: string | null };
@@ -109,6 +110,9 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
         case "addon":
           await updateTier(ref, { is_addon: a.addon });
           return { key: a.addon ? "categories.addon.setDone" : "categories.addon.clearedDone" };
+        case "goods":
+          await updateTier(ref, { admits: !a.goods });
+          return { key: a.goods ? "categories.goods.setDone" : "categories.goods.clearedDone" };
         case "qty":
           await updateTier(ref, { capacity: a.value });
           return { key: "categories.qty.saved", params: { total: formatNumber(a.value, locale) } };
@@ -160,6 +164,8 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
   }
 
   const open = isCategoryOpen(tier);
+  const goods = tier.admits === false;
+  const sold = tier.sold ?? 0;
   const floor = quantityFloor(tier);
   const go = (next: Mode) => {
     write.reset();
@@ -358,18 +364,62 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
       {/* Add-on: sold only with a main ticket of the date (migration 0197). */}
       {(tiers.length >= 2 || tier.is_addon === true) && (
         <div data-testid="category-addon">
-          <div className="actions">
-            <button
-              type="button"
-              className="btn"
-              disabled={write.isPending}
-              onClick={() => run({ kind: "addon", addon: tier.is_addon !== true })}
-              data-testid="addon-btn"
-            >
-              {t(tier.is_addon === true ? "categories.addon.clear" : "categories.addon.set")}
-            </button>
-          </div>
+          {!goods && (
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={write.isPending}
+                onClick={() => run({ kind: "addon", addon: tier.is_addon !== true })}
+                data-testid="addon-btn"
+              >
+                {t(tier.is_addon === true ? "categories.addon.clear" : "categories.addon.set")}
+              </button>
+            </div>
+          )}
           <p className="field-hint">{t(tier.is_addon === true ? "categories.addon.isHint" : "categories.addon.hint")}</p>
+        </div>
+      )}
+
+      {/* Goods: an add-on whose tickets do not admit (migration 0238). */}
+      {tier.is_addon === true && (
+        <div data-testid="category-goods">
+          {mode !== "goodsConfirm" && (
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={write.isPending}
+                onClick={() => (goods || sold === 0 ? run({ kind: "goods", goods: !goods }) : go("goodsConfirm"))}
+                data-testid="goods-btn"
+              >
+                {t(goods ? "categories.goods.clear" : "categories.goods.set")}
+              </button>
+            </div>
+          )}
+          {mode === "goodsConfirm" && (
+            <div role="group" aria-labelledby="goods-confirm-title" data-testid="goods-confirm">
+              <p id="goods-confirm-title">
+                <strong>{t("categories.goods.confirm", { name: tier.name, count: formatNumber(sold, locale) })}</strong>
+              </p>
+              <p>{t("categories.goods.confirmMacs")}</p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={write.isPending}
+                  onClick={() => run({ kind: "goods", goods: true })}
+                  data-testid="goods-save"
+                >
+                  {t("categories.goods.save")}
+                </button>
+                <button type="button" className="btn" disabled={write.isPending} onClick={() => go("none")} data-testid="goods-back">
+                  {t("categories.cancel")}
+                </button>
+              </div>
+            </div>
+          )}
+          <p className="field-hint">{t(goods ? "categories.goods.isHint" : "categories.goods.hint")}</p>
         </div>
       )}
 

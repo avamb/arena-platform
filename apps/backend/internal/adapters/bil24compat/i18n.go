@@ -175,6 +175,7 @@ var Bil24DescriptionKeys = []string{
 	// Migration 0119: SCAN_TICKET met the code of a session's sample
 	// e-ticket — a real, unique EAN-13 that admits nobody.
 	"bil24.sample_ticket",
+	"bil24.ticket_not_admitting",
 	"bil24.invalid_request",
 	"bil24.not_found",
 	"bil24.unauthorized",
