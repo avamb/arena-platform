@@ -363,6 +363,94 @@ func (r *runner) checkCancelRefundMissing(ctx context.Context) error {
 	return r.engine.Sync(ctx, fpCancelRefundMiss, current, nil)
 }
 
+// checkExternalRefundOverlap — task 19: money booked as returned OUTSIDE
+// arena (settlement 'external': the Bil24 gateway's REFUND_TICKET, the
+// external-refund route) while arena had already SENT its own refund of the
+// same ticket, or of the whole payment, through the provider. The buyer may
+// have been refunded twice. The gateway books the site's refund anyway (the
+// money is already gone) and stops only arena's refunds that were never sent;
+// a sent one needs a person to look at the provider dashboard. "Sent": the
+// provider accepted or confirmed it, or a call was made. A refund of another
+// ticket of the order is not the same money. The alert lives for
+// externalRefundOverlapWindow after the external refund and then clears.
+// Ticket and order system numbers only — never the buyer.
+func (r *runner) checkExternalRefundOverlap(ctx context.Context) error {
+	since := r.clk.Now().Add(-externalRefundOverlapWindow)
+
+	const q = `
+		SELECT x.id::text, x.amount, x.currency, x.created_at, COALESCE(x.requested_by, ''),
+		       t.system_ticket_id, o.system_id, org.name, rf.id::text, rf.state
+		  FROM refunds x
+		  JOIN orders o ON o.id = x.order_id
+		  JOIN organizations org ON org.id = x.org_id
+		  LEFT JOIN tickets t ON t.id = x.ticket_id
+		  JOIN LATERAL (
+		        SELECT p.id, p.state FROM refunds p
+		         WHERE p.settlement = 'provider'
+		           AND (p.ticket_id = x.ticket_id OR p.cancelled_ticket_id = x.ticket_id
+		                OR (p.ticket_id IS NULL AND p.cancelled_ticket_id IS NULL
+		                    AND p.payment_intent_id IN (
+		                        SELECT pi.id FROM payment_intents pi
+		                         WHERE pi.checkout_session_id = o.checkout_session_id AND pi.org_id = o.org_id)))
+		           AND (p.state = 'succeeded'
+		                OR (p.state IN ('provider_pending', 'manual_review')
+		                    AND (p.provider_attempts > 0 OR p.provider_refund_id IS NOT NULL)))
+		           AND NOT (p.state = 'manual_review'
+		                    AND COALESCE(p.failure_code, '') IN ('reversed_after_success', 'failed_after_acceptance'))
+		         ORDER BY p.created_at, p.id LIMIT 1) rf ON true
+		 WHERE x.settlement = 'external'
+		   AND x.state NOT IN ('failed', 'rejected')
+		   AND x.created_at > $1
+		 ORDER BY x.created_at ASC
+		 LIMIT $2
+	`
+	rows, err := r.pool.Query(ctx, q, since, checkRowLimit)
+	if err != nil {
+		return fmt.Errorf("external_refund_overlap: query: %w", err)
+	}
+	defer rows.Close()
+
+	var current []AlertInput
+	for rows.Next() {
+		var extID, currency, by, orgName, arenaID, arenaState string
+		var amount int64
+		var createdAt time.Time
+		var ticketNo, orderNo *int64
+		if err := rows.Scan(&extID, &amount, &currency, &createdAt, &by, &ticketNo, &orderNo, &orgName, &arenaID, &arenaState); err != nil {
+			return fmt.Errorf("external_refund_overlap: scan: %w", err)
+		}
+		details := map[string]any{
+			"org":               orgName,
+			"external_refund":   extID,
+			"external_amount":   opsalert.FormatMinorUnits(amount, currency),
+			"external_recorded": createdAt.Format(time.RFC3339),
+			"arena_refund":      arenaID,
+			"arena_state":       arenaState,
+			"action":            "check the provider dashboard: if both refunds paid the buyer, recover the excess",
+		}
+		if by != "" {
+			details["recorded_by"] = by
+		}
+		if ticketNo != nil {
+			details["ticket"] = fmt.Sprintf("%d", *ticketNo)
+		}
+		if orderNo != nil {
+			details["order"] = fmt.Sprintf("%d", *orderNo)
+		}
+		current = append(current, AlertInput{
+			Fingerprint: fpExtRefundOverlap + ":" + extID,
+			Severity:    "critical",
+			Title:       "external refund recorded over a refund arena sent through the provider",
+			Details:     details,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("external_refund_overlap: iterate: %w", err)
+	}
+
+	return r.engine.Sync(ctx, fpExtRefundOverlap, current, nil)
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // (d) Dead letters — worker_dead_letter, outbox_events, delivery_jobs
 // ─────────────────────────────────────────────────────────────────────────

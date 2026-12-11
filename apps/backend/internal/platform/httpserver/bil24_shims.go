@@ -16,6 +16,8 @@ package httpserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -161,6 +163,9 @@ func (s *Server) bil24Handler() *hbil24.Handler {
 				RefundPrice: in.RefundPrice,
 				Actor:       in.Actor,
 			})
+			if errors.Is(err, htickets.ErrGatewayRefundExceedsPrice) {
+				return hbil24.GatewayRefundOutput{}, fmt.Errorf("%w: %v", hbil24.ErrRefundPriceExceedsTicket, err)
+			}
 			if err != nil {
 				return hbil24.GatewayRefundOutput{}, err
 			}

@@ -5614,7 +5614,8 @@ type CancelTicketRequest struct {
 
 	// RefundAmount Confirmed refund amount in minor units - required for
 	// `refund_mode=automatic`, validated against the remaining
-	// refundable balance of the order's succeeded payment intent.
+	// refundable balance of the order's succeeded payment intent
+	// and against what is left of the ticket's price.
 	// Full or partial (editable down). Ignored for other modes.
 	RefundAmount *int64 `json:"refund_amount"`
 

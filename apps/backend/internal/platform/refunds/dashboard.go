@@ -239,7 +239,8 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			return nil
 		}
 		// What is still refundable: the payment minus every refund that
-		// counts against its budget (arena's own, earlier dashboard ones). A
+		// counts against its budget (arena's own, earlier dashboard ones, and
+		// the external refunds of the payment's order, externalOnPaymentSQL). A
 		// refused refund moved no money. A refund parked before the refund
 		// engine existed (no provider, manual_review) never called a provider
 		// either: this dashboard refund may well be that money, so it is not
@@ -249,7 +250,8 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			taken  int64
 			legacy []uuid.UUID
 		)
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount) FILTER (WHERE NOT (`+legacyParkedSQL+`) AND `+reachedProviderSQL+`), 0)::bigint,
+		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount) FILTER (WHERE NOT (`+legacyParkedSQL+`) AND `+reachedProviderSQL+`), 0)
+			       + `+externalOnPaymentSQL("$1")+`)::bigint,
 			       COALESCE(array_agg(id) FILTER (WHERE `+legacyParkedSQL+`), '{}')
 			FROM refunds WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
 			pay.ID).Scan(&taken, &legacy); err != nil {
