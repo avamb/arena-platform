@@ -139,6 +139,9 @@ func (c *ArenaClient) do(ctx context.Context, method, path, bearer string, body 
 	if key, ok := ctx.Value(idempotencyKeyCtx{}).(string); ok && key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
+	if v, ok := ctx.Value(ifMatchCtx{}).(string); ok && v != "" {
+		req.Header.Set("If-Match", v)
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -425,6 +428,14 @@ type idempotencyKeyCtx struct{}
 
 func withIdempotencyKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, idempotencyKeyCtx{}, key)
+}
+
+// ifMatchCtx carries an If-Match value for one call (do sends it when
+// present): a replace of a whole list is guarded by the version that was read.
+type ifMatchCtx struct{}
+
+func withIfMatch(ctx context.Context, value string) context.Context {
+	return context.WithValue(ctx, ifMatchCtx{}, value)
 }
 
 // callTimeoutKey carries a longer timeout for one call (an upload of tens of

@@ -7780,6 +7780,138 @@ other = "⚠️ Es posible que este cambio no se hiciera en el bot: en el plano 
 
 ["bot.sk.undo_do_btn"]
 other = "↩️ Sí, deshacer ({{.Count}})"
+
+["bot.eo.btn"]
+other = "🛍 Tienda en el evento"
+
+["bot.eo.title"]
+other = "🛍 <b>Tienda en el evento</b>"
+
+["bot.eo.about"]
+other = "Los compradores añaden estos productos a sus entradas y pagan una sola vez. Recogen los productos en el evento."
+
+["bot.eo.empty"]
+other = "La lista está vacía. Pulsa «Añadir producto»."
+
+["bot.eo.offer"]
+other = "<b>{{.N}}. {{.Title}}</b>\n{{.Price}}"
+
+["bot.eo.offer_label"]
+other = "Botones del producto"
+
+["bot.eo.price_from"]
+other = "desde {{.Price}}"
+
+["bot.eo.limit_line"]
+other = "Máximo {{.Limit}} por pedido"
+
+["bot.eo.cutoff_line"]
+other = "Fin de ventas: {{.Value}} antes del inicio"
+
+["bot.eo.dur_min"]
+other = "{{.N}} min"
+
+["bot.eo.dur_h"]
+other = "{{.N}} h"
+
+["bot.eo.dur_d"]
+other = "{{.N}} d"
+
+["bot.eo.r_module_closed"]
+other = "⚠️ No está a la venta: el módulo Tienda no está conectado."
+
+["bot.eo.r_shop_disabled"]
+other = "⚠️ No está a la venta: la tienda está cerrada. Ábrela en la sección Tienda."
+
+["bot.eo.r_currency_mismatch"]
+other = "⚠️ No está a la venta: la moneda de la tienda es distinta de la del evento."
+
+["bot.eo.r_product_archived"]
+other = "⚠️ No está a la venta: el producto está archivado o no está activo."
+
+["bot.eo.r_product_not_physical"]
+other = "⚠️ No está a la venta: en un evento solo se entregan productos físicos."
+
+["bot.eo.r_out_of_stock"]
+other = "⚠️ No está a la venta: el producto está agotado."
+
+["bot.eo.r_other"]
+other = "⚠️ Ahora no está a la venta."
+
+["bot.eo.add_btn"]
+other = "➕ Añadir producto"
+
+["bot.eo.limit_btn"]
+other = "{{.N}}: límite"
+
+["bot.eo.cutoff_btn"]
+other = "{{.N}}: fin de ventas"
+
+["bot.eo.remove_btn"]
+other = "{{.N}}: quitar"
+
+["bot.eo.add_title"]
+other = "Elige el producto que quieres añadir. Página {{.Page}} de {{.Pages}}."
+
+["bot.eo.add_none"]
+other = "La tienda no tiene productos físicos activos para añadir. Primero añade un producto a la tienda o actívalo."
+
+["bot.eo.next_btn"]
+other = "Siguiente"
+
+["bot.eo.prev_btn"]
+other = "Anterior"
+
+["bot.eo.limit_ask"]
+other = "¿Cuántas unidades de «{{.Title}}» puede incluir un pedido?"
+
+["bot.eo.cutoff_ask"]
+other = "¿Cuánto tiempo antes del inicio se dejan de vender las unidades de «{{.Title}}»? La tienda necesita ese tiempo para llevar el producto al recinto."
+
+["bot.eo.to_list_btn"]
+other = "A la lista"
+
+["bot.eo.added"]
+other = "✅ Producto añadido."
+
+["bot.eo.removed"]
+other = "✅ Producto quitado."
+
+["bot.eo.limit_set"]
+other = "✅ Límite guardado."
+
+["bot.eo.cutoff_set"]
+other = "✅ Plazo guardado."
+
+["bot.eo.changed"]
+other = "Mientras trabajabas, alguien cambió la lista en otro lugar. Abajo tienes la lista actual. Tu cambio no se guardó. Vuelve a hacerlo."
+
+["bot.eo.not_allowed"]
+other = "No se puede ofrecer este producto. Solo sirven los productos físicos activos de tu tienda. No se guardó nada."
+
+["bot.eo.currency_mismatch"]
+other = "La moneda de la tienda es distinta de la del evento. No se guardó nada."
+
+["bot.eo.too_many"]
+other = "La lista está llena. Quita un producto y añade el nuevo."
+
+["bot.eo.gone"]
+other = "Este producto ya no está en la lista. Abajo tienes la lista actual."
+
+["bot.eo.no_module"]
+other = "La organización no tiene conectado el módulo Tienda, así que el evento no tiene tienda. Conecta el módulo y vuelve."
+
+["bot.eo.save_failed"]
+other = "No hemos podido guardar la lista. No cambió nada. Abre la lista e inténtalo de nuevo."
+
+["bot.hp.i.gs.shop"]
+other = "Abre los productos que el evento vende junto con las entradas. Puedes añadir y quitar productos, y fijar el límite y el plazo."
+
+["bot.hp.i.eo.add"]
+other = "Añade al evento un producto de tu tienda."
+
+["bot.hp.i.eo.offer"]
+other = "Bajo cada producto hay tres botones: el límite por pedido, el plazo de venta antes del inicio y quitar. El número del botón es el del producto en el texto."
 ["bot.scan.ctrl_btn"]
 other = "🛂 Controladores"
 
