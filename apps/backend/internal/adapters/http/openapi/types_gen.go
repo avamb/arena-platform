@@ -7661,6 +7661,12 @@ type CreateSessionRequestStatus string
 // The owning `org_id`, `event_id`, and `session_id` are taken from the
 // path; the body MUST NOT repeat them.
 type CreateTicketTierRequest struct {
+	// Admits `false` creates a category whose tickets do not admit (migration
+	// 0238): goods handed over by the ticket's barcode. Needs
+	// `is_addon: true`, otherwise 422 `tier.admits_requires_addon`.
+	// Defaults to true.
+	Admits *bool `json:"admits,omitempty"`
+
 	// Capacity The category's QUANTITY: how many places it owns. Must be > 0
 	// (400 `tier.invalid_capacity`).
 	//
@@ -11197,6 +11203,14 @@ type ImportBil24SessionActionEvent struct {
 
 // ImportBil24SessionCategory One Bil24 price category — becomes an arena ticket tier.
 type ImportBil24SessionCategory struct {
+	// Admits Arena extension, source=arena only (migration 0238): `false`
+	// makes the category's tickets goods that do not admit, handed over
+	// by the barcode; it needs `isAddon` (otherwise 422
+	// `tier.admits_requires_addon`). `true` makes them admit again;
+	// absent keeps the stored flag. Written by GET .../event-bundle only
+	// when false.
+	Admits *bool `json:"admits,omitempty"`
+
 	// ArenaTierId Arena extension, source=arena only: the category of the addressed
 	// session this entry edits, by its arena id (as listed by
 	// GET .../sessions/{session_id}/tiers), so a renamed category is
@@ -23956,6 +23970,14 @@ type TicketTierEnvelope struct {
 // `price_amount`, `pwyw_min`, and `pwyw_max` are stored in the smallest
 // currency unit (integer cents) for the tier's ISO 4217 `currency`.
 type TicketTierItem struct {
+	// Admits Whether the category's tickets admit at the gate (migration 0238).
+	// `false` marks goods sold as a category, such as a bottle of wine:
+	// the buyer still gets a ticket with a barcode, by which the goods
+	// are handed over, but the ticket never reaches MACS as an entry
+	// ticket and is not on the guest list. Only an add-on category can
+	// be one. True when absent.
+	Admits *bool `json:"admits,omitempty"`
+
 	// Available How many places the category still has free - what a buyer may
 	// still take, and what the widget's quantity picker caps at
 	// instead of `capacity`. 0 when the category is closed or outside
@@ -25021,6 +25043,16 @@ type UpdateSessionRequestStatus string
 // description; it cannot be cleared for a category that owns
 // places.
 type UpdateTicketTierRequest struct {
+	// Admits `false` makes the category's tickets goods that do not admit
+	// (migration 0238), `true` makes them admit again; omitting the key
+	// leaves the flag unchanged. A category that does not admit must be
+	// an add-on: `false` on a main category, or `is_addon: false` on a
+	// category that does not admit, answers 422
+	// `tier.admits_requires_addon`. Tickets already sent to MACS stay
+	// there: the MACS export's revoked list names them from the moment
+	// of the change. The change is audited (`v1.tier.admits.update`).
+	Admits *bool `json:"admits"`
+
 	// Capacity New QUANTITY for the category: how many places it owns. Must
 	// be > 0 (400 `tier.invalid_capacity`). Applied through the
 	// quota mechanism, which mints or removes the difference in the

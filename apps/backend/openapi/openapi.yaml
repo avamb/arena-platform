@@ -16598,6 +16598,15 @@ components:
             keep the session on sale: once every main category is gone the
             session reads `sold_out` and the public feed offers the add-on
             no place (`available` 0).
+        admits:
+          type: boolean
+          description: |
+            Whether the category's tickets admit at the gate (migration 0238).
+            `false` marks goods sold as a category, such as a bottle of wine:
+            the buyer still gets a ticket with a barcode, by which the goods
+            are handed over, but the ticket never reaches MACS as an entry
+            ticket and is not on the guest list. Only an add-on category can
+            be one. True when absent.
         color:
           type: [string, "null"]
           description: |
@@ -16900,6 +16909,13 @@ components:
             Create the category as an add-on (migration 0197): sold only
             together with a main category ticket of the same session.
             Defaults to false.
+        admits:
+          type: boolean
+          description: |
+            `false` creates a category whose tickets do not admit (migration
+            0238): goods handed over by the ticket's barcode. Needs
+            `is_addon: true`, otherwise 422 `tier.admits_requires_addon`.
+            Defaults to true.
 
     UpdateTicketTierRequest:
       type: object
@@ -17005,6 +17021,17 @@ components:
             (migration 0197): sold only together with a main category ticket
             of the same session, and its free places do not keep the session
             on sale. Omitting the key leaves the flag unchanged.
+        admits:
+          type: [boolean, "null"]
+          description: |
+            `false` makes the category's tickets goods that do not admit
+            (migration 0238), `true` makes them admit again; omitting the key
+            leaves the flag unchanged. A category that does not admit must be
+            an add-on: `false` on a main category, or `is_addon: false` on a
+            category that does not admit, answers 422
+            `tier.admits_requires_addon`. Tickets already sent to MACS stay
+            there: the MACS export's revoked list names them from the moment
+            of the change. The change is audited (`v1.tier.admits.update`).
 
     TicketTierEnvelope:
       type: object
@@ -25566,6 +25593,15 @@ components:
             ticket of the same session; `false` makes it a main category
             again; absent keeps the stored flag. Written by GET
             .../event-bundle only when true.
+        admits:
+          type: boolean
+          description: |
+            Arena extension, source=arena only (migration 0238): `false`
+            makes the category's tickets goods that do not admit, handed over
+            by the barcode; it needs `isAddon` (otherwise 422
+            `tier.admits_requires_addon`). `true` makes them admit again;
+            absent keeps the stored flag. Written by GET .../event-bundle only
+            when false.
         categoryPriceId:
           type: integer
           format: int64
@@ -51649,6 +51685,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "500":
           description: Internal server error (`tier.insert_failed`).
           content:
@@ -52158,6 +52200,12 @@ paths:
             now), `tier.seated_category` (the category's places come
             from the seating-plan geometry, so its quantity is
             read-only).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`).
           content:
             application/json:
               schema:
