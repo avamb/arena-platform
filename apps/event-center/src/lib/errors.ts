@@ -231,6 +231,12 @@ export type ApiErrorStem =
   | "shopDuplicateDomain"
   | "shopVariantsChanged"
   | "shopSettingsChanged"
+  | "eventShopChanged"
+  | "eventShopProduct"
+  | "eventShopCurrency"
+  | "eventShopTooMany"
+  | "eventShopDuplicate"
+  | "eventShopInvalid"
   | "shopCurrencyLocked"
   | "shopCurrencyUnsupported"
   | "shopModuleOff"
@@ -312,6 +318,8 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "shopVariantsChanged", "shopSettingsChanged", "shopCurrencyLocked", "shopCurrencyUnsupported",
   // Spec 61: the shop as a paid module, the storefront switch
   "shopModuleOff", "shopCannotOpen",
+  // Spec 71: the shop products sold with the tickets of an event
+  "eventShopChanged", "eventShopProduct", "eventShopCurrency", "eventShopTooMany", "eventShopDuplicate", "eventShopInvalid",
   // Spec 61 section 7b: the delivery steps
   "shopFulfillmentClosed", "shopFulfillmentUnpaid", "shopFulfillmentInReview", "shopFulfillmentInvalidStep", "shopFulfillmentBadStep", "shopFulfillmentReason",
   // Refer a friend (spec 52)
@@ -558,6 +566,15 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "shop.currency_locked": "shopCurrencyLocked",
   "shop.currency_unsupported": "shopCurrencyUnsupported",
   "shop.module_not_enabled": "shopModuleOff",
+  "event_shop.changed": "eventShopChanged",
+  "event_shop.version_required": "eventShopChanged",
+  "event_shop.product_not_allowed": "eventShopProduct",
+  "event_shop.currency_mismatch": "eventShopCurrency",
+  "event_shop.too_many_offers": "eventShopTooMany",
+  "event_shop.duplicate_product": "eventShopDuplicate",
+  "event_shop.invalid_offer": "eventShopInvalid",
+  "event_shop.invalid_max_per_order": "eventShopInvalid",
+  "event_shop.invalid_cutoff": "eventShopInvalid",
   "shop.cannot_open": "shopCannotOpen",
   "shop.fulfillment_order_closed": "shopFulfillmentClosed",
   "shop.fulfillment_order_unpaid": "shopFulfillmentUnpaid",

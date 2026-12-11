@@ -42,3 +42,25 @@ func TestPeople_TelegramAccountsAreDistinct(t *testing.T) {
 		seen[p.TelegramUserID] = p.Role
 	}
 }
+
+// The shop fixture of the "Shop at the event" twin test: parseable, distinct ids, and at least two physical products
+// (the spec offers them) and one that is not (the picker must not list it).
+func TestShopFixtureProducts(t *testing.T) {
+	seen := map[string]bool{}
+	physical := 0
+	for _, p := range shopFixtureProducts() {
+		if _, err := uuid.Parse(p.id); err != nil {
+			t.Fatalf("%s: bad id %q: %v", p.slug, p.id, err)
+		}
+		if seen[p.id] || seen[p.slug] {
+			t.Fatalf("%s: id or slug used twice", p.slug)
+		}
+		seen[p.id], seen[p.slug] = true, true
+		if p.kind == "physical" {
+			physical++
+		}
+	}
+	if physical < 2 || physical == len(shopFixtureProducts()) {
+		t.Fatalf("want two physical products and one that is not, got %d of %d", physical, len(shopFixtureProducts()))
+	}
+}
