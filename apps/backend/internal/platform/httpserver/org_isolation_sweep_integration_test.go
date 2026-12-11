@@ -118,6 +118,9 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	scopeSet := map[string]bool{}
 	for _, r := range sweepRows() {
 		scopeSet[r.perm] = true
+		if r.alsoPerm != "" {
+			scopeSet[r.alsoPerm] = true
+		}
 	}
 	for _, r := range flatSweepRows() {
 		scopeSet[r.perm] = true
@@ -161,6 +164,9 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 			_, _ = pool.Exec(c, `DELETE FROM organizations WHERE id = $1`, org)
 		}
 	})
+	// The shop module, so a shop-gated route reaches its own child check
+	// (registered after the cleanup above, so its periods go first).
+	connectShopModuleForTest(t, pool, e.orgB)
 	return e
 }
 
@@ -284,6 +290,12 @@ func (e *sweepEnv) newWorld(t *testing.T, org, partner uuid.UUID) *sweepWorld {
 	e.exec(t, `INSERT INTO sales_links (id, org_id, code, target_kind, event_id, label) VALUES ($1, $2, $3, 'event', $4, 'Sweep link')`,
 		w.salesLink, org, linkCode, w.event)
 
+	// One shop product offered with the event's tickets (spec 71).
+	shopProduct := uuid.New()
+	e.exec(t, `INSERT INTO shop_products (id, org_id, slug, title, status, kind) VALUES ($1, $2, $3, 'Sweep Wine', 'active', 'physical')`,
+		shopProduct, org, "sweep-wine-"+suffix)
+	e.exec(t, `INSERT INTO event_shop_offers (org_id, event_id, product_id) VALUES ($1, $2, $3)`, org, w.event, shopProduct)
+
 	// A paid order with one active ticket on session 4: cancelling or moving
 	// that session must queue a letter to this buyer.
 	res, cs := uuid.New(), uuid.New()
@@ -384,6 +396,8 @@ func (e *sweepEnv) cleanupWorld(w *sweepWorld) {
 		{`DELETE FROM seating_plan_versions WHERE seating_plan_id = $1`, w.planID},
 		{`DELETE FROM seating_plans WHERE id = $1`, w.planID},
 		{`DELETE FROM venues WHERE id = $1`, w.venue},
+		{`DELETE FROM event_shop_offers WHERE org_id = $1`, w.org},
+		{`DELETE FROM shop_products WHERE org_id = $1`, w.org},
 	} {
 		if _, err := e.pool.Exec(c, st.sql, st.arg); err != nil {
 			fmt.Printf("sweep cleanup %q: %v\n", st.sql, err)
@@ -446,6 +460,8 @@ func (e *sweepEnv) snapshot(t *testing.T, w *sweepWorld) map[string]string {
 		{"plan intake answers", `SELECT count(*)::text FROM venue_plan_questions q JOIN venue_plan_drafts d ON d.id = q.draft_id
 		   JOIN venue_plan_intakes i ON i.id = d.intake_id WHERE i.org_id = $1 AND q.answer IS NOT NULL`, w.org},
 		{"venue plans", `SELECT count(*)::text FROM seating_plans WHERE venue_id = $1`, w.venue},
+		{"event shop offers", `SELECT COALESCE(string_agg(product_id||':'||position||':'||max_per_order||':'||cutoff_minutes||':'||updated_at, ',' ORDER BY product_id), '')
+		   FROM event_shop_offers WHERE event_id = $1`, w.event},
 	}
 	out := map[string]string{}
 	for _, q := range queries {
@@ -489,7 +505,7 @@ func TestOrgIsolationSweep_ForeignChildrenAreNotFoundAndNothingMoves(t *testing.
 				status, out := e.do(t, strings.SplitN(row.route, " ", 2)[0], row.path(ids), caller.token, body)
 
 				want := http.StatusNotFound
-				if caller.lacks(row.perm) {
+				if row.lacksAny(caller.lacks) {
 					want = http.StatusForbidden
 				}
 				if status != want {

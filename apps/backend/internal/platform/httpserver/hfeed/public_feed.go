@@ -850,6 +850,9 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 		// Venues: the places of the event with their own postal address and
 		// the session starts held there (sales page "where it takes place").
 		Venues []publicVenue `json:"venues"`
+		// ShopOffers: the organizer's goods a buyer may add to the ticket
+		// cart (spec 71), null when the step is not available.
+		ShopOffers *publicShopOffers `json:"shop_offers"`
 	}
 
 	detail := eventDetailResponse{
@@ -873,9 +876,12 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 	// The tick on the sale terms is required for every paid sale (spec 68
 	// section 5.1), whatever the channel's flags say or whether they read.
 	consentRequired, consentLegalName := true, ""
+	var feedChannelID uuid.UUID
+	var shopSessions []feedShopSession
 	if h.publicFeedQueries != nil {
 		flags, flagsErr := h.publicFeedQueries.GetFeedTokenBuyerFlags(ctx, feedToken)
 		if flagsErr == nil {
+			feedChannelID = flags.SalesChannelID
 			defaultBuyerFields = buildBuyerFields(flags.CollectName, flags.CollectPhone)
 			if strings.TrimSpace(flags.FeePercent) != "" {
 				serviceFeePercent = flags.FeePercent
@@ -982,6 +988,10 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 					// Also when the facts could not be loaded.
 					sessResp.SalesState = salesstate.External
 				}
+				shopSessions = append(shopSessions, feedShopSession{
+					ID: sess.ID, StartAt: sess.StartAt,
+					OnSale: sellable && !sessionWithdrawn && sessResp.SalesState == salesstate.Open,
+				})
 				sessResp.ServiceFeePercent = serviceFeePercent
 				sessResp.PaymentWindowSeconds = windowSeconds(paymentWindow)
 				sessResp.PromoCodesAvailable = promoCodesAvailable
@@ -1095,6 +1105,7 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
+	detail.ShopOffers = h.loadPublicShopOffers(ctx, event.OrgID, eventID, feedChannelID, shopSessions, time.Now().UTC())
 
 	w.Header().Set("Cache-Control", "public, max-age=30, stale-while-revalidate=15")
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
