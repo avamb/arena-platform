@@ -29,7 +29,7 @@ WHERE  own.ticket_id = $1
          OR ( own.recipient_email IS NOT NULL
               AND dj.recipient_email = own.recipient_email
               AND own_t.order_id IS NOT NULL
-              AND dj.ticket_id IN (SELECT id FROM tickets WHERE order_id = own_t.order_id) ) )
+              AND dj.ticket_id IN (SELECT id FROM tickets WHERE order_id = own_t.order_id AND status = 'active') ) )
 RETURNING dj.id, dj.ticket_id, dj.recipient_email, dj.status, dj.attempts, dj.last_error,
           dj.queued_at, dj.sent_at, dj.processing_at, dj.created_at, dj.updated_at`
 

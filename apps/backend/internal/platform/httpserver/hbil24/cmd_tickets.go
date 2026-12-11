@@ -195,6 +195,44 @@ func (h *Handler) handleBil24ScanTicket(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	// A cancelled or transferred ticket is not admitted even when its barcode
+	// row is still 'active' (the barcode revoke is a separate step and can lag
+	// or fail). The ticket status is the authority. A review_hold is a flag on
+	// an ACTIVE ticket and stays valid.
+	if barcode.TicketID != nil {
+		tk, tkErr := sq.GetTicketByID(ctx, *barcode.TicketID)
+		switch {
+		case tkErr == nil:
+			if tk.Status != "active" {
+				writeBil24JSON(w, http.StatusOK, bil24Error(
+					req.Command, ResultCodeInvalidRequest,
+					h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+						"bil24.invalid_request", "ticket is not active", nil),
+				))
+				return
+			}
+		case errors.Is(tkErr, pgx.ErrNoRows):
+			// Dangling link: handled like the org check above does.
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeNotFound,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.not_found", "ticket not found", nil),
+			))
+			return
+		default:
+			h.logger.Error("bil24_compat: SCAN_TICKET: ticket status lookup failed",
+				slog.String("ticket_id", barcode.TicketID.String()),
+				slog.String("error", tkErr.Error()),
+			)
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeInternalError,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.internal", "failed to resolve ticket", nil),
+			))
+			return
+		}
+	}
+
 	// Guard against already-scanned barcodes (spec §7.14: keep the
 	// existing -2 semantic for double-scan detection).
 	if barcode.Status == "scanned" {
