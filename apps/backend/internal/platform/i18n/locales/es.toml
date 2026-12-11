@@ -6516,6 +6516,12 @@ other = "El producto todavía no está libre en el almacén, así que no ha camb
 ["bot.sh.err_payment_unconfirmed"]
 other = "El pago de este pedido todavía no está confirmado, así que no ha cambiado nada."
 
+["bot.sh.err_refund_in_progress"]
+other = "Hay un reembolso en curso para este pedido, así que no ha cambiado nada. Solo puedes enviar los productos si el proveedor de pagos rechaza el reembolso."
+
+["bot.sh.err_partial_refund_review"]
+other = "Parte del dinero ya se devolvió al comprador, así que no ha cambiado nada. Devuelve el resto del dinero o revisa el pedido antes de enviar los productos."
+
 ["bot.sh.err_not_resolvable"]
 other = "Este pedido aún no tiene nada que decidir: sigue a su pago."
 
@@ -6691,6 +6697,9 @@ other = "Ya marcado: {{.Step}}"
 
 ["salesnotify.bot.toast_closed"]
 other = "Pedido reembolsado, no enviar"
+
+["salesnotify.bot.toast_refund_hold"]
+other = "Hay un reembolso en este pedido: no enviar todavía"
 
 ["salesnotify.bot.toast_error"]
 other = "No funcionó, inténtalo de nuevo"

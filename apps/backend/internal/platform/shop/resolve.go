@@ -113,6 +113,9 @@ func (s *Service) resolveFulfil(ctx context.Context, in ResolveInput, key string
 		if !reviewReasonIs(o, ReviewLatePaymentNoStock) {
 			return notResolvable()
 		}
+		if err := requireNoRefundHold(ctx, q, o); err != nil {
+			return err
+		}
 		if err := requireSucceededPayment(ctx, q, o); err != nil {
 			return err
 		}

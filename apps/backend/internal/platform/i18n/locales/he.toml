@@ -415,6 +415,9 @@ other = "כבר מסומן: {{.Step}}"
 ["salesnotify.bot.toast_closed"]
 other = "ההזמנה הוחזרה, לא לשלוח"
 
+["salesnotify.bot.toast_refund_hold"]
+other = "יש החזר כספי בהזמנה, לא לשלוח בינתיים"
+
 ["salesnotify.bot.toast_error"]
 other = "לא הצליח, נסו שוב"
 

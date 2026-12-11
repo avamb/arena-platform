@@ -15,6 +15,9 @@
  * - "Fulfil the order" / "Refund and cancel" for an order in "needs a check" (`manual_review`): the operator's
  *   decision, each with the typed word, the password again and an Idempotency-Key kept in the tab like a refund's.
  *   The route belongs to the backend lane (`POST .../shop/orders/{id}/resolve`).
+ * - While a refund holds the goods (`refund_hold`: `in_progress`, or `partial_refund` on a parked order), the card
+ *   says why and "Fulfil the order" and "Mark shipped" stay off: the server refuses both (409
+ *   `shop.refund_in_progress` / `shop.partial_refund_review`).
  * - Focus: a closed dialog gives the focus back to its opener, and when the opener is gone (the panel closed after
  *   a success) the focus goes to the result line, so a keyboard user is never dropped on the page top.
  * - "Copy for the courier": the text the SERVER builds (the same one the
@@ -363,6 +366,14 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
   const editingHandOver = canEditHandOver(order, canManage);
   const shipLabel = editingHandOver ? "shop.act.editTracking" : "shop.act.ship";
   const showShip = offered.includes("handed_over") || editingHandOver;
+  // A refund holds the goods: one not settled yet (409 shop.refund_in_progress), or, on a parked order, part of the
+  // money already went back (409 shop.partial_refund_review). The server refuses to hand the goods over or to
+  // complete the order, so the card says why and keeps those buttons off. A shipped order's tracking number can
+  // still change.
+  const hold = order.refund_hold ?? null;
+  const refundHold = hold !== null;
+  const holdKey: MessageKey = hold === "partial_refund" ? "shop.act.refundHold.partial" : "shop.act.refundHold";
+  const shipHeld = refundHold && !editingHandOver;
 
   return (
     <section aria-labelledby="shop-order-actions" data-testid="shop-order-actions">
@@ -371,7 +382,13 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
       </h2>
       <div className="actions">
         {showShip && (
-          <button type="button" className="btn btn-primary" onClick={() => setPanel(panel === "ship" ? null : "ship")} data-testid="shop-order-ship">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={shipHeld}
+            onClick={() => setPanel(panel === "ship" ? null : "ship")}
+            data-testid="shop-order-ship"
+          >
             {t(shipLabel)}
           </button>
         )}
@@ -416,7 +433,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
         )}
         {canResolveShopOrder(order.status, canManage && canRefund) && (
           <>
-            <button type="button" className="btn btn-primary" onClick={() => setResolveOpen("fulfil")} data-testid="shop-order-resolve-fulfil">
+            <button type="button" className="btn btn-primary" disabled={refundHold} onClick={() => setResolveOpen("fulfil")} data-testid="shop-order-resolve-fulfil">
               {t("shop.act.resolve.fulfil")}
             </button>
             <button type="button" className="btn" onClick={() => setResolveOpen("refund_and_cancel")} data-testid="shop-order-resolve-refund">
@@ -441,6 +458,12 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
           </button>
         )}
       </div>
+
+      {refundHold && (
+        <p className="notice notice-warn" role="status" data-testid="shop-order-refund-hold">
+          {t(holdKey)}
+        </p>
+      )}
 
       {noDelivery && (
         <p className="muted" data-testid="shop-order-no-delivery">
