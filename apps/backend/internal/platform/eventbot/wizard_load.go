@@ -194,6 +194,7 @@ func loadSeatedTickets(tiers []openapi.TicketTierItem) DraftTickets {
 	out := DraftTickets{Mode: ModeParallel}
 	for _, t := range tiers {
 		c := DraftCategory{TierID: t.Id.String(), Name: t.Name, PriceMinor: t.PriceAmount, GA: t.Kind == nil || *t.Kind != "seated", Addon: t.IsAddon != nil && *t.IsAddon}
+		loadAdmits(&c, t)
 		if t.Capacity != nil {
 			c.Places = int(*t.Capacity)
 		}
@@ -235,6 +236,7 @@ func (w *Wizard) loadTickets(ctx context.Context, io EditIO, ws WizSession, even
 		sort.SliceStable(tiers, func(i, j int) bool { return tiers[i].SortOrder < tiers[j].SortOrder })
 		for _, t := range tiers {
 			c := DraftCategory{TierID: t.Id.String(), Name: t.Name, PriceMinor: t.PriceAmount, Addon: t.IsAddon != nil && *t.IsAddon}
+			loadAdmits(&c, t)
 			if t.Capacity != nil {
 				c.Places = int(*t.Capacity)
 			}

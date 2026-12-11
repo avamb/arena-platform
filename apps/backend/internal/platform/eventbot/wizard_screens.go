@@ -376,10 +376,19 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			if c.Addon {
 				mark = "☑ "
 			}
-			rows = append(rows, []Button{{Label: mark + c.Name, Data: "ad:" + strconv.Itoa(i)}})
+			row := []Button{{Label: mark + c.Name, Data: "ad:" + strconv.Itoa(i)}}
+			if c.Addon {
+				goods := "☐ "
+				if c.Goods {
+					goods = "☑ "
+				}
+				row = append(row, Button{Label: goods + t("bot.wz.goods_btn", nil), Data: "gd:" + strconv.Itoa(i)})
+			}
+			rows = append(rows, row)
 		}
 		rows = append(rows, []Button{btn("bot.wz.t_cat_done_btn", "done")})
-		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_addon", nil), Buttons: nav(rows...)}, nil
+		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_addon", nil) +
+			t("bot.wz.ask_t_cat_goods", nil) + goodsWarnings(t, d.tk()), Buttons: nav(rows...)}, nil
 
 	case stXDescription:
 		if d.singleEdit() {
@@ -717,6 +726,9 @@ func (w *Wizard) categoriesList(loc, cur string, tk *DraftTickets) string {
 		}
 		if c.Addon {
 			p += " " + w.texts.T(loc, "bot.wz.addon_mark", nil)
+		}
+		if c.Goods {
+			p += " " + w.texts.T(loc, "bot.wz.goods_mark", nil)
 		}
 		switch tk.Mode {
 		case ModeParallel:

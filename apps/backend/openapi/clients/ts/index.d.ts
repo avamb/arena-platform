@@ -30532,6 +30532,15 @@ export interface components {
              */
             is_addon?: boolean;
             /**
+             * @description Whether the category's tickets admit at the gate (migration 0238).
+             *     `false` marks goods sold as a category, such as a bottle of wine:
+             *     the buyer still gets a ticket with a barcode, by which the goods
+             *     are handed over, but the ticket never reaches MACS as an entry
+             *     ticket and is not on the guest list. Only an add-on category can
+             *     be one. True when absent.
+             */
+            admits?: boolean;
+            /**
              * @description The category's own colour on the seat map, `#rrggbb` (lower-case),
              *     or null when it has none - then the colour of the geometry category
              *     is used (task S1d, migration 0171). Admin reads and writes only.
@@ -30794,6 +30803,13 @@ export interface components {
              *     Defaults to false.
              */
             is_addon?: boolean;
+            /**
+             * @description `false` creates a category whose tickets do not admit (migration
+             *     0238): goods handed over by the ticket's barcode. Needs
+             *     `is_addon: true`, otherwise 422 `tier.admits_requires_addon`.
+             *     Defaults to true.
+             */
+            admits?: boolean;
         };
         /**
          * @description Partial update for PATCH
@@ -30897,6 +30913,17 @@ export interface components {
              *     on sale. Omitting the key leaves the flag unchanged.
              */
             is_addon?: boolean | null;
+            /**
+             * @description `false` makes the category's tickets goods that do not admit
+             *     (migration 0238), `true` makes them admit again; omitting the key
+             *     leaves the flag unchanged. A category that does not admit must be
+             *     an add-on: `false` on a main category, or `is_addon: false` on a
+             *     category that does not admit, answers 422
+             *     `tier.admits_requires_addon`. Tickets already sent to MACS stay
+             *     there: the MACS export's revoked list names them from the moment
+             *     of the change. The change is audited (`v1.tier.admits.update`).
+             */
+            admits?: boolean | null;
         };
         /** @description Single ticket-tier response envelope. */
         TicketTierEnvelope: {
@@ -39102,6 +39129,15 @@ export interface components {
              *     .../event-bundle only when true.
              */
             isAddon?: boolean;
+            /**
+             * @description Arena extension, source=arena only (migration 0238): `false`
+             *     makes the category's tickets goods that do not admit, handed over
+             *     by the barcode; it needs `isAddon` (otherwise 422
+             *     `tier.admits_requires_addon`). `true` makes them admit again;
+             *     absent keeps the stored flag. Written by GET .../event-bundle only
+             *     when false.
+             */
+            admits?: boolean;
             /**
              * Format: int64
              * @description Bil24 category-price identifier. Must be positive and below 1e9
@@ -65292,6 +65328,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Internal server error (`tier.insert_failed`). */
             500: {
                 headers: {
@@ -65814,6 +65859,15 @@ export interface operations {
              *     read-only).
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A category whose tickets do not admit must be an add-on (`tier.admits_requires_addon`). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

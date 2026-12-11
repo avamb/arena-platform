@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -108,6 +109,11 @@ func ShrinkHoldTx(ctx context.Context, txq *gen.Queries, in HoldMutationInput) (
 	if err != nil {
 		return HoldMutationResult{}, err
 	}
+	if remaining > 0 && !in.deferAddonCheck {
+		if err := shrunkHoldAddonsOKTx(ctx, txq, res.ID); err != nil {
+			return HoldMutationResult{}, err
+		}
+	}
 
 	// Hand back everything the cart no longer claims. Normally that is exactly
 	// the rows just freed; when quantity ran ahead of the rows the surplus goes
@@ -120,6 +126,13 @@ func ShrinkHoldTx(ctx context.Context, txq *gen.Queries, in HoldMutationInput) (
 		if _, err := txq.ReleaseCapacity(ctx, res.SessionID, nil, release); err != nil {
 			return HoldMutationResult{}, fmt.Errorf("hcheckout: release shrunk capacity: %w", err)
 		}
+	}
+
+	// The shrink half of a replacement: the extension that follows in the
+	// same transaction fills the hold again, and ReplaceHoldLinesTx writes
+	// the final quantity.
+	if remaining == 0 && in.keepOpenEmpty {
+		return HoldMutationResult{Reservation: res, Seats: freed}, nil
 	}
 
 	// A cart emptied by UN_RESERVE is cancelled outright: everything it
@@ -159,6 +172,73 @@ func ShrinkHoldTx(ctx context.Context, txq *gen.Queries, in HoldMutationInput) (
 		return HoldMutationResult{}, fmt.Errorf("hcheckout: read locked prices: %w", err)
 	}
 	return HoldMutationResult{Reservation: updated, Seats: freed, LockedPrices: prices}, nil
+}
+
+// shrunkHoldAddonsOKTx refuses (ErrAddonWithoutMain) a shrink that leaves a
+// hold with an order waiting for payment holding add-on tickets only
+// (migration 0197: an add-on is sold only together with a main ticket).
+//
+// Without an order the rule is not applied here: the gateway site builds its
+// cart one RESERVE / UN_RESERVE at a time, so a cart of add-ons only is a
+// legitimate moment between two commands, and CREATE_ORDER_EXT, checkout
+// start, quote and recover judge the whole cart before an order exists. Once
+// an order exists the hold is what will be paid: the gateway site may take
+// the buyer's money at any moment, and PAY_ORDER must then accept it and
+// issues tickets for what the hold holds. So the shrink is the last point
+// where the rule can be kept without refusing money already taken.
+//
+// An invitation (orders.source 'complimentary') is exempt, as it is at
+// CREATE_ORDER_EXT: the organizer may give add-ons alone.
+//
+// The tier list mirrors what the order is priced from: the GA lines of a
+// categoryList hold, otherwise one entry per linked seat or place.
+func shrunkHoldAddonsOKTx(ctx context.Context, txq *gen.Queries, reservationID uuid.UUID) error {
+	source, open, err := txq.OpenOrderSourceOfReservation(ctx, reservationID)
+	if err != nil {
+		return fmt.Errorf("hcheckout: open order lookup: %w", err)
+	}
+	if !open || source == ordering.SourceComplimentary {
+		return nil
+	}
+	tierIDs, err := heldTierIDsTx(ctx, txq, reservationID)
+	if err != nil {
+		return err
+	}
+	return CheckAddonCompanions(ctx, txq, tierIDs)
+}
+
+// heldTierIDsTx lists the categories a reservation holds, one entry per GA
+// line of a categoryList hold, otherwise one per linked seat or place that
+// carries a category.
+func heldTierIDsTx(ctx context.Context, txq *gen.Queries, reservationID uuid.UUID) ([]uuid.UUID, error) {
+	seats, err := txq.ListReservationSeats(ctx, reservationID)
+	if err != nil {
+		return nil, fmt.Errorf("hcheckout: list held seats: %w", err)
+	}
+	items, err := txq.ListReservationGAItems(ctx, reservationID)
+	if err != nil {
+		return nil, fmt.Errorf("hcheckout: list held GA lines: %w", err)
+	}
+	seated := false
+	for _, s := range seats {
+		if s.Kind == "seat" {
+			seated = true
+			break
+		}
+	}
+	out := make([]uuid.UUID, 0, len(seats)+len(items))
+	if !seated && len(items) > 0 {
+		for _, it := range items {
+			out = append(out, it.TierID)
+		}
+		return out, nil
+	}
+	for _, s := range seats {
+		if s.TierID != nil {
+			out = append(out, *s.TierID)
+		}
+	}
+	return out, nil
 }
 
 // remainingHoldSizeTx reports how many tickets a reservation still holds:
