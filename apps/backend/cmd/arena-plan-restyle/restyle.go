@@ -1558,16 +1558,18 @@ func buildHouse(g seating.Geometry, cats []seating.Category, decor string, scale
 			{si.minX, above, si.minX + w, above + size},
 			{si.maxX - w, above, si.maxX, above + size},
 		}
-		c, found := cands[0], false
-		for _, cand := range cands {
-			if free(cand) && freeOfLabels(cand) {
-				c, found = cand, true
+		chosen := -1
+		for ci, c := range cands {
+			if free(c) && freeOfLabels(c) {
+				chosen = ci
 				break
 			}
 		}
-		if !found {
+		if chosen < 0 {
+			chosen = 0
 			review = append(review, "sector title overlaps: "+si.name)
 		}
+		c := cands[chosen] //nolint:gosec // G602 false positive: chosen is an index of cands, which has four elements.
 		generated = append(generated, c)
 		secLabels[i].WriteString(textElem((c.x0+c.x1)/2, (c.y0+c.y1)/2, size, si.name))
 		secLabels[i].WriteByte('\n')

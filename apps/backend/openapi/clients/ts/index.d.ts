@@ -6812,23 +6812,24 @@ export interface paths {
          *     ticket, returns its assigned seat (`sold -> available`, the only
          *     legal way a sold seat re-enters sale) or one GA unit of its
          *     reservation, restores `inventory_ledger` capacity, revokes
-         *     barcodes and credentials, writes an audit event, and emits a
+         *     barcodes and credentials, writes an audit event, and writes a
          *     `v1.ticket.cancelled` outbox event so the external scanning
-         *     service stops admitting it.
+         *     service stops admitting it. When the event cannot be written,
+         *     nothing is cancelled.
          *
-         *     The refund decision travels with the request but NEVER gates the
-         *     above:
+         *     The refund decision travels with the request:
          *
          *       * `none` — nothing owed (comp ticket, no-refund policy).
          *       * `manual` — the organizer refunds from the provider's own
          *         dashboard; the platform records an outstanding obligation
          *         and performs no financial operation.
-         *       * `automatic` — after the cancellation commits, the platform
-         *         creates a refunds row for the confirmed `refund_amount`
-         *         (validated against the remaining refundable balance). A
-         *         failure here surfaces as `refund_task_failed: true` — the
-         *         ticket stays cancelled and the seat stays on sale; retry the
-         *         money via `POST /v1/refunds`.
+         *       * `automatic` — in the same transaction as the cancellation,
+         *         the platform books a refunds row for the confirmed
+         *         `refund_amount`, checked against the remaining refundable
+         *         balance under the payment's refund lock. When the refund
+         *         cannot be booked, the request fails (422
+         *         `ticket.refund_amount_exceeds_refundable`, 409
+         *         `refund.ticket_scanned`) and the ticket stays active.
          *
          *     Re-selling the released seat works immediately: the same request
          *     that receives this 200 can be followed by a new reservation for
@@ -30244,8 +30245,8 @@ export interface components {
         };
         /**
          * @description 200 response for `POST /v1/tickets/{id}/cancel`. The ticket is
-         *     cancelled and its inventory released regardless of the refund
-         *     fields - a failed refund task never rolls back a cancellation.
+         *     cancelled and its inventory released. For refund_mode=automatic
+         *     the refunds row was booked in the same transaction.
          */
         CancelTicketResponse: {
             /** @description The cancelled ticket with its refund record. */
@@ -30269,9 +30270,10 @@ export interface components {
              */
             refund?: components["schemas"]["CancelTicketRefundSummary"];
             /**
-             * @description True when refund_mode=automatic was requested but the refund
-             *     task failed. The ticket IS cancelled and the seat IS
-             *     released - retry the money side via POST /v1/refunds.
+             * @description Always false. The refund of refund_mode=automatic is booked
+             *     in the cancellation transaction: a refund that cannot be
+             *     booked fails the whole request and nothing is cancelled.
+             *     Kept for clients that read it.
              */
             refund_task_failed: boolean;
         };
@@ -67050,8 +67052,10 @@ export interface operations {
                 };
             };
             /**
-             * @description The automatic-refund target could not be validated. Possible
-             *     error codes - `ticket.no_succeeded_payment`,
+             * @description The automatic-refund target could not be validated, or the
+             *     refund could not be booked in the cancellation transaction;
+             *     nothing was cancelled. Possible error codes -
+             *     `ticket.no_succeeded_payment`,
              *     `ticket.refund_amount_exceeds_refundable`,
              *     `ticket.refund_unavailable`.
              */
@@ -67067,7 +67071,9 @@ export interface operations {
              * @description Internal server error. Possible codes -
              *     `ticket.lookup_failed`, `ticket.cancel_failed`,
              *     `ticket.release_failed`, `ticket.capacity_restore_failed`,
-             *     `ticket.audit_failed`, `ticket.commit_failed`.
+             *     `ticket.refund_record_failed`, `ticket.audit_failed`,
+             *     `ticket.event_failed` (the `v1.ticket.cancelled` event could
+             *     not be written, nothing was cancelled), `ticket.commit_failed`.
              */
             500: {
                 headers: {
@@ -67077,7 +67083,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. */
+            /** @description Database pool or ticket queries unavailable. The organization access guard is not configured (`dependency.org_access_unavailable`): the route fails closed. Whether the ticket was scanned could not be checked, or the payment's refund lock could not be taken for refund_mode=automatic (`refund.engine_unavailable`): nothing was cancelled, try again. */
             503: {
                 headers: {
                     [name: string]: unknown;
