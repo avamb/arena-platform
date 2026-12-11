@@ -236,10 +236,14 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			return err
 		}
 		if seen {
-			return nil
+			// The projection is recomputed from the payment's refunds, so a
+			// repeat changes nothing that is already in place and catches up
+			// an order that did not follow the recorded refund.
+			return e.projectPaymentTx(ctx, tx, pay)
 		}
 		// What is still refundable: the payment minus every refund that
-		// counts against its budget (arena's own, earlier dashboard ones). A
+		// counts against its budget (arena's own, earlier dashboard ones, and
+		// the external refunds of the payment's order, externalOnPaymentSQL). A
 		// refused refund moved no money. A refund parked before the refund
 		// engine existed (no provider, manual_review) never called a provider
 		// either: this dashboard refund may well be that money, so it is not
@@ -249,7 +253,8 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			taken  int64
 			legacy []uuid.UUID
 		)
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount) FILTER (WHERE NOT (`+legacyParkedSQL+`) AND `+reachedProviderSQL+`), 0)::bigint,
+		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount) FILTER (WHERE NOT (`+legacyParkedSQL+`) AND `+reachedProviderSQL+`), 0)
+			       + `+externalOnPaymentSQL("$1")+`)::bigint,
 			       COALESCE(array_agg(id) FILTER (WHERE `+legacyParkedSQL+`), '{}')
 			FROM refunds WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
 			pay.ID).Scan(&taken, &legacy); err != nil {
@@ -349,12 +354,28 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			ResourceType: "refund", ResourceID: r.ID.String(), Metadata: meta}); err != nil {
 			return err
 		}
+		// A payment that is not a ticket checkout (a shop order) follows the
+		// refund in this transaction: a failure rolls the row back and the
+		// provider delivers the event again.
+		if err := e.projectPaymentTx(ctx, tx, pay); err != nil {
+			return err
+		}
 		if apply != nil {
 			return apply(ctx, tx, out)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// projectPaymentTx runs Options.ProjectPayment on tx for a payment without a
+// checkout session (a shop order); the payment lock is already held, so the
+// order row is locked after it, as every refund writer does.
+func (e *Engine) projectPaymentTx(ctx context.Context, tx pgx.Tx, pay Payment) error {
+	if pay.CheckoutSessionID != nil || e.projectPayment == nil || pay.ID == uuid.Nil {
+		return nil
+	}
+	return e.projectPayment(ctx, tx, pay.ID)
 }
 
 // knownPayment reports whether chargeRef names a payment of this organization.

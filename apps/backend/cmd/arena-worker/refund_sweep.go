@@ -52,7 +52,7 @@ func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observab
 		logger,
 		nil, // publishTicketIssuedEvents
 		nil, // publishTicketRevokedV1Events
-		scanner.PublishTicketCancelledEvent,
+		scanner.AppendTicketCancelledEventTx,
 	)
 	return refunds.New(refunds.Options{
 		DB: pool,
@@ -62,12 +62,12 @@ func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observab
 			AllPayAPIBaseURL:  cfg.AllPayAPIBaseURL,
 			PayPlusAPIBaseURL: cfg.PayPlusAPIBaseURL,
 		}),
-		CancelTicket:    tickets.RefundCanceller(),
-		PublishRefunded: scanner.PublishTicketRefundedV1Events,
-		ProjectPayment:  shop.New(pool, logger).ProjectPaymentTx,
-		Audit:           auditWriter,
-		Metrics:         metrics,
-		Logger:          logger,
+		CancelTicket:   tickets.RefundCanceller(),
+		AppendRefunded: scanner.AppendTicketRefundedV1EventsTx,
+		ProjectPayment: shop.New(pool, logger).ProjectPaymentTx,
+		Audit:          auditWriter,
+		Metrics:        metrics,
+		Logger:         logger,
 	})
 }
 

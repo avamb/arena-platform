@@ -425,6 +425,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The buyer's refund letter is ONE letter per group…
 * A ticket that was already scanned at the gate is N…
 * The web refund (task 8-1, apps/event-center/src/co…
+* An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
+* v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
+* External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 

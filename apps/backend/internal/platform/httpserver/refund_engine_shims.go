@@ -33,13 +33,13 @@ func (s *Server) refundEngine() *refunds.Engine {
 		return nil
 	}
 	return refunds.New(refunds.Options{
-		DB:              s.pgxPool,
-		Modules:         hcheckout.NewRefundModuleSource(gen.New(s.pgxPool), s.paymentModuleOptions()),
-		CancelTicket:    s.ticketsHandler().RefundCanceller(),
-		ProjectPayment:  shop.New(s.pgxPool, s.logger).ProjectPaymentTx,
-		PublishRefunded: s.publishTicketRefundedV1Events,
-		Audit:           s.audit,
-		Metrics:         s.typedMetrics,
-		Logger:          s.logger,
+		DB:             s.pgxPool,
+		Modules:        hcheckout.NewRefundModuleSource(gen.New(s.pgxPool), s.paymentModuleOptions()),
+		CancelTicket:   s.ticketsHandler().RefundCanceller(),
+		ProjectPayment: shop.New(s.pgxPool, s.logger).ProjectPaymentTx,
+		AppendRefunded: s.appendTicketRefundedV1EventsTx,
+		Audit:          s.audit,
+		Metrics:        s.typedMetrics,
+		Logger:         s.logger,
 	})
 }
