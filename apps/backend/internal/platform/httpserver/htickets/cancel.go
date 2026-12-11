@@ -22,7 +22,8 @@
 //	automatic — the operator confirms the amount (full or partial) and
 //	            the platform books a refunds row IN the cancellation
 //	            transaction, under the payment's refund lock. A refund
-//	            that cannot be booked (no budget left, a scanned ticket)
+//	            that cannot be booked (no budget left on the payment or
+//	            the ticket, a scanned ticket)
 //	            refuses the whole request: the ticket stays active. The
 //	            provider call itself happens later (refund engine).
 //
@@ -73,7 +74,8 @@ type cancelTicketRequest struct {
 	RefundMode string `json:"refund_mode"`
 	// RefundAmount is the confirmed amount in minor units for
 	// refund_mode=automatic (full or partial, validated against the
-	// payment intent's remaining refundable balance). Ignored otherwise.
+	// payment intent's remaining refundable balance and what is left of
+	// the ticket's price). Ignored otherwise.
 	RefundAmount *int64 `json:"refund_amount"`
 }
 
@@ -327,6 +329,14 @@ func (h *Handler) resolveAutomaticRefundTarget(
 // errAutomaticRefundExceeds: the payment has no room left for this refund.
 var errAutomaticRefundExceeds = errors.New("automatic refund would exceed the payment")
 
+// automaticRefundOverTicketError: the amount is more than what is left of the
+// ticket's price (refunds.TicketPriceLeftTx). Left is never negative.
+type automaticRefundOverTicketError struct{ Left int64 }
+
+func (e *automaticRefundOverTicketError) Error() string {
+	return "automatic refund would exceed what is left of the ticket's price"
+}
+
 // errAutomaticRefundScanned: the ticket was scanned at the gate; an
 // automatic refund never takes a superadmin's exception.
 var errAutomaticRefundScanned = errors.New("automatic refund refused: the ticket was scanned at the gate")
@@ -371,7 +381,13 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 	if intent != nil {
 		requestedBy := "ticket.cancel:" + out.Ticket.ID.String()
 		refund, updated, rerr := h.recordAutomaticRefundTx(ctx, tx, intent, out.Ticket.ID, amount, p.Reason, requestedBy)
+		var overTicket *automaticRefundOverTicketError
 		switch {
+		case errors.As(rerr, &overTicket):
+			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusUnprocessableEntity,
+				Code:    "ticket.refund_amount_exceeds_ticket",
+				Message: "refund_amount exceeds what is left of the ticket's price",
+				Details: map[string]any{"ticket_id": out.Ticket.ID.String(), "requested": amount, "remaining": overTicket.Left}}
 		case errors.Is(rerr, errAutomaticRefundExceeds):
 			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusUnprocessableEntity,
 				Code:    "ticket.refund_amount_exceeds_refundable",
@@ -414,6 +430,12 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 // marker, never requested_by, which a POST /v1/refunds client controls
 // (PAY-03 fifth review, M-4). The ticket gets its refund_id, refund_date
 // and refund_price in the same transaction.
+//
+// The amount is also capped by the ticket: at most its order line's total
+// less the refunds of the ticket that still count, under ticket_id or
+// cancelled_ticket_id (refunds.TicketPriceLeftTx, the per-ticket rule of the
+// refund engine). A ticket without an order line has no known price and only
+// the payment caps it.
 func (h *Handler) recordAutomaticRefundTx(ctx context.Context, tx pgx.Tx, intent *gen.PaymentIntentRow, ticketID uuid.UUID, amount int64, reason, requestedBy string) (gen.RefundRow, gen.TicketRow, error) {
 	if h.reservationQueries == nil || h.ticketQueries == nil {
 		return gen.RefundRow{}, gen.TicketRow{}, errors.New("payment queries are not available")
@@ -425,6 +447,13 @@ func (h *Handler) recordAutomaticRefundTx(ctx context.Context, tx pgx.Tx, intent
 	}
 	if already+amount > intent.Amount {
 		return gen.RefundRow{}, gen.TicketRow{}, errAutomaticRefundExceeds
+	}
+	left, priced, err := refunds.TicketPriceLeftTx(ctx, tx, ticketID)
+	if err != nil {
+		return gen.RefundRow{}, gen.TicketRow{}, err
+	}
+	if priced && amount > left {
+		return gen.RefundRow{}, gen.TicketRow{}, &automaticRefundOverTicketError{Left: max(left, 0)}
 	}
 	row, err := q.InsertRefund(ctx, intent.ID, intent.OrgID, amount, intent.Currency, &reason, &requestedBy)
 	if err != nil {

@@ -229,7 +229,8 @@ func (h *Handler) ExternalRefundOrder(ctx context.Context, p ExternalRefundParam
 	// ticket racing this one must see the external amount, or the two
 	// together could return more than the ticket was paid. An order without
 	// a payment (a gateway order) has nothing to lock.
-	if lerr := lockOrderPayments(ctx, tx, p.OrderID, p.OrgID); lerr != nil {
+	payments, lerr := lockOrderPayments(ctx, tx, p.OrderID, p.OrgID)
+	if lerr != nil {
 		return res, extInternal("order.external_refund_failed", "failed to lock the order's payment", lerr)
 	}
 
@@ -279,6 +280,18 @@ func (h *Handler) ExternalRefundOrder(ctx context.Context, p ExternalRefundParam
 			return res, extFail(http.StatusConflict, "ticket.not_active",
 				"only an active ticket can be refunded", map[string]any{
 					"ticket_id": it.TicketID.String(), "current_status": line.Status})
+		}
+		// A provider refund of this ticket, or of the whole payment, that is
+		// not finished may still return the same money: the operator settles
+		// it first (task 19). The payment locks above keep it from starting.
+		live, lerr := refunds.LiveProviderRefundTx(ctx, tx, it.TicketID, payments)
+		if lerr != nil {
+			return res, extInternal("order.external_refund_failed", "failed to check refunds in progress", lerr)
+		}
+		if live != nil {
+			return res, extFail(http.StatusConflict, refunds.CodeInFlight,
+				"a refund of this ticket or payment through the payment provider is not finished; settle it first",
+				map[string]any{"ticket_id": it.TicketID.String(), "refund_id": live.String()})
 		}
 		// What is left of the ticket's price after every earlier refund
 		// that may still return money (a partial provider refund leaves the
@@ -400,32 +413,33 @@ func actorLabel(id string) string {
 // lockOrderPayments takes the refund engine's advisory lock
 // (refunds.LockPayment) on every succeeded payment of the order's checkout,
 // in id order so two callers never wait on each other crosswise.
-func lockOrderPayments(ctx context.Context, tx pgx.Tx, orderID, orgID uuid.UUID) error {
+// It returns the locked payment ids.
+func lockOrderPayments(ctx context.Context, tx pgx.Tx, orderID, orgID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT pi.id FROM orders o
 		JOIN   payment_intents pi ON pi.checkout_session_id = o.checkout_session_id AND pi.org_id = o.org_id
 		WHERE  o.id = $1 AND o.org_id = $2 AND pi.state = 'succeeded'
 		ORDER  BY pi.id`, orderID, orgID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var ids []uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	for _, id := range ids {
 		if err := refunds.LockPayment(ctx, tx, id); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return ids, nil
 }

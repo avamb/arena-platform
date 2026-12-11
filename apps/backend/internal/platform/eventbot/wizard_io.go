@@ -138,6 +138,7 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 				NextCategoryIndex: &minusOne,
 				PriceSchedule:     &empty,
 				IsAddon:           addonFlag(c),
+				Admits:            admitsFlag(c),
 			})
 		}
 	case ModeSequence:
@@ -217,6 +218,7 @@ func seatedCategories(tk DraftTickets) []bil24compat.ImportSessionCategory {
 		}
 		cat.Color = c.Color
 		cat.IsAddon = addonFlag(c)
+		cat.Admits = admitsFlag(c)
 		out = append(out, cat)
 	}
 	return out
@@ -231,6 +233,17 @@ func addonFlag(c DraftCategory) *bool {
 		return nil
 	}
 	v := c.Addon
+	return &v
+}
+
+// admitsFlag is whether a category's tickets admit, on the wire (migration
+// 0238): false for goods, an explicit true for an existing category (so a
+// cleared mark reaches the server), nothing for a new entry category.
+func admitsFlag(c DraftCategory) *bool {
+	if !c.Goods && c.TierID == "" {
+		return nil
+	}
+	v := !c.Goods
 	return &v
 }
 

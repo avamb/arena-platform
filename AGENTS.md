@@ -226,6 +226,7 @@ Windows host, Docker Desktop, bash allowlist, lint and format tooling, git hygie
 * A python script that writes a file in text mode (o…
 * The admin console's nginx takes its security headers from ONE file included in every location
 * A worktree's node_modules may be a junction to the main checkout's stale deps: measure size and run tests only after npm ci
+* The published port of arena_postgres can accept a connection and drop it (unexpected EOF): use a throwaway postgres container, do not restart the shared one
 
 ### [Venue SVG generator](docs/agents/venue-generator.md)
 
@@ -267,6 +268,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 * A "writes nothing" test must count rows it can att…
 * runWorkerJob (auth_email_integration_test.go) clos…
 * The httpserver package takes 6 to 10 minutes under the race detector: the CI Unit job runs go test with -timeout=20m
+* The Docker VM clock can run ahead of Windows: TestWebLink_...SignOutEverywhere then fails on this host, check it in a golang container
 
 ### [Database, schema and transactions](docs/agents/db-schema-transactions.md)
 
@@ -332,6 +334,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A password-reset or invitation token is spent by O…
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
+* A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
+* A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
 ### [Bil24 compatibility gateway](docs/agents/bil24-gateway.md)
 
@@ -422,6 +426,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The buyer's refund letter is ONE letter per group…
 * A ticket that was already scanned at the gate is N…
 * The web refund (task 8-1, apps/event-center/src/co…
+* An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
+* v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
+* External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -512,6 +519,8 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
+* A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -598,6 +607,10 @@ Order lists and cards, resend, invitations (bot and web), MACS and door scan eve
 * The guest list's reason for a replaced ticket follows ticket_reissues.reason
 * The flat barcode and scanner routes (/v1/scan, /v1/scanner/snapshot|validate, /v1/barcodes, /v1/barcodes/{id}) are retired (2026-11-21)
 * Barcode authorities and batches are for a platform superadmin only (403 barcode.superadmin_only), one authority per type (0218); a scan upload resolves only tickets of the token's organization
+* Scanner app scans live in scanner_scans, not scan_events; the derived state is projected into tickets.used_at of an ACTIVE ticket, undo touches only app records (0231)
+* The scanner copy journal is written by DB triggers and read below pg_snapshot_xmin; never add a code path or FK to it (0232)
+* The scanner hint socket polls the journal by xmin (no NOTIFY on the sales path); its LISTEN needs a direct DSN behind a transaction-mode pooler: SCANNER_LISTEN_DATABASE_URL (0233)
+* An empty category list of a controller pass means EVERY category; clients learn about sectors from sectors_enabled of the passes list (MA-19)
 
 ### [Web event center: foundations](docs/agents/web-event-center-core.md)
 

@@ -119,6 +119,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if aerr := s.closeAnalytics(ctx); aerr != nil {
 		s.logger.Warn("analytics: flush at shutdown incomplete", "error", aerr.Error())
 	}
+	// Hijacked sockets are not drained by srv.Shutdown: close them here.
+	s.closeScannerHub()
 	s.logger.Info("shutdown complete")
 	return err
 }
@@ -142,6 +144,8 @@ func (s *Server) mountOperationalRoutes() {
 	}
 	// The public short-link redirect GET|HEAD /go/{code} (spec 43, QL-3).
 	s.mountShortLinkRoutes()
+	// The scanner app's pairing page and association files (spec 69 A.1).
+	s.mountScannerPairRoutes()
 	// Custom 404/405 handlers return the standard JSON error envelope
 	// instead of chi's default plain-text responses (features #12, #13).
 	s.router.NotFound(handleNotFound)

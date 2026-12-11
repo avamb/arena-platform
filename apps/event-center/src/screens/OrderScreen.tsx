@@ -9,6 +9,7 @@ import { OrderLetters } from "@/components/OrderLetters";
 import { OrderReferral } from "@/components/OrderReferral";
 import { OrderReissues } from "@/components/OrderReissues";
 import { OrderTickets } from "@/components/OrderTickets";
+import { ScannerMessage } from "@/components/ScannerMessage";
 import { CancelOrder } from "@/components/CancelOrder";
 import { RefundOrder } from "@/components/RefundOrder";
 import { ExternalRefund } from "@/components/ExternalRefund";
@@ -103,6 +104,14 @@ export function OrderScreen() {
           <ExternalRefund key={`ext:${orgId}:${o.id}`} orgId={orgId} order={o} canCreate={access.can("refund.create")} />
         </div>
       </section>
+
+      {access.can("ticket.update") && (
+        <section className="ord-card" aria-labelledby="order-scan-msg">
+          <h2 id="order-scan-msg">{t("scanMsg.title")}</h2>
+          <p className="muted small">{t("scanMsg.orderHint")}</p>
+          <ScannerMessage key={`${orgId}:${o.id}`} orgId={orgId} target={{ kind: "order", id: o.id }} />
+        </section>
+      )}
 
       <OrderLetters orgId={orgId} order={o} can={access.can} />
       <OrderReissues orgId={orgId} order={o} />
