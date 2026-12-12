@@ -102,6 +102,8 @@
   import SeatMapView from './components/SeatMapView.svelte';
   import MiniCart from './components/MiniCart.svelte';
   import CartSheet from './components/CartSheet.svelte';
+  import ShopStep from './shopStep/ShopStep.svelte';
+  import type { ShopOffers } from './shopStep/types.js';
   import GaTierCard from './components/GaTierCard.svelte';
   import SaleStateNotice from './components/SaleStateNotice.svelte';
   import ExternalSaleNotice from './components/ExternalSaleNotice.svelte';
@@ -289,6 +291,13 @@
 
   let stage = $state<WidgetStage>('selecting');
   let cartSheetOpen = $state(false);
+  let shopStepOpen = $state(false);
+  let shopStepBypass = false;
+  let pendingShopBuyer: BuyerFormValues | null = null;
+  let selectedShopItems: import('./lib/checkout.js').PublicShopItem[] = [];
+  let shopAgeConfirmed = false;
+  let shopError = $state<string | null>(null);
+  const shopOffers = $derived((event as (FeedEvent & { shop_offers?: ShopOffers | null }) | null)?.shop_offers ?? null);
 
   // The host page sees the checkout as `data-cart-open` on <arena-tickets>, so it can hide
   // its own "Buy tickets" buttons with CSS alone while the buyer pays: the sheet is open, or
@@ -1307,6 +1316,7 @@
   function openCartSheet(): void {
     cartSheetOpen = true;
     sendInitiateCheckout();
+    shopStepOpen = false;
     // WID-T2: notify host page that the cart sheet was opened (view_cart analytics).
     const sessionId = selectedSession?.id ?? '';
     dispatchWidgetEvent(host, ARENA_EVENTS.CART_OPENED, { sessionId, itemCount: cartCount });
@@ -1421,9 +1431,21 @@
 
   async function handleCheckout(values: BuyerFormValues): Promise<void> {
     if (!selectedSession || !normFeedToken) return;
+    if (!shopStepBypass) {
+      // A choice made for an earlier attempt must not ride along unasked.
+      selectedShopItems = [];
+      shopAgeConfirmed = false;
+      if (shopOffers?.items.some((offer) => offer.sessions.some((s) => s.session_id === selectedSession?.id))) {
+        pendingShopBuyer = values;
+        shopError = null;
+        shopStepOpen = true;
+        return;
+      }
+    }
+    shopStepBypass = false;
     // preload-payment="checkout": a prepared checkout is used when it can be;
     // otherwise (or after any failure) the classic path below runs unchanged.
-    if (preload === 'checkout') {
+    if (preload === 'checkout' && selectedShopItems.length === 0) {
       let handled = false;
       try {
         handled = await payPrepared(values);
@@ -1458,6 +1480,10 @@
         selectedSession.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[],
         promo.code,
       );
+      if (selectedShopItems.length) {
+        payload.shop_items = selectedShopItems;
+        payload.age_confirmed = shopAgeConfirmed;
+      }
       // Where the hosted payment page returns the buyer. Origin + pathname
       // only — the backend appends `?checkout_token=…` itself, which is what
       // `getCheckoutTokenFromSearch` reads on the next load, so any query
@@ -1550,6 +1576,18 @@
     }
   }
 
+  function finishShopStep(items: import('./lib/checkout.js').PublicShopItem[], ageConfirmed: boolean): void {
+    const values = pendingShopBuyer;
+    if (!values) return;
+    selectedShopItems = items;
+    shopAgeConfirmed = ageConfirmed;
+    shopError = null;
+    shopStepOpen = false;
+    pendingShopBuyer = null;
+    shopStepBypass = true;
+    void handleCheckout(values);
+  }
+
   /** The sheet's message after checkout/start (or the prepared attach) refused. */
   function showCheckoutError(err: unknown, values: BuyerFormValues): void {
     {
@@ -1575,6 +1613,13 @@
         );
         promoCtl.drop();
         forgetPromoFromLink();
+      } else if (err instanceof ApiError && ['shop.out_of_stock', 'checkout.shop_items_changed', 'checkout.payment_in_progress', 'checkout.shop_items_without_ticket', 'checkout.shop_items_closed', 'checkout.shop_items_not_allowed'].includes(err.code ?? '')) {
+        conflictKeys = new Set();
+        shopError = normLocale === 'ru'
+          ? 'Товар недоступен или корзина изменилась. Уберите товар или измените количество и продолжите.'
+          : 'A shop item is unavailable or the cart changed. Remove it or change the quantity, then continue.';
+        pendingShopBuyer = values;
+        shopStepOpen = true;
       } else if (err instanceof ApiError && consentErrorMessage(err.code, normLocale) !== null) {
         // The channel asks for the consent and the platform did not get it.
         // If the box was not on screen (the feed said "not required"), show
@@ -2176,6 +2221,21 @@
         onRemoveLine={handleRemoveLine}
         onCheckout={handleCheckout}
       />
+      <!-- Over the cart sheet, which stays mounted: the typed details and any
+           later error message must survive the step. -->
+      {#if shopStepOpen && shopOffers}
+        <ShopStep
+          offers={shopOffers}
+          sessionId={selectedSession.id}
+          locale={normLocale}
+          onSubmit={finishShopStep}
+          error={shopError}
+          onBack={() => {
+            shopStepOpen = false;
+            pendingShopBuyer = null;
+          }}
+        />
+      {/if}
     {/if}
 
   {:else}

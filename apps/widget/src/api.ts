@@ -32,11 +32,14 @@ import type {
   CheckoutQuoteResponse,
   CheckoutStartPayload,
   CheckoutStartResponse,
+  PublicShopItem,
   CheckoutStatusResponse,
   CheckoutRecoverResponse,
   CheckoutPreparePayload,
   CheckoutBuyerPayload,
   CheckoutBuyerResponse,
+  CheckoutShopItemsPayload,
+  CheckoutShopItemsResponse,
 } from './lib/checkout.js';
 import type { SaleSubscriptionPayload, SaleSubscriptionResponse } from './lib/saleSubscribe.js';
 import { applySeatCategoryOverlay } from './lib/seatCategories.js';
@@ -341,6 +344,22 @@ export async function postCheckoutBuyer(
   });
   if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutBuyer');
   return res.json() as Promise<CheckoutBuyerResponse>;
+}
+
+/** Replace shop lines on an unpaid checkout (spec 71 §6.1). */
+export async function putCheckoutShopItems(
+  checkoutToken: string,
+  payload: CheckoutShopItemsPayload,
+  apiBase = '',
+): Promise<CheckoutShopItemsResponse> {
+  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/shop-items`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw await apiErrorFromResponse(res, 'putCheckoutShopItems');
+  return res.json() as Promise<CheckoutShopItemsResponse>;
 }
 
 /**
