@@ -334,6 +334,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A password-reset or invitation token is spent by O…
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
+* An existing account that was never used gets a NEW membership only with a fresh secret (accountclaim)
+* Register, password reset and e-mail verification are rate limited, and register never says an address is taken
 * A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
 * A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
@@ -389,6 +391,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * PayPlus (internal/adapters/payplus, spec 47 §3, do…
 * A buyer e-mail is checked by emailaddr.Valid befor…
 * The legacy webhook routes bind an event to the organization whose secret verified it
+* Under APP_ENV staging and production the legacy webhook routes refuse a delivery that no secret can verify
 * Wallet domains are registered in EACH organizer's Stripe account by arena (platform hosts + channel site domains, never CORS_ALLOWED_ORIGINS)
 * A prepared checkout has no buyer until Pay (prepare:true, POST .../buyer, plain carts only, unattached orders hidden)
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
