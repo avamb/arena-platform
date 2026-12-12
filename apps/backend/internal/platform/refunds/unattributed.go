@@ -27,7 +27,7 @@ func UnattributedForTicket(ctx context.Context, q pgx.Tx, ticketID uuid.UUID) (i
 	err := q.QueryRow(ctx, `SELECT COALESCE(SUM(r.amount), 0)::bigint, COALESCE(MAX(pi.currency), '')
 		FROM tickets t
 		JOIN payment_intents pi ON pi.checkout_session_id = t.checkout_session_id
-		LEFT JOIN refunds r ON r.payment_intent_id = pi.id AND r.ticket_id IS NULL AND r.cancelled_ticket_id IS NULL
+		LEFT JOIN refunds r ON r.payment_intent_id = pi.id AND r.ticket_id IS NULL AND r.shop_order_id IS NULL AND r.cancelled_ticket_id IS NULL
 		     AND `+unattributedLiveSQL+`
 		WHERE t.id = $1`, ticketID).Scan(&amount, &currency)
 	if errors.Is(err, pgx.ErrNoRows) {

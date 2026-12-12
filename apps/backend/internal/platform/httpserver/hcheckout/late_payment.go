@@ -208,8 +208,8 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if cs.Subtotal == nil || cs.Total == nil || cs.Currency == nil {
 		return errors.New("late payment: the checkout has no price snapshot")
 	}
-	if *cs.Total != pi.Amount {
-		return errLateAmountMismatch
+	if err := validateLatePaymentTicketAmount(*cs.Total, pi); err != nil {
+		return err
 	}
 	orig, err := q.GetReservationByID(ctx, cs.ReservationID)
 	if err != nil {
@@ -349,11 +349,21 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if err != nil {
 		return fmt.Errorf("re-price order: %w", err)
 	}
-	if updated.Order.Total != pi.Amount || !sameCurrency(updated.Order.Currency, pi.Currency) {
+	if err := validateLatePaymentTicketAmount(updated.Order.Total, pi); err != nil {
+		return err
+	}
+	if !sameCurrency(updated.Order.Currency, pi.Currency) {
 		return errLateAmountMismatch
 	}
 	if _, err := q.CompleteCheckoutSession(ctx, cs.ID, pi.ID.String(), pi.Provider); err != nil {
 		return fmt.Errorf("complete checkout: %w", err)
+	}
+	return nil
+}
+
+func validateLatePaymentTicketAmount(amount int64, pi gen.PaymentIntentRow) error {
+	if amount != pi.TicketAmount() {
+		return errLateAmountMismatch
 	}
 	return nil
 }

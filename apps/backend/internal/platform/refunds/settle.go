@@ -139,6 +139,8 @@ func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scop
 			err  error
 		)
 		switch {
+		case r.ShopOrderID != nil:
+			return nil // a shop-order refund returns goods money and covers no ticket
 		case r.TicketID != nil:
 			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', $2::boolean
 				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
@@ -150,7 +152,7 @@ func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scop
 			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', false
 				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
 				WHERE t.id = $2 AND (t.refund_id = $1 OR t.refund_id IS NULL)`, r.ID, *r.CancelledTicketID)
-		case pay.CheckoutSessionID != nil && r.Amount >= pay.Amount:
+		case pay.CheckoutSessionID != nil && r.Amount >= pay.TicketAmount():
 			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', true
 				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
 				WHERE t.checkout_session_id = $1
@@ -265,6 +267,11 @@ func (e *Engine) projectPaymentOnly(ctx context.Context, r Refund, pay Payment) 
 // project the order status in the same one.
 func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) error {
 	if r.OrderID == nil && pay.CheckoutSessionID == nil {
+		return nil
+	}
+	if r.ShopOrderID != nil {
+		// A shop-order refund on a shared-cart payment returns goods money:
+		// the ticket order's status and events never follow it (spec 71 §8).
 		return nil
 	}
 	orderID := r.OrderID

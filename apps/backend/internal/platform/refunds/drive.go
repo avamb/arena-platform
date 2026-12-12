@@ -657,8 +657,8 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 	// inbound partial refund). Written with the outcome, atomically.
 	// A refund of the ticket-cancel route names its ticket (fourth review,
 	// H-1), even when the route could not link it.
-	if updated.Accepted() && updated.TicketID == nil && !updated.fromTicketCancel() &&
-		updated.Amount < pay.Amount && pay.CheckoutSessionID != nil {
+	if updated.Accepted() && updated.TicketID == nil && updated.ShopOrderID == nil && !updated.fromTicketCancel() &&
+		updated.Amount < pay.TicketAmount() && pay.CheckoutSessionID != nil {
 		attributed, err := ticketsLinkedTo(ctx, tx, updated.ID)
 		if err != nil {
 			return Refund{}, err

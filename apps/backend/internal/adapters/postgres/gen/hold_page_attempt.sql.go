@@ -19,7 +19,7 @@ INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state, page_expires_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created', $7)
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -48,7 +48,7 @@ INSERT INTO payment_intents (
     state, hosted_checkout_url, page_expires_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8)
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`

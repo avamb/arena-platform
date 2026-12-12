@@ -36,7 +36,8 @@ type DashboardRefund struct {
 	MaybeOurs bool
 	Refund    Refund
 	Payment   Payment
-	// Full: the live refunds of the payment now cover all of it.
+	// Full: the payment's succeeded ticket refunds (shop refunds left out)
+	// now cover its whole ticket part.
 	Full bool
 	// Capped: the provider's amount exceeded what was still refundable and
 	// the row was written with the remainder (an alert is owed).
@@ -268,7 +269,7 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			}
 		}
 		amount := confirmed.AmountMinor
-		left := pay.Amount - taken
+		left := pay.Amount - taken // payment-level: the provider refunds the whole charge
 		if left <= 0 {
 			// The payment is already fully refunded, yet the provider says
 			// more money went back: recorded as a parked row for an operator
@@ -320,11 +321,13 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		out.LegacyParked = legacy
 		out.Created, out.Refund = true, r
 		var total int64
+		// Full is about the tickets: shop refunds spend the shop part of the
+		// payment, which TicketAmount already leaves out.
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
-			WHERE payment_intent_id = $1 AND state = 'succeeded'`, pay.ID).Scan(&total); err != nil {
+			WHERE payment_intent_id = $1 AND state = 'succeeded' AND shop_order_id IS NULL`, pay.ID).Scan(&total); err != nil {
 			return err
 		}
-		out.Full = total >= pay.Amount
+		out.Full = total >= pay.TicketAmount()
 		code := ""
 		switch {
 		case len(legacy) > 0:

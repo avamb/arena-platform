@@ -85,14 +85,16 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 
 		// What is left of the payment: a refund that names no ticket (made in
 		// the provider dashboard, or a flat refund of the payment) reduces it
-		// without reducing any one ticket, and no ticket may offer more.
+		// without reducing any one ticket, and no ticket may offer more. The
+		// ticket part of the payment is measured against ticket refunds only:
+		// a shop refund spends the shop part, already left out of TicketAmount.
 		var taken int64
 		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
-			WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
+			WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND shop_order_id IS NULL AND `+countsAgainstBudgetSQL,
 			pay.ID).Scan(&taken); err != nil {
 			return err
 		}
-		paymentLeft := max(pay.Amount-taken, 0)
+		paymentLeft := max(pay.TicketAmount()-taken, 0)
 		out.PaymentLeft = paymentLeft
 
 		rows, err := tx.Query(ctx, `

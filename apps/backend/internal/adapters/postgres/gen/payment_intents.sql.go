@@ -30,6 +30,7 @@ type PaymentIntentRow struct {
 	Provider          string     `json:"provider"`
 	ProviderPaymentID *string    `json:"provider_payment_id"`
 	Amount            int64      `json:"amount"`
+	ShopAmount        int64      `json:"shop_amount"`
 	Currency          string     `json:"currency"`
 	State             string     `json:"state"`
 	ScaRedirectURL    *string    `json:"sca_redirect_url"`
@@ -51,6 +52,9 @@ type PaymentIntentRow struct {
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
+// TicketAmount is the part of the payment allocated to tickets.
+func (r PaymentIntentRow) TicketAmount() int64 { return r.Amount - r.ShopAmount }
+
 // scanPaymentIntentRow scans a single payment_intents row into a PaymentIntentRow.
 func scanPaymentIntentRow(row interface {
 	Scan(dest ...any) error
@@ -63,6 +67,7 @@ func scanPaymentIntentRow(row interface {
 		&r.Provider,
 		&r.ProviderPaymentID,
 		&r.Amount,
+		&r.ShopAmount,
 		&r.Currency,
 		&r.State,
 		&r.ScaRedirectURL,
@@ -127,7 +132,7 @@ VALUES (
     $1, $2, $3, $4, $5, $6,
     COALESCE(NULLIF($7, ''), 'created'), $8, $9
 )
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -169,7 +174,7 @@ INSERT INTO payment_intents (
     state, hosted_checkout_url
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created', $7)
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -207,7 +212,7 @@ func (q *Queries) InsertHostedPaymentIntent(
 // ─────────────────────────────────────────────────────────────────────────────
 
 const getPaymentIntentByID = `-- name: GetPaymentIntentByID :one
-SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
        state, sca_redirect_url, client_secret, failure_code, failure_message,
        authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
        created_at, updated_at
@@ -226,7 +231,7 @@ func (q *Queries) GetPaymentIntentByID(ctx context.Context, id uuid.UUID) (Payme
 // ─────────────────────────────────────────────────────────────────────────────
 
 const getPaymentIntentByIDForUpdate = `-- name: GetPaymentIntentByIDForUpdate :one
-SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
        state, sca_redirect_url, client_secret, failure_code, failure_message,
        authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
        created_at, updated_at
@@ -250,7 +255,7 @@ func (q *Queries) GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUI
 // ─────────────────────────────────────────────────────────────────────────────
 
 const getPaymentIntentByProviderID = `-- name: GetPaymentIntentByProviderID :one
-SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
        state, sca_redirect_url, client_secret, failure_code, failure_message,
        authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
        created_at, updated_at
@@ -271,7 +276,7 @@ func (q *Queries) GetPaymentIntentByProviderID(ctx context.Context, providerPaym
 // ─────────────────────────────────────────────────────────────────────────────
 
 const listPaymentIntentsByCheckout = `-- name: ListPaymentIntentsByCheckout :many
-SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+SELECT id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
        state, sca_redirect_url, client_secret, failure_code, failure_message,
        authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
        created_at, updated_at
@@ -318,7 +323,7 @@ SET    state               = $2,
        provider_payment_id = COALESCE(provider_payment_id, $7),
        provider_charge_ref = COALESCE(provider_charge_ref, $8)
 WHERE  id = $1
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`

@@ -506,6 +506,8 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		return nil, refusal(http.StatusConflict, CodeAmountExceeds, "the refunds would exceed the payment",
 			map[string]any{"requested": batchTotal, "remaining": pay.Amount - already})
 	}
+	// A whole-only provider refunds the whole PAYMENT (tickets and shop goods
+	// together), so a ticket batch qualifies only when it is that whole charge.
 	if !partialOK && (already != 0 || batchTotal != pay.Amount) {
 		return nil, refusal(http.StatusUnprocessableEntity, CodePartialNotSupported,
 			"this payment provider can only refund the whole payment at once", nil)

@@ -789,7 +789,7 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 // Called by the transactional HandleApproveRefund path (feature #361) where the
 // PI row has already been locked with FOR UPDATE and passed in as pi.
 func (h *Handler) refundNeedsManualReviewWithPI(ctx context.Context, refund gen.RefundRow, pi gen.PaymentIntentRow) bool {
-	isPartial := refund.Amount > 0 && refund.Amount < pi.Amount
+	isPartial := refund.Amount > 0 && refund.Amount < pi.TicketAmount()
 	if !isPartial || pi.CheckoutSessionID == nil || h.ticketQueries == nil {
 		return false
 	}
@@ -1116,9 +1116,9 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 	// moved by this legacy route: its state follows the provider's answer
 	// and the sweep, and a webhook flipping it to failed would free its
 	// ticket for a second refund. Acknowledge, write nothing (review M3).
-	var engineRow bool
+	var engineRow, shopRow bool
 	if err := h.refundQueries.DB().QueryRow(ctx,
-		`SELECT provider IS NOT NULL FROM refunds WHERE id = $1`, refund.ID).Scan(&engineRow); err != nil {
+		`SELECT provider IS NOT NULL, shop_order_id IS NOT NULL FROM refunds WHERE id = $1`, refund.ID).Scan(&engineRow, &shopRow); err != nil {
 		h.logger.Error("refund_webhook: engine check failed",
 			slog.String("refund_id", refundID.String()),
 			slog.String("error", err.Error()),
@@ -1227,8 +1227,10 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 				slog.String("payment_intent_id", updated.PaymentIntentID.String()),
 				slog.String("error", piErr.Error()),
 			)
-		} else if pi.CheckoutSessionID != nil {
-			if updated.Amount < pi.Amount {
+		} else if pi.CheckoutSessionID != nil && !shopRow {
+			// A shop-order refund returns goods money: it never cancels or
+			// holds the tickets of the same payment.
+			if updated.Amount < pi.TicketAmount() {
 				h.applyPartialInboundRefundHold(ctx, updated, *pi.CheckoutSessionID)
 			} else {
 				h.applyFullInboundRefundCancellation(ctx, updated, *pi.CheckoutSessionID)
