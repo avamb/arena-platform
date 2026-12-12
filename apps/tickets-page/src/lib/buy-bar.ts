@@ -14,8 +14,8 @@ import { t } from './i18n.ts';
 const ROOT_MARGIN = '0px 0px -30% 0px';
 
 /** Attributes the widget sets on its host while the checkout or the full screen
- * seat map is open. */
-const BUSY_ATTRIBUTES = ['data-cart-open', 'data-map-expanded'];
+ * seat map is open, or when the date is cancelled and there is nothing to buy. */
+const BUSY_ATTRIBUTES = ['data-cart-open', 'data-map-expanded', 'data-sales-closed'];
 
 let teardown: (() => void) | null = null;
 

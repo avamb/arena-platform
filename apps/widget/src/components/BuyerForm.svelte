@@ -24,6 +24,7 @@
     type BuyerFieldConfig,
     type BuyerFormValues,
     type BuyerFormErrors,
+    type BuyerDraft,
   } from '../lib/checkout.js';
   import {
     consentRequired,
@@ -68,6 +69,11 @@
     onSubmit: (values: BuyerFormValues) => void;
     /** Called with the new value whenever the buyer edits the e-mail field. */
     onEmailChange?: (email: string) => void;
+    /**
+     * The widget's memory of this form: read once when the form opens, written
+     * as the buyer types, so closing the cart or going back keeps the fields.
+     */
+    draft?: BuyerDraft | null;
   }
 
   const {
@@ -83,13 +89,14 @@
     onMarketingChange,
     onSubmit,
     onEmailChange,
+    draft = null,
   }: Props = $props();
 
   // Spec 51-1: the mailing tick is never pre-ticked and never required.
   const offersMarketing = $derived(marketingOffered(marketing));
   const marketingWords = $derived(getMarketingStrings(locale));
   const marketingText = $derived(marketingLabel(marketing, locale, marketingDiscountUsed));
-  let marketingAccepted = $state(false);
+  let marketingAccepted = $state(draft?.marketing ?? false);
   // The pay button names the price with the tick's discount: tell the sheet.
   // The tick is gone once the form is (back to the cart), so say that too.
   $effect(() => {
@@ -105,16 +112,25 @@
   const consentParts = $derived(consentSegments(locale, consent?.seller_legal_name));
   const termsHref = $derived(safeConsentUrl(consent?.terms_url));
   const privacyHref = $derived(safeConsentUrl(consent?.privacy_url));
-  let consentAccepted = $state(false);
+  let consentAccepted = $state(draft?.consent ?? false);
   const payWaitsForConsent = $derived(consentPayBlocked(needsConsent, consentAccepted));
 
   const t = $derived(getCheckoutI18n(locale));
   const commit = $derived(getPaymentCommitStrings(locale));
 
   // Form values
-  let email = $state('');
-  let name = $state('');
-  let phone = $state('');
+  let email = $state(draft?.email ?? '');
+  let name = $state(draft?.name ?? '');
+  let phone = $state(draft?.phone ?? '');
+  // Keep the widget's draft in step with the fields (it outlives this form).
+  $effect(() => {
+    if (!draft) return;
+    draft.email = email;
+    draft.name = name;
+    draft.phone = phone;
+    draft.consent = consentAccepted;
+    draft.marketing = marketingAccepted;
+  });
 
   // Errors shown after first submit attempt
   let errors = $state<BuyerFormErrors>({});
