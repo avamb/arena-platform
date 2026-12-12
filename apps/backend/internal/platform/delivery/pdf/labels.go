@@ -2,8 +2,9 @@
 // footer wording, and the month/weekday name tables the printed date is
 // built from.
 //
-// Every table below is a port of the production PHP renderer the owner has
-// been shipping from the Lampyris / Vino&Co WordPress sites
+// Every table below (except "he", written for arena) is a port of the
+// production PHP renderer the owner has been shipping from the Lampyris /
+// Vino&Co WordPress sites
 // (bil24-ticket-mailer: includes/class-btm-renderer.php, Btm_Renderer::strings()
 // and ::format_show_time()). It is deliberately a VERBATIM port — those
 // strings have been read by real buyers for months, so this package does not
@@ -50,6 +51,24 @@ type ticketStrings struct {
 	// Invitation is printed in the Price cell of a complimentary ticket instead
 	// of a price (U-3): the same ticket, only the price is the word.
 	Invitation string
+	// RTL lays the page out right to left (see bidi.go for the text itself).
+	RTL bool
+}
+
+// align is the cell alignment of the page's flowing text.
+func (s ticketStrings) align() string {
+	if s.RTL {
+		return "R"
+	}
+	return "L"
+}
+
+// dir is the base direction of the strings the page composes itself.
+func (s ticketStrings) dir() textDir {
+	if s.RTL {
+		return dirRTL
+	}
+	return dirLTR
 }
 
 // ticketStringsByLocale holds one entry per locale the ported table covers.
@@ -227,6 +246,20 @@ var ticketStringsByLocale = map[string]ticketStrings{
 		Directions: "Reittiohjeet",
 		Invitation: "Kutsu",
 	},
+	// Hebrew follows the wording of the e-mail letters (delivery/templates).
+	"he": {
+		Category: "קטגוריה", Seat: "מקום", Price: "מחיר",
+		RowWord: "שורה", SeatWord: "מקום",
+		TicketNo: "כרטיס מס׳", Order: "הזמנה", Organizer: "מארגן",
+		KeepNote:   "הציגו את קוד ה-QR בכניסה. אין לפרסם את הכרטיס בפומבי.",
+		Holder:     "בעל הכרטיס",
+		Contact:    "יצירת קשר",
+		NotFiscal:  "מסמך זה אינו חשבונית מס או קבלה.",
+		Doors:      "פתיחת דלתות",
+		Directions: "הוראות הגעה",
+		Invitation: "הזמנה",
+		RTL:        true,
+	},
 }
 
 // DefaultLocale is the label language used when Ticket.Locale is empty or
@@ -242,7 +275,7 @@ const DefaultLocale = "en"
 // package localizes the e-mail BODY and supports a different list with
 // different fallback rules. A locale valid for one is not automatically
 // valid for the other, and pretending otherwise has bitten this code before.
-var SupportedLocales = []string{"en", "ru", "cs", "es", "de", "fr", "it", "pl", "uk", "hu", "et", "lv", "lt", "fi"}
+var SupportedLocales = []string{"en", "ru", "cs", "es", "de", "fr", "it", "pl", "uk", "hu", "et", "lv", "lt", "fi", "he"}
 
 // normalizeLocale lowercases, trims, and strips any region/script subtag
 // ("ru-RU" -> "ru"). BCP-47 hyphen form only, which is what
@@ -299,6 +332,8 @@ var monthNames = map[string][12]string{
 	"lv": {"janvāris", "februāris", "marts", "aprīlis", "maijs", "jūnijs", "jūlijs", "augusts", "septembris", "oktobris", "novembris", "decembris"},
 	"lt": {"sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio", "liepos", "rugpjūčio", "rugsėjo", "spalio", "lapkričio", "gruodžio"},
 	"fi": {"tammikuuta", "helmikuuta", "maaliskuuta", "huhtikuuta", "toukokuuta", "kesäkuuta", "heinäkuuta", "elokuuta", "syyskuuta", "lokakuuta", "marraskuuta", "joulukuuta"},
+	// Hebrew dates carry the prefix "in" on the month ("5 בדצמבר 2026").
+	"he": {"בינואר", "בפברואר", "במרץ", "באפריל", "במאי", "ביוני", "ביולי", "באוגוסט", "בספטמבר", "באוקטובר", "בנובמבר", "בדצמבר"},
 }
 
 // weekdayNames is indexed by time.Weekday (Sunday == 0), matching both the
@@ -318,6 +353,7 @@ var weekdayNames = map[string][7]string{
 	"lv": {"svētdiena", "pirmdiena", "otrdiena", "trešdiena", "ceturtdiena", "piektdiena", "sestdiena"},
 	"lt": {"sekmadienis", "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis"},
 	"fi": {"sunnuntai", "maanantai", "tiistai", "keskiviikko", "torstai", "perjantai", "lauantai"},
+	"he": {"יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "שבת"},
 }
 
 // dateJoinPatterns overrides how day / month / year join for the locales

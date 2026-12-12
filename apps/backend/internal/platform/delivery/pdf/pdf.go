@@ -64,6 +64,11 @@
 // organizer/buyer data and are never translated, which is why the font needs
 // broad Unicode coverage independently of the locale.
 //
+// Right-to-left text is reordered into visual order before it is drawn
+// (bidi.go), whatever the locale. The "he" locale also mirrors the page: text
+// right-aligned, poster on the right, info cells from the right. The footer and
+// the codes stay centred.
+//
 // # Graceful degradation
 //
 // Both of the first live clients have neither an organizer logo nor an event
