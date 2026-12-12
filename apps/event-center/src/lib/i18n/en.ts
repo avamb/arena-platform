@@ -1384,7 +1384,7 @@ export const en = {
   "categories.addon.clearedDone": "Done: the category is a main one again.",
   "categories.goods.set": "Goods, does not admit",
   "categories.goods.clear": "Make it an entry ticket again",
-  "categories.goods.hint": "Mark goods sold as a category, for example a bottle of wine. The buyer gets a ticket with a barcode, and you hand over the goods by it. The ticket does not open the gate and is not on the guest list.",
+  "categories.goods.hint": "Mark goods sold as a category. The buyer gets a ticket with a barcode, and you hand over the goods by it. The ticket does not open the gate and is not on the guest list.",
   "categories.goods.isHint": "These are goods: the ticket does not admit. Hand over the goods by its barcode. It is not sent to MACS as an entry ticket and is not on the guest list.",
   "categories.goods.confirm": "{count} sold tickets of «{name}» do not admit after this change.",
   "categories.goods.confirmMacs": "Tickets already sent to MACS stay there: the MACS operator must strike them by hand. They are in the revoked list of the MACS export.",
