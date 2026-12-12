@@ -32,7 +32,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   `q.freezeAfter(n)` (`worker_jobs_persistence_test.go`) and `q.thaw()` before
   the next worker starts. To reproduce such a race, temporarily add a
   `time.Sleep` to `inMemoryQueue.MarkDone`; `go test -race` needs cgo, which
-  this Windows host lacks, so run it in `golang:1.26.9` via docker.
+  this Windows host lacks, so run it in `golang:1.26.12` via docker.
 - **Windows file locking**: On this Windows host, tests that call
   `LocalStorage.Get` (which opens an `*os.File`) must explicitly `Close()` the
   body before calling `Delete()` — Windows refuses to delete open files. Linux
