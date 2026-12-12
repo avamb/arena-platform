@@ -363,6 +363,10 @@ func apply(ctx context.Context, tx pgx.Tx) error {
 	if err := applyVIPOrder(ctx, tx); err != nil {
 		return err
 	}
+	// Spec 71: the shop module and products for the "Shop at the event" twin test (shop_offers_fixture.go).
+	if err := applyShopOffersFixture(ctx, tx); err != nil {
+		return err
+	}
 	// M2: the door-scans twin test's rows (scans_fixture.go).
 	return applyScansFixture(ctx, tx)
 }

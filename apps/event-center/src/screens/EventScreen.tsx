@@ -1,6 +1,7 @@
 import { EventSalesSwitch } from "@/components/EventSalesSwitch";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useEffect, useState, type ReactNode } from "react";
+import { useMe } from "@/lib/auth";
 import { ScreenHelp } from "@/components/ScreenHelp";
 import { EventSection, ScrollToAnchor, useSectionState } from "@/components/EventSection";
 import { eventCardLayout, isAction, sectionForAnchor, type ActionId, type ItemId, type ItemRights } from "@/lib/eventActions";
@@ -20,6 +21,9 @@ import { isExternalSession } from "@/lib/externalSale";
 import { EventStatusBlock } from "@/components/EventStatusBlock";
 import { EventPoster } from "@/components/EventPoster";
 import { EmailNoteSection } from "@/components/EmailNoteSection";
+import { EventShopOffersSection } from "@/components/EventShopOffersSection";
+import { canShowShopOffers } from "@/lib/eventShop";
+import { shopModeFor } from "@/lib/shopModule";
 import { ReferralSection } from "@/components/ReferralSection";
 import { canManageReferral, canViewReferral } from "@/lib/referral";
 import { MaterialsSection } from "@/components/materials/MaterialsSection";
@@ -97,6 +101,8 @@ export function EventScreen() {
   useEffect(() => {
     if (canEdit) flow.mark("open");
   }, [flow, canEdit]);
+  const me = useMe();
+  const shopMode = shopModeFor(me.data?.organization_memberships, orgId);
   const events = useEventsList(orgId);
   const hash = useRouterState({ select: (s) => s.location.hash });
   const sectionState = useSectionState(hash);
@@ -171,6 +177,8 @@ export function EventScreen() {
     materials: true,
     emailNote: access.can("event.update"),
     referral: canViewReferral(access.can),
+    // Spec 71: the shop products sold with the tickets. Needs the shop module and the right to read the shop.
+    shopOffers: canShowShopOffers(access.can, shopMode),
     status: hasStatus || moved !== null,
   };
   const layout = eventCardLayout(event, rights, moved ?? event);
@@ -276,6 +284,8 @@ export function EventScreen() {
         );
       case "pageStats":
         return <PageStats orgId={orgId} eventId={eventId} />;
+      case "shopOffers":
+        return <EventShopOffersSection key={`shopOffers:${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />;
       case "poster":
         return (
           <EventPoster

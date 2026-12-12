@@ -7948,6 +7948,138 @@ other = "⚠️ This change was possibly not made in the bot: on the web seat ma
 
 ["bot.sk.undo_do_btn"]
 other = "↩️ Yes, undo ({{.Count}})"
+
+["bot.eo.btn"]
+other = "🛍 Shop at the event"
+
+["bot.eo.title"]
+other = "🛍 <b>Shop at the event</b>"
+
+["bot.eo.about"]
+other = "Buyers add these products to their tickets and pay once. They pick the products up at the event."
+
+["bot.eo.empty"]
+other = "The list is empty. Press «Add product»."
+
+["bot.eo.offer"]
+other = "<b>{{.N}}. {{.Title}}</b>\n{{.Price}}"
+
+["bot.eo.offer_label"]
+other = "Buttons of a product"
+
+["bot.eo.price_from"]
+other = "from {{.Price}}"
+
+["bot.eo.limit_line"]
+other = "Up to {{.Limit}} in one order"
+
+["bot.eo.cutoff_line"]
+other = "Sales stop {{.Value}} before the start"
+
+["bot.eo.dur_min"]
+other = "{{.N}} min"
+
+["bot.eo.dur_h"]
+other = "{{.N}} h"
+
+["bot.eo.dur_d"]
+other = "{{.N}} d"
+
+["bot.eo.r_module_closed"]
+other = "⚠️ Not on sale: the Shop module is not connected."
+
+["bot.eo.r_shop_disabled"]
+other = "⚠️ Not on sale: the shop is closed. Open it in the Shop section."
+
+["bot.eo.r_currency_mismatch"]
+other = "⚠️ Not on sale: the shop currency differs from the currency of this event."
+
+["bot.eo.r_product_archived"]
+other = "⚠️ Not on sale: the product is archived or not active."
+
+["bot.eo.r_product_not_physical"]
+other = "⚠️ Not on sale: only physical products can be picked up at an event."
+
+["bot.eo.r_out_of_stock"]
+other = "⚠️ Not on sale: the product is out of stock."
+
+["bot.eo.r_other"]
+other = "⚠️ Not on sale now."
+
+["bot.eo.add_btn"]
+other = "➕ Add product"
+
+["bot.eo.limit_btn"]
+other = "{{.N}}: limit"
+
+["bot.eo.cutoff_btn"]
+other = "{{.N}}: sales stop"
+
+["bot.eo.remove_btn"]
+other = "{{.N}}: remove"
+
+["bot.eo.add_title"]
+other = "Pick a product to add. Page {{.Page}} of {{.Pages}}."
+
+["bot.eo.add_none"]
+other = "The shop has no active physical products to add. First add a product to the shop, or make one active."
+
+["bot.eo.next_btn"]
+other = "Next"
+
+["bot.eo.prev_btn"]
+other = "Previous"
+
+["bot.eo.limit_ask"]
+other = "How many units of «{{.Title}}» may one order hold?"
+
+["bot.eo.cutoff_ask"]
+other = "How long before the start do sales of «{{.Title}}» stop? The shop needs this time to bring the product to the venue."
+
+["bot.eo.to_list_btn"]
+other = "To the list"
+
+["bot.eo.added"]
+other = "✅ Product added."
+
+["bot.eo.removed"]
+other = "✅ Product removed."
+
+["bot.eo.limit_set"]
+other = "✅ Limit saved."
+
+["bot.eo.cutoff_set"]
+other = "✅ Sales stop time saved."
+
+["bot.eo.changed"]
+other = "Someone changed this list while you worked. The list below is up to date. Your change is not saved. Please make it again."
+
+["bot.eo.not_allowed"]
+other = "This product cannot be offered. Only active physical products of your shop can. Nothing is saved."
+
+["bot.eo.currency_mismatch"]
+other = "The shop currency differs from the currency of this event. Nothing is saved."
+
+["bot.eo.too_many"]
+other = "The list is full. Remove a product first, then add the new one."
+
+["bot.eo.gone"]
+other = "This product is no longer in the list. The list below is up to date."
+
+["bot.eo.no_module"]
+other = "The Shop module is not connected for this organization, so the event has no shop. Connect the module, then come back."
+
+["bot.eo.save_failed"]
+other = "We could not save the list. Nothing was changed. Open the list and try again."
+
+["bot.hp.i.gs.shop"]
+other = "Opens the products the event sells with its tickets. You can add and remove products and set the limit and the sales stop time."
+
+["bot.hp.i.eo.add"]
+other = "Adds a product of your shop to the event."
+
+["bot.hp.i.eo.offer"]
+other = "Under each product there are three buttons: the limit per order, the time sales stop before the start, and removal. The number is the number of the product in the text."
 ["bot.scan.ctrl_btn"]
 other = "🛂 Controllers"
 

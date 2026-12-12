@@ -460,6 +460,16 @@ const (
 	EventItemVisibilityUnlisted EventItemVisibility = "unlisted"
 )
 
+// Defines values for EventShopOfferUnsellableReason.
+const (
+	CurrencyMismatch   EventShopOfferUnsellableReason = "currency_mismatch"
+	ModuleClosed       EventShopOfferUnsellableReason = "module_closed"
+	OutOfStock         EventShopOfferUnsellableReason = "out_of_stock"
+	ProductArchived    EventShopOfferUnsellableReason = "product_archived"
+	ProductNotPhysical EventShopOfferUnsellableReason = "product_not_physical"
+	ShopDisabled       EventShopOfferUnsellableReason = "shop_disabled"
+)
+
 // Defines values for GettingStartedStepKey.
 const (
 	GettingStartedStepKeyEvent     GettingStartedStepKey = "event"
@@ -9577,6 +9587,112 @@ type EventSalesSummaryList struct {
 	Items []EventSalesSummary `json:"items"`
 }
 
+// EventShopOffer One product the event offers in its ticket cart.
+type EventShopOffer struct {
+	// CutoffMinutes How many minutes before each session starts the product stops selling for that session (0-43200).
+	CutoffMinutes int32 `json:"cutoff_minutes"`
+
+	// MaxPerOrder How many units of the product one order may hold (1-99).
+	MaxPerOrder int32 `json:"max_per_order"`
+
+	// Position Display order, from 0.
+	Position int32 `json:"position"`
+
+	// Product The product's card.
+	Product EventShopOfferProduct `json:"product"`
+
+	// ProductId The shop product.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// Sellable True when the offer can sell now (`unsellable_reason` is null).
+	Sellable bool `json:"sellable"`
+
+	// UnsellableReason Why the offer cannot sell now, null when it can: `module_closed` (the shop
+	// module is not connected today), `shop_disabled` (the storefront is closed),
+	// `currency_mismatch` (a session of the event is sold in another currency),
+	// `product_archived` (the product is archived, a draft or deleted),
+	// `product_not_physical` (the product is digital or a service), `out_of_stock`
+	// (no variant has stock). The first reason that applies, in this order.
+	UnsellableReason *EventShopOfferUnsellableReason `json:"unsellable_reason"`
+
+	// Variants The product's live variants in order.
+	Variants []EventShopOfferVariant `json:"variants"`
+}
+
+// EventShopOfferUnsellableReason Why the offer cannot sell now, null when it can: `module_closed` (the shop
+// module is not connected today), `shop_disabled` (the storefront is closed),
+// `currency_mismatch` (a session of the event is sold in another currency),
+// `product_archived` (the product is archived, a draft or deleted),
+// `product_not_physical` (the product is digital or a service), `out_of_stock`
+// (no variant has stock). The first reason that applies, in this order.
+type EventShopOfferUnsellableReason string
+
+// EventShopOfferInput One offer of a replace request.
+type EventShopOfferInput struct {
+	// CutoffMinutes Minutes before each session starts when the product stops selling, 0-43200 (30 days); absent or null is 1440 (24 hours).
+	CutoffMinutes *int `json:"cutoff_minutes"`
+
+	// MaxPerOrder Units of the product one order may hold, 1-99; absent or null is 6.
+	MaxPerOrder *int `json:"max_per_order"`
+
+	// ProductId An active physical product of the organization's shop.
+	ProductId openapi_types.UUID `json:"product_id"`
+}
+
+// EventShopOfferProduct The card of an offered product.
+type EventShopOfferProduct struct {
+	// Image Signed URL of the product's first picture, null when it has none.
+	Image *string `json:"image"`
+
+	// Kind `physical`, `digital` or `service`.
+	Kind string `json:"kind"`
+
+	// Slug Storefront address of the product.
+	Slug string `json:"slug"`
+
+	// Status `draft`, `active` or `archived` (a deleted product reads `archived`).
+	Status string `json:"status"`
+
+	// Title Product title.
+	Title string `json:"title"`
+}
+
+// EventShopOfferVariant A variant of an offered product.
+type EventShopOfferVariant struct {
+	// Available What the variant can still sell (stock minus pending holds); -1 when it does not track stock.
+	Available int `json:"available"`
+
+	// Id The variant.
+	Id openapi_types.UUID `json:"id"`
+
+	// PriceMinor Price in minor units of the shop's currency.
+	PriceMinor int64 `json:"price_minor"`
+
+	// Title Variant title.
+	Title string `json:"title"`
+}
+
+// EventShopOffers The shop products an event sells with its tickets (spec 71), as the organizer sees them.
+type EventShopOffers struct {
+	// Currency The shop's currency (ISO 4217); variant prices are in its minor units.
+	Currency string `json:"currency"`
+
+	// Offers The offers in display order; `[]` when none.
+	Offers []EventShopOffer `json:"offers"`
+
+	// Version Opaque version of the list (also the `ETag`); send it back in `If-Match` to change the list. `"0.0"` for an empty list.
+	Version string `json:"version"`
+}
+
+// EventShopOffersReplaceRequest The complete offers list of an event.
+type EventShopOffersReplaceRequest struct {
+	// Offers The offers in display order (the array order is the position); `[]` removes every offer.
+	Offers []EventShopOfferInput `json:"offers"`
+
+	// Version The list's version the editor loaded, used when the `If-Match` header is absent.
+	Version *string `json:"version"`
+}
+
 // EventSummary The session summary over every session of an event (EC-06): the same
 // places, categories, money, orders, tickets, door count, refunds,
 // promo codes and invitations as totals, plus one entry per session
@@ -17697,6 +17813,66 @@ type PublicSaleSubscriptionRequest struct {
 	// PageUrl The absolute http(s) page the buyer subscribed on. Kept only when
 	// its origin is on the return-URL allow-list; the letters link to it.
 	PageUrl *string `json:"page_url,omitempty"`
+}
+
+// PublicShopOfferItem A product a buyer may add to the ticket cart.
+type PublicShopOfferItem struct {
+	// Description Short plain-text description (up to 300 characters), "" when none.
+	Description string `json:"description"`
+
+	// ImageUrl URL of the product's first picture at 640 pixels wide (`/v1/media-files/{id}?w=640`, signed), null when it has none.
+	ImageUrl *string `json:"image_url"`
+
+	// MaxPerOrder How many units of the product one order may hold.
+	MaxPerOrder int32 `json:"max_per_order"`
+
+	// ProductId The shop product.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// Sessions The sessions of the event this product can be ordered for now (the goods are handed over at the session); never empty.
+	Sessions []PublicShopOfferSession `json:"sessions"`
+
+	// Title Product title.
+	Title string `json:"title"`
+
+	// Variants The variants that have stock, in order; never empty.
+	Variants []PublicShopOfferVariant `json:"variants"`
+}
+
+// PublicShopOfferSession A session a product can still be ordered for.
+type PublicShopOfferSession struct {
+	// OrderUntil The last moment the product can be ordered for this session (its start minus the offer's cutoff).
+	OrderUntil time.Time `json:"order_until"`
+
+	// SessionId The session.
+	SessionId openapi_types.UUID `json:"session_id"`
+}
+
+// PublicShopOfferVariant A variant a buyer may pick.
+type PublicShopOfferVariant struct {
+	// Available Units left, 1-10; 10 means "10 or more" (the exact stock is never shown).
+	Available int `json:"available"`
+
+	// Id The variant.
+	Id openapi_types.UUID `json:"id"`
+
+	// PriceMinor Price in minor units of `currency`.
+	PriceMinor int64 `json:"price_minor"`
+
+	// Title Variant title.
+	Title string `json:"title"`
+}
+
+// PublicShopOffers The goods a buyer may add to the ticket cart of an event (spec 71).
+type PublicShopOffers struct {
+	// AgeGateMinAge The shop's age gate (the buyer confirms this age before buying goods), null for none.
+	AgeGateMinAge *int `json:"age_gate_min_age"`
+
+	// Currency Currency of the prices (ISO 4217), the currency of the event's tickets.
+	Currency string `json:"currency"`
+
+	// Items The products in display order; never empty (the block is null instead).
+	Items []PublicShopOfferItem `json:"items"`
 }
 
 // PublicTermsResponse The organizer's terms of sale rendered for one seller, channel, event and language (P3a).
@@ -28258,6 +28434,12 @@ type GetSessionMACSExportParamsDownload string
 // GetSessionMACSExportParamsTickets defines parameters for GetSessionMACSExport.
 type GetSessionMACSExportParamsTickets string
 
+// ReplaceEventShopOffersParams defines parameters for ReplaceEventShopOffers.
+type ReplaceEventShopOffersParams struct {
+	// IfMatch The `version` (or `ETag`) of the list the editor loaded. Required unless the body carries `version`.
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
 // CreateEventArtistJSONBody defines parameters for CreateEventArtist.
 type CreateEventArtistJSONBody struct {
 	// Bio Optional short biography.
@@ -29787,6 +29969,9 @@ type UpdateTicketTierJSONRequestBody = UpdateTicketTierRequest
 
 // PutTierPriceScheduleJSONRequestBody defines body for PutTierPriceSchedule for application/json ContentType.
 type PutTierPriceScheduleJSONRequestBody = PutTierPriceScheduleRequest
+
+// ReplaceEventShopOffersJSONRequestBody defines body for ReplaceEventShopOffers for application/json ContentType.
+type ReplaceEventShopOffersJSONRequestBody = EventShopOffersReplaceRequest
 
 // RequestEventMachineTranslationJSONRequestBody defines body for RequestEventMachineTranslation for application/json ContentType.
 type RequestEventMachineTranslationJSONRequestBody = MachineTranslateRequest

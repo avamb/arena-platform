@@ -6,7 +6,8 @@
  * The card has five sections, the same names and the same order as the Telegram bot's event card:
  *
  * - "link": the link and the QR code for buyers;
- * - "sales": orders, sales CSV, guest list, funnel, the totals and the page statistics;
+ * - "sales": orders, sales CSV, guest list, funnel, the totals, the page statistics and the shop products sold with
+ *   the tickets;
  * - "edit": edit, translations, poster, sessions (with the sales state), the sales page materials, the sample ticket and the
  *   text in the e-mail;
  * - "promo": promo codes, free tickets, the links of this event and "Refer a friend";
@@ -24,7 +25,7 @@ export type SectionId = "link" | "sales" | "edit" | "promo" | "more";
 export type ActionId = "edit" | "translations" | "sample" | "orders" | "csv" | "guests" | "funnel" | "qr" | "promo" | "invitations" | "links";
 
 /** A block of the page that is not a button. "status" is the status block: its lines come from `eventStatus.ts`. */
-export type BlockId = "totals" | "pageStats" | "poster" | "sessions" | "salesSwitch" | "materials" | "emailNote" | "referral" | "status";
+export type BlockId = "totals" | "pageStats" | "poster" | "sessions" | "salesSwitch" | "materials" | "emailNote" | "referral" | "shopOffers" | "status";
 
 export type ItemId = ActionId | BlockId;
 
@@ -49,7 +50,7 @@ export const SECTION_IDS: readonly SectionId[] = ["link", "sales", "edit", "prom
 
 const SECTION_ITEMS: Record<SectionId, readonly ItemId[]> = {
   link: ["qr"],
-  sales: ["orders", "csv", "guests", "funnel", "totals", "pageStats"],
+  sales: ["orders", "csv", "guests", "funnel", "totals", "pageStats", "shopOffers"],
   edit: ["edit", "translations", "poster", "sessions", "salesSwitch", "materials", "sample", "emailNote"],
   promo: ["promo", "invitations", "links", "referral"],
   more: ["status"],
