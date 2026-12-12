@@ -1384,7 +1384,7 @@ export const es: Record<MessageKey, string> = {
   "categories.addon.clearedDone": "Hecho: la categoría vuelve a ser principal.",
   "categories.goods.set": "Producto, sin entrada",
   "categories.goods.clear": "Volver a ser entrada",
-  "categories.goods.hint": "Marca un producto que se vende como categoría, por ejemplo una botella de vino. El comprador recibe una entrada con código de barras y con ella le entregas el producto. Esa entrada no da acceso y no está en la lista de invitados.",
+  "categories.goods.hint": "Marca un producto que se vende como categoría. El comprador recibe una entrada con código de barras y con ella le entregas el producto. Esa entrada no da acceso y no está en la lista de invitados.",
   "categories.goods.isHint": "Es un producto: la entrada no da acceso. Entrega el producto con su código de barras. No se envía a MACS como entrada y no está en la lista de invitados.",
   "categories.goods.confirm": "{count} entradas vendidas de «{name}» no dan acceso después de este cambio.",
   "categories.goods.confirmMacs": "Las entradas que ya se enviaron a MACS siguen allí: el operador de MACS debe tacharlas a mano. Están en la lista de revocadas de la exportación de MACS.",
