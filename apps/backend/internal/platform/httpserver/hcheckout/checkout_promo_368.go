@@ -102,6 +102,15 @@ func (h *Handler) completeCheckoutWithPromoTx(
 
 	txQ := gen.New(tx)
 
+	// Lock the reservation before the checkout row is updated, in the order
+	// the reservation sweep takes them (reservation, then checkout_sessions).
+	// convertReservationInTx below takes the same lock again. The error is
+	// not wrapped: a pgx.ErrNoRows from completeFn means 409, a missing
+	// reservation does not.
+	if _, err := txQ.LockReservationForUpdate(ctx, reservationID); err != nil {
+		return gen.CheckoutSessionRow{}, fmt.Errorf("completeCheckoutWithPromoTx: lock reservation %s: %v", reservationID, err)
+	}
+
 	// ── Promo code enforcement (only when a promo code was applied) ───────────
 	var (
 		promoFound bool
