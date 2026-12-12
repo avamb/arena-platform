@@ -16,7 +16,15 @@ export interface ShopOffer {
 }
 
 export interface ShopOffers {
+  title?: string | null;
   age_gate_min_age: number | null;
   currency: string;
   items: ShopOffer[];
+}
+
+export interface ShopCartLine {
+  variantId: string;
+  title: string;
+  qty: number;
+  unitPrice: number;
 }

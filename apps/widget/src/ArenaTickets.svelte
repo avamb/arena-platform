@@ -34,7 +34,7 @@
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
   import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
-  import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse } from './lib/checkout.js';
+  import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse, CheckoutShopItemsResponse, PublicShopItem } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
   import { cartTotal } from './lib/cart.js';
   import {
@@ -104,6 +104,8 @@
   import CartSheet from './components/CartSheet.svelte';
   import ShopStep from './shopStep/ShopStep.svelte';
   import type { ShopOffers } from './shopStep/types.js';
+  import { offersForSession, replaceShopItems, shopCartLines, shopEditAfterRefusal, stockLimits, type ShopEdit } from './shopStep/shopCart.js';
+  import { getShopStepStrings } from './lib/shopStepI18n.js';
   import GaTierCard from './components/GaTierCard.svelte';
   import SaleStateNotice from './components/SaleStateNotice.svelte';
   import ExternalSaleNotice from './components/ExternalSaleNotice.svelte';
@@ -291,19 +293,31 @@
 
   let stage = $state<WidgetStage>('selecting');
   let cartSheetOpen = $state(false);
-  let shopStepOpen = $state(false);
-  let shopStepBypass = false;
-  let pendingShopBuyer: BuyerFormValues | null = null;
-  let selectedShopItems: import('./lib/checkout.js').PublicShopItem[] = [];
-  let shopAgeConfirmed = false;
+  let shopStepOffers = $state.raw<ShopOffers | null>(null);
+  let selectedShopItems = $state.raw<PublicShopItem[]>([]);
+  let shopDraftSession: string | undefined;
+  let shopQuantities = $state<Record<string, number>>({});
+  let shopAgeConfirmed = $state(false);
+  let selectedShopAgeConfirmed = false;
+  let shopStock = $state<Record<string, number>>({});
+  let shopBusy = $state(false);
+  let shopLocked = $state(false);
+  let shopEdit = $state.raw<(ShopEdit & { cartKey: string }) | null>(null);
+  let shopPrice = $state.raw<{ key: string; pricing: CheckoutShopItemsResponse['pricing'] & { discount?: number } } | null>(null);
   let shopError = $state<string | null>(null);
   const shopOffers = $derived((event as (FeedEvent & { shop_offers?: ShopOffers | null }) | null)?.shop_offers ?? null);
+  const shopStrings = $derived(getShopStepStrings(normLocale));
+  const shopLines = $derived(shopOffers ? shopCartLines(shopOffers, selectedShopItems) : []);
 
   // The host page sees the checkout as `data-cart-open` on <arena-tickets>, so it can hide
   // its own "Buy tickets" buttons with CSS alone while the buyer pays: the sheet is open, or
   // the widget has left seat selection (an inline payment step closes the sheet first).
   $effect(() => {
     if (!host) return;
+    if (shopStepOffers) {
+      host.setAttribute('data-cart-open', '');
+      return;
+    }
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
   });
@@ -711,6 +725,51 @@
     untrack(() => void marketingQuoter.refresh(ticked));
   });
 
+  const shopQuoteContext = $derived(JSON.stringify([cartKey, promo.code, marketingTicked, marketingDiscountUsedFor]));
+  const currentShopPrice = $derived(shopPrice?.key === shopQuoteContext ? shopPrice.pricing : null);
+  const shopPricePending = $derived(selectedShopItems.length > 0 && currentShopPrice === null);
+
+  $effect(() => {
+    const session = selectedSession?.id;
+    const hasTickets = cart.lines.length > 0;
+    const key = cartKey;
+    untrack(() => {
+      if (shopEdit && shopEdit.cartKey !== key) {
+        shopEdit = null;
+        shopLocked = false;
+        shopError = null;
+      }
+      if (!hasTickets || (selectedShopItems.length && selectedShopItems[0].session_id !== session)) {
+        selectedShopItems = [];
+        shopStepOffers = null;
+        shopPrice = null;
+        shopEdit = null;
+        shopError = null;
+        shopLocked = false;
+      }
+      if (!hasTickets || shopDraftSession !== session) {
+        shopDraftSession = session;
+        shopQuantities = {};
+        shopAgeConfirmed = false;
+        shopStock = {};
+      }
+    });
+  });
+
+  $effect(() => {
+    if (!cartSheetOpen || shopStepOffers || !shopPricePending || shopBusy || shopError || promo.busy) return;
+    const key = shopQuoteContext;
+    const abort = new AbortController();
+    void quoteShopItems(selectedShopItems, abort.signal).then((pricing) => {
+      if (!abort.signal.aborted && key === shopQuoteContext) shopPrice = { key, pricing };
+    }).catch((error: unknown) => {
+      if (abort.signal.aborted || key !== shopQuoteContext) return;
+      if (showShopRefusal(error)) return;
+      shopError = shopStrings.retry;
+    });
+    return () => abort.abort();
+  });
+
   // ── Seat hold on click (spec 67) ───────────────────────────────────────────
   //
   // On a seated session a click on a free seat holds it at once (lib/holds.ts).
@@ -899,6 +958,8 @@
   const prepareWanted = $derived(
     preload === 'checkout' &&
       cartSheetOpen &&
+      !shopStepOffers &&
+      selectedShopItems.length === 0 &&
       stage === 'selecting' &&
       !checkoutToken &&
       !holdView.busy &&
@@ -1313,10 +1374,28 @@
 
   // ── Cart sheet handlers ────────────────────────────────────────────────────
 
+  function availableShopOffers(): ShopOffers | null {
+    if (!selectedSession || !cart.lines.some((line) => tierById.get(line.tierId)?.is_addon !== true)) return null;
+    return offersForSession(shopOffers, selectedSession.id);
+  }
+
+  function openCheckout(): void {
+    const offers = availableShopOffers();
+    if (offers) {
+      shopStepOffers = offers;
+    } else {
+      if (!shopEdit) {
+        selectedShopItems = [];
+        shopPrice = null;
+        shopError = null;
+      }
+      openCartSheet();
+    }
+  }
+
   function openCartSheet(): void {
     cartSheetOpen = true;
     sendInitiateCheckout();
-    shopStepOpen = false;
     // WID-T2: notify host page that the cart sheet was opened (view_cart analytics).
     const sessionId = selectedSession?.id ?? '';
     dispatchWidgetEvent(host, ARENA_EVENTS.CART_OPENED, { sessionId, itemCount: cartCount });
@@ -1325,6 +1404,53 @@
   function closeCartSheet(): void {
     cartSheetOpen = false;
     noteCheckoutChange({ type: 'cart_left' });
+  }
+
+  async function quoteShopItems(items: PublicShopItem[], signal?: AbortSignal): Promise<CheckoutQuoteResponse['pricing']> {
+    if (!selectedSession) throw new Error('No session selected');
+    const payload = buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), promo.code);
+    payload.shop_items = items;
+    if (marketingTicked) {
+      payload.marketing_consent = marketingPayload(
+        selectedSession.marketing_optin, true, marketingDiscountUsedFor === selectedSession.id,
+      );
+    }
+    const timeout = AbortSignal.timeout(8000);
+    const response = await postPlainQuote(payload, signal ? AbortSignal.any([signal, timeout]) : timeout);
+    if (!Number.isSafeInteger(response.pricing?.total) || !response.pricing.currency) {
+      throw new Error('Shop quote has no total');
+    }
+    return response.pricing;
+  }
+
+  function showShopRefusal(error: unknown): boolean {
+    if (!(error instanceof ApiError)) return false;
+    switch (error.code) {
+      case 'shop.out_of_stock':
+        shopStock = { ...shopStock, ...stockLimits(error.details) };
+        shopError = shopStrings.stock;
+        break;
+      case 'checkout.shop_items_changed':
+        shopError = shopStrings.changed;
+        break;
+      case 'checkout.payment_in_progress':
+        if (!shopEdit && !selectedShopItems.length) return false;
+        shopLocked = true;
+        shopError = shopStrings.paying;
+        break;
+      case 'checkout.shop_items_without_ticket':
+      case 'checkout.shop_items_closed':
+      case 'checkout.shop_items_not_allowed':
+        shopError = shopStrings.unavailable;
+        break;
+      default:
+        return false;
+    }
+    const edit = shopEditAfterRefusal(error, shopEdit);
+    shopEdit = edit ? { ...edit, cartKey } : null;
+    shopPrice = null;
+    shopStepOffers ??= availableShopOffers() ?? shopOffers;
+    return true;
   }
 
   function handleRemoveLine(idx: number): void {
@@ -1430,19 +1556,7 @@
   }
 
   async function handleCheckout(values: BuyerFormValues): Promise<void> {
-    if (!selectedSession || !normFeedToken) return;
-    if (!shopStepBypass) {
-      // A choice made for an earlier attempt must not ride along unasked.
-      selectedShopItems = [];
-      shopAgeConfirmed = false;
-      if (shopOffers?.items.some((offer) => offer.sessions.some((s) => s.session_id === selectedSession?.id))) {
-        pendingShopBuyer = values;
-        shopError = null;
-        shopStepOpen = true;
-        return;
-      }
-    }
-    shopStepBypass = false;
+    if (!selectedSession || !normFeedToken || shopPricePending || shopLocked || shopStepOffers) return;
     // preload-payment="checkout": a prepared checkout is used when it can be;
     // otherwise (or after any failure) the classic path below runs unchanged.
     if (preload === 'checkout' && selectedShopItems.length === 0) {
@@ -1482,7 +1596,7 @@
       );
       if (selectedShopItems.length) {
         payload.shop_items = selectedShopItems;
-        payload.age_confirmed = shopAgeConfirmed;
+        payload.age_confirmed = selectedShopAgeConfirmed;
       }
       // Where the hosted payment page returns the buyer. Origin + pathname
       // only — the backend appends `?checkout_token=…` itself, which is what
@@ -1576,16 +1690,28 @@
     }
   }
 
-  function finishShopStep(items: import('./lib/checkout.js').PublicShopItem[], ageConfirmed: boolean): void {
-    const values = pendingShopBuyer;
-    if (!values) return;
-    selectedShopItems = items;
-    shopAgeConfirmed = ageConfirmed;
-    shopError = null;
-    shopStepOpen = false;
-    pendingShopBuyer = null;
-    shopStepBypass = true;
-    void handleCheckout(values);
+  async function finishShopStep(items: PublicShopItem[], ageConfirmed: boolean): Promise<void> {
+    if (shopBusy || shopLocked || !shopStepOffers) return;
+    const key = shopQuoteContext;
+    shopBusy = true;
+    try {
+      const edit = shopEdit;
+      const replacement = edit ? await replaceShopItems(edit, items, ageConfirmed, resolvedApiBase) : null;
+      if (edit && shopEdit === edit && replacement) shopEdit = { ...edit, version: replacement.lines_version };
+      const pricing = replacement?.pricing ?? (items.length ? await quoteShopItems(items) : null);
+      if (key !== shopQuoteContext || !shopStepOffers) return;
+      selectedShopItems = items;
+      selectedShopAgeConfirmed = ageConfirmed;
+      shopQuantities = Object.fromEntries(items.map((item) => [item.variant_id, item.qty]));
+      shopPrice = pricing ? { key, pricing } : null;
+      shopError = null;
+      shopStepOffers = null;
+      if (!cartSheetOpen) openCartSheet();
+    } catch (error) {
+      if (key === shopQuoteContext && !showShopRefusal(error)) shopError = shopStrings.retry;
+    } finally {
+      shopBusy = false;
+    }
   }
 
   /** The sheet's message after checkout/start (or the prepared attach) refused. */
@@ -1613,13 +1739,8 @@
         );
         promoCtl.drop();
         forgetPromoFromLink();
-      } else if (err instanceof ApiError && ['shop.out_of_stock', 'checkout.shop_items_changed', 'checkout.payment_in_progress', 'checkout.shop_items_without_ticket', 'checkout.shop_items_closed', 'checkout.shop_items_not_allowed'].includes(err.code ?? '')) {
+      } else if (showShopRefusal(err)) {
         conflictKeys = new Set();
-        shopError = normLocale === 'ru'
-          ? 'Товар недоступен или корзина изменилась. Уберите товар или измените количество и продолжите.'
-          : 'A shop item is unavailable or the cart changed. Remove it or change the quantity, then continue.';
-        pendingShopBuyer = values;
-        shopStepOpen = true;
       } else if (err instanceof ApiError && consentErrorMessage(err.code, normLocale) !== null) {
         // The channel asks for the consent and the platform did not get it.
         // If the box was not on screen (the feed said "not required"), show
@@ -2071,7 +2192,7 @@
               locale={normLocale}
               onOpen={() => {
                 seatMap?.collapse();
-                openCartSheet();
+                openCheckout();
               }}
               cta={t.continue_to_payment}
             />
@@ -2141,7 +2262,7 @@
             lines={cart.lines}
             expiresAt={holdShown ? null : holdExpiresAt}
             locale={normLocale}
-            onOpen={openCartSheet}
+            onOpen={openCheckout}
             cta={t.continue_to_payment}
           />
         {/if}
@@ -2184,6 +2305,15 @@
     {#if cartSheetOpen && selectedSession}
       <CartSheet
         cart={effectiveCart}
+        covered={shopStepOffers !== null}
+        {shopLines}
+        shopPricing={currentShopPrice}
+        shopPricingPending={shopPricePending}
+        {shopLocked}
+        {shopError}
+        onEditShop={shopOffers ? () => {
+          shopStepOffers = availableShopOffers() ?? (selectedShopItems.length ? shopOffers : null);
+        } : undefined}
         {oneStep}
         buyerFields={selectedSession.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[]}
         serviceFeePercent={selectedSession.service_fee_percent}
@@ -2221,21 +2351,21 @@
         onRemoveLine={handleRemoveLine}
         onCheckout={handleCheckout}
       />
-      <!-- Over the cart sheet, which stays mounted: the typed details and any
-           later error message must survive the step. -->
-      {#if shopStepOpen && shopOffers}
-        <ShopStep
-          offers={shopOffers}
-          sessionId={selectedSession.id}
-          locale={normLocale}
-          onSubmit={finishShopStep}
-          error={shopError}
-          onBack={() => {
-            shopStepOpen = false;
-            pendingShopBuyer = null;
-          }}
-        />
-      {/if}
+    {/if}
+    {#if shopStepOffers && selectedSession}
+      <ShopStep
+        offers={shopStepOffers}
+        sessionId={selectedSession.id}
+        locale={normLocale}
+        bind:quantities={shopQuantities}
+        bind:ageConfirmed={shopAgeConfirmed}
+        stock={shopStock}
+        busy={shopBusy}
+        locked={shopLocked}
+        onSubmit={finishShopStep}
+        error={shopError}
+        onBack={() => (shopStepOffers = null)}
+      />
     {/if}
 
   {:else}
