@@ -320,12 +320,12 @@ func (h *Handler) HandleRevokeMembership(w http.ResponseWriter, r *http.Request)
 		))
 	}
 	// The owner lock is the first statement: the last-owner count below must
-	// see every other owner removal already finished (U-4).
-	if req.Role == ownerRole {
-		if err := q.LockOrgOwners(ctx, orgID); err != nil {
-			revokeFailed(err)
-			return
-		}
+	// see every other owner removal already finished (U-4). Every role takes it,
+	// so two removals in one organization cannot miss each other when the
+	// person's pending invitations are annulled.
+	if err := q.LockOrgOwners(ctx, orgID); err != nil {
+		revokeFailed(err)
+		return
 	}
 	deleted, err := q.RevokeMembership(ctx, userID, orgID, req.Role)
 	if err != nil {
@@ -350,6 +350,12 @@ func (h *Handler) HandleRevokeMembership(w http.ResponseWriter, r *http.Request)
 			writeLastOwnerRefused(w, r) // the deferred rollback puts the row back
 			return
 		}
+	}
+	// A removed member keeps no pending bot invitation code (unless another
+	// active membership in this organization remains).
+	if _, err := q.RevokePendingBotInvitationsOfFormerMember(ctx, deleted.UserID, orgID); err != nil {
+		revokeFailed(err)
+		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		revokeFailed(err)

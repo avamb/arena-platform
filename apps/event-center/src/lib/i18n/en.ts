@@ -242,7 +242,7 @@ export const en = {
   "event.group.edit": "Edit",
   "event.group.more": "More",
   "event.group.promo": "Promotion",
-  "event.sessionsHint": "Open a session to change its categories and prices.",
+  "event.sessionsHint": "Open a session to change its categories and prices. To manage venue seats, open the session and press the button “Venue: seats and prices”.",
   "event.noSales": "You can see the sessions. You must have the manager role to see sales figures.",
   "event.noSessions": "This screen shows the event only. You must have the manager role to see dates, sales figures and orders. Write to the owner of {org} to get this role.",
 
@@ -4170,7 +4170,7 @@ export const en = {
   "screenHelp.block.totals": "The sales of this event: tickets, money and each category.",
   "screenHelp.block.pageStats": "How many people looked at the sales page and where they came from.",
   "screenHelp.block.poster": "The poster of this event. Add a new one or replace it.",
-  "screenHelp.block.sessions": "The sessions of this event with their sales. Open a session to change its date, categories and prices.",
+  "screenHelp.block.sessions": "The sessions of this event with their sales. Open a session to change its date, categories and prices. To manage venue seats, open the session and press the button “Venue: seats and prices”.",
   "screenHelp.block.salesSwitch": "Show a session on the sales page as Open, Coming soon or Sold out.",
   "screenHelp.block.materials": "The images, videos, venue, map point and other sellers of the sales page.",
   "screenHelp.block.emailNote": "Your own text in the e-mail that buyers get with the tickets.",

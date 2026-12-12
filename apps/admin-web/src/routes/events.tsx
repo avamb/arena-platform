@@ -2081,7 +2081,7 @@ function EventStatusBadge({ status }: { status: EventStatus }) {
 // Drawer: 5 tabs (Overview / Sessions / Tiers / Publications / Activity)
 // ---------------------------------------------------------------------------
 
-type DrawerTab = "overview" | "sessions" | "tiers" | "publications" | "activity";
+export type DrawerTab = "overview" | "sessions" | "tiers" | "publications" | "activity";
 
 const DRAWER_TABS: ReadonlyArray<{ id: DrawerTab; label: string }> = [
   { id: "overview", label: "Overview" },
@@ -2090,6 +2090,23 @@ const DRAWER_TABS: ReadonlyArray<{ id: DrawerTab; label: string }> = [
   { id: "publications", label: "Publications" },
   { id: "activity", label: "History" },
 ];
+
+export const DRAWER_WIDTH_NARROW = "min(560px, 100%)";
+export const DRAWER_WIDTH_WIDE = "min(1280px, 100%)";
+
+/** The operator's own choice of the drawer width; null = no choice yet. */
+export type DrawerWidthChoice = "expanded" | "collapsed" | null;
+
+/**
+ * Width of the event side panel. The Ticket categories tab opens wide by
+ * default (its quota table with action buttons does not fit in 560px);
+ * the operator's Expand / Collapse choice wins over that default on any tab.
+ */
+export function drawerWidth(tab: DrawerTab, choice: DrawerWidthChoice): string {
+  if (choice === "expanded") return DRAWER_WIDTH_WIDE;
+  if (choice === "collapsed") return DRAWER_WIDTH_NARROW;
+  return tab === "tiers" ? DRAWER_WIDTH_WIDE : DRAWER_WIDTH_NARROW;
+}
 
 interface DrawerProps {
   event: EventItem;
@@ -2140,6 +2157,9 @@ function EventDrawer({
   onResume,
 }: DrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("overview");
+  const [widthChoice, setWidthChoice] = useState<DrawerWidthChoice>(null);
+  const width = drawerWidth(tab, widthChoice);
+  const isWide = width === DRAWER_WIDTH_WIDE;
   // AB-44: the event drawer must NOT close on an outside click — the
   // operator is deep in a detail view and a stray backdrop click loses
   // context. Escape and the explicit × button remain the only dismissal
@@ -2161,7 +2181,7 @@ function EventDrawer({
       data-testid="events-drawer"
       // Intentionally NO onClick={onClose}: see AB-44 comment above.
     >
-      <aside style={drawerStyle} onClick={(e) => e.stopPropagation()}>
+      <aside style={{ ...drawerStyle, width }} onClick={(e) => e.stopPropagation()}>
         <header style={drawerHeaderStyle}>
           <div>
             <h2 id="events-drawer-title" style={drawerTitleStyle}>
@@ -2171,15 +2191,26 @@ function EventDrawer({
               <code style={monoStyle}>{event.id}</code>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            style={dialogCloseStyle}
-            aria-label="Close"
-            data-testid="events-drawer-close"
-          >
-            ×
-          </button>
+          <div style={drawerHeaderActionsStyle}>
+            <button
+              type="button"
+              onClick={() => setWidthChoice(isWide ? "collapsed" : "expanded")}
+              style={drawerWidthToggleStyle}
+              aria-pressed={isWide}
+              data-testid="events-drawer-expand"
+            >
+              {isWide ? "Collapse" : "Expand"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              style={dialogCloseStyle}
+              aria-label="Close"
+              data-testid="events-drawer-close"
+            >
+              ×
+            </button>
+          </div>
         </header>
         <nav style={drawerTabBarStyle} aria-label="Event tabs">
           {DRAWER_TABS.map((t) => (
@@ -7401,11 +7432,28 @@ const drawerBackdropStyle: CSSProperties = {
 
 const drawerStyle: CSSProperties = {
   background: "#ffffff",
-  width: "min(560px, 100%)",
+  width: DRAWER_WIDTH_NARROW,
   height: "100%",
   display: "flex",
   flexDirection: "column",
   boxShadow: "-8px 0 24px rgba(15, 23, 42, 0.18)",
+};
+
+const drawerHeaderActionsStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 8,
+};
+
+const drawerWidthToggleStyle: CSSProperties = {
+  background: "transparent",
+  border: "1px solid #cbd5e1",
+  borderRadius: 6,
+  padding: "4px 10px",
+  fontSize: 13,
+  cursor: "pointer",
+  color: "#334155",
+  whiteSpace: "nowrap",
 };
 
 const drawerHeaderStyle: CSSProperties = {

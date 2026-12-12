@@ -159,6 +159,31 @@ func (q *Queries) CountOtherLiveBotInvitations(ctx context.Context, userID, orgI
 	return n, err
 }
 
+const revokePendingBotInvitationsOfFormerMember = `-- name: RevokePendingBotInvitationsOfFormerMember :execrows
+UPDATE bot_invitations
+SET    revoked_at = now()
+WHERE  user_id = $1
+  AND  org_id  = $2
+  AND  accepted_at IS NULL
+  AND  revoked_at IS NULL
+  AND  NOT EXISTS (
+           SELECT 1 FROM memberships m
+           WHERE  m.user_id = $1 AND m.org_id = $2 AND m.status = 'active'
+       )`
+
+// RevokePendingBotInvitationsOfFormerMember annuls every not-yet-accepted,
+// not-revoked invitation of the person to the organization once they hold no
+// active membership there, and reports how many it annulled. Call it inside
+// the removal's transaction, after the membership was removed; accepted
+// invitations, Telegram links and other organizations stay as they are.
+func (q *Queries) RevokePendingBotInvitationsOfFormerMember(ctx context.Context, userID, orgID uuid.UUID) (int64, error) {
+	tag, err := q.db.Exec(ctx, revokePendingBotInvitationsOfFormerMember, userID, orgID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 const botInvitationCreatedMembership = `-- name: BotInvitationCreatedMembership :one
 SELECT EXISTS (
     SELECT 1 FROM bot_invitations

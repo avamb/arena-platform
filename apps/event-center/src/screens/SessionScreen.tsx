@@ -333,6 +333,17 @@ export function SessionScreen() {
           )}
         </section>
       )}
+      {access.can("session.seats.manage") && item !== undefined && !external && item.admission_mode !== "general_admission" && (
+        <Link
+          to="/o/$orgId/events/$eventId/sessions/$sessionId/seats"
+          params={{ orgId, eventId, sessionId }}
+          search={{}}
+          className="btn"
+          data-testid="session-seats-link-categories"
+        >
+          {t("seats.open")}
+        </Link>
+      )}
 
       {/* Migration 0183: open / coming soon / sold out for every channel. */}
       {access.can("session.read") && item !== undefined && !external && (

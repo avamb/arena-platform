@@ -242,7 +242,7 @@ export const es: Record<MessageKey, string> = {
   "event.group.edit": "Editar",
   "event.group.more": "Más",
   "event.group.promo": "Promoción",
-  "event.sessionsHint": "Abre una sesión para cambiar sus categorías y sus precios.",
+  "event.sessionsHint": "Abre una sesión para cambiar sus categorías y sus precios. Para gestionar los asientos de la sala, abre la sesión y pulsa el botón «Sala: asientos y precios».",
   "event.noSales": "Puedes ver las sesiones. Las cifras de ventas necesitan el rol de gestor.",
   "event.noSessions": "Esta pantalla muestra solo el evento. Las fechas, las cifras de ventas y los pedidos necesitan el rol de gestor. Pídelo a la persona propietaria de {org}.",
 
@@ -4169,7 +4169,7 @@ export const es: Record<MessageKey, string> = {
   "screenHelp.block.totals": "Las ventas de este evento: entradas, dinero y cada categoría.",
   "screenHelp.block.pageStats": "Cuántas personas vieron la página de ventas y de dónde vinieron.",
   "screenHelp.block.poster": "El cartel de este evento. Añade uno nuevo o cámbialo.",
-  "screenHelp.block.sessions": "Las sesiones de este evento con sus ventas. Abre una sesión para cambiar su fecha, sus categorías y sus precios.",
+  "screenHelp.block.sessions": "Las sesiones de este evento con sus ventas. Abre una sesión para cambiar su fecha, sus categorías y sus precios. Para gestionar los asientos de la sala, abre la sesión y pulsa el botón «Sala: asientos y precios».",
   "screenHelp.block.salesSwitch": "Muestra una sesión en la página de ventas como Abiertas, Próximamente o Agotado.",
   "screenHelp.block.materials": "Las imágenes, los vídeos, el recinto, el punto del mapa y los otros vendedores de la página de ventas.",
   "screenHelp.block.emailNote": "Tu propio texto en el e-mail que reciben los compradores con las entradas.",
