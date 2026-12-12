@@ -263,6 +263,7 @@ function TicketsConsole() {
   const [eventIdInput, setEventIdInput] = useState(initial.eventId ?? "");
   const [sessionIdInput, setSessionIdInput] = useState(initial.sessionId ?? "");
   const [status, setStatus] = useState(initial.statusValue);
+  const [reviewHold, setReviewHold] = useState(initial.reviewHold === true);
   const [limit, setLimit] = useState<number>(initial.limit);
   const [offset, setOffset] = useState<number>(initial.offset);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -317,6 +318,7 @@ function TicketsConsole() {
     offset,
     eventId: eventIdInput,
     sessionId: sessionIdInput,
+    reviewHold,
   };
 
   const query = useQuery<TicketsEnvelope, ApiError>({
@@ -354,7 +356,7 @@ function TicketsConsole() {
   useEffect(() => {
     setOffset(0);
     setActiveId(null);
-  }, [orgIdInput, eventIdInput, sessionIdInput, status, limit]);
+  }, [orgIdInput, eventIdInput, sessionIdInput, status, reviewHold, limit]);
 
   // Cascading resets: changing a parent dropdown invalidates the narrower
   // selections below it (an event from the old org, a session from the old
@@ -483,6 +485,15 @@ function TicketsConsole() {
                   </option>
                 ))}
               </select>
+            </label>
+            <label style={S.fieldGroupStyle}>
+              <span style={S.fieldLabelStyle}>Review hold only</span>
+              <input
+                type="checkbox"
+                checked={reviewHold}
+                onChange={(e) => setReviewHold(e.target.checked)}
+                data-testid="tickets-review-hold"
+              />
             </label>
             <label style={S.fieldGroupStyle}>
               <span style={S.fieldLabelStyle}>Page size</span>
@@ -693,7 +704,18 @@ function Body({ query, rows, activeId, onOpen }: BodyProps) {
       id: "status",
       header: "Status",
       renderCell: (t) => (
-        <span style={badgeForTicketStatus(t.status)}>{t.status}</span>
+        <>
+          <span style={badgeForTicketStatus(t.status)}>{t.status}</span>
+          {t.review_hold === true ? (
+            <span
+              style={{ ...S.statusBadgeStyle, marginLeft: 6 }}
+              title={t.review_hold_reason ?? "Review hold"}
+              data-testid="ticket-hold-badge"
+            >
+              Hold
+            </span>
+          ) : null}
+        </>
       ),
     },
     {

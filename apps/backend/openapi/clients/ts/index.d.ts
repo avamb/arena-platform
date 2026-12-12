@@ -85511,6 +85511,8 @@ export interface operations {
                 session_id?: string;
                 /** @description Checkout session UUID. */
                 checkout_session_id?: string;
+                /** @description When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400. */
+                review_hold?: boolean;
             };
             header?: never;
             path?: never;
@@ -85549,6 +85551,10 @@ export interface operations {
                             order_system_id?: number | null;
                             /** @description EAN-13 credential, or the derived platform code when none was issued yet. */
                             barcode?: string;
+                            /** @description True while the ticket is parked for review. */
+                            review_hold?: boolean;
+                            /** @description Why the ticket is parked for review, null when not held. */
+                            review_hold_reason?: string | null;
                         }[];
                         total?: number;
                     };
@@ -85556,7 +85562,8 @@ export interface operations {
             };
             /**
              * @description `superadmin.invalid_event_id` / `superadmin.invalid_session_id` -
-             *     event_id or session_id is not a valid UUID.
+             *     event_id or session_id is not a valid UUID;
+             *     `superadmin.invalid_review_hold` - review_hold is not `true`.
              */
             400: {
                 headers: {

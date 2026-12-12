@@ -24,5 +24,6 @@ WHERE  ($1::uuid IS NULL OR cs.org_id = $1)
   AND  ($2::text  IS NULL OR t.status = $2)
   AND  ($3::uuid IS NULL OR s.event_id = $3)
   AND  ($4::uuid IS NULL OR t.session_id = $4)
+  AND  ($7::bool IS NOT TRUE OR t.review_hold)
 ORDER BY t.issued_at DESC, t.id DESC
 LIMIT  $5 OFFSET $6;
