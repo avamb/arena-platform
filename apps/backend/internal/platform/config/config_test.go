@@ -1069,7 +1069,7 @@ func TestLoad_WorkerAndOutboxDefaults(t *testing.T) {
 		{"WorkerConcurrency", cfg.WorkerConcurrency, 4},
 		{"WorkerPollInterval", cfg.WorkerPollInterval, time.Second},
 		{"WorkerJobTimeout", cfg.WorkerJobTimeout, 5 * time.Minute},
-		{"WorkerRetryBackoffBase", cfg.WorkerRetryBackoffBase, 2 * time.Second},
+		{"WorkerRetryBackoffBase", cfg.WorkerRetryBackoffBase, 10 * time.Second},
 		{"WorkerRetryBackoffMax", cfg.WorkerRetryBackoffMax, 10 * time.Minute},
 		{"OutboxBatchSize", cfg.OutboxBatchSize, 50},
 		{"OutboxPollInterval", cfg.OutboxPollInterval, 2 * time.Second},
