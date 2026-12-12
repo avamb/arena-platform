@@ -42,10 +42,7 @@ Rules that bite in every session (details in the items named in the index):
   (`go` + `toolchain`), the `Dockerfile` builder stage, every `setup-go` step of
   `ci.yml` and `load-test.yml`, and the tests that read them
   (`httpserver/ci_workflow_test.go`, `dockerfile_compose_test.go`). Check
-  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`;
-  the only remaining findings (2026-10-16) are `github.com/docker/docker` via
-  the testcontainers test helper `internal/tests/pgtest`, no fixed version
-  exists and no shipped binary links it.
+  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
 - `go` is NOT on the default shell PATH on this Windows host. Prefix commands
   with `$env:PATH = "C:\Program Files\Go\bin;$env:PATH"` (PowerShell) or the
   bash equivalent, otherwise every `go` invocation fails with

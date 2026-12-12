@@ -65,8 +65,8 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   transaction), then with `DATABASE_URL=...:55432/arena_ci...` run
   `go.exe run ./apps/backend/cmd/arena-migrate up`, `go.exe run ./apps/backend/cmd/arena-seed`,
   and `go.exe test -count=1 -p 1 -tags integration ./apps/backend/...`. The
-  `internal/tests/pgtest` package panics on Windows ("rootless Docker is not
-  supported") — that one is host-specific, ignore it locally.
+  `internal/tests/pgtest` package runs on this Windows host too (since
+  testcontainers-go 0.45) when Docker Desktop is up.
   **Also run the package under test BEFORE any other package** (or alone):
   CI runs packages in parallel, so rows that another package's harness seeds
   (e.g. `tests/compat/bil24/seed_test.go` inserting country `CZ`/`czechia`,
@@ -164,9 +164,8 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   synthetic-event stub that was deliberately reintroduced later as the PR2-21
   fallback). Check the reported test-file COUNT after adding a suite, not just
   that the run is green.
-- **`internal/platform/delivery`'s integration tests come in two flavours
-  and only one runs on this host.** `delivery_integration_test.go` uses
-  `internal/tests/pgtest` (testcontainers — panics on Windows);
+- **`internal/platform/delivery`'s integration tests come in two flavours.** `delivery_integration_test.go` uses
+  `internal/tests/pgtest` (testcontainers, needs Docker);
   `presentation_integration_test.go` connects to `DATABASE_URL` and skips
   when it is unset, the pattern the `gen` package's live-DB tests use.
   Select with `-run` when running the package locally, and point
