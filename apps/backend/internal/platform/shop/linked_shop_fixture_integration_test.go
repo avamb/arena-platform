@@ -115,21 +115,15 @@ func newLinkedShopEnv(t *testing.T, o linkedShopOpts) *linkedShopEnv {
 	        VALUES ($1, $2, 'Linked channel', $3, $4, 'acct_linked_test')`, e.channel, e.org, o.provider, o.paymentMode)
 	e.exec(`INSERT INTO shop_settings (org_id, currency, country_iso2, enabled, age_gate_min_age, max_line_qty)
 	        VALUES ($1, 'ILS', 'IL', true, $2, $3)`, e.org, o.ageGate, o.maxLineQty)
-	e.exec(`INSERT INTO shop_products (id, org_id, slug, title, status, kind) VALUES ($1, $2, $3, 'Rose', 'active', 'physical')`,
-		e.product, e.org, "rose-"+suffix)
-	e.queryRow(`INSERT INTO shop_variants (product_id, title, price_minor, stock, track_stock)
-	            VALUES ($1, 'Default Title', $2, $3, true) RETURNING id`, e.product, e.price, o.stock).Scan(&e.variant)
+	e.exec(`INSERT INTO shop_products (id, org_id, slug, title, status, kind) VALUES ($1, $2, $3, 'Event product', 'active', 'physical')`,
+		e.product, e.org, "product-"+suffix)
+	e.variant = e.newVariant("Default Title", o.stock)
 
 	e.exec(`INSERT INTO venues (id, org_id, name, timezone) VALUES ($1, $2, $3, 'Asia/Jerusalem')`, e.venue, e.org, "Linked Hall "+suffix)
 	e.exec(`INSERT INTO events (id, org_id, name, status, visibility) VALUES ($1, $2, $3, 'published', 'public')`, e.event, e.org, "Linked Show "+suffix)
-	start := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Minute)
-	e.exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, status, currency, currency_source)
-	        VALUES ($1, $2, $3, $4, $4::timestamptz + interval '2 hours', 50, 'scheduled', 'ILS', 'override')`, e.session, e.event, e.venue, start)
-	e.queryRow(`INSERT INTO ticket_tiers (session_id, name, pricing_mode, price_amount, currency, capacity, is_open)
-	            VALUES ($1, 'Standing', 'fixed', 9000, 'ILS', 50, true) RETURNING id`, e.session).Scan(&e.mainTier)
+	e.session, e.mainTier = e.newPickupSession()
 	e.queryRow(`INSERT INTO ticket_tiers (session_id, name, pricing_mode, price_amount, currency, capacity, is_open, is_addon, admits)
-	            VALUES ($1, 'Wine voucher', 'fixed', 0, 'ILS', 50, true, true, false) RETURNING id`, e.session).Scan(&e.addon)
-	e.exec(`INSERT INTO inventory_ledger (session_id, tier_id, capacity_total) VALUES ($1, NULL, 50)`, e.session)
+	            VALUES ($1, 'Product voucher', 'free', 0, 'ILS', 50, true, true, false) RETURNING id`, e.session).Scan(&e.addon)
 	e.exec(`INSERT INTO event_shop_offers (org_id, event_id, product_id, max_per_order, cutoff_minutes)
 	        VALUES ($1, $2, $3, $4, 60)`, e.org, e.event, e.product, o.maxPerOrder)
 
@@ -139,6 +133,46 @@ func newLinkedShopEnv(t *testing.T, o linkedShopOpts) *linkedShopEnv {
 	}
 	e.res, e.checkout = e.newCart(tier, 2)
 	return e
+}
+
+func (e *linkedShopEnv) newVariant(title string, stock int) uuid.UUID {
+	e.t.Helper()
+	var variant uuid.UUID
+	if err := e.queryRow(`INSERT INTO shop_variants (product_id, title, price_minor, stock, track_stock)
+	                     VALUES ($1, $2, $3, $4, true) RETURNING id`, e.product, title, e.price, stock).Scan(&variant); err != nil {
+		e.t.Fatalf("insert shop variant: %v", err)
+	}
+	return variant
+}
+
+// newPickupSession adds another session of the same event, with an admitting tier.
+func (e *linkedShopEnv) newPickupSession() (uuid.UUID, uuid.UUID) {
+	e.t.Helper()
+	session := uuid.New()
+	start := time.Now().UTC().Add(72 * time.Hour).Truncate(time.Minute)
+	e.exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, status, currency, currency_source)
+	        VALUES ($1, $2, $3, $4, $4::timestamptz + interval '2 hours', 50, 'scheduled', 'ILS', 'override')`, session, e.event, e.venue, start)
+	var tier uuid.UUID
+	if err := e.queryRow(`INSERT INTO ticket_tiers (session_id, name, pricing_mode, price_amount, currency, capacity, is_open)
+	                     VALUES ($1, 'Standing', 'fixed', 9000, 'ILS', 50, true) RETURNING id`, session).Scan(&tier); err != nil {
+		e.t.Fatalf("insert admitting tier: %v", err)
+	}
+	e.exec(`INSERT INTO inventory_ledger (session_id, tier_id, capacity_total) VALUES ($1, NULL, 50)`, session)
+	return session, tier
+}
+
+func (e *linkedShopEnv) newTicketOrder(tiers ...uuid.UUID) uuid.UUID {
+	e.t.Helper()
+	orderID := uuid.New()
+	e.exec(`INSERT INTO orders (id, org_id, channel_id, event_id, session_id, checkout_session_id,
+	                            reservation_id, source, status, currency)
+	        VALUES ($1, $2, $3, $4, $5, $6, $7, 'public_feed', 'pending_payment', 'ILS')`,
+		orderID, e.org, e.channel, e.event, e.session, e.checkout.ID, e.res)
+	for i, tier := range tiers {
+		e.exec(`INSERT INTO order_items (order_id, ordinal, tier_id, unit_price, total)
+		        VALUES ($1, $2, $3, 9000, 9000)`, orderID, i+1, tier)
+	}
+	return orderID
 }
 
 // newCart books quantity places of tier and opens a checkout over the booking.
@@ -178,6 +212,7 @@ func (e *linkedShopEnv) cleanup() {
 		{`DELETE FROM shop_stock_moves WHERE org_id = $1`, e.org},
 		{`DELETE FROM shop_order_items WHERE order_id IN (SELECT id FROM shop_orders WHERE org_id = $1)`, e.org},
 		{`DELETE FROM shop_orders WHERE org_id = $1`, e.org},
+		{`DELETE FROM orders WHERE org_id = $1`, e.org},
 		{`DELETE FROM checkout_sessions WHERE org_id = $1`, e.org},
 		{`DELETE FROM reservations WHERE org_id = $1`, e.org},
 		{`DELETE FROM event_shop_offers WHERE org_id = $1`, e.org},
@@ -191,6 +226,7 @@ func (e *linkedShopEnv) cleanup() {
 		{`DELETE FROM venues WHERE id = $1`, e.venue},
 		{`DELETE FROM sales_channels WHERE id = $1`, e.channel},
 		{`DELETE FROM org_module_periods WHERE org_id = $1`, e.org},
+		{`DELETE FROM organizations WHERE id = $1`, e.org},
 	} {
 		if _, err := e.pool.Exec(c, st.sql, st.arg); err != nil {
 			e.t.Logf("linked shop cleanup %.50q: %v", st.sql, err)
@@ -230,10 +266,17 @@ func (e *linkedShopEnv) orderIn(q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, checkoutID uuid.UUID) (linkedOrder, bool) {
 	e.t.Helper()
+	return e.orderInSession(q, checkoutID, e.session)
+}
+
+func (e *linkedShopEnv) orderInSession(q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, checkoutID, sessionID uuid.UUID) (linkedOrder, bool) {
+	e.t.Helper()
 	var o linkedOrder
 	err := q.QueryRow(context.Background(),
 		`SELECT id, status, origin, delivery_kind, expires_at, checkout_session_id, pickup_session_id, total
-		 FROM shop_orders WHERE checkout_session_id = $1 AND pickup_session_id = $2`, checkoutID, e.session).
+		 FROM shop_orders WHERE checkout_session_id = $1 AND pickup_session_id = $2`, checkoutID, sessionID).
 		Scan(&o.ID, &o.Status, &o.Origin, &o.Delivery, &o.ExpiresAt, &o.CheckoutID, &o.PickupSess, &o.Total)
 	if err == pgx.ErrNoRows {
 		return o, false
@@ -303,6 +346,6 @@ func (e *linkedShopEnv) insertOrder(origin, status string, qty int, expiresAt *t
 	        VALUES ($1, $2, $3, $4, $5, $6, 'ILS', $7, $7, $8, $9, $10, $11)`,
 		id, e.org, token, status, email, delivery, total, expiresAt, origin, cs, pickup)
 	e.exec(`INSERT INTO shop_order_items (order_id, variant_id, product_title, variant_title, qty, unit_price_minor, total_minor, ordinal)
-	        VALUES ($1, $2, 'Rose', 'Default Title', $3, $4, $5, 1)`, id, e.variant, qty, e.price, total)
+	        VALUES ($1, $2, 'Event product', 'Default Title', $3, $4, $5, 1)`, id, e.variant, qty, e.price, total)
 	return id
 }

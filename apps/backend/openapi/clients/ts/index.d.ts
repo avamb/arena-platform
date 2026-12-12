@@ -98890,7 +98890,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`). */
+            /** @description The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`), or it belongs to a ticket cart (`shop.order_linked_to_tickets`). */
             409: {
                 headers: {
                     [name: string]: unknown;

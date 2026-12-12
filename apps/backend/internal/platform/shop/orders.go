@@ -241,7 +241,9 @@ func trackingOnly(o gen.ShopOrderRow) bool {
 // commit the provider's hosted page is closed where the provider can do it,
 // so a buyer who still has it open cannot pay for goods that went back on
 // sale; a payment that slips through anyway is a late payment
-// (FulfillPaidOrderTx).
+// (FulfillPaidOrderTx). An order of a ticket cart (origin ticket_cart) is
+// refused with 409 shop.order_linked_to_tickets: its hold ends with the
+// tickets' checkout.
 func (s *Service) Cancel(ctx context.Context, orgID, id uuid.UUID) (OrderView, error) {
 	var (
 		out  gen.ShopOrderRow
@@ -254,6 +256,12 @@ func (s *Service) Cancel(ctx context.Context, orgID, id uuid.UUID) (OrderView, e
 		}
 		if err != nil {
 			return err
+		}
+		if o.Origin == "ticket_cart" {
+			// Spec 71 section 6.5: the goods of a ticket cart are held and released
+			// only together with the tickets' checkout, never on their own.
+			return newErr(http.StatusConflict, "shop.order_linked_to_tickets",
+				"this order belongs to a ticket purchase; its goods are released only together with the tickets")
 		}
 		if o.Status != StatusPendingPayment {
 			return newErr(http.StatusConflict, "shop.order_not_cancellable",
