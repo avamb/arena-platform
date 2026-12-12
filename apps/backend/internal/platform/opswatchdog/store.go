@@ -66,7 +66,7 @@ func (s *PGAlertStore) Upsert(ctx context.Context, row AlertRow) error {
 		    details          = EXCLUDED.details,
 		    first_seen_at    = EXCLUDED.first_seen_at,
 		    last_seen_at     = EXCLUDED.last_seen_at,
-		    last_notified_at = COALESCE(EXCLUDED.last_notified_at, ops_alerts.last_notified_at),
+		    last_notified_at = EXCLUDED.last_notified_at,
 		    resolved_at      = NULL
 	`
 	if _, err := s.pool.Exec(ctx, q,

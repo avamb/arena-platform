@@ -278,6 +278,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"refunds_feed", r.checkRefundsFeed},
 		{"heartbeat", r.checkHeartbeat},
 	}
+	r.engine.BeginPass()
 	for _, c := range checks {
 		r.runOne(ctx, c.name, c.run)
 	}

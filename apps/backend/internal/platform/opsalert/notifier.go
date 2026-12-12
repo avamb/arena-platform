@@ -13,9 +13,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 )
@@ -247,6 +249,9 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 			"max_attempts", maxSendAttempts,
 			"error", lastErr.Error(),
 		)
+		if errors.Is(lastErr, ErrPermanent) {
+			return fmt.Errorf("opsalert: Telegram send refused: %w", lastErr)
+		}
 	}
 
 	// Never log n.botToken — only the fact that delivery failed and why.
@@ -263,21 +268,31 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return fmt.Errorf("build request: %w", stripURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("do request: %w", err)
+		return fmt.Errorf("do request: %w", stripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("telegram responded with status %d", resp.StatusCode)
+		err := fmt.Errorf("telegram responded with status %d", resp.StatusCode)
+		// A 4xx other than 429 (message too long, bad entities, chat gone)
+		// will not pass on a second try: the message itself is refused.
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+			return fmt.Errorf("%w: %w", ErrPermanent, err)
+		}
+		return err
 	}
 	return nil
 }
+
+// ErrPermanent marks a refusal that repeating cannot fix (Telegram 4xx other
+// than 429). SendConfirmed returns it wrapped; test with errors.Is.
+var ErrPermanent = errors.New("opsalert: Telegram refused the message for good")
 
 // truncate cuts s to at most max runes, appending truncationMarker when it
 // had to cut (the marker itself counts toward max so the result never
@@ -313,3 +328,14 @@ var (
 	_ Notifier = (*TelegramNotifier)(nil)
 	_ Notifier = (*noopNotifier)(nil)
 )
+
+// stripURL returns the error a *url.Error wraps, without its URL: the
+// request URL carries the bot token in its path, and net/http puts the whole
+// URL into the text of every transport error.
+func stripURL(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+	return err
+}

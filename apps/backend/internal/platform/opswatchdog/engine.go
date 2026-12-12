@@ -2,10 +2,12 @@ package opswatchdog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/clock"
@@ -67,6 +69,8 @@ type AlertEngine struct {
 	Clock            clock.Clock
 	RenotifyInterval time.Duration
 	Logger           *slog.Logger
+
+	passFailed atomic.Bool // a send failed in the current pass, see SendConfirmed
 }
 
 // DefaultRenotifyInterval is how often an open alert whose condition keeps
@@ -121,26 +125,63 @@ func (e *AlertEngine) Raise(ctx context.Context, in AlertInput) error {
 		}
 	}
 
-	if shouldNotify {
-		t := now
-		row.LastNotifiedAt = &t
-	} else {
+	// last_notified_at moves only after Telegram accepted the message. A
+	// re-opened alert starts with none (it must not inherit the time of its
+	// earlier life), an open one keeps its previous time, so a failed send
+	// is tried again on the next pass.
+	if !isNew {
 		row.LastNotifiedAt = existing.LastNotifiedAt
+	}
+
+	if shouldNotify {
+		text := formatAlertMessage(in.Severity, in.Title, in.Details, isNew)
+		if err := e.SendConfirmed(ctx, text); err != nil {
+			e.logger().Warn("opswatchdog: notify failed", "fingerprint", in.Fingerprint, "error", err.Error())
+		} else {
+			t := now
+			row.LastNotifiedAt = &t
+		}
 	}
 
 	if err := e.Store.Upsert(ctx, row); err != nil {
 		return fmt.Errorf("opswatchdog: upsert alert %s: %w", in.Fingerprint, err)
 	}
-
-	if !shouldNotify {
-		return nil
-	}
-
-	text := formatAlertMessage(in.Severity, in.Title, in.Details, isNew)
-	if err := e.Notifier.Send(ctx, text); err != nil {
-		e.logger().Warn("opswatchdog: notify failed", "fingerprint", in.Fingerprint, "error", err.Error())
-	}
 	return nil
+}
+
+// errPassSendSkipped is returned by SendConfirmed once a send already failed
+// in this pass: Telegram is down or slow, and each further attempt could
+// hold the shared worker queue for up to 30 s.
+var errPassSendSkipped = errors.New("opswatchdog: send skipped, an earlier send failed in this pass")
+
+// confirmedSender is what opsalert.TelegramNotifier offers on top of Send.
+type confirmedSender interface {
+	SendConfirmed(ctx context.Context, text string) error
+}
+
+// BeginPass starts a new watchdog pass: sends are allowed again.
+func (e *AlertEngine) BeginPass() { e.passFailed.Store(false) }
+
+// SendConfirmed sends text and reports whether Telegram accepted it. After
+// the first failure in a pass every further call fails at once without
+// sending, until BeginPass. A Notifier without SendConfirmed is trusted when
+// Send returns nil.
+func (e *AlertEngine) SendConfirmed(ctx context.Context, text string) error {
+	if e.passFailed.Load() {
+		return errPassSendSkipped
+	}
+	var err error
+	if c, ok := e.Notifier.(confirmedSender); ok {
+		err = c.SendConfirmed(ctx, text)
+	} else {
+		err = e.Notifier.Send(ctx, text)
+	}
+	// A permanent refusal says nothing about Telegram's health: the gate
+	// closes for transient failures only.
+	if err != nil && !errors.Is(err, opsalert.ErrPermanent) {
+		e.passFailed.Store(true)
+	}
+	return err
 }
 
 // Resolve marks fingerprint resolved (if it is currently open) and sends a
