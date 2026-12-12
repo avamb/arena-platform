@@ -241,6 +241,9 @@ func (b *Bot) cardGroupItems(loc string, id *Identity, eventID uuid.UUID, group 
 				Text: b.texts.T(loc, "bot.ec.dates_btn", map[string]any{"N": f.Dates}), CallbackData: "ec:o:" + ev + ":1",
 			}})
 		}
+		if canEventOffers(id) { // the shop products sold with the tickets (spec 71)
+			items.add("gs.shop", b.mnBtn(loc, "bot.eo.btn", eoData("o", eventID)))
+		}
 	case cardGroupEdit:
 		items.add("ge.edit", b.mnBtn(loc, "bot.wz.edit_btn", "wz:edit:"+ev))
 		items.add("ge.sessions", b.mnBtn(loc, "bot.ses.open_btn", "ses:list:"+ev))

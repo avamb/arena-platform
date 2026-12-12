@@ -83,6 +83,14 @@ type sweepRow struct {
 	// controlStatus is the status the control run must NOT be refused with;
 	// zero means "any 2xx".
 	controlStatus int
+	// alsoPerm is a second permission the route asks in the same
+	// organization ("" for none); a caller who lacks it is refused 403 too.
+	alsoPerm string
+}
+
+// lacksAny reports whether a caller lacks one of the row's permissions.
+func (r sweepRow) lacksAny(lacks func(string) bool) bool {
+	return lacks(r.perm) || (r.alsoPerm != "" && lacks(r.alsoPerm))
 }
 
 func orgPath(id sweepIDs) string { return "/v1/organizations/" + id.Org.String() }
@@ -302,6 +310,21 @@ func sweepRows() []sweepRow {
 		{hole: "QL4", name: "sales link retarget (patch)", route: "PATCH /v1/organizations/{org_id}/sales-links/{id}", perm: "sales_link.manage",
 			path: func(id sweepIDs) string { return orgPath(id) + "/sales-links/" + id.SalesLink.String() },
 			body: func(_ sweepIDs) string { return `{"label":"hijacked","target":{"kind":"org_page"}}` }},
+
+		// -- S71 the goods an event sells with its tickets: {event_id} is tied to
+		// {org_id} by the shop service (EventInOrg / LockEventInOrg). Organization B
+		// has the shop module, so the PUT reaches the event check. The world's
+		// event offers one product, so the control's empty-list version is stale:
+		// its 409 event_shop.changed proves the own event passed the check and
+		// nothing was cleared.
+		{hole: "S71", name: "event shop offers get", route: "GET /v1/organizations/{org_id}/events/{event_id}/shop-offers",
+			perm: "event.update", alsoPerm: "shop.read",
+			path: func(id sweepIDs) string { return orgPath(id) + "/events/" + id.Event.String() + "/shop-offers" }},
+		{hole: "S71", name: "event shop offers replace", route: "PUT /v1/organizations/{org_id}/events/{event_id}/shop-offers",
+			perm: "event.update", alsoPerm: "shop.read",
+			path:          func(id sweepIDs) string { return orgPath(id) + "/events/" + id.Event.String() + "/shop-offers" },
+			body:          func(_ sweepIDs) string { return `{"offers":[],"version":"0.0"}` },
+			controlStatus: 409},
 	}
 	return rows
 }

@@ -16009,6 +16009,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/events/{event_id}/shop-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the shop products an event sells with its tickets
+         * @description The products of the organization's shop that the event offers in its
+         *     ticket cart (spec 71), in display order, with their variants and stock,
+         *     and for each one whether it can sell now and, if not, why. Also answers
+         *     while the shop module is not connected (the reason is then
+         *     `module_closed`). The answer's `version` is also sent as the `ETag`
+         *     header; send it back in `If-Match` to change the list.
+         *
+         *     Requires JWT or API key + the `event.update` AND `shop.read` permissions
+         *     in the organization, and membership of the organization.
+         */
+        get: operations["getEventShopOffers"];
+        /**
+         * Replace the shop products an event sells with its tickets
+         * @description Makes the event's offers exactly the list sent, in its order (at most
+         *     20, a product once). Every product must be an active physical product of
+         *     the organization's shop, and the shop's currency must be the currency of
+         *     every session of the event that is not cancelled. An empty list removes
+         *     every offer. The change is refused unless `If-Match` (or the body's
+         *     `version`) carries the list's current version, so a colleague's change
+         *     made meanwhile is never overwritten.
+         *
+         *     Requires JWT or API key + the `event.update` AND `shop.read` permissions
+         *     in the organization, membership of the organization and the shop module.
+         */
+        put: operations["replaceEventShopOffers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/pages": {
         parameters: {
             query?: never;
@@ -43801,6 +43842,165 @@ export interface components {
              *     replace deletes every variant it leaves out. Absent or null skips the check.
              */
             expected_variant_ids?: string[] | null;
+        };
+        /** @description The shop products an event sells with its tickets (spec 71), as the organizer sees them. */
+        EventShopOffers: {
+            /** @description Opaque version of the list (also the `ETag`); send it back in `If-Match` to change the list. `"0.0"` for an empty list. */
+            version: string;
+            /** @description The offers in display order; `[]` when none. */
+            offers: components["schemas"]["EventShopOffer"][];
+            /** @description The shop's currency (ISO 4217); variant prices are in its minor units. */
+            currency: string;
+        };
+        /** @description One product the event offers in its ticket cart. */
+        EventShopOffer: {
+            /**
+             * Format: uuid
+             * @description The shop product.
+             */
+            product_id: string;
+            /**
+             * Format: int32
+             * @description Display order, from 0.
+             */
+            position: number;
+            /**
+             * Format: int32
+             * @description How many units of the product one order may hold (1-99).
+             */
+            max_per_order: number;
+            /**
+             * Format: int32
+             * @description How many minutes before each session starts the product stops selling for that session (0-43200).
+             */
+            cutoff_minutes: number;
+            /** @description The product's card. */
+            product: components["schemas"]["EventShopOfferProduct"];
+            /** @description The product's live variants in order. */
+            variants: components["schemas"]["EventShopOfferVariant"][];
+            /** @description True when the offer can sell now (`unsellable_reason` is null). */
+            sellable: boolean;
+            /**
+             * @description Why the offer cannot sell now, null when it can: `module_closed` (the shop
+             *     module is not connected today), `shop_disabled` (the storefront is closed),
+             *     `currency_mismatch` (a session of the event is sold in another currency),
+             *     `product_archived` (the product is archived, a draft or deleted),
+             *     `product_not_physical` (the product is digital or a service), `out_of_stock`
+             *     (no variant has stock). The first reason that applies, in this order.
+             * @enum {string|null}
+             */
+            unsellable_reason: "product_archived" | "product_not_physical" | "out_of_stock" | "shop_disabled" | "module_closed" | "currency_mismatch" | null;
+        };
+        /** @description The card of an offered product. */
+        EventShopOfferProduct: {
+            /** @description Product title. */
+            title: string;
+            /** @description Storefront address of the product. */
+            slug: string;
+            /** @description `draft`, `active` or `archived` (a deleted product reads `archived`). */
+            status: string;
+            /** @description `physical`, `digital` or `service`. */
+            kind: string;
+            /** @description Signed URL of the product's first picture, null when it has none. */
+            image: string | null;
+        };
+        /** @description A variant of an offered product. */
+        EventShopOfferVariant: {
+            /**
+             * Format: uuid
+             * @description The variant.
+             */
+            id: string;
+            /** @description Variant title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Price in minor units of the shop's currency.
+             */
+            price_minor: number;
+            /** @description What the variant can still sell (stock minus pending holds); -1 when it does not track stock. */
+            available: number;
+        };
+        /** @description The complete offers list of an event. */
+        EventShopOffersReplaceRequest: {
+            /** @description The offers in display order (the array order is the position); `[]` removes every offer. */
+            offers: components["schemas"]["EventShopOfferInput"][];
+            /** @description The list's version the editor loaded, used when the `If-Match` header is absent. */
+            version?: string | null;
+        };
+        /** @description One offer of a replace request. */
+        EventShopOfferInput: {
+            /**
+             * Format: uuid
+             * @description An active physical product of the organization's shop.
+             */
+            product_id: string;
+            /** @description Units of the product one order may hold, 1-99; absent or null is 6. */
+            max_per_order?: number | null;
+            /** @description Minutes before each session starts when the product stops selling, 0-43200 (30 days); absent or null is 1440 (24 hours). */
+            cutoff_minutes?: number | null;
+        };
+        /** @description The goods a buyer may add to the ticket cart of an event (spec 71). */
+        PublicShopOffers: {
+            /** @description The shop's age gate (the buyer confirms this age before buying goods), null for none. */
+            age_gate_min_age: number | null;
+            /** @description Currency of the prices (ISO 4217), the currency of the event's tickets. */
+            currency: string;
+            /** @description The products in display order; never empty (the block is null instead). */
+            items: components["schemas"]["PublicShopOfferItem"][];
+        };
+        /** @description A product a buyer may add to the ticket cart. */
+        PublicShopOfferItem: {
+            /**
+             * Format: uuid
+             * @description The shop product.
+             */
+            product_id: string;
+            /** @description Product title. */
+            title: string;
+            /** @description Short plain-text description (up to 300 characters), "" when none. */
+            description: string;
+            /** @description URL of the product's first picture at 640 pixels wide (`/v1/media-files/{id}?w=640`, signed), null when it has none. */
+            image_url: string | null;
+            /**
+             * Format: int32
+             * @description How many units of the product one order may hold.
+             */
+            max_per_order: number;
+            /** @description The variants that have stock, in order; never empty. */
+            variants: components["schemas"]["PublicShopOfferVariant"][];
+            /** @description The sessions of the event this product can be ordered for now (the goods are handed over at the session); never empty. */
+            sessions: components["schemas"]["PublicShopOfferSession"][];
+        };
+        /** @description A variant a buyer may pick. */
+        PublicShopOfferVariant: {
+            /**
+             * Format: uuid
+             * @description The variant.
+             */
+            id: string;
+            /** @description Variant title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Price in minor units of `currency`.
+             */
+            price_minor: number;
+            /** @description Units left, 1-10; 10 means "10 or more" (the exact stock is never shown). */
+            available: number;
+        };
+        /** @description A session a product can still be ordered for. */
+        PublicShopOfferSession: {
+            /**
+             * Format: uuid
+             * @description The session.
+             */
+            session_id: string;
+            /**
+             * Format: date-time
+             * @description The last moment the product can be ordered for this session (its start minus the offer's cutoff).
+             */
+            order_until: string;
         };
         /** @description A picture to attach. */
         ShopImageAddRequest: {
@@ -76148,6 +76348,15 @@ export interface operations {
                          */
                         event: components["schemas"]["EventItem"] & {
                             /**
+                             * @description The organizer's goods a buyer may add to the ticket cart
+                             *     (spec 71), null unless the step is available: the storefront
+                             *     is open, the shop module is connected today, the feed's sales
+                             *     channel is not merchant of record, the shop's currency is the
+                             *     event's, and at least one product has stock and a session that
+                             *     is on sale now and before the product's order deadline.
+                             */
+                            shop_offers?: components["schemas"]["PublicShopOffers"] | null;
+                            /**
                              * @description The venues of the event's visible sessions with their
                              *     own postal address and the start times of the sessions
                              *     held there (`PublicEventVenue`); `[]` when none.
@@ -97472,6 +97681,202 @@ export interface operations {
             };
             /** @description The list is empty or too long, a value is invalid (`shop.invalid_variants`), or an id is not a variant of this product (`shop.invalid_variant`). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getEventShopOffers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the event (an event of another organization answers 404). */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event's offers. */
+            200: {
+                headers: {
+                    /** @description The list's `version` in double quotes. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventShopOffers"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks the `event.update` or the `shop.read` permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such event in this organization (`event.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replaceEventShopOffers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `version` (or `ETag`) of the list the editor loaded. Required unless the body carries `version`. */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description UUID of the event (an event of another organization answers 404). */
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventShopOffersReplaceRequest"];
+            };
+        };
+        responses: {
+            /** @description The event's offers after the change. */
+            200: {
+                headers: {
+                    /** @description The list's new `version` in double quotes. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventShopOffers"];
+                };
+            };
+            /** @description The body is not valid JSON for this route, `offers` is missing or a `product_id` is not a UUID (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks the `event.update` or the `shop.read` permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such event in this organization (`event.not_found`), or `shop.module_not_enabled` when the organization does not have the shop module today. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The list changed since the editor loaded it (`event_shop.changed`, details carry the current `version`); nothing was applied. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description The list is refused: more than 20 offers (`event_shop.too_many_offers`), a
+             *     product twice (`event_shop.duplicate_product`), a `max_per_order` or
+             *     `cutoff_minutes` out of range (`event_shop.invalid_max_per_order`,
+             *     `event_shop.invalid_cutoff`), a product that is not an active physical
+             *     product of this shop (`event_shop.product_not_allowed`, details carry
+             *     `product_id` and `reason`), or the shop's currency differs from the
+             *     event's (`event_shop.currency_mismatch`, details carry `shop_currency`
+             *     and `session_currencies`).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Neither `If-Match` nor the body's `version` was sent (`event_shop.version_required`). */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };
