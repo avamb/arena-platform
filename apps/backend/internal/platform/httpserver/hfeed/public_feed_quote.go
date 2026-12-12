@@ -46,6 +46,7 @@ import (
 // PublicFeedCheckoutQuoteRequest is the JSON body for
 // POST /v1/public/feeds/{feed_token}/checkout/quote.
 type PublicFeedCheckoutQuoteRequest struct {
+	shopItemsInput
 	SessionID string         `json:"session_id"`
 	PromoCode *string        `json:"promo_code"`
 	Seats     []string       `json:"seats,omitempty"`
@@ -69,6 +70,7 @@ type PublicFeedCheckoutQuoteRequest struct {
 // PublicFeedCheckoutQuoteResponse is the 200 body.
 type PublicFeedCheckoutQuoteResponse struct {
 	Pricing hcheckout.PricingBreakdown `json:"pricing"`
+	Shop    *checkoutShopPricing       `json:"shop,omitempty"`
 	// PromoApplied is true when a promo_code was supplied and its discount is
 	// part of Pricing.
 	PromoApplied bool `json:"promo_applied"`
@@ -127,7 +129,16 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 	}
 	hasSeats := len(req.Seats) > 0
 	hasGA := len(req.GaItems) > 0
+	shopItems, err := parseShopItems(req.ShopItems, sessionID)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
 	if !hasSeats && !hasGA {
+		if len(shopItems) != 0 {
+			h.refuseShopItems(w, r, shopTicketRequired())
+			return
+		}
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"checkout.missing_items", "The cart is empty. Send seats[] or ga_items[].", r,
 			map[string]any{"field": "seats"},
@@ -200,7 +211,7 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 		return
 	}
 	lines := gaPricingLines(pricedGA)
-	if !h.checkAddonCart(ctx, w, r, hasSeats, parsedGATierIDs) {
+	if !h.checkPublicCartTicketTypes(ctx, w, r, hasSeats, parsedGATierIDs, len(shopItems) != 0) {
 		return
 	}
 	currency := cartCurrency(pricedGA, "")
@@ -344,8 +355,18 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 	}
 
 	bd := hcheckout.ComputePricingLines(lines, discount, currency, pricingRules)
+	var shopQuote *checkoutShopPricing
+	if len(shopItems) != 0 {
+		pricing, err := quoteShopItems(ctx, h.publicFeedQueries, checkCtx, bd, lines, shopItems, req.AgeConfirmed)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+		shopQuote = &pricing
+	}
 	httputil.WriteJSON(w, http.StatusOK, PublicFeedCheckoutQuoteResponse{
 		Pricing:                  bd,
+		Shop:                     shopQuote,
 		PromoApplied:             promoApplied,
 		MarketingDiscountApplied: rewardWon && discount > 0,
 	})

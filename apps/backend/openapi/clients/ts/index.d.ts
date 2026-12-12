@@ -10505,6 +10505,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/checkout/{checkout_token}/shop-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the products of a public checkout
+         * @description Replaces the product selection while the tickets are held and payment
+         *     is still pending setup. Each pickup session needs an entry ticket in
+         *     the cart. The checkout token authorizes the request. The answer is
+         *     never cached.
+         */
+        put: operations["replacePublicCheckoutShopItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/checkout/{checkout_token}/paying": {
         parameters: {
             query?: never;
@@ -33124,6 +33147,68 @@ export interface components {
             /** @description Always `confirmed`. */
             status: string;
         };
+        /** @description A product to pick up at a session with an entry ticket in the cart. */
+        PublicCheckoutShopItem: {
+            /**
+             * Format: uuid
+             * @description ID of the pickup session.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description ID of a product variant offered for the session.
+             */
+            variant_id: string;
+            /** @description Number of units of the variant. */
+            qty: number;
+        };
+        PublicCheckoutShopPricing: {
+            /**
+             * Format: int64
+             * @description Ticket total including discounts and fees, in minor units.
+             */
+            ticket_total: number;
+            /**
+             * Format: int64
+             * @description Product total in minor units.
+             */
+            shop_total: number;
+            /**
+             * Format: int64
+             * @description Combined total in minor units.
+             */
+            total: number;
+            /** @description ISO 4217 currency of the cart. */
+            currency: string;
+            /** @description Available stock of the selected product variants. */
+            stock: {
+                /**
+                 * Format: uuid
+                 * @description ID of the product variant.
+                 */
+                variant_id: string;
+                /** @description Units available for other holds, capped at 10. */
+                available: number;
+            }[];
+        };
+        PublicCheckoutShopItemsRequest: {
+            /** @description Complete product selection. Send an empty array to remove all products. */
+            shop_items: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed: boolean;
+            /**
+             * Format: int64
+             * @description Product selection version seen by the client. The initial version is zero.
+             */
+            lines_version: number;
+        };
+        PublicCheckoutShopItemsResponse: components["schemas"]["PublicCheckoutShopPricing"] & {
+            /**
+             * Format: int64
+             * @description Current product selection version to send on the next replacement.
+             */
+            lines_version: number;
+        };
         PublicFeedCheckoutStartRequest: {
             /**
              * Format: uuid
@@ -33142,6 +33227,10 @@ export interface components {
             seats?: string[];
             /** @description GA items for GA or hybrid sessions. */
             ga_items?: components["schemas"]["PublicGAItem"][];
+            /** @description Optional products to hold with entry tickets for the same session. */
+            shop_items?: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed?: boolean;
             /**
              * @description Structured buyer contact info (WID-0d). When present `buyer.email`
              *     supersedes `holder_email`; an empty name or phone is refused only
@@ -34371,6 +34460,8 @@ export interface components {
             letters: components["schemas"]["LetterInteractionsItem"][];
         };
         PublicFeedCheckoutStartResponse: {
+            /** @description The combined total, product availability and version when the buyer selected products. */
+            shop?: components["schemas"]["PublicCheckoutShopItemsResponse"];
             /** @description The created checkout session with pricing snapshot and state. */
             checkout_session: components["schemas"]["CheckoutSessionItem"];
             /**
@@ -34395,7 +34486,7 @@ export interface components {
              *     returned `checkout_token`.
              *
              *     An empty string also when the payment is embedded (`payment` is
-             *     set, spec 65): the buyer pays on this page and does not leave it.
+             *     set, spec 65) or the combined cart is awaiting payment setup.
              */
             redirect_url: string;
             /** @description Opaque high-entropy token for WID-0b anonymous order lookup. */
@@ -34535,6 +34626,10 @@ export interface components {
             seats?: string[];
             /** @description GA items for GA or hybrid sessions. */
             ga_items?: components["schemas"]["PublicGAItem"][];
+            /** @description Optional products to price with entry tickets for the same session. */
+            shop_items?: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed?: boolean;
             /**
              * @description Promotional code to apply. Absent, null or blank prices the cart
              *     without a discount.
@@ -34573,6 +34668,8 @@ export interface components {
         };
         /** @description The priced cart. Nothing was held, reserved or created. */
         PublicFeedCheckoutQuoteResponse: {
+            /** @description The combined total and product availability when the buyer selected products. */
+            shop?: components["schemas"]["PublicCheckoutShopPricing"];
             /**
              * @description The breakdown `checkout/start` would store for the same cart:
              *     subtotal, promo discount, service charge, total and currency.
@@ -76955,7 +77052,7 @@ export interface operations {
              *     or `checkout.prepare_unavailable` for `prepare: true` when the
              *     channel has no embedded form, the total is zero or the embedded
              *     session could not be created (`details.reason`; nothing stays
-             *     held).
+             *     held), or `shop.out_of_stock` when a product has insufficient stock.
              */
             409: {
                 headers: {
@@ -76995,6 +77092,8 @@ export interface operations {
              *     `seats`, `ga_items`, `tier_id` or `qty` (`details.field` is
              *     `seats`); `checkout.hold_session_mismatch` when the hold is for
              *     another session (`details.field` is `session_id`).
+             *     `checkout.shop_items_without_ticket` when the cart lacks an
+             *     entry ticket for a requested product's pickup session.
              */
             422: {
                 headers: {
@@ -77104,7 +77203,8 @@ export interface operations {
              *     or past the session's sales end (`tier.not_on_sale`), or the
              *     session was cancelled (`session.cancelled`) or set to "coming
              *     soon" (`session.sales_not_started`) or "sold out"
-             *     (`session.sold_out`) by the organizer.
+             *     (`session.sold_out`) by the organizer, or a requested product
+             *     has insufficient stock (`shop.out_of_stock`).
              */
             409: {
                 headers: {
@@ -77117,7 +77217,11 @@ export interface operations {
             /**
              * @description The promo code does not apply (`promo.not_applicable`,
              *     `promo.minimum_not_reached`, `promo.exhausted`), the session's admission mode does not
-             *     match the lines, or a category cannot be priced here.
+             *     match the lines, a category cannot be priced here, or a product
+             *     is refused, for example `checkout.shop_items_without_ticket`
+             *     when the cart lacks an entry ticket for the pickup session,
+             *     or `checkout.free_shop_cart_unavailable` when tickets and products
+             *     together cost zero. Remove the products to complete the free ticket order.
              */
             422: {
                 headers: {
@@ -79058,6 +79162,94 @@ export interface operations {
              *     checkout could not be read (`checkout.lookup_failed`) or the
              *     cancel could not be written (`checkout.cancel_failed`); retry.
              */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replacePublicCheckoutShopItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The opaque public token returned by checkout/start. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicCheckoutShopItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description Current version, monetary totals and available stock. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCheckoutShopItemsResponse"];
+                };
+            };
+            /** @description The body must contain shop_items, age_confirmed and lines_version. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Checkout token not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description Stale version (`checkout.shop_items_changed`), payment already
+             *     started (`checkout.payment_in_progress`), ticket hold expired
+             *     (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description Product selection refused, including a pickup session without
+             *     an entry ticket in the cart (`checkout.shop_items_without_ticket`).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Checkout token or IP rate limit exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The checkout could not be updated. Retry later. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -17275,6 +17275,81 @@ type PublicCheckoutConsent struct {
 	Locale *string `json:"locale,omitempty"`
 }
 
+// PublicCheckoutShopItem A product to pick up at a session with an entry ticket in the cart.
+type PublicCheckoutShopItem struct {
+	// Qty Number of units of the variant.
+	Qty int `json:"qty"`
+
+	// SessionId ID of the pickup session.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// VariantId ID of a product variant offered for the session.
+	VariantId openapi_types.UUID `json:"variant_id"`
+}
+
+// PublicCheckoutShopItemsRequest defines model for PublicCheckoutShopItemsRequest.
+type PublicCheckoutShopItemsRequest struct {
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed bool `json:"age_confirmed"`
+
+	// LinesVersion Product selection version seen by the client. The initial version is zero.
+	LinesVersion int64 `json:"lines_version"`
+
+	// ShopItems Complete product selection. Send an empty array to remove all products.
+	ShopItems []PublicCheckoutShopItem `json:"shop_items"`
+}
+
+// PublicCheckoutShopItemsResponse defines model for PublicCheckoutShopItemsResponse.
+type PublicCheckoutShopItemsResponse struct {
+	// Currency ISO 4217 currency of the cart.
+	Currency string `json:"currency"`
+
+	// LinesVersion Current product selection version to send on the next replacement.
+	LinesVersion int64 `json:"lines_version"`
+
+	// ShopTotal Product total in minor units.
+	ShopTotal int64 `json:"shop_total"`
+
+	// Stock Available stock of the selected product variants.
+	Stock []struct {
+		// Available Units available for other holds, capped at 10.
+		Available int `json:"available"`
+
+		// VariantId ID of the product variant.
+		VariantId openapi_types.UUID `json:"variant_id"`
+	} `json:"stock"`
+
+	// TicketTotal Ticket total including discounts and fees, in minor units.
+	TicketTotal int64 `json:"ticket_total"`
+
+	// Total Combined total in minor units.
+	Total int64 `json:"total"`
+}
+
+// PublicCheckoutShopPricing defines model for PublicCheckoutShopPricing.
+type PublicCheckoutShopPricing struct {
+	// Currency ISO 4217 currency of the cart.
+	Currency string `json:"currency"`
+
+	// ShopTotal Product total in minor units.
+	ShopTotal int64 `json:"shop_total"`
+
+	// Stock Available stock of the selected product variants.
+	Stock []struct {
+		// Available Units available for other holds, capped at 10.
+		Available int `json:"available"`
+
+		// VariantId ID of the product variant.
+		VariantId openapi_types.UUID `json:"variant_id"`
+	} `json:"stock"`
+
+	// TicketTotal Ticket total including discounts and fees, in minor units.
+	TicketTotal int64 `json:"ticket_total"`
+
+	// Total Combined total in minor units.
+	Total int64 `json:"total"`
+}
+
 // PublicEventMaterials The materials of an event's page (task 1-2c), the same block on the
 // hosted page (`GET /v1/public/pages/{org_slug}/{event_slug}`) and on
 // the widget feed (`GET /v1/public/feeds/{feed_token}/events/{event_id}`).
@@ -17348,6 +17423,9 @@ type PublicFeedCheckoutQuoteRequest struct {
 	// 64 characters sends no event and never fails the quote.
 	AddToCartId *string `json:"add_to_cart_id,omitempty"`
 
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
+
 	// BuyerContext The browser's tracking context, the object `checkout/start` takes,
 	// optional. Only when its `tracking_consent` is true (with
 	// `tracking_consent_text_version`) and `add_to_cart_id` is usable
@@ -17386,6 +17464,9 @@ type PublicFeedCheckoutQuoteRequest struct {
 
 	// SessionId UUID of the event session the cart belongs to.
 	SessionId openapi_types.UUID `json:"session_id"`
+
+	// ShopItems Optional products to price with entry tickets for the same session.
+	ShopItems *[]PublicCheckoutShopItem `json:"shop_items,omitempty"`
 }
 
 // PublicFeedCheckoutQuoteResponse The priced cart. Nothing was held, reserved or created.
@@ -17404,10 +17485,16 @@ type PublicFeedCheckoutQuoteResponse struct {
 	// discount in `pricing` is above zero. A code that fits the cart but
 	// changes nothing (free tickets) answers false.
 	PromoApplied bool `json:"promo_applied"`
+
+	// Shop The combined total and product availability when the buyer selected products.
+	Shop *PublicCheckoutShopPricing `json:"shop,omitempty"`
 }
 
 // PublicFeedCheckoutStartRequest defines model for PublicFeedCheckoutStartRequest.
 type PublicFeedCheckoutStartRequest struct {
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
+
 	// Attribution The sales link and utm labels that brought the buyer (spec 43),
 	// optional. The server cleans it and, when `ref` is the code of a
 	// sales link of this organization, attributes the order to that
@@ -17552,6 +17639,9 @@ type PublicFeedCheckoutStartRequest struct {
 	// SessionId UUID of the event session to check out.
 	SessionId openapi_types.UUID `json:"session_id"`
 
+	// ShopItems Optional products to hold with entry tickets for the same session.
+	ShopItems *[]PublicCheckoutShopItem `json:"shop_items,omitempty"`
+
 	// TierId Deprecated: use ga_items instead.
 	TierId *openapi_types.UUID `json:"tier_id,omitempty"`
 
@@ -17643,8 +17733,11 @@ type PublicFeedCheckoutStartResponse struct {
 	// returned `checkout_token`.
 	//
 	// An empty string also when the payment is embedded (`payment` is
-	// set, spec 65): the buyer pays on this page and does not leave it.
+	// set, spec 65) or the combined cart is awaiting payment setup.
 	RedirectUrl string `json:"redirect_url"`
+
+	// Shop The combined total, product availability and version when the buyer selected products.
+	Shop *PublicCheckoutShopItemsResponse `json:"shop,omitempty"`
 }
 
 // PublicFeedRemovedEvent An event that left a public feed token's list (spec 62 §6.1, item P-6).
@@ -30242,6 +30335,9 @@ type UpdatePublicCheckoutTrackingConsentJSONRequestBody = TrackingConsent
 
 // SubscribePublicCheckoutMarketingJSONRequestBody defines body for SubscribePublicCheckoutMarketing for application/json ContentType.
 type SubscribePublicCheckoutMarketingJSONRequestBody = CheckoutMarketingRequest
+
+// ReplacePublicCheckoutShopItemsJSONRequestBody defines body for ReplacePublicCheckoutShopItems for application/json ContentType.
+type ReplacePublicCheckoutShopItemsJSONRequestBody = PublicCheckoutShopItemsRequest
 
 // QuotePublicFeedCheckoutJSONRequestBody defines body for QuotePublicFeedCheckout for application/json ContentType.
 type QuotePublicFeedCheckoutJSONRequestBody = PublicFeedCheckoutQuoteRequest

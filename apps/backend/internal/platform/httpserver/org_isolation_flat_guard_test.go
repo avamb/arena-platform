@@ -110,6 +110,7 @@ var flatRouteFamilies = []flatFamily{
 	// ── anonymous buyer and widget flows ────────────────────────────────────
 	// /v1/public/*  (flatPublic): feed token or checkout token in the URL
 	{"GET", "/v1/public/checkout/{checkout_token}", flatPublic, "feed token or checkout token in the URL"},
+	{"PUT", "/v1/public/checkout/{checkout_token}/shop-items", flatPublic, "checkout token in the URL; changes products of only that checkout"},
 	{"GET", "/v1/public/checkout/{checkout_token}/tickets/{ticket_id}/pdf", flatPublic, "feed token or checkout token in the URL"},
 	{"GET", "/v1/public/feeds/{feed_token}/events", flatPublic, "feed token or checkout token in the URL"},
 	{"GET", "/v1/public/feeds/{feed_token}/events/{event_id}", flatPublic, "feed token or checkout token in the URL"},

@@ -19638,6 +19638,87 @@ components:
         status:
           type: string
           description: Always `confirmed`.
+    PublicCheckoutShopItem:
+      type: object
+      description: A product to pick up at a session with an entry ticket in the cart.
+      required: [session_id, variant_id, qty]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: ID of the pickup session.
+        variant_id:
+          type: string
+          format: uuid
+          description: ID of a product variant offered for the session.
+        qty:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: Number of units of the variant.
+    PublicCheckoutShopPricing:
+      type: object
+      required: [ticket_total, shop_total, total, currency, stock]
+      properties:
+        ticket_total:
+          type: integer
+          format: int64
+          description: Ticket total including discounts and fees, in minor units.
+        shop_total:
+          type: integer
+          format: int64
+          description: Product total in minor units.
+        total:
+          type: integer
+          format: int64
+          description: Combined total in minor units.
+        currency:
+          type: string
+          description: ISO 4217 currency of the cart.
+        stock:
+          type: array
+          description: Available stock of the selected product variants.
+          items:
+            type: object
+            required: [variant_id, available]
+            properties:
+              variant_id:
+                type: string
+                format: uuid
+                description: ID of the product variant.
+              available:
+                type: integer
+                minimum: 0
+                maximum: 10
+                description: Units available for other holds, capped at 10.
+    PublicCheckoutShopItemsRequest:
+      type: object
+      required: [shop_items, age_confirmed, lines_version]
+      properties:
+        shop_items:
+          type: array
+          description: Complete product selection. Send an empty array to remove all products.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Product selection version seen by the client. The initial version is zero.
+    PublicCheckoutShopItemsResponse:
+      allOf:
+        - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+        - type: object
+          required: [lines_version]
+          properties:
+            lines_version:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Current product selection version to send on the next replacement.
     PublicFeedCheckoutStartRequest:
       type: object
       required: [session_id, holder_email]
@@ -19665,6 +19746,14 @@ components:
           items:
             $ref: "#/components/schemas/PublicGAItem"
           description: GA items for GA or hybrid sessions.
+        shop_items:
+          type: array
+          description: Optional products to hold with entry tickets for the same session.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
         buyer:
           $ref: "#/components/schemas/PublicBuyerInfo"
           description: |
@@ -21108,6 +21197,10 @@ components:
       type: object
       required: [checkout_session, redirect_url, checkout_token, expires_at]
       properties:
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutShopItemsResponse"
+          description: The combined total, product availability and version when the buyer selected products.
         checkout_session:
           description: The created checkout session with pricing snapshot and state.
           $ref: "#/components/schemas/CheckoutSessionItem"
@@ -21135,7 +21228,7 @@ components:
             returned `checkout_token`.
 
             An empty string also when the payment is embedded (`payment` is
-            set, spec 65): the buyer pays on this page and does not leave it.
+            set, spec 65) or the combined cart is awaiting payment setup.
         checkout_token:
           type: string
           description: Opaque high-entropy token for WID-0b anonymous order lookup.
@@ -21300,6 +21393,14 @@ components:
           items:
             $ref: "#/components/schemas/PublicGAItem"
           description: GA items for GA or hybrid sessions.
+        shop_items:
+          type: array
+          description: Optional products to price with entry tickets for the same session.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
         promo_code:
           type: [string, "null"]
           description: |
@@ -21347,6 +21448,10 @@ components:
       description: The priced cart. Nothing was held, reserved or created.
       required: [pricing, promo_applied]
       properties:
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+          description: The combined total and product availability when the buyer selected products.
         pricing:
           allOf:
             - $ref: "#/components/schemas/PricingBreakdownItem"
@@ -65172,7 +65277,7 @@ paths:
             or `checkout.prepare_unavailable` for `prepare: true` when the
             channel has no embedded form, the total is zero or the embedded
             session could not be created (`details.reason`; nothing stays
-            held).
+            held), or `shop.out_of_stock` when a product has insufficient stock.
           content:
             application/json:
               schema:
@@ -65208,6 +65313,8 @@ paths:
             `seats`, `ga_items`, `tier_id` or `qty` (`details.field` is
             `seats`); `checkout.hold_session_mismatch` when the hold is for
             another session (`details.field` is `session_id`).
+            `checkout.shop_items_without_ticket` when the cart lacks an
+            entry ticket for a requested product's pickup session.
           content:
             application/json:
               schema:
@@ -65340,7 +65447,8 @@ paths:
             or past the session's sales end (`tier.not_on_sale`), or the
             session was cancelled (`session.cancelled`) or set to "coming
             soon" (`session.sales_not_started`) or "sold out"
-            (`session.sold_out`) by the organizer.
+            (`session.sold_out`) by the organizer, or a requested product
+            has insufficient stock (`shop.out_of_stock`).
           content:
             application/json:
               schema:
@@ -65349,7 +65457,11 @@ paths:
           description: |
             The promo code does not apply (`promo.not_applicable`,
             `promo.minimum_not_reached`, `promo.exhausted`), the session's admission mode does not
-            match the lines, or a category cannot be priced here.
+            match the lines, a category cannot be priced here, or a product
+            is refused, for example `checkout.shop_items_without_ticket`
+            when the cart lacks an entry ticket for the pickup session,
+            or `checkout.free_shop_cart_unavailable` when tickets and products
+            together cost zero. Remove the products to complete the free ticket order.
           content:
             application/json:
               schema:
@@ -67284,6 +67396,78 @@ paths:
             Database unavailable (`dependency.database_unavailable`), the
             checkout could not be read (`checkout.lookup_failed`) or the
             cancel could not be written (`checkout.cancel_failed`); retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/public/checkout/{checkout_token}/shop-items:
+    put:
+      operationId: replacePublicCheckoutShopItems
+      summary: Replace the products of a public checkout
+      description: |
+        Replaces the product selection while the tickets are held and payment
+        is still pending setup. Each pickup session needs an entry ticket in
+        the cart. The checkout token authorizes the request. The answer is
+        never cached.
+      tags: [v1, public]
+      parameters:
+        - name: checkout_token
+          in: path
+          required: true
+          description: The opaque public token returned by checkout/start.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicCheckoutShopItemsRequest"
+      responses:
+        "200":
+          description: Current version, monetary totals and available stock.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCheckoutShopItemsResponse"
+        "400":
+          description: The body must contain shop_items, age_confirmed and lines_version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Checkout token not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: |
+            Stale version (`checkout.shop_items_changed`), payment already
+            started (`checkout.payment_in_progress`), ticket hold expired
+            (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: |
+            Product selection refused, including a pickup session without
+            an entry ticket in the cart (`checkout.shop_items_without_ticket`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Checkout token or IP rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The checkout could not be updated. Retry later.
           content:
             application/json:
               schema:

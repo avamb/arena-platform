@@ -81,7 +81,7 @@ import (
 // immediately re-confirmed with a FRESH pricing-pipeline snapshot.  A fresh
 // expires_at is returned so the widget can restart its countdown timer.
 func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Request) {
-	if h.checkoutQueries == nil || h.reservationQueries == nil {
+	if h.checkoutQueries == nil || h.reservationQueries == nil || h.pool == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
 			"dependency.database_unavailable", "The service is temporarily unavailable. Try again in a minute.", r,
 		))
@@ -119,6 +119,38 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	// read here on the pool, before the transaction below.
 	pricingRules := h.channelPricingRules(ctx, cs.OrgID, cs.ChannelID)
 
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"dependency.database_unavailable", "The service is temporarily unavailable. Try again in a minute.", r,
+		))
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	csTxQ := h.checkoutQueries.WithTx(tx)
+	resQ := h.reservationQueries.WithTx(tx)
+
+	// Match a direct mixed start: promo usage, existing checkout, then
+	// session inventory. Later promo validation still uses the fresh subtotal.
+	lockedPromo := cs.PromoCodeID
+	if lockedPromo != nil && h.promoQueries != nil {
+		if err := csTxQ.LockPromoCodeUses(ctx, *lockedPromo); err != nil {
+			h.logger.Error("public_checkout_recover: lock promo usage failed", "error", err)
+			httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+				"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+			))
+			return
+		}
+	}
+	cs, err = csTxQ.LockLinkedShopCheckout(ctx, cs.ID)
+	if err != nil {
+		h.logger.Error("public_checkout_recover: lock checkout failed", "error", err)
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+		))
+		return
+	}
+
 	// ── 3. Guard: non-recoverable terminal states ─────────────────────────────
 	switch cs.State {
 	case "completed":
@@ -134,7 +166,7 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	}
 
 	// ── 4. Load original reservation ─────────────────────────────────────────
-	origRes, err := h.reservationQueries.GetReservationByID(ctx, cs.ReservationID)
+	origRes, err := resQ.GetReservationByID(ctx, cs.ReservationID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
@@ -154,7 +186,7 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 
 	// ── 5. Idempotency: if the original reservation is still active, return it ─
 	if origRes.State == "active" && origRes.ExpiresAt.After(time.Now().UTC()) {
-		updatedCS, err := h.checkoutQueries.ConfirmCheckoutSession(
+		updatedCS, err := csTxQ.ConfirmCheckoutSession(
 			ctx, cs.ID,
 			derefInt64(cs.Subtotal), derefInt64(cs.Discount),
 			derefInt64(cs.PlatformFee), derefInt64(cs.ProviderFee),
@@ -165,6 +197,11 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 			// ConfirmCheckoutSession fails when state != 'created' — in that case
 			// cs is already confirmed, so just return the existing session.
 			updatedCS = cs
+		} else if err := tx.Commit(ctx); err != nil {
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"checkout.confirm_failed", "We could not confirm the checkout. Try again in a minute.", r,
+			))
+			return
 		}
 		h.logger.Info("public_checkout_recover: idempotent — reservation still active",
 			slog.String("checkout_token", checkoutToken),
@@ -179,14 +216,23 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	}
 
 	// ── 6. Load the original cart: seats + GA lines ───────────────────────────
-	if h.inventoryQueries == nil || h.pool == nil {
+	if h.inventoryQueries == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
 			"dependency.database_unavailable", "The service is temporarily unavailable. Try again in a minute.", r,
 		))
 		return
 	}
 
-	origSeats, err := h.reservationQueries.ListReservationSeats(ctx, origRes.ID)
+	// A confirmation can stamp a code while recovery waits for the checkout.
+	// Retrying lets recovery take that code before the checkout as well.
+	if h.promoQueries != nil && cs.PromoCodeID != nil && (lockedPromo == nil || *lockedPromo != *cs.PromoCodeID) {
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+		))
+		return
+	}
+
+	origSeats, err := resQ.ListReservationSeats(ctx, origRes.ID)
 	if err != nil {
 		h.logger.Error("public_checkout_recover: list reservation seats failed",
 			slog.String("reservation_id", origRes.ID.String()),
@@ -198,7 +244,7 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	origGA, err := h.reservationQueries.ListReservationGAItems(ctx, origRes.ID)
+	origGA, err := resQ.ListReservationGAItems(ctx, origRes.ID)
 	if err != nil {
 		h.logger.Error("public_checkout_recover: list reservation GA lines failed",
 			slog.String("reservation_id", origRes.ID.String()),
@@ -220,17 +266,7 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	legacyGA := !hasSeats && !hasGA
 
 	// ── 7. Re-capture the WHOLE cart in ONE transaction (one TTL) ─────────────
-	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
-			"dependency.database_unavailable", "The service is temporarily unavailable. Try again in a minute.", r,
-		))
-		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	invQ := h.inventoryQueries.WithTx(tx)
-	resQ := h.reservationQueries.WithTx(tx)
 	// Re-pricing reads tiers and price windows after the places are locked:
 	// through this connection, never the pool (public_feed_checkout.go 9b).
 	var tierQ *gen.Queries
@@ -586,7 +622,6 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	// The order this checkout wrote, read on this transaction: a recovered
 	// hold takes over its use of the code (below) and, while it is still
 	// open, its reservation and money (step 11).
-	csTxQ := h.checkoutQueries.WithTx(tx)
 	openOrder, orderErr := csTxQ.GetOrderByCheckoutSession(ctx, cs.ID)
 	switch {
 	case errors.Is(orderErr, pgx.ErrNoRows):
