@@ -163,7 +163,8 @@
       sector: facts.sector,
       row: facts.row,
       seat: facts.seat,
-      category: cp?.name ?? null,
+      // The session's category name (legend, cart) wins over the plan's own.
+      category: cp?.tier_name || cp?.name || null,
       color: cp?.color ?? null,
       price: buildPriceLabel(facts.cat, categoryPrices),
       state,

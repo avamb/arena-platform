@@ -60,6 +60,21 @@ export function categoryCaps(t: TicketTierItem, all: readonly TicketTierItem[]):
   };
 }
 
+/**
+ * Only an EMPTY category may be removed: the server says it owns no seat and no
+ * general-admission place (both counters must be sent), nothing is counted on
+ * it, and no chain runs through it.
+ */
+export function canRemoveCategory(t: TicketTierItem, all: readonly TicketTierItem[]): boolean {
+  return (
+    t.seat_count === 0 &&
+    t.ga_unit_count === 0 &&
+    (t.quantity ?? 0) === 0 &&
+    quantityFloor(t) === 0 &&
+    !categoryCaps(t, all).chain
+  );
+}
+
 /** An absent flag is open. */
 export function isCategoryOpen(t: TicketTierItem): boolean {
   return t.is_open !== false;

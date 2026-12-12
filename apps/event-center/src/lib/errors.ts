@@ -91,6 +91,7 @@ export type ApiErrorStem =
   | "tierSoldOut"
   | "tierSeated"
   | "tierBelowUsed"
+  | "tierInUse"
   | "tierSaleWindow"
   | "promoNotApplicable"
   | "promoMinimum"
@@ -276,7 +277,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "network", "unauthorized", "forbidden", "stepUpRequired", "stepUpWrong", "notFound", "conflict", "invalid",
   "tooMany", "slow", "server", "generic", "sellerSiteOrder", "scannerMessageInvalid", "sessionChangeSite", "contactMissing",
   "changeMessageTooLong", "refundScanned", "refundInProgress", "refundNotRefundable", "refundNotSupported",
-  "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed",
+  "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed", "tierInUse",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
   "promoRateLimited", "promoDuplicate", "eventHasPaidOrders", "invitationTooMany", "invitationRecipient",
   "invitationAlreadyRevoked", "invitationScanned",
@@ -363,6 +364,7 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "tier.sold_out": "tierSoldOut",
   "tier.seated_category": "tierSeated",
   "tier.quantity_below_used": "tierBelowUsed",
+  "tier.in_use": "tierInUse",
   "tier.invalid_sale_window": "tierSaleWindow",
   "promo.not_applicable": "promoNotApplicable",
   "promo.minimum_not_reached": "promoMinimum",

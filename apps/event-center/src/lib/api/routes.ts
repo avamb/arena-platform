@@ -232,6 +232,10 @@ export const API = {
     method: "PATCH",
     path: "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers/{id}",
   },
+  tierDelete: {
+    method: "DELETE",
+    path: "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers/{id}",
+  },
   tierSchedule: {
     method: "GET",
     path: "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers/{id}/price-schedule",

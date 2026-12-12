@@ -328,6 +328,7 @@ export function SessionScreen() {
               tiers={tiers.data.tiers}
               timezone={tz}
               salesEndAt={item?.sales_end_at ?? null}
+              canDelete={access.can("tier.delete")}
               onClose={() => setOpenTier(null)}
             />
           )}
