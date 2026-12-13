@@ -27,7 +27,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 )
 
@@ -116,6 +118,99 @@ func (f *botInviteFixture) wantCodeDead(srv *Server, inv removalInvite, tgID int
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "bot.invitation_not_found") {
 		f.t.Fatalf("accept after removal: status = %d body=%s; want 404 bot.invitation_not_found", rec.Code, rec.Body.String())
 	}
+}
+
+func (m *invManage) invitationRequestWithOrgLock(method, path, body string, whileWaiting func(context.Context, pgx.Tx)) *httptest.ResponseRecorder {
+	t := m.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if err := gen.New(tx).LockOrgOwners(ctx, m.f.orgID); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+ownerToken(t, m.f.ownerID))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.srv.router.ServeHTTP(rec, req)
+	}()
+	t.Cleanup(func() { <-done })
+
+	waitForDatabaseBlocker(t, ctx, m.pool, tx.Conn().PgConn().PID(), done)
+	whileWaiting(ctx, tx)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		return rec
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		return nil
+	}
+}
+
+func TestBotInvitationRevoke_LocksOrganizationBeforeInvitation(t *testing.T) {
+	m := newInvManage(t)
+	inv, user := m.invite(m.f, m.f.newEmail("ordered-revoke"), "owner")
+
+	rec := m.invitationRequestWithOrgLock(http.MethodDelete, m.invPath(m.f.orgID, inv, ""), "",
+		func(ctx context.Context, tx pgx.Tx) {
+			// A transaction holding the organization lock can still lock the invitation.
+			var id uuid.UUID
+			err := tx.QueryRow(ctx, `SELECT id FROM bot_invitations WHERE id = $1 AND org_id = $2 FOR UPDATE NOWAIT`,
+				inv, m.f.orgID).Scan(&id)
+			if err != nil {
+				t.Fatalf("lock invitation while revoke waits: %v", err)
+			}
+		})
+	if rec.Code != http.StatusOK || m.hasMembership(user) {
+		t.Fatalf("revoke: status = %d body=%s; want 200 and membership removed", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMemberRemovalBotInvitation_CreateReadsMembershipUnderOrgLock(t *testing.T) {
+	m := newInvManage(t)
+	inv := m.f.inviteManager(m.srv, "ordered-create")
+	path := "/v1/organizations/" + m.f.orgID.String() + "/bot-invitations"
+	body := fmt.Sprintf(`{"email":%q,"role":"manager","locale":"en"}`, inv.email)
+
+	rec := m.invitationRequestWithOrgLock(http.MethodPost, path, body, func(ctx context.Context, tx pgx.Tx) {
+		q := gen.New(tx)
+		if _, err := q.RevokeMembership(ctx, inv.userID, m.f.orgID, "organizer"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.RevokePendingBotInvitationsOfFormerMember(ctx, inv.userID, m.f.orgID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("invite after removal: status = %d body=%s; want 201", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Invitation struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"invitation"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Invitation.ID == uuid.Nil || out.Invitation.ID == inv.id {
+		t.Fatalf("invite after removal: expected a new invitation, got %s", out.Invitation.ID)
+	}
+	if m.f.revokedAt(inv.id) == nil || m.f.revokedAt(out.Invitation.ID) != nil {
+		t.Fatal("expected the earlier invitation to be revoked and the new invitation to be pending")
+	}
+	m.f.membershipID(inv.userID, "organizer")
 }
 
 func TestMemberRemovalBotInvitation_RevokeRouteRevokesPending(t *testing.T) {
