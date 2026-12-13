@@ -4,7 +4,7 @@
 // own ticket.deliver worker job and its own e-mail, so a buyer of three seats
 // got three letters. The sites the platform replaces (Lampyris, Vino&Co) send
 // one letter with every PDF attached, and so does the ticket e-mail now: the
-// first worker job of an order claims EVERY pending delivery job of that order
+// first worker job of an order claims every eligible delivery job of that order
 // and recipient in one statement (gen.ClaimPendingDeliveryJobsForOrder), builds
 // all the PDFs, sends one message and marks all the jobs sent. The worker jobs
 // of the other tickets find their delivery job already taken and end without
@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/pdf"
@@ -73,14 +74,78 @@ type letterMember struct {
 	number   string
 }
 
-// claimLetterMembers claims the delivery jobs one e-mail will cover: every
-// pending job of the order and recipient (own job first). A ticket without an
-// order, or a job without a recipient, claims only its own — which is how a
-// legacy complimentary issuance (no order) is still sent one letter a ticket,
-// while the tickets of a staff invitation order (spec 46, section 3.4) travel
-// together. It returns (nil, nil) when the own job is not pending — somebody
-// else has it, or it is already terminal — which the caller treats as an
-// idempotent skip.
+// lockOrderLetter serializes ticket workers for the order (or a single
+// orderless ticket) across the claim, rendering, and SMTP handoff.
+func lockOrderLetter(ctx context.Context, pool *pgxpool.Pool, ticketID uuid.UUID) (func(), error) {
+	var key int64
+	if err := pool.QueryRow(ctx, `
+		SELECT hashtextextended('ticket.deliver:' || COALESCE(
+			(SELECT order_id FROM tickets WHERE id = $1), $1)::text, 0)`, ticketID).Scan(&key); err != nil {
+		return nil, err
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	closeConn := func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
+		defer cancel()
+		_ = conn.Hijack().Close(closeCtx)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
+		closeConn()
+		return nil, err
+	}
+	unlock := func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, "SELECT pg_advisory_unlock($1)", key); err != nil {
+			closeConn()
+			return
+		}
+		conn.Release()
+	}
+	return unlock, nil
+}
+
+// settleRecordedLetter handles a previous handoff of the current attempt.
+// A relay acknowledgement or webhook permits the whole group to be marked
+// sent. An unconfirmed letter remains eligible for another send.
+// email_letters sets sent_at when the record is created, before handoff.
+func settleRecordedLetter(ctx context.Context, q *gen.Queries, logger *slog.Logger, jobID uuid.UUID) (bool, error) {
+	var letterID uuid.UUID
+	var recipient string
+	var ticketIDs []uuid.UUID
+	err := q.DB().QueryRow(ctx, `
+		SELECT l.id, l.recipient, ARRAY(
+			SELECT member.ticket_id FROM delivery_jobs member
+			WHERE member.email_letter_id = l.id AND member.status IN ('processing', 'sent')
+			  AND l.sent_at >= COALESCE(member.processing_at, member.queued_at)
+		)
+		FROM delivery_jobs dj JOIN email_letters l ON l.id = dj.email_letter_id
+		WHERE dj.id = $1 AND dj.status = 'processing'
+		  AND l.status <> 'sending'
+		  AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at)`, jobID).Scan(&letterID, &recipient, &ticketIDs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// Keep the jobs recoverable until the reissue updates have committed.
+	if err := afterReissueLetter(ctx, q, logger, ticketIDs, recipient, true); err != nil {
+		return true, err
+	}
+	_, err = q.DB().Exec(ctx, `
+		UPDATE delivery_jobs dj SET status = 'sent', sent_at = COALESCE(dj.sent_at, now()),
+			attempts = dj.attempts + 1, last_error = NULL, updated_at = now()
+		FROM email_letters l
+		WHERE l.id = $1 AND dj.email_letter_id = l.id AND dj.status = 'processing'
+		  AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at)`, letterID)
+	return true, err
+}
+
+// claimLetterMembers claims the eligible jobs for one e-mail, own job first.
 func claimLetterMembers(
 	ctx context.Context,
 	q *gen.Queries,
@@ -104,7 +169,7 @@ func claimLetterMembers(
 		members = append(members, m)
 	}
 	if !ownSeen {
-		// Defensive: the statement only claims anything on behalf of a pending
+		// Defensive: the statement only claims anything on behalf of an eligible
 		// own job. Hand back whatever came with it rather than strand it.
 		releaseLetterMembers(ctx, q, toMembers(claimed), "own delivery job was not part of the claim", nil)
 		return nil, nil
@@ -122,7 +187,7 @@ func toMembers(jobs []gen.DeliveryJobRow) []*letterMember {
 
 // releaseLetterMembers hands every claimed job back to 'pending' with the
 // reason, so the worker's retry can claim the whole letter again. Best effort:
-// a failure here is logged and the retry's claim will simply miss that row.
+// a failure here is logged. The retry can reclaim an unconfirmed attempt.
 func releaseLetterMembers(ctx context.Context, q *gen.Queries, members []*letterMember, reason string, logger *slog.Logger) {
 	if q == nil {
 		return

@@ -19,12 +19,20 @@ const claimPendingDeliveryJobsForOrder = `-- name: ClaimPendingDeliveryJobsForOr
 UPDATE delivery_jobs dj
 SET    status        = 'processing',
        processing_at = now(),
+       email_letter_id = NULL,
+       provider_message_id = NULL,
        updated_at    = now()
 FROM   delivery_jobs own
 LEFT JOIN tickets own_t ON own_t.id = own.ticket_id
 WHERE  own.ticket_id = $1
-  AND  own.status = 'pending'
-  AND  dj.status  = 'pending'
+  AND  (own.status = 'pending' OR (own.status = 'processing' AND NOT EXISTS (
+          SELECT 1 FROM email_letters l WHERE l.id = own.email_letter_id
+            AND l.status <> 'sending'
+            AND l.sent_at >= COALESCE(own.processing_at, own.queued_at))))
+  AND  (dj.status = 'pending' OR (dj.status = 'processing' AND NOT EXISTS (
+          SELECT 1 FROM email_letters l WHERE l.id = dj.email_letter_id
+            AND l.status <> 'sending'
+            AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at))))
   AND  ( dj.ticket_id = own.ticket_id
          OR ( own.recipient_email IS NOT NULL
               AND dj.recipient_email = own.recipient_email
@@ -33,17 +41,9 @@ WHERE  own.ticket_id = $1
 RETURNING dj.id, dj.ticket_id, dj.recipient_email, dj.status, dj.attempts, dj.last_error,
           dj.queued_at, dj.sent_at, dj.processing_at, dj.created_at, dj.updated_at`
 
-// ClaimPendingDeliveryJobsForOrder atomically moves the delivery job of
-// ticketID AND every other pending job of the same order and the same
-// recipient from 'pending' to 'processing', so one e-mail can carry all the
-// tickets of an order. The whole claim is ONE statement: of several worker
-// jobs that start together for the tickets of one order, exactly one gets
-// the rows and the others get none, which the caller treats as "already
-// taken" — the same idempotent skip ClaimDeliveryJobForProcessing gives.
-//
-// It returns nothing when ticketID's own job is not pending, so a retry or a
-// duplicate never claims siblings on behalf of a job somebody else owns. A
-// ticket without an order, or a job without a recipient, claims only itself.
+// ClaimPendingDeliveryJobsForOrder claims the ticket and its order and
+// recipient peers in one statement. The caller holds the order's delivery
+// lock. A processing job is eligible until the current letter is confirmed.
 func (q *Queries) ClaimPendingDeliveryJobsForOrder(
 	ctx context.Context,
 	ticketID uuid.UUID,
