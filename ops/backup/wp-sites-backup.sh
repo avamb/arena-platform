@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nightly encrypted backup of the WordPress sites that run on lead-parser and lampyrisevents (Docker, Apache + MySQL).
+# Nightly encrypted backup of the WordPress sites that run on lead-parser (Docker, Apache + MySQL).
 # Cron: /etc/cron.d/wp-sites-backup at 03:10 UTC. READ-ONLY on the sites: mysqldump --single-transaction and tar.
 #
 # Per site and per run (all encrypted with the PUBLIC key in /etc/backup-age-recipient.txt, the private key
@@ -25,13 +25,11 @@ FULL=${FULL:-0}
 
 # site | WordPress container | database container | volume with /var/www/html
 SITES="
-arenasoldout|arena-wordpress-hpl1ba-wordpress-1|arena-wordpress-hpl1ba-wp_db-1|arena-wordpress-hpl1ba_wp_app
-vinoandco|asoconnector-vinoandcotempvino-fsppdj-wordpress-1|asoconnector-vinoandcotempvino-fsppdj-wp_db-1|asoconnector-vinoandcotempvino-fsppdj_wp_app
 marinabakanova|marinabakanovacom-wordpress-2h3b5p-wordpress-1|marinabakanovacom-wordpress-2h3b5p-wp_db-1|marinabakanovacom-wordpress-2h3b5p_wp_app
 ndarchdesign|ndarchdesign-wordpress-wroe1g-wordpress-1|ndarchdesign-wordpress-wroe1g-wp_db-1|ndarchdesign-wordpress-wroe1g_wp_app
 iltabia|iltabia-wordpress-ggulpw-wordpress-1|iltabia-wordpress-ggulpw-wp_db-1|iltabia-wordpress-ggulpw_wp_app
-lampyris|lampyrisevents-lp-9grfpd-wordpress-1|lampyrisevents-lp-9grfpd-wp_db-1|lampyrisevents-lp-9grfpd_wp_app
 "
+# Lampyris left WordPress on 2026-11-25 (its volume is gone); the last copies stay in R2 under lampyris/.
 
 # Another host (lampyrisevents) lists its own sites in /etc/wp-sites-backup.sites, same four fields per line, instead of the table above.
 [ -s /etc/wp-sites-backup.sites ] && SITES=$(cat /etc/wp-sites-backup.sites)

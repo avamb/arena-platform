@@ -764,7 +764,7 @@ export async function patchSellerProfile(orgId: string, patch: SellerProfilePatc
 
 /** What the web changes on one sales-page channel; send only what changes. */
 export type SellerDisplayPatch = {
-  public_contact?: { email?: string | null; phone?: string | null };
+  public_contact?: { email?: string | null; phone?: string | null; phone_hidden?: boolean };
   /** Posters in the "You may also like" block of the thank-you page. */
   thank_you_posters?: boolean;
 };
@@ -1516,6 +1516,29 @@ export function setTicketVip(orgId: string, ticketId: string, vip: boolean): Pro
     params: { org_id: orgId, ticket_id: ticketId },
     body: { vip },
   });
+}
+
+// ─── The message for the door controller ──────────────────────────────────────
+
+/** Whose message: an order or one ticket. The ticket's message replaces the order's one at the door. */
+export type ScannerMessageTarget = { kind: "order"; id: string } | { kind: "ticket"; id: string };
+
+/** Reads the message (`ticket.update`, the same right as the write). */
+export function fetchScannerMessage(orgId: string, target: ScannerMessageTarget): Promise<{ message: string | null }> {
+  return call<{ message: string | null }>(
+    target.kind === "order"
+      ? { route: API.orderScannerMessage, params: { org_id: orgId, order_id: target.id } }
+      : { route: API.ticketScannerMessage, params: { org_id: orgId, ticket_id: target.id } },
+  );
+}
+
+/** Sets the message, or removes it with `null`. At most 500 characters. */
+export function saveScannerMessage(orgId: string, target: ScannerMessageTarget, message: string | null): Promise<void> {
+  return call<void>(
+    target.kind === "order"
+      ? { route: API.orderScannerMessageSave, params: { org_id: orgId, order_id: target.id }, body: { message } }
+      : { route: API.ticketScannerMessageSave, params: { org_id: orgId, ticket_id: target.id }, body: { message } },
+  );
 }
 
 // 2-3: statistics of the event's hosted page. The window is the API's default

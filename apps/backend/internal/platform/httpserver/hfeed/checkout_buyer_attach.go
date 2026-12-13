@@ -8,9 +8,10 @@
 // Stripe.
 //
 // The checks are those of checkout/start: a valid e-mail address, the name
-// and phone the channel requires, the sale-terms consent the channel asks
-// for. Then, in ONE transaction (checkout row, then order row locked, the
-// order a cancel locks): the order's buyer columns, the customer resolution
+// and phone the channel requires, the sale-terms consent of a paid order
+// (spec 68 section 5.1). One transaction locks the reservation for a
+// hold_token checkout, then the checkout and order, like a cancel. It writes
+// the order's buyer columns, the customer resolution
 // behind a SAVEPOINT, the reservation's customer, the buyer's previous open
 // order on the session superseded, the consent recorded.
 //
@@ -33,6 +34,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailaddr"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
@@ -197,12 +199,15 @@ func (h *Handler) HandlePublicCheckoutBuyer(w http.ResponseWriter, r *http.Reque
 		))
 		return
 	}
-	if consentRefused(consentRequired, req.Consent) {
-		httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
-			"checkout.consent_required",
-			"Please accept the sale terms of the organizer and the platform policy, then try again.", r,
-			map[string]any{"field": "consent.accepted"},
-		))
+	// The tick is required for a paid order only (spec 68 section 5.1); a
+	// free one is never refused, a tick sent with it is recorded.
+	// An unknown total counts as paid: the tick is asked rather than skipped.
+	orderTotal := int64(1)
+	if pc.Total != nil {
+		orderTotal = *pc.Total
+	}
+	if consentRequired && consentMissing(orderTotal, req.Consent) {
+		writeConsentRequired(w, r)
 		return
 	}
 	var consent *pendingConsent
@@ -234,8 +239,11 @@ func (h *Handler) HandlePublicCheckoutBuyer(w http.ResponseWriter, r *http.Reque
 	default:
 		h.logger.Info("public_checkout_buyer: the buyer was attached to a prepared order",
 			slog.String("checkout_session_id", cs.ID.String()))
-		// InitiateCheckout of the prepared order fires now (checkout_buyer_track.go).
-		h.queueAttachedInitiateCheckout(ctx, cs.ID, pc)
+		// AcceptTerms fires once the consent row is committed
+		// (checkout_buyer_track.go); InitiateCheckout came from checkout/quote.
+		if consent != nil {
+			h.queueStoredCheckoutEvent(ctx, cs.ID, pc, conversions.KindAcceptTerms, termsEventIDPfx+cs.ID.String())
+		}
 		h.writeAttachAnswer(w, checkoutToken, pc, grace)
 	}
 }
@@ -248,10 +256,10 @@ const (
 	attachAlreadySet
 )
 
-// attachBuyerTx writes the buyer in one transaction. It locks the checkout
-// row, then the order row — the order of the buyer cancel — and re-checks
-// both, so a cancel, an expiry or a payment that won the race is answered,
-// not overwritten. existing is the order's e-mail when it already had one.
+// attachBuyerTx writes the buyer in one transaction. For a hold_token checkout
+// it locks the reservation first, then the checkout and order. It re-checks
+// that the checkout still belongs to the reservation and is payable.
+// existing is the order's e-mail when it already had one.
 //
 // grace is what the end of "Pay" lies before the hold's expiry: the
 // payment grace, or 0 on the short payment step of a hold of the click.
@@ -268,9 +276,27 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 	defer func() { _ = tx.Rollback(ctx) }()
 	txq := gen.New(tx)
 
-	// The checkout row is locked first (the order a cancel and the payment
-	// webhook take); the hold's expiry is read with it so the payment window
-	// is checked again under the lock.
+	hasToken, err := txq.ReservationHasHoldToken(ctx, cs.ReservationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return attachNotPayable, "", nil
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	if hasToken {
+		hold, err := txq.LockHoldCheckout(ctx, cs.ReservationID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return attachNotPayable, "", nil
+		case err != nil:
+			return 0, "", err
+		case !holdLive(hold, time.Now().UTC()):
+			return attachNotPayable, "", nil
+		}
+	}
+
+	// Recheck the link while locking the checkout. The reservation update
+	// below uses cs.ReservationID from the original lookup.
 	var state string
 	var holdExpiresAt time.Time
 	var closing bool
@@ -278,8 +304,8 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 		SELECT cs.state, r.expires_at, r.closing_started_at IS NOT NULL
 		FROM   checkout_sessions cs
 		JOIN   reservations r ON r.id = cs.reservation_id
-		WHERE  cs.id = $1
-		FOR UPDATE OF cs`, cs.ID).Scan(&state, &holdExpiresAt, &closing)
+		WHERE  cs.id = $1 AND cs.reservation_id = $2
+		FOR UPDATE OF cs`, cs.ID, cs.ReservationID).Scan(&state, &holdExpiresAt, &closing)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return attachNotPayable, "", nil
 	}

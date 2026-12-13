@@ -76,6 +76,22 @@ describe('parsePath — promoter route (single segment)', () => {
   });
 });
 
+describe('parsePath — my tickets', () => {
+  it('parses /{org}/my-tickets with and without a trailing slash', () => {
+    expect(parsePath('/arenasoldout/my-tickets')).toEqual({ kind: 'my-tickets', orgSlug: 'arenasoldout' });
+    expect(parsePath('/arenasoldout/my-tickets/')).toEqual({ kind: 'my-tickets', orgSlug: 'arenasoldout' });
+  });
+
+  it('parses the bare /my-tickets without an organizer', () => {
+    expect(parsePath('/my-tickets')).toEqual({ kind: 'my-tickets', orgSlug: null });
+  });
+
+  it('does not take a longer path for it', () => {
+    expect(parsePath('/a/b/my-tickets')).toBeNull();
+    expect(parsePath('/my-tickets/some-event')).toEqual({ kind: 'event', orgSlug: 'my-tickets', eventSlug: 'some-event' });
+  });
+});
+
 describe('parsePath — no route', () => {
   it('returns null for the root path', () => {
     expect(parsePath('/')).toBeNull();

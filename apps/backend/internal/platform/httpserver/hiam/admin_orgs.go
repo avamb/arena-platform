@@ -42,6 +42,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
 )
@@ -94,6 +95,13 @@ func (h *Handler) HandleAdminCreateOrg(w http.ResponseWriter, r *http.Request) {
 	if req.Slug == "" {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"admin_org.invalid_slug", "slug is required", r,
+			map[string]any{"field": "slug"},
+		))
+		return
+	}
+	if eventslug.ReservedPageSlug(req.Slug) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+			"admin_org.invalid_slug", "this slug is reserved by the tickets site", r,
 			map[string]any{"field": "slug"},
 		))
 		return
@@ -197,6 +205,13 @@ func (h *Handler) HandleAdminUpdateOrg(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("admin_org.get_failed", "failed to get organization", r))
+		return
+	}
+	if eventslug.ReservedPageSlug(req.Slug) && !strings.EqualFold(req.Slug, current.Slug) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+			"admin_org.invalid_slug", "this slug is reserved by the tickets site", r,
+			map[string]any{"field": "slug"},
+		))
 		return
 	}
 	legalName, taxID, taxScheme, registrationNumber, line1, line2, postalCode, city, addressCountry, email, phone, website, kybStatus, validationCode := validateLegalUpdate(req, current)

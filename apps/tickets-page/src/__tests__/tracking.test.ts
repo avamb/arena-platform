@@ -78,7 +78,7 @@ describe('attributes', () => {
 describe('initTracking', () => {
   beforeEach(() => {
     localStorage.clear();
-    document.body.innerHTML = '<arena-tickets></arena-tickets><footer><div class="asa-footer__in"><p id="asa-footer-text">c</p></div></footer>';
+    document.body.innerHTML = '<arena-tickets></arena-tickets><footer><div class="asa-footer__in"><nav id="asa-footer-links"></nav><p id="asa-footer-text">c</p></div></footer>';
   });
 
   it('does nothing when tracking is off', () => {

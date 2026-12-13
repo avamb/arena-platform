@@ -71,6 +71,8 @@ function expectedGroups(perms: string[]): [string, string[]][] {
       ],
     ],
     ["entrance", ["nav-scanner", ...(can("order.read") ? ["nav-guest-list"] : [])]],
+    // The fixture organization has the shop module (the "Shop at the event" twin needs it).
+    ["shop", can("shop.read") ? ["nav-shop"] : []],
     ["ads", can("org.update") ? ["nav-ads-meta"] : []],
     [
       "settings",
@@ -103,6 +105,7 @@ const TARGET: Record<string, RegExp> = {
   "nav-growth": /\/growth$/,
   "nav-scanner": /\/entrance$/,
   "nav-guest-list": /\/entrance#guest-list$/,
+  "nav-shop": /\/shop\/products$/,
   "nav-ads-meta": /\/ads\/meta$/,
   "nav-org-data": /\/org-data$/,
   "nav-payments": /\/org-data#payments$/,

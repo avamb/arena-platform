@@ -161,30 +161,31 @@ func (s *Service) RequestLink(ctx context.Context, in LinkInput) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM my_tickets_sessions WHERE expires_at < $1`, now.Add(-keepRows)); err != nil {
 		return err
 	}
-	hour := now.Add(-time.Hour)
-	var byEmail, byIP int
-	if err := s.pool.QueryRow(ctx, `
-		SELECT (SELECT count(*) FROM my_tickets_link_requests WHERE email_normalized = $1 AND created_at > $3),
-		       (SELECT count(*) FROM my_tickets_link_requests WHERE $2 <> '' AND ip_hash = $2 AND created_at > $3)`,
-		email, in.IPHash, hour).Scan(&byEmail, &byIP); err != nil {
+	// Count and insert under one per-address lock, so parallel requests for
+	// one address never pass the hourly limit together.
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockAddress(ctx, tx, email); err != nil {
+		return err
+	}
+	byEmail, byIP, err := hourlyCounts(ctx, tx, email, in.IPHash, now)
+	if err != nil {
 		return err
 	}
 	if byEmail >= perEmailHourly || byIP >= perIPHourly {
 		return nil
 	}
 	var hasOrders bool
-	if err := s.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
 		    SELECT 1 FROM orders o
 		    WHERE  o.org_id = $1 AND o.buyer_email ILIKE $2 AND o.source IN `+ticketOrderSources+`
 		      AND  `+orderVisible+`)`, orgID, EscapeLike(email)).Scan(&hasOrders); err != nil {
 		return err
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 	var id uuid.UUID
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO my_tickets_link_requests (org_id, channel_id, email_normalized, locale, page_url, ip_hash, created_at)
@@ -205,6 +206,23 @@ func (s *Service) RequestLink(ctx context.Context, in LinkInput) error {
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// lockAddress takes the transaction-scoped advisory lock of one normalized
+// address: every count-then-insert of link requests for it runs under it.
+func lockAddress(ctx context.Context, tx pgx.Tx, email string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('my_tickets:' || $1, 0))`, email)
+	return err
+}
+
+// hourlyCounts reads the link requests of the last hour for the address and
+// for the client address hash ("" counts nothing).
+func hourlyCounts(ctx context.Context, tx pgx.Tx, email, ipHash string, now time.Time) (byEmail, byIP int, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM my_tickets_link_requests WHERE email_normalized = $1 AND created_at > $3),
+		       (SELECT count(*) FROM my_tickets_link_requests WHERE $2 <> '' AND ip_hash = $2 AND created_at > $3)`,
+		email, ipHash, now.Add(-time.Hour)).Scan(&byEmail, &byIP)
+	return byEmail, byIP, err
 }
 
 // Session is an authenticated "my tickets" session.

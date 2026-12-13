@@ -75,6 +75,7 @@ var (
 	ErrNothingToReissue   = errors.New("ticketreissue: the order has no active tickets")
 	ErrSessionClosed      = errors.New("ticketreissue: the session is cancelled or over")
 	ErrInProgress         = errors.New("ticketreissue: an earlier reissue of this order has not been sent")
+	ErrOrderBusy          = errors.New("ticketreissue: order is busy, retry")
 	ErrKeyReused          = errors.New("ticketreissue: the idempotency key was used for another request")
 	ErrReissueNotFound    = errors.New("ticketreissue: reissue not found")
 	ErrNotResendable      = errors.New("ticketreissue: the reissue was already applied")

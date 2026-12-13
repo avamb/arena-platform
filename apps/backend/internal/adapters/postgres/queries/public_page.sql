@@ -79,6 +79,21 @@ WHERE lower(o.slug) = lower($1)
 ORDER BY ft.created_at DESC
 LIMIT 1;
 
+-- name: GetHostedPageMyTicketsFeedToken :one
+-- GetHostedPageMyTicketsFeedToken returns the feed token of the
+-- organization's "my tickets" page (tickets site /{org_slug}/my-tickets): the
+-- newest active token of a non-deleted channel with
+-- settings.hosted_page.enabled = true (the has_hosted_channel rule below).
+SELECT ft.token
+FROM   sales_channels sc
+JOIN   agent_feed_tokens ft ON ft.sales_channel_id = sc.id
+WHERE  sc.org_id      = $1
+  AND  sc.deleted_at  IS NULL
+  AND  sc.settings #>> '{hosted_page,enabled}' = 'true'
+  AND  ft.is_active   = true
+ORDER BY ft.created_at DESC
+LIMIT 1;
+
 -- name: GetHostedPromoterPageOrg :one
 -- GetHostedPromoterPageOrg resolves the org-branding slice of the promoter
 -- landing page (tickets.arenasoldout.com/{org_slug}) and reports, in the

@@ -41,6 +41,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventtext"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
 
@@ -85,7 +86,8 @@ type hostedPageEventResponse struct {
 	VenueNames       []string `json:"venue_names"`
 	// Venues are the places of the event with their own postal address and the
 	// session starts held there; the sales page lists them instead of tying
-	// every date to the first venue. Single-event page only.
+	// every date to the first venue. Filled on the single-event page and on
+	// the list pages; empty when the event has no visible session.
 	Venues               []publicVenue `json:"venues"`
 	FirstSessionAt       *string       `json:"first_session_at"`
 	LastSessionAt        *string       `json:"last_session_at"`
@@ -102,6 +104,11 @@ type hostedPageEventResponse struct {
 	// only for an event with exactly one session.
 	FirstSessionDoorsAt *string `json:"first_session_doors_at"`
 	FeedToken           string  `json:"feed_token,omitempty"`
+	// HasSeatMap is true when a date of the event is sold on a hall plan. The
+	// tickets page picks its desktop layout from it before the widget loads.
+	// Set on the single-event page only; omitted on the list pages and when
+	// the lookup fails, which the page reads as "keep the seat map layout".
+	HasSeatMap *bool `json:"has_seat_map,omitempty"`
 }
 
 // hostedPageResponse is the full JSON envelope for GET
@@ -135,6 +142,36 @@ type hostedPromoterPageResponse struct {
 	Promoter *hostedPagePromoterResponse `json:"promoter,omitempty"`
 	// ContactForm is present when the page offers "Write to the organizer".
 	ContactForm *hostedPageContactForm `json:"contact_form,omitempty"`
+	// MyTickets is what the page's "my tickets" screen
+	// ({tickets site}/{org_slug}/my-tickets) needs to request a link. Omitted
+	// when the token lookup fails.
+	MyTickets *hostedPageMyTickets `json:"my_tickets,omitempty"`
+}
+
+// hostedPageMyTickets carries the feed token the "my tickets" link request is
+// sent with (the newest active token of the organization's hosted-page
+// channel, present even with zero events) and the Turnstile site key of the
+// form (the contact form's, omitted when empty).
+type hostedPageMyTickets struct {
+	FeedToken        string `json:"feed_token"`
+	TurnstileSiteKey string `json:"turnstile_site_key,omitempty"`
+}
+
+// myTicketsBlock resolves the my_tickets block of a list page. A lookup
+// failure is logged (a missing token is not) and answers nil: the block must
+// not turn a resolved page into a 500.
+func (h *Handler) myTicketsBlock(ctx context.Context, orgID uuid.UUID) *hostedPageMyTickets {
+	token, err := h.publicFeedQueries.GetHostedPageMyTicketsFeedToken(ctx, orgID)
+	if err != nil || token == "" {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			h.logger.Warn("public_page: my tickets token lookup failed",
+				slog.String("org_id", orgID.String()),
+				slog.String("error", err.Error()),
+			)
+		}
+		return nil
+	}
+	return &hostedPageMyTickets{FeedToken: token, TurnstileSiteKey: h.contactFormSiteKey}
 }
 
 // HandlePublicPage resolves the hosted-page context for an (org_slug,
@@ -249,6 +286,7 @@ func (h *Handler) HandlePublicPage(w http.ResponseWriter, r *http.Request) {
 	toOwner := byPromoter || h.eventToOwner(ctx, resolved.OrgID, eventSlug)
 	resp.Seller, resp.Promoter, resp.ContactForm = h.sellerBlocks(ctx, resolved.OrgID, resolved.FeedToken, &resolved.EventID, toOwner)
 	resp.Materials = h.loadPublicMaterials(ctx, resolved.EventID, time.Now().UTC())
+	resp.Event.HasSeatMap = h.eventHasSeatMap(ctx, resolved.EventID)
 
 	// Venue name(s) are cheap (one aggregate query keyed by event id) and
 	// presentational — a lookup failure must not turn a resolved page into a
@@ -371,6 +409,7 @@ func (h *Handler) HandlePublicPromoterPage(w http.ResponseWriter, r *http.Reques
 	if resp.Seller != nil && promoterID != nil {
 		resp.Promoter = &hostedPagePromoterResponse{Name: org.OrgName}
 	}
+	resp.MyTickets = h.myTicketsBlock(ctx, org.OrgID)
 
 	var events []gen.HostedPromoterPageEventRow
 	if promoterID != nil {
@@ -396,9 +435,9 @@ func (h *Handler) HandlePublicPromoterPage(w http.ResponseWriter, r *http.Reques
 }
 
 // hostedPageEventItems builds the event cards of a list page (the promoter
-// page and the tour page share them). Venue names are hydrated in one batch
-// call, same reused query and same "never fail the page over presentational
-// data" convention as HandlePublicPage.
+// page and the tour page share them). Venue names and venue details are each
+// hydrated in one batch call, same reused queries and same "never fail the
+// page over presentational data" convention as HandlePublicPage.
 func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, events []gen.HostedPromoterPageEventRow) []hostedPageEventResponse {
 	items := make([]hostedPageEventResponse, 0, len(events))
 	eventIDs := make([]uuid.UUID, len(events))
@@ -417,6 +456,8 @@ func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, even
 			venueNames = nil
 		}
 	}
+
+	venues := h.loadPublicVenues(ctx, eventIDs)
 
 	for _, e := range events {
 		item := hostedPageEventResponse{
@@ -450,9 +491,38 @@ func (h *Handler) hostedPageEventItems(ctx context.Context, orgSlug string, even
 		if vn, ok := venueNames[e.EventID]; ok {
 			item.VenueNames = vn
 		}
+		if vs := venues[e.EventID]; len(vs) > 0 {
+			item.Venues = vs
+		}
 		items = append(items, item)
 	}
 	return items
+}
+
+// eventHasSeatMap reports whether the widget can show a seat map for any date
+// of the event: the feed's schema_url rule (not cancelled, sold by arena, not
+// general admission). The organizer's manual "soon" / "sold out" state is not
+// read on purpose, so the page does not change its layout with it. nil when
+// the sessions cannot be read.
+func (h *Handler) eventHasSeatMap(ctx context.Context, eventID uuid.UUID) *bool {
+	sessions, err := h.publicFeedQueries.ListSessionsByEvent(ctx, eventID)
+	if err != nil {
+		h.logger.Warn("public_page: seat map lookup failed",
+			slog.String("event_id", eventID.String()),
+			slog.String("error", err.Error()),
+		)
+		return nil
+	}
+	has := false
+	for _, s := range sessions {
+		if s.AdmissionMode != "" && s.AdmissionMode != "general_admission" &&
+			hcheckout.SessionStatusRefusal(s.Status, uuid.Nil, time.Time{}) == nil &&
+			hcheckout.SessionSellable(s.SalesMode) {
+			has = true
+			break
+		}
+	}
+	return &has
 }
 
 // rfc3339UTC formats an optional instant for the hosted-page JSON.

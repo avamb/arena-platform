@@ -172,6 +172,22 @@ func TestPublishedContact_EmailOnlyChannelPublishesNothing(t *testing.T) {
 	}
 }
 
+// A hidden phone is never published, and neither is the flag; the seller block
+// itself stays.
+func TestBuildSeller_HiddenPhoneIsNotPublished(t *testing.T) {
+	t.Parallel()
+	row := fullSellerRow()
+	row.PublicContact = []byte(`{"email":"tickets@example.com","phone":"+34 600 000 000","phone_hidden":true}`)
+	got := buildSeller(row)
+	if got == nil || got.PublicContact != nil {
+		t.Fatalf("buildSeller with a hidden phone = %+v", got)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(raw), "600") || strings.Contains(string(raw), "phone_hidden") {
+		t.Fatalf("the hidden phone leaks: %s %v", raw, err)
+	}
+}
+
 func TestContactForm_OfferedOnlyWithAPublicEmailAndACaptcha(t *testing.T) {
 	t.Parallel()
 	row := fullSellerRow()

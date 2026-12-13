@@ -24,6 +24,7 @@
     type BuyerFieldConfig,
     type BuyerFormValues,
     type BuyerFormErrors,
+    type BuyerDraft,
   } from '../lib/checkout.js';
   import {
     consentRequired,
@@ -68,6 +69,11 @@
     onSubmit: (values: BuyerFormValues) => void;
     /** Called with the new value whenever the buyer edits the e-mail field. */
     onEmailChange?: (email: string) => void;
+    /**
+     * The widget's memory of this form: read once when the form opens, written
+     * as the buyer types, so closing the cart or going back keeps the fields.
+     */
+    draft?: BuyerDraft | null;
   }
 
   const {
@@ -83,13 +89,14 @@
     onMarketingChange,
     onSubmit,
     onEmailChange,
+    draft = null,
   }: Props = $props();
 
   // Spec 51-1: the mailing tick is never pre-ticked and never required.
   const offersMarketing = $derived(marketingOffered(marketing));
   const marketingWords = $derived(getMarketingStrings(locale));
   const marketingText = $derived(marketingLabel(marketing, locale, marketingDiscountUsed));
-  let marketingAccepted = $state(false);
+  let marketingAccepted = $state(draft?.marketing ?? false);
   // The pay button names the price with the tick's discount: tell the sheet.
   // The tick is gone once the form is (back to the cart), so say that too.
   $effect(() => {
@@ -105,16 +112,25 @@
   const consentParts = $derived(consentSegments(locale, consent?.seller_legal_name));
   const termsHref = $derived(safeConsentUrl(consent?.terms_url));
   const privacyHref = $derived(safeConsentUrl(consent?.privacy_url));
-  let consentAccepted = $state(false);
+  let consentAccepted = $state(draft?.consent ?? false);
   const payWaitsForConsent = $derived(consentPayBlocked(needsConsent, consentAccepted));
 
   const t = $derived(getCheckoutI18n(locale));
   const commit = $derived(getPaymentCommitStrings(locale));
 
   // Form values
-  let email = $state('');
-  let name = $state('');
-  let phone = $state('');
+  let email = $state(draft?.email ?? '');
+  let name = $state(draft?.name ?? '');
+  let phone = $state(draft?.phone ?? '');
+  // Keep the widget's draft in step with the fields (it outlives this form).
+  $effect(() => {
+    if (!draft) return;
+    draft.email = email;
+    draft.name = name;
+    draft.phone = phone;
+    draft.consent = consentAccepted;
+    draft.marketing = marketingAccepted;
+  });
 
   // Errors shown after first submit attempt
   let errors = $state<BuyerFormErrors>({});
@@ -151,6 +167,17 @@
     if (needsConsent) values.consentAccepted = consentAccepted;
     if (offersMarketing) values.marketingAccepted = marketingAccepted;
     onSubmit(values);
+  }
+
+  // The sticky pay bar can cover the consent tick on a phone: a press on the
+  // waiting button scrolls to the tick and focuses it instead of submitting.
+  function onSubmitClick(e: MouseEvent): void {
+    if (!payWaitsForConsent) return;
+    e.preventDefault();
+    const root = (e.currentTarget as HTMLElement).getRootNode() as Document | ShadowRoot;
+    const box = root.querySelector?.('[data-testid="checkout-consent-box"]') as HTMLInputElement | null;
+    box?.scrollIntoView?.({ block: 'center' });
+    box?.focus();
   }
 
   // Derived field visibility
@@ -296,9 +323,6 @@
           {/each}
         </span>
       </label>
-      {#if payWaitsForConsent}
-        <p id="bf-consent-hint" class="consent-hint">{consentWords.hint}</p>
-      {/if}
     </div>
   {/if}
 
@@ -327,7 +351,17 @@
   {/if}
 
   <div class="submit-bar">
-    <button type="submit" class="submit-btn" disabled={submitting || payWaitsForConsent} aria-busy={submitting}>
+    {#if payWaitsForConsent && !submitting}
+      <p id="bf-consent-hint" class="consent-hint submit-hint" data-testid="submit-consent-hint">{consentWords.hint}</p>
+    {/if}
+    <button
+      type="submit"
+      class="submit-btn"
+      disabled={submitting}
+      aria-disabled={payWaitsForConsent ? 'true' : undefined}
+      aria-busy={submitting}
+      onclick={onSubmitClick}
+    >
       {#if submitting}
         <span class="spinner" aria-hidden="true"></span>
       {/if}
@@ -508,8 +542,12 @@
     transition: background-color 0.15s;
   }
 
-  .submit-btn:hover:not(:disabled) {
+  .submit-btn:hover:not(:disabled):not([aria-disabled='true']) {
     background: var(--_btn-bg-hover, #f5d23a);
+  }
+
+  .submit-hint {
+    margin-block-end: 0.375rem;
   }
 
   .submit-btn:focus-visible {
@@ -519,7 +557,8 @@
 
   /* opacity stays 1: a washed-out yellow still looks pressable, so the fill
      itself goes neutral instead. */
-  .submit-btn:disabled {
+  .submit-btn:disabled,
+  .submit-btn[aria-disabled='true'] {
     background: var(--_btn-disabled-bg, #e5e7eb);
     color: var(--_btn-disabled-text, #6b7280);
     opacity: 1;

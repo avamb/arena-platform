@@ -44,6 +44,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/orgread"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
@@ -308,6 +309,13 @@ func (h *Handler) HandleCreateOrg(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
+	if eventslug.ReservedPageSlug(req.Slug) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+			"org.invalid_slug", "this slug is reserved by the tickets site", r,
+			map[string]any{"field": "slug"},
+		))
+		return
+	}
 
 	if req.DefaultLocale == "" {
 		req.DefaultLocale = "en"
@@ -529,6 +537,15 @@ func (h *Handler) HandleUpdateOrg(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("org.get_failed", "failed to get organization", r))
+		return
+	}
+	// A reserved slug cannot be newly taken; an organization that already
+	// carries it may still save its other fields.
+	if eventslug.ReservedPageSlug(req.Slug) && !strings.EqualFold(req.Slug, current.Slug) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+			"org.invalid_slug", "this slug is reserved by the tickets site", r,
+			map[string]any{"field": "slug"},
+		))
 		return
 	}
 	legalName, taxID, taxScheme, registrationNumber, line1, line2, postalCode, city, addressCountry, email, phone, website, kybStatus, validationCode := validateLegalUpdate(req, current)

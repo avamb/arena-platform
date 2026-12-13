@@ -44,6 +44,15 @@ const (
 	// without its checkout session reaching 'completed' before it is
 	// CRITICAL.
 	paymentNotCompletedAge = 3 * time.Minute
+	// cancelRefundMissingAge is how long a ticket cancelled with
+	// refund_mode=automatic may sit without its refund before it is
+	// CRITICAL (the refund is written right after the cancellation commits;
+	// a failure there leaves the ticket cancelled and the buyer unpaid).
+	cancelRefundMissingAge = 5 * time.Minute
+	// externalRefundOverlapWindow is how long an external refund that
+	// overlaps a refund arena sent through the provider stays alerted; the
+	// alert clears by itself afterwards (no table remembers an ack).
+	externalRefundOverlapWindow = 7 * 24 * time.Hour
 	// pendingJobLagThreshold is how old the oldest pending worker_jobs row
 	// may be before the queue is considered stuck (WARN).
 	pendingJobLagThreshold = 5 * time.Minute
@@ -85,6 +94,8 @@ const (
 	fpPaidNoTickets     = "paid_no_tickets"
 	fpPaymentNotDone    = "payment_not_completed"
 	fpManualReview      = "manual_review"
+	fpCancelRefundMiss  = "cancel_refund_missing"
+	fpExtRefundOverlap  = "external_refund_overlap"
 	fpLag               = "lag"
 	fpWatchdogSelfCheck = "watchdog_check_failing"
 )
@@ -191,6 +202,8 @@ type runner struct {
 
 	mu         sync.Mutex
 	failCounts map[string]int
+	// unresolved names checks whose "resolved" message is still to be sent.
+	unresolved map[string]bool
 }
 
 // NewHandler returns the handler for job_type=JobType. Its signature
@@ -233,6 +246,7 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 		},
 		heartbeatHourUTC: opts.HeartbeatHourUTC,
 		failCounts:       map[string]int{},
+		unresolved:       map[string]bool{},
 	}
 
 	return func(ctx context.Context, _ []byte) error {
@@ -260,11 +274,14 @@ func (r *runner) runAll(ctx context.Context) {
 		{"paid_no_tickets", r.checkPaidNoTickets},
 		{"payment_not_completed", r.checkPaymentNotCompleted},
 		{"manual_review", r.checkManualReview},
+		{"cancel_refund_missing", r.checkCancelRefundMissing},
+		{"external_refund_overlap", r.checkExternalRefundOverlap},
 		{"dead_letters", r.checkDeadLetters},
 		{"lag", r.checkLag},
 		{"refunds_feed", r.checkRefundsFeed},
 		{"heartbeat", r.checkHeartbeat},
 	}
+	r.engine.BeginPass()
 	for _, c := range checks {
 		r.runOne(ctx, c.name, c.run)
 	}
@@ -291,6 +308,7 @@ func (r *runner) recordFailure(ctx context.Context, name string, err error) {
 
 	r.mu.Lock()
 	r.failCounts[name]++
+	delete(r.unresolved, name)
 	n := r.failCounts[name]
 	r.mu.Unlock()
 
@@ -311,12 +329,20 @@ func (r *runner) recordFailure(ctx context.Context, name string, err error) {
 
 func (r *runner) recordSuccess(ctx context.Context, name string) {
 	r.mu.Lock()
-	hadAlerted := r.failCounts[name] >= checkFailureAlertThreshold
+	hadAlerted := r.failCounts[name] >= checkFailureAlertThreshold || r.unresolved[name]
 	r.failCounts[name] = 0
 	r.mu.Unlock()
 
-	if hadAlerted {
-		_ = r.engine.Resolve(ctx, fpWatchdogSelfCheck+":"+name, fmt.Sprintf("watchdog check %q failing", name))
+	if !hadAlerted {
+		return
+	}
+	done, err := r.engine.resolve(ctx, fpWatchdogSelfCheck+":"+name, fmt.Sprintf("watchdog check %q failing", name))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if done && err == nil {
+		delete(r.unresolved, name)
+	} else {
+		r.unresolved[name] = true
 	}
 }
 

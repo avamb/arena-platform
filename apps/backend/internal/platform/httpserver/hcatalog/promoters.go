@@ -36,6 +36,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/geoslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
@@ -186,7 +187,7 @@ const promoterSlugMaxLen = 64
 // the two share the public page namespace).
 func NormalizePromoterSlug(raw string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
-	if len(s) < 2 || len(s) > promoterSlugMaxLen {
+	if len(s) < 2 || len(s) > promoterSlugMaxLen || eventslug.ReservedPageSlug(s) {
 		return "", false
 	}
 	prevHyphen := true
@@ -230,6 +231,9 @@ func autoPromoterSlug(ctx context.Context, q promoterSlugChecker, name string) (
 		candidate := base
 		if n > 1 {
 			candidate = base + "-" + strconv.Itoa(n)
+		}
+		if eventslug.ReservedPageSlug(candidate) {
+			continue
 		}
 		taken, err := q.PromoterSlugTaken(ctx, candidate)
 		if err != nil {

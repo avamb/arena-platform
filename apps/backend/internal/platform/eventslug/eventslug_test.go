@@ -23,6 +23,9 @@ func TestNormalize(t *testing.T) {
 		{"под-названием", "", false},
 		{"under_score", "", false},
 		{"terms", "", false},
+		{"my-tickets", "", false},
+		{" My-Tickets ", "", false},
+		{"my-tickets-2", "my-tickets-2", true},
 		{strings.Repeat("a", MaxLen), strings.Repeat("a", MaxLen), true},
 		{strings.Repeat("a", MaxLen+1), "", false},
 	}
@@ -30,6 +33,19 @@ func TestNormalize(t *testing.T) {
 		got, ok := Normalize(c.in)
 		if ok != c.ok || got != c.want {
 			t.Errorf("Normalize(%q) = %q,%v want %q,%v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestReservedPageSlug(t *testing.T) {
+	for _, s := range []string{"my-tickets", " MY-TICKETS "} {
+		if !ReservedPageSlug(s) {
+			t.Errorf("ReservedPageSlug(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"my-tickets-2", "acme", ""} {
+		if ReservedPageSlug(s) {
+			t.Errorf("ReservedPageSlug(%q) = true", s)
 		}
 	}
 }

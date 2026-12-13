@@ -173,6 +173,10 @@ type promoterPageBody struct {
 		FirstSessionTimezone *string `json:"first_session_timezone"`
 		SessionCount         int64   `json:"session_count"`
 		FeedToken            string  `json:"feed_token"`
+		Venues               []struct {
+			Name string  `json:"name"`
+			City *string `json:"city"`
+		} `json:"venues"`
 	} `json:"events"`
 }
 
@@ -190,6 +194,34 @@ func TestPublicPromoterPageIntegration_ListsOnlyFutureVisibleEvents(t *testing.T
 	_, futureSlug := f.addEvent(ctx, t, "Future Master Class", "published", &future)
 	f.addEvent(ctx, t, "Past Master Class", "published", &past)
 	f.addEvent(ctx, t, "Draft Master Class", "draft", &future)
+
+	// The card prints the venue's city, so give the fixture venue one.
+	citySlug := "promoter-page-city-" + uuid.NewString()
+	var cityID uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO cities (country_id, slug) SELECT id, $1 FROM countries LIMIT 1 RETURNING id`, citySlug).Scan(&cityID); err != nil {
+		t.Fatalf("insert city: %v", err)
+	}
+	t.Cleanup(func() {
+		// Runs before the fixture's cleanup, so the venue lets go of the city first.
+		for _, stmt := range []struct {
+			sql string
+			arg any
+		}{
+			{`UPDATE venues SET city_id = NULL WHERE city_id = $1`, cityID},
+			{`DELETE FROM i18n_text WHERE namespace = 'geo.cities' AND key = $1`, citySlug},
+			{`DELETE FROM cities WHERE id = $1`, cityID},
+		} {
+			if _, err := pool.Exec(context.Background(), stmt.sql, stmt.arg); err != nil {
+				t.Logf("cleanup city: %v", err)
+			}
+		}
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO i18n_text (namespace, key, locale, value) VALUES ('geo.cities', $1, 'en', 'Prague')`, citySlug); err != nil {
+		t.Fatalf("insert city name: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE venues SET city_id = $1 WHERE id = $2`, cityID, f.venueID); err != nil {
+		t.Fatalf("set venue city: %v", err)
+	}
 
 	w := httptest.NewRecorder()
 	promoterPageHandler(pool).HandlePublicPromoterPage(w, promoterPageRequest(f.orgSlug))
@@ -219,6 +251,9 @@ func TestPublicPromoterPageIntegration_ListsOnlyFutureVisibleEvents(t *testing.T
 	// one extra request per date on every visit.
 	if body.Events[0].FeedToken != f.token {
 		t.Errorf("events[0].feed_token = %q, want %q", body.Events[0].FeedToken, f.token)
+	}
+	if v := body.Events[0].Venues; len(v) != 1 || v[0].City == nil || *v[0].City != "Prague" {
+		t.Errorf("events[0].venues = %+v, want one venue in Prague (body: %s)", v, w.Body.String())
 	}
 	if cc := w.Header().Get("Cache-Control"); cc == "" {
 		t.Errorf("Cache-Control header missing")

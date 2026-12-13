@@ -265,12 +265,42 @@ SELECT o.id, o.name, COALESCE(btrim(o.contact_email), ''), COALESCE(btrim(o.cont
 FROM   organizations o
 WHERE  o.id = $1`
 
+// channelHidesPhoneSQL compares the numbers by their digits without leading
+// zeros. The same number may be written with or without the country code, so
+// two numbers also match when the shorter one has at least 7 digits and the
+// longer one ends with it.
+const channelHidesPhoneSQL = `
+SELECT EXISTS (
+  SELECT 1 FROM sales_channels sc
+  CROSS  JOIN LATERAL (SELECT
+           ltrim(regexp_replace(sc.settings #>> '{hosted_page,public_contact,phone}', '[^0-9]', '', 'g'), '0') AS ch,
+           ltrim(regexp_replace($2::text, '[^0-9]', '', 'g'), '0') AS got) n
+  WHERE  sc.org_id = $1 AND sc.deleted_at IS NULL
+    AND  sc.settings #>> '{hosted_page,public_contact,phone_hidden}' = 'true'
+    AND  n.ch <> ''
+    AND  (n.ch = n.got
+          OR (least(length(n.ch), length(n.got)) >= 7
+              AND (right(n.ch, length(n.got)) = n.got OR right(n.got, length(n.ch)) = n.ch))))`
+
 // ResolveContact picks the contact of an event: its promoter when the
 // promoter has an e-mail, otherwise the organization (owner decision
 // 2026-10-02). When neither has one the result is incomplete and names the
 // row a client should fill in: the promoter if the event has one, else the
-// organization.
+// organization. PhoneHidden is also true when a sales channel of the
+// organization hides the same number from buyers.
 func ResolveContact(ctx context.Context, db DB, eventID, orgID uuid.UUID) (Contact, error) {
+	c, err := pickContact(ctx, db, eventID, orgID)
+	if err != nil || c.PhoneHidden || strings.TrimSpace(c.Phone) == "" {
+		return c, err
+	}
+	if err := db.QueryRow(ctx, channelHidesPhoneSQL, orgID, c.Phone).Scan(&c.PhoneHidden); err != nil {
+		return Contact{}, fmt.Errorf("sessionchange: channel phone visibility: %w", err)
+	}
+	return c, nil
+}
+
+// pickContact chooses the row ResolveContact answers.
+func pickContact(ctx context.Context, db DB, eventID, orgID uuid.UUID) (Contact, error) {
 	var promo Contact
 	havePromoter := false
 	err := db.QueryRow(ctx, promoterContactSQL, eventID).

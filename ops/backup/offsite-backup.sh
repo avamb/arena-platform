@@ -23,11 +23,14 @@ run() {
 # Arena Postgres dumps and the media archive
 run "arena-postgres" rclone copy /var/backups/arena "$BUCKET/arena-postgres" --include 'arena_*.dump' --max-age 3d --retries 3
 run "arena-media"    rclone copy /var/backups/arena "$BUCKET/arena-media"    --include 'media_*.tgz'   --max-age 3d --retries 3
+# CRM (Twenty) dumps and files (added 2026-10-26)
+run "crm-postgres"   rclone copy /var/backups/arena "$BUCKET/crm-postgres"   --include 'crm_2*.dump'     --max-age 3d --retries 3
+run "crm-files"      rclone copy /var/backups/arena "$BUCKET/crm-files"      --include 'crm_files_*.tgz' --max-age 3d --retries 3
 # MACS MongoDB dumps
 run "macs-mongo"     rclone copy /opt/macs/backup   "$BUCKET/macs-mongo"     --include 'mongo_*.archive.gz' --max-age 3d --retries 3
 
 # Retention on the remote side
-for p in arena-postgres arena-media macs-mongo; do
+for p in arena-postgres arena-media macs-mongo crm-postgres crm-files; do
   run "prune $p (> $KEEP)" rclone delete "$BUCKET/$p" --min-age "$KEEP"
 done
 

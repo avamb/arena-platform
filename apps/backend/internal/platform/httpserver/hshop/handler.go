@@ -23,6 +23,7 @@
 //	POST      /v1/organizations/{org_id}/shop/orders/{order_id}/refund
 //	POST      /v1/organizations/{org_id}/shop/orders/{order_id}/resolve
 //	GET       /v1/organizations/{org_id}/shop/orders/{order_id}/courier-text
+//	GET|PUT   /v1/organizations/{org_id}/events/{event_id}/shop-offers (event.update + shop.read)
 //
 // Public routes, no login, rate-limited per client IP like the feed:
 //

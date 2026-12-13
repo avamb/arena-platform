@@ -26,10 +26,11 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/mediastore"
 )
 
-const (
-	mediaUploadMaxBytes = 32 * 1024 * 1024
-	signedURLTTL        = 7 * time.Minute
-)
+// DefaultUploadMaxBytes is the body cap of POST /v1/media when
+// MEDIA_UPLOAD_MAX_BYTES is not set (32 MiB).
+const DefaultUploadMaxBytes int64 = 32 * 1024 * 1024
+
+const signedURLTTL = 7 * time.Minute
 
 type mediaObjectResponse struct {
 	ID             string  `json:"id"`
@@ -84,9 +85,17 @@ func (h *Handler) CreateMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
-	r.Body = http.MaxBytesReader(w, r.Body, mediaUploadMaxBytes)
+	limit := h.uploadLimit()
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	//nolint:gosec // G120 false positive: the body is capped by MaxBytesReader above.
 	if err := r.ParseMultipartForm(8 * 1024 * 1024); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			httputil.WriteJSON(w, http.StatusRequestEntityTooLarge, httputil.ErrorEnvelope(
+				"http.payload_too_large", fmt.Sprintf("request body exceeds the %d-byte limit", limit), r,
+			))
+			return
+		}
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(
 			"media.invalid_multipart", "cannot parse multipart form: "+err.Error(), r,
 		))

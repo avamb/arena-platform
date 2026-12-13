@@ -25,8 +25,17 @@ const MaxLen = 120
 const maxAttempts = 50
 
 // reserved are page addresses taken by routes of the hosted page itself:
-// GET /v1/public/pages/{org_slug}/terms is the organizer's terms of sale.
-var reserved = map[string]bool{"terms": true}
+// GET /v1/public/pages/{org_slug}/terms is the organizer's terms of sale, and
+// {tickets site}/{org_slug}/my-tickets is the buyer's "my tickets" page.
+var reserved = map[string]bool{"terms": true, "my-tickets": true}
+
+// ReservedPageSlug reports whether s may not be the FIRST path segment of the
+// tickets site, i.e. an organization or promoter slug:
+// {tickets site}/my-tickets is the general "my tickets" page. Case and
+// surrounding spaces are ignored.
+func ReservedPageSlug(s string) bool {
+	return strings.EqualFold(strings.TrimSpace(s), "my-tickets")
+}
 
 var slugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 

@@ -163,6 +163,19 @@ describe("buildSupportQuery", () => {
     );
     expect(withMalformed).toBe("limit=50&offset=0");
   });
+
+  it("emits review_hold=true only when the flag is on", () => {
+    const on = buildSupportQuery(
+      { orgId: "", statusValue: "", limit: 50, offset: 0, reviewHold: true },
+      "status",
+    );
+    expect(on).toBe("review_hold=true&limit=50&offset=0");
+    const off = buildSupportQuery(
+      { orgId: "", statusValue: "", limit: 50, offset: 0, reviewHold: false },
+      "status",
+    );
+    expect(off).toBe("limit=50&offset=0");
+  });
 });
 
 describe("readSupportFiltersFromLocation", () => {
@@ -194,6 +207,7 @@ describe("readSupportFiltersFromLocation", () => {
       offset: 0,
       eventId: "",
       sessionId: "",
+      reviewHold: false,
     });
   });
 

@@ -340,6 +340,22 @@ export function venueAddressLines(v: HostedPageVenue): string[] {
   return lines;
 }
 
+/** The Google Maps search link of a venue's street address, or null when the
+ * venue has no street address. The text is built as directions.Build does
+ * (address, then ", " and the city), except that the city is not repeated when
+ * the address already names it. */
+export function venueMapHref(v: HostedPageVenue): string | null {
+  const clean = (x: string | null | undefined) => (typeof x === 'string' ? x.trim() : '');
+  const address = clean(v.address);
+  if (!address) return null;
+  const city = clean(v.city);
+  let q = address;
+  if (city && !address.toLowerCase().includes(city.toLowerCase())) q += `, ${city}`;
+  // Same escaping as Go's url.QueryEscape: everything but unreserved characters, space as "+".
+  const esc = encodeURIComponent(q).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).replace(/%20/g, '+');
+  return `https://www.google.com/maps/search/?api=1&query=${esc}`;
+}
+
 function formatStart(iso: string, tz: string | null, locale: PageLocale): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -398,6 +414,13 @@ function renderWhere(
         p.appendChild(document.createTextNode(line));
       });
       li.appendChild(p);
+      // One venue with the organizer's map point already shows its Google link below.
+      const href = venueMapHref(v);
+      if (href && (several || !validPoint)) {
+        const links = el('p', 'asa-map__links');
+        links.appendChild(externalLink(href, strings.mapOpenGoogle, 'noopener noreferrer', 'asa-map__link'));
+        li.appendChild(links);
+      }
     }
     if (several && Array.isArray(v.session_starts) && v.session_starts.length > 0) {
       const dates = v.session_starts.map((d) => formatStart(d, v.timezone, locale)).filter(Boolean);

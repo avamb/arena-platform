@@ -18,7 +18,13 @@
   --asa-border: #e2e8f0;
   --asa-radius: 12px;
   --asa-focus-ring: #4f46e5;
-  --asa-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Header and footer bars: the palette of arenasoldout.com. */
+  --asa-bar-bg: #f6f7fb;
+  --asa-bar-line: #dde0eb;
+  --asa-bar-text: #0b1020;
+  --asa-bar-text-2: #4d536b;
+  --asa-logo-color: #001489;
+  --asa-font-family:system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
   /* Page box. ONE definition of the boxed-content geometry: header, main and
      footer all wear .asa-container and therefore share these two numbers.
@@ -87,6 +93,11 @@
     --asa-accent-contrast: #0b1120;
     --asa-border: #1f2937;
     --asa-focus-ring: #818cf8;
+    --asa-bar-bg: #0b1020;
+    --asa-bar-line: #242d4f;
+    --asa-bar-text: #eef0f8;
+    --asa-bar-text-2: #b2b7d0;
+    --asa-logo-color: #f2f4fb;
     color-scheme: dark;
   }
 }
@@ -100,6 +111,11 @@
   --asa-accent-contrast: #0b1120;
   --asa-border: #1f2937;
   --asa-focus-ring: #818cf8;
+  --asa-bar-bg: #0b1020;
+  --asa-bar-line: #242d4f;
+  --asa-bar-text: #eef0f8;
+  --asa-bar-text-2: #b2b7d0;
+  --asa-logo-color: #f2f4fb;
   color-scheme: dark;
 }
 
@@ -167,8 +183,8 @@ a {
 }
 
 .asa-header {
-  border-bottom: 1px solid var(--asa-border);
-  background: var(--asa-surface);
+  border-bottom: 1px solid var(--asa-bar-line);
+  background: var(--asa-bar-bg);
 }
 
 .asa-header__in {
@@ -176,19 +192,37 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding-block: 16px;
+  /* 9 + 44 (logo) + 9 + 1 (rule) = 63px. The desktop event page subtracts the
+     header from 100vh, so this height must not move. */
+  padding-block: 9px;
+}
+
+/* The logo is a mask, so one file takes the colour of either theme. */
+.asa-logo {
+  display: inline-block;
+  width: var(--asa-logo-width);
+  aspect-ratio: 275.42 / 116;
+  background: var(--asa-logo-color);
+  -webkit-mask: url('./assets/arena-logo.svg') center / contain no-repeat;
+  mask: url('./assets/arena-logo.svg') center / contain no-repeat;
 }
 
 .asa-wordmark {
-  font-size: 1.25rem;
-  font-weight: 700;
-  text-decoration: none;
-  color: var(--asa-text-primary);
-  letter-spacing: -0.01em;
+  height: 44px;
+  --asa-logo-width: auto;
 }
 
-.asa-wordmark-accent {
-  color: var(--asa-accent);
+/* Language switcher: lower than the logo, so the header keeps its height. */
+.asa-lang {
+  height: 36px;
+  padding-inline: 8px;
+  border: 1px solid var(--asa-bar-line);
+  border-radius: 8px;
+  background: var(--asa-bar-bg);
+  color: var(--asa-bar-text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
 }
 
 /* Geometry comes from .asa-container (index.html carries both classes). */
@@ -239,19 +273,14 @@ a {
   transition: background-color 0.15s ease;
 }
 
-/* :not(:disabled) so a disabled control never lights up under the pointer.
-   .asa-date-row__cta is a <span> inside the row link, hence the row-hover
-   rule — the pill has no hover of its own to give. */
-.asa-button:hover:not(:disabled),
-.asa-date-row:hover .asa-date-row__cta,
-.asa-date-row:focus-visible .asa-date-row__cta {
+/* :not(:disabled) so a disabled control never lights up under the pointer. */
+.asa-button:hover:not(:disabled) {
   background: var(--asa-btn-bg-hover);
 }
 
-/* A date that has already happened still links to its event page, but must
-   not look like something to buy: outline, not fill. */
-.asa-button--ghost,
-.asa-date-row:hover .asa-button--ghost {
+/* An event that has already happened still links to its page, but must not
+   look like something to buy: outline, not fill. */
+.asa-button--ghost {
   background: transparent;
   color: var(--asa-text-secondary);
   border: 1.5px solid var(--asa-border);
@@ -320,6 +349,17 @@ a {
   font-size: 0.95rem;
 }
 
+.asa-hero-when {
+  color: var(--asa-text-primary);
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+/* The hosted page has its own footer: no platform line inside the widget. */
+arena-tickets {
+  --arena-platform-badge: none;
+}
+
 .asa-hero-description {
   /* Formatted by lib/richtext.ts: paragraphs, bold, italic and bullet lists. */
   color: var(--asa-text-secondary);
@@ -341,9 +381,10 @@ a {
 
 .asa-footer {
   text-align: center;
-  color: var(--asa-text-secondary);
+  color: var(--asa-bar-text-2);
   font-size: 0.85rem;
-  border-top: 1px solid var(--asa-border);
+  border-top: 1px solid var(--asa-bar-line);
+  background: var(--asa-bar-bg);
 }
 
 .asa-footer__in {
@@ -352,6 +393,52 @@ a {
 
 .asa-footer__in p {
   margin: 0;
+}
+
+.asa-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  margin-block: 0 16px;
+  font-size: 13px; /* all eight links stay on one line of the 1140px column */
+}
+
+.asa-footer__links a,
+.asa-footer__btn {
+  color: var(--asa-bar-text-2);
+  text-decoration: none;
+}
+
+.asa-footer__links a:hover,
+.asa-footer__btn:hover {
+  color: var(--asa-bar-text);
+}
+
+/* "Write to the organizer" and "Cookie settings" look like the links. */
+.asa-footer__btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 599px) {
+  .asa-footer__links {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+.asa-footer__in .asa-footer__bottom {
+  margin-block-start: 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--asa-bar-line);
+}
+
+.asa-footer__bottom a {
+  color: inherit;
 }
 
 .asa-footer__in .asa-footer__seller {
@@ -404,16 +491,81 @@ a {
   unicode-bidi: isolate;
 }
 
-/* "Write to the organizer": a quiet text button under the seller block and
-   in the footer, and its form as a modal dialog. The organizer's address is
-   never on the page. */
-.asa-seller__write,
-.asa-footer__contact {
+/* "Write to the organizer": a quiet text button under the seller block (the
+   footer's one is a footer link), and its form as a modal dialog. The
+   organizer's address is never on the page. */
+.asa-seller__write {
   margin: 8px 0 0;
 }
 
-.asa-footer__cookies {
-  margin: 8px 0 0;
+/* "My tickets" page (my-tickets.ts). One narrow column, logical properties
+   only, so the same rules serve the right-to-left page. */
+.asa-mytickets {
+  max-width: 560px;
+  margin-inline: auto;
+  padding-block: 24px;
+  overflow-wrap: anywhere;
+}
+
+.asa-mytickets [hidden] {
+  display: none;
+}
+
+.asa-mytickets .asa-button:disabled {
+  background: var(--asa-btn-disabled-bg);
+  color: var(--asa-btn-disabled-text);
+  cursor: default;
+}
+
+.asa-mytickets__form input {
+  min-height: 44px;
+}
+
+.asa-mytickets__captcha {
+  margin-block-end: 12px;
+}
+
+.asa-mytickets__order {
+  margin-block-end: 16px;
+  padding: 16px;
+  border: 1px solid var(--asa-border);
+  border-radius: var(--asa-radius);
+  background: var(--asa-surface);
+}
+
+.asa-mytickets__order h2 {
+  margin-block: 0 8px;
+  font-size: var(--asa-font-size-h2);
+}
+
+.asa-mytickets__order p {
+  margin-block: 0 4px;
+}
+
+.asa-mytickets__number,
+.asa-mytickets__state {
+  color: var(--asa-text-secondary);
+}
+
+.asa-mytickets__tickets {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.asa-mytickets__tickets li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--asa-border);
+}
+
+.asa-mytickets__logout {
+  display: block;
+  margin-block-start: 16px;
 }
 
 .asa-cookie {
@@ -671,25 +823,11 @@ a {
 }
 
 /* ── Promoter landing page (GET /v1/public/pages/{org_slug}) ──────────────
-   Built as a "tour": the season's one poster at the top, then the list of
-   dates. The geometry is ported from the owner's production tour page
-   (lampyrisevents, mu-plugins/lampyris-tours.css) — the 380px poster
-   column, the 84px date column and the 8px row gap all come from there. */
+   The organizer's logo and name, then one card per event. */
 
 .asa-promoter-header {
   padding-top: 32px;
   text-align: center;
-}
-
-/* The poster IS the first screen on a phone: whole, uncropped, at its own
-   aspect ratio. A poster already carries the season's name and dates, so
-   cropping it to a banner destroys exactly the part that does the work. */
-.asa-promoter-poster {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: var(--asa-radius);
-  margin-bottom: 16px;
 }
 
 .asa-promoter-logo {
@@ -709,26 +847,6 @@ a {
   color: var(--asa-text-secondary);
 }
 
-/* Desktop: poster left at a fixed 380px, text beside it — a portrait
-   poster blown up to 1140px would push the dates off the screen. */
-@media (min-width: 768px) {
-  .asa-promoter-header--poster {
-    display: grid;
-    grid-template-columns: 380px 1fr;
-    gap: 36px;
-    align-items: start;
-    text-align: start;
-  }
-
-  .asa-promoter-header--poster .asa-promoter-poster {
-    margin-bottom: 0;
-  }
-
-  .asa-promoter-header--poster .asa-promoter-logo {
-    margin-inline: 0;
-  }
-}
-
 .asa-dates {
   margin-top: 36px;
   scroll-margin-top: 16px;
@@ -738,231 +856,52 @@ a {
   margin: 0 0 14px;
 }
 
-.asa-date-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* The CARD is the date — header, the event's own words, and its ticket
-   picker, in one box. Nothing inside draws a second outline (the widget
-   is mounted with frame="hidden" for exactly this reason): nested boxes
-   are what made a single date read as two separate things. */
-.asa-date-item {
-  background: var(--asa-surface);
-  border: 1px solid var(--asa-border);
-  border-radius: var(--asa-radius);
-  overflow: hidden;
-  transition: border-color 0.15s ease;
-}
-
-/* Lights up while the buyer is working inside it — the picker, the
-   quantity stepper, the buyer form are all focusable children. */
-.asa-date-item:focus-within {
-  border-color: var(--asa-accent);
-}
-
-/* A date that has already happened is dimmed, but must still be readable
-   under the pointer: it is a link to the page that shows what took place. */
-.asa-date-item--past {
-  opacity: 0.55;
-}
-
-.asa-date-item--past:hover {
-  opacity: 1;
-  border-color: var(--asa-accent);
-}
-
-/* Header of the card: date block, then what is on. `auto` on a third
-   column carries the "Took place" pill — a live date has no action of its
-   own up here, because the picker below it IS the action. */
-.asa-date-row {
-  display: grid;
-  grid-template-columns: 84px 1fr;
-  gap: 18px;
-  align-items: center;
-  width: 100%;
-  padding: 14px 18px;
-  text-decoration: none;
-  text-align: start;
-  color: inherit;
-  font-family: inherit;
-  font-size: 1rem;
-}
-
-.asa-date-row--past {
-  grid-template-columns: 84px 1fr auto;
-  cursor: pointer;
-}
-
-/* Inset so the ring stays inside the card's own rounded corner. */
-.asa-date-row:focus-visible {
-  outline: 3px solid var(--asa-focus-ring);
-  outline-offset: -3px;
-}
-
-/* Lower half of the card. The hairline is the only separator it gets —
-   a second border here would rebuild the box we just removed. */
-.asa-date-panel {
-  padding: 14px 18px 16px;
-  border-top: 1px solid var(--asa-border);
-}
-
-.asa-date-panel__description {
-  margin: 0 0 14px;
-  color: var(--asa-text-secondary);
-  max-width: 70ch;
-}
-
 /* The description's own formatting (lib/richtext.ts): paragraphs, bullet
    lists, bold and italic. */
-.asa-hero-description p,
-.asa-date-panel__description p {
+.asa-hero-description p {
   margin: 0 0 0.8em;
 }
 .asa-hero-description ul,
-.asa-hero-description ol,
-.asa-date-panel__description ul,
-.asa-date-panel__description ol {
+.asa-hero-description ol {
   margin: 0 0 0.8em;
   padding-inline-start: 1.25em;
 }
 /* description_html (RT-03a) adds headings and quotes. */
 .asa-hero-description h3,
-.asa-hero-description h4,
-.asa-date-panel__description h3,
-.asa-date-panel__description h4 {
+.asa-hero-description h4 {
   margin: 0 0 0.5em;
   color: var(--asa-text);
   font-weight: 650;
   line-height: 1.3;
 }
-.asa-hero-description h3,
-.asa-date-panel__description h3 {
+.asa-hero-description h3 {
   font-size: 1.15em;
 }
-.asa-hero-description h4,
-.asa-date-panel__description h4 {
+.asa-hero-description h4 {
   font-size: 1.05em;
 }
-.asa-hero-description blockquote,
-.asa-date-panel__description blockquote {
+.asa-hero-description blockquote {
   margin: 0 0 0.8em;
   padding-inline-start: 0.9em;
   border-inline-start: 3px solid var(--asa-border, currentColor);
   color: var(--asa-text-secondary);
 }
-.asa-hero-description a,
-.asa-date-panel__description a {
+.asa-hero-description a {
   color: inherit;
   text-decoration: underline;
 }
-.asa-hero-description > :last-child,
-.asa-date-panel__description > :last-child {
+.asa-hero-description > :last-child {
   margin-bottom: 0;
 }
-.asa-hero-description strong,
-.asa-date-panel__description strong {
+.asa-hero-description strong {
   color: var(--asa-text);
   font-weight: 650;
 }
 
-.asa-date-row__when {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  /* Lining figures so a column of day numbers aligns. */
-  font-variant-numeric: tabular-nums;
-}
-
-.asa-date-row__day {
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.1;
-}
-
-.asa-date-row__month {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--asa-text-secondary);
-}
-
-.asa-date-row__time {
-  font-size: 11px;
-  color: var(--asa-text-secondary);
-}
-
-.asa-date-row__what {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.asa-date-row__title {
-  font-size: 1.05rem;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.asa-date-row__venue {
-  font-size: 0.9rem;
-  color: var(--asa-text-secondary);
-}
-
-.asa-date-row__cta {
-  min-width: 122px;
-  padding: 11px 18px;
-  border-radius: 40px;
-  font-size: 0.95rem;
-}
-
-/* Narrow phones: the "Took place" pill no longer fits beside the title, so
-   a past date's header folds into two lines. A live header is already two
-   columns and only tightens. */
-@media (max-width: 559px) {
-  .asa-date-row {
-    grid-template-columns: 64px 1fr;
-    gap: 12px;
-  }
-
-  .asa-date-row--past {
-    grid-template-columns: 64px 1fr;
-    grid-template-areas:
-      'when what'
-      'cta cta';
-  }
-
-  /* Scoped to the past variant: those are ITS template areas, and naming
-     an area no grid declares would misplace the cell on a live header. */
-  .asa-date-row--past .asa-date-row__when {
-    grid-area: when;
-  }
-
-  .asa-date-row--past .asa-date-row__what {
-    grid-area: what;
-  }
-
-  .asa-date-row--past .asa-date-row__cta {
-    grid-area: cta;
-    width: 100%;
-  }
-
-  .asa-date-row__day {
-    font-size: 24px;
-  }
-}
-
-/* ── Poster catalog ───────────────────────────────────────────────────────
-   The promoter page when the organizer runs several separate shows, each
-   with its own artwork. A card is a link to the show's own page — nothing
-   to buy here. The poster is shown whole at its own aspect ratio: it
-   already carries the title and the dates, so cropping it defeats it. */
+/* ── Event cards ──────────────────────────────────────────────────────────
+   A card is a link to the event's own page — nothing to buy here. The
+   poster is shown whole at its own aspect ratio: it already carries the
+   title and the dates, so cropping it defeats it. */
 
 .asa-card-grid {
   list-style: none;
@@ -971,6 +910,12 @@ a {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 16px;
+}
+
+/* One show: its card sits in the middle, under the centred heading. */
+.asa-card-grid:has(> :only-child) {
+  grid-template-columns: minmax(0, 360px);
+  justify-content: center;
 }
 
 .asa-card-item--past {
@@ -1275,6 +1220,236 @@ a {
 .asa-venue__dates {
   font-size: 0.9em;
   opacity: 0.85;
+}
+
+/* ── Event page with a poster, desktop only ───────────────────────────────
+   Left: poster, title, date and venue, description, materials, seller. Right:
+   only the purchase widget, which stays on screen while the left column
+   scrolls. The widget spans every left row and ends in the flexible last one,
+   which takes whatever it is taller by, so the left column is never
+   stretched. Grid columns and logical properties mirror by themselves in
+   RTL. */
+@media (min-width: 1000px) {
+  :root:has(.asa-main--poster) {
+    --asa-container-width: 1560px;
+  }
+
+  .asa-main--poster {
+    display: grid;
+    grid-template-columns: clamp(340px, 30vw, 460px) minmax(0, 1fr);
+    grid-template-rows: repeat(4, auto) 1fr;
+    column-gap: 36px;
+    align-content: start;
+  }
+
+  .asa-main--poster > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .asa-main--poster > .asa-back-link {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .asa-main--poster > .asa-hero {
+    grid-row: 2;
+    padding-top: 8px;
+  }
+
+  .asa-main--poster .asa-hero-image {
+    width: 100%;
+    height: auto;
+    max-height: calc(100vh - 220px);
+    object-fit: contain;
+    margin: 0 0 16px;
+  }
+
+  .asa-main--poster > .asa-materials {
+    grid-row: 3;
+  }
+
+  .asa-main--poster > .asa-seller {
+    grid-row: 4;
+  }
+
+  /* The widget draws its own frame in every state: no second card around it. */
+  .asa-main--poster > .asa-widget-wrap {
+    grid-column: 2;
+    grid-row: 2 / -1;
+    align-self: start;
+    position: sticky;
+    top: 8px;
+    margin-block: 8px 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    --arena-frame-height: max(520px, calc(100vh - 112px));
+    --arena-seatmap-fit: content;
+  }
+
+  /* An unanswered cookie banner sits over the bottom: the map gives it room, so the pay bar stays visible. */
+  :root:has(.asa-cookie:not([hidden])) .asa-main--poster > .asa-widget-wrap {
+    --arena-frame-height: max(480px, calc(100vh - 184px));
+  }
+
+  /* Sticky is a stacking context of its own: the checkout and the full screen
+     map inside it must still cover the cookie banner (1000) and the dialogs
+     (1100). Only while one of them is open. */
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-cart-open]),
+  .asa-main--poster > .asa-widget-wrap:has(arena-tickets[data-map-expanded]) {
+    z-index: 1200;
+  }
+
+  /* The widget's own background follows the corners of its frame. */
+  .asa-main--poster > .asa-widget-wrap arena-tickets {
+    display: block;
+    border-radius: var(--asa-radius);
+  }
+}
+
+/* ── Event page with a poster and no seat map, desktop only ───────────────
+   Two even columns inside the page's usual box. Left: poster, then the seller.
+   Right (.asa-column): title, date and venue, short description, purchase
+   widget, materials. The right column spans both left rows and the flexible
+   last one takes its extra height, so the seller stays under the poster. The
+   widget is not asked for its wide layout: that one serves the seat map. */
+.asa-desc-toggle {
+  display: none;
+}
+
+@media (min-width: 1000px) {
+  .asa-main--split {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto 1fr;
+    column-gap: 40px;
+    align-content: start;
+  }
+
+  .asa-main--split > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .asa-main--split > .asa-back-link {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .asa-main--split > .asa-hero {
+    grid-row: 2;
+    padding-top: 12px;
+  }
+
+  .asa-main--split .asa-hero-image {
+    max-height: max(520px, calc(100vh - 140px));
+    margin-block: 0;
+  }
+
+  .asa-main--split > .asa-seller {
+    grid-row: 3;
+    align-self: start;
+  }
+
+  .asa-main--split > .asa-column {
+    grid-column: 2;
+    grid-row: 2 / -1;
+    padding-top: 12px;
+  }
+
+  .asa-main--split .asa-hero-description {
+    margin-bottom: 20px;
+  }
+
+  .asa-main--split .asa-hero-description--clamp:not(.asa-hero-description--open) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+  }
+
+  .asa-main--split .asa-desc-toggle:not([hidden]) {
+    display: inline-block;
+    margin: -14px 0 20px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--asa-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* The widget draws its own frame in every state: no second card around it. */
+  .asa-main--split .asa-widget-wrap {
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .asa-main--split .asa-widget-wrap arena-tickets {
+    display: block;
+    border-radius: var(--asa-radius);
+  }
+
+  /* The checkout (and the payment form in it) must cover the cookie banner
+     (1000) and the dialogs (1100), as in the seat map layout. */
+  .asa-main--split .asa-widget-wrap:has(arena-tickets[data-cart-open]),
+  .asa-main--split .asa-widget-wrap:has(arena-tickets[data-map-expanded]) {
+    position: relative;
+    z-index: 1200;
+  }
+}
+
+/* "Buy tickets" bar of a single event page (buy-bar.ts), narrow screens only.
+   Under the cookie banner and the dialogs (1000+); the banner moves up above
+   it. The body reserves its height so the footer's last line stays reachable,
+   also while the bar is hidden, so nothing jumps. */
+.asa-buybar {
+  display: none;
+}
+
+@media (max-width: 999.98px) {
+  :root {
+    --asa-buybar-height: calc(69px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .asa-buybar {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 900;
+    display: flex;
+    height: var(--asa-buybar-height);
+    padding: 10px var(--asa-gutter) calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--asa-surface);
+    border-top: 1px solid var(--asa-border);
+  }
+
+  .asa-buybar[hidden] {
+    display: none;
+  }
+
+  .asa-buybar__btn {
+    width: 100%;
+    max-width: 480px;
+    margin-inline: auto;
+  }
+
+  body:has(.asa-buybar) {
+    padding-bottom: var(--asa-buybar-height);
+  }
+
+  body:has(.asa-buybar:not([hidden])) .asa-cookie {
+    bottom: var(--asa-buybar-height);
+  }
 }
 
 /* Tour (event series) page */

@@ -94,6 +94,8 @@ export interface SupportFilters {
    */
   readonly eventId?: string;
   readonly sessionId?: string;
+  /** Tickets only: list just the tickets parked for review (review_hold=true). */
+  readonly reviewHold?: boolean;
 }
 
 /**
@@ -126,6 +128,9 @@ export function buildSupportQuery(
   if (trimmedSession !== "" && isValidUuid(trimmedSession)) {
     parts.push(`session_id=${encodeURIComponent(trimmedSession)}`);
   }
+  if (filters.reviewHold === true) {
+    parts.push("review_hold=true");
+  }
   parts.push(`limit=${clampLimit(filters.limit)}`);
   parts.push(`offset=${clampOffset(filters.offset)}`);
   return parts.join("&");
@@ -150,6 +155,7 @@ export function readSupportFiltersFromLocation(
   const offsetRaw = params.get("offset");
   const eventId = params.get("event_id") ?? "";
   const sessionId = params.get("session_id") ?? "";
+  const reviewHold = params.get("review_hold") === "true";
   return {
     orgId,
     statusValue,
@@ -157,6 +163,7 @@ export function readSupportFiltersFromLocation(
     offset: clampOffset(offsetRaw === null ? undefined : Number(offsetRaw)),
     eventId,
     sessionId,
+    reviewHold,
   };
 }
 

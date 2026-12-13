@@ -13,29 +13,30 @@ import (
 // exercise the failure branches.
 func validBase() *Config {
 	return &Config{
-		AppEnv:             EnvDevelopment,
-		AppName:            "arena-api",
-		AppVersion:         "0.0.0-test",
-		AppCommit:          "test",
-		HTTPListenAddr:     ":8080",
-		BodyLimitBytes:     1 << 20,
-		RequestTimeout:     30 * time.Second,
-		CORSAllowedOrigins: []string{"*"}, // wildcard OK in development
-		ShutdownTimeout:    20 * time.Second,
-		DatabaseURL:        "postgres://arena:arena@localhost:5432/arena?sslmode=disable",
-		DBPoolMinConns:     2,
-		DBPoolMaxConns:     20,
-		DBPoolMaxConnLife:  time.Hour,
-		DBPoolMaxConnIdle:  30 * time.Minute,
-		DBLogQueries:       false,
-		RedisURL:           "redis://localhost:6379/0",
-		DefaultLocale:      "en",
-		ActiveLocales:      []string{"en", "ru"},
-		LogLevel:           "info",
-		LogFormat:          "json",
-		OTLPEndpoint:       "",
-		JWTSecretStub:      "dev-secret",
-		EnableStubAuth:     true,
+		AppEnv:              EnvDevelopment,
+		AppName:             "arena-api",
+		AppVersion:          "0.0.0-test",
+		AppCommit:           "test",
+		HTTPListenAddr:      ":8080",
+		BodyLimitBytes:      1 << 20,
+		MediaUploadMaxBytes: 32 << 20,
+		RequestTimeout:      30 * time.Second,
+		CORSAllowedOrigins:  []string{"*"}, // wildcard OK in development
+		ShutdownTimeout:     20 * time.Second,
+		DatabaseURL:         "postgres://arena:arena@localhost:5432/arena?sslmode=disable",
+		DBPoolMinConns:      2,
+		DBPoolMaxConns:      20,
+		DBPoolMaxConnLife:   time.Hour,
+		DBPoolMaxConnIdle:   30 * time.Minute,
+		DBLogQueries:        false,
+		RedisURL:            "redis://localhost:6379/0",
+		DefaultLocale:       "en",
+		ActiveLocales:       []string{"en", "ru"},
+		LogLevel:            "info",
+		LogFormat:           "json",
+		OTLPEndpoint:        "",
+		JWTSecretStub:       "dev-secret",
+		EnableStubAuth:      true,
 		// New fields — zero values are valid in development
 		OutboxMode: OutboxModeNoop, // dev default: noop
 		EmailMode:  EmailModeLog,   // dev default: log
@@ -46,25 +47,26 @@ func validBase() *Config {
 // Tests for production rejections start from this and corrupt a single field.
 func validProductionBase() *Config {
 	return &Config{
-		AppEnv:             EnvProduction,
-		AppName:            "arena-api",
-		AppVersion:         "1.0.0",
-		AppCommit:          "abc1234",
-		HTTPListenAddr:     ":8080",
-		BodyLimitBytes:     1 << 20,
-		RequestTimeout:     30 * time.Second,
-		CORSAllowedOrigins: []string{"https://app.example.com"},
-		ShutdownTimeout:    20 * time.Second,
-		DatabaseURL:        "postgres://arena:strongpw@db.example.com:5432/arena?sslmode=require",
-		DBPoolMinConns:     2,
-		DBPoolMaxConns:     20,
-		DBPoolMaxConnLife:  time.Hour,
-		DBPoolMaxConnIdle:  30 * time.Minute,
-		DBLogQueries:       false,
-		DefaultLocale:      "en",
-		ActiveLocales:      []string{"en", "ru"},
-		LogLevel:           "info",
-		LogFormat:          "json",
+		AppEnv:              EnvProduction,
+		AppName:             "arena-api",
+		AppVersion:          "1.0.0",
+		AppCommit:           "abc1234",
+		HTTPListenAddr:      ":8080",
+		BodyLimitBytes:      1 << 20,
+		MediaUploadMaxBytes: 32 << 20,
+		RequestTimeout:      30 * time.Second,
+		CORSAllowedOrigins:  []string{"https://app.example.com"},
+		ShutdownTimeout:     20 * time.Second,
+		DatabaseURL:         "postgres://arena:strongpw@db.example.com:5432/arena?sslmode=require",
+		DBPoolMinConns:      2,
+		DBPoolMaxConns:      20,
+		DBPoolMaxConnLife:   time.Hour,
+		DBPoolMaxConnIdle:   30 * time.Minute,
+		DBLogQueries:        false,
+		DefaultLocale:       "en",
+		ActiveLocales:       []string{"en", "ru"},
+		LogLevel:            "info",
+		LogFormat:           "json",
 		// Strong production JWT secret (>= 32 bytes)
 		JWTSecretStub:  "a-very-strong-secret-for-production-use-32b",
 		EnableStubAuth: false,
@@ -232,6 +234,20 @@ func TestValidate_BodyLimitZero(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "BODY_LIMIT_BYTES") {
 		t.Errorf("error should mention BODY_LIMIT_BYTES, got: %v", err)
+	}
+}
+
+func TestValidate_MediaUploadMaxBytesNonPositive(t *testing.T) {
+	for _, v := range []int64{0, -1} {
+		cfg := validBase()
+		cfg.MediaUploadMaxBytes = v
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatalf("expected error when MEDIA_UPLOAD_MAX_BYTES is %d", v)
+		}
+		if !strings.Contains(err.Error(), "MEDIA_UPLOAD_MAX_BYTES") {
+			t.Errorf("error should mention MEDIA_UPLOAD_MAX_BYTES, got: %v", err)
+		}
 	}
 }
 
@@ -1207,6 +1223,7 @@ func TestConfigFieldTags_EnvTagPresent(t *testing.T) {
 		{"HTTPListenAddr", "HTTP_LISTEN_ADDR"},
 		{"WorkerMetricsAddr", "WORKER_METRICS_ADDR"},
 		{"BodyLimitBytes", "BODY_LIMIT_BYTES"},
+		{"MediaUploadMaxBytes", "MEDIA_UPLOAD_MAX_BYTES"},
 		{"RequestTimeout", "REQUEST_TIMEOUT_SECONDS"},
 		{"CORSAllowedOrigins", "CORS_ALLOWED_ORIGINS"},
 		{"ShutdownTimeout", "SHUTDOWN_TIMEOUT"},
@@ -1322,6 +1339,7 @@ func TestConfigFieldTags_DefaultTagOnNonRequiredFields(t *testing.T) {
 		{"PublicCheckoutTokenRateLimit", "120"},
 		{"PublicAPIIPRateLimit", "600"},
 		{"BodyLimitBytes", "1048576"},
+		{"MediaUploadMaxBytes", "33554432"},
 		{"DBPoolMinConns", "2"},
 		{"DBPoolMaxConns", "20"},
 		{"LogLevel", "info"},
@@ -1432,6 +1450,7 @@ func TestConfig113_BootValidation_DefaultsApplyWhenAbsent(t *testing.T) {
 		"LOG_LEVEL", "LOG_FORMAT",
 		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME",
 		"OTEL_TRACES_SAMPLER_ARG", "OTEL_EXPORTER_OTLP_INSECURE",
+		"MEDIA_UPLOAD_MAX_BYTES",
 	} {
 		es.unset(k)
 	}
@@ -1451,6 +1470,7 @@ func TestConfig113_BootValidation_DefaultsApplyWhenAbsent(t *testing.T) {
 		{"AppVersion", cfg.AppVersion, "0.0.0-dev"},
 		{"HTTPListenAddr", cfg.HTTPListenAddr, ":8080"},
 		{"BodyLimitBytes", cfg.BodyLimitBytes, int64(1 << 20)},
+		{"MediaUploadMaxBytes", cfg.MediaUploadMaxBytes, int64(32 << 20)},
 		{"RequestTimeout", cfg.RequestTimeout, 30 * time.Second},
 		{"ShutdownTimeout", cfg.ShutdownTimeout, 20 * time.Second},
 		{"DBPoolMinConns", cfg.DBPoolMinConns, int32(2)},

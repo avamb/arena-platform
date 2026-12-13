@@ -18,7 +18,7 @@ func TestNormalizePromoterSlug(t *testing.T) {
 			t.Errorf("NormalizePromoterSlug(%q) = %q, %v; want %q, true", in, got, valid, want)
 		}
 	}
-	for _, bad := range []string{"", "a", "-abc", "abc-", "a--b", "с кириллицей", "with space", "under_score", "dot.com", "x" + string(make([]byte, 70))} {
+	for _, bad := range []string{"", "a", "-abc", "abc-", "a--b", "с кириллицей", "with space", "under_score", "dot.com", "my-tickets", " My-Tickets ", "x" + string(make([]byte, 70))} {
 		if got, valid := NormalizePromoterSlug(bad); valid {
 			t.Errorf("NormalizePromoterSlug(%q) accepted as %q", bad, got)
 		}
@@ -44,6 +44,8 @@ func TestAutoPromoterSlug(t *testing.T) {
 		{"Lampyris", fakeSlugChecker{"lampyris": true, "lampyris-2": true}, "lampyris-3"},
 		{"???", fakeSlugChecker{}, "promoter"},
 		{"אמן", fakeSlugChecker{"promoter": true}, "promoter-2"},
+		// The tickets site's own page address is never a promoter's.
+		{"My Tickets", fakeSlugChecker{}, "my-tickets-2"},
 	}
 	for _, c := range cases {
 		got, err := autoPromoterSlug(context.Background(), c.taken, c.name)

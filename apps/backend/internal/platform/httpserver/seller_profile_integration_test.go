@@ -199,6 +199,29 @@ func TestSellerProfile_OwnerFillsAndSwitches(t *testing.T) {
 		t.Errorf("GetHostedPageSeller = %+v, %v", row, err)
 	}
 
+	// ── hiding the phone keeps the number; the flag survives a retype ─────────
+	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"phone_hidden": null}}`); code != http.StatusBadRequest || !strings.Contains(string(raw), `"public_contact.phone_hidden"`) {
+		t.Errorf("null phone_hidden: %d %s", code, raw)
+	}
+	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"phone_hidden": true}}`); code != http.StatusOK {
+		t.Fatalf("hide phone: %d %s", code, raw)
+	}
+	if c := decodeSellerProfile(t, raw).Channels[0].PublicContact; c == nil || !c.PhoneHidden || c.Phone != "+34 600 111 222" {
+		t.Fatalf("after hiding: %+v", c)
+	}
+	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"phone": null}}`); code != http.StatusOK {
+		t.Fatalf("clear hidden phone: %d %s", code, raw)
+	}
+	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"phone": "+34 600 111 222"}}`); code != http.StatusOK {
+		t.Fatalf("retype hidden phone: %d %s", code, raw)
+	}
+	if c := decodeSellerProfile(t, raw).Channels[0].PublicContact; c == nil || !c.PhoneHidden {
+		t.Errorf("the flag was lost: %+v", c)
+	}
+	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"phone_hidden": false}}`); code != http.StatusOK || strings.Contains(string(raw), "phone_hidden") {
+		t.Errorf("show phone again: %d %s", code, raw)
+	}
+
 	// ── taking the e-mail away while shown is refused; the phone alone is fine ─
 	if code, raw = call(f.ownerID, http.MethodPatch, display, `{"public_contact": {"email": null}}`); code != http.StatusUnprocessableEntity {
 		t.Errorf("clear e-mail while shown: %d %s", code, raw)

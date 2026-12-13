@@ -25,8 +25,31 @@ Replace `YOUR_FEED_TOKEN` with the feed token obtained from the Arena platform.
 | `feed-token`  | Yes      | —       | Feed token from the Arena platform. Identifies the event catalog to display. |
 | `session-id`  | No       | —       | Pre-select a specific session. When omitted the user sees a session picker. |
 | `locale`      | No       | `en`    | UI locale. Supported: `en`, `ru`, `cs`, `he`. |
+| `layout`      | No       | —       | `wide` fits a seated plan into one screen on screens 1000px or wider: dates, doors time and price legend share one row, the "pick your seats" card goes when there are no general-admission categories, the widget takes the height `--arena-frame-height`, the map fills what is left, and under the map there is always a bar (the cart, or the "pick your seats" line). Without a plan the height does not change. Anything else (or absent) changes nothing. |
 | `materials`   | No       | shown   | `hidden` drops the event's photos, videos, map, "where else to buy" links and photo report. Anything else (or absent) shows them whenever the event has any. |
 | `funnel`      | No       | —       | Only for pages Arena hosts: `hosted_page` or `tickets_page` says the page around the widget counts the event's view itself, so the widget leaves that one out. Leave it off on your own site. The anonymous funnel counters (event shown, session opened by a click, seats chosen) hold no cookie, no storage and no visitor data. |
+
+---
+
+## Seat map size
+
+Two optional CSS custom properties change the size of the seat map. Set them on `<arena-tickets>` or on an element around it.
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `--arena-frame-height` | `max(520px, calc(100vh - 112px))` | Used only with `layout="wide"` while a seat plan is shown: the height of the whole widget, the map fills what is left. The full screen view does not use it. |
+| `--arena-seatmap-fit`  | not set                           | `content` makes the plan fill the box with its drawn part (seats, tables, stage, decor) and not with the whole canvas. A rotated plan still fits the whole canvas. |
+
+```css
+@media (min-width: 1000px) {
+  arena-tickets {
+    --arena-frame-height: max(520px, calc(100vh - 112px));
+    --arena-seatmap-fit: content;
+  }
+}
+```
+
+While the checkout is open the element has the attribute `data-cart-open`, and while the seat map is in full screen it has `data-map-expanded`. A page that puts the widget in its own stacking context (for example `position: sticky`) can use them to lift the widget over its fixed bars.
 
 ---
 

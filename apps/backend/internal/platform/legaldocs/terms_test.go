@@ -174,6 +174,16 @@ func TestRenderTerms_MerchantOfRecordNamesThePlatform(t *testing.T) {
 	}
 }
 
+// A phone the organizer hid from buyers is not printed in the terms.
+func TestRenderTerms_HiddenPhoneIsNotPrinted(t *testing.T) {
+	s := newFakeStore(testBody)
+	s.seller.PublicContact = []byte(`{"email":"tickets@teatro.example","phone":"+34 600 111 222","phone_hidden":true}`)
+	r, err := RenderTerms(context.Background(), s, TermsRequest{OrgID: s.seller.OrgID})
+	if err != nil || strings.Contains(r.HTML, "600 111 222") {
+		t.Fatalf("hidden phone: %v %s", err, r.HTML)
+	}
+}
+
 // TestRenderTerms_IncompleteSellerIsRefused: terms are never rendered from
 // partial seller data (the same rule as the seller block, sellerinfo.Missing);
 // a merchant-of-record channel names the platform and is not affected.

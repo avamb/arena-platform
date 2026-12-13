@@ -1,10 +1,28 @@
 package httpserver
 
 import (
+	"net/http"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hmedia"
 )
+
+// uploadBodyLimit is the router's BodyLimitOverride: the hall plan upload
+// routes (venuePlanUploadBodyLimit) and POST /v1/media, which takes up to
+// mediaMax bytes (MEDIA_UPLOAD_MAX_BYTES; 0 = hmedia.DefaultUploadMaxBytes).
+// Every other request answers 0 and keeps BODY_LIMIT_BYTES.
+func uploadBodyLimit(mediaMax int64) func(r *http.Request) int64 {
+	if mediaMax <= 0 {
+		mediaMax = hmedia.DefaultUploadMaxBytes
+	}
+	return func(r *http.Request) int64 {
+		if r.Method == http.MethodPost && (r.URL.Path == "/v1/media" || r.URL.Path == "/v1/media/") {
+			return mediaMax
+		}
+		return venuePlanUploadBodyLimit(r)
+	}
+}
 
 // mountMediaRoutes wires the /v1/media surface from feature #286 (G-2).
 //
@@ -28,6 +46,9 @@ func (s *Server) mountMediaRoutes(r chi.Router) {
 	// handlers guard media == nil internally.
 	h := hmedia.New(s.media, s.logger).WithPublicBaseURL(s.apiPublicURL).WithRowOrgAccess(s.rowOrgAccess).
 		WithPosterReader(s.posterReader, posterReadLimiter(s.cfg))
+	if s.cfg != nil {
+		h = h.WithUploadMaxBytes(s.cfg.MediaUploadMaxBytes)
+	}
 	s.logPosterReading()
 	if s.authEnabled() {
 		// Poster reading: event.update is held by the owner (org_admin) and the

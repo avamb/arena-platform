@@ -15,7 +15,72 @@ import {
   pinchZoom,
   pointerDist,
   pointerMid,
+  contentBox,
+  fitBoxTransform,
 } from './pan-zoom.js';
+
+// ─── Fit to content ───────────────────────────────────────────────────────────
+
+describe('contentBox', () => {
+  it('unions the drawn elements', () => {
+    expect(
+      contentBox(
+        [
+          { x: 100, y: 50, width: 20, height: 20 },
+          { x: 300, y: 200, width: 100, height: 40, rect: true },
+        ],
+        800,
+        600,
+      ),
+    ).toEqual({ x: 100, y: 50, width: 300, height: 190 });
+  });
+
+  it('ignores a full-canvas background rect and empty elements', () => {
+    expect(
+      contentBox(
+        [
+          { x: 0, y: 0, width: 800, height: 600, rect: true },
+          { x: 0, y: 0, width: 0, height: 0 },
+          { x: 200, y: 100, width: 50, height: 50 },
+        ],
+        800,
+        600,
+      ),
+    ).toEqual({ x: 200, y: 100, width: 50, height: 50 });
+  });
+
+  it('keeps straight lines and clips to the canvas', () => {
+    expect(
+      contentBox(
+        [
+          { x: -50, y: 10, width: 100, height: 0 },
+          { x: 700, y: 500, width: 300, height: 300 },
+        ],
+        800,
+        600,
+      ),
+    ).toEqual({ x: 0, y: 10, width: 800, height: 590 });
+  });
+
+  it('is null when nothing is drawn', () => {
+    expect(contentBox([], 800, 600)).toBeNull();
+    expect(contentBox([{ x: 0, y: 0, width: 800, height: 600, rect: true }], 800, 600)).toBeNull();
+  });
+});
+
+describe('fitBoxTransform', () => {
+  it('scales and centres the box in the container', () => {
+    const s = fitBoxTransform({ x: 100, y: 100, width: 200, height: 100 }, 400, 400, 0);
+    expect(s.scale).toBe(2);
+    // The box centre (200, 150) lands on the container centre (200, 200).
+    expect(s.x + 200 * s.scale).toBe(200);
+    expect(s.y + 150 * s.scale).toBe(200);
+  });
+
+  it('is identity for a container with no size', () => {
+    expect(fitBoxTransform({ x: 10, y: 10, width: 20, height: 20 }, 0, 0)).toBe(IDENTITY);
+  });
+});
 
 // ─── Serialisation ────────────────────────────────────────────────────────────
 

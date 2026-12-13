@@ -10,6 +10,7 @@
       cover: { type: 'String', attribute: 'cover' },
       sessions: { type: 'String', attribute: 'sessions' },
       frame: { type: 'String', attribute: 'frame' },
+      layout: { type: 'String', attribute: 'layout' },
       checkout: { type: 'String', attribute: 'checkout' },
       materials: { type: 'String', attribute: 'materials' },
       funnel: { type: 'String', attribute: 'funnel' },
@@ -17,6 +18,7 @@
       trackingConsent: { type: 'String', attribute: 'tracking-consent' },
       trackingConsentVersion: { type: 'String', attribute: 'tracking-consent-version' },
       preloadPayment: { type: 'String', attribute: 'preload-payment' },
+      statusOnly: { type: 'String', attribute: 'status-only' },
     },
   }}
 />
@@ -30,8 +32,10 @@
    */
   import { onMount, untrack } from 'svelte';
   import { parseLocale, parseFeedToken, parseSessionId, isRtlLocale } from './utils.js';
-  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
+  import { fetchFeedEvent, fetchFeedEvents, postCheckoutStart, postCheckoutQuote, postCheckoutPaymentInfo, getCheckoutStatus, postCheckoutRecover, postCheckoutPrepare, postCheckoutBuyer, postCheckoutCancel, ApiError } from './api.js';
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
+  import { emptyBuyerDraft } from './lib/checkout.js';
+  import { cancelledNoticeText } from './lib/session-label.js';
   import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
   import { cartTotal } from './lib/cart.js';
@@ -52,7 +56,8 @@
     type CheckoutErrorChange,
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
-  import { createMarketingQuoter, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
+  import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
+  import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
   import { forgetWantedPromo, resolveWantedPromo } from './lib/referral.js';
@@ -60,11 +65,12 @@
   import { buyerErrorText } from './lib/errorI18n.js';
   import { pausedSalesState } from './lib/saleSubscribe.js';
   import { buildTierColorMap } from './lib/seatmap-render.js';
-  import { consentErrorMessage, consentPayload, forceConsent } from './lib/consent.js';
+  import { createPaymentInfoNotifier } from './lib/paymentInfo.js';
+  import { consentErrorMessage, consentForTotal, consentPayload, forceConsent } from './lib/consent.js';
   import { isMarketingRewardRefusal, marketingErrorMessage, marketingPayload } from './lib/marketing.js';
   import { captureAttribution, type AttributionPayload } from './lib/attribution.js';
   import { buildBuyerContext, captureClickIds, isTrackingGranted, persistClickIds, readBrowserCookies, type BuyerContextPayload, type ClickIds } from './lib/buyerContext.js';
-  import { initialAddToCartState, trackCartChange, withAddToCart } from './lib/addToCart.js';
+  import { createAddToCartTrigger, initialAddToCartState, trackCartChange, withAddToCart } from './lib/addToCart.js';
   import { createFunnel, parseFunnelHost, type Funnel, type FunnelStep } from './lib/funnel.js';
   import { seatCapBlocks, toggleSeatSelection } from './lib/selection.js';
   import { holdSecondsLeft, postCheckoutPaying } from './lib/holdBasics.js';
@@ -75,6 +81,9 @@
     saveCheckoutToken,
     restoreCheckoutToken,
     clearCheckoutToken,
+    saveDurableCheckoutToken,
+    restoreDurableCheckoutToken,
+    clearDurableCheckoutToken,
     getCheckoutTokenFromSearch,
     buildCartFromSelection,
     buildSeatCategoryIndex,
@@ -146,6 +155,14 @@
      * things. Anything else (or absent) keeps the frame, which is what a
      * standalone embed on someone else's site wants. */
     frame?: string;
+    /** 'wide' fits the seated plan into one screen from 1000px: date chips,
+     * doors line and price legend share one row, the "pick your seats" card
+     * goes when there are no general-admission cards, the frame takes
+     * --arena-frame-height, the map fills what is left of it, and under the map
+     * there is always a bar: the cart, or the "pick your seats" line. States
+     * without a plan keep their own height. Anything else (or absent) changes
+     * nothing. */
+    layout?: string;
     /** 'one-step' shows the cart and the buyer form on ONE screen of the cart sheet. */
     checkout?: string;
     /** 'hidden' drops the event's materials block (gallery, videos, map,
@@ -176,9 +193,14 @@
      * (lib/preparedCheckout.ts). Anything else (or absent) loads Stripe.js
      * only when the platform answers with it. */
     preloadPayment?: string;
+    /** Present with any value but "false": the widget only shows the status of
+     * the order it came back with (a pending one can still be paid). It has no
+     * way to the ticket picker and never loads the feed: for a page that mounts
+     * the widget for a payment return it cannot tie to one event. */
+    statusOnly?: string | null;
   }
 
-  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '' }: Props = $props();
+  const { feedToken = '', eventId = '', sessionId = '', locale = 'en', apiBase = '', cover = '', sessions = '', frame = '', layout = '', checkout = '', materials = '', funnel = '', promo: promoAttribute = '', trackingConsent = '', trackingConsentVersion = '', preloadPayment = '', statusOnly: statusOnlyAttribute = null }: Props = $props();
 
   /**
    * Host element reference for CustomEvent dispatch (WID-S5).
@@ -198,6 +220,9 @@
   const oneStep = $derived(checkout.trim().toLowerCase() === 'one-step');
   const frameHidden = $derived(frame.trim().toLowerCase() === 'hidden');
   const materialsHidden = $derived(materials.trim().toLowerCase() === 'hidden');
+  const wideLayout = $derived(layout.trim().toLowerCase() === 'wide');
+  // A bare `status-only` arrives as '', so only absent and "false" switch it off.
+  const statusOnly = $derived(statusOnlyAttribute != null && statusOnlyAttribute.trim().toLowerCase() !== 'false');
   const badgeT = $derived(getPlatformBadgeStrings(normLocale));
 
   /**
@@ -211,12 +236,22 @@
    */
   const tokenScope = $derived(normEventId || normSessionId || '');
 
+  // The tab's copy (sessionStorage) and a time-limited copy for a new tab
+  // (localStorage, same key): a closed tab must not lose an unpaid order.
   function rememberCheckoutToken(token: string): void {
     saveCheckoutToken(token, undefined, tokenScope);
+    saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
 
-  function forgetCheckoutToken(): void {
+  /**
+   * @param owner The order being forgotten. The localStorage copy is shared
+   *              by every tab of the page, so it goes only while it still
+   *              holds this order (another tab may have stored its own since);
+   *              with no order nothing is taken from it.
+   */
+  function forgetCheckoutToken(owner: string | null): void {
     clearCheckoutToken(undefined, tokenScope);
+    if (owner) clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, owner);
   }
   const hasToken = $derived(normFeedToken !== '');
   const dir = $derived(isRtlLocale(normLocale) ? 'rtl' : 'ltr');
@@ -256,6 +291,19 @@
   // date was cancelled (no session is selected then).
   const salesClosed = $derived(isSessionCancelled(selectedSession) || allSessionsCancelled(event));
 
+  // The date the notice names: the selected cancelled one, or the only date of the event.
+  const cancelledDate = $derived(
+    isSessionCancelled(selectedSession)
+      ? selectedSession
+      : event && event.sessions.length === 1 && salesClosed
+        ? event.sessions[0]
+        : null,
+  );
+
+  // What the buyer typed in the buyer form: kept here, not in the sheet, so the
+  // cart's close button and the payment screen's "Back" do not wipe it.
+  const buyerDraft = emptyBuyerDraft();
+
   // A date that is "soon" (sales not started) or "sold_out" has every category at
   // available 0: one notice (and, for "soon", the notify form) replaces the map
   // and the steppers. A buyer who already holds seats keeps the cart bar. A
@@ -278,6 +326,23 @@
     if (!host) return;
     if (cartSheetOpen || stage !== 'selecting') host.setAttribute('data-cart-open', '');
     else host.removeAttribute('data-cart-open');
+  });
+
+  // A cancelled date has nothing to buy: `data-sales-closed`, so a host page hides its own
+  // "Buy tickets" button (the hosted page's bottom bar) while it is on screen.
+  $effect(() => {
+    if (!host) return;
+    if (salesClosed) host.setAttribute('data-sales-closed', '');
+    else host.removeAttribute('data-sales-closed');
+  });
+
+  // The same for the full screen seat map: `data-map-expanded`, so a host page
+  // that stacks the widget can lift it over its own fixed bars meanwhile.
+  let mapExpanded = $state(false);
+  $effect(() => {
+    if (!host) return;
+    if (mapExpanded) host.setAttribute('data-map-expanded', '');
+    else host.removeAttribute('data-map-expanded');
   });
 
   // Stripe.js takes ~0.3 s plus its own connections; loaded after "Pay" it sat
@@ -441,6 +506,23 @@
    */
   let conflictKeys = $state<ReadonlySet<string>>(new Set());
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
+  // When a pending order on the status view turns into "not paid yet" with
+  // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
+  // null: the plain spinner (status-only, or a payment going through here).
+  let orderUnpaidAfterMs = $state<number | null>(null);
+  // The hosted page's cancel arrow returns to the same address as success.
+  const UNPAID_AFTER_RETURN_MS = 8000;
+  // A pending order on the status view is asked again this often, so a late
+  // webhook still turns the view into "paid".
+  const PENDING_POLL_MS = 3000;
+  // Order outcomes already told to the host page ("paid:<token>", ...).
+  const announcedOutcomes = new Set<string>();
+  /** True the first time a key is seen: the caller announces it then. */
+  function announceOnce(key: string): boolean {
+    if (announcedOutcomes.has(key)) return false;
+    announcedOutcomes.add(key);
+    return true;
+  }
 
   // Spec 65 E4: the on-page payment screen. The block carries the Stripe
   // client secret, so it lives in memory only (never in a storage or a URL)
@@ -456,13 +538,20 @@
   // them into the `arena:checkout` CustomEvent for the host page. Nothing is
   // sent to any analytics system from the widget.
   // One bus per checkout token, so a second purchase in this tab reports again.
-  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }) => {
+  // Spec 68: the one step that also tells the platform (AddPaymentInfo), with consent only.
+  const paymentInfo = createPaymentInfoNotifier({
+    granted: () => isTrackingGranted(trackingConsent),
+    send: (token) => postCheckoutPaymentInfo(token, resolvedApiBase),
+  });
+  const paymentSteps = createPaymentStepsRegistry(({ step, ...rest }, token) => {
     dispatchWidgetEvent(host, ARENA_EVENTS.CHECKOUT, { step, ...rest });
+    paymentInfo.onStep(step, token);
   });
   function clearPaymentBlock(): void {
     paymentBlock = null;
     paymentAwaitReturn = false;
     payingNotice = false;
+    paymentBackError = null;
   }
   let orderActionLoading = $state(false);
   let orderActionError = $state<string | null>(null);
@@ -526,21 +615,58 @@
     });
   }
 
-  /** A quote of this cart, with the AddToCart fields when the buyer said yes. */
-  function postTrackedQuote(payload: CheckoutQuotePayload, signal?: AbortSignal): Promise<CheckoutQuoteResponse> {
+  let initiateCheckoutSentFor: string | null = null;
+
+  /** A quote with no tracking fields (promo, marketing tick): spec 68 keeps them out of it. */
+  function postPlainQuote(payload: CheckoutQuotePayload, signal?: AbortSignal): Promise<CheckoutQuoteResponse> {
     if (!normFeedToken) return Promise.reject(new Error('no feed token'));
-    const tracked = withAddToCart(payload, buyerContextNow(), addToCart, gaQuantities);
-    if (tracked.add_to_cart_id) addToCartSentFor = tracked.add_to_cart_id;
-    return postCheckoutQuote(normFeedToken, tracked, resolvedApiBase, signal);
+    return postCheckoutQuote(normFeedToken, payload, resolvedApiBase, signal);
   }
 
-  /** Opening the cart is the AddToCart moment: one quote per cart, best effort. */
-  function sendAddToCart(): void {
-    if (!selectedSession || !addToCart.id || addToCartSentFor === addToCart.id) return;
-    if (!isTrackingGranted(trackingConsent)) return;
+  /**
+   * The tracked quote of this cart: AddToCart, or InitiateCheckout. Best effort.
+   * Returns true only when the quote went out with its tracking fields.
+   */
+  function postTrackedQuote(event: 'add_to_cart' | 'initiate_checkout'): boolean {
+    if (!normFeedToken || !selectedSession || !addToCart.id) return false;
+    if (!isTrackingGranted(trackingConsent)) return false;
     const payload = buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), promo.code);
-    void postTrackedQuote(payload).catch(() => {});
+    const tracked = withAddToCart(payload, buyerContextNow(), addToCart, gaQuantities, event);
+    if (!tracked.add_to_cart_id) return false;
+    void postCheckoutQuote(normFeedToken, tracked, resolvedApiBase).catch(() => {});
+    return true;
   }
+
+  /**
+   * AddToCart: once per cart id. The id is marked only when the quote was
+   * sent, so a buyer who grants tracking later still gets it.
+   */
+  function sendAddToCart(): void {
+    if (!addToCart.id || addToCartSentFor === addToCart.id) return;
+    if (postTrackedQuote('add_to_cart')) addToCartSentFor = addToCart.id;
+  }
+
+  /** InitiateCheckout: once per cart id; AddToCart goes first if its debounce has not fired. */
+  function sendInitiateCheckout(): void {
+    if (!addToCart.id || initiateCheckoutSentFor === addToCart.id) return;
+    addToCartScheduler.cancel();
+    sendAddToCart();
+    initiateCheckoutSentFor = addToCart.id;
+    postTrackedQuote('initiate_checkout');
+  }
+
+  // AddToCart goes out once the selection has stayed unchanged for 1.5 s.
+  // Only after an explicit buyer action in this cart (seat click, quantity
+  // change): a preset or restored cart never starts it.
+  const addToCartScheduler = createAddToCartTrigger(() => {
+    if (cartCount > 0) sendAddToCart();
+  });
+
+  $effect(() => {
+    void cartKey;
+    const n = cartCount;
+    untrack(() => addToCartScheduler.cartChanged(n));
+  });
 
   // ── Promo code ─────────────────────────────────────────────────────────────
   //
@@ -561,11 +687,18 @@
     selectedSession ? cartQuoteKey(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities)) : '',
   );
 
+  // The cart bar names the same total as the Pay button: with a platform quote
+  // of this cart (promo code or the mailing tick) it shows that quote.
+  const miniQuote = $derived.by(() => {
+    const q = sheetQuote(promo.quote, marketingQ, marketingTicked, cartKey, promo.code);
+    return q && q.cartKey === cartKey ? { total: q.total, fee: q.fee, currency: q.currency } : null;
+  });
+
   const promoCtl = createPromoController({
     getCartKey: () => cartKey,
     buildPayload: (code) =>
       selectedSession ? buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), code) : null,
-    quote: (payload, signal) => postTrackedQuote(payload, signal),
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     strings: () => promoStrings,
     conflictText: (err) => (parseConflictsFromApiError(err).length > 0 ? t.conflict_notice : null),
     errorCode: (err) => (err instanceof ApiError ? err.code : undefined),
@@ -616,7 +749,7 @@
       selectedSession
         ? marketingPayload(selectedSession.marketing_optin, true, marketingDiscountUsedFor === selectedSession.id)
         : undefined,
-    quote: (payload, signal) => postTrackedQuote(payload, signal),
+    quote: (payload, signal) => postPlainQuote(payload, signal),
     onChange: (next) => {
       marketingQ = next;
     },
@@ -661,6 +794,9 @@
   let holdNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   // "Payment in progress" was sent to the platform: the screen says so.
   let payingNotice = $state(false);
+  /** Why the payment screen's "Back" did not leave (409 or a failure). */
+  let paymentBackError = $state<string | null>(null);
+  let paymentBackBusy = $state(false);
   let nowMs = $state(Date.now());
   // Rendered seat map: refresh the statuses now, light the nearest free seats.
   let seatMap = $state<{ refreshStatuses(): Promise<void>; highlightNearest(seatKey: string): number; collapse(): void } | null>(null);
@@ -982,14 +1118,24 @@
     const resumeToken = urlToken ?? storedToken;
 
     if (resumeToken) {
-      // Restore order status view.
+      // Restore order status view. Opened without the token in the address
+      // (Back, a restored tab), a pending order is "not paid yet" at once; a
+      // return from the payment page waits a little for the webhook first.
       checkoutToken = resumeToken;
+      orderUnpaidAfterMs = statusOnly ? null : urlToken !== null ? UNPAID_AFTER_RETURN_MS : 0;
       stage = 'order-status';
       void loadOrderStatus(resumeToken, true, urlToken !== null);
       return;
     }
 
-    if (!normFeedToken) return;
+    if (!normFeedToken || statusOnly) return;
+
+    // A new tab: an order left unpaid in a closed tab of this event.
+    const durableToken = restoreDurableCheckoutToken(normFeedToken, tokenScope);
+    if (durableToken) {
+      void resumeFromOtherTab(durableToken);
+      return;
+    }
 
     // Load real event data from the public feed API.
     void resolveAndLoadFromFeed(normFeedToken);
@@ -1171,6 +1317,7 @@
 
   function seatTapNow(seatKey: string, status: SeatStatusValue): void {
     const prev = selectedSeatKeys;
+    addToCartScheduler.touch();
     // Spec 67: on a plan the click holds the seat (or lets an own seat go).
     const ctl = holdCtl;
     if (ctl && selectedSession?.schema_url) {
@@ -1224,6 +1371,7 @@
 
   function onGaQuantityChange(tierId: string, qty: number): void {
     openedSession();
+    addToCartScheduler.touch();
     const next = new Map(gaQuantities);
     next.set(tierId, qty);
     gaQuantities = next;
@@ -1233,7 +1381,7 @@
 
   function openCartSheet(): void {
     cartSheetOpen = true;
-    sendAddToCart();
+    sendInitiateCheckout();
     // WID-T2: notify host page that the cart sheet was opened (view_cart analytics).
     const sessionId = selectedSession?.id ?? '';
     dispatchWidgetEvent(host, ARENA_EVENTS.CART_OPENED, { sessionId, itemCount: cartCount });
@@ -1420,10 +1568,14 @@
       // P2: a ticked consent box goes along with the language it was read in.
       const consent = consentPayload(values.consentAccepted === true, normLocale);
       if (consent) payload.consent = consent;
+      // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
+      sendInitiateCheckout();
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase);
       // The checkout started: the next cart is a new one for AddToCart.
+      addToCartScheduler.cancel();
       addToCart = initialAddToCartState();
       addToCartSentFor = null;
+      initiateCheckoutSentFor = null;
       // Save token in case user returns after the payment page.
       rememberCheckoutToken(response.checkout_token);
       checkoutToken = response.checkout_token;
@@ -1459,6 +1611,7 @@
         // No hosted payment page to send the buyer to (e.g. no return URL is
         // configured on the channel). Stay put and show the order status for
         // the token we already hold instead of navigating to "".
+        orderUnpaidAfterMs = null;
         stage = 'order-status';
         await loadOrderStatus(response.checkout_token);
         return;
@@ -1581,19 +1734,21 @@
       // a second master class (first production events, 2026-09-20). The
       // return page itself keeps working: its token is in the URL.
       if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled') {
-        forgetCheckoutToken();
+        forgetCheckoutToken(token);
       }
       if (status === 'paid') {
         // The hold became the order: its key is of no use any more.
         holdCtl?.forget();
-        dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
+        // The status can be read again (polling, a reload of the view): the
+        // host page hears about a paid order once.
+        if (announceOnce(`paid:${token}`)) dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_PAID, {
           checkoutToken: token,
           // The order number of the ticket e-mail and the PDF.
           orderRef: orderStatus.order_number != null ? String(orderStatus.order_number) : null,
           totalMinorUnits: orderStatus.total ?? null,
           currency: orderStatus.currency ?? null,
         });
-      } else if (status === 'failed' || status === 'expired' || status === 'cancelled') {
+      } else if ((status === 'failed' || status === 'expired' || status === 'cancelled') && announceOnce(`${status}:${token}`)) {
         dispatchWidgetEvent(host, ARENA_EVENTS.ORDER_FAILED, {
           checkoutToken: token,
           reason: status,
@@ -1619,12 +1774,12 @@
         } catch (recoveryErr) {
           // Recovery also failed — clear token, set visible error, fall back
           // to normal init so the user can start a fresh checkout.
-          forgetCheckoutToken();
+          forgetCheckoutToken(token);
           checkoutToken = null;
           loadError = buyerErrorText(recoveryErr, normLocale, t.error_recovery);
           stage = 'selecting';
           // Re-load event data so the widget is not left blank.
-          if (normFeedToken && normEventId) {
+          if (!statusOnly && normFeedToken && normEventId) {
             void loadFromFeed(normFeedToken, normEventId);
           }
           return;
@@ -1632,12 +1787,12 @@
       }
       // 404 = token doesn't exist in the backend; clear and reset to normal init.
       if (apiErr?.status === 404) {
-        forgetCheckoutToken();
+        forgetCheckoutToken(token);
         checkoutToken = null;
         loadError = buyerErrorText(err, normLocale, t.error_order_status);
         stage = 'selecting';
         // Re-load event data so the widget is not left blank.
-        if (normFeedToken && normEventId) {
+        if (!statusOnly && normFeedToken && normEventId) {
           void loadFromFeed(normFeedToken, normEventId);
         }
         return;
@@ -1646,6 +1801,124 @@
       stage = 'selecting';
     }
   }
+
+  /**
+   * A new tab found the token a closed tab kept (localStorage). It is resumed
+   * ONLY while the order is still pending. A definite other status, or 404,
+   * drops it silently (no status screen, no host-page event); any other error
+   * keeps it for a later page. Both show the picker.
+   */
+  async function resumeFromOtherTab(token: string): Promise<void> {
+    loading = true;
+    let verdict: 'pending' | 'drop' | 'keep';
+    try {
+      const s = await getCheckoutStatus(token, resolvedApiBase);
+      verdict = s.status === 'pending' ? 'pending' : 'drop';
+    } catch (err) {
+      verdict = (err as ApiError)?.status === 404 ? 'drop' : 'keep';
+    }
+    loading = false;
+    if (verdict !== 'pending') {
+      if (verdict === 'drop') clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, token);
+      if (normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+      return;
+    }
+    // This tab's own copy only: the durable one keeps its first saved_at, so
+    // the time limit still counts from the checkout.
+    saveCheckoutToken(token, undefined, tokenScope);
+    checkoutToken = token;
+    orderUnpaidAfterMs = 0;
+    stage = 'order-status';
+    await loadOrderStatus(token, true, false);
+  }
+
+  /**
+   * "Cancel and choose seats" on the not-paid-yet view. With a hold the order
+   * goes and the seats stay (keep_hold); without one the order is closed. The
+   * answer decides, never the picker by default:
+   *  - cancelled: the picker (the hold's seats come back with it);
+   *  - any other status (paid above all): that status, never the picker;
+   *  - 409: the payment page is still open (a Stripe hosted page always
+   *    answers so until it expires): keep the token, stay, say so;
+   *  - an unknown failure: stay with a generic error.
+   */
+  function leaveUnpaidOrder(): void {
+    const leaving = checkoutToken;
+    if (!leaving) {
+      handleRetry();
+      if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+      return;
+    }
+    const hold = holdView.holdToken ? holdCtl : null;
+    orderActionLoading = true;
+    orderActionError = null;
+    void cancelUnpaidOrder(leaving, resolvedApiBase, hold !== null).then((answer) => {
+      orderActionLoading = false;
+      if (checkoutToken !== leaving) return;
+      if (answer === 'cancelled') {
+        handleRetry();
+        if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+        return;
+      }
+      if (answer === 'status') {
+        // Paid or otherwise settled after all: the plain status, never "cancel".
+        orderUnpaidAfterMs = null;
+        void loadOrderStatus(leaving);
+        return;
+      }
+      orderActionError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+    });
+  }
+
+  // A pending order on the status view is asked again until it settles; the
+  // ordinary path then shows it and tells the host page.
+  // One request at a time: a slow answer never overlaps the next tick, and once
+  // the order has settled no further tick runs (ORDER_PAID is also announced
+  // once per token, see announceOnce).
+  $effect(() => {
+    const token = checkoutToken;
+    if (stage !== 'order-status' || orderStatus?.status !== 'pending' || !token) return;
+    let alive = true;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight || !alive) return;
+      inFlight = true;
+      void getCheckoutStatus(token, resolvedApiBase)
+        .then(
+          async (s) => {
+            if (!alive || checkoutToken !== token || stage !== 'order-status') return;
+            if (s.status !== 'pending') {
+              alive = false;
+              clearInterval(timer);
+              await loadOrderStatus(token);
+            }
+          },
+          () => {
+            /* a failed poll says nothing: ask again */
+          },
+        )
+        .finally(() => {
+          inFlight = false;
+        });
+    }, PENDING_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  });
+
+  // Back from the hosted payment page may restore this page from the
+  // back-forward cache, still on "redirecting": ask the platform again.
+  onMount(() => {
+    const onPageShow = (e: PageTransitionEvent): void => {
+      if (!e.persisted || stage !== 'redirecting' || !checkoutToken || statusOnly) return;
+      orderUnpaidAfterMs = 0;
+      stage = 'order-status';
+      void loadOrderStatus(checkoutToken, true, false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  });
 
   async function handleRecover(): Promise<void> {
     if (!checkoutToken) return;
@@ -1699,6 +1972,7 @@
    */
   async function finishPayment(): Promise<void> {
     clearPaymentBlock();
+    orderUnpaidAfterMs = null;
     stage = 'order-status';
     if (checkoutToken) await loadOrderStatus(checkoutToken);
   }
@@ -1711,20 +1985,79 @@
    */
   function backToContacts(): void {
     const leaving = checkoutToken;
-    clearPaymentBlock();
-    checkoutError = null;
     if (leaving && holdView.holdToken) {
       // Spec 67 section 4.5: the order goes, the seats stay in the hold; the next
-      // "continue" starts a new order on the same hold.
+      // "continue" starts a new order on the same hold. Only on the server's
+      // word: "cancelled" opens the contacts, a paid (or otherwise settled)
+      // order shows its status, a 409 or a failure keeps the token and this
+      // screen with a message.
       const hold = holdCtl;
-      forgetCheckoutToken();
-      checkoutToken = null;
-      void postCheckoutCancel(leaving, resolvedApiBase, { keepalive: true, keepHold: true })
-        .catch(() => null)
-        .then(() => hold?.refresh());
+      leavePayment(leaving, true, () => {
+        clearPaymentBlock();
+        checkoutError = null;
+        forgetCheckoutToken(leaving);
+        checkoutToken = null;
+        void hold?.refresh();
+        stage = 'selecting';
+        cartSheetOpen = true;
+      });
+      return;
     }
+    clearPaymentBlock();
+    checkoutError = null;
     stage = 'selecting';
     cartSheetOpen = true;
+  }
+
+  /**
+   * "Back" on the payment screen. With a cart it is the contacts screen above.
+   * A buyer who reopened the page on a started payment has no cart in this
+   * tab: the order goes, the hold (if any) keeps the seats, and the picker
+   * comes back instead of a screen with no way out.
+   */
+  function backToCart(): void {
+    if (cart.lines.length > 0) {
+      backToContacts();
+      return;
+    }
+    const leaving = checkoutToken;
+    if (leaving) {
+      // With a hold the order goes and the seats stay in it; without one the
+      // order itself is closed. Either way only on the server's word: a paid
+      // order shows its status, a 409 (payment going through) or a failure
+      // keeps the token and this screen with a message, and only "cancelled"
+      // goes back to the picker.
+      leavePayment(leaving, !!holdView.holdToken, backToPicker);
+      return;
+    }
+    backToPicker();
+  }
+
+  /** The picker again; a page reopened on a payment has not loaded the event yet. */
+  function backToPicker(): void {
+    handleRetry();
+    if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+  }
+
+  function leavePayment(leaving: string, keepHold: boolean, onCancelled: () => void): void {
+    if (paymentBackBusy) return;
+    paymentBackBusy = true;
+    paymentBackError = null;
+    void leavePaymentScreen(leaving, resolvedApiBase, keepHold, () => checkoutToken === leaving, {
+      cancelled: () => {
+        paymentBackError = null;
+        onCancelled();
+      },
+      status: () => {
+        paymentBackError = null;
+        void finishPayment();
+      },
+      stay: (answer) => {
+        paymentBackError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+      },
+    }).finally(() => {
+      paymentBackBusy = false;
+    });
   }
 
   /** "Start again" on the payment screen: the order cannot be paid here any more. */
@@ -1736,9 +2069,10 @@
     // The Stripe client secret never outlives the screen that used it.
     clearPaymentBlock();
     // Clear token and return to selecting stage.
-    forgetCheckoutToken();
+    forgetCheckoutToken(checkoutToken);
     checkoutToken = null;
     orderStatus = null;
+    orderUnpaidAfterMs = null;
     // Spec 67: the seats are the hold's; ask the platform what is left of it.
     if (holdCtl && holdView.holdToken) void holdCtl.refresh();
     else selectedSeatKeys = new Set();
@@ -1762,9 +2096,11 @@
    * the seats just sold are not offered again.
    */
   function handleDone(): void {
+    Object.assign(buyerDraft, emptyBuyerDraft());
     clearPaymentBlock();
     checkoutToken = null;
     orderStatus = null;
+    orderUnpaidAfterMs = null;
     holdCtl?.forget();
     selectedSeatKeys = new Set();
     gaQuantities = new Map();
@@ -1802,8 +2138,10 @@
         locale={normLocale}
         expiresAt={holdExpiresAt}
         onRecover={handleRecover}
-        onRetry={handleRetry}
-        onDone={orderStatus.status === 'paid' ? handleDone : undefined}
+        onRetry={statusOnly ? undefined : handleRetry}
+        onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
+        unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}
+        onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}
         apiBase={resolvedApiBase}
         {checkoutToken}
         feedToken={normFeedToken}
@@ -1823,6 +2161,15 @@
       <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.redirecting_to_payment}</div>
     </div>
 
+  {:else if statusOnly}
+    <!-- status-only: there is no picker to fall back to, only the wait for the
+         status or the reason it could not be read. -->
+    {#if loadError}
+      <div class="arena-tickets-error" role="alert">{loadError}</div>
+    {:else if stage === 'order-status'}
+      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
+    {/if}
+
   {:else if hasToken}
     <!-- ── Selecting / cart stage ─────────────────────────────────────────── -->
     <!-- The 400px floor exists so a seat map has room to draw. A session
@@ -1833,6 +2180,8 @@
       class="arena-tickets-frame"
       class:arena-tickets-frame--flat={salesClosed || !(selectedSession && selectedSession.schema_url)}
       class:arena-tickets-frame--bare={frameHidden}
+      class:arena-tickets-frame--wide={wideLayout}
+      class:arena-tickets-frame--plan={wideLayout && !loading && !loadError && !salesClosed && !salesPaused && !salesExternal && !!selectedSession?.schema_url}
     >
       {#if loading}
         <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
@@ -1876,6 +2225,9 @@
               checkoutError = null;
               cartLimitNotice = null;
               cartSheetOpen = false;
+              // The tick belongs to the date's terms: a new date asks again.
+              buyerDraft.consent = false;
+              buyerDraft.marketing = false;
               openGaAreaTierId = null;
               gaAreas = [];
             }
@@ -1886,7 +2238,7 @@
         />
         {/if}
         {#if salesClosed}
-          <p class="arena-tickets-cancelled" role="status" data-testid="session-cancelled-notice">{t.session_cancelled_notice}</p>
+          <p class="arena-tickets-cancelled" role="status" data-testid="session-cancelled-notice">{cancelledNoticeText(t.session_cancelled_notice, cancelledDate, normLocale)}</p>
         {/if}
         {#if salesPaused && selectedSession}
           {#key selectedSession.id}
@@ -1912,7 +2264,7 @@
         {#if !salesExternal}
         <!-- The seated category has no stepper, so it gets a card of the same kind that says where it is taken. -->
         {#if !salesClosed && !salesPaused && selectedSession?.schema_url && seatedTiers.length > 0}
-          <div class="ga-tiers-section">
+          <div class="ga-tiers-section" class:ga-tiers-section--hint-only={gaTiers.length === 0}>
             <SeatedTierCard
               tiers={seatedTiers}
               note={tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid}
@@ -1941,6 +2293,8 @@
                 openCartSheet();
               }}
               cta={t.continue_to_payment}
+              serviceFeePercent={selectedSession.service_fee_percent}
+              quote={miniQuote}
             />
           {/if}
         {/snippet}
@@ -1962,6 +2316,7 @@
               {onSchemaLoaded}
               apiBase={resolvedApiBase}
               {footer}
+              onExpandedChange={(open) => (mapExpanded = open)}
             />
             {#if openGaArea}
               <GaAreaPopover
@@ -2009,7 +2364,15 @@
             locale={normLocale}
             onOpen={openCartSheet}
             cta={t.continue_to_payment}
+            serviceFeePercent={selectedSession.service_fee_percent}
+            quote={miniQuote}
           />
+        {/if}
+        <!-- layout="wide": holds the cart bar's place, so the map does not move on the first seat. -->
+        {#if wideLayout && !salesClosed && !salesPaused && selectedSession?.schema_url && cart.lines.length === 0}
+          <p class="arena-tickets-dockhint" data-testid="dock-hint" aria-hidden="true">
+            <span>{seatedTiers.length > 0 ? (tiersAreFree(seatedTiers) ? t.seat_hint_free : t.seat_hint_paid) : ''}</span>
+          </p>
         {/if}
         {/if}
 
@@ -2051,7 +2414,7 @@
         promoExpanded={wantedPromo !== null}
         promoPrefill={wantedPromo ?? ''}
         showWithdrawalNotice={selectedSession.show_withdrawal_notice === true}
-        consent={forceConsent(selectedSession.consent, consentForcedFor === selectedSession.id)}
+        consent={forceConsent(consentForTotal(selectedSession.consent, cartTotal(cart.lines).amount), consentForcedFor === selectedSession.id)}
         marketing={selectedSession.marketing_optin ?? null}
         marketingDiscountUsed={marketingDiscountUsedFor === selectedSession.id}
         {marketingTicked}
@@ -2074,6 +2437,7 @@
           forgetPromoFromLink();
         }}
         onEmailChange={(email) => noteCheckoutChange({ type: 'email_changed', email })}
+        {buyerDraft}
         onContinue={() => promoCtl.cancelPending()}
         {conflictKeys}
         onContinueWithoutConflicts={handleContinueWithoutConflicts}
@@ -2128,9 +2492,12 @@
             }}
             onPaid={finishPayment}
             onTerminal={finishPayment}
-            onRestart={restartPayment}
-            onBack={cart.lines.length > 0 ? backToContacts : undefined}
+            onRestart={statusOnly ? undefined : restartPayment}
+            onBack={!statusOnly ? backToCart : undefined}
           />
+          {#if paymentBackError && payView.shown}
+            <p class="arena-tickets-limit" role="alert" data-testid="payment-back-error">{paymentBackError}</p>
+          {/if}
           {#if payingNotice && payView.shown}
             <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>
           {/if}
@@ -2312,6 +2679,7 @@
   }
 
   .arena-tickets-platform {
+    display: var(--arena-platform-badge, block);
     margin: 12px 0 0;
     font-size: 12px;
     line-height: 1.4;
@@ -2329,6 +2697,120 @@
     gap: 0.5rem;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--_border);
+  }
+
+  /* No stray line at the top of the frame when there is no date header, and no
+     double line under it on a date without a plan. */
+  .arena-tickets-frame > :global(:first-child),
+  .arena-tickets-frame--flat > :global(.session-list + *) {
+    border-top: none;
+  }
+
+  .arena-tickets-dockhint {
+    display: none;
+  }
+
+  /* The bar only holds its place: the text is not shown, its box stays. */
+  .arena-tickets-dockhint > span {
+    visibility: hidden;
+  }
+
+  /* layout="wide": the seated plan fits one screen. */
+  @media (min-width: 1000px) {
+    /* min-height, not height: the map takes what is left, and content that
+       does not fit (many general-admission cards) grows the frame instead of
+       being clipped. */
+    .arena-tickets-frame--plan {
+      --_dock-height: 5rem;
+      --_clock-height: 2rem;
+      box-sizing: border-box;
+      height: auto;
+      min-height: var(--arena-frame-height, max(520px, calc(100vh - 112px)));
+    }
+
+    .arena-tickets-frame--plan .arena-tickets-map-wrap,
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded)) {
+      flex: 1 0 auto;
+    }
+
+    .arena-tickets-frame--plan :global(.seat-map-wrap:not(.expanded) .seat-map-container) {
+      aspect-ratio: auto !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      max-height: none;
+    }
+
+    /* The bar under the map has one height: the cart, the hint, or the hold's
+       clock plus a lower cart. Direct children only: the full screen footer
+       keeps its own cart bar. */
+    .arena-tickets-frame--plan > .arena-tickets-dockhint,
+    .arena-tickets-frame--plan > :global(.mini-cart) {
+      box-sizing: border-box;
+      height: var(--_dock-height);
+      flex: none;
+    }
+
+    .arena-tickets-frame--plan > :global(.mini-cart .mini-cart-btn) {
+      height: 100%;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > .arena-tickets-dockhint {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: 0 1rem;
+      border-top: 1px solid var(--_border);
+      text-align: center;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--_accent);
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold) {
+      box-sizing: border-box;
+      height: var(--_clock-height);
+      flex: none;
+      padding-block: 0;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold .arena-hold-btn) {
+      padding-block: 0.1rem;
+    }
+
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .mini-cart),
+    .arena-tickets-frame--plan > :global(.arena-hold ~ .arena-tickets-dockhint) {
+      height: calc(var(--_dock-height) - var(--_clock-height));
+    }
+
+    /* clip, not hidden: hidden makes the frame a scroll box and the sticky cart bar never reaches the screen. */
+    .arena-tickets-frame--wide {
+      overflow: clip;
+    }
+
+    .arena-tickets-frame--wide :global(.session-list) {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    /* Many dates: the row takes a whole line and scrolls. */
+    .arena-tickets-frame--wide :global(.chips-row) {
+      min-width: 0;
+      max-width: 100%;
+      padding-bottom: 0;
+    }
+
+    .arena-tickets-frame--wide .ga-tiers-section--hint-only {
+      display: none;
+    }
+
+    .arena-tickets-frame--wide :global(.seat-map-toolbar) {
+      padding-block: 0.25rem;
+    }
   }
 
   /* ── RTL layout adjustments ─────────────────────────────────────────────── */
