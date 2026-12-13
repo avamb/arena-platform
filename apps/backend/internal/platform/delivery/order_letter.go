@@ -76,23 +76,16 @@ type letterMember struct {
 
 // lockOrderLetter serializes ticket workers for the order (or a single
 // orderless ticket) across the claim, rendering, and SMTP handoff.
-func lockOrderLetter(ctx context.Context, q *gen.Queries, ticketID uuid.UUID) (*gen.Queries, func(), error) {
-	pool, ok := q.DB().(interface {
-		Acquire(context.Context) (*pgxpool.Conn, error)
-	})
-	if !ok {
-		return nil, nil, errors.New("delivery: order letter requires a connection pool")
+func lockOrderLetter(ctx context.Context, pool *pgxpool.Pool, ticketID uuid.UUID) (func(), error) {
+	var key int64
+	if err := pool.QueryRow(ctx, `
+		SELECT hashtextextended('ticket.deliver:' || COALESCE(
+			(SELECT order_id FROM tickets WHERE id = $1), $1)::text, 0)`, ticketID).Scan(&key); err != nil {
+		return nil, err
 	}
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return nil, nil, err
-	}
-	var key int64
-	if err := conn.QueryRow(ctx, `
-		SELECT hashtextextended('ticket.deliver:' || COALESCE(
-			(SELECT order_id FROM tickets WHERE id = $1), $1)::text, 0)`, ticketID).Scan(&key); err != nil {
-		conn.Release()
-		return nil, nil, err
+		return nil, err
 	}
 	closeConn := func() {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
@@ -101,7 +94,7 @@ func lockOrderLetter(ctx context.Context, q *gen.Queries, ticketID uuid.UUID) (*
 	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
 		closeConn()
-		return nil, nil, err
+		return nil, err
 	}
 	unlock := func() {
 		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
@@ -112,31 +105,43 @@ func lockOrderLetter(ctx context.Context, q *gen.Queries, ticketID uuid.UUID) (*
 		}
 		conn.Release()
 	}
-	return gen.New(conn), unlock, nil
+	return unlock, nil
 }
 
 // settleRecordedLetter handles a previous handoff of the current attempt.
 // A relay acknowledgement or webhook permits the whole group to be marked
 // sent. An unconfirmed letter remains eligible for another send.
 // email_letters sets sent_at when the record is created, before handoff.
-func settleRecordedLetter(ctx context.Context, q *gen.Queries, jobID uuid.UUID) (bool, error) {
+func settleRecordedLetter(ctx context.Context, q *gen.Queries, logger *slog.Logger, jobID uuid.UUID) (bool, error) {
 	var letterID uuid.UUID
+	var recipient string
+	var ticketIDs []uuid.UUID
 	err := q.DB().QueryRow(ctx, `
-		SELECT l.id
+		SELECT l.id, l.recipient, ARRAY(
+			SELECT member.ticket_id FROM delivery_jobs member
+			WHERE member.email_letter_id = l.id AND member.status IN ('processing', 'sent')
+			  AND l.sent_at >= COALESCE(member.processing_at, member.queued_at)
+		)
 		FROM delivery_jobs dj JOIN email_letters l ON l.id = dj.email_letter_id
 		WHERE dj.id = $1 AND dj.status = 'processing'
 		  AND l.status <> 'sending'
-		  AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at)`, jobID).Scan(&letterID)
+		  AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at)`, jobID).Scan(&letterID, &recipient, &ticketIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	// Keep the jobs recoverable until the reissue updates have committed.
+	if err := afterReissueLetter(ctx, q, logger, ticketIDs, recipient, true); err != nil {
+		return true, err
+	}
 	_, err = q.DB().Exec(ctx, `
-		UPDATE delivery_jobs SET status = 'sent', sent_at = COALESCE(sent_at, now()),
-			attempts = attempts + 1, last_error = NULL, updated_at = now()
-		WHERE email_letter_id = $1 AND status = 'processing'`, letterID)
+		UPDATE delivery_jobs dj SET status = 'sent', sent_at = COALESCE(dj.sent_at, now()),
+			attempts = dj.attempts + 1, last_error = NULL, updated_at = now()
+		FROM email_letters l
+		WHERE l.id = $1 AND dj.email_letter_id = l.id AND dj.status = 'processing'
+		  AND l.sent_at >= COALESCE(dj.processing_at, dj.queued_at)`, letterID)
 	return true, err
 }
 

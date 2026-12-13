@@ -28,6 +28,7 @@ import (
 	"net/textproto"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Message holds all fields required to send a single transactional email.
@@ -91,7 +92,7 @@ func SendWithReceipt(ctx context.Context, s Sender, msg Message) (Receipt, error
 // message. A sender without an SMTP handoff calls before ahead of Send.
 func SendWithReceiptBeforeHandoff(ctx context.Context, s Sender, msg Message, before func() error) (Receipt, error) {
 	if smtpSender, ok := s.(*SMTPSender); ok {
-		return smtpSender.sendReceipt(msg, before)
+		return smtpSender.sendReceipt(ctx, msg, before)
 	}
 	if err := before(); err != nil {
 		return Receipt{}, err
@@ -227,6 +228,8 @@ type SMTPSender struct {
 	cfg SMTPConfig
 }
 
+const smtpSessionTimeout = 2 * time.Minute
+
 // NewSMTPSender constructs an SMTPSender from the given SMTPConfig.
 func NewSMTPSender(cfg SMTPConfig) *SMTPSender {
 	return &SMTPSender{cfg: cfg}
@@ -291,11 +294,11 @@ func (s *SMTPSender) HeaderFromFor(msg Message) string {
 
 // SendReceipt is Send that also returns the message id the server reported
 // in its final reply to DATA (Brevo: "250 2.0.0 OK: queued as <id>").
-func (s *SMTPSender) SendReceipt(_ context.Context, msg Message) (Receipt, error) {
-	return s.sendReceipt(msg, nil)
+func (s *SMTPSender) SendReceipt(ctx context.Context, msg Message) (Receipt, error) {
+	return s.sendReceipt(ctx, msg, nil)
 }
 
-func (s *SMTPSender) sendReceipt(msg Message, before func() error) (Receipt, error) {
+func (s *SMTPSender) sendReceipt(ctx context.Context, msg Message, before func() error) (Receipt, error) {
 	from := s.cfg.From
 	if msg.From != "" {
 		parsed, err := mail.ParseAddress(msg.From)
@@ -317,47 +320,44 @@ func (s *SMTPSender) sendReceipt(msg Message, before func() error) (Receipt, err
 		auth = smtp.PlainAuth("", s.cfg.Username, s.cfg.Password, s.cfg.Host)
 	}
 
-	if s.cfg.UseTLS {
-		return s.sendImplicitTLS(addr, auth, from, msg.To, raw, before)
+	ctx, cancel := context.WithTimeout(ctx, smtpSessionTimeout)
+	defer cancel()
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return Receipt{}, fmt.Errorf("smtp: dial %s: %w", addr, err)
 	}
-	return s.sendSTARTTLS(addr, auth, from, msg.To, raw, before)
-}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return Receipt{}, fmt.Errorf("smtp: set session deadline: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 
-func (s *SMTPSender) sendImplicitTLS(addr string, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
 	tlsCfg := &tls.Config{
 		ServerName: s.cfg.Host,
 		MinVersion: tls.VersionTLS12,
 	}
-	conn, err := tls.Dial("tcp", addr, tlsCfg)
-	if err != nil {
-		return Receipt{}, fmt.Errorf("smtp: dial TLS %s: %w", addr, err)
+	var transport net.Conn = conn
+	if s.cfg.UseTLS {
+		transport = tls.Client(conn, tlsCfg)
 	}
-	client, err := smtp.NewClient(conn, s.cfg.Host)
+	client, err := smtp.NewClient(transport, s.cfg.Host)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("smtp: new client (TLS): %w", err)
-	}
-	defer client.Close()
-	return deliverMessage(client, auth, from, to, raw, before)
-}
-
-func (s *SMTPSender) sendSTARTTLS(addr string, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
-	client, err := smtp.Dial(addr)
-	if err != nil {
-		return Receipt{}, fmt.Errorf("smtp: dial %s: %w", addr, err)
+		return Receipt{}, fmt.Errorf("smtp: new client: %w", err)
 	}
 	defer client.Close()
 
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		tlsCfg := &tls.Config{
-			ServerName: s.cfg.Host,
-			MinVersion: tls.VersionTLS12,
-		}
-		if err := client.StartTLS(tlsCfg); err != nil {
-			return Receipt{}, fmt.Errorf("smtp: STARTTLS: %w", err)
+	if !s.cfg.UseTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				return Receipt{}, fmt.Errorf("smtp: STARTTLS: %w", err)
+			}
 		}
 	}
 
-	return deliverMessage(client, auth, from, to, raw, before)
+	return deliverMessage(client, auth, from, msg.To, raw, before)
 }
 
 // deliverMessage performs the SMTP envelope commands and data transfer and

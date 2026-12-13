@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeSMTP is a one-connection SMTP server that answers DATA with reply and
@@ -133,6 +134,51 @@ func TestSMTPSender_DisconnectAfterDataIsAnError(t *testing.T) {
 	}
 	if _, complete := <-got; !complete {
 		t.Fatal("relay did not receive the completed SMTP message")
+	}
+}
+
+func TestSMTPSender_DeadlineWhileReadingGreeting(t *testing.T) {
+	for _, implicitTLS := range []bool{false, true} {
+		name := "starttls"
+		if implicitTLS {
+			name = "implicit-tls"
+		}
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			stop := make(chan struct{})
+			defer close(stop)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				<-stop
+			}()
+
+			host, port, _ := net.SplitHostPort(ln.Addr().String())
+			s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com", UseTLS: implicitTLS})
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := SendWithReceiptBeforeHandoff(ctx, s, Message{To: "buyer@example.com"}, func() error { return nil })
+				result <- err
+			}()
+			select {
+			case err := <-result:
+				var timeout net.Error
+				if !errors.As(err, &timeout) || !timeout.Timeout() {
+					t.Fatalf("send error = %v, want a timeout", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("SMTP session exceeded its deadline")
+			}
+		})
 	}
 }
 

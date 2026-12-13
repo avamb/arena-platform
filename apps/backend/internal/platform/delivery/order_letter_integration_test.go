@@ -24,11 +24,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ticketreissue"
 )
 
 // orderLetterSeed is the presentation fixture grown to a three-ticket order.
@@ -326,6 +328,85 @@ type heldSender struct {
 	release chan struct{}
 }
 
+type letterQueryTracer map[uint32][]string
+
+func (tracer letterQueryTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	pid := conn.PgConn().PID()
+	tracer[pid] = append(tracer[pid], data.SQL)
+	return ctx
+}
+
+func (letterQueryTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func limitedLetterPool(t *testing.T, ctx context.Context, pool *pgxpool.Pool, maxConns int32, tracer pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
+	cfg := pool.Config()
+	cfg.MaxConns = maxConns
+	cfg.MinConns = 0
+	cfg.MinIdleConns = 0
+	cfg.ConnConfig.Tracer = tracer
+	smallPool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(smallPool.Close)
+	return smallPool
+}
+
+func TestOrderLetter_LockConnectionOnlyRunsLockCommands(t *testing.T) {
+	pool := presentationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	seed, cleanup := seedOrderOfThree(context.Background(), t, pool)
+	defer cleanup()
+
+	tracer := make(letterQueryTracer)
+	q := gen.New(limitedLetterPool(t, ctx, pool, 2, tracer))
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: &receiptSender{}, Logger: testLogger()})
+	if err := handler(ctx, mustJSON(t, Payload{TicketID: seed.TicketID.String(), Locale: "en"})); err != nil {
+		t.Fatal(err)
+	}
+	const lock = "SELECT pg_advisory_lock($1)"
+	const unlock = "SELECT pg_advisory_unlock($1)"
+	for _, queries := range tracer {
+		holding := false
+		for _, sql := range queries {
+			switch {
+			case sql == lock:
+				holding = true
+			case sql == unlock && holding:
+				return
+			case holding:
+				t.Fatalf("unexpected query while holding the lock: %s", sql)
+			}
+		}
+	}
+	t.Fatal("expected lock and unlock on the same connection")
+}
+
+func TestOrderLetter_SingleConnectionReturnsForRetry(t *testing.T) {
+	pool := presentationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	seed, cleanup := seedOrderOfThree(context.Background(), t, pool)
+	defer cleanup()
+
+	q := gen.New(limitedLetterPool(t, ctx, pool, 1, nil))
+	sender := &receiptSender{}
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
+	if err := handler(ctx, mustJSON(t, Payload{TicketID: seed.TicketID.String(), Locale: "en"})); err == nil || ctx.Err() != nil {
+		t.Fatalf("handler error = %v, context error = %v, want immediate retry", err, ctx.Err())
+	}
+	if len(sender.got) != 0 {
+		t.Fatal("unexpected send")
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusPending {
+			t.Errorf("delivery job %s: %s, want pending", id, status)
+		}
+	}
+}
+
 func (s *heldSender) Send(ctx context.Context, _ email.Message) error {
 	if s.calls.Add(1) == 1 {
 		close(s.started)
@@ -348,7 +429,7 @@ func TestOrderLetter_ConcurrentWorkersShareHandoff(t *testing.T) {
 	sender := &heldSender{started: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(sender.release) })
 	defer release()
-	q := gen.New(pool)
+	q := gen.New(limitedLetterPool(t, ctx, pool, 2, nil))
 	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
 	first, second := make(chan error, 1), make(chan error, 1)
 	a := mustJSON(t, Payload{TicketID: seed.TicketIDs[0].String(), Locale: "en"})
@@ -384,6 +465,123 @@ func TestOrderLetter_RecordedHandoffIsSettledWithoutResending(t *testing.T) {
 
 func TestOrderLetter_UnconfirmedHandoffIsSentAgain(t *testing.T) {
 	testRecordedHandoff(t, false, 1)
+}
+
+type confirmingErrorSender struct {
+	pool  *pgxpool.Pool
+	err   error
+	calls int
+}
+
+func (s *confirmingErrorSender) Send(ctx context.Context, msg email.Message) error {
+	s.calls++
+	id, err := uuid.Parse(strings.TrimPrefix(msg.TrackingID, emailstatus.TrackingPrefix))
+	if err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, "UPDATE email_letters SET status = 'delivered' WHERE id = $1", id); err != nil {
+		return err
+	}
+	return s.err
+}
+
+func TestOrderLetter_ConfirmationDuringSendErrorSettlesJobs(t *testing.T) {
+	pool := presentationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seed, cleanup := seedOrderOfThree(context.Background(), t, pool)
+	defer cleanup()
+
+	q := gen.New(pool)
+	sender := &confirmingErrorSender{pool: pool, err: errors.New("relay reply unavailable")}
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
+	body := mustJSON(t, Payload{TicketID: seed.TicketID.String(), Locale: "en"})
+	if err := handler(ctx, body); err != nil {
+		t.Errorf("handler returned %v for a confirmed letter", err)
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusSent {
+			t.Errorf("delivery job %s: %s, want sent", id, status)
+		}
+	}
+	if err := handler(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 {
+		t.Fatalf("send count = %d, want 1", sender.calls)
+	}
+}
+
+func TestOrderLetter_RecoveryAppliesReissueOnce(t *testing.T) {
+	pool := presentationPool(t)
+	ctx := context.Background()
+	seed, cleanup := seedOrderOfThree(ctx, t, pool)
+	defer cleanup()
+	reissueID := uuid.New()
+	orgID := seedOrgID(ctx, t, pool, seed.OrderID)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		exec("DELETE FROM ticket_reissue_items WHERE reissue_id = $1", reissueID)
+		exec("DELETE FROM ticket_reissues WHERE id = $1", reissueID)
+	}()
+	exec(`INSERT INTO ticket_reissues (id, org_id, order_id, new_email, reason, actor_type, idempotency_key, request_fingerprint)
+		VALUES ($1, $2, $3, $4, 'sent_to_wrong_address', 'system', $5, 'test')`,
+		reissueID, orgID, seed.OrderID, seed.RecipientEmail, reissueID.String())
+	exec(`INSERT INTO ticket_reissue_items (reissue_id, old_ticket_id, new_ticket_id, new_barcode)
+		VALUES ($1, $2, $3, 'test')`, reissueID, seed.TicketIDs[2], seed.TicketIDs[1])
+	exec("UPDATE orders SET buyer_email = 'previous@example.com' WHERE id = $1", seed.OrderID)
+
+	q := gen.New(pool)
+	if _, err := q.ClaimPendingDeliveryJobsForOrder(ctx, seed.TicketID); err != nil {
+		t.Fatal(err)
+	}
+	letterID, err := emailstatus.Begin(ctx, pool, emailstatus.NewLetter{
+		OrgID: orgID, OrderID: &seed.OrderID, Kind: emailstatus.KindTicket,
+		Recipient: seed.RecipientEmail, DeliveryJobIDs: seed.JobIDs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := emailstatus.Accepted(ctx, pool, letterID, "", seed.JobIDs); err != nil {
+		t.Fatal(err)
+	}
+	sender := &receiptSender{}
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
+	body := mustJSON(t, Payload{TicketID: seed.TicketID.String(), Locale: "en"})
+	if err := handler(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusSent {
+			t.Errorf("delivery job %s: %s, want sent", id, status)
+		}
+	}
+	// Replay settlement with the journal committed and the jobs still in progress.
+	exec("UPDATE delivery_jobs SET status = 'processing' WHERE id = ANY($1)", seed.JobIDs)
+	if err := handler(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	var state, buyerEmail string
+	if err := pool.QueryRow(ctx, `SELECT r.state, o.buyer_email FROM ticket_reissues r
+		JOIN orders o ON o.id = r.order_id WHERE r.id = $1`, reissueID).Scan(&state, &buyerEmail); err != nil {
+		t.Fatal(err)
+	}
+	if state != ticketreissue.StateApplied || buyerEmail != seed.RecipientEmail {
+		t.Errorf("reissue = %q, buyer e-mail = %q, want applied and %q", state, buyerEmail, seed.RecipientEmail)
+	}
+	var events int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM order_events WHERE order_id = $1 AND type = $2",
+		seed.OrderID, ticketreissue.AppliedOrderEventType).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 1 || len(sender.got) != 0 {
+		t.Fatalf("applied events = %d, sends = %d, want 1 event and 0 sends", events, len(sender.got))
+	}
 }
 
 func testRecordedHandoff(t *testing.T, confirmed bool, wantSends int) {
