@@ -32,7 +32,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   `q.freezeAfter(n)` (`worker_jobs_persistence_test.go`) and `q.thaw()` before
   the next worker starts. To reproduce such a race, temporarily add a
   `time.Sleep` to `inMemoryQueue.MarkDone`; `go test -race` needs cgo, which
-  this Windows host lacks, so run it in `golang:1.26.9` via docker.
+  this Windows host lacks, so run it in `golang:1.26.12` via docker.
 - **Windows file locking**: On this Windows host, tests that call
   `LocalStorage.Get` (which opens an `*os.File`) must explicitly `Close()` the
   body before calling `Delete()` — Windows refuses to delete open files. Linux
@@ -65,8 +65,8 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   transaction), then with `DATABASE_URL=...:55432/arena_ci...` run
   `go.exe run ./apps/backend/cmd/arena-migrate up`, `go.exe run ./apps/backend/cmd/arena-seed`,
   and `go.exe test -count=1 -p 1 -tags integration ./apps/backend/...`. The
-  `internal/tests/pgtest` package panics on Windows ("rootless Docker is not
-  supported") — that one is host-specific, ignore it locally.
+  `internal/tests/pgtest` package runs on this Windows host too (since
+  testcontainers-go 0.45) when Docker Desktop is up.
   **Also run the package under test BEFORE any other package** (or alone):
   CI runs packages in parallel, so rows that another package's harness seeds
   (e.g. `tests/compat/bil24/seed_test.go` inserting country `CZ`/`czechia`,
@@ -164,9 +164,8 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
   synthetic-event stub that was deliberately reintroduced later as the PR2-21
   fallback). Check the reported test-file COUNT after adding a suite, not just
   that the run is green.
-- **`internal/platform/delivery`'s integration tests come in two flavours
-  and only one runs on this host.** `delivery_integration_test.go` uses
-  `internal/tests/pgtest` (testcontainers — panics on Windows);
+- **`internal/platform/delivery`'s integration tests come in two flavours.** `delivery_integration_test.go` uses
+  `internal/tests/pgtest` (testcontainers, needs Docker);
   `presentation_integration_test.go` connects to `DATABASE_URL` and skips
   when it is unset, the pattern the `gen` package's live-DB tests use.
   Select with `-run` when running the package locally, and point
@@ -263,3 +262,4 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 - **A "writes nothing" test must count rows it can attribute, never whole tables (U-6, 2026-10-15).** CI runs the integration packages in parallel against one shared database, so `SELECT count(*) FROM media_objects` (or `outbox_events`, `worker_jobs`, `compatibility_id_map`) moves whenever another package's fixture inserts or cleans up. `TestEventBundleDryRun_Bil24SourceWritesNothing` compared such table-wide counts and failed twice on 2026-10-15 on docs-only PRs (`media_objects went 2 -> 0`), green on re-run. It now uses `attributableSideEffects` (`himports/event_bundle_dry_run_bil24_integration_test.go`): outbox and queue rows whose payload names the fixture's organization, `session_changes` and `media_objects` by `org_id`, compat ids by the fixture's wire ids. To reproduce this class of flake, run a second psql session that toggles a row in the counted table with `\watch 0.003` while the test runs. A new test of this kind filters by the fixture's own ids.
 - **`runWorkerJob` (`auth_email_integration_test.go`) closes a job of an unknown type without running it instead of failing (2026-10-23).** The gate database is shared by parallel packages and runs, so the queue also holds `session.change_email`, letter and refund jobs other tests left behind; the old named list of ignorable types went stale with every wave and master CI failed twice in a row on `no handler for job type "session.change_email"` right after the wave D merge. A missing handler for the test's OWN job still fails the test ("no email addressed to ... arrived").
 - **The `httpserver` package takes 6 to 10 minutes under the race detector, so the CI Unit job runs `go test -race -timeout=20m` (2026-11-13).** `go test` stops a package after 10 minutes by default. On PR 413 the package ran 428 s in one run and hit the limit in the next three: `panic: test timed out after 10m0s` with no failed and no hung test (the tests listed as running were one second old). The job limit `timeout-minutes: 35` stays. If the package grows more, split it or raise both limits together. A failure of this kind is not a defect of the test that happened to run last.
+- **The Docker Desktop VM clock can run ahead of Windows by about a second, and `TestWebLink_BotCodeSignsInOnceAndSignOutEverywhere` then fails on this host (2026-12-06).** The test is sensitive to the difference of the two clocks. Compare `date -u +%S.%3N` with `docker exec arena_postgres psql ... -c "select clock_timestamp()"`. To check the test on one clock, run it in Linux: `docker run --rm -v <worktree>:/src:ro -v <GOMODCACHE>:/go/pkg/mod -w /src -e GOTOOLCHAIN=local -e GOFLAGS=-buildvcs=false -e DATABASE_URL=...@host.docker.internal:45432/<db> -e JWT_SIGNING_SECRET=... golang:1.26.9 go test -tags integration ./apps/backend/internal/platform/httpserver -run <Test>` (prefix `MSYS_NO_PATHCONV=1` in git-bash).

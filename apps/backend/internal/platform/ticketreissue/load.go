@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
@@ -45,7 +46,7 @@ WHERE  o.id = $1 AND o.org_id = $2`
 func loadOrder(ctx context.Context, q Querier, orgID, orderID uuid.UUID, lock bool) (orderFacts, error) {
 	sql := loadOrderSQL
 	if lock {
-		sql += "\nFOR UPDATE OF o"
+		sql += "\nFOR UPDATE OF o NOWAIT"
 	}
 	var (
 		o                  orderFacts
@@ -55,6 +56,10 @@ func loadOrder(ctx context.Context, q Querier, orgID, orderID uuid.UUID, lock bo
 		&o.ChannelID, &o.SessionID, &o.CheckoutSessionID, &email, &name, &phone, &o.CustomerID, &o.SessionClosed, &o.VenueTimezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, ErrOrderNotFound
+	}
+	var pgErr *pgconn.PgError
+	if lock && errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return o, ErrOrderBusy
 	}
 	if err != nil {
 		return o, fmt.Errorf("ticketreissue: load order: %w", err)

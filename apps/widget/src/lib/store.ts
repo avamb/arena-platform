@@ -50,6 +50,98 @@ export function clearCheckoutToken(
   try { storage.removeItem(checkoutTokenKey(scope)); } catch { /* ignore */ }
 }
 
+/** How long a checkout token is kept for another tab (a closed tab, a new window). */
+export const DURABLE_CHECKOUT_TOKEN_MAX_AGE_MS = 60 * 60 * 1000;
+
+/** `localStorage`, or null where it is missing or blocked (reading it can throw). */
+function localStore(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * localStorage key of the durable copy: the feed token AND the event (or
+ * session) scope. localStorage outlives the tab and is shared by every page of
+ * the origin, so an embed with no event or session id must not share one key
+ * with every other feed's unscoped embed.
+ */
+export function durableCheckoutTokenKey(feed?: string | null, scope?: string | null): string {
+  return `${CHECKOUT_TOKEN_KEY}:durable:${(feed ?? '').trim()}:${(scope ?? '').trim()}`;
+}
+
+/**
+ * A copy of the checkout token in `localStorage`, with the time it was saved.
+ * `sessionStorage` dies with the tab, so a buyer who closed the tab on the
+ * payment page came back to a fresh picker while the order kept their places.
+ * A new tab reads this copy, and only resumes an order that is still pending
+ * (the caller checks that). Resuming never saves it again: the time limit
+ * counts from the checkout, not from the last tab that looked at it.
+ */
+export function saveDurableCheckoutToken(
+  token: string,
+  feed: string | null | undefined,
+  scope?: string | null,
+  storage: Storage | null = localStore(),
+  now: number = Date.now(),
+): void {
+  if (!storage) return;
+  try { storage.setItem(durableCheckoutTokenKey(feed, scope), JSON.stringify({ token, saved_at: now })); } catch { /* unavailable */ }
+}
+
+/** The stored copy while it is younger than `maxAgeMs`; an old or broken entry is removed. */
+export function restoreDurableCheckoutToken(
+  feed: string | null | undefined,
+  scope?: string | null,
+  storage: Storage | null = localStore(),
+  now: number = Date.now(),
+  maxAgeMs: number = DURABLE_CHECKOUT_TOKEN_MAX_AGE_MS,
+): string | null {
+  if (!storage) return null;
+  const key = durableCheckoutTokenKey(feed, scope);
+  let raw: string | null;
+  try { raw = storage.getItem(key); } catch { return null; }
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { token?: unknown; saved_at?: unknown };
+    const token = typeof v?.token === 'string' ? v.token.trim() : '';
+    const savedAt = typeof v?.saved_at === 'number' ? v.saved_at : NaN;
+    if (token && Number.isFinite(savedAt) && now - savedAt >= 0 && now - savedAt < maxAgeMs) return token;
+  } catch { /* broken entry */ }
+  clearDurableCheckoutToken(feed, scope, storage);
+  return null;
+}
+
+/**
+ * Removes the durable copy. With `onlyToken` the copy is removed only when it
+ * holds that token: the copy is shared by every tab of the page, so another
+ * tab may have stored its own order there since.
+ */
+export function clearDurableCheckoutToken(
+  feed: string | null | undefined,
+  scope?: string | null,
+  storage: Storage | null = localStore(),
+  onlyToken?: string,
+): void {
+  if (!storage) return;
+  const key = durableCheckoutTokenKey(feed, scope);
+  try {
+    if (onlyToken !== undefined) {
+      const raw = storage.getItem(key);
+      if (!raw) return;
+      let stored = '';
+      try {
+        const v = JSON.parse(raw) as { token?: unknown };
+        stored = typeof v?.token === 'string' ? v.token.trim() : '';
+      } catch { /* a broken entry belongs to nobody: keep it for restore to drop */ }
+      if (stored !== onlyToken) return;
+    }
+    storage.removeItem(key);
+  } catch { /* ignore */ }
+}
+
 /** True for a date the organizer cancelled: it stays listed but cannot be bought. */
 export function isSessionCancelled(s: FeedSession | null | undefined): boolean {
   return s?.status === 'cancelled';

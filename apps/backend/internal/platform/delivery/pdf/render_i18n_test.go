@@ -122,25 +122,22 @@ func TestRender_EAN13Digits_StillRenderWithUnicodeContent(t *testing.T) {
 }
 
 // ──────────────────────────────────────────────────────────────────────
-// Hebrew: honest glyph-coverage check, no bidi/shaping claims.
+// Hebrew glyph coverage. The visual order is tested in bidi_test.go.
 // ──────────────────────────────────────────────────────────────────────
 
-// TestRender_Hebrew_GlyphsPresent renders a Hebrew event name and asserts
-// the render succeeds. It does NOT assert correct visual right-to-left order
-// or contextual shaping — gofpdf's RTL()/LTR() only reverses logical
-// character order before laying out left-to-right advances; it is not a bidi
-// or shaping engine. The narrower, honestly-reportable claim (together with
-// TestDejaVuSansCondensed_HasHebrewGlyphs) is that the embedded font has real
-// outlines for the Hebrew block, so Hebrew does not degrade to .notdef boxes.
+// TestRender_Hebrew_GlyphsPresent renders Hebrew content and asserts it is
+// drawn, reordered into visual order. Together with
+// TestDejaVuSansCondensed_HasHebrewGlyphs this keeps Hebrew from degrading to
+// .notdef boxes.
 func TestRender_Hebrew_GlyphsPresent(t *testing.T) {
 	tk := validTicket(t)
 	tk.EventName = "קונצרט"
 	tk.HolderName = "דוד לוי"
 	out := render(t, tk)
-	if !bytes.Contains(out, pdfText(tk.EventName)) {
+	if !bytes.Contains(out, pdfText("טרצנוק")) {
 		t.Error("PDF missing Hebrew event name")
 	}
-	if !bytes.Contains(out, pdfText(tk.HolderName)) {
+	if !bytes.Contains(out, pdfText("יול דוד")) {
 		t.Error("PDF missing Hebrew holder name")
 	}
 }
@@ -185,7 +182,7 @@ func TestStringsFor_KnownLocalesAndFallback(t *testing.T) {
 		})
 	}
 	en := stringsFor("en")
-	for _, locale := range []string{"", "xx", "he", "zh-Hans"} {
+	for _, locale := range []string{"", "xx", "ar", "zh-Hans"} {
 		if got := stringsFor(locale); got != en {
 			t.Errorf("stringsFor(%q) should fall back to English", locale)
 		}
@@ -280,7 +277,7 @@ func TestRender_LocaleSelectsPrintedChrome(t *testing.T) {
 			date, _, weekday := formatShowTime(tk.SessionStart, "", locale)
 			s := stringsFor(locale)
 			for _, want := range []string{date, weekday, s.TicketNo + " " + tk.TicketNumber} {
-				if !bytes.Contains(out, pdfText(want)) {
+				if !bytes.Contains(out, pdfText(visualText(want, dirAuto))) {
 					t.Errorf("%s PDF missing %q", locale, want)
 				}
 			}
@@ -292,7 +289,7 @@ func TestRender_LocaleSelectsPrintedChrome(t *testing.T) {
 				if other == locale || otherDate == date {
 					continue
 				}
-				if bytes.Contains(out, pdfText(otherDate)) {
+				if bytes.Contains(out, pdfText(visualText(otherDate, dirAuto))) {
 					t.Errorf("%s PDF also contains the %s date %q", locale, other, otherDate)
 				}
 			}

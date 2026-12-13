@@ -300,6 +300,11 @@ export type ShopResendEmailResponse = S["ShopResendEmailResponse"];
 export type ShopRefund = S["ShopRefund"];
 export type ShopRefundResponse = S["ShopRefundResponse"];
 export type SalesChannelItem = S["Channel"];
+/** The shop products an event sells with its tickets (spec 71), as the organizer sees them. */
+export type EventShopOffers = S["EventShopOffers"];
+export type EventShopOffer = S["EventShopOffer"];
+export type EventShopOfferInput = S["EventShopOfferInput"];
+export type EventShopOffersReplaceRequest = S["EventShopOffersReplaceRequest"];
 
 // ─── Staff invitations on chosen seats (spec 46) ─────────────────────────────
 /** `vip` is optional for a caller: the generated type marks it required only because the API defaults it to false. */

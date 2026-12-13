@@ -401,6 +401,8 @@ func TestInPlacePress(t *testing.T) {
 	}{
 		{"or:f:t:3", nil, "☑ №1", true},
 		{"or:f:nt", nil, "☑ Send", true},
+		{"sp:c:1", nil, "⬜ VIP", true},
+		{"sp:ca", nil, "All categories", false},
 		{"or:p:3", pager, "Next ›", true},
 		{"noop", pager, "2/4", false},
 		{"ses:cal:2026-12", nil, "›", true},

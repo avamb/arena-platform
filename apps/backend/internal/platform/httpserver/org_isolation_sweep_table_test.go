@@ -83,6 +83,14 @@ type sweepRow struct {
 	// controlStatus is the status the control run must NOT be refused with;
 	// zero means "any 2xx".
 	controlStatus int
+	// alsoPerm is a second permission the route asks in the same
+	// organization ("" for none); a caller who lacks it is refused 403 too.
+	alsoPerm string
+}
+
+// lacksAny reports whether a caller lacks one of the row's permissions.
+func (r sweepRow) lacksAny(lacks func(string) bool) bool {
+	return lacks(r.perm) || (r.alsoPerm != "" && lacks(r.alsoPerm))
 }
 
 func orgPath(id sweepIDs) string { return "/v1/organizations/" + id.Org.String() }
@@ -302,6 +310,21 @@ func sweepRows() []sweepRow {
 		{hole: "QL4", name: "sales link retarget (patch)", route: "PATCH /v1/organizations/{org_id}/sales-links/{id}", perm: "sales_link.manage",
 			path: func(id sweepIDs) string { return orgPath(id) + "/sales-links/" + id.SalesLink.String() },
 			body: func(_ sweepIDs) string { return `{"label":"hijacked","target":{"kind":"org_page"}}` }},
+
+		// -- S71 the goods an event sells with its tickets: {event_id} is tied to
+		// {org_id} by the shop service (EventInOrg / LockEventInOrg). Organization B
+		// has the shop module, so the PUT reaches the event check. The world's
+		// event offers one product, so the control's empty-list version is stale:
+		// its 409 event_shop.changed proves the own event passed the check and
+		// nothing was cleared.
+		{hole: "S71", name: "event shop offers get", route: "GET /v1/organizations/{org_id}/events/{event_id}/shop-offers",
+			perm: "event.update", alsoPerm: "shop.read",
+			path: func(id sweepIDs) string { return orgPath(id) + "/events/" + id.Event.String() + "/shop-offers" }},
+		{hole: "S71", name: "event shop offers replace", route: "PUT /v1/organizations/{org_id}/events/{event_id}/shop-offers",
+			perm: "event.update", alsoPerm: "shop.read",
+			path:          func(id sweepIDs) string { return orgPath(id) + "/events/" + id.Event.String() + "/shop-offers" },
+			body:          func(_ sweepIDs) string { return `{"offers":[],"version":"0.0"}` },
+			controlStatus: 409},
 	}
 	return rows
 }
@@ -531,6 +554,7 @@ var orgIsolationAuditedSafe = map[string]string{
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/summary":                    "horders",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/summary.csv":                "horders",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/guest-list.csv":             "hexport",
+	"GET /v1/organizations/{org_id}/sessions/{session_id}/scan-log.csv":               "hexport",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/guest-list.xlsx":            "hexport",
 	"GET /v1/organizations/{org_id}/events/{event_id}/guest-list.xlsx":                "hexport",
 	"POST /v1/organizations/{org_id}/orders/{id}/cancel":                              "horders",
@@ -562,6 +586,10 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/tickets/{ticket_id}/scan-refund-exception":       "platform superadmin only; the ticket must belong to the path org, checked inside refunds.Engine.GrantScanException (covered by TestScanException_SuperadminOnlyInsideTheOrganization)",
 	"POST /v1/organizations/{org_id}/tickets/{ticket_id}/review-hold/clear":           "platform superadmin only; the ticket's organization (GetTicketOrgID) must be the path org (covered by TestReviewHoldClear_SuperadminOnlyInsideTheOrganization)",
 	"PATCH /v1/organizations/{org_id}/tickets/{ticket_id}/vip":                        "the ticket's organization (GetTicketOrgID) must be the path org (covered by TestTicketVIP_StaysInsideTheOrganization)",
+	"GET /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message":              "ticket owner is path org (covered by TestScannerAppMA1C_TicketMessageIsolation)",
+	"PUT /v1/organizations/{org_id}/tickets/{ticket_id}/scanner-message":              "ticket owner is path org (covered by TestScannerAppMA1C_TicketMessageIsolation)",
+	"GET /v1/organizations/{org_id}/orders/{order_id}/scanner-message":                "order lookup is scoped to path org (covered by TestScannerAppMA1C_OrderFallbackAndConcurrentAssignment)",
+	"PUT /v1/organizations/{org_id}/orders/{order_id}/scanner-message":                "order lock is scoped to path org (covered by TestScannerAppMA1C_OrderFallbackAndConcurrentAssignment)",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/sample-ticket":              "hsample",
 
 	// S1c seat batches: seatBatchShim runs requireSessionInPathOrg, and
@@ -595,6 +623,18 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/payment-configs/{id}/verify":                "hpayments",
 	// Wallet domains of a config (spec 65 E3): GetPaymentProviderConfigByID(id, org_id) answers 404, the list is keyed by (config, org).
 	"GET /v1/organizations/{org_id}/payment-configs/{id}/payment-method-domains": "hpayments",
+
+	// hscannerapp (spec 69 MA-11 / MA-12): every device and pass query of
+	// scannerapp is keyed by (id, org_id = path org) and a foreign row is the
+	// route's own 404 (scanner.device_not_found, scanner_pass.not_found); the
+	// dates and categories of a pass are checked against the path org
+	// (422 scanner_pass.invalid_session). Covered by
+	// TestScannerAppMA11_OtherOrganization.
+	"DELETE /v1/organizations/{org_id}/scanner/devices/{device_id}": "hscannerapp",
+	"GET /v1/organizations/{org_id}/scanner/passes/{pass_id}":       "hscannerapp",
+	"PATCH /v1/organizations/{org_id}/scanner/passes/{pass_id}":     "hscannerapp",
+	"DELETE /v1/organizations/{org_id}/scanner/passes/{pass_id}":    "hscannerapp",
+	"POST /v1/organizations/{org_id}/scanner/passes/{pass_id}/link": "hscannerapp",
 
 	// hiam membership routes: the {org_id} is ignored by the handlers (H1/H2 of the
 	// audit). Owned by SEC-1, covered by its memberships_cross_org_integration_test.go.
