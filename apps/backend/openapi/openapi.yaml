@@ -17068,6 +17068,9 @@ components:
       required: [tiers]
       description: List-ticket-tiers response envelope.
       properties:
+        chain_read_ok:
+          type: boolean
+          description: Whether the server read the session's category chain links successfully.
         tiers:
           type: array
           description: Ticket tiers for the session, ordered by sort_order.
@@ -53759,6 +53762,9 @@ paths:
         Soft-deletes a ticket tier (sets `deleted_at = now()`) and writes a
         `v1.tier.delete` audit event inside the same transaction. Requires
         JWT + the `tier.delete` permission.
+        By default, deleting a general-admission category also removes its
+        free places. Use `empty_only=true` to require an empty category
+        outside any category chain.
       tags: [v1]
       security:
         - bearerAuth: []
@@ -53791,6 +53797,12 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: empty_only
+          in: query
+          description: Require the category to have no places and no incoming or outgoing category chain link.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Ticket tier soft-deleted; audit event written.
@@ -53798,6 +53810,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TicketTierDeleteResponse"
+        "400":
+          description: Invalid value for the empty_only parameter (`tier.invalid_empty_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Missing or invalid JWT.
           content:
@@ -53822,7 +53840,8 @@ paths:
             `tier.in_use` (it still holds or has sold places, or has an
             active ticket — close it instead of deleting it),
             `tier.seated_category` (its places come from the
-            seating-plan geometry).
+            seating-plan geometry), `tier.not_empty` (the `empty_only`
+            request found free places or a category chain link).
           content:
             application/json:
               schema:

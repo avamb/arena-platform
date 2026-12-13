@@ -59,8 +59,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -73,6 +71,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/extsale"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/gaquota"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/seatmint"
 )
 
 // Codes of the sessions and notes the read leaves out or flags. They are
@@ -738,7 +737,7 @@ func planCategoryHomes(g *seating.Geometry, seats []gen.SessionSeatRow) (map[uui
 			}
 			idx = ci
 		default:
-			ci, ok := zoneIndexOfKey(s.SeatKey)
+			ci, ok := seatmint.PlanZoneIndex(s.SeatKey)
 			if !ok {
 				continue
 			}
@@ -778,19 +777,4 @@ func planCategoryHomes(g *seating.Geometry, seats []gen.SessionSeatRow) (map[uui
 		}
 	}
 	return homes, seated
-}
-
-// zoneIndexOfKey reads the plan category index out of a geometry GA zone's
-// place key ('ga|c3|000001' → 3). A category's own quota places ('ga|t…')
-// are not plan places.
-func zoneIndexOfKey(key string) (int, bool) {
-	rest, ok := strings.CutPrefix(key, "ga|c")
-	if !ok {
-		return 0, false
-	}
-	if i := strings.IndexByte(rest, '|'); i >= 0 {
-		rest = rest[:i]
-	}
-	idx, err := strconv.Atoi(rest)
-	return idx, err == nil
 }

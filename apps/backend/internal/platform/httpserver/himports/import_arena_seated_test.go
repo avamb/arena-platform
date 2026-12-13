@@ -13,6 +13,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/seating"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/seatmint"
 )
 
 // seatedTestGeometry: 1 Parter (two seats), 2 Balcony (one seat, display
@@ -172,15 +173,15 @@ func TestPlanCategoryHomes_MajorityTierAndSeatedSet(t *testing.T) {
 	}
 }
 
-func TestZoneIndexOfKey(t *testing.T) {
+func TestPlanZoneIndex(t *testing.T) {
 	for key, want := range map[string]int{"ga|c3|000001": 3, "ga|c12|7": 12} {
-		if got, ok := zoneIndexOfKey(key); !ok || got != want {
-			t.Errorf("zoneIndexOfKey(%q) = %d %v, want %d", key, got, ok, want)
+		if got, ok := seatmint.PlanZoneIndex(key); !ok || got != want {
+			t.Errorf("PlanZoneIndex(%q) = %d %v, want %d", key, got, ok, want)
 		}
 	}
 	for _, key := range []string{"ga|t3|000001", "s|a|1", "ga|cx|1"} {
-		if _, ok := zoneIndexOfKey(key); ok {
-			t.Errorf("zoneIndexOfKey(%q) must not be a plan zone", key)
+		if _, ok := seatmint.PlanZoneIndex(key); ok {
+			t.Errorf("PlanZoneIndex(%q) must not be a plan zone", key)
 		}
 	}
 }

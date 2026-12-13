@@ -198,6 +198,10 @@ func (f *ga46Fixture) patchTier(
 }
 
 func (f *ga46Fixture) deleteTier(srv *Server, sessionID, tierID uuid.UUID) *httptest.ResponseRecorder {
+	return f.deleteTierWithQuery(srv, sessionID, tierID, "")
+}
+
+func (f *ga46Fixture) deleteTierWithQuery(srv *Server, sessionID, tierID uuid.UUID, query string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	req := ga46AdminRequest(http.MethodDelete, nil, map[string]string{
 		"org_id":     f.orgID.String(),
@@ -205,9 +209,103 @@ func (f *ga46Fixture) deleteTier(srv *Server, sessionID, tierID uuid.UUID) *http
 		"session_id": sessionID.String(),
 		"id":         tierID.String(),
 	})
+	req.URL.RawQuery = query
 	w := httptest.NewRecorder()
 	srv.catalogHandler().HandleDeleteTier(w, req)
 	return w
+}
+
+func TestGA46_TierDeleteEmptyOnly(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f := newGA46Fixture(t, ctx, pool)
+	defer f.cleanup()
+	srv := buildIntegrationResetServer(t, pool)
+	sessionID, w := f.createSession(srv, ga46SessionBody(f.venueID, 12))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create session: status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	newEmpty := func(name string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO ticket_tiers (id, session_id, name, pricing_mode, price_amount, currency)
+			VALUES ($1, $2, $3, 'fixed', 1000, 'EUR')`, id, sessionID, name); err != nil {
+			t.Fatalf("create empty category: %v", err)
+		}
+		return id
+	}
+	source, target := newEmpty("First"), newEmpty("Next")
+	empty, resized := newEmpty("Empty"), newEmpty("Resized")
+	assertDelete := func(t *testing.T, id uuid.UUID, status int) {
+		t.Helper()
+		rec := f.deleteTierWithQuery(srv, sessionID, id, "empty_only=true")
+		if rec.Code != status {
+			t.Fatalf("delete category %s: status = %d, want %d; body = %s", id, rec.Code, status, rec.Body.String())
+		}
+		if status == http.StatusConflict && ga46ErrorCode(t, rec) != "tier.not_empty" {
+			t.Fatalf("delete category %s: body = %s", id, rec.Body.String())
+		}
+	}
+	t.Run("price chain", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `INSERT INTO ticket_tier_chain (tier_id, next_tier_id) VALUES ($1, $2)`, source, target); err != nil {
+			t.Fatal(err)
+		}
+		assertDelete(t, source, http.StatusConflict)
+		assertDelete(t, target, http.StatusConflict)
+		if n := ga46Int(t, ctx, pool, `SELECT count(*) FROM ticket_tiers WHERE id IN ($1, $2) AND deleted_at IS NULL`, source, target); n != 2 {
+			t.Fatalf("live chain categories = %d, want 2", n)
+		}
+	})
+	t.Run("new free GA places", func(t *testing.T) {
+		// The initial list describes the category before it acquires places.
+		req := ga46AdminRequest(http.MethodGet, nil, map[string]string{
+			"org_id": f.orgID.String(), "event_id": f.eventID.String(), "session_id": sessionID.String(),
+		})
+		list := httptest.NewRecorder()
+		srv.catalogHandler().HandleListTiers(list, req)
+		if list.Code != http.StatusOK {
+			t.Fatalf("list categories: status = %d, body = %s", list.Code, list.Body.String())
+		}
+		var before struct {
+			ChainReadOK bool `json:"chain_read_ok"`
+			Tiers       []struct {
+				ID          uuid.UUID `json:"id"`
+				SeatCount   *int      `json:"seat_count"`
+				GAUnitCount *int      `json:"ga_unit_count"`
+			} `json:"tiers"`
+		}
+		if err := json.Unmarshal(list.Body.Bytes(), &before); err != nil {
+			t.Fatal(err)
+		}
+		emptyOnList := false
+		for _, tier := range before.Tiers {
+			if tier.ID == resized && tier.SeatCount != nil && *tier.SeatCount == 0 &&
+				tier.GAUnitCount != nil && *tier.GAUnitCount == 0 {
+				emptyOnList = true
+			}
+		}
+		if !before.ChainReadOK || !emptyOnList {
+			t.Fatalf("list did not report the empty category: %s", list.Body.String())
+		}
+		_, rec := f.patchTier(srv, sessionID, resized, map[string]any{"capacity": 4})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("resize category: status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		assertDelete(t, resized, http.StatusConflict)
+		if n := ga46Int(t, ctx, pool,
+			`SELECT count(*) FROM session_seats WHERE session_id=$1 AND tier_id=$2 AND kind='ga_unit' AND status='available'`,
+			sessionID, resized); n != 4 {
+			t.Fatalf("free GA places = %d, want 4", n)
+		}
+	})
+	t.Run("empty category", func(t *testing.T) {
+		assertDelete(t, empty, http.StatusOK)
+		if n := ga46Int(t, ctx, pool, `SELECT count(*) FROM ticket_tiers WHERE id=$1 AND deleted_at IS NOT NULL`, empty); n != 1 {
+			t.Fatal("empty category was not soft-deleted")
+		}
+	})
 }
 
 // ga46AdminRequest is ga45AdminRequest with a UUID actor: the tier write

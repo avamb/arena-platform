@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -533,10 +534,11 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 
 	// AB-48 step 3: seat count / GA capacity beside each category.
 	var counts []gen.SessionSeatTierCountRow
+	countsOK := false
 	if c, cntErr := h.tierQueries.CountSessionSeatsByTier(ctx, sessionID); cntErr != nil {
 		h.logger.Warn("tier: seat counts failed (non-fatal)", slog.String("error", cntErr.Error()))
 	} else {
-		counts = c
+		counts, countsOK = c, true
 	}
 	seatCounts, gaCounts, seatStats := tierInventory(counts)
 
@@ -553,7 +555,8 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 	// Chain links (migration 0112). Non-fatal like the counters above.
 	nextTier := map[uuid.UUID]uuid.UUID{}
 	sellLimit := map[uuid.UUID]*int32{}
-	if links, chainErr := h.tierQueries.ListTierChainForSession(ctx, sessionID); chainErr != nil {
+	links, chainErr := h.tierQueries.ListTierChainForSession(ctx, sessionID)
+	if chainErr != nil {
 		h.logger.Warn("tier: category chain failed (non-fatal)", slog.String("error", chainErr.Error()))
 	} else {
 		for _, l := range links {
@@ -614,7 +617,11 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 			tr.SellLimit = sellLimit[t.ID]
 		}
 		sc, gc := seatCounts[t.ID], gaCounts[t.ID]
-		tr.SeatCount, tr.GAUnitCount = &sc, &gc
+		// A failed count is not "owns nothing": the clients offer to remove
+		// a category only when both counters arrive as zero.
+		if countsOK {
+			tr.SeatCount, tr.GAUnitCount = &sc, &gc
+		}
 
 		// A category is SEATED exactly when it owns coordinate-bearing
 		// seats — the same rule gaquota.CategoryKind applies, derived here
@@ -639,7 +646,8 @@ func (h *Handler) HandleListTiers(w http.ResponseWriter, r *http.Request) {
 		result = append(result, tr)
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"tiers": result,
+		"tiers":         result,
+		"chain_read_ok": chainErr == nil,
 	})
 }
 
@@ -934,6 +942,12 @@ func (h *Handler) HandleUpdateTier(w http.ResponseWriter, r *http.Request) {
 	admitsBefore := h.tierAdmits(ctx, tierID, req.Admits)
 	var updated gen.TicketTierRow
 	err = gaquota.InTx(ctx, h.pool, h.tierQueries, func(txq *gen.Queries) error {
+		if req.Capacity.Present || req.IsOpen != nil {
+			// Quota changes and deletion lock the session before the tier.
+			if _, err := txq.LockSessionSalesMode(ctx, sessionID); err != nil {
+				return err
+			}
+		}
 		// An explicit `capacity: null` is a request to CLEAR the quantity,
 		// which only a row that owns no place at all may do.
 		clearCapacity := false
@@ -1253,6 +1267,19 @@ func (h *Handler) HandleDeleteTier(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	emptyOnly := query["empty_only"]
+	if err != nil || len(emptyOnly) > 1 || (len(emptyOnly) == 1 && emptyOnly[0] != "true" && emptyOnly[0] != "false") {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(
+			"tier.invalid_empty_only", "empty_only must be true or false", r,
+		))
+		return
+	}
+	deleteCategory := gaquota.DeleteCategory
+	if query.Get("empty_only") == "true" {
+		deleteCategory = gaquota.DeleteEmptyCategory
+	}
+
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
@@ -1284,7 +1311,13 @@ func (h *Handler) HandleDeleteTier(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
-	if err := gaquota.DeleteCategory(ctx, qtx, sessionID, tierID); err != nil {
+	if err := deleteCategory(ctx, qtx, sessionID, tierID); err != nil {
+		if errors.Is(err, gaquota.ErrCategoryNotEmpty) {
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+				"tier.not_empty", "this category has places or belongs to a category chain", r,
+			))
+			return
+		}
 		if writeQuotaError(w, r, err) {
 			return
 		}

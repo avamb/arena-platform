@@ -166,6 +166,45 @@ func TestResolveSeatCategories_SyntheticCategoryTakesItsTierColour(t *testing.T)
 	}
 }
 
+// Two plan categories sold as ONE category of the date show one colour: that of
+// the lowest-index one, whatever order the geometry lists them in.
+func TestResolveSeatCategories_SharedHomeTierSharesOneColour(t *testing.T) {
+	f := newS1aFixture()
+	f.geom.Categories[0], f.geom.Categories[1] = f.geom.Categories[1], f.geom.Categories[0]
+	seats := f.seats(map[string]*gen.TicketTierRow{"b1": &f.vip, "b2": &f.vip})
+	plain := resolveSeatCategories(f.geom, seats, f.tiers(), seatKeyIndex(f.geom))
+	colours := func(res seatCategoryResolution) map[int]string {
+		out := map[int]string{}
+		cats, _ := buildCategoryOverlay(f.geom, res, map[uuid.UUID]priceresolve.Effective{})
+		for _, c := range cats {
+			out[c["index"].(int)] = c["color"].(string)
+		}
+		return out
+	}
+
+	// No tier colours: the plan colour of category 1.
+	got := colours(plain.withTierColors(nil).withSharedHomeColors(f.geom))
+	if got[1] != "#ff0000" || got[2] != "#ff0000" {
+		t.Fatalf("colours = %v, want both in category 1's plan #ff0000", got)
+	}
+	if len(plain.PlanColor) != 0 {
+		t.Fatalf("withSharedHomeColors changed the resolution it was called on: %v", plain.PlanColor)
+	}
+
+	// With a tier colour both show it.
+	got = colours(plain.withTierColors(map[uuid.UUID]string{f.vip.ID: "#123456"}).withSharedHomeColors(f.geom))
+	if got[1] != "#123456" || got[2] != "#123456" {
+		t.Fatalf("colours = %v, want both in the tier's #123456", got)
+	}
+
+	// Different home tiers keep their own colours.
+	apart := resolveSeatCategories(f.geom, f.seats(nil), f.tiers(), seatKeyIndex(f.geom))
+	got = colours(apart.withSharedHomeColors(f.geom))
+	if got[1] != "#ff0000" || got[2] != "#00aa00" {
+		t.Fatalf("colours = %v, want each plan colour", got)
+	}
+}
+
 func TestResolveSeatCategories_TieGoesToFirstSeenAndSeatsWithoutTierStay(t *testing.T) {
 	f := newS1aFixture()
 	// Category 2 has b1=Standard, b2=VIP: a 1-1 tie, first seen (b1) wins.
@@ -276,6 +315,31 @@ func TestS1a_PatchedSeatShowsOnePriceInAllThreeRenders(t *testing.T) {
 	// Seat colour follows the effective category, not the plan one.
 	if !strings.Contains(img, `sbt:seat="a2" cx="10" cy="10" r="5" fill="`+res.Extra[0].Color+`"`) {
 		t.Errorf("image: seat a2 is not filled with the synthetic category colour\n%s", img)
+	}
+}
+
+func TestHybridSchemaOverlayUsesLiveStandingTier(t *testing.T) {
+	f := newS1aFixture()
+	f.geom.Categories = append(f.geom.Categories, seating.Category{
+		Index: 3, Name: "Plan standing", Color: "#abcdef", Kind: seating.KindGeneralAdmission,
+	})
+	seats := append(f.seats(map[string]*gen.TicketTierRow{"a1": &f.balcony}),
+		gen.SessionSeatRow{SeatKey: "ga|c3|000001", Kind: "ga_unit", TierID: &f.balcony.ID},
+		gen.SessionSeatRow{SeatKey: "ga|c3|000002", Kind: "ga_unit", TierID: &f.balcony.ID},
+		gen.SessionSeatRow{SeatKey: "ga|t3|000001", Kind: "ga_unit", TierID: &f.std.ID},
+	)
+	res := resolveSeatCategories(f.geom, seats, f.tiers(), seatKeyIndex(f.geom)).
+		withTierColors(map[uuid.UUID]string{f.balcony.ID: "#123456"}).
+		withSharedHomeColors(f.geom)
+	cats, extra := buildCategoryOverlay(f.geom, res, nil)
+	if zone := cats[2]; zone["tier_id"] != f.balcony.ID.String() ||
+		zone["tier_name"] != f.balcony.Name || zone["color"] != "#123456" ||
+		zone["price_amount"] != f.balcony.PriceAmount {
+		t.Errorf("standing zone overlay = %v", zone)
+	}
+	if len(extra) != 1 || res.EffectiveIndex("s|1|a1", 1) != 4 ||
+		extra[0]["tier_id"] != f.balcony.ID.String() || extra[0]["color"] != "#123456" {
+		t.Errorf("repainted seat overlay = %v, overrides = %v", extra, res.SeatIndex)
 	}
 }
 
