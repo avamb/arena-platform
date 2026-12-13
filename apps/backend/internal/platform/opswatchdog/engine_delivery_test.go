@@ -3,6 +3,7 @@ package opswatchdog
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +112,34 @@ func TestEngine_NoMoreSendsAfterFirstFailureInAPass(t *testing.T) {
 	_ = e.Raise(ctx, AlertInput{Fingerprint: "x:b", Severity: "high", Title: "b"})
 	if n.attempts != 2 {
 		t.Fatalf("attempts = %d after a new pass, want 2", n.attempts)
+	}
+}
+
+func TestResolve_FailedSendKeepsAlertOpenAndDeliversTheMissedAlert(t *testing.T) {
+	store := newFakeAlertStore()
+	n := &confirmNotifier{fail: true}
+	fc := clock.NewFake(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	e := newConfirmEngine(store, n, fc)
+	ctx := context.Background()
+
+	_ = e.Raise(ctx, AlertInput{Fingerprint: "x:3", Severity: "high", Title: "lost one"})
+	e.BeginPass()
+	if err := e.Resolve(ctx, "x:3", "x:3"); err != nil {
+		t.Fatal(err)
+	}
+	if store.rows["x:3"].ResolvedAt != nil {
+		t.Fatal("marked resolved although nothing was delivered")
+	}
+
+	n.fail = false
+	e.BeginPass()
+	if err := e.Resolve(ctx, "x:3", "x:3"); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.sent) != 1 || !strings.Contains(n.sent[0], "lost one") || !strings.Contains(n.sent[0], "resolved") {
+		t.Fatalf("sent = %q, want the alert together with its resolution", n.sent)
+	}
+	if store.rows["x:3"].ResolvedAt == nil {
+		t.Fatal("not marked resolved after delivery")
 	}
 }

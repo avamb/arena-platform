@@ -184,28 +184,43 @@ func (e *AlertEngine) SendConfirmed(ctx context.Context, text string) error {
 	return err
 }
 
-// Resolve marks fingerprint resolved (if it is currently open) and sends a
-// "resolved" message. It is a no-op when the fingerprint is absent or
-// already resolved — Resolve must be idempotent since a check calls it on
-// every run for every fingerprint that no longer reproduces.
+// Resolve sends a "resolved" message and marks fingerprint resolved (if it is
+// currently open). It is a no-op when the fingerprint is absent or already
+// resolved — Resolve must be idempotent since a check calls it on every run
+// for every fingerprint that no longer reproduces. While the message cannot be
+// delivered the alert stays open, so a later run sends it.
 func (e *AlertEngine) Resolve(ctx context.Context, fingerprint, title string) error {
+	_, err := e.resolve(ctx, fingerprint, title)
+	return err
+}
+
+// resolve is Resolve that also reports whether nothing is left to deliver.
+func (e *AlertEngine) resolve(ctx context.Context, fingerprint, title string) (bool, error) {
 	existing, err := e.Store.Get(ctx, fingerprint)
 	if err != nil {
-		return fmt.Errorf("opswatchdog: get alert %s: %w", fingerprint, err)
+		return false, fmt.Errorf("opswatchdog: get alert %s: %w", fingerprint, err)
 	}
 	if existing == nil || existing.ResolvedAt != nil {
-		return nil
+		return true, nil
 	}
 
-	now := e.Clock.Now()
-	if err := e.Store.MarkResolved(ctx, fingerprint, now); err != nil {
-		return fmt.Errorf("opswatchdog: resolve alert %s: %w", fingerprint, err)
+	text := formatResolvedMessage(title)
+	if existing.LastNotifiedAt == nil {
+		// The alert itself never got through: deliver it together with the
+		// resolution.
+		text = formatAlertMessage(existing.Severity, existing.Title, existing.Details, true) + "\n" + text
 	}
-
-	if err := e.Notifier.Send(ctx, formatResolvedMessage(title)); err != nil {
+	if err := e.SendConfirmed(ctx, text); err != nil {
 		e.logger().Warn("opswatchdog: resolved-notify failed", "fingerprint", fingerprint, "error", err.Error())
+		if !errors.Is(err, opsalert.ErrPermanent) {
+			return false, nil
+		}
 	}
-	return nil
+
+	if err := e.Store.MarkResolved(ctx, fingerprint, e.Clock.Now()); err != nil {
+		return false, fmt.Errorf("opswatchdog: resolve alert %s: %w", fingerprint, err)
+	}
+	return true, nil
 }
 
 // Sync reconciles the full set of currently-observed problems under

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	neturl "net/url"
@@ -255,7 +256,7 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 	}
 
 	// Never log n.botToken — only the fact that delivery failed and why.
-	n.logger.Error("opsalert: Telegram send failed after retries; message dropped",
+	n.logger.Error("opsalert: Telegram send failed after retries; message not delivered",
 		"attempts", maxSendAttempts,
 		"error", lastErr.Error(),
 	)
@@ -279,10 +280,9 @@ func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []b
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := fmt.Errorf("telegram responded with status %d", resp.StatusCode)
-		// A 4xx other than 429 (message too long, bad entities, chat gone)
-		// will not pass on a second try: the message itself is refused.
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests {
+		desc := errorDescription(resp.Body)
+		err := fmt.Errorf("telegram responded with status %d: %s", resp.StatusCode, desc)
+		if resp.StatusCode == http.StatusBadRequest && isContentError(desc) {
 			return fmt.Errorf("%w: %w", ErrPermanent, err)
 		}
 		return err
@@ -290,9 +290,46 @@ func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []b
 	return nil
 }
 
-// ErrPermanent marks a refusal that repeating cannot fix (Telegram 4xx other
-// than 429). SendConfirmed returns it wrapped; test with errors.Is.
+// ErrPermanent marks a message whose text Telegram rejects, so repeating it
+// cannot help. A refusal of access (bad token, bot removed or blocked, chat
+// unavailable) is NOT permanent: the message is deliverable once access
+// returns. SendConfirmed returns it wrapped; test with errors.Is.
 var ErrPermanent = errors.New("opsalert: Telegram refused the message for good")
+
+// contentErrors are the Bot API descriptions that blame the text itself. An
+// unknown description is treated as temporary: resending is safer than losing.
+var contentErrors = []string{
+	"message is too long",
+	"message text is empty",
+	"text must be non-empty",
+	"can't parse entities",
+	"must be encoded in utf-8",
+}
+
+func isContentError(description string) bool {
+	d := strings.ToLower(description)
+	for _, s := range contentErrors {
+		if strings.Contains(d, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// errorDescription reads the "description" of a Bot API error body; it is
+// empty when there is none.
+func errorDescription(body io.Reader) string {
+	var reply struct {
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, maxErrorBody)).Decode(&reply); err != nil {
+		return ""
+	}
+	return reply.Description
+}
+
+// maxErrorBody bounds how much of an error reply is read.
+const maxErrorBody = 4 << 10
 
 // truncate cuts s to at most max runes, appending truncationMarker when it
 // had to cut (the marker itself counts toward max so the result never

@@ -32,6 +32,7 @@ func TestDeadLetters_LiveDB_PermanentRefusalDoesNotBlockFeed(t *testing.T) {
 		s := string(b)
 		if strings.Contains(s, badType) {
 			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"ok":false,"description":"Bad Request: can't parse entities"}`))
 			return
 		}
 		mu.Lock()

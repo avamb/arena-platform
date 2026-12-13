@@ -64,8 +64,7 @@ func (r *runner) checkSalesFeed(ctx context.Context) error {
 	defer rows.Close()
 
 	var sales []saleLine
-	var lastTS time.Time
-	var lastID string
+	var batch []feedRow
 	for rows.Next() {
 		var s saleLine
 		var orderID string
@@ -77,7 +76,7 @@ func (r *runner) checkSalesFeed(ctx context.Context) error {
 		}
 		s.OrderNumber = fmt.Sprintf("%d", systemID)
 		sales = append(sales, s)
-		lastTS, lastID = paidAt, orderID
+		batch = append(batch, feedRow{ts: paidAt, id: orderID})
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("sales_feed: iterate: %w", err)
@@ -87,18 +86,23 @@ func (r *runner) checkSalesFeed(ctx context.Context) error {
 	}
 
 	if len(sales) > digestThreshold {
-		if err := r.notifier.Send(ctx, formatSalesDigest(sales)); err != nil {
-			r.logger.Warn("ops.watchdog: sales digest notify failed", "error", err.Error())
+		err := r.engine.SendConfirmed(ctx, formatSalesDigest(sales))
+		if err == nil {
+			return r.advanceTo(ctx, cursorSalesFeed, &batch[len(batch)-1])
 		}
-	} else {
-		for _, s := range sales {
-			if err := r.notifier.Send(ctx, formatSaleMessage(s)); err != nil {
-				r.logger.Warn("ops.watchdog: sale notify failed", "error", err.Error())
-			}
+		if !errors.Is(err, opsalert.ErrPermanent) {
+			r.logger.Warn("ops.watchdog: sales digest notify failed, will retry next pass", "error", err.Error())
+			return nil
 		}
+		// The digest text is refused: report the first sales one by one, the
+		// rest stays behind the cursor.
+		r.logger.Warn("ops.watchdog: sales digest refused by Telegram", "error", err.Error())
+		sales, batch = sales[:digestThreshold], batch[:digestThreshold]
 	}
-
-	return r.saveCursor(ctx, cursorSalesFeed, lastTS, lastID)
+	for i, s := range sales {
+		batch[i].msg = formatSaleMessage(s)
+	}
+	return r.deliverFeed(ctx, cursorSalesFeed, batch, nil)
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -764,14 +768,17 @@ func (r *runner) checkHeartbeat(ctx context.Context) error {
 		return fmt.Errorf("heartbeat: open alerts query: %w", err)
 	}
 
-	if err := r.notifier.Send(ctx, formatHeartbeat(totals, int(openAlerts))); err != nil {
+	if err := r.engine.SendConfirmed(ctx, formatHeartbeat(totals, int(openAlerts))); err != nil {
 		r.logger.Warn("ops.watchdog: heartbeat notify failed", "error", err.Error())
+		if !errors.Is(err, opsalert.ErrPermanent) {
+			return nil // try again on the next pass
+		}
 	}
 
 	return r.saveCursor(ctx, cursorHeartbeat, now, "")
 }
 
-// feedRow is one row of a cursor-based feed (dead letters, refunds) waiting
+// feedRow is one row of a cursor-based feed (sales, dead letters, refunds) waiting
 // to be reported: its position and, for the first digestThreshold rows, the
 // message that reports it.
 type feedRow struct {
@@ -784,7 +791,9 @@ type feedRow struct {
 // then one digest when there are more) and moves the cursor only up to what
 // Telegram accepted. After the first failed send it stops: the rest stays
 // behind the cursor and goes out on the next pass. Nothing confirmed, no
-// cursor move.
+// cursor move. Only a single row whose text Telegram rejects is skipped; a
+// refused digest skips nothing. digest is not used for up to digestThreshold
+// rows.
 func (r *runner) deliverFeed(ctx context.Context, cursorKey string, rows []feedRow, digest func() string) error {
 	if len(rows) == 0 {
 		return nil
@@ -808,10 +817,8 @@ func (r *runner) deliverFeed(ctx context.Context, cursorKey string, rows []feedR
 	}
 	if len(rows) > digestThreshold {
 		if err := r.engine.SendConfirmed(ctx, digest()); err != nil {
-			if errors.Is(err, opsalert.ErrPermanent) {
-				r.logger.Warn("ops.watchdog: feed digest refused by Telegram for good, skipped", "cursor", cursorKey, "error", err.Error())
-				return r.advanceTo(ctx, cursorKey, &rows[len(rows)-1])
-			}
+			// Also for a refused digest text: the rows it stands for go out
+			// one by one on the next passes.
 			r.logger.Warn("ops.watchdog: feed digest notify failed, will retry next pass", "cursor", cursorKey, "error", err.Error())
 			return r.advanceTo(ctx, cursorKey, last)
 		}
