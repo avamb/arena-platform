@@ -195,6 +195,43 @@ func (h *Handler) handleBil24ScanTicket(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	// A ticket of a category whose tickets do not admit (migration 0238) is
+	// goods handed over by its barcode: the gate admits nobody with it and
+	// the code is not marked scanned. Only a querier that can read the flag
+	// (the real one) makes the call; the pre-0238 fakes cannot and skip it.
+	// When the flag cannot be read nobody is admitted: -99, so the gate
+	// scans again, and the barcode stays unscanned.
+	if barcode.TicketID != nil {
+		goods, gErr := h.scanTicketIsGoods(ctx, sq, *barcode.TicketID)
+		switch {
+		case errors.Is(gErr, pgx.ErrNoRows):
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeNotFound,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.not_found", "ticket not found", nil),
+			))
+			return
+		case gErr != nil:
+			h.logger.Error("bil24_compat: SCAN_TICKET: admits lookup failed",
+				slog.String("ticket_id", barcode.TicketID.String()),
+				slog.String("error", gErr.Error()),
+			)
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeInternalError,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.internal", "failed to resolve ticket", nil),
+			))
+			return
+		case goods:
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeInvalidRequest,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.ticket_not_admitting", "not an entry ticket: goods to hand over", nil),
+			))
+			return
+		}
+	}
+
 	// Guard against already-scanned barcodes (spec §7.14: keep the
 	// existing -2 semantic for double-scan detection).
 	if barcode.Status == "scanned" {
@@ -288,6 +325,35 @@ const sampleAuthorityType = "sample"
 // sample check needs; *gen.Queries satisfies it.
 type barcodeAuthorityQuerier interface {
 	GetBarcodeAuthorityByID(ctx context.Context, id uuid.UUID) (gen.BarcodeAuthorityRow, error)
+}
+
+// nonAdmittingTierQuerier is the optional extension of ScanQuerier the
+// goods check needs; *gen.Queries satisfies it.
+type nonAdmittingTierQuerier interface {
+	ListNonAdmittingTierIDs(ctx context.Context, tierIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
+// scanTicketIsGoods reports whether a ticket belongs to a category whose
+// tickets do not admit. A failed read is an error: the gate cannot tell, so
+// the caller admits nobody and leaves the barcode unscanned. A ticket row
+// that does not exist is pgx.ErrNoRows, for the caller to answer as unknown.
+func (h *Handler) scanTicketIsGoods(ctx context.Context, sq ScanQuerier, ticketID uuid.UUID) (bool, error) {
+	nq, ok := sq.(nonAdmittingTierQuerier)
+	if !ok {
+		return false, nil
+	}
+	ticket, err := sq.GetTicketByID(ctx, ticketID)
+	if err != nil {
+		return false, err
+	}
+	if ticket.TierID == nil {
+		return false, nil
+	}
+	goods, err := nq.ListNonAdmittingTierIDs(ctx, []uuid.UUID{*ticket.TierID})
+	if err != nil {
+		return false, err
+	}
+	return goods[*ticket.TierID], nil
 }
 
 func (h *Handler) scanQuerier() ScanQuerier {

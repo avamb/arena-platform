@@ -36,16 +36,13 @@ Rules that bite in every session (details in the items named in the index):
 
 ## Build & run
 
-- Backend is Go; this host has Go natively AND docker (golang:1.26.9 image used
+- Backend is Go; this host has Go natively AND docker (golang:1.26.12 image used
   for pinned-version verification).
 - **The Go version is pinned in five places that must move together:** `go.mod`
   (`go` + `toolchain`), the `Dockerfile` builder stage, every `setup-go` step of
   `ci.yml` and `load-test.yml`, and the tests that read them
   (`httpserver/ci_workflow_test.go`, `dockerfile_compose_test.go`). Check
-  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`;
-  the only remaining findings (2026-10-16) are `github.com/docker/docker` via
-  the testcontainers test helper `internal/tests/pgtest`, no fixed version
-  exists and no shipped binary links it.
+  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
 - `go` is NOT on the default shell PATH on this Windows host. Prefix commands
   with `$env:PATH = "C:\Program Files\Go\bin;$env:PATH"` (PowerShell) or the
   bash equivalent, otherwise every `go` invocation fails with
@@ -229,6 +226,7 @@ Windows host, Docker Desktop, bash allowlist, lint and format tooling, git hygie
 * A python script that writes a file in text mode (o…
 * The admin console's nginx takes its security headers from ONE file included in every location
 * A worktree's node_modules may be a junction to the main checkout's stale deps: measure size and run tests only after npm ci
+* The published port of arena_postgres can accept a connection and drop it (unexpected EOF): use a throwaway postgres container, do not restart the shared one
 
 ### [Venue SVG generator](docs/agents/venue-generator.md)
 
@@ -270,6 +268,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 * A "writes nothing" test must count rows it can att…
 * runWorkerJob (auth_email_integration_test.go) clos…
 * The httpserver package takes 6 to 10 minutes under the race detector: the CI Unit job runs go test with -timeout=20m
+* The Docker VM clock can run ahead of Windows: TestWebLink_...SignOutEverywhere then fails on this host, check it in a golang container
 
 ### [Database, schema and transactions](docs/agents/db-schema-transactions.md)
 
@@ -336,6 +335,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A password-reset or invitation token is spent by O…
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
+* A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
+* A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
 ### [Bil24 compatibility gateway](docs/agents/bil24-gateway.md)
 
@@ -426,6 +427,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The buyer's refund letter is ONE letter per group…
 * A ticket that was already scanned at the gate is N…
 * The web refund (task 8-1, apps/event-center/src/co…
+* An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
+* v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
+* External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -465,6 +469,7 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * arena-worker is the ONLY process that constructs d…
 * The e-ticket layout is a PORT — its spec lives out…
 * gofpdf gotchas that cost time in that package
+* gofpdf draws runes in the order they arrive: reorder Hebrew with delivery/pdf/bidi.go
 * cmd/arena-worker builds the ticket.deliver handler…
 * A session has a sample e-ticket (migration 0119):…
 * One ticket e-mail per ORDER, in the site design (2…
@@ -517,6 +522,9 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
+* Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
+* A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -575,6 +583,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The event card has FIVE buttons and four group screens (ec:g, ec:lk), a first-button rule, and the word "brand" replaces "promoter" in organizer texts…
 * "❓ What is here?" is the help of ONE screen: one item list builds both the keyboard and the help (screenItems, hp: prefix), /menu forces the "☰ Menu" keyboard, a superadmin keeps Venues and Messages…
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
+* The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 
@@ -603,6 +612,10 @@ Order lists and cards, resend, invitations (bot and web), MACS and door scan eve
 * The guest list's reason for a replaced ticket follows ticket_reissues.reason
 * The flat barcode and scanner routes (/v1/scan, /v1/scanner/snapshot|validate, /v1/barcodes, /v1/barcodes/{id}) are retired (2026-11-21)
 * Barcode authorities and batches are for a platform superadmin only (403 barcode.superadmin_only), one authority per type (0218); a scan upload resolves only tickets of the token's organization
+* Scanner app scans live in scanner_scans, not scan_events; the derived state is projected into tickets.used_at of an ACTIVE ticket, undo touches only app records (0231)
+* The scanner copy journal is written by DB triggers and read below pg_snapshot_xmin; never add a code path or FK to it (0232)
+* The scanner hint socket polls the journal by xmin (no NOTIFY on the sales path); its LISTEN needs a direct DSN behind a transaction-mode pooler: SCANNER_LISTEN_DATABASE_URL (0233)
+* An empty category list of a controller pass means EVERY category; clients learn about sectors from sectors_enabled of the passes list (MA-19)
 
 ### [Web event center: foundations](docs/agents/web-event-center-core.md)
 
@@ -645,6 +658,7 @@ Per-screen rules of apps/event-center: Team, Organization data, session change, 
 * The event card is five collapsible sections from one model (eventActions.ts); only the first by the event's state is open, and specs open a section before they use its block
 * The web menu has the sections of the bot's menu: one model (navMenu.ts), five-item bar, Menu sheet, /entrance, /help, FirstSteps, no A2HS on a wide screen
 * "What is here?" is the help of ONE screen, built from navMenu/eventActions models (screenHelp.ts), never a text per screen
+* "Магазин на мероприятии" is the block shopOffers, last in the Sales section; shown with event.update + shop.read and shop mode full
 
 ### [Organizer applications (onboarding)](docs/agents/onboarding.md)
 
@@ -754,6 +768,7 @@ The organizer's shop: checkout, stock, orders, letters, courier, Shopify import,
 * Shop delivery steps and the sales bot receiver (sp…
 * The Shopify order import reports a known order that differs in the file as a conflict
 * The storefront cannot answer 404 for a missing product or page handle
+* An event's shop offers are one list written whole (0239, If-Match, event.update + shop.read, feed block)
 
 ### [Refer a friend](docs/agents/referral.md)
 

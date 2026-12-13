@@ -15,6 +15,7 @@ var wizardKeys = []string{
 	"bot.wz.summary_external", "bot.wz.summary_external_price", "bot.wz.summary_session_ext", "bot.wz.session_external",
 	"bot.wz.edit_field_external", "bot.wz.edit_b_external", "bot.wz.edit_ext_btn", "bot.wz.edit_chg_date_ext", "bot.wz.preview_new_date_ext",
 	"bot.wz.t_cat_addon_btn", "bot.wz.ask_t_cat_addon", "bot.wz.err_addon_all", "bot.wz.addon_mark",
+	"bot.wz.ask_t_cat_goods", "bot.wz.goods_btn", "bot.wz.goods_mark", "bot.wz.goods_warning",
 	"bot.wz.cancel_btn",
 	"bot.wz.back_btn",
 	"bot.wz.skip_btn",

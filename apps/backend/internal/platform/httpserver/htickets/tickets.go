@@ -247,6 +247,20 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	} else if !errors.Is(ordErr, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: get order for %s: %w", cs.ID.String(), ordErr)
 	}
+	if order != nil {
+		// Buyer cancellation locks the checkout before the order. Take the FK
+		// lock in the same order, before acquiring the order lock below.
+		var checkoutID uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM checkout_sessions WHERE id = $1 FOR KEY SHARE", cs.ID).Scan(&checkoutID); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: lock checkout %s: %w", cs.ID, err)
+		}
+		// Serialize with scanner-message updates before minting any ticket. The
+		// later ticket/order link can then take its NOWAIT safety lock without
+		// failing an otherwise valid paid issuance under note-update contention.
+		if _, err := tx.Exec(ctx, "SELECT id FROM orders WHERE id = $1 FOR SHARE", order.ID); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: lock order %s: %w", order.ID, err)
+		}
+	}
 
 	var holderEmail *string
 	if order != nil {

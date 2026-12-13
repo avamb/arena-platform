@@ -19,7 +19,9 @@ import (
 // one event ($3) whose event belongs to organization $2 — active and not, so
 // the organizer can filter (owner decision 2026-11-08, spec 63 follow-up). A
 // deleted session or event is left out; a cancelled session stays, its
-// tickets are then reported as status 3 "session cancelled".
+// tickets are then reported as status 3 "session cancelled". A ticket of a
+// category whose tickets do not admit (migration 0238: goods handed over by
+// the barcode) is not a guest and is left out.
 const guestListFrom = `
 FROM      tickets t
 JOIN      sessions s ON s.id = t.session_id
@@ -36,7 +38,8 @@ LEFT JOIN LATERAL (
 WHERE  ($1::uuid IS NULL OR t.session_id = $1::uuid)
   AND  ($3::uuid IS NULL OR s.event_id   = $3::uuid)
   AND  s.deleted_at IS NULL
-  AND  e.deleted_at IS NULL`
+  AND  e.deleted_at IS NULL
+  AND  COALESCE(tt.admits, true)`
 
 const countGuestListRows = `-- name: CountGuestListRows :one
 SELECT count(*)` + guestListFrom

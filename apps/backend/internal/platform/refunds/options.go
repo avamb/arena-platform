@@ -87,7 +87,7 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 		// the provider dashboard, or a flat refund of the payment) reduces it
 		// without reducing any one ticket, and no ticket may offer more.
 		var taken int64
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
+		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
 			WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
 			pay.ID).Scan(&taken); err != nil {
 			return err

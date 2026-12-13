@@ -234,6 +234,15 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
   whole-string byte assertions in that file were failing against a fresh
   database before this. (5) `ImageInfoType.i`
   — the `/I<id> Do` name — is a SHA-1 hex digest, not an index.
+- **gofpdf draws runes in the order they arrive, so Hebrew must be reordered
+  before drawing.** `delivery/pdf/bidi.go` (UAX #9) does it: wrap on the
+  logical text, then reorder each line — a `MultiCell` or `SplitLines` call on
+  a string that may hold Hebrew prints it backwards, so use `multiCell` /
+  `visualText`. `x/text/unicode/bidi` gives only the character classes: its
+  `Paragraph.Order` loses the embedding levels. Rule L3 is deliberately off —
+  DejaVu in gofpdf places niqqud right only when the mark comes before its
+  base. Arabic shaping is not done, and `salelinks/pdfinsert` and the dispute
+  PDF do not reorder yet.
 - **`cmd/arena-worker` builds the `ticket.deliver` handler with NO
   `MediaResolver`, so no organizer artwork reaches a production e-ticket
   yet.** `delivery.HandlerOptions.Media` is left nil there (main.go, next

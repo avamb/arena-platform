@@ -114,7 +114,7 @@ func TestRefundQueueAndExpandedOrders_Integration(t *testing.T) {
 		}
 		return out["orders"].([]any)
 	}
-	rows := list(url.Values{"q": {strings.ToLower(eventName[2:])}}) // "e abcd1234" -> a part, lower case
+	rows := list(url.Values{"q": {strings.ToLower(eventName[:len(eventName)-1])}}) // a part, lower case; keeps the leading letter, so it never reads as an order number or a phone
 	if len(rows) != 1 || rows[0].(map[string]any)["id"] != f.order.String() {
 		t.Fatalf("event-name search = %v; want the order", rows)
 	}
