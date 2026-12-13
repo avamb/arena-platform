@@ -154,8 +154,9 @@ func releaseHoldIfNotKept(ctx context.Context, txq *gen.Queries, reservationID u
 // closes an older one that can no longer be paid (reason
 // ordering.ReasonSupersededByNewCheckout).
 func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, auditW audit.Writer, in BuyerCancelInput) (BuyerCancelResult, bool, error) {
-	// The hold token hash is fixed at creation. Use the unlocked lookup
-	// to choose the lock order and verify the link under the checkout lock.
+	// Token holds use the same order as the token-based mutations. For a
+	// direct checkout, take the checkout first, as the expiry sweep does.
+	// In either case recheck the link under the checkout lock.
 	var reservationID uuid.UUID
 	var hasToken bool
 	err := tx.QueryRow(ctx, `SELECT r.id, r.hold_token_hash IS NOT NULL
@@ -189,6 +190,15 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 	}
 	if linkedReservationID != reservationID {
 		return BuyerCancelResult{Outcome: BuyerCancelStale}, false, nil
+	}
+	if !hasToken {
+		hold, err = txq.LockHoldCheckout(ctx, reservationID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return BuyerCancelResult{Outcome: BuyerCancelStale}, false, nil
+		case err != nil:
+			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: lock hold: %w", err)
+		}
 	}
 
 	var res BuyerCancelResult
@@ -228,18 +238,7 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 	released := true
 	kept := false
 	if in.KeepHold {
-		// The token hold is already locked. For a legacy hold, read it
-		// under lock here, as on the ordinary release path.
-		var err error
-		if !hasToken {
-			hold, err = txq.LockHoldCheckout(ctx, reservationID)
-		}
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			released = false
-			kept = true
-		case err != nil:
-			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: lock hold: %w", err)
 		case hold.State == "converted":
 			res.Outcome = BuyerCancelPaid
 			return res, false, nil

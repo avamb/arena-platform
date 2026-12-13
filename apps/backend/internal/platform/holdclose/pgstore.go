@@ -60,9 +60,9 @@ func (s *PGStore) OpenIntents(ctx context.Context, reservationID uuid.UUID, prov
 }
 
 // Release implements Store: step 5 of section 5.2 in one transaction,
-// retried whole on 40P01/40001. Lock payment attempts before the reservation
-// and its checkouts, as the payment paths do. Then lock the pending orders
-// and (ExpireHoldForOrderTx) sessions, seats and inventory_ledger.
+// retried whole on 40P01/40001. Lock payment attempts, checkouts and the
+// reservation in that order, as the payment paths do. Then lock the pending
+// orders and (ExpireHoldForOrderTx) sessions, seats and inventory_ledger.
 //
 // Under the reservation lock it refuses (released=false, the mark cleared,
 // the hold tried again on the next pass) when the hold has an open payment
@@ -93,27 +93,18 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 		return false, fmt.Errorf("holdclose: lock payment attempts: %w", err)
 	}
 
-	var (
-		state   string
-		current *time.Time
-	)
-	if err := tx.QueryRow(ctx,
-		`SELECT state, closing_started_at FROM reservations WHERE id = $1 FOR UPDATE`,
-		reservationID).Scan(&state, &current); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	hold, checkouts, err := hcheckout.LockHoldForExpiryTx(ctx, txq, reservationID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, hcheckout.ErrHoldExpiryContended) {
 			return false, nil
 		}
-		return false, fmt.Errorf("holdclose: lock reservation: %w", err)
+		return false, fmt.Errorf("holdclose: lock checkout and reservation: %w", err)
 	}
-	if (state != "draft" && state != "active") || current == nil || !current.Equal(mark) {
+	if (hold.State != "draft" && hold.State != "active") || hold.ClosingStartedAt == nil || !hold.ClosingStartedAt.Equal(mark) {
 		// Converted, cancelled, or the claim was taken back: not ours.
 		return false, tx.Commit(ctx)
 	}
 
-	checkouts, err := txq.LockCheckoutSessionsOfReservation(ctx, reservationID)
-	if err != nil {
-		return false, fmt.Errorf("holdclose: lock checkouts: %w", err)
-	}
 	orderIDs, err := txq.LockPendingOrdersOfReservation(ctx, reservationID)
 	if err != nil {
 		return false, fmt.Errorf("holdclose: lock orders: %w", err)

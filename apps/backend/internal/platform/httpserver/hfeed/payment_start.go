@@ -914,28 +914,10 @@ func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
-	// The replaced payment attempt first, then the hold and the checkout: the
-	// payment webhook updates its intent before it locks the checkout
-	// (spec 71 section 6.6), so taking the checkout first here and the intent
-	// second could wait on each other.
+	// Change the old attempt before locking the checkout, as the webhook
+	// does. A refused page rolls this write back with the rest of the attempt.
 	if a.supersededID != uuid.Nil {
-		if _, err := q.GetPaymentIntentByIDForUpdate(ctx, a.supersededID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return gen.PaymentIntentRow{}, err
-		}
-	}
-	if shopPart > 0 && a.holdReservationID == uuid.Nil {
-		cs, err := q.GetCheckoutSessionByID(ctx, a.checkoutSessionID)
-		if err != nil {
-			return gen.PaymentIntentRow{}, err
-		}
-		a.holdReservationID = cs.ReservationID
-	}
-	if a.holdReservationID != uuid.Nil {
-		row, err := q.LockHoldCheckout(ctx, a.holdReservationID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !holdLive(row, time.Now().UTC())) {
-			return gen.PaymentIntentRow{}, errHoldClosedForPage
-		}
-		if err != nil {
+		if _, err := q.MarkPaymentIntentSuperseded(ctx, a.supersededID); err != nil {
 			return gen.PaymentIntentRow{}, err
 		}
 	}
@@ -946,6 +928,13 @@ func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, 
 	if cs.State != "pricing_confirmed" || cs.OrgID != a.orgID ||
 		(a.holdReservationID != uuid.Nil && cs.ReservationID != a.holdReservationID) {
 		return gen.PaymentIntentRow{}, errHoldClosedForPage
+	}
+	hold, err := q.LockHoldAfterCheckout(ctx, cs.ReservationID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !holdLive(hold, time.Now().UTC())) {
+		return gen.PaymentIntentRow{}, errHoldClosedForPage
+	}
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
 	}
 	if shopPart > 0 {
 		order, err := q.GetOrderByCheckoutSession(ctx, cs.ID)
@@ -996,11 +985,6 @@ func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, 
 	}
 	if pi.CheckoutSessionID == nil || *pi.CheckoutSessionID != cs.ID || pi.Amount != a.amount || pi.ShopAmount != shopPart {
 		return gen.PaymentIntentRow{}, errors.New("stored payment attempt disagrees with the checkout")
-	}
-	if a.supersededID != uuid.Nil {
-		if _, err := q.MarkPaymentIntentSuperseded(ctx, a.supersededID); err != nil {
-			return gen.PaymentIntentRow{}, err
-		}
 	}
 	return pi, tx.Commit(ctx)
 }

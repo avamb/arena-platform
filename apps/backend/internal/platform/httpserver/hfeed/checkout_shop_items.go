@@ -103,19 +103,34 @@ func (h *Handler) attachDirectShopCustomer(ctx context.Context, tx pgx.Tx, cs ge
 	return &customer.id
 }
 
-// Lock a direct checkout before checking its attempts. The replacement locks
-// its shop orders after ticket inventory, then locks the old and new variants together.
-func lockDirectShopSupersede(ctx context.Context, q *gen.Queries, open gen.OrderRow) (string, error) {
-	window, err := q.GetCheckoutHoldWindow(ctx, open.CheckoutSessionID)
+// Lock a direct checkout and its reservation before checking its attempts.
+// The replacement locks the shop orders and variants after ticket inventory.
+func lockDirectShopSupersede(ctx context.Context, q *gen.Queries, checkoutID uuid.UUID) (uuid.UUID, string, error) {
+	window, err := q.GetCheckoutHoldWindow(ctx, checkoutID)
 	if err != nil {
-		return "", err
+		return uuid.Nil, "", err
 	}
 	// Paying and cancel-and-keep on a tokenized hold lock the hold first.
 	if window.HasHoldToken {
-		return "hold_token", nil
+		return uuid.Nil, "hold_token", nil
 	}
-	_, err = q.LockLinkedShopCheckout(ctx, open.CheckoutSessionID)
-	return "", err
+	cs, err := q.LockLinkedShopCheckout(ctx, checkoutID)
+	if err != nil {
+		return uuid.Nil, "", err
+	}
+	// Recovery can replace the reservation while we wait for the checkout.
+	// Check the replacement's lock order before waiting on its row.
+	if cs.ReservationID != window.ReservationID {
+		window, err = q.GetCheckoutHoldWindow(ctx, checkoutID)
+		if err != nil {
+			return uuid.Nil, "", err
+		}
+		if window.HasHoldToken {
+			return uuid.Nil, "hold_token", nil
+		}
+	}
+	_, err = q.LockHoldCheckout(ctx, cs.ReservationID)
+	return cs.ReservationID, "", err
 }
 
 // A direct mixed cart commits its ticket hold together with the linked

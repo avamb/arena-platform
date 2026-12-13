@@ -99,7 +99,7 @@ ORDER  BY id
 FOR UPDATE`
 
 // LockCheckoutSessionsOfReservation locks every checkout of a reservation,
-// in id order, after the reservations row.
+// in id order.
 func (q *Queries) LockCheckoutSessionsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]LockedCheckoutOfHold, error) {
 	rows, err := q.db.Query(ctx, lockCheckoutSessionsOfReservation, reservationID)
 	if err != nil {
@@ -142,7 +142,7 @@ ORDER  BY pi.id
 FOR UPDATE OF pi`
 
 // LockPaymentAttemptsOfReservation locks payment attempts in id order
-// before the hold and its checkouts, including attempts that may settle late.
+// before the checkouts and hold, including attempts that may settle late.
 func (q *Queries) LockPaymentAttemptsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]uuid.UUID, error) {
 	return q.queryIDs(ctx, lockPaymentAttemptsOfReservation, reservationID)
 }

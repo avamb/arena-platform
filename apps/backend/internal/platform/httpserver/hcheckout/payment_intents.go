@@ -1472,6 +1472,19 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 
 	txQ := gen.New(tx)
 
+	// Serialize checkout events on the attempt before either the event row
+	// or a matched early refund can take a foreign-key lock on the intent.
+	var lockedIntent gen.PaymentIntentRow
+	if pi.CheckoutSessionID != nil || pi.ShopAmount > 0 {
+		var err error
+		lockedIntent, err = txQ.GetPaymentIntentByIDForUpdate(ctx, pi.ID)
+		if err != nil {
+			h.logger.Error("webhook: lock checkout intent failed", slog.Any("error", err))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
+			return
+		}
+	}
+
 	// Step 0 (D2, money-checks 2026-12): was this payment refunded at the
 	// provider before its success reached arena? The refund event named the
 	// charge reference this event is the first to carry, matched nothing and
@@ -1506,17 +1519,6 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				msg := "the provider refunded this payment before arena processed its success; no tickets were issued — check the provider dashboard"
 				req.FailureCode, req.FailureMessage = &code, &msg
 			}
-		}
-	}
-
-	var lockedIntent gen.PaymentIntentRow
-	if pi.ShopAmount > 0 {
-		var err error
-		lockedIntent, err = txQ.GetPaymentIntentByIDForUpdate(ctx, pi.ID)
-		if err != nil {
-			h.logger.Error("webhook: lock mixed checkout intent failed", slog.Any("error", err))
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
-			return
 		}
 	}
 

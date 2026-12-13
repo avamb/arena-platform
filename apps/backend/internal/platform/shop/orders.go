@@ -372,6 +372,11 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 			if err := refunds.LockPayment(ctx, tx, *peek.PaymentIntentID); err != nil {
 				return err
 			}
+			// The refund insert takes a key-share lock through its payment FK.
+			// Take it before the shop order, in the same order as settlement.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM payment_intents WHERE id = $1 FOR KEY SHARE`, *peek.PaymentIntentID); err != nil {
+				return err
+			}
 		}
 		o, err := q.GetShopOrderForUpdate(ctx, in.OrderID, in.OrgID)
 		if errors.Is(err, pgx.ErrNoRows) {

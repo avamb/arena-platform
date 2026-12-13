@@ -2242,8 +2242,10 @@ func (h *Handler) supersedeOpenOrder(
 			logKept("other_email")
 			return nil
 		}
+		var lockedHoldID uuid.UUID
 		if directShop {
-			why, err := lockDirectShopSupersede(ctx, spq, open)
+			var why string
+			lockedHoldID, why, err = lockDirectShopSupersede(ctx, spq, open.CheckoutSessionID)
 			if err != nil {
 				return err
 			}
@@ -2269,15 +2271,15 @@ func (h *Handler) supersedeOpenOrder(
 			}
 		}
 		if directShop {
-			// A legacy reservation can release capacity without bumping the
-			// session itself. Lock it here, after the old checkout/order/hold.
+			// The old checkout and hold are already locked. Take the order
+			// before the session row, which the new cart also needs.
 			currentOrder, err := spq.LockOrderForUpdate(ctx, open.ID, open.OrgID)
 			if err != nil {
 				return err
 			}
-			// Recover may have moved the order while start waited for checkout.
-			if _, err := spq.LockHoldCheckout(ctx, currentOrder.ReservationID); err != nil {
-				return err
+			if currentOrder.ReservationID != lockedHoldID {
+				logKept("hold_changed")
+				return nil
 			}
 			if _, err := sp.Exec(ctx, "SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE", open.SessionID); err != nil {
 				return err

@@ -67,7 +67,7 @@ func (q *Queries) LockHoldCheckout(ctx context.Context, id uuid.UUID) (HoldCheck
 }
 
 // LockHoldAfterCheckout fails fast if a hold-first operation is in progress.
-// Waiting here could deadlock against expiry or cancellation of a token hold.
+// Waiting here could deadlock against extension or cancellation of a token hold.
 func (q *Queries) LockHoldAfterCheckout(ctx context.Context, id uuid.UUID) (HoldCheckoutRow, error) {
 	return scanHoldCheckoutRow(q.db.QueryRow(ctx, lockHoldCheckout+` NOWAIT`, id))
 }

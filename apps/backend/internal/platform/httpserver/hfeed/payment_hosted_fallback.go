@@ -353,9 +353,9 @@ func fallbackPayable(pc gen.CheckoutPaymentContextRow, now time.Time) bool {
 // embedded one superseded, in one transaction. A retry after a lost answer
 // finds the same page (same idempotency key) already recorded and reuses it.
 // pageExpiresAt, when set, is the page_expires_at of the new page (a hold of
-// the click, spec 67 section 3.2), written in the same row. holdID, when
-// set, is the hold of the click: its row is locked after the old attempt and checked again,
-// and errHoldClosedForPage reports a hold closed or claimed meanwhile.
+// the click, spec 67 section 3.2), written in the same row. The reservation
+// is locked after the old attempt and checkout. When holdID is set, the
+// checkout must still point to that hold of the click.
 func (h *Handler) recordHostedFallback(ctx context.Context, pc gen.CheckoutPaymentContextRow, shopPart int64, lines []payments.HostedCheckoutLine, holdID, supersededID uuid.UUID, result *HostedCheckoutResult, pageExpiresAt time.Time) error {
 	_, err := h.recordCartPageAttempt(ctx, pageAttempt{
 		holdReservationID: holdID,
