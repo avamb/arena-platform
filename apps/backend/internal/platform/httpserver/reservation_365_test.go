@@ -119,7 +119,7 @@ func TestReservation365_Step4_ExpireReservationGuardedTransition(t *testing.T) {
 
 	t.Run("skips_when_state_already_terminal", func(t *testing.T) {
 		// Must bail out early when state is not draft or active.
-		if !strings.Contains(content, `current.State != "draft" && current.State != "active"`) {
+		if !strings.Contains(content, `state != "draft" && state != "active"`) {
 			t.Error(`reservation_processor.go: expireReservation must check current.State != "draft" && current.State != "active" and skip`)
 		}
 	})
