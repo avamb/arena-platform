@@ -2595,6 +2595,14 @@ fieldset legend {
 .tk-extra .facts {
   margin: 0.25rem 0;
 }
+/* The message for the door controller, on the order and under a ticket. */
+.scan-msg-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scan-msg textarea {
+  width: 100%;
+}
 .vip-on {
   background: var(--wait-bg);
   color: var(--wait-text);

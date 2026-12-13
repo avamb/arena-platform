@@ -114,8 +114,8 @@ describe('the screen', () => {
     expect(widgetSource).toContain('orderStatus.payment_expires_at ?? orderStatus.expires_at');
   });
 
-  it('offers Back only when there is a cart to go back to', () => {
-    expect(widgetSource).toContain('onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}');
+  it('offers Back always (not in status-only mode); without a cart it returns to the picker', () => {
+    expect(widgetSource).toContain('onBack={!statusOnly ? backToCart : undefined}');
     expect(screenSource).toContain('data-testid="payment-back"');
   });
 

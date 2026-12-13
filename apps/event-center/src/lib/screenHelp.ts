@@ -64,6 +64,7 @@ export const CARD_HELP: Record<Exclude<ItemId, "status">, { label: MessageKey; t
   materials: { label: "mat.title", text: "screenHelp.block.materials" },
   emailNote: { label: "emailNote.title", text: "screenHelp.block.emailNote" },
   referral: { label: "referral.title", text: "screenHelp.block.referral" },
+  shopOffers: { label: "eventShop.title", text: "screenHelp.block.shopOffers" },
 };
 
 /** The same for the buttons of the status block, the "More" group of the event card. */

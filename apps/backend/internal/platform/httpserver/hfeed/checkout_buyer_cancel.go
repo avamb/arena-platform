@@ -127,10 +127,7 @@ func (h *Handler) HandlePublicCheckoutCancel(w http.ResponseWriter, r *http.Requ
 			))
 			return
 		}
-		h.logger.Error("public_checkout_cancel: session lookup failed", slog.String("error", err.Error()))
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
-			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
-		))
+		h.writeCancelLookupFailed(w, r, err)
 		return
 	}
 
@@ -198,11 +195,22 @@ func (h *Handler) HandlePublicCheckoutCancel(w http.ResponseWriter, r *http.Requ
 	case hcheckout.BuyerCancelExpired:
 		h.writeCancelAnswer(w, checkoutToken, publicStatusExpired, false)
 	default:
-		// An operator holds the order, or it moved on (refunded): answer
-		// exactly what GET /v1/public/checkout/{token} reports, through the
-		// same mapping (needs_help for manual_review).
-		h.writeCancelAnswer(w, checkoutToken, h.currentPublicStatus(ctx, cs), false)
+		// The checkout may have changed while cancellation was in flight.
+		// Use the latest session and the same status mapping as GET.
+		current, err := h.checkoutQueries.GetCheckoutSessionByToken(ctx, checkoutToken)
+		if err != nil {
+			h.writeCancelLookupFailed(w, r, err)
+			return
+		}
+		h.writeCancelAnswer(w, checkoutToken, h.currentPublicStatus(ctx, current), false)
 	}
+}
+
+func (h *Handler) writeCancelLookupFailed(w http.ResponseWriter, r *http.Request, err error) {
+	h.logger.Error("public_checkout_cancel: session lookup failed", slog.String("error", err.Error()))
+	httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+		"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+	))
 }
 
 // currentPublicStatus is the public status GET /v1/public/checkout/{token}
