@@ -1475,6 +1475,9 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// Serialize checkout events on the attempt before either the event row
 	// or a matched early refund can take a foreign-key lock on the intent.
 	var lockedIntent gen.PaymentIntentRow
+	// A zero-priced product can also be linked to a paid checkout: such a
+	// payment is rechecked after the lock too.
+	lockIntent := pi.ShopAmount > 0 || (paidEvent && pi.CheckoutSessionID != nil)
 	if pi.CheckoutSessionID != nil || pi.ShopAmount > 0 {
 		var err error
 		lockedIntent, err = txQ.GetPaymentIntentByIDForUpdate(ctx, pi.ID)
@@ -1567,11 +1570,11 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.event_record_failed", "failed to record webhook event", r))
 		return
 	}
-	if pi.ShopAmount > 0 && (lockedIntent.State != currentState || parkedUntilOperator(lockedIntent)) {
+	if lockIntent && (lockedIntent.State != currentState || parkedUntilOperator(lockedIntent)) {
 		// Reconciliation or holdclose may have confirmed a page closed after
 		// the initial read. Reclassify on redelivery instead of fulfilling
 		// with the stale open state after the stock could have been released.
-		h.logger.Warn("webhook: mixed checkout intent changed before settlement", slog.String("payment_intent_id", pi.ID.String()))
+		h.logger.Warn("webhook: checkout payment intent changed before settlement", slog.String("payment_intent_id", pi.ID.String()))
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
 		return
 	}
@@ -1698,6 +1701,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// an order superseded by the same buyer's new checkout whose hold is
 	// still active, which completes and is revived by the fulfilment tail.
 	checkoutCompleted := false
+	var late lateSettlement
 	if updated.State == "succeeded" && updated.CheckoutSessionID != nil {
 		csID := *updated.CheckoutSessionID
 		closed, closedErr := orderClosedForPayment(ctx, txQ, lockedCheckout, lockedHold)
@@ -1780,7 +1784,8 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				if route.Event != nil {
 					paidAt = route.Event.PaidAt
 				}
-				late, lateErr := h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt)
+				var lateErr error
+				late, lateErr = h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt, linkedShop)
 				if lateErr != nil {
 					if linkedShop {
 						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
@@ -1880,7 +1885,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if linkedShop {
-		if shopErr := h.applyLinkedShopTx(ctx, tx, updated, outcome); shopErr != nil {
+		if shopErr := h.applyLinkedShopTx(ctx, tx, updated, outcome, late); shopErr != nil {
 			h.logger.Error("webhook: linked shop settlement failed",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.Any("error", shopErr),

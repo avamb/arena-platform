@@ -36,20 +36,13 @@ func TestApplyLinkedShopTx(t *testing.T) {
 	pi := gen.PaymentIntentRow{ID: uuid.New(), CheckoutSessionID: &csID}
 	for _, outcome := range []ticketOutcome{ticketsUnchanged, ticketsSecondPayment, ticketsFailed} {
 		h := &Handler{} // These outcomes need no shop writes.
-		if err := h.applyLinkedShopTx(ctx, nil, pi, outcome); err != nil {
+		if err := h.applyLinkedShopTx(ctx, nil, pi, outcome, lateSettlement{}); err != nil {
 			t.Errorf("outcome %d: %v", outcome, err)
 		}
 	}
-	for _, outcome := range []ticketOutcome{ticketsLateRefundAll, ticketsLateNoProviderRefund} {
-		h := &Handler{}
-		if err := h.applyLinkedShopTx(ctx, nil, pi, outcome); !errors.Is(err, errLateLinkedNotImplemented) {
-			t.Errorf("outcome %d: got %v, want %v", outcome, err, errLateLinkedNotImplemented)
-		}
-	}
-
 	fake := &fakeShopPayments{linkedErr: errors.New("shop write failed")}
 	h := &Handler{shopPayments: fake}
-	if err := h.applyLinkedShopTx(ctx, nil, pi, ticketsCompleted); !errors.Is(err, fake.linkedErr) {
+	if err := h.applyLinkedShopTx(ctx, nil, pi, ticketsCompleted, lateSettlement{}); !errors.Is(err, fake.linkedErr) {
 		t.Errorf("completed: got %v, want %v", err, fake.linkedErr)
 	}
 	if fake.linkedIntent != pi.ID || fake.linkedOutcome != shop.LinkedTicketsCompleted {
