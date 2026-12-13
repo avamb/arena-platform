@@ -372,6 +372,10 @@ func (d *Dispatcher) shopAllowed(ctx context.Context, orgID string) (bool, error
 // and the fact separately, each under a key that includes what makes the
 // announcement new.
 func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
+	// A ticket cart's sale is announced with the tickets (spec 71 §10).
+	if ev.EventType == EventShopOrderPaid && payloadString(ev.Payload, "origin", "") == "ticket_cart" {
+		return
+	}
 	id := payloadString(ev.Payload, "order_id", ev.AggregateID)
 	orgID := payloadString(ev.Payload, "org_id", "")
 	order, err := d.store.ShopOrder(ctx, orgID, id)

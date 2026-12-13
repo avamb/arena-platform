@@ -227,6 +227,17 @@ func TestDispatcher_ShopPaid_FactToSalesCardToDelivery_RetryIsSilent(t *testing.
 	}
 }
 
+func TestDispatcher_TicketCartPaidSuppressesShopAnnouncement(t *testing.T) {
+	store := newFakeStore(shopChats()...)
+	store.shopOrds["o-1"] = shopSample()
+	snd := &fakeSender{}
+	d := NewDispatcher(store, snd, nil)
+	d.Handle(context.Background(), shopEvent(EventShopOrderPaid, "o-1", map[string]any{"origin": "ticket_cart"}))
+	if len(snd.sent) != 0 || len(store.claimed) != 0 {
+		t.Fatalf("ticket cart sent %d shop messages and claimed %d announcements", len(snd.sent), len(store.claimed))
+	}
+}
+
 // An order settled out of manual review sends the delivery card only: the
 // sales chat already got the review notice and hears no second fact. A chat
 // holding both kinds still gets the card.

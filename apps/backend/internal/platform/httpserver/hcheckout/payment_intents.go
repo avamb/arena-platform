@@ -42,6 +42,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentreceipts"
@@ -1388,8 +1389,8 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		})
 		return
 	}
-	// parkCheckout: the checkout and the order follow the intent into
-	// manual_review (D2, D3). The amount guard alone parks only the intent.
+	// D2 and D3 also park the ticket checkout. For a linked shop payment,
+	// the checkout follows the intent into review for an amount mismatch too.
 	parkCheckout := false
 
 	// A paid event must name the amount arena asked for
@@ -1594,9 +1595,21 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "failed to update payment intent state", r))
 		return
 	}
+	linkedShop, linkedErr := h.hasLinkedShopPayment(ctx, tx, updated)
+	if linkedErr != nil {
+		h.logger.Error("webhook: check linked shop order", slog.Any("error", linkedErr))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"webhook.shop_order_failed", "failed to find the shop order of this payment", r))
+		return
+	}
+	outcome := ticketsUnchanged
+	if updated.State == "failed" {
+		outcome = ticketsFailed
+	}
+	reviewCheckout := updated.State == "manual_review" && (parkCheckout || linkedShop)
 	var lockedCheckout gen.CheckoutSessionRow
 	var lockedHold gen.HoldCheckoutRow
-	if updated.CheckoutSessionID != nil && (updated.State == "succeeded" || parkCheckout && updated.State == "manual_review") {
+	if updated.CheckoutSessionID != nil && (updated.State == "succeeded" || reviewCheckout) {
 		var lockErr error
 		lockedCheckout, lockErr = txQ.LockCheckoutSessionForPayment(ctx, *updated.CheckoutSessionID)
 		if lockErr == nil {
@@ -1608,8 +1621,11 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	if parkCheckout && updated.State == "manual_review" && updated.CheckoutSessionID != nil {
-		if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID, derefStr(updated.FailureCode)); parkErr != nil {
+	if reviewCheckout && updated.CheckoutSessionID != nil {
+		outcome = ticketsManualReview
+		if linkedShop && lockedCheckout.State == "completed" && completedByAnotherPayment(lockedCheckout, pi.ID) {
+			outcome = ticketsSecondPayment
+		} else if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID, derefStr(updated.FailureCode)); parkErr != nil {
 			h.logger.Error("webhook: parking the checkout of a payment for review failed; rolling back so the provider redelivers",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("error", parkErr.Error()),
@@ -1624,8 +1640,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// Step 2a: a payment intent without a checkout session may pay for a
 	// merchandise shop order (spec 47 section 3). The shop's writes run on
 	// THIS transaction, so the order is paid exactly when the intent is;
-	// a failure answers 500 and the provider redelivers. Ticket payments
-	// always carry a checkout session and never reach the shop.
+	// a failure answers 500 and the provider redelivers.
 	shopOrderHandled, shopErr := h.applyShopPayment(ctx, tx, pi.ID, updated, req)
 	if shopErr != nil {
 		h.logger.Error("webhook: shop order update failed; rolling back so the provider redelivers",
@@ -1711,6 +1726,11 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					slog.String("checkout_session_id", csID.String()),
 					slog.String("error", curErr.Error()),
 				)
+				if linkedShop {
+					httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+						"webhook.checkout_completion_failed", "failed to reload the checkout session", r))
+					return
+				}
 			case cur.State == "completed" && completedByAnotherPayment(cur, pi.ID):
 				// A SECOND payment for one checkout (spec 65 §3.5): the buyer
 				// paid on two provider sessions of the same hold (an embedded
@@ -1731,6 +1751,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					return
 				}
 				updated = parked
+				outcome = ticketsSecondPayment
 				h.logger.Error("DOUBLE PAYMENT: a checkout was paid twice; the second payment is parked in manual_review for a manual refund",
 					slog.String("payment_intent_id", pi.ID.String()),
 					slog.String("checkout_session_id", csID.String()),
@@ -1759,6 +1780,12 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				}
 				late, lateErr := h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt)
 				if lateErr != nil {
+					if linkedShop {
+						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
+						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+							"webhook.checkout_completion_failed", "failed to settle the late payment", r))
+						return
+					}
 					h.logger.Error("webhook: late payment handling failed; parking for manual review",
 						slog.String("checkout_session_id", csID.String()),
 						slog.String("error", lateErr.Error()),
@@ -1766,6 +1793,26 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				}
 				if late.handled {
 					checkoutCompleted = late.completed
+					switch late.outcome {
+					case latepayment.OutcomeReacquired:
+						outcome = ticketsReacquired
+					case latepayment.OutcomeRefundRequested:
+						outcome = ticketsLateRefundAll
+					case latepayment.OutcomeOperatorReview:
+						outcome = ticketsLateNoProviderRefund
+					}
+					break
+				}
+				if linkedShop {
+					var parkErr error
+					updated, parkErr = parkUncompletedLinkedPaymentTx(ctx, tx, txQ, updated)
+					if parkErr != nil {
+						h.logger.Error("webhook: park linked checkout", slog.Any("error", parkErr))
+						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+							"webhook.state_update_failed", "failed to park the linked payment for review", r))
+						return
+					}
+					outcome = ticketsManualReview
 					break
 				}
 				if spErr := h.parkCheckoutForManualReview(ctx, tx, csID); spErr != nil {
@@ -1823,6 +1870,22 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 				"webhook.enqueue_failed", "failed to enqueue ticket issuance job", r,
 			))
+			return
+		}
+		if outcome != ticketsReacquired {
+			outcome = ticketsCompleted
+		}
+	}
+
+	if linkedShop {
+		if shopErr := h.applyLinkedShopTx(ctx, tx, updated, outcome); shopErr != nil {
+			h.logger.Error("webhook: linked shop settlement failed",
+				slog.String("payment_intent_id", pi.ID.String()),
+				slog.Any("error", shopErr),
+			)
+			h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"webhook.shop_order_failed", "failed to settle the linked shop order", r))
 			return
 		}
 	}
