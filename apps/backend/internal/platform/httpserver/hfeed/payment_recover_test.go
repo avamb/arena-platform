@@ -16,6 +16,7 @@ import (
 )
 
 type fakeRecoverStore struct {
+	*gen.Queries
 	rows       []gen.StalledHostedPaymentAttemptRow
 	asked      []string
 	before     time.Time

@@ -47,6 +47,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/txretry"
 )
 
 // Error codes answered by the payment-start step. They are deliberately
@@ -833,7 +834,12 @@ func (in hostedPaymentInput) amount() int64 {
 	return in.Breakdown.Total + in.ShopAmount
 }
 
-func loadHostedLines(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, ticketPart, shopPart int64) ([]payments.HostedCheckoutLine, error) {
+type hostedLineStore interface {
+	DB() gen.DBTX
+	ListShopOrderItems(context.Context, []uuid.UUID) ([]gen.ShopOrderItemRow, error)
+}
+
+func loadHostedLines(ctx context.Context, q hostedLineStore, cs gen.CheckoutSessionRow, ticketPart, shopPart int64) ([]payments.HostedCheckoutLine, error) {
 	rows, err := q.DB().Query(ctx, `
 		SELECT id FROM shop_orders
 		WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
@@ -885,12 +891,22 @@ func hostedLines(ticketPart, shopPart, fee int64, items []gen.ShopOrderItemRow) 
 	return lines, nil
 }
 
-// recordCartPageAttempt keeps both portions invisible until they are written
-// and rechecks the cart under the checkout lock used by PUT shop-items.
+// recordCartPageAttempt writes both payment portions together and records
+// fallback attempts under the same lock order, even without paid products.
 func (h *Handler) recordCartPageAttempt(ctx context.Context, a pageAttempt, shopPart int64, lines []payments.HostedCheckoutLine) (gen.PaymentIntentRow, error) {
-	if shopPart == 0 {
+	if shopPart == 0 && a.supersededID == uuid.Nil {
 		return h.recordPageAttempt(ctx, a)
 	}
+	var pi gen.PaymentIntentRow
+	err := txretry.Do(ctx, txretry.DefaultAttempts, func() error {
+		var err error
+		pi, err = h.recordCartPageAttemptOnce(ctx, a, shopPart, lines)
+		return err
+	})
+	return pi, err
+}
+
+func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, shopPart int64, lines []payments.HostedCheckoutLine) (gen.PaymentIntentRow, error) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return gen.PaymentIntentRow{}, err
@@ -930,12 +946,14 @@ func (h *Handler) recordCartPageAttempt(ctx context.Context, a pageAttempt, shop
 	if products != shopPart || tickets+products != a.amount {
 		return gen.PaymentIntentRow{}, errors.New("checkout amount changed before payment was recorded")
 	}
-	currentLines, err := loadHostedLines(ctx, q, cs, tickets, products)
-	if err != nil {
-		return gen.PaymentIntentRow{}, err
-	}
-	if !slices.Equal(currentLines, lines) {
-		return gen.PaymentIntentRow{}, errors.New("checkout lines changed before payment was recorded")
+	if products > 0 {
+		currentLines, err := loadHostedLines(ctx, q, cs, tickets, products)
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+		if !slices.Equal(currentLines, lines) {
+			return gen.PaymentIntentRow{}, errors.New("checkout lines changed before payment was recorded")
+		}
 	}
 	var pi gen.PaymentIntentRow
 	if a.reuseExisting {
@@ -949,10 +967,12 @@ func (h *Handler) recordCartPageAttempt(ctx context.Context, a pageAttempt, shop
 		if err != nil {
 			return gen.PaymentIntentRow{}, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE payment_intents SET shop_amount = $2 WHERE id = $1`, pi.ID, shopPart); err != nil {
-			return gen.PaymentIntentRow{}, err
+		if shopPart > 0 {
+			if _, err := tx.Exec(ctx, `UPDATE payment_intents SET shop_amount = $2 WHERE id = $1`, pi.ID, shopPart); err != nil {
+				return gen.PaymentIntentRow{}, err
+			}
+			pi.ShopAmount = shopPart
 		}
-		pi.ShopAmount = shopPart
 	}
 	if pi.CheckoutSessionID == nil || *pi.CheckoutSessionID != cs.ID || pi.Amount != a.amount || pi.ShopAmount != shopPart {
 		return gen.PaymentIntentRow{}, errors.New("stored payment attempt disagrees with the checkout")

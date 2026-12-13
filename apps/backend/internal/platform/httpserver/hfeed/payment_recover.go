@@ -57,6 +57,8 @@ const (
 
 // PaymentRecoverStore is the database side of the recovery (gen.Queries).
 type PaymentRecoverStore interface {
+	hostedLineStore
+	GetCheckoutSessionByID(ctx context.Context, id uuid.UUID) (gen.CheckoutSessionRow, error)
 	ListStalledHostedPaymentAttempts(ctx context.Context, provider string, createdBefore time.Time, limit int32) ([]gen.StalledHostedPaymentAttemptRow, error)
 	SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, hostedCheckoutURL string) (bool, error)
 }
@@ -272,6 +274,15 @@ func (p *PaymentRecoverer) recoverOne(
 	if productName == "" {
 		productName = "Tickets"
 	}
+	var lines []payments.HostedCheckoutLine
+	if row.ShopAmount > 0 {
+		lines, err = p.recoverHostedLines(ctx, row)
+		if err != nil {
+			stats.Failed++
+			log.Warn("payment_recover: could not rebuild the payment lines", slog.String("error", err.Error()))
+			return
+		}
+	}
 	orderID := row.OrderID
 	res, err := p.Provider.StartHostedCheckout(ctx, HostedCheckoutRequest{
 		OrgID:             row.OrgID,
@@ -280,6 +291,7 @@ func (p *PaymentRecoverer) recoverOne(
 		CheckoutToken:     row.CheckoutToken,
 		OrderID:           &orderID,
 		Amount:            row.Amount,
+		Lines:             lines,
 		Currency:          strings.TrimSpace(row.Currency),
 		ProductName:       productName,
 		BuyerEmail:        derefOr(row.BuyerEmail),
@@ -309,6 +321,18 @@ func (p *PaymentRecoverer) recoverOne(
 	}
 	stats.Relinked++
 	log.Info("payment_recover: the payment page was asked for again under the same reference and stored")
+}
+
+func (p *PaymentRecoverer) recoverHostedLines(ctx context.Context, row gen.StalledHostedPaymentAttemptRow) ([]payments.HostedCheckoutLine, error) {
+	cs, err := p.Store.GetCheckoutSessionByID(ctx, row.CheckoutSessionID)
+	if err != nil {
+		return nil, err
+	}
+	ticketPart := row.Amount - row.ShopAmount
+	if cs.OrgID != row.OrgID || cs.Total == nil || ticketPart < 0 || *cs.Total != ticketPart {
+		return nil, errors.New("stored payment amount disagrees with checkout pricing")
+	}
+	return loadHostedLines(ctx, p.Store, cs, ticketPart, row.ShopAmount)
 }
 
 // LookupHostedPayment implements PaymentRecoverProvider: it reads one

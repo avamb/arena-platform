@@ -73,7 +73,7 @@ func (q *Queries) SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, h
 // ─────────────────────────────────────────────────────────────────────────────
 
 const listStalledHostedPaymentAttempts = `-- name: ListStalledHostedPaymentAttempts :many
-SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, pi.amount, pi.currency,
+SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, pi.amount, pi.shop_amount, pi.currency,
        cs.id, cs.channel_id, cs.checkout_token, cs.buyer_locale, cs.return_url,
        o.id, o.buyer_email, o.buyer_name, o.buyer_phone, r.expires_at, e.name
   FROM payment_intents pi
@@ -101,6 +101,7 @@ type StalledHostedPaymentAttemptRow struct {
 	Provider          string    `json:"provider"`
 	ProviderPaymentID string    `json:"provider_payment_id"`
 	Amount            int64     `json:"amount"`
+	ShopAmount        int64     `json:"shop_amount"`
 	Currency          string    `json:"currency"`
 	CheckoutSessionID uuid.UUID `json:"checkout_session_id"`
 	ChannelID         uuid.UUID `json:"channel_id"`
@@ -135,7 +136,7 @@ func (q *Queries) ListStalledHostedPaymentAttempts(
 	for rows.Next() {
 		var r StalledHostedPaymentAttemptRow
 		if err := rows.Scan(
-			&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.Amount, &r.Currency,
+			&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.Amount, &r.ShopAmount, &r.Currency,
 			&r.CheckoutSessionID, &r.ChannelID, &r.CheckoutToken, &r.BuyerLocale, &r.ReturnURL,
 			&r.OrderID, &r.BuyerEmail, &r.BuyerName, &r.BuyerPhone, &r.HoldExpiresAt, &r.EventName,
 		); err != nil {

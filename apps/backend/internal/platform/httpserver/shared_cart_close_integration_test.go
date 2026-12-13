@@ -211,7 +211,7 @@ func closeLinkedShopHoldForTest(t *testing.T, pool *pgxpool.Pool, reservationID 
 	if err != nil || !claimed {
 		t.Fatalf("claim hold: claimed=%t err=%v", claimed, err)
 	}
-	intentIDs, err := gen.New(pool).LockOpenAttemptsOfReservation(ctx, reservationID)
+	intentIDs, err := gen.New(pool).LockPaymentAttemptsOfReservation(ctx, reservationID)
 	if err != nil {
 		t.Fatal(err)
 	}

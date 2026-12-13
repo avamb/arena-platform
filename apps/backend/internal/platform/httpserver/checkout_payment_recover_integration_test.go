@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -215,5 +216,71 @@ func TestCheckoutPaymentRecover_LostAnswerIsRecovered(t *testing.T) {
 	}
 	if st, _ := rec.RecoverStalledPayments(ctx, 10); st.Examined != 0 {
 		t.Fatalf("a settled attempt was examined again: %+v", st)
+	}
+}
+
+func TestCheckoutPaymentRecover_UnknownPaymentRestoresCartLines(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f, product, _ := newCheckoutShopItemsFixture(t, pool)
+	stub := newStubAllPayServer(t, f)
+	srv := allpayServer(t, pool, stub)
+	stub.loseCreateAnswers = 1
+
+	body := f.gaCart(1, "", "")
+	body["return_url"] = hostedTicketsBaseURL + "/shows/cart-recovery"
+	body["shop_items"] = []any{checkoutShopItem(f.sessionID, product, 2)}
+	body["age_confirmed"] = true
+	body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	body["consent"] = map[string]any{"accepted": true}
+	code, raw := f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("checkout/start with a lost answer = %d %s; want 503", code, raw)
+	}
+
+	type line struct {
+		Name  string
+		Qty   json.Number
+		Price json.Number
+		VAT   json.Number
+	}
+	readLines := func(request map[string]any) []line {
+		t.Helper()
+		raw, err := json.Marshal(request["items"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var lines []line
+		if err := json.Unmarshal(raw, &lines); err != nil {
+			t.Fatal(err)
+		}
+		return lines
+	}
+	initial := stub.last(t)
+	want := readLines(initial)
+	if len(want) < 2 || want[0].Name != "Tickets" || want[len(want)-1].Name != "Event product × 2" {
+		t.Fatalf("expected separate ticket and product lines, got %+v", want)
+	}
+	reference, ok := initial["order_id"].(string)
+	if !ok || reference == "" {
+		t.Fatal("missing AllPay order_id")
+	}
+	// AllPay never received the first create: its lookup returns unknown.
+	stub.mu.Lock()
+	delete(stub.ledger, reference)
+	stub.mu.Unlock()
+	shopCartExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '10 minutes'
+		WHERE provider = 'allpay' AND provider_payment_id = $1`, reference)
+
+	stats, err := testPaymentRecoverer(pool, srv, stub).RecoverStalledPayments(ctx, 10)
+	if err != nil || stats.Relinked != 1 {
+		t.Fatalf("recover unknown: stats %+v, error %v", stats, err)
+	}
+	recreated := stub.last(t)
+	if recreated["order_id"] != reference {
+		t.Fatalf("recreated order_id = %v; want %s", recreated["order_id"], reference)
+	}
+	if got := readLines(recreated); !slices.Equal(got, want) {
+		t.Fatalf("recreated lines = %+v; want %+v", got, want)
 	}
 }

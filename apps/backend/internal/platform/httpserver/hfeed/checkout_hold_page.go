@@ -7,8 +7,8 @@
 //     statement, so no attempt of a hold exists without its page expiry (the
 //     reservation sweep and hold.close_payment rely on it);
 //   - the attempt is recorded in a transaction that locks the hold's
-//     reservations row first and checks again that the hold is open, not
-//     past expires_at and not being closed by hold.close_payment
+//     reservations row and checks that the hold is open, not past expires_at
+//     and not being closed by hold.close_payment
 //     (closing_started_at IS NULL). If it is, nothing is recorded, the page
 //     just created is expired at the provider and the buyer gets 409
 //     hold.expired. hold.close_payment's Release takes the same row lock and
@@ -137,11 +137,6 @@ func (h *Handler) recordPageAttempt(ctx context.Context, a pageAttempt) (gen.Pay
 		if !found {
 			if pi, err = insertPageAttempt(ctx, q, a); err != nil {
 				return err
-			}
-		}
-		if a.supersededID != uuid.Nil {
-			if _, err := q.MarkPaymentIntentSuperseded(ctx, a.supersededID); err != nil {
-				return fmt.Errorf("mark superseded: %w", err)
 			}
 		}
 		if err := tx.Commit(ctx); err != nil {

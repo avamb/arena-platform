@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,10 +60,9 @@ func (s *PGStore) OpenIntents(ctx context.Context, reservationID uuid.UUID, prov
 }
 
 // Release implements Store: step 5 of section 5.2 in one transaction,
-// retried whole on 40P01/40001. The locks follow the one order of a change of
-// an existing hold: the reservation row, its checkouts, its pending orders,
-// its open payment attempts, then (ExpireHoldForOrderTx) sessions, the seats
-// and inventory_ledger.
+// retried whole on 40P01/40001. Lock payment attempts before the reservation
+// and its checkouts, as the payment paths do. Then lock the pending orders
+// and (ExpireHoldForOrderTx) sessions, seats and inventory_ledger.
 //
 // Under the reservation lock it refuses (released=false, the mark cleared,
 // the hold tried again on the next pass) when the hold has an open payment
@@ -87,7 +87,12 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// 1. The reservation row.
+	txq := gen.New(tx)
+	locked, err := txq.LockPaymentAttemptsOfReservation(ctx, reservationID)
+	if err != nil {
+		return false, fmt.Errorf("holdclose: lock payment attempts: %w", err)
+	}
+
 	var (
 		state   string
 		current *time.Time
@@ -105,8 +110,6 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 		return false, tx.Commit(ctx)
 	}
 
-	txq := gen.New(tx)
-	// 2. Its checkouts, 3. its pending orders, 4. its open attempts.
 	checkouts, err := txq.LockCheckoutSessionsOfReservation(ctx, reservationID)
 	if err != nil {
 		return false, fmt.Errorf("holdclose: lock checkouts: %w", err)
@@ -114,10 +117,6 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 	orderIDs, err := txq.LockPendingOrdersOfReservation(ctx, reservationID)
 	if err != nil {
 		return false, fmt.Errorf("holdclose: lock orders: %w", err)
-	}
-	open, err := txq.LockOpenAttemptsOfReservation(ctx, reservationID)
-	if err != nil {
-		return false, fmt.Errorf("holdclose: lock payment attempts: %w", err)
 	}
 	// A checkout parked for an operator (manual_review) or a payment that
 	// succeeded owns these seats: they are never released here. The claim is
@@ -139,9 +138,17 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 		}
 		return false, nil
 	}
+	// Page recording locks the reservation. Recheck for attempts inserted
+	// before we got that lock without acquiring any more intent locks.
+	open, err := txq.ListOpenAttemptIDsOfReservation(ctx, reservationID)
+	if err != nil {
+		return false, fmt.Errorf("holdclose: read open payment attempts: %w", err)
+	}
 	closed := make(map[uuid.UUID]struct{}, len(intentIDs))
 	for _, id := range intentIDs {
-		closed[id] = struct{}{}
+		if slices.Contains(locked, id) {
+			closed[id] = struct{}{}
+		}
 	}
 	for _, id := range open {
 		if _, ok := closed[id]; !ok {
@@ -166,7 +173,7 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 		       failure_message = 'the payment page was closed when the seat hold expired'
 		WHERE  id = ANY($1::uuid[])
 		  AND  state IN ('created', 'requires_action')`,
-		intentIDs, FailureCodeSessionExpired); err != nil {
+		open, FailureCodeSessionExpired); err != nil {
 		return false, fmt.Errorf("holdclose: fail payment attempts: %w", err)
 	}
 
