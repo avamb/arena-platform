@@ -46,6 +46,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -348,20 +349,27 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Guard: the requested amount must not exceed the remaining refundable balance.
-	// remaining = intent.amount − SUM(non-failed refunds for this intent)
-	existingSum, sumErr := txq.SumNonFailedRefundsByIntent(ctx, paymentIntentID)
-	if sumErr != nil {
-		h.logger.Error("refund: sum of existing refunds failed",
+	// The shop's order lock serializes the refund balance with handover.
+	order, err := txq.GetShopOrderByPaymentIntentForUpdate(ctx, paymentIntentID)
+	var remaining int64
+	switch {
+	case err == nil:
+		remaining, err = shop.RefundBalance(ctx, txq, order, pi.ID, pi.Amount)
+	case errors.Is(err, pgx.ErrNoRows):
+		var existingSum int64
+		existingSum, err = txq.SumNonFailedRefundsByIntent(ctx, paymentIntentID)
+		remaining = pi.Amount - existingSum
+	}
+	if err != nil {
+		h.logger.Error("refund: computing the remaining balance failed",
 			slog.String("payment_intent_id", paymentIntentID.String()),
-			slog.String("error", sumErr.Error()),
+			slog.String("error", err.Error()),
 		)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 			"refund.sum_failed", "failed to compute refunded total", r,
 		))
 		return
 	}
-	remaining := pi.Amount - existingSum
 	if req.Amount > remaining {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
 			"refund.amount_exceeds_refundable",

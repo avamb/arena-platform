@@ -119,10 +119,11 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 			ReferralActive: referralActive, ReferralFriendDiscountPct: referralPct,
 			WhiteLabel: h.whiteLabel(r.Context(), sf.Org.ID),
 		},
-		"products":          products,
-		"pages":             links,
-		"server_now":        pricing.ServerNow,
-		"sale_announcement": announcement,
+		"products":             products,
+		"pages":                links,
+		"server_now":           pricing.ServerNow,
+		"next_price_change_at": pricing.NextPriceChangeAt(),
+		"sale_announcement":    announcement,
 	})
 }
 
@@ -149,9 +150,10 @@ func (h *Handler) HandlePublicProduct(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheSalePricing(w, pricing, time.Since(pricingStarted))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"currency":   sf.Settings.Currency,
-		"product":    h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty, pricing),
-		"server_now": pricing.ServerNow,
+		"currency":             sf.Settings.Currency,
+		"product":              h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty, pricing),
+		"server_now":           pricing.ServerNow,
+		"next_price_change_at": pricing.NextPriceChangeAt(),
 	})
 }
 

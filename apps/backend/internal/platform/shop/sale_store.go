@@ -109,7 +109,7 @@ func (s *Service) PublicSale(ctx context.Context, orgID uuid.UUID, slug string) 
 	}
 	p, err := readSales(ctx, s.db, orgID, `
         (s.page_slug = $2 AND s.state IN ('published', 'stopped'))
-        OR (s.state = 'published' AND s.starts_at <= now() AND s.ends_at > now())`, slug)
+        OR (s.state = 'published' AND s.ends_at > now())`, slug)
 	if err != nil {
 		return Sale{}, SalePricing{}, err
 	}

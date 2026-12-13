@@ -116,6 +116,9 @@ func (s *Service) resolveFulfil(ctx context.Context, in ResolveInput, key string
 		if err := requireSucceededPayment(ctx, q, o); err != nil {
 			return err
 		}
+		if err := requireNoRefundHold(ctx, q, o); err != nil {
+			return err
+		}
 		if err := q.LockShopOrderVariants(ctx, o.ID); err != nil {
 			return err
 		}

@@ -63,6 +63,7 @@ import { ShopProductEditScreen, ShopProductNewScreen } from "@/screens/ShopProdu
 import { ShopOrdersScreen } from "@/screens/ShopOrdersScreen";
 import { ShopOrderScreen } from "@/screens/ShopOrderScreen";
 import { ShopSettingsScreen } from "@/screens/ShopSettingsScreen";
+import { ShopSalesScreen } from "@/screens/ShopSalesScreen";
 import { MetaAdsScreen } from "@/screens/MetaAdsScreen";
 import { parseMetaSearch } from "@/lib/metaConnect";
 import { shopGated } from "@/screens/ShopGate";
@@ -456,6 +457,12 @@ const shopSettingsRoute = createRoute({
   component: shopGated(ShopSettingsScreen),
 });
 
+const shopSalesRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/shop/sales",
+  component: shopGated(ShopSalesScreen),
+});
+
 export const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
@@ -513,6 +520,7 @@ export const routeTree = rootRoute.addChildren([
     shopOrdersRoute,
     shopOrderRoute,
     shopSettingsRoute,
+    shopSalesRoute,
   ]),
 ]);
 

@@ -861,6 +861,7 @@ export interface SettingsDraft {
   logisticsNote: string;
   salesChannelId: string;
   maxLineQty: string;
+  timezone?: string;
 }
 
 export function settingsDraft(s: ShopSettings): SettingsDraft {
@@ -876,6 +877,7 @@ export function settingsDraft(s: ShopSettings): SettingsDraft {
     logisticsNote: s.logistics_note,
     salesChannelId: s.sales_channel_id ?? "",
     maxLineQty: s.max_line_qty === undefined ? "" : String(s.max_line_qty),
+    timezone: s.timezone ?? "",
   };
 }
 
@@ -890,7 +892,8 @@ export type SettingsProblem =
   | "announcement"
   | "contactEmail"
   | "logisticsNote"
-  | "maxLineQty";
+  | "maxLineQty"
+  | "timezone";
 
 /**
  * The rule of the form. `currencyLocked`: the shop has products, the currency is shown and not typed,
@@ -914,6 +917,14 @@ export function checkSettings(d: SettingsDraft, opts: { currencyLocked?: boolean
   if ([...d.logisticsNote].length > SHOP_LIMITS.logisticsNote) bad.logisticsNote = true;
   const qty = d.maxLineQty.trim();
   if (qty !== "" && (!/^[0-9]+$/.test(qty) || Number(qty) < 1 || Number(qty) > 99)) bad.maxLineQty = true;
+  if (d.timezone) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: d.timezone.trim() });
+      if (/^[+-]/.test(d.timezone.trim())) bad.timezone = true;
+    } catch {
+      bad.timezone = true;
+    }
+  }
   return bad;
 }
 
@@ -938,6 +949,7 @@ export function settingsRequest(d: SettingsDraft, loadedUpdatedAt?: string | nul
   };
   // Absent keeps the stored value.
   if (d.maxLineQty.trim() !== "") body.max_line_qty = Number(d.maxLineQty.trim());
+  if (d.timezone?.trim()) body.timezone = d.timezone.trim();
   // The version the person loaded, sent back as the server printed it: a newer save is refused (SA-12).
   if (loadedUpdatedAt !== null && loadedUpdatedAt !== undefined && loadedUpdatedAt !== "") body.expected_updated_at = loadedUpdatedAt;
   return body;

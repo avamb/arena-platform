@@ -406,18 +406,10 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		if pi.State != "succeeded" {
 			return newErr(http.StatusConflict, "shop.order_not_refundable", "the payment of this order is "+pi.State+", not succeeded")
 		}
-		_, live, liveGoods, err := q.SumShopPaymentRefunds(ctx, pi.ID)
+		remaining, err := RefundBalance(ctx, q, o, pi.ID, pi.Amount)
 		if err != nil {
 			return err
 		}
-		remaining := min(o.Total, pi.Amount) - live
-		if deliveryWithheld(o) {
-			// Owner decision 2026-12-13: once the order was shipped the
-			// delivery fee is spent and stays with the shop, with or without
-			// a sale line. An order never shipped refunds everything paid.
-			remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
-		}
-		remaining = max(remaining, 0)
 		amount, currency = remaining, o.Currency
 		if in.Amount != nil {
 			amount = *in.Amount
@@ -491,6 +483,20 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		return RefundResult{}, err
 	}
 	return RefundResult{Order: view, Refund: r, Replayed: replayed}, nil
+}
+
+// RefundBalance reads the remaining balance under the order's row lock and
+// the payment's refund lock. The amount is in the payment's minor units.
+func RefundBalance(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow, paymentID uuid.UUID, paymentAmount int64) (int64, error) {
+	_, live, liveGoods, err := q.SumShopPaymentRefunds(ctx, paymentID)
+	if err != nil {
+		return 0, err
+	}
+	remaining := min(o.Total, paymentAmount) - live
+	if deliveryWithheld(o) {
+		remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
+	}
+	return max(remaining, 0), nil
 }
 
 // deliveryWithheld reports whether a refund of o keeps its delivery fee back:
@@ -608,6 +614,28 @@ func requireSucceededPayment(ctx context.Context, q *gen.Queries, o gen.ShopOrde
 	if state != "succeeded" {
 		return newErr(http.StatusConflict, "shop.payment_unconfirmed",
 			"the payment of this order is "+state+", not succeeded; settle the payment before shipping")
+	}
+	return nil
+}
+
+// requireNoRefundHold runs under the order's row lock. Refund creation also
+// locks this row, so it either records the refund first or sees the shipment
+// when computing the refundable balance.
+func requireNoRefundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) error {
+	if o.PaymentIntentID == nil {
+		return nil
+	}
+	pending, succeeded, err := q.CountShopPaymentOpenRefunds(ctx, *o.PaymentIntentID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case pending > 0:
+		return newErr(http.StatusConflict, "shop.refund_in_progress",
+			"a refund of this order is in progress; wait for it to settle before shipping the products")
+	case o.Status == StatusManualReview && succeeded > 0:
+		return newErr(http.StatusConflict, "shop.partial_refund_review",
+			"part of the order payment was refunded; review the order before shipping the products")
 	}
 	return nil
 }

@@ -221,6 +221,7 @@ func (h *Handler) HandlePublicSale(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"title": title, "body_html": sale.PageBody, "image_url": imageURL,
 		"status": status, "starts_at": sale.StartsAt, "ends_at": sale.EndsAt, "server_now": pricing.ServerNow,
-		"currency": sf.Settings.Currency, "show_countdown": sale.ShowCountdown, "products": products,
+		"next_price_change_at": pricing.NextPriceChangeAt(),
+		"currency":             sf.Settings.Currency, "show_countdown": sale.ShowCountdown, "products": products,
 	})
 }

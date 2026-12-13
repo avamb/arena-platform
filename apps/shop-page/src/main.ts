@@ -200,7 +200,7 @@ function updateSaleCountdowns(): void {
   const clock = renderedSaleClock;
   if (!clock) return;
   const now = clock.serverMs + performance.now() - clock.receivedAt;
-  let next = Infinity;
+  let next = (clock.nextPriceChangeMs ?? Infinity) - now;
   for (const el of root().querySelectorAll<HTMLElement>('[data-sale-boundary]')) {
     const boundary = Number(el.dataset.saleBoundary);
     if (!Number.isFinite(boundary)) continue;
@@ -215,7 +215,7 @@ function updateSaleCountdowns(): void {
     void refreshSaleDisplay();
   } else if (Number.isFinite(next)) {
     // setTimeout stores its delay in 32 bits: a longer one fires at once and loops.
-    saleTimer = window.setTimeout(updateSaleCountdowns, Math.min(next, MAX_TIMER_DELAY_MS));
+    saleTimer = window.setTimeout(updateSaleCountdowns, Math.min(Math.ceil(next), MAX_TIMER_DELAY_MS));
   }
 }
 
@@ -1369,7 +1369,7 @@ async function boot(): Promise<void> {
       }
       return;
     }
-    const shop = await (prefetched ?? getShop(org));
+    const shop = await (prefetched ?? getShop(org, true));
     // A product that was hidden or deleted since the basket was saved must not stay in it.
     const stored = loadCart(org);
     const cart = reconcileCart(stored, shop.products, shop.settings.max_line_qty);

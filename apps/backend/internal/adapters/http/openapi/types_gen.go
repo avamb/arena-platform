@@ -23511,6 +23511,9 @@ type ShopProductPatchRequest struct {
 
 // ShopPublicCatalog A storefront's catalog.
 type ShopPublicCatalog struct {
+	// NextPriceChangeAt The next scheduled start or end of a published sale, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
+
 	// Org The organization.
 	Org ShopPublicOrg `json:"org"`
 
@@ -23586,6 +23589,9 @@ type ShopPublicProductResponse struct {
 	// Currency ISO 4217 code of the prices.
 	Currency string `json:"currency"`
 
+	// NextPriceChangeAt The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
+
 	// Product The product.
 	Product ShopPublicProduct `json:"product"`
 
@@ -23606,6 +23612,9 @@ type ShopPublicSale struct {
 
 	// ImageUrl Page image address, or null.
 	ImageUrl *string `json:"image_url"`
+
+	// NextPriceChangeAt The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
 
 	// Products Active products and variants selected for this sale.
 	Products []ShopPublicProduct `json:"products"`

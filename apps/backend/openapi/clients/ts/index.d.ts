@@ -7151,6 +7151,8 @@ export interface paths {
          *     Amount may be less than the payment-intent amount (partial
          *     refund); the approval handler routes partial refunds whose
          *     linked tickets are not all `active` to `manual_review`.
+         *     A refund of a shipped shop order is capped at the remaining amount
+         *     paid for the products. The delivery fee stays with the shop.
          *
          *     A payment with a ticket that was already scanned at the gate (a scan
          *     recorded in arena) is refused with 409 `refund.ticket_scanned`: no
@@ -45007,6 +45009,11 @@ export interface components {
              * @description Server time used to price all products in this catalog.
              */
             server_now?: string;
+            /**
+             * Format: date-time
+             * @description The next scheduled start or end of a published sale, or null if none is scheduled.
+             */
+            next_price_change_at?: string | null;
             /** @description Active countdown sale ending first, or null when the normal announcement applies. */
             sale_announcement?: components["schemas"]["ShopPublicSaleAnnouncement"] | null;
             /** @description The organization. */
@@ -45025,6 +45032,11 @@ export interface components {
              * @description Server time used to price this product.
              */
             server_now?: string;
+            /**
+             * Format: date-time
+             * @description The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+             */
+            next_price_change_at?: string | null;
             /** @description ISO 4217 code of the prices. */
             currency: string;
             /** @description The product. */
@@ -45283,6 +45295,11 @@ export interface components {
              * @description Server time used to price the selected variants.
              */
             server_now: string;
+            /**
+             * Format: date-time
+             * @description The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+             */
+            next_price_change_at?: string | null;
             /** @description ISO 4217 code of the prices. */
             currency: string;
             /** @description Whether to show the buyer a countdown. */
@@ -99922,7 +99939,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`). */
+            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund blocks shipping (`shop.refund_in_progress`, `shop.partial_refund_review`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -100023,7 +100040,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), or a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`). */
+            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund blocks `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -100310,7 +100327,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
+            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund blocks fulfilment (`shop.refund_in_progress`, `shop.partial_refund_review`), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
             409: {
                 headers: {
                     [name: string]: unknown;

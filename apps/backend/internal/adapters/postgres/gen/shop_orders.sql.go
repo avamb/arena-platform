@@ -668,6 +668,17 @@ func (q *Queries) ShopOrderHasSale(ctx context.Context, orderID uuid.UUID) (bool
 	return hasSale, err
 }
 
+const countShopPaymentOpenRefunds = `-- name: CountShopPaymentOpenRefunds :one
+SELECT count(*) FILTER (WHERE state IN ('requested', 'approved', 'provider_pending', 'manual_review')),
+       count(*) FILTER (WHERE state = 'succeeded')
+FROM   refunds
+WHERE  payment_intent_id = $1 AND origin <> 'referral_cashback'`
+
+func (q *Queries) CountShopPaymentOpenRefunds(ctx context.Context, paymentIntentID uuid.UUID) (pending, succeeded int64, err error) {
+	err = q.db.QueryRow(ctx, countShopPaymentOpenRefunds, paymentIntentID).Scan(&pending, &succeeded)
+	return pending, succeeded, err
+}
+
 const sumShopPaymentCashback = `-- name: SumShopPaymentCashback :one
 SELECT COALESCE(sum(amount), 0)::bigint
 FROM   refunds

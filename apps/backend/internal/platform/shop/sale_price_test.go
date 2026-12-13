@@ -68,19 +68,39 @@ func TestPriceAt(t *testing.T) {
 	if got := PriceAt(v, []Sale{percentage}, now).PriceMinor; got != 7839866231326559435 {
 		t.Fatalf("price at int64 limit = %d", got)
 	}
+	v.PriceMinor = 1
+	if got := PriceAt(v, []Sale{percentage}, now); got.PriceMinor != 1 || got.Sale != nil {
+		t.Fatalf("percent sale at minimum price = %+v; want ordinary price of 1", got)
+	}
+	v.PriceMinor = 2
+	percent = 90
+	if got := PriceAt(v, []Sale{percentage}, now); got.PriceMinor != 1 || got.Sale == nil {
+		t.Fatalf("discounted price at minimum = %+v; want sale price of 1", got)
+	}
 }
 
 func TestSalePricingMaxAge(t *testing.T) {
 	now := time.Now()
 	start := now.Add(12*time.Second + 900*time.Millisecond)
 	end := now.Add(time.Minute)
-	pricing := SalePricing{ServerNow: now, Sales: []Sale{{SaleInput: SaleInput{StartsAt: &start, EndsAt: &end}}}}
+	earlier := now.Add(time.Second)
+	pricing := SalePricing{ServerNow: now, Sales: []Sale{
+		{State: "published", SaleInput: SaleInput{StartsAt: &start, EndsAt: &end}},
+		{State: "stopped", SaleInput: SaleInput{StartsAt: &earlier, EndsAt: &start}},
+	}}
+	if got := pricing.NextPriceChangeAt(); got == nil || !got.Equal(start) {
+		t.Fatalf("boundary = %v; want %v", got, start)
+	}
 	if got := pricing.MaxAge(0); got != 12 {
 		t.Fatalf("cache age = %d; want 12", got)
 	}
 	pricing.ServerNow = end.Add(-500 * time.Millisecond)
 	if got := pricing.MaxAge(700 * time.Millisecond); got != 0 {
 		t.Fatalf("cache age immediately before end = %d; want 0", got)
+	}
+	pricing.ServerNow = end
+	if got := pricing.NextPriceChangeAt(); got != nil {
+		t.Fatalf("boundary at end = %v; want none", got)
 	}
 }
 

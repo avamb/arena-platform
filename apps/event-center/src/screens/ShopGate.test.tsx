@@ -45,7 +45,7 @@ function Inside({ mode }: { mode: ShopMode }) {
 
 async function mount(mode: ShopMode, at: string) {
   const rootRoute = createRootRoute({ component: () => <Inside mode={mode} /> });
-  const paths = ["/o/$orgId/shop/products", "/o/$orgId/shop/orders", "/o/$orgId/shop/orders/$orderId", "/o/$orgId/shop/settings"];
+  const paths = ["/o/$orgId/shop/products", "/o/$orgId/shop/orders", "/o/$orgId/shop/orders/$orderId", "/o/$orgId/shop/settings", "/o/$orgId/shop/sales"];
   const routes = paths.map((path) => createRoute({ getParentRoute: () => rootRoute, path }));
   const router = createRouter({ routeTree: rootRoute.addChildren(routes), history: createMemoryHistory({ initialEntries: [at] }) });
   const el = document.createElement("div");
@@ -73,16 +73,16 @@ describe("the shop gate", () => {
     expect(byId(el, "shop-nav")).toBeNull();
   });
 
-  it("lets the full shop through, with products, orders and settings in the nav", async () => {
+  it("lets the full shop through, with products, orders, sales and settings in the nav", async () => {
     const { el, router } = await mount("full", `/o/${ORG}/shop/settings`);
     expect(byId(el, "inside").textContent).toBe(`/o/${ORG}/shop/settings`);
     expect(byId(el, "shop-orders-only")).toBeNull();
-    for (const id of ["shop-nav-products", "shop-nav-orders", "shop-nav-settings"]) expect(byId(el, id), id).not.toBeNull();
+    for (const id of ["shop-nav-products", "shop-nav-orders", "shop-nav-settings", "shop-nav-sales"]) expect(byId(el, id), id).not.toBeNull();
     expect(router.state.location.pathname).toBe(`/o/${ORG}/shop/settings`);
   });
 
-  it("in orders-only mode sends the catalog and the settings to the orders", async () => {
-    for (const at of [`/o/${ORG}/shop/products`, `/o/${ORG}/shop/settings`]) {
+  it("in orders-only mode sends the catalog, sales and settings to the orders", async () => {
+    for (const at of [`/o/${ORG}/shop/products`, `/o/${ORG}/shop/settings`, `/o/${ORG}/shop/sales`]) {
       const { el, router } = await mount("orders_only", at);
       expect(router.state.location.pathname, at).toBe(`/o/${ORG}/shop/orders`);
       expect(byId(el, "inside").textContent).toBe(`/o/${ORG}/shop/orders`);
@@ -99,5 +99,6 @@ describe("the shop gate", () => {
     expect(byId(el, "shop-nav-orders")).not.toBeNull();
     expect(byId(el, "shop-nav-products")).toBeNull();
     expect(byId(el, "shop-nav-settings")).toBeNull();
+    expect(byId(el, "shop-nav-sales")).toBeNull();
   });
 });

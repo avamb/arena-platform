@@ -76,6 +76,7 @@ interface SaleAnnouncement {
 export interface SaleClock {
   serverMs: number;
   receivedAt: number;
+  nextPriceChangeMs?: number;
 }
 
 export interface ShopVariant {
@@ -284,6 +285,7 @@ interface WireSettings {
 }
 interface WireCatalog {
   server_now?: string;
+  next_price_change_at?: string | null;
   sale_announcement?: SaleAnnouncement | null;
   org?: { slug: string; name: string; shop_domain?: string | null; captcha_site_key?: string | null };
   captcha_site_key?: string | null;
@@ -440,16 +442,18 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
   };
 }
 
-function saleClock(serverNow: string | undefined): SaleClock | undefined {
+function saleClock(serverNow: string | undefined, nextPriceChangeAt?: string | null, receivedAt = performance.now()): SaleClock | undefined {
   const serverMs = Date.parse(serverNow ?? '');
-  if (Number.isFinite(serverMs)) return { serverMs, receivedAt: performance.now() };
+  if (!Number.isFinite(serverMs)) return undefined;
+  const boundary = Date.parse(nextPriceChangeAt ?? '');
+  return { serverMs, receivedAt, nextPriceChangeMs: Number.isFinite(boundary) ? boundary : undefined };
 }
 
-export function normalizeCatalog(c: WireCatalog): ShopData {
+export function normalizeCatalog(c: WireCatalog, receivedAt?: number): ShopData {
   const s = c.settings;
   const links = c.pages ?? [];
   return {
-    saleClock: saleClock(c.server_now),
+    saleClock: saleClock(c.server_now, c.next_price_change_at, receivedAt),
     saleAnnouncement: c.sale_announcement,
     settings: {
       currency: s.currency,
@@ -503,10 +507,10 @@ export async function getProduct(orgSlug: string, slug: string): Promise<ShopPro
 }
 
 export async function getSale(orgSlug: string, slug: string): Promise<ShopSale> {
-  const { products, server_now, ...sale } = await request<
-    Omit<ShopSale, 'products' | 'saleClock'> & { products: WireProduct[]; server_now: string }
+  const { products, server_now, next_price_change_at, ...sale } = await request<
+    Omit<ShopSale, 'products' | 'saleClock'> & { products: WireProduct[]; server_now: string; next_price_change_at?: string | null }
   >(`/v1/public/shop/${seg(orgSlug)}/sales/${seg(slug)}`, { cache: 'no-store' });
-  return { ...sale, products: products.map(normalizeProduct), saleClock: saleClock(server_now) };
+  return { ...sale, products: products.map(normalizeProduct), saleClock: saleClock(server_now, next_price_change_at) };
 }
 
 // One request carries every page of the shop, so keep the answer for the life
@@ -541,7 +545,7 @@ export function resolveHost(host: string): Promise<{ org_slug: string }> {
 interface BootPrefetch {
   host: string;
   slug: Promise<string | null>;
-  catalog: Promise<Response | null>;
+  catalog: Promise<{ response: Response; receivedAt: number } | null>;
 }
 
 export async function takePrefetch(host: string): Promise<{ slug: string; shop: Promise<ShopData> } | null> {
@@ -553,7 +557,9 @@ export async function takePrefetch(host: string): Promise<{ slug: string; shop: 
   if (!slug) return null;
   const shop = p.catalog
     .catch(() => null)
-    .then((res) => (res ? readAnswer<WireCatalog>(res).then(normalizeCatalog) : getShop(slug)));
+    .then((result) => (result
+      ? readAnswer<WireCatalog>(result.response).then((catalog) => normalizeCatalog(catalog, result.receivedAt))
+      : getShop(slug, true)));
   return { slug, shop };
 }
 

@@ -333,6 +333,9 @@ func (s *Service) handOverTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 		}
 		return q.SetShopOrderTracking(ctx, o.ID, *tracking)
 	}
+	if err := requireNoRefundHold(ctx, q, o); err != nil {
+		return gen.ShopOrderRow{}, err
+	}
 	if o.Status == StatusManualReview {
 		if reviewReasonIs(o, ReviewPaymentUnconfirmed) {
 			// Parked because its PAYMENT waits for a human (an amount

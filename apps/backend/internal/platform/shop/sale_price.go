@@ -97,7 +97,7 @@ func (s Sale) offer(regular int64, item SaleItem) int64 {
 	case "percent":
 		if s.Percent != nil && *s.Percent >= 1 && *s.Percent <= 90 {
 			factor := 100 - int64(*s.Percent)
-			return regular/100*factor + regular%100*factor/100
+			return max(1, regular/100*factor+regular%100*factor/100)
 		}
 	case "fixed_price":
 		if item.PriceMinor != nil && *item.PriceMinor >= 0 {
@@ -171,16 +171,28 @@ func (p SalePricing) Announcement() *Sale {
 	return next
 }
 
+// NextPriceChangeAt returns the nearest future start or end of a published sale.
+func (p SalePricing) NextPriceChangeAt() *time.Time {
+	var next *time.Time
+	for _, sale := range p.Sales {
+		if sale.State != "published" {
+			continue
+		}
+		for _, boundary := range []*time.Time{sale.StartsAt, sale.EndsAt} {
+			if boundary != nil && boundary.After(p.ServerNow) && (next == nil || boundary.Before(*next)) {
+				next = boundary
+			}
+		}
+	}
+	return next
+}
+
 // MaxAge returns whole seconds to the next published price boundary, capped
 // at the storefront's default lifetime.
 func (p SalePricing) MaxAge(elapsed time.Duration) int {
 	age := 30 * time.Second
-	for _, sale := range p.Sales {
-		for _, boundary := range []*time.Time{sale.StartsAt, sale.EndsAt} {
-			if boundary != nil && boundary.After(p.ServerNow) {
-				age = min(age, max(0, boundary.Sub(p.ServerNow)-elapsed))
-			}
-		}
+	if next := p.NextPriceChangeAt(); next != nil {
+		age = min(age, max(0, next.Sub(p.ServerNow)-elapsed))
 	}
 	return int(age / time.Second)
 }

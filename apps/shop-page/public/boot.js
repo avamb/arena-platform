@@ -22,8 +22,8 @@
     }
     var meta = document.querySelector('meta[name="arena-api-base"]');
     var api = ((meta && meta.getAttribute('content')) || '').replace(/\/+$/, '');
-    var get = function (path) {
-      return fetch(api + path, { headers: { Accept: 'application/json' } });
+    var get = function (path, cache) {
+      return fetch(api + path, { headers: { Accept: 'application/json' }, cache: cache });
     };
     var cached = null;
     try {
@@ -40,7 +40,11 @@
           .then(function (b) { return (b && b.org_slug) || null; });
     slug = slug.catch(function () { return null; });
     var catalog = slug
-      .then(function (s) { return s ? get('/v1/public/shop/' + encodeURIComponent(s)) : null; })
+      .then(function (s) {
+        return s ? get('/v1/public/shop/' + encodeURIComponent(s), 'no-store').then(function (response) {
+          return { response: response, receivedAt: performance.now() };
+        }) : null;
+      })
       .catch(function () { return null; });
     window.__arenaShopPrefetch = { host: host, slug: slug, catalog: catalog };
   } catch (e) {

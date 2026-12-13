@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 func shopSaleNow(t *testing.T, f *shopFixture) time.Time {
@@ -172,6 +174,10 @@ func TestShopRefundKeepsDeliveryOnlyAfterShipping(t *testing.T) {
 		if code, out, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+o.ID.String()+"/ship"), f.ownerA, `{}`); code != http.StatusOK {
 			t.Fatalf("ship = %d %v", code, out)
 		}
+		flat := fmt.Sprintf(`{"payment_intent_id":%q,"amount":4501,"currency":"ILS"}`, o.PaymentIntentID.String())
+		if code, out, _ := f.do(http.MethodPost, "/v1/refunds", f.ownerA, flat); code != http.StatusConflict || shopErrCode(out) != "refund.amount_exceeds_refundable" {
+			t.Fatalf("flat refund over the goods of a shipped order = %d %v", code, out)
+		}
 		code, out := refund(o.ID, `{"amount_minor":4501}`)
 		if code != http.StatusUnprocessableEntity || shopErrCode(out) != "shop.invalid_refund_amount" {
 			t.Fatalf("refund over the goods of a shipped order = %d %v", code, out)
@@ -259,6 +265,45 @@ func TestShopRefundKeepsDeliveryOnlyAfterShipping(t *testing.T) {
 	})
 }
 
+func TestShopRefundBlocksFulfilmentUntilSettled(t *testing.T) {
+	f := newShopFixture(t)
+	f.stripe.refundHandler = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"re_pending_%s","status":"pending"}`, uuid.NewString()[:8])
+	}
+	_, variant := f.openShop(4500, 1)
+	o := f.lateParked(variant)
+	path := f.orgPath(f.orgA, "/orders/"+o.ID.String())
+	code, out, _ := f.do(http.MethodPost, path+"/resolve", f.ownerA, `{"action":"refund_and_cancel"}`)
+	if code != http.StatusOK {
+		t.Fatalf("start refund = %d %v", code, out)
+	}
+	r := out["refund"].(map[string]any)
+	if r["state"] != "provider_pending" || r["amount"] != float64(o.Total) {
+		t.Fatalf("refund = %v; want pending for the full order total", r)
+	}
+	refundID := uuid.MustParse(r["id"].(string))
+	f.exec(`UPDATE shop_variants SET stock = stock + 1 WHERE id = $1`, variant)
+	stock := f.variant(variant).Stock
+	for _, state := range []string{"provider_pending", "approved"} {
+		f.exec(`UPDATE refunds SET state = $1 WHERE id = $2`, state, refundID)
+		for _, call := range []struct{ endpoint, body string }{
+			{"/resolve", `{"action":"fulfil"}`},
+			{"/fulfillment", `{"step":"handed_over"}`},
+			{"/ship", `{}`},
+		} {
+			code, out, _ := f.do(http.MethodPost, path+call.endpoint, f.ownerA, call.body)
+			if code != http.StatusConflict || shopErrCode(out) != "shop.refund_in_progress" {
+				t.Fatalf("%s with %s refund = %d %v; want 409 shop.refund_in_progress", call.endpoint, state, code, out)
+			}
+		}
+	}
+	row, err := f.q.GetShopOrder(context.Background(), o.ID, f.orgA)
+	if err != nil || row.ShippedAt != nil || row.Status != shop.StatusManualReview || f.variant(variant).Stock != stock {
+		t.Fatalf("order after refusal = %+v (%v), stock = %d; want review, no shipment and stock %d", row, err, f.variant(variant).Stock, stock)
+	}
+}
+
 func TestShopSalePublicPageLifecycle(t *testing.T) {
 	f := newShopModuleEnv(t)
 	product, _ := f.openShop(2500, 5)
@@ -270,6 +315,15 @@ func TestShopSalePublicPageLifecycle(t *testing.T) {
 		t.Fatalf("draft public page = %d %v", code, out)
 	}
 	publishShopSale(t, f.shopFixture, id)
+	catalogPath := "/v1/public/shop/" + f.orgASlug
+	for _, path := range []string{catalogPath, publicPath} {
+		code, out, _ := f.do(http.MethodGet, path, "", "")
+		boundary, ok := out["next_price_change_at"].(string)
+		parsed, err := time.Parse(time.RFC3339Nano, boundary)
+		if code != http.StatusOK || !ok || err != nil || !parsed.Equal(now.Add(time.Hour)) {
+			t.Fatalf("%s: boundary = %q, HTTP %d; want %v", path, boundary, code, now.Add(time.Hour))
+		}
+	}
 	checkPage := func(status string, wantPrice float64, wantProducts int) {
 		t.Helper()
 		code, page, _ := f.do(http.MethodGet, publicPath, "", "")
