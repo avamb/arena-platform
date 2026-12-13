@@ -17068,6 +17068,9 @@ components:
       required: [tiers]
       description: List-ticket-tiers response envelope.
       properties:
+        chain_read_ok:
+          type: boolean
+          description: Whether the server read the session's category chain links successfully.
         tiers:
           type: array
           description: Ticket tiers for the session, ordered by sort_order.
@@ -29777,7 +29780,7 @@ components:
           description: "The owner user."
         owner_created:
           type: boolean
-          description: "True when a new account was created and a set-password e-mail queued."
+          description: "True when a set-password e-mail was queued for the owner: a new account was created, or an existing account that was never used (unconfirmed e-mail, no membership, no Telegram link) got a new random password."
         closed_duplicates:
           type: integer
           description: "Other open applications of the same e-mail that were closed."
@@ -33016,6 +33019,9 @@ components:
           description: The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out.
           items:
             $ref: "#/components/schemas/ShopOrderEvent"
+        refund_hold:
+          type: string
+          description: "Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A \"Refer a friend\" cashback never counts, and a paid order with a settled partial refund ships. Only the answers about one order carry it; the list leaves it out."
         staff_note:
           allOf:
             - $ref: "#/components/schemas/ShopStaffNote"
@@ -33439,7 +33445,7 @@ components:
       properties:
         outcome:
           type: string
-          description: "`applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step) or `closed` (refunded or cancelled: do not ship, the card has no buttons)."
+          description: "`applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step), `closed` (refunded or cancelled: do not ship, the card has no buttons) or `refund_hold` (a refund keeps the goods on the shelf: a refund in progress, or part of the money of an order waiting for a check already went back; do not ship, nothing changed)."
         fulfillment_step:
           type: [string, "null"]
           description: The step now.
@@ -35699,7 +35705,10 @@ paths:
         The email is normalised (lowercased, trimmed) before storage.
         On success a verification email is dispatched (outbox pattern) and the
         caller receives the new user_id, normalised email, and a message asking
-        them to check their inbox. Requires no authentication.
+        them to check their inbox. An address that already has an account gets
+        the same 201 answer (a random user_id, the normalised email, the current
+        time); nothing is written and no letter is sent. Requests are limited
+        per client address and per e-mail address. Requires no authentication.
       tags: [v1, auth]
       requestBody:
         required: true
@@ -35709,7 +35718,7 @@ paths:
               $ref: "#/components/schemas/AuthRegisterRequest"
       responses:
         "201":
-          description: User created — verification email dispatched
+          description: Request accepted — a verification email is dispatched for a new account
           content:
             application/json:
               schema:
@@ -35720,8 +35729,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
-        "409":
-          description: Email address is already registered
+        "429":
+          description: Too many requests from this client address or for this e-mail address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
           content:
             application/json:
               schema:
@@ -37010,6 +37019,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many requests from this client address or for this e-mail address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: Database pool not available
           content:
@@ -37023,9 +37038,11 @@ paths:
       summary: Confirm password reset with a one-time token
       description: |
         Accepts a valid, unexpired, single-use reset token and a new password.
-        Updates the user's password hash and marks the token as used. Returns
-        410 Gone when the token has already been consumed or has expired.
-        No Authorization header required.
+        Updates the user's password hash, marks the token as used and, when
+        the account's e-mail address was not confirmed yet, confirms it.
+        Returns 410 Gone when the token has already been consumed or has
+        expired. Requests are limited per client address. No Authorization
+        header required.
       tags: [v1, auth]
       requestBody:
         required: true
@@ -37054,6 +37071,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "410":
           description: Token already used or expired
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
           content:
             application/json:
               schema:
@@ -37097,6 +37120,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: Token not found or already used
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
           content:
             application/json:
               schema:
@@ -54082,6 +54111,9 @@ paths:
         Soft-deletes a ticket tier (sets `deleted_at = now()`) and writes a
         `v1.tier.delete` audit event inside the same transaction. Requires
         JWT + the `tier.delete` permission.
+        By default, deleting a general-admission category also removes its
+        free places. Use `empty_only=true` to require an empty category
+        outside any category chain.
       tags: [v1]
       security:
         - bearerAuth: []
@@ -54114,6 +54146,12 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: empty_only
+          in: query
+          description: Require the category to have no places and no incoming or outgoing category chain link.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Ticket tier soft-deleted; audit event written.
@@ -54121,6 +54159,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TicketTierDeleteResponse"
+        "400":
+          description: Invalid value for the empty_only parameter (`tier.invalid_empty_only`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "401":
           description: Missing or invalid JWT.
           content:
@@ -54145,7 +54189,8 @@ paths:
             `tier.in_use` (it still holds or has sold places, or has an
             active ticket — close it instead of deleting it),
             `tier.seated_category` (its places come from the
-            seating-plan geometry).
+            seating-plan geometry), `tier.not_empty` (the `empty_only`
+            request found free places or a category chain link).
           content:
             application/json:
               schema:
@@ -73355,6 +73400,11 @@ paths:
           in: query
           required: false
           schema: { type: string, format: uuid }
+        - name: review_hold
+          description: When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400.
+          in: query
+          required: false
+          schema: { type: boolean }
       responses:
         "200":
           description: Paginated list of tickets across all tenants.
@@ -73377,11 +73427,14 @@ paths:
                         category: { type: [string, "null"], description: "Ticket tier display name, null for an untiered/GA ticket." }
                         order_system_id: { type: [integer, "null"], format: int64, description: "orders.system_id, the site-visible order number." }
                         barcode: { type: string, description: "EAN-13 credential, or the derived platform code when none was issued yet." }
+                        review_hold: { type: boolean, description: "True while the ticket is parked for review." }
+                        review_hold_reason: { type: [string, "null"], description: "Why the ticket is parked for review, null when not held." }
                   total: { type: integer }
         "400":
           description: |
             `superadmin.invalid_event_id` / `superadmin.invalid_session_id` -
-            event_id or session_id is not a valid UUID.
+            event_id or session_id is not a valid UUID;
+            `superadmin.invalid_review_hold` - review_hold is not `true`.
           content:
             application/json:
               schema:
@@ -86025,7 +86078,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund blocks shipping (`shop.refund_in_progress`, `shop.partial_refund_review`).
+          description: The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund keeps its goods on the shelf (`shop.refund_in_progress`, or `shop.partial_refund_review` for a `manual_review` order of which part of the money already went back; see `refund_hold`).
           content:
             application/json:
               schema:
@@ -86126,7 +86179,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: "The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund blocks `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`)."
+          description: "The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), or a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund keeps the goods on the shelf at `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`; see `refund_hold`)."
           content:
             application/json:
               schema:
@@ -86429,7 +86482,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund blocks fulfilment (`shop.refund_in_progress`, `shop.partial_refund_review`), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`).
+          description: The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund of the order is still in progress (`shop.refund_in_progress`), part of the money already went back (`shop.partial_refund_review`, refund the rest or review the order), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`).
           content:
             application/json:
               schema:

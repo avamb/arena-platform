@@ -21,6 +21,7 @@ import {
   buildAddMemberBody,
   botInviteRoleFor,
   buildBotInviteBody,
+  botNoticeGoneAfterRevoke,
   parseBotInviteLocale,
   BOT_INVITE_LANGUAGES,
   inviteChannels,
@@ -1000,6 +1001,18 @@ describe("Telegram bot invitation helpers", () => {
     });
     expect(buildBotInviteBody("a@b.test", "owner", "en").locale).toBe("en");
     expect(buildBotInviteBody("a@b.test", "owner", "es").locale).toBe("es");
+  });
+
+  it("drops the invitation notice when its member is revoked and no other membership of that e-mail remains", () => {
+    const notice = { ok: true, email: "Vera@Example.com", role: "organizer", link: null };
+    expect(botNoticeGoneAfterRevoke(notice, "vera@example.com", [])).toBe(true);
+    expect(botNoticeGoneAfterRevoke(notice, "vera@example.com", ["other@example.com", undefined])).toBe(true);
+    // Another active membership of the same person keeps the invitation.
+    expect(botNoticeGoneAfterRevoke(notice, "vera@example.com", ["VERA@example.com"])).toBe(false);
+    // Another person's revocation, or a row without an e-mail, changes nothing.
+    expect(botNoticeGoneAfterRevoke(notice, "other@example.com", [])).toBe(false);
+    expect(botNoticeGoneAfterRevoke(notice, undefined, [])).toBe(false);
+    expect(botNoticeGoneAfterRevoke(null, "vera@example.com", [])).toBe(false);
   });
 
   it("reads the invitation language from a select value", () => {

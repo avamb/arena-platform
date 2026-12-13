@@ -202,6 +202,8 @@ type runner struct {
 
 	mu         sync.Mutex
 	failCounts map[string]int
+	// unresolved names checks whose "resolved" message is still to be sent.
+	unresolved map[string]bool
 }
 
 // NewHandler returns the handler for job_type=JobType. Its signature
@@ -244,6 +246,7 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 		},
 		heartbeatHourUTC: opts.HeartbeatHourUTC,
 		failCounts:       map[string]int{},
+		unresolved:       map[string]bool{},
 	}
 
 	return func(ctx context.Context, _ []byte) error {
@@ -278,6 +281,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"refunds_feed", r.checkRefundsFeed},
 		{"heartbeat", r.checkHeartbeat},
 	}
+	r.engine.BeginPass()
 	for _, c := range checks {
 		r.runOne(ctx, c.name, c.run)
 	}
@@ -304,6 +308,7 @@ func (r *runner) recordFailure(ctx context.Context, name string, err error) {
 
 	r.mu.Lock()
 	r.failCounts[name]++
+	delete(r.unresolved, name)
 	n := r.failCounts[name]
 	r.mu.Unlock()
 
@@ -324,12 +329,20 @@ func (r *runner) recordFailure(ctx context.Context, name string, err error) {
 
 func (r *runner) recordSuccess(ctx context.Context, name string) {
 	r.mu.Lock()
-	hadAlerted := r.failCounts[name] >= checkFailureAlertThreshold
+	hadAlerted := r.failCounts[name] >= checkFailureAlertThreshold || r.unresolved[name]
 	r.failCounts[name] = 0
 	r.mu.Unlock()
 
-	if hadAlerted {
-		_ = r.engine.Resolve(ctx, fpWatchdogSelfCheck+":"+name, fmt.Sprintf("watchdog check %q failing", name))
+	if !hadAlerted {
+		return
+	}
+	done, err := r.engine.resolve(ctx, fpWatchdogSelfCheck+":"+name, fmt.Sprintf("watchdog check %q failing", name))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if done && err == nil {
+		delete(r.unresolved, name)
+	} else {
+		r.unresolved[name] = true
 	}
 }
 

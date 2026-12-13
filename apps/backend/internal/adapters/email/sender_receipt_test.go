@@ -3,9 +3,11 @@ package email
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeSMTP is a one-connection SMTP server that answers DATA with reply and
@@ -19,6 +21,7 @@ func fakeSMTP(t *testing.T, reply string) (addr string, got <-chan string) {
 	t.Cleanup(func() { _ = ln.Close() })
 	out := make(chan string, 1)
 	go func() {
+		defer close(out)
 		conn, err := ln.Accept()
 		if err != nil {
 			return
@@ -38,6 +41,9 @@ func fakeSMTP(t *testing.T, reply string) (addr string, got <-chan string) {
 				if line == ".\r\n" {
 					inData = false
 					out <- body.String()
+					if reply == "" {
+						return
+					}
 					w(reply)
 					continue
 				}
@@ -101,6 +107,78 @@ func TestSMTPSender_RefusedDataIsAnError(t *testing.T) {
 	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
 	if err := s.Send(context.Background(), Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}); err == nil {
 		t.Fatal("a 554 reply to DATA must fail the send")
+	}
+}
+
+func TestSMTPSender_HandoffCanStopDataTransfer(t *testing.T) {
+	addr, got := fakeSMTP(t, "250 OK")
+	host, port, _ := net.SplitHostPort(addr)
+	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
+	refused := errors.New("record unavailable")
+	_, err := SendWithReceiptBeforeHandoff(context.Background(), s,
+		Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}, func() error { return refused })
+	if !errors.Is(err, refused) {
+		t.Fatalf("send error = %v, want handoff error", err)
+	}
+	if _, complete := <-got; complete {
+		t.Fatal("relay received the completed SMTP message")
+	}
+}
+
+func TestSMTPSender_DisconnectAfterDataIsAnError(t *testing.T) {
+	addr, got := fakeSMTP(t, "")
+	host, port, _ := net.SplitHostPort(addr)
+	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
+	if err := s.Send(context.Background(), Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}); err == nil {
+		t.Fatal("a disconnect before the final DATA reply must fail the send")
+	}
+	if _, complete := <-got; !complete {
+		t.Fatal("relay did not receive the completed SMTP message")
+	}
+}
+
+func TestSMTPSender_DeadlineWhileReadingGreeting(t *testing.T) {
+	for _, implicitTLS := range []bool{false, true} {
+		name := "starttls"
+		if implicitTLS {
+			name = "implicit-tls"
+		}
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			stop := make(chan struct{})
+			defer close(stop)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				<-stop
+			}()
+
+			host, port, _ := net.SplitHostPort(ln.Addr().String())
+			s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com", UseTLS: implicitTLS})
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, err := SendWithReceiptBeforeHandoff(ctx, s, Message{To: "buyer@example.com"}, func() error { return nil })
+				result <- err
+			}()
+			select {
+			case err := <-result:
+				var timeout net.Error
+				if !errors.As(err, &timeout) || !timeout.Timeout() {
+					t.Fatalf("send error = %v, want a timeout", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("SMTP session exceeded its deadline")
+			}
+		})
 	}
 }
 

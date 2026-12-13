@@ -136,7 +136,7 @@ log "pg_restore complete"
 log ""
 log "NOTE: After restore, run arena-migrate to ensure schema is current:"
 log "  docker run --rm -e DATABASE_URL=\$DATABASE_URL --entrypoint /app/arena-migrate \\"
-log "    your-registry/arena-api:latest up"
+log "    your-registry/arena-api:<SHA> up"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # STEP 4: Redis

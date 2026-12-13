@@ -1104,6 +1104,11 @@ export function updateTier(ref: TierRef, body: UpdateTicketTierRequest): Promise
   return call<TicketTierEnvelope>({ route: API.tierUpdate, params: tierParams(ref), body });
 }
 
+/** Removes a category with no places or chain links. */
+export function deleteTier(ref: TierRef): Promise<unknown> {
+  return call<unknown>({ route: API.tierDelete, params: tierParams(ref), query: { empty_only: "true" } });
+}
+
 /** The category's price windows, to find the one in force now. */
 export function fetchTierSchedule(ref: TierRef): Promise<TierPriceScheduleEnvelope> {
   return call<TierPriceScheduleEnvelope>({ route: API.tierSchedule, params: tierParams(ref) });

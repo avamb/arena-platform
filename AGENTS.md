@@ -305,6 +305,7 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Configuration is validated PER BINARY: every cmd//…
 * The event watcher's message tells the operator whi…
 * The outbox fan-out keeps per-leg state, a failing…
+* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat); issue_tickets has 20 attempts
 
 ### [Organization isolation, permissions and accounts](docs/agents/org-isolation-permissions.md)
 
@@ -334,6 +335,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A password-reset or invitation token is spent by O…
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
+* An existing account that was never used gets a NEW membership only with a fresh secret (accountclaim)
+* Register, password reset and e-mail verification are rate limited, and register never says an address is taken
 * A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
 * A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
@@ -389,6 +392,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * PayPlus (internal/adapters/payplus, spec 47 §3, do…
 * A buyer e-mail is checked by emailaddr.Valid befor…
 * The legacy webhook routes bind an event to the organization whose secret verified it
+* Under APP_ENV staging and production the legacy webhook routes refuse a delivery that no secret can verify
 * Wallet domains are registered in EACH organizer's Stripe account by arena (platform hosts + channel site domains, never CORS_ALLOWED_ORIGINS)
 * A prepared checkout has no buyer until Pay (prepare:true, POST .../buyer, plain carts only, unattached orders hidden)
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
@@ -484,6 +488,7 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * Every buyer letter outside an order (marketing con…
 * Letters and the e-ticket know 14 languages since spec 63 L-4; the 7 site languages ship only buyer kinds, parity test + glossary (docs/letter_translation_glossary.md)
 * In a letter the brand is ArenaSoldOut.com and nothing else; brand_guard_test.go scans…
+* Letters are queued in the issuance transaction; a failure rolls the issuance back
 
 ### [Seating, GA inventory and holds](docs/agents/seating-ga-inventory.md)
 
@@ -520,6 +525,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
 
@@ -765,6 +771,7 @@ The organizer's shop: checkout, stock, orders, letters, courier, Shopify import,
 * Shop delivery steps and the sales bot receiver (sp…
 * The Shopify order import reports a known order that differs in the file as a conflict
 * The storefront cannot answer 404 for a missing product or page handle
+* No goods leave the shelf while a refund of the order is not settled (409 shop.refund_in_progress / shop.partial_refund_review, refund_hold on the order)
 * An event's shop offers are one list written whole (0239, If-Match, event.update + shop.read, feed block)
 
 ### [Refer a friend](docs/agents/referral.md)

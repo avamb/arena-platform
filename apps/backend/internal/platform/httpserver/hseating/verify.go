@@ -536,14 +536,7 @@ func (h *Handler) HandleVerifySeatingPlan(w http.ResponseWriter, r *http.Request
 		))
 		return
 	}
-	var geometry seating.Geometry
-	if err := json.Unmarshal(version.Geometry, &geometry); err != nil {
-		writeVerifyGeometryInvalid(w, r, seating.ValidationErrors{{
-			Code: "geometry_unreadable", Element: "geometry", Detail: err.Error(),
-		}})
-		return
-	}
-	if verrs := seating.ValidateForPlanType(geometry, plan.PlanType); len(verrs) > 0 {
+	if verrs := validateStoredGeometry(version.Geometry, plan.PlanType); len(verrs) > 0 {
 		writeVerifyGeometryInvalid(w, r, verrs)
 		return
 	}
@@ -761,6 +754,19 @@ func (h *Handler) logVerifyErr(msg string, err error) {
 		err = errors.New("no row changed")
 	}
 	h.logger.Error(msg, slog.String("error", err.Error()))
+}
+
+// validateStoredGeometry validates the geometry of an already stored plan
+// version. A colour rule born after the version was written must not block
+// verification of an old plan, so non-hex category colours are blanked first.
+func validateStoredGeometry(raw []byte, planType string) seating.ValidationErrors {
+	var geometry seating.Geometry
+	if err := json.Unmarshal(raw, &geometry); err != nil {
+		return seating.ValidationErrors{{
+			Code: "geometry_unreadable", Element: "geometry", Detail: err.Error(),
+		}}
+	}
+	return seating.ValidateForPlanType(seating.BlankNonHexColors(geometry), planType)
 }
 
 func writeVerifyGeometryInvalid(w http.ResponseWriter, r *http.Request, errs seating.ValidationErrors) {

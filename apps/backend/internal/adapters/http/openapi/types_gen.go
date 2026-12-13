@@ -5407,7 +5407,7 @@ type BotShopDeliveryAnswer struct {
 	// OrderNumber The order number.
 	OrderNumber int64 `json:"order_number"`
 
-	// Outcome `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step) or `closed` (refunded or cancelled: do not ship, the card has no buttons).
+	// Outcome `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step), `closed` (refunded or cancelled: do not ship, the card has no buttons) or `refund_hold` (a refund keeps the goods on the shelf: a refund in progress, or part of the money of an order waiting for a check already went back; do not ship, nothing changed).
 	Outcome string `json:"outcome"`
 }
 
@@ -13688,7 +13688,7 @@ type OnboardingApproveResponse struct {
 	// OrgSlug Its public slug.
 	OrgSlug string `json:"org_slug"`
 
-	// OwnerCreated True when a new account was created and a set-password e-mail queued.
+	// OwnerCreated True when a set-password e-mail was queued for the owner: a new account was created, or an existing account that was never used (unconfirmed e-mail, no membership, no Telegram link) got a new random password.
 	OwnerCreated bool `json:"owner_created"`
 
 	// OwnerId The owner user.
@@ -23136,6 +23136,9 @@ type ShopOrder struct {
 	// Payment The payment, or null when the order has none.
 	Payment *ShopOrderPayment `json:"payment"`
 
+	// RefundHold Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund ships. Only the answers about one order carry it; the list leaves it out.
+	RefundHold *string `json:"refund_hold,omitempty"`
+
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
 	RefundedMinor int64 `json:"refunded_minor"`
 
@@ -25723,6 +25726,9 @@ type TicketTierItemPricingMode string
 
 // TicketTierListResponse List-ticket-tiers response envelope.
 type TicketTierListResponse struct {
+	// ChainReadOk Whether the server read the session's category chain links successfully.
+	ChainReadOk *bool `json:"chain_read_ok,omitempty"`
+
 	// Tiers Ticket tiers for the session, ordered by sort_order.
 	Tiers []TicketTierItem `json:"tiers"`
 }
@@ -28199,6 +28205,9 @@ type SuperadminListTicketsParams struct {
 
 	// CheckoutSessionId Checkout session UUID.
 	CheckoutSessionId *openapi_types.UUID `form:"checkout_session_id,omitempty" json:"checkout_session_id,omitempty"`
+
+	// ReviewHold When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400.
+	ReviewHold *bool `form:"review_hold,omitempty" json:"review_hold,omitempty"`
 }
 
 // GetAdminTicketDeliveryParams defines parameters for GetAdminTicketDelivery.
@@ -28910,6 +28919,12 @@ type GetSessionMACSExportParamsDownload string
 
 // GetSessionMACSExportParamsTickets defines parameters for GetSessionMACSExport.
 type GetSessionMACSExportParamsTickets string
+
+// DeleteTicketTierParams defines parameters for DeleteTicketTier.
+type DeleteTicketTierParams struct {
+	// EmptyOnly Require the category to have no places and no incoming or outgoing category chain link.
+	EmptyOnly *bool `form:"empty_only,omitempty" json:"empty_only,omitempty"`
+}
 
 // ReplaceEventShopOffersParams defines parameters for ReplaceEventShopOffers.
 type ReplaceEventShopOffersParams struct {

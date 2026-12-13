@@ -36,7 +36,7 @@ var shopKeys = []string{
 	"bot.sh.fulfil_done", "bot.sh.refund_cancel_done", "bot.sh.refund_cancel_pending", "bot.sh.refund_cancel_review",
 	"bot.sh.refund_cancel_failed", "bot.sh.refund_nothing", "bot.sh.other_attempt", "bot.sh.menu_back_btn",
 	"bot.sh.menu_leave_refund", "bot.sh.menu_leave_maybe", "bot.sh.err_not_refundable", "bot.sh.err_out_of_stock",
-	"bot.sh.err_payment_unconfirmed", "bot.sh.err_not_resolvable", "bot.sh.err_not_in_review",
+	"bot.sh.err_payment_unconfirmed", "bot.sh.err_refund_in_progress", "bot.sh.err_partial_refund_review", "bot.sh.err_not_resolvable", "bot.sh.err_not_in_review",
 	"bot.sh.err_money_failed", "bot.sh.err_changed", "bot.sh.err_postal_required", "bot.sh.err_invalid_postal",
 	"bot.sh.err_too_long", "bot.sh.err_rate_limited", "bot.sh.err_no_email", "bot.sh.err_letter_unavailable",
 	"bot.sh.err_unavailable", "bot.sh.tab_failed", "bot.sh.empty_failed", "bot.sh.letter_delivered",

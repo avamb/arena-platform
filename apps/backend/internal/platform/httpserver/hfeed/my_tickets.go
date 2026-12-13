@@ -418,6 +418,28 @@ func (h *Handler) HandleMyTicketsPDF(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
+	// A cancelled or transferred ticket gets no PDF, even from its own owner.
+	// A review_hold is a flag on an active ticket and stays downloadable.
+	if h.ticketQueries != nil {
+		tk, tkErr := h.ticketQueries.GetTicketByID(r.Context(), ticketID)
+		if errors.Is(tkErr, pgx.ErrNoRows) {
+			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(
+				"my_tickets.ticket_not_found", "We cannot find this ticket.", r,
+			))
+			return
+		}
+		if tkErr != nil {
+			h.logger.Error("my_tickets: ticket status lookup failed", slog.String("error", tkErr.Error()))
+			httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+				"my_tickets.failed", "We could not process the request. Try again in a minute.", r,
+			))
+			return
+		}
+		if tk.Status != "active" {
+			writeTicketNotValid(w, r)
+			return
+		}
+	}
 	cred, err := h.credentialQueries.GetCredentialByTicketID(r.Context(), ticketID, "pdf")
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(

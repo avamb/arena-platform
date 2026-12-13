@@ -162,10 +162,18 @@ export function buildTierColorMap(categoryPrices: CategoryPrice[]): Map<string, 
   return map;
 }
 
-/** Normalize a hex color: ensure it has a `#` prefix and lowercase digits. */
-function normalizeColor(hex: string): string {
-  const s = hex.trim().replace(/^#/, '').toLowerCase();
-  return `#${s}`;
+/**
+ * Normalize a category colour. Only #rgb / #rrggbb is accepted (the backend
+ * stores #rrggbb only); anything else becomes FALLBACK_COLOR, so a colour can
+ * never carry characters into an SVG attribute.
+ */
+export function normalizeColor(hex: string): string {
+  const s = String(hex).trim().toLowerCase();
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+  if (!m) return FALLBACK_COLOR;
+  const d = m[1];
+  const full = d.length === 3 ? d[0] + d[0] + d[1] + d[1] + d[2] + d[2] : d;
+  return `#${full}`;
 }
 
 // ─── SVG builder ─────────────────────────────────────────────────────────────
@@ -265,9 +273,11 @@ export function buildSeatMapSVG(
       const tierId = cp?.tier_id ?? '';
       const priceLabel = buildPriceLabel(cat.index, categoryPrices);
       const capText = cat.capacity && cat.capacity > 0 ? `${cat.capacity} places` : 'general admission';
+      // The session's category name (legend, cart) wins over the plan's own.
+      const areaName = cp?.tier_name || cat.name;
       const labelText = priceLabel
-        ? `${cat.name} · ${capText} · ${priceLabel}`
-        : `${cat.name} · ${capText}`;
+        ? `${areaName} · ${capText} · ${priceLabel}`
+        : `${areaName} · ${capText}`;
       const ariaLabel = xmlAttr(labelText);
 
       // Centroid for label placement.

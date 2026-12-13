@@ -620,7 +620,10 @@ export interface paths {
          *     The email is normalised (lowercased, trimmed) before storage.
          *     On success a verification email is dispatched (outbox pattern) and the
          *     caller receives the new user_id, normalised email, and a message asking
-         *     them to check their inbox. Requires no authentication.
+         *     them to check their inbox. An address that already has an account gets
+         *     the same 201 answer (a random user_id, the normalised email, the current
+         *     time); nothing is written and no letter is sent. Requests are limited
+         *     per client address and per e-mail address. Requires no authentication.
          */
         post: operations["postV1AuthRegister"];
         delete?: never;
@@ -1310,9 +1313,11 @@ export interface paths {
         /**
          * Confirm password reset with a one-time token
          * @description Accepts a valid, unexpired, single-use reset token and a new password.
-         *     Updates the user's password hash and marks the token as used. Returns
-         *     410 Gone when the token has already been consumed or has expired.
-         *     No Authorization header required.
+         *     Updates the user's password hash, marks the token as used and, when
+         *     the account's e-mail address was not confirmed yet, confirms it.
+         *     Returns 410 Gone when the token has already been consumed or has
+         *     expired. Requests are limited per client address. No Authorization
+         *     header required.
          */
         post: operations["postV1AuthPasswordResetConfirm"];
         delete?: never;
@@ -6013,6 +6018,9 @@ export interface paths {
          * @description Soft-deletes a ticket tier (sets `deleted_at = now()`) and writes a
          *     `v1.tier.delete` audit event inside the same transaction. Requires
          *     JWT + the `tier.delete` permission.
+         *     By default, deleting a general-admission category also removes its
+         *     free places. Use `empty_only=true` to require an empty category
+         *     outside any category chain.
          */
         delete: operations["deleteTicketTier"];
         options?: never;
@@ -31138,6 +31146,8 @@ export interface components {
         };
         /** @description List-ticket-tiers response envelope. */
         TicketTierListResponse: {
+            /** @description Whether the server read the session's category chain links successfully. */
+            chain_read_ok?: boolean;
             /** @description Ticket tiers for the session, ordered by sort_order. */
             tiers: components["schemas"]["TicketTierItem"][];
         };
@@ -41609,7 +41619,7 @@ export interface components {
              * @description The owner user.
              */
             owner_id: string;
-            /** @description True when a new account was created and a set-password e-mail queued. */
+            /** @description True when a set-password e-mail was queued for the owner: a new account was created, or an existing account that was never used (unconfirmed e-mail, no membership, no Telegram link) got a new random password. */
             owner_created: boolean;
             /** @description Other open applications of the same e-mail that were closed. */
             closed_duplicates: number;
@@ -44366,6 +44376,8 @@ export interface components {
             fulfillment_step?: string | null;
             /** @description The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out. */
             events?: components["schemas"]["ShopOrderEvent"][];
+            /** @description Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund ships. Only the answers about one order carry it; the list leaves it out. */
+            refund_hold?: string;
             /** @description The internal note of the shop staff. Never shown to the buyer or on the storefront. */
             staff_note: components["schemas"]["ShopStaffNote"];
             /** @description The lines in order. */
@@ -44693,7 +44705,7 @@ export interface components {
         };
         /** @description What a press did and the card to show. */
         BotShopDeliveryAnswer: {
-            /** @description `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step) or `closed` (refunded or cancelled: do not ship, the card has no buttons). */
+            /** @description `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step), `closed` (refunded or cancelled: do not ship, the card has no buttons) or `refund_hold` (a refund keeps the goods on the shelf: a refund in progress, or part of the money of an order waiting for a check already went back; do not ship, nothing changed). */
             outcome: string;
             /** @description The step now. */
             fulfillment_step: string | null;
@@ -46715,7 +46727,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description User created — verification email dispatched */
+            /** @description Request accepted — a verification email is dispatched for a new account */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -46733,8 +46745,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Email address is already registered */
-            409: {
+            /** @description Too many requests from this client address or for this e-mail address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -47993,6 +48005,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Too many requests from this client address or for this e-mail address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Database pool not available */
             503: {
                 headers: {
@@ -48053,6 +48074,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Database pool not available */
             503: {
                 headers: {
@@ -48096,6 +48126,15 @@ export interface operations {
             };
             /** @description Token not found or already used */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66332,7 +66371,10 @@ export interface operations {
     };
     deleteTicketTier: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require the category to have no places and no incoming or outgoing category chain link. */
+                empty_only?: boolean;
+            };
             header?: never;
             path: {
                 /** @description UUIDv7 of the owning organization. */
@@ -66355,6 +66397,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketTierDeleteResponse"];
+                };
+            };
+            /** @description Invalid value for the empty_only parameter (`tier.invalid_empty_only`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Missing or invalid JWT. */
@@ -66389,7 +66440,8 @@ export interface operations {
              *     `tier.in_use` (it still holds or has sold places, or has an
              *     active ticket — close it instead of deleting it),
              *     `tier.seated_category` (its places come from the
-             *     seating-plan geometry).
+             *     seating-plan geometry), `tier.not_empty` (the `empty_only`
+             *     request found free places or a category chain link).
              */
             409: {
                 headers: {
@@ -85950,6 +86002,8 @@ export interface operations {
                 session_id?: string;
                 /** @description Checkout session UUID. */
                 checkout_session_id?: string;
+                /** @description When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400. */
+                review_hold?: boolean;
             };
             header?: never;
             path?: never;
@@ -85988,6 +86042,10 @@ export interface operations {
                             order_system_id?: number | null;
                             /** @description EAN-13 credential, or the derived platform code when none was issued yet. */
                             barcode?: string;
+                            /** @description True while the ticket is parked for review. */
+                            review_hold?: boolean;
+                            /** @description Why the ticket is parked for review, null when not held. */
+                            review_hold_reason?: string | null;
                         }[];
                         total?: number;
                     };
@@ -85995,7 +86053,8 @@ export interface operations {
             };
             /**
              * @description `superadmin.invalid_event_id` / `superadmin.invalid_session_id` -
-             *     event_id or session_id is not a valid UUID.
+             *     event_id or session_id is not a valid UUID;
+             *     `superadmin.invalid_review_hold` - review_hold is not `true`.
              */
             400: {
                 headers: {
@@ -99939,7 +99998,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund blocks shipping (`shop.refund_in_progress`, `shop.partial_refund_review`). */
+            /** @description The order is not paid, or it holds only digital or service goods and has nothing to ship (`shop.order_not_shippable`), or it is parked in `manual_review` and its goods are not free on the shelf (`shop.out_of_stock`, `details.items` lists the short lines), or it is parked in `manual_review` because its payment waits for a human and that payment has not succeeded (`shop.payment_unconfirmed`), or a refund keeps its goods on the shelf (`shop.refund_in_progress`, or `shop.partial_refund_review` for a `manual_review` order of which part of the money already went back; see `refund_hold`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -100040,7 +100099,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund blocks `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`). */
+            /** @description The step does not follow the current one (`shop.fulfillment_invalid_step`, `details.fulfillment_step` and `details.allowed`), the order was refunded, cancelled or expired: do not ship (`shop.fulfillment_order_closed`), it is not paid (`shop.fulfillment_order_unpaid`), it waits for a decision in `manual_review` and can only be handed over (`shop.fulfillment_order_in_review`), it has nothing to ship (`shop.order_not_shippable`), or a `manual_review` order's goods are not free (`shop.out_of_stock`) or its payment is not settled (`shop.payment_unconfirmed`), or a refund keeps the goods on the shelf at `handed_over` (`shop.refund_in_progress`, `shop.partial_refund_review`; see `refund_hold`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -100327,7 +100386,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund blocks fulfilment (`shop.refund_in_progress`, `shop.partial_refund_review`), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
+            /** @description The order is not in `manual_review` (`shop.order_not_in_review`), waits for its payment rather than its goods (`shop.order_not_resolvable`), the goods are still not free (`shop.out_of_stock`), the payment is not `succeeded` (`shop.payment_unconfirmed`), a refund of the order is still in progress (`shop.refund_in_progress`), part of the money already went back (`shop.partial_refund_review`, refund the rest or review the order), a refund refusal of `.../refund` (`shop.order_not_refundable`, `shop.nothing_to_refund`), or the `Idempotency-Key` was used for a different request (`shop.idempotency_key_reused`). */
             409: {
                 headers: {
                     [name: string]: unknown;

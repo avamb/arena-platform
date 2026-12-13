@@ -5,13 +5,14 @@
 // The letter row is written BEFORE the relay sees the message (its id goes
 // into the X-Mailin-custom header, which Brevo echoes on every webhook
 // event), marked sent with the relay's message id once accepted, and deleted
-// when the relay refuses. Recording is best effort: a database hiccup never
-// stops a letter from going out, it only leaves that letter without a status.
+// when the send returns an error and the letter is still unconfirmed.
+// Ticket delivery requires the record before handoff.
 package delivery
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
@@ -33,7 +34,7 @@ const acceptedRetryDelay = 500 * time.Millisecond
 
 // sendRecorded sends msg through sender and records it as letter l. db may
 // be nil (no recording). jobIDs are the delivery_jobs rows the letter
-// carries; they are linked to it once the relay accepted it. The subject,
+// carries; they are linked just before the relay can accept it. The subject,
 // the body hash and the attachment hashes are taken from msg itself, so the
 // stored record is exactly what went out (dispute evidence).
 func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, logger *slog.Logger,
@@ -61,12 +62,17 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 		})
 	}
 	var letterID uuid.UUID
+	if len(jobIDs) > 0 && (db == nil || l.OrgID == uuid.Nil || l.Recipient == "") {
+		return errors.New("delivery: missing context for ticket letter record")
+	}
 	if db != nil && l.OrgID != uuid.Nil && l.Recipient != "" {
-		l.DeliveryJobIDs = jobIDs
 		bctx, cancel := context.WithTimeout(ctx, letterRecordTimeout)
 		id, err := emailstatus.Begin(bctx, db, l)
 		cancel()
 		if err != nil {
+			if len(jobIDs) > 0 {
+				return err
+			}
 			logger.Warn("delivery: could not record the letter; sending without a delivery status",
 				slog.String("kind", l.Kind), slog.String("error", err.Error()))
 		} else {
@@ -75,7 +81,25 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 		}
 	}
 
-	receipt, err := email.SendWithReceipt(ctx, sender, msg)
+	var receipt email.Receipt
+	var err error
+	if len(jobIDs) == 0 {
+		receipt, err = email.SendWithReceipt(ctx, sender, msg)
+	} else {
+		receipt, err = email.SendWithReceiptBeforeHandoff(ctx, sender, msg, func() error {
+			hctx, cancel := context.WithTimeout(ctx, letterRecordTimeout)
+			defer cancel()
+			tag, err := db.Exec(hctx, `UPDATE delivery_jobs SET email_letter_id = $1
+				WHERE id = ANY($2) AND status = 'processing'`, letterID, jobIDs)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != int64(len(jobIDs)) {
+				return fmt.Errorf("delivery: linked %d of %d jobs to letter %s", tag.RowsAffected(), len(jobIDs), letterID)
+			}
+			return nil
+		})
+	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
 	defer cancel()
 	if err != nil {

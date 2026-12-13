@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/templates"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ticketreissue"
 )
@@ -40,22 +41,14 @@ func reissueDataFor(ctx context.Context, opts HandlerOptions, logger *slog.Logge
 	return d
 }
 
-// afterReissueLetter tells the reissue journal how the relay answered. A
-// failure only logs: the letter itself is already decided.
-func afterReissueLetter(ctx context.Context, opts HandlerOptions, logger *slog.Logger, members []*letterMember, recipient string, sent bool) {
-	if opts.DeliveryJobQueries == nil || len(members) == 0 {
-		return
+// afterReissueLetter tells the reissue journal how the relay answered.
+func afterReissueLetter(ctx context.Context, q *gen.Queries, logger *slog.Logger, ticketIDs []uuid.UUID, recipient string, sent bool) error {
+	if q == nil || len(ticketIDs) == 0 {
+		return nil
 	}
-	db, ok := opts.DeliveryJobQueries.DB().(ticketreissue.TxBeginner)
+	db, ok := q.DB().(ticketreissue.TxBeginner)
 	if !ok {
-		return
+		return nil
 	}
-	ids := make([]uuid.UUID, 0, len(members))
-	for _, m := range members {
-		ids = append(ids, m.ticketID)
-	}
-	if err := ticketreissue.AfterLetter(ctx, db, logger, ids, recipient, sent); err != nil {
-		logger.Error("delivery: reissue journal update failed after the letter",
-			slog.Bool("sent", sent), slog.String("error", err.Error()))
-	}
+	return ticketreissue.AfterLetter(ctx, db, logger, ticketIDs, recipient, sent)
 }

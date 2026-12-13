@@ -25,6 +25,7 @@
     applySelectionHighlights,
     buildCategoryColorMap,
     buildPriceLabel,
+    normalizeColor,
   } from '../lib/seatmap-render.js';
   import type { HoldDraw, SeatPulser } from '../lib/holdDraw.js';
   import { createSeatCard, seatCardModel, type SeatCard, type SeatCardInput } from '../lib/seat-card.js';
@@ -163,8 +164,9 @@
       sector: facts.sector,
       row: facts.row,
       seat: facts.seat,
-      category: cp?.name ?? null,
-      color: cp?.color ?? null,
+      // The session's category name (legend, cart) wins over the plan's own.
+      category: cp?.tier_name || cp?.name || null,
+      color: cp?.color ? normalizeColor(cp.color) : null,
       price: buildPriceLabel(facts.cat, categoryPrices),
       state,
       labels: { sector: t.seatcard_sector, row: t.seatcard_row, seat: t.seatcard_seat },

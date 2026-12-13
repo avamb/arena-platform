@@ -389,7 +389,7 @@ type Config struct {
 	WorkerConcurrency      int           `env:"WORKER_CONCURRENCY"        required:"false" default:"4"`
 	WorkerPollInterval     time.Duration `env:"WORKER_POLL_INTERVAL"      required:"false" default:"1s"`
 	WorkerJobTimeout       time.Duration `env:"WORKER_JOB_TIMEOUT"        required:"false" default:"5m"`
-	WorkerRetryBackoffBase time.Duration `env:"WORKER_RETRY_BACKOFF_BASE" required:"false" default:"2s"`
+	WorkerRetryBackoffBase time.Duration `env:"WORKER_RETRY_BACKOFF_BASE" required:"false" default:"10s"`
 	WorkerRetryBackoffMax  time.Duration `env:"WORKER_RETRY_BACKOFF_MAX"  required:"false" default:"10m"`
 	// BillingCollectSince is the date X of billing collection
 	// (internal/platform/billing/collect, BILLING_COLLECT_SINCE, RFC 3339):
@@ -1481,7 +1481,7 @@ func LoadFor(role Role) (*Config, error) {
 	}
 	cfg.WorkerJobTimeout = d
 
-	d, err = getenvDuration("WORKER_RETRY_BACKOFF_BASE", 2*time.Second, false)
+	d, err = getenvDuration("WORKER_RETRY_BACKOFF_BASE", 10*time.Second, false)
 	if err != nil {
 		parseErrs = append(parseErrs, err)
 	}

@@ -333,6 +333,7 @@ func (s *Service) handOverTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 		}
 		return q.SetShopOrderTracking(ctx, o.ID, *tracking)
 	}
+	// The caller holds the order's row lock (SetFulfillmentStep).
 	if err := requireNoRefundHold(ctx, q, o); err != nil {
 		return gen.ShopOrderRow{}, err
 	}
