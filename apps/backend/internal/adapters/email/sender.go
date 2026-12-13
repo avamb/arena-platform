@@ -339,7 +339,7 @@ func (s *SMTPSender) sendReceipt(ctx context.Context, msg Message, before func()
 		ServerName: s.cfg.Host,
 		MinVersion: tls.VersionTLS12,
 	}
-	var transport net.Conn = conn
+	transport := conn
 	if s.cfg.UseTLS {
 		transport = tls.Client(conn, tlsCfg)
 	}
