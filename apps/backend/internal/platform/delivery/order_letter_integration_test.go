@@ -18,6 +18,8 @@ import (
 	"mime/multipart"
 	"net/mail"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
 )
 
 // orderLetterSeed is the presentation fixture grown to a three-ticket order.
@@ -292,5 +295,174 @@ func TestOrderLetter_FailedSendReleasesEveryJob(t *testing.T) {
 	raw := runDeliveryWithPayload(ctx, t, pool, Payload{TicketID: seed.TicketIDs[0].String(), Locale: "en"})
 	if names := attachmentNames(t, raw); len(names) != 3 {
 		t.Fatalf("retry attachments = %v, want 3", names)
+	}
+}
+
+func TestOrderLetter_RetryOfClaimedGroup(t *testing.T) {
+	pool := presentationPool(t)
+	ctx := context.Background()
+	seed, cleanup := seedOrderOfThree(ctx, t, pool)
+	defer cleanup()
+
+	queries := gen.New(pool)
+	claimed, err := queries.ClaimPendingDeliveryJobsForOrder(ctx, seed.TicketIDs[0])
+	if err != nil || len(claimed) != len(seed.JobIDs) {
+		t.Fatalf("initial claim: %d rows, %v", len(claimed), err)
+	}
+	raw := runDeliveryWithPayload(ctx, t, pool, Payload{TicketID: seed.TicketIDs[1].String(), Locale: "en"})
+	if names := attachmentNames(t, raw); len(names) != len(seed.JobIDs) {
+		t.Fatalf("attachments = %v, want one per ticket", names)
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusSent {
+			t.Errorf("delivery job %s: %s, want sent", id, status)
+		}
+	}
+}
+
+type heldSender struct {
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *heldSender) Send(ctx context.Context, _ email.Message) error {
+	if s.calls.Add(1) == 1 {
+		close(s.started)
+	}
+	select {
+	case <-s.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestOrderLetter_ConcurrentWorkersShareHandoff(t *testing.T) {
+	pool := presentationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seed, cleanup := seedOrderOfThree(context.Background(), t, pool)
+	defer cleanup()
+
+	sender := &heldSender{started: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(sender.release) })
+	defer release()
+	q := gen.New(pool)
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
+	first, second := make(chan error, 1), make(chan error, 1)
+	a := mustJSON(t, Payload{TicketID: seed.TicketIDs[0].String(), Locale: "en"})
+	b := mustJSON(t, Payload{TicketID: seed.TicketIDs[1].String(), Locale: "en"})
+	go func() { first <- handler(ctx, a) }()
+	select {
+	case <-sender.started:
+	case err := <-first:
+		t.Fatalf("first worker ended before the handoff: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go func() { second <- handler(ctx, b) }()
+	select {
+	case err := <-second:
+		t.Fatalf("sibling finished while the handoff was still active: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release()
+	for _, result := range []chan error{first, second} {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count := sender.calls.Load(); count != 1 {
+		t.Fatalf("send count = %d, want 1", count)
+	}
+}
+
+func TestOrderLetter_RecordedHandoffIsSettledWithoutResending(t *testing.T) {
+	testRecordedHandoff(t, true, 0)
+}
+
+func TestOrderLetter_UnconfirmedHandoffIsSentAgain(t *testing.T) {
+	testRecordedHandoff(t, false, 1)
+}
+
+func testRecordedHandoff(t *testing.T, confirmed bool, wantSends int) {
+	t.Helper()
+	pool := presentationPool(t)
+	ctx := context.Background()
+	seed, cleanup := seedOrderOfThree(ctx, t, pool)
+	defer cleanup()
+
+	q := gen.New(pool)
+	if _, err := q.ClaimPendingDeliveryJobsForOrder(ctx, seed.TicketID); err != nil {
+		t.Fatal(err)
+	}
+	letterID, err := emailstatus.Begin(ctx, pool, emailstatus.NewLetter{
+		OrgID: seedOrgID(ctx, t, pool, seed.OrderID), OrderID: &seed.OrderID,
+		Kind: emailstatus.KindTicket, Recipient: seed.RecipientEmail, DeliveryJobIDs: seed.JobIDs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed {
+		if err := emailstatus.Accepted(ctx, pool, letterID, "", seed.JobIDs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender := &receiptSender{}
+	handler := NewHandler(HandlerOptions{TicketQueries: q, DeliveryJobQueries: q, Sender: sender, Logger: testLogger()})
+	body := mustJSON(t, Payload{TicketID: seed.TicketIDs[1].String(), Locale: "en"})
+	if err := handler(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler(ctx, body); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(sender.got); count != wantSends {
+		t.Fatalf("send count = %d, want %d", count, wantSends)
+	}
+	if wantSends > 0 && len(sender.got[0].Attachments) != len(seed.JobIDs) {
+		t.Fatalf("attachment count = %d, want %d", len(sender.got[0].Attachments), len(seed.JobIDs))
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusSent {
+			t.Errorf("delivery job %s: %s, want sent", id, status)
+		}
+	}
+}
+
+func TestOrderLetter_DisconnectAfterDataReleasesEveryJob(t *testing.T) {
+	pool := presentationPool(t)
+	ctx := context.Background()
+	seed, cleanup := seedOrderOfThree(ctx, t, pool)
+	defer cleanup()
+
+	smtp := newSMTPCaptureServerWithReply(t, "")
+	q := gen.New(pool)
+	handler := NewHandler(HandlerOptions{
+		TicketQueries: q, DeliveryJobQueries: q, Sender: buildSMTPSender(smtp.Addr), Logger: testLogger(),
+	})
+	payload := Payload{TicketID: seed.TicketID.String(), Locale: "en"}
+	if err := handler(ctx, mustJSON(t, payload)); err == nil {
+		t.Fatal("expected the missing SMTP reply to trigger a retry")
+	}
+	select {
+	case <-smtp.Captured:
+	default:
+		t.Fatal("SMTP server did not receive the completed message")
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusPending {
+			t.Fatalf("delivery job %s: %s, want pending", id, status)
+		}
+	}
+	raw := runDeliveryWithPayload(ctx, t, pool, payload)
+	if count := len(attachmentNames(t, raw)); count != len(seed.JobIDs) {
+		t.Fatalf("attachment count = %d, want %d", count, len(seed.JobIDs))
+	}
+	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
+		if status != StatusSent {
+			t.Errorf("delivery job %s: %s, want sent", id, status)
+		}
 	}
 }

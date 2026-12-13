@@ -71,6 +71,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlist"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlistteam"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hbil24"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/idempotency"
@@ -572,18 +573,17 @@ func run() error {
 }
 
 // buildWorkerOptions maps the config onto the worker loop. The retry pause
-// grows from WORKER_RETRY_BACKOFF_BASE to WORKER_RETRY_BACKOFF_MAX, so a
-// job such as checkout.issue_tickets survives an outage of an hour instead
-// of spending all its attempts within seconds.
+// for checkout.issue_tickets grows up to WORKER_RETRY_BACKOFF_MAX.
 func buildWorkerOptions(cfg *config.Config, pool *database.Pool, registry *worker.Registry, logger *slog.Logger) worker.Options {
 	return worker.Options{
-		Pool:            pool,
-		Registry:        registry,
-		Logger:          logger,
-		PollInterval:    cfg.WorkerPollInterval,
-		RetryBackoff:    cfg.WorkerRetryBackoffBase,
-		RetryBackoffMax: cfg.WorkerRetryBackoffMax,
-		ShutdownTimeout: cfg.ShutdownTimeout,
+		Pool:                pool,
+		Registry:            registry,
+		Logger:              logger,
+		PollInterval:        cfg.WorkerPollInterval,
+		RetryBackoffJobType: issuejob.JobType,
+		RetryBackoffBase:    cfg.WorkerRetryBackoffBase,
+		RetryBackoffMax:     cfg.WorkerRetryBackoffMax,
+		ShutdownTimeout:     cfg.ShutdownTimeout,
 	}
 }
 
@@ -879,9 +879,23 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 		// runs in production — must carry the outbox writer.
 	).WithOutboxWriter(outbox.NewPGEventsWriter(pool))
 	reg.Register(issuejob.JobType, issuejob.NewHandler(issuejob.HandlerOptions{
-		Queries:      queries,
-		IssueTickets: ticketIssueHandler.IssueTicketsForCheckout,
-		Logger:       logger,
+		Queries: queries,
+		IssueTickets: func(ctx context.Context, cs gen.CheckoutSessionRow, suppressDelivery *bool) ([]gen.TicketRow, error) {
+			var suppress bool
+			if suppressDelivery != nil {
+				suppress = *suppressDelivery
+			} else {
+				var err error
+				suppress, err = hbil24.LegacyIssuanceSuppressDelivery(ctx, queries, cs)
+				if err != nil {
+					return nil, fmt.Errorf("resolve issuance delivery settings: %w", err)
+				}
+			}
+			return ticketIssueHandler.IssueTicketsForCheckoutWithOptions(ctx, cs, htickets.IssuanceOptions{
+				SuppressDelivery: suppress,
+			})
+		},
+		Logger: logger,
 	}))
 
 	// checkout.convert_reservation: durable held→sold conversion for the webhook

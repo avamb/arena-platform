@@ -87,6 +87,18 @@ func SendWithReceipt(ctx context.Context, s Sender, msg Message) (Receipt, error
 	return Receipt{}, s.Send(ctx, msg)
 }
 
+// SendWithReceiptBeforeHandoff calls before just before SMTP can accept the
+// message. A sender without an SMTP handoff calls before ahead of Send.
+func SendWithReceiptBeforeHandoff(ctx context.Context, s Sender, msg Message, before func() error) (Receipt, error) {
+	if smtpSender, ok := s.(*SMTPSender); ok {
+		return smtpSender.sendReceipt(msg, before)
+	}
+	if err := before(); err != nil {
+		return Receipt{}, err
+	}
+	return SendWithReceipt(ctx, s, msg)
+}
+
 // Attachment represents a file attached to an outgoing email.
 type Attachment struct {
 	// Filename is the name displayed in the email client's attachment list.
@@ -280,6 +292,10 @@ func (s *SMTPSender) HeaderFromFor(msg Message) string {
 // SendReceipt is Send that also returns the message id the server reported
 // in its final reply to DATA (Brevo: "250 2.0.0 OK: queued as <id>").
 func (s *SMTPSender) SendReceipt(_ context.Context, msg Message) (Receipt, error) {
+	return s.sendReceipt(msg, nil)
+}
+
+func (s *SMTPSender) sendReceipt(msg Message, before func() error) (Receipt, error) {
 	from := s.cfg.From
 	if msg.From != "" {
 		parsed, err := mail.ParseAddress(msg.From)
@@ -302,12 +318,12 @@ func (s *SMTPSender) SendReceipt(_ context.Context, msg Message) (Receipt, error
 	}
 
 	if s.cfg.UseTLS {
-		return s.sendImplicitTLS(addr, auth, from, msg.To, raw)
+		return s.sendImplicitTLS(addr, auth, from, msg.To, raw, before)
 	}
-	return s.sendSTARTTLS(addr, auth, from, msg.To, raw)
+	return s.sendSTARTTLS(addr, auth, from, msg.To, raw, before)
 }
 
-func (s *SMTPSender) sendImplicitTLS(addr string, auth smtp.Auth, from, to string, raw []byte) (Receipt, error) {
+func (s *SMTPSender) sendImplicitTLS(addr string, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
 	tlsCfg := &tls.Config{
 		ServerName: s.cfg.Host,
 		MinVersion: tls.VersionTLS12,
@@ -321,10 +337,10 @@ func (s *SMTPSender) sendImplicitTLS(addr string, auth smtp.Auth, from, to strin
 		return Receipt{}, fmt.Errorf("smtp: new client (TLS): %w", err)
 	}
 	defer client.Close()
-	return deliverMessage(client, auth, from, to, raw)
+	return deliverMessage(client, auth, from, to, raw, before)
 }
 
-func (s *SMTPSender) sendSTARTTLS(addr string, auth smtp.Auth, from, to string, raw []byte) (Receipt, error) {
+func (s *SMTPSender) sendSTARTTLS(addr string, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
 	client, err := smtp.Dial(addr)
 	if err != nil {
 		return Receipt{}, fmt.Errorf("smtp: dial %s: %w", addr, err)
@@ -341,7 +357,7 @@ func (s *SMTPSender) sendSTARTTLS(addr string, auth smtp.Auth, from, to string, 
 		}
 	}
 
-	return deliverMessage(client, auth, from, to, raw)
+	return deliverMessage(client, auth, from, to, raw, before)
 }
 
 // deliverMessage performs the SMTP envelope commands and data transfer and
@@ -350,7 +366,7 @@ func (s *SMTPSender) sendSTARTTLS(addr string, auth smtp.Auth, from, to string, 
 // net/smtp's Data() writer reads that reply and throws its text away, so the
 // DATA exchange runs on the client's textproto connection directly: the same
 // commands Data() sends, plus keeping the reply.
-func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte) (Receipt, error) {
+func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
 	if auth != nil {
 		if err := c.Auth(auth); err != nil {
 			return Receipt{}, fmt.Errorf("smtp: AUTH: %w", err)
@@ -376,12 +392,17 @@ func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte)
 	if _, err := wc.Write(raw); err != nil {
 		return Receipt{}, fmt.Errorf("smtp: write message body: %w", err)
 	}
+	if before != nil {
+		if err := before(); err != nil {
+			return Receipt{}, fmt.Errorf("smtp: record DATA handoff: %w", err)
+		}
+	}
 	if err := wc.Close(); err != nil {
 		return Receipt{}, fmt.Errorf("smtp: close DATA writer: %w", err)
 	}
 	_, reply, err := c.Text.ReadResponse(250)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("smtp: close DATA writer: %w", err)
+		return Receipt{}, fmt.Errorf("smtp: final DATA response: %w", err)
 	}
 	// The server accepted the message. A failed QUIT changes nothing about
 	// that; reporting it as an error would make the worker send the letter

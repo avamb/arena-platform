@@ -15,22 +15,17 @@
 //     return nil — idempotent skip.
 //  5. Resolve recipient email from delivery_jobs or ticket.holder_email.
 //  6. If no email address found, update delivery_jobs to 'skipped' and return nil.
-//  7. Atomically claim delivery_jobs for processing (pending → processing).
-//     If claim fails (row not pending), return nil — another worker claimed it.
+//  7. Under the order's delivery lock, claim pending or interrupted jobs
+//     without confirmed SMTP acceptance.
 //  8. Resolve organisation branding, the ticket's EAN-13 credential and
 //     the presentation values the buyer reads — event name, session start,
 //     venue name/city/timezone, category, holder name and the human-facing
 //     ticket number — from the ticket's own rows (presentation.go), then
 //     generate the PDF credential.
 //  9. Render transactional email (localised, feature #289 T-2).
-//  10. Send via the injected email.Sender (real SMTP).
-//     On transient failure: return error — worker retries. Status stays 'processing'
-//     until retry claims it again (reconciliation via processing_at). The delivery
-//     key is the delivery_jobs.id: a 'processing' row is never re-claimed by the
-//     same handler invocation, preventing double-sends on simple retries.
-//  11. Update delivery_jobs to 'sent'. If the status update fails after SMTP
-//     success, log a warning but do NOT retry the send: the message was delivered
-//     and a reconciliation process can repair the status later.
+//  10. Record the letter and send via the injected email.Sender (real SMTP).
+//     Release the jobs and retry if the send returns an error.
+//  11. Update delivery_jobs to 'sent' after acceptance.
 //  12. Emit an audit-log entry.
 //
 // SMTP credentials and ticket secrets are never written to log fields.
@@ -366,6 +361,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 	}
 
 	return func(ctx context.Context, payload []byte) error {
+		opts := opts
 		// ── 1. Parse payload ──────────────────────────────────────────────────
 		var p Payload
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -383,6 +379,20 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 				slog.String("error", err.Error()),
 			)
 			return nil // permanent failure — bad UUID
+		}
+		if q := opts.DeliveryJobQueries; q != nil {
+			lockedQueries, unlock, err := lockOrderLetter(ctx, q, ticketID)
+			if err != nil {
+				return fmt.Errorf("delivery: lock letter for ticket %s: %w", ticketID, err)
+			}
+			defer unlock()
+			opts.DeliveryJobQueries = lockedQueries
+			if opts.TicketQueries == q {
+				opts.TicketQueries = lockedQueries
+			}
+			if opts.CredentialQueries == q {
+				opts.CredentialQueries = lockedQueries
+			}
 		}
 		// The organizer contact follows the owner rule at render time
 		// (ContactRoute): before the letter's other tickets copy the payload.
@@ -465,6 +475,12 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			)
 			return nil
 		}
+		if currentStatus == StatusProcessing {
+			settled, err := settleRecordedLetter(ctx, opts.DeliveryJobQueries, deliveryJobID)
+			if err != nil || settled {
+				return err
+			}
+		}
 
 		// ── 4b. Guard: a one-time recipient address that has expired ─────────
 		// (EC-13) The operator chose an address for ONE resend; once its
@@ -506,14 +522,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			return nil
 		}
 
-		// ── 7. Claim the delivery_job(s) for processing (idempotency key) ─────
-		// Atomically transition pending → processing. For a ticket e-mail this
-		// claims EVERY pending job of the same order and recipient in one
-		// statement (order_letter.go): one e-mail then carries all the tickets
-		// of the order. If the own row is not pending (already claimed by
-		// another worker — typically the worker job of a sibling ticket — or
-		// already terminal), return nil: an idempotent skip prevents a
-		// double-send.
+		// ── 7. Claim the order and recipient's eligible jobs ─────────────────
 		members := []*letterMember{{ticketID: ticketID, jobID: deliveryJobID, p: p}}
 		if opts.DeliveryJobQueries != nil && deliveryJobID != uuid.Nil {
 			claimed, claimErr := claimLetterMembers(ctx, opts.DeliveryJobQueries, ticketID, deliveryJobID, p)
@@ -523,8 +532,13 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 					deliveryJobID, claimErr)
 			}
 			if claimed == nil {
-				// Not in 'pending' state — already claimed or terminal.
-				logger.Info("delivery: delivery_job not claimable (not pending); skipping",
+				if currentStatus == StatusProcessing {
+					// A webhook may have confirmed the letter between the
+					// first settlement check and the claim.
+					_, err := settleRecordedLetter(ctx, opts.DeliveryJobQueries, deliveryJobID)
+					return err
+				}
+				logger.Info("delivery: delivery_job not claimable; skipping",
 					slog.String("ticket_id", ticketID.String()),
 					slog.String("delivery_job_id", deliveryJobID.String()),
 				)
@@ -533,12 +547,12 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			members = claimed
 		}
 		// fail hands every claimed job back to 'pending' before the error is
-		// returned, so the worker's retry claims the whole letter again. A job
-		// left in 'processing' is unclaimable forever: the retry would skip the
-		// send and report success while the buyer never got the ticket.
+		// returned, so the worker's retry claims the whole letter again.
 		fail := func(err error) error {
 			if opts.DeliveryJobQueries != nil {
-				releaseLetterMembers(context.WithoutCancel(ctx), opts.DeliveryJobQueries, members, err.Error(), logger)
+				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
+				defer cancel()
+				releaseLetterMembers(releaseCtx, opts.DeliveryJobQueries, members, err.Error(), logger)
 			}
 			return err
 		}
@@ -680,11 +694,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			attachmentBytes += len(m.pdf)
 		}
 
-		// ── 11. Send via real SMTP ────────────────────────────────────────────
-		// opts.Sender is guaranteed non-nil and non-dev-only at this point
-		// (the guard at step 2 would have returned early otherwise).
-		// The letter is recorded around the send (letter_status.go) so its
-		// delivery status can follow from the provider's webhook.
+		// ── 11. Record the handoff and send via SMTP ───────────────────────────
 		var letterDB emailstatus.DB
 		letter := emailstatus.NewLetter{Kind: emailstatus.KindTicket, Recipient: recipientEmail,
 			TemplateVersion: templateVersionFor(renderer, kind, p.Locale, !ticketEventNote(kind, p.EventEmailNote, p.EventEmailNoteFormat).Empty())}
@@ -699,8 +709,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			letterDB = opts.DeliveryJobQueries.DB()
 			orgID, orderID, lErr := ticketLetterContext(ctx, letterDB, ticketID)
 			if lErr != nil {
-				logger.Warn("delivery: letter context lookup failed; sending without a delivery status",
-					slog.String("ticket_id", ticketID.String()), slog.String("error", lErr.Error()))
+				return fail(fmt.Errorf("delivery: find letter context: %w", lErr))
 			}
 			letter.OrgID, letter.OrderID = orgID, orderID
 			for _, m := range members {
@@ -710,27 +719,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			}
 		}
 		if sendErr := sendRecorded(ctx, opts.Sender, letterDB, logger, letter, msg, letterJobs); sendErr != nil {
-			// The send failed, so nothing was delivered: hand every claimed
-			// delivery_jobs row back to 'pending' so the worker's retry can
-			// claim them again.
-			//
-			// Until 2026-09-20 the row was left in 'processing'. The retry then
-			// hit the claim CAS ("not pending"), skipped the send and reported
-			// SUCCESS — the worker job went 'done', the buyer never got a ticket,
-			// and nothing failed loudly enough for anyone to notice (found on the
-			// first production test purchase, where Brevo answered 554). The
-			// "reconciliation job" the old comment relied on never existed.
-			//
-			// A duplicate is only possible if the server accepted the message and
-			// the error came afterwards; every SMTP error surfaced here happens
-			// before acceptance (connect, auth, RCPT, DATA close).
-			//
-			// NOTE: SMTP credentials and ticket barcodes are NOT included in log
-			// fields — only the ticket_id and sanitised error string.
-			errText := sendErr.Error()
-			if opts.DeliveryJobQueries != nil {
-				releaseLetterMembers(context.WithoutCancel(ctx), opts.DeliveryJobQueries, members, errText, logger)
-			}
+			_ = fail(sendErr)
 			afterReissueLetter(context.WithoutCancel(ctx), opts, logger, members, recipientEmail, false)
 			logger.Warn("delivery: SMTP send failed; worker will retry",
 				slog.String("ticket_id", ticketID.String()),
@@ -741,24 +730,24 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 		}
 
 		// ── 12. Update every delivery_jobs row of the letter to 'sent' ───────
-		// SMTP accepted the message. Status-update failure here does NOT retry
-		// the send: the email was delivered, and a subsequent retry would cause
-		// a duplicate. Log the failure for reconciliation monitoring instead.
+		// On a retry, the recorded acceptance can settle the remaining rows.
+		var statusErr error
 		if opts.DeliveryJobQueries != nil {
+			statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
+			defer cancel()
 			for _, m := range members {
 				if m.jobID == uuid.Nil {
 					continue
 				}
 				if _, updErr := opts.DeliveryJobQueries.UpdateDeliveryJobStatus(
-					ctx, m.jobID, StatusSent, nil,
+					statusCtx, m.jobID, StatusSent, nil,
 				); updErr != nil {
-					// Non-fatal: the email was sent. Reconciliation will fix the status.
 					logger.Warn("delivery: update delivery_job to 'sent' failed after SMTP success; reconciliation required",
 						slog.String("delivery_job_id", m.jobID.String()),
 						slog.String("ticket_id", m.ticketID.String()),
 						slog.String("error", updErr.Error()),
 					)
-					// Carry on: do NOT retry the worker job — the email was sent.
+					statusErr = errors.Join(statusErr, updErr)
 				}
 			}
 		}
@@ -780,7 +769,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			slog.Int("attachment_bytes", attachmentBytes),
 		)
 
-		return nil
+		return statusErr
 	}
 }
 

@@ -61,10 +61,11 @@ const JobType = "checkout.issue_tickets"
 const MaxAttempts = 20
 
 // Payload is the JSON payload stored in worker_jobs.payload for a
-// checkout.issue_tickets job. The checkout_session_id is enough to reconstruct
-// the full issuance context at handler time.
+// checkout.issue_tickets job.
 type Payload struct {
 	CheckoutSessionID string `json:"checkout_session_id"`
+	// Nil marks jobs that did not record an explicit delivery choice.
+	SuppressDelivery *bool `json:"suppress_delivery,omitempty"`
 }
 
 // HandlerOptions bundles the dependencies required by the checkout.issue_tickets
@@ -78,7 +79,7 @@ type HandlerOptions struct {
 	// caller. In production this is htickets.Handler.IssueTicketsForCheckout.
 	// When nil, the handler logs a warning and returns nil (no error) so the
 	// job is not retried — callers should always wire a real implementation.
-	IssueTickets func(ctx context.Context, cs gen.CheckoutSessionRow) ([]gen.TicketRow, error)
+	IssueTickets func(ctx context.Context, cs gen.CheckoutSessionRow, suppressDelivery *bool) ([]gen.TicketRow, error)
 
 	// Logger receives structured log output. Defaults to slog.Default() when nil.
 	Logger *slog.Logger
@@ -128,7 +129,7 @@ func NewHandler(opts HandlerOptions) func(ctx context.Context, payload []byte) e
 			return nil
 		}
 
-		tickets, err := opts.IssueTickets(ctx, cs)
+		tickets, err := opts.IssueTickets(ctx, cs, p.SuppressDelivery)
 		if err != nil {
 			return fmt.Errorf("checkout.issue_tickets: issue tickets for checkout %s: %w", csID, err)
 		}

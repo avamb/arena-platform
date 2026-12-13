@@ -369,14 +369,11 @@ type Options struct {
 	// racing against the timer even on a heavily loaded container.
 	RetryBackoff time.Duration
 
-	// RetryBackoffMax turns on a growing retry delay. When positive, a
-	// failed job is rescheduled RetryDelay(attempts, RetryBackoff,
-	// RetryBackoffMax) away: RetryBackoff after the first failure, doubling
-	// on every next one, never above RetryBackoffMax. Zero keeps the flat
-	// RetryBackoff delay. With growth on, the worker's own pause after a
-	// failure is capped at max(3*PollInterval, 50ms) so one failing job does
-	// not hold up the rest of the queue.
-	RetryBackoffMax time.Duration
+	// RetryBackoffJobType selects the job type whose scheduling uses
+	// RetryBackoffBase and RetryBackoffMax. Its worker loop pause stays short.
+	RetryBackoffJobType string
+	RetryBackoffBase    time.Duration
+	RetryBackoffMax     time.Duration
 
 	// StaleClaimTimeout is how long a row may remain in status='claimed'
 	// before the reaper considers it stranded and resets it to 'pending'.
@@ -399,17 +396,19 @@ type Options struct {
 // Worker polls the worker_jobs table and dispatches claimed rows to the
 // registered handlers.
 type Worker struct {
-	queue              Queue
-	registry           *Registry
-	logger             *slog.Logger
-	instanceID         string
-	pollInterval       time.Duration
-	retryBackoff       time.Duration
-	retryBackoffMax    time.Duration
-	loopRetryPause     time.Duration
-	staleClaimTimeout  time.Duration
-	staleClaimInterval time.Duration
-	shutdownTimeout    time.Duration
+	queue               Queue
+	registry            *Registry
+	logger              *slog.Logger
+	instanceID          string
+	pollInterval        time.Duration
+	retryBackoff        time.Duration
+	retryBackoffJobType string
+	retryBackoffBase    time.Duration
+	retryBackoffMax     time.Duration
+	loopRetryPause      time.Duration
+	staleClaimTimeout   time.Duration
+	staleClaimInterval  time.Duration
+	shutdownTimeout     time.Duration
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -461,15 +460,9 @@ func New(opts Options) (*Worker, error) {
 		retryBackoff = shortPause
 	}
 
-	// With growth on, the row's scheduled_at carries the long delay; the
-	// run loop only pauses briefly so other jobs keep flowing.
-	retryBackoffMax := opts.RetryBackoffMax
-	if retryBackoffMax < 0 {
-		retryBackoffMax = 0
-	}
-	loopRetryPause := retryBackoff
-	if retryBackoffMax > 0 && loopRetryPause > shortPause {
-		loopRetryPause = shortPause
+	retryBackoffBase := opts.RetryBackoffBase
+	if retryBackoffBase <= 0 {
+		retryBackoffBase = retryBackoff
 	}
 
 	shutdownTimeout := opts.ShutdownTimeout
@@ -488,19 +481,21 @@ func New(opts Options) (*Worker, error) {
 	}
 
 	return &Worker{
-		queue:              q,
-		registry:           opts.Registry,
-		logger:             logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
-		instanceID:         instanceID,
-		pollInterval:       pollInterval,
-		retryBackoff:       retryBackoff,
-		retryBackoffMax:    retryBackoffMax,
-		loopRetryPause:     loopRetryPause,
-		staleClaimTimeout:  staleClaimTimeout,
-		staleClaimInterval: staleClaimInterval,
-		shutdownTimeout:    shutdownTimeout,
-		stopCh:             make(chan struct{}),
-		doneCh:             make(chan struct{}),
+		queue:               q,
+		registry:            opts.Registry,
+		logger:              logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
+		instanceID:          instanceID,
+		pollInterval:        pollInterval,
+		retryBackoff:        retryBackoff,
+		retryBackoffJobType: opts.RetryBackoffJobType,
+		retryBackoffBase:    retryBackoffBase,
+		retryBackoffMax:     opts.RetryBackoffMax,
+		loopRetryPause:      shortPause,
+		staleClaimTimeout:   staleClaimTimeout,
+		staleClaimInterval:  staleClaimInterval,
+		shutdownTimeout:     shutdownTimeout,
+		stopCh:              make(chan struct{}),
+		doneCh:              make(chan struct{}),
 	}, nil
 }
 
@@ -641,7 +636,11 @@ func (w *Worker) Run(ctx context.Context) error {
 		// state before the next worker pick-up, and implements a minimal
 		// back-off that prevents a hot spin on a permanently-failing job type.
 		if !succeeded {
-			if !w.waitOrStop(ctx, w.loopRetryPause) {
+			pause := w.retryBackoff
+			if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
+				pause = w.loopRetryPause
+			}
+			if !w.waitOrStop(ctx, pause) {
 				return nil
 			}
 		}
@@ -751,7 +750,11 @@ func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr er
 		// re-claimed. This implements the documented at-least-once-with-backoff
 		// contract and gives operators a reliable observation window between
 		// consecutive attempts.
-		scheduledAt := time.Now().Add(RetryDelay(job.Attempts, w.retryBackoff, w.retryBackoffMax))
+		delay := w.retryBackoff
+		if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
+			delay = RetryDelay(job.Attempts, w.retryBackoffBase, w.retryBackoffMax)
+		}
+		scheduledAt := time.Now().Add(delay)
 		if err := w.queue.MarkRetry(context.WithoutCancel(ctx), job.ID, errText, scheduledAt); err != nil {
 			w.logger.Error("schedule retry failed",
 				"job_id", job.ID,

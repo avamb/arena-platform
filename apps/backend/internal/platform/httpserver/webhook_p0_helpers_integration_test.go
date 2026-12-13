@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/issuejob"
 )
 
@@ -78,8 +79,12 @@ func fulfilmentOf(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uu
 // registers it (cmd/arena-worker/main.go), on this server's tickets handler.
 func issueJobHandler(srv *Server) func(context.Context, []byte) error {
 	return issuejob.NewHandler(issuejob.HandlerOptions{
-		Queries:      gen.New(srv.pgxPool),
-		IssueTickets: srv.ticketsHandler().IssueTicketsForCheckout,
+		Queries: gen.New(srv.pgxPool),
+		IssueTickets: func(ctx context.Context, cs gen.CheckoutSessionRow, suppressDelivery *bool) ([]gen.TicketRow, error) {
+			return srv.ticketsHandler().IssueTicketsForCheckoutWithOptions(ctx, cs, htickets.IssuanceOptions{
+				SuppressDelivery: suppressDelivery != nil && *suppressDelivery,
+			})
+		},
 	})
 }
 

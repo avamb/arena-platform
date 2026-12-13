@@ -44,6 +44,26 @@ func TestRetryDelay_DoublesFromBaseToMax(t *testing.T) {
 	}
 }
 
+func TestWorker_OtherJobsKeepFixedRetryDelay(t *testing.T) {
+	q := newInMemoryQueue()
+	reg := NewRegistry()
+	reg.Register("other", func(context.Context, []byte) error { return errors.New("test error") })
+	id := q.insert("other", nil, time.Time{}, 20)
+	w, err := New(Options{
+		Queue: q, Registry: reg, PollInterval: time.Second,
+		RetryBackoffJobType: "checkout.issue_tickets",
+		RetryBackoffBase:    10 * time.Second, RetryBackoffMax: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	w.execute(context.Background(), &Job{ID: id, Type: "other", Attempts: 6, MaxAttempts: 20})
+	if delay := q.get(id).scheduledAt.Sub(start); delay < 3*time.Second || delay > 4*time.Second {
+		t.Fatalf("retry delay = %s, want 3s", delay)
+	}
+}
+
 // TestWorker_RetryBackoffMax_GrowsScheduleButNotLoopPause proves that with
 // growth on, a job that already failed five times is put back minutes away,
 // while the worker itself goes on to other jobs within a short pause.
@@ -64,12 +84,13 @@ func TestWorker_RetryBackoffMax_GrowsScheduleButNotLoopPause(t *testing.T) {
 	q.mu.Unlock()
 
 	w, err := New(Options{
-		Queue:           q,
-		Registry:        reg,
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		PollInterval:    5 * time.Millisecond,
-		RetryBackoff:    time.Minute,
-		RetryBackoffMax: time.Hour,
+		Queue:               q,
+		Registry:            reg,
+		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PollInterval:        5 * time.Millisecond,
+		RetryBackoffJobType: "always.fail",
+		RetryBackoffBase:    time.Minute,
+		RetryBackoffMax:     time.Hour,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)

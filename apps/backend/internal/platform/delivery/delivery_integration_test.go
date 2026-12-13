@@ -49,9 +49,7 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 
 // smtpCaptureServer is a minimal in-process SMTP server for integration tests.
-// It accepts exactly one SMTP session, captures the raw DATA payload, and
-// signals done when the session completes. Subsequent connections are accepted
-// but not served (they close after greeting).
+// It serves one SMTP session and captures the raw DATA payload.
 type smtpCaptureServer struct {
 	ln       net.Listener
 	Addr     string
@@ -60,6 +58,11 @@ type smtpCaptureServer struct {
 
 // newSMTPCaptureServer starts a capture server on a random local port.
 func newSMTPCaptureServer(t *testing.T) *smtpCaptureServer {
+	return newSMTPCaptureServerWithReply(t, "250 Ok")
+}
+
+// An empty reply simulates a disconnect after receiving the complete message.
+func newSMTPCaptureServerWithReply(t *testing.T, dataReply string) *smtpCaptureServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -71,12 +74,12 @@ func newSMTPCaptureServer(t *testing.T) *smtpCaptureServer {
 		Captured: make(chan []byte, 1),
 	}
 	t.Cleanup(func() { _ = s.ln.Close() })
-	go s.serve(t)
+	go s.serve(t, dataReply)
 	return s
 }
 
 // serve accepts one connection and handles the SMTP session.
-func (s *smtpCaptureServer) serve(t *testing.T) {
+func (s *smtpCaptureServer) serve(t *testing.T, dataReply string) {
 	conn, err := s.ln.Accept()
 	if err != nil {
 		// Listener was closed — normal shutdown.
@@ -110,12 +113,15 @@ func (s *smtpCaptureServer) serve(t *testing.T) {
 		if inData {
 			if line == "." {
 				inData = false
-				write("250 Ok")
 				payload := []byte(strings.Join(dataLines, "\r\n"))
 				select {
 				case s.Captured <- payload:
 				default:
 				}
+				if dataReply == "" {
+					return
+				}
+				write(dataReply)
 				continue
 			}
 			// Dot-stuffing: leading dot in data is doubled by sender; strip one.
@@ -515,20 +521,14 @@ func TestDelivery_NoEmailProducesSkipped(t *testing.T) {
 	}
 }
 
-// TestDelivery_IdempotencyProcessingSkip proves that if the delivery_jobs row
-// is already in 'processing' state when the handler is invoked (simulating a
-// concurrent or retry scenario), the handler skips the send and returns nil,
-// preventing a duplicate email.
-func TestDelivery_IdempotencyProcessingSkip(t *testing.T) {
+func TestDelivery_IdempotencyAfterInterruptedProcessing(t *testing.T) {
 	pool, cleanup := pgtest.NewTestDB(t)
 	defer cleanup()
 
 	ctx := context.Background()
-	smtp := newSMTPCaptureServer(t)
 	seed := seedMinimalDeliveryData(ctx, t, pool, "holder@idempotency.com")
 
-	// Manually advance the row to 'processing' state (simulating a prior handler
-	// invocation that claimed the row but has not yet completed).
+	// Simulate a worker that stopped after claiming the job.
 	_, err := pool.Exec(ctx,
 		`UPDATE delivery_jobs SET status='processing', processing_at=now() WHERE id=$1`,
 		seed.DeliveryJobID,
@@ -537,24 +537,17 @@ func TestDelivery_IdempotencyProcessingSkip(t *testing.T) {
 		t.Fatalf("advance to processing: %v", err)
 	}
 
-	sender := buildSMTPSender(smtp.Addr)
-	err = invokeHandler(ctx, t, pool, seed, sender)
-	if err != nil {
-		t.Fatalf("handler returned unexpected error on processing-skip: %v", err)
+	sender := &receiptSender{}
+	if err := invokeHandler(ctx, t, pool, seed, sender); err != nil {
+		t.Fatalf("resume delivery: %v", err)
 	}
-
-	// The row must still be 'processing' — the handler must NOT have changed it
-	// to 'sent' without actually sending.
-	status := deliveryJobStatus(ctx, t, pool, seed.DeliveryJobID)
-	if status == StatusSent {
-		t.Fatalf("delivery_jobs.status became %q after idempotency skip; expected 'processing'", StatusSent)
+	if status := deliveryJobStatus(ctx, t, pool, seed.DeliveryJobID); status != StatusSent {
+		t.Fatalf("delivery job status = %q, want %q", status, StatusSent)
 	}
-
-	// Verify SMTP server received nothing (skip = no duplicate send).
-	select {
-	case <-smtp.Captured:
-		t.Fatalf("SMTP capture server received a message during idempotency skip; duplicate send detected")
-	case <-time.After(300 * time.Millisecond):
-		t.Logf("idempotency: no duplicate send when row is already 'processing' ✓")
+	if err := invokeHandler(ctx, t, pool, seed, sender); err != nil {
+		t.Fatalf("repeat delivery job: %v", err)
+	}
+	if count := len(sender.got); count != 1 {
+		t.Fatalf("send count = %d, want 1", count)
 	}
 }

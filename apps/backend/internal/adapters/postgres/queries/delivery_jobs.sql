@@ -51,11 +51,9 @@ ORDER  BY queued_at ASC
 LIMIT  $1;
 
 -- name: ClaimPendingDeliveryJobsForOrder :many
--- ClaimPendingDeliveryJobsForOrder atomically moves the delivery job of
--- ticket $1 AND every other pending job of the same order and recipient to
--- 'processing', so one e-mail carries all the tickets of an order. One
--- statement: of several worker jobs started together for one order exactly one
--- gets the rows. See gen/delivery_group.sql.go for the statement.
+-- ClaimPendingDeliveryJobsForOrder claims the ticket and its order and
+-- recipient peers under the delivery lock. A processing job is eligible
+-- until its current letter is confirmed. See gen/delivery_group.sql.go.
 
 -- name: GetDeliveryPaymentSummaryByTicketID :one
 -- GetDeliveryPaymentSummaryByTicketID reads the order number, paid-at and the

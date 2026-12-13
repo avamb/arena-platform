@@ -3,6 +3,7 @@ package email
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ func fakeSMTP(t *testing.T, reply string) (addr string, got <-chan string) {
 	t.Cleanup(func() { _ = ln.Close() })
 	out := make(chan string, 1)
 	go func() {
+		defer close(out)
 		conn, err := ln.Accept()
 		if err != nil {
 			return
@@ -38,6 +40,9 @@ func fakeSMTP(t *testing.T, reply string) (addr string, got <-chan string) {
 				if line == ".\r\n" {
 					inData = false
 					out <- body.String()
+					if reply == "" {
+						return
+					}
 					w(reply)
 					continue
 				}
@@ -101,6 +106,33 @@ func TestSMTPSender_RefusedDataIsAnError(t *testing.T) {
 	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
 	if err := s.Send(context.Background(), Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}); err == nil {
 		t.Fatal("a 554 reply to DATA must fail the send")
+	}
+}
+
+func TestSMTPSender_HandoffCanStopDataTransfer(t *testing.T) {
+	addr, got := fakeSMTP(t, "250 OK")
+	host, port, _ := net.SplitHostPort(addr)
+	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
+	refused := errors.New("record unavailable")
+	_, err := SendWithReceiptBeforeHandoff(context.Background(), s,
+		Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}, func() error { return refused })
+	if !errors.Is(err, refused) {
+		t.Fatalf("send error = %v, want handoff error", err)
+	}
+	if _, complete := <-got; complete {
+		t.Fatal("relay received the completed SMTP message")
+	}
+}
+
+func TestSMTPSender_DisconnectAfterDataIsAnError(t *testing.T) {
+	addr, got := fakeSMTP(t, "")
+	host, port, _ := net.SplitHostPort(addr)
+	s := NewSMTPSender(SMTPConfig{Host: host, Port: port, From: "tickets@example.com"})
+	if err := s.Send(context.Background(), Message{To: "b@example.com", Subject: "x", HTMLBody: "x"}); err == nil {
+		t.Fatal("a disconnect before the final DATA reply must fail the send")
+	}
+	if _, complete := <-got; !complete {
+		t.Fatal("relay did not receive the completed SMTP message")
 	}
 }
 
