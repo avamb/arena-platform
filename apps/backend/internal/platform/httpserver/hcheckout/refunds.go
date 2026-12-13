@@ -1344,7 +1344,10 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 	)
 
 	// Publish Bil24-compatible scanner refund events (feature #143) and
-	// per-ticket v1.ticket.refunded events (feature S-1). Best-effort.
+	// per-ticket v1.ticket.refunded events (feature S-1). Best-effort and
+	// deliberately AFTER the commit: the refund is already succeeded and this
+	// webhook answers 200, so a replay does nothing. An event failure must
+	// never roll back the cancellation and leave refunded tickets admitting.
 	if h.publishRefunded != nil {
 		h.publishRefunded(ctx,
 			checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount,

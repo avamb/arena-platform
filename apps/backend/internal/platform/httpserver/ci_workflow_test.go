@@ -64,8 +64,8 @@ func TestCIWorkflow108_LintJobUsesSetupGo126(t *testing.T) {
 	if !strings.Contains(content, "setup-go") {
 		t.Error("ci.yml lint job missing actions/setup-go step")
 	}
-	if !strings.Contains(content, "1.26.9") {
-		t.Error("ci.yml does not specify Go 1.26.9")
+	if !strings.Contains(content, "1.26.12") {
+		t.Error("ci.yml does not specify Go 1.26.12")
 	}
 }
 

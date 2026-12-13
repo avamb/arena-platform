@@ -12,7 +12,7 @@ package eventbot
 // bot restart keeps it and the buttons of the message already in the chat go
 // on working. A row button carries the row's INDEX on the page (paging.go),
 // resolved against the stored ids; the order card (order_card.go) shares the
-// dialog (steps "card" and "cancel").
+// dialog (steps "card", "cancel" and "note").
 //
 // Buyer data: rows show a buyer's name, the card shows e-mail and phone. All
 // of it is written to the private chat of the person who asked and nowhere
@@ -31,10 +31,12 @@ import (
 const (
 	ordersDialogKind = "orders"
 	// Steps: the list is on screen (a typed text is a search), an order card
-	// is, or the cancel word of an unpaid order is awaited.
+	// is, the cancel word of an unpaid order is awaited, or the message for the
+	// controller is (order_scanner_message.go).
 	ordStepList   = "list"
 	ordStepCard   = "card"
 	ordStepCancel = "cancel"
+	ordStepNote   = "note"
 )
 
 // ordersDialog is the screens' state, stored as the bot_dialogs row's JSON.
@@ -53,6 +55,9 @@ type ordersDialog struct {
 	IDs       []uuid.UUID `json:"ids,omitempty"`     // the orders on the page on screen, in order
 	CardID    *uuid.UUID  `json:"card_id,omitempty"` // the order whose card (or cancel prompt) is open
 	MsgID     int         `json:"msg_id,omitempty"`
+	// NoteTicket is the ticket of CardID whose controller message is awaited
+	// (step "note"); nil means the whole order.
+	NoteTicket *uuid.UUID `json:"note_ticket,omitempty"`
 }
 
 func newOrdersDialog(orgID uuid.UUID) ordersDialog {
@@ -263,6 +268,7 @@ func (b *Bot) emptyOrdersText(loc string, st ordersDialog) string {
 //	or:o:<i>          open row i of the page     or:v:<order>  the card of an order
 //	or:c:<order>      cancel an unpaid order (asks for the word)
 //	or:x:<step>       replace the tickets (reissue.go)
+//	or:m, or:me, or:md  the message for the controller (order_scanner_message.go)
 func (b *Bot) ordersCallback(ctx context.Context, chatID int64, msgID int, from *models.User, data string) {
 	id, jwt, ok := b.ecIdentity(ctx, chatID, &msgID, from)
 	if !ok {
@@ -283,6 +289,9 @@ func (b *Bot) ordersCallback(ctx context.Context, chatID int64, msgID int, from 
 	case "vip":
 		// The organizer's private VIP mark of a ticket (V1).
 		b.vipPress(ctx, chatID, msgID, from, id, jwt, arg)
+		return
+	case "m", "me", "md":
+		b.scannerMessagePress(ctx, chatID, msgID, from, id, jwt, kind, arg)
 		return
 	case "r":
 		// "Resend tickets" (EC-13): its own dialog, so the list behind the card stays.
@@ -405,9 +414,9 @@ func (b *Bot) scopeFor(ctx context.Context, chatID int64, msgID *int, id *Identi
 // ─── typed text ───────────────────────────────────────────────────────────────
 
 // ordersText takes a typed text while an Orders screen is open: as the search
-// while the list is on screen, as the cancel word while that is awaited. It
-// reports whether the text was taken. An expired screen is reported once,
-// like every dialog (spec 35 §4.1).
+// while the list is on screen, as the cancel word or the controller message
+// while that is awaited. It reports whether the text was taken. An expired
+// screen is reported once, like every dialog (spec 35 §4.1).
 func (b *Bot) ordersText(ctx context.Context, chatID int64, from *models.User, text string) bool {
 	var st ordersDialog
 	step, found, expired, err := b.dialogs.Load(ctx, from.ID, ordersDialogKind, &st)
@@ -426,7 +435,7 @@ func (b *Bot) ordersText(ctx context.Context, chatID int64, from *models.User, t
 		}})
 		return true
 	}
-	if !found || (step != ordStepList && step != ordStepCancel) {
+	if !found || (step != ordStepList && step != ordStepCancel && step != ordStepNote) {
 		return false
 	}
 	id, jwt, err := b.resolveIdentity(ctx, from.ID)
@@ -440,6 +449,10 @@ func (b *Bot) ordersText(ctx context.Context, chatID int64, from *models.User, t
 	}
 	if step == ordStepCancel {
 		b.cancelWordTyped(ctx, chatID, edit, from, id, jwt, st, text)
+		return true
+	}
+	if step == ordStepNote {
+		b.scannerMessageTyped(ctx, chatID, edit, from, id, jwt, st, text)
 		return true
 	}
 	st.Query = cutRunes(strings.Join(strings.Fields(text), " "), maxQueryRunes)

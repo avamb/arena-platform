@@ -300,12 +300,18 @@ func QueryAndBuildExportFiltered(ctx context.Context, pool *pgxpool.Pool, sessio
 // (orders.id, migration 0092) — the `data` object of the order.paid webhook
 // (spec §10 M1: {id, status:"PAID", ticketList:[…]}). Returns nil when the
 // order has nothing exportable (unknown id, unpaid, or no tickets issued).
+// Tickets that do not admit (migration 0238) are left out, and an order of
+// such tickets only is nothing to export.
 func QueryAndBuildOrder(ctx context.Context, pool *pgxpool.Pool, orderID uuid.UUID) (*Order, error) {
 	order, err := orderexport.QueryOrder(ctx, pool, orderID)
 	if err != nil || order == nil {
 		return nil, err
 	}
-	encoded := encodeOrder(*order, resolveWireIDs(ctx, pool, *order))
+	admitting, ok := AdmittingOnly(*order)
+	if !ok {
+		return nil, nil
+	}
+	encoded := encodeOrder(admitting, resolveWireIDs(ctx, pool, admitting))
 	return &encoded, nil
 }
 
@@ -315,9 +321,24 @@ func QueryAndBuildOrder(ctx context.Context, pool *pgxpool.Pool, orderID uuid.UU
 // barcode, actionEvent{...}). Returns nil when the ticket is not
 // exportable (unknown id or its order is not completed).
 func QueryAndBuildTicket(ctx context.Context, pool *pgxpool.Pool, ticketID uuid.UUID) (*Ticket, *Order, error) {
+	return queryAndBuildTicket(ctx, pool, ticketID, false)
+}
+
+// QueryAndBuildEntryTicket is QueryAndBuildTicket for a feed that tells MACS
+// a ticket admits (order.paid of one ticket): a ticket that does not admit
+// (migration 0238) is not exportable. The ticket.refunded event keeps using
+// QueryAndBuildTicket, so a ticket MACS may hold can always be struck.
+func QueryAndBuildEntryTicket(ctx context.Context, pool *pgxpool.Pool, ticketID uuid.UUID) (*Ticket, *Order, error) {
+	return queryAndBuildTicket(ctx, pool, ticketID, true)
+}
+
+func queryAndBuildTicket(ctx context.Context, pool *pgxpool.Pool, ticketID uuid.UUID, entryOnly bool) (*Ticket, *Order, error) {
 	ticket, order, err := orderexport.QueryTicket(ctx, pool, ticketID)
 	if err != nil || ticket == nil {
 		return nil, nil, err
+	}
+	if entryOnly && !ticket.Admits {
+		return nil, nil, nil
 	}
 	ids := resolveWireIDs(ctx, pool, *order)
 	encodedOrder := encodeOrder(*order, ids)

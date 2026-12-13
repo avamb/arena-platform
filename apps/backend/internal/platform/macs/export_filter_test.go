@@ -146,3 +146,55 @@ func TestFilterOrders_RevokedSince_ExcludesWhenNoTimestampAtAll(t *testing.T) {
 		t.Fatalf("expected the timestamp-less revoked ticket to be excluded, got %+v", out)
 	}
 }
+
+// goodsOrder is one order of an entry ticket and an active ticket of a
+// category that does not admit (migration 0238), changed at changedAt.
+func goodsOrder(changedAt *time.Time) []orderexport.Order {
+	rows := twoTicketOrder("active", nil, nil)
+	rows[1].TierAdmits = false
+	rows[1].TierAdmitsChangedAt = changedAt
+	return orderexport.Build(rows)
+}
+
+func TestFilterOrders_NonAdmittingTicketIsNotAnEntryTicketInAllAndValid(t *testing.T) {
+	for _, mode := range []ExportMode{ExportModeAll, ExportModeValid} {
+		out := filterOrders(goodsOrder(nil), mode, nil)
+		if len(out) != 1 || len(out[0].Tickets) != 1 || !out[0].Tickets[0].Admits {
+			t.Fatalf("%s: want the entry ticket only, got %+v", mode, out)
+		}
+	}
+}
+
+func TestFilterOrders_NonAdmittingTicketIsListedAsRevokedFromTheChange(t *testing.T) {
+	cutoff := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	changed := cutoff.Add(time.Hour)
+
+	out := filterOrders(goodsOrder(&changed), ExportModeRevoked, &cutoff)
+	if len(out) != 1 || len(out[0].Tickets) != 1 {
+		t.Fatalf("want the non-admitting ticket in the revoked list, got %+v", out)
+	}
+	tk := out[0].Tickets[0]
+	if tk.PlatformStatus != "revoked" || tk.RefundOrCancelDate() == nil || !tk.RefundOrCancelDate().Equal(changed) {
+		t.Fatalf("revoked view = status %q date %v, want revoked at %v", tk.PlatformStatus, tk.RefundOrCancelDate(), changed)
+	}
+	if enc := encodeTicket(tk, wireIDs{}); enc.HolderStatus != StatusRefunded {
+		t.Fatalf("holderStatus = %d, want %d", enc.HolderStatus, StatusRefunded)
+	}
+
+	later := changed.Add(time.Hour)
+	if out := filterOrders(goodsOrder(&changed), ExportModeRevoked, &later); len(out) != 0 {
+		t.Fatalf("a change before the cutoff must not be listed, got %+v", out)
+	}
+}
+
+func TestAdmittingOnly_DropsNonAdmittingTickets(t *testing.T) {
+	o, ok := AdmittingOnly(goodsOrder(nil)[0])
+	if !ok || len(o.Tickets) != 1 || !o.Tickets[0].Admits {
+		t.Fatalf("want one entry ticket, got %+v", o)
+	}
+	rows := twoTicketOrder("active", nil, nil)
+	rows[0].TierAdmits, rows[1].TierAdmits = false, false
+	if _, ok := AdmittingOnly(orderexport.Build(rows)[0]); ok {
+		t.Fatal("an order of non-admitting tickets only must have nothing to push")
+	}
+}

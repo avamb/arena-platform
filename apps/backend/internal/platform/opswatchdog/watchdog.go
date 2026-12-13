@@ -49,6 +49,10 @@ const (
 	// CRITICAL (the refund is written right after the cancellation commits;
 	// a failure there leaves the ticket cancelled and the buyer unpaid).
 	cancelRefundMissingAge = 5 * time.Minute
+	// externalRefundOverlapWindow is how long an external refund that
+	// overlaps a refund arena sent through the provider stays alerted; the
+	// alert clears by itself afterwards (no table remembers an ack).
+	externalRefundOverlapWindow = 7 * 24 * time.Hour
 	// pendingJobLagThreshold is how old the oldest pending worker_jobs row
 	// may be before the queue is considered stuck (WARN).
 	pendingJobLagThreshold = 5 * time.Minute
@@ -91,6 +95,7 @@ const (
 	fpPaymentNotDone    = "payment_not_completed"
 	fpManualReview      = "manual_review"
 	fpCancelRefundMiss  = "cancel_refund_missing"
+	fpExtRefundOverlap  = "external_refund_overlap"
 	fpLag               = "lag"
 	fpWatchdogSelfCheck = "watchdog_check_failing"
 )
@@ -267,6 +272,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"payment_not_completed", r.checkPaymentNotCompleted},
 		{"manual_review", r.checkManualReview},
 		{"cancel_refund_missing", r.checkCancelRefundMissing},
+		{"external_refund_overlap", r.checkExternalRefundOverlap},
 		{"dead_letters", r.checkDeadLetters},
 		{"lag", r.checkLag},
 		{"refunds_feed", r.checkRefundsFeed},
