@@ -36,16 +36,13 @@ Rules that bite in every session (details in the items named in the index):
 
 ## Build & run
 
-- Backend is Go; this host has Go natively AND docker (golang:1.26.9 image used
+- Backend is Go; this host has Go natively AND docker (golang:1.26.12 image used
   for pinned-version verification).
 - **The Go version is pinned in five places that must move together:** `go.mod`
   (`go` + `toolchain`), the `Dockerfile` builder stage, every `setup-go` step of
   `ci.yml` and `load-test.yml`, and the tests that read them
   (`httpserver/ci_workflow_test.go`, `dockerfile_compose_test.go`). Check
-  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`;
-  the only remaining findings (2026-10-16) are `github.com/docker/docker` via
-  the testcontainers test helper `internal/tests/pgtest`, no fixed version
-  exists and no shipped binary links it.
+  dependency vulnerabilities with `go.exe run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
 - `go` is NOT on the default shell PATH on this Windows host. Prefix commands
   with `$env:PATH = "C:\Program Files\Go\bin;$env:PATH"` (PowerShell) or the
   bash equivalent, otherwise every `go` invocation fails with
@@ -474,6 +471,7 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * arena-worker is the ONLY process that constructs d…
 * The e-ticket layout is a PORT — its spec lives out…
 * gofpdf gotchas that cost time in that package
+* gofpdf draws runes in the order they arrive: reorder Hebrew with delivery/pdf/bidi.go
 * cmd/arena-worker builds the ticket.deliver handler…
 * A session has a sample e-ticket (migration 0119):…
 * One ticket e-mail per ORDER, in the site design (2…
@@ -525,6 +523,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * hold.close_payment expires the Stripe page before freeing seats; page expiry is written with the attempt
 * A private seating plan is read only by its owner organization and a platform superadmin (planReadAccess)
 * Plan decor is an allowlist of drawing, on every write and on read (SanitizeDecorSVG, cache, stored checksum, SetPlanSVGHeaders)
+* A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
 
@@ -585,6 +584,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The event card has FIVE buttons and four group screens (ec:g, ec:lk), a first-button rule, and the word "brand" replaces "promoter" in organizer texts…
 * "❓ What is here?" is the help of ONE screen: one item list builds both the keyboard and the help (screenItems, hp: prefix), /menu forces the "☰ Menu" keyboard, a superadmin keeps Venues and Messages…
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
+* The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 
@@ -659,6 +659,7 @@ Per-screen rules of apps/event-center: Team, Organization data, session change, 
 * The event card is five collapsible sections from one model (eventActions.ts); only the first by the event's state is open, and specs open a section before they use its block
 * The web menu has the sections of the bot's menu: one model (navMenu.ts), five-item bar, Menu sheet, /entrance, /help, FirstSteps, no A2HS on a wide screen
 * "What is here?" is the help of ONE screen, built from navMenu/eventActions models (screenHelp.ts), never a text per screen
+* "Магазин на мероприятии" is the block shopOffers, last in the Sales section; shown with event.update + shop.read and shop mode full
 
 ### [Organizer applications (onboarding)](docs/agents/onboarding.md)
 
@@ -768,6 +769,7 @@ The organizer's shop: checkout, stock, orders, letters, courier, Shopify import,
 * Shop delivery steps and the sales bot receiver (sp…
 * The Shopify order import reports a known order that differs in the file as a conflict
 * The storefront cannot answer 404 for a missing product or page handle
+* An event's shop offers are one list written whole (0239, If-Match, event.update + shop.read, feed block)
 
 ### [Refer a friend](docs/agents/referral.md)
 

@@ -400,7 +400,7 @@ func newDoc(t Ticket, spec layoutSpec) *gofpdf.Fpdf {
 // will later produce it, into a throwaway document.
 func drawFlow(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings, accent rgb) float64 {
 	y := drawHeader(doc, t, spec, accent)
-	y = drawTitle(doc, t, spec, accent, y+spec.bodyPadTop)
+	y = drawTitle(doc, t, spec, s, accent, y+spec.bodyPadTop)
 	y = drawWhenWhere(doc, t, spec, y)
 	return drawInfo(doc, t, spec, s, y)
 }
@@ -594,7 +594,7 @@ func drawHeader(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb) float64
 			doc.SetFont(fontFamily, "B", spec.wordmarkFS)
 			setText(doc, colorBody)
 			doc.SetXY(spec.sideMargin, spec.headerPadTop)
-			doc.MultiCell(spec.contentW(), spec.wordmarkFS*1.3, wordmark, "", "C", false)
+			multiCell(doc, spec.contentW(), spec.wordmarkFS*1.3, wordmark, "C", dirAuto)
 			bandH = doc.GetY() + spec.headerPadBottom
 		}
 	}
@@ -607,7 +607,7 @@ func drawHeader(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb) float64
 // the y cursor below the rule. The name wraps; past titleLongThreshold runes
 // it wraps at the smaller size instead, so a long name costs one extra line
 // rather than pushing the whole page down.
-func drawTitle(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb, y float64) float64 {
+func drawTitle(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings, accent rgb, y float64) float64 {
 	fs := spec.titleFS
 	if runeLen(t.EventName) > spec.titleLongThreshold {
 		fs = spec.titleFSLong
@@ -615,7 +615,7 @@ func drawTitle(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb, y float6
 	doc.SetFont(fontFamily, "B", fs)
 	setText(doc, colorBody)
 	doc.SetXY(spec.sideMargin, y)
-	doc.MultiCell(spec.contentW(), fs*spec.titleLineH, t.EventName, "", "L", false)
+	multiCell(doc, spec.contentW(), fs*spec.titleLineH, t.EventName, s.align(), dirAuto)
 
 	ruleY := doc.GetY() + spec.titleRuleGap
 	setFill(doc, accent)
@@ -623,8 +623,9 @@ func drawTitle(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb, y float6
 	return ruleY + spec.ruleH + spec.ruleGapBelow
 }
 
-// drawWhenWhere draws the poster (when there is one) and, beside it, the
-// date / time / weekday / venue / address column. It returns the y cursor
+// drawWhenWhere draws the poster (when there is one) and, beside it (on the
+// right of a right-to-left page), the date / time / weekday / venue / address
+// column. It returns the y cursor
 // below whichever of the two is taller.
 //
 // With no poster the text column starts at the left margin and spans the
@@ -634,6 +635,8 @@ func drawTitle(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb, y float6
 func drawWhenWhere(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, y float64) float64 {
 	textX, textW := spec.sideMargin, spec.contentW()
 	bottom := y
+	s := stringsFor(t.Locale)
+	align := s.align()
 
 	if info, ok := decodeImageInfo(t.PosterImage); ok {
 		w, h := fitBox(info.w, info.h, spec.posterImgW, spec.posterImgH)
@@ -643,13 +646,18 @@ func drawWhenWhere(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, y float64) float
 			gofpdf.ImageOptions{ImageType: info.typ, ReadDpi: false},
 			bytes.NewReader(t.PosterImage),
 		)
+		posterX := spec.sideMargin
+		textX = spec.sideMargin + spec.posterColW
+		textW = spec.pageW - spec.sideMargin - textX
+		if s.RTL {
+			posterX = spec.pageW - spec.sideMargin - w
+			textX = spec.sideMargin
+		}
 		doc.ImageOptions(
-			name, spec.sideMargin, y+spec.posterTopGap, w, h,
+			name, posterX, y+spec.posterTopGap, w, h,
 			false, gofpdf.ImageOptions{ImageType: info.typ}, 0, "",
 		)
 		bottom = y + spec.posterTopGap + h + spec.posterBottomGap
-		textX = spec.sideMargin + spec.posterColW
-		textW = spec.pageW - spec.sideMargin - textX
 	}
 
 	date, clock, weekday := formatShowTime(t.SessionStart, t.SessionTZ, t.Locale)
@@ -657,12 +665,12 @@ func drawWhenWhere(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, y float64) float
 	doc.SetFont(fontFamily, "B", spec.dateFS)
 	setText(doc, colorBody)
 	doc.SetXY(textX, y)
-	doc.MultiCell(textW, spec.dateFS*spec.dateLineH, date+"\n"+clock, "", "L", false)
+	multiCell(doc, textW, spec.dateFS*spec.dateLineH, date+"\n"+clock, align, dirAuto)
 
 	doc.SetFont(fontFamily, "", spec.dowFS)
 	setText(doc, colorWeekday)
 	doc.SetXY(textX, doc.GetY())
-	doc.MultiCell(textW, spec.dowFS*spec.dowLineH, weekday, "", "L", false)
+	multiCell(doc, textW, spec.dowFS*spec.dowLineH, weekday, align, dirAuto)
 
 	// The doors-open time, when the organizer gave one: a muted line under the
 	// weekday, so guests come early enough to clear the scanners.
@@ -671,7 +679,7 @@ func drawWhenWhere(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, y float64) float
 		doc.SetFont(fontFamily, "", spec.dowFS)
 		setText(doc, colorMuted)
 		doc.SetXY(textX, doc.GetY())
-		doc.MultiCell(textW, spec.dowFS*spec.dowLineH, stringsFor(t.Locale).Doors+" "+doors, "", "L", false)
+		multiCell(doc, textW, spec.dowFS*spec.dowLineH, s.Doors+" "+doors, align, dirAuto)
 	}
 
 	venue := strings.TrimSpace(t.VenueName)
@@ -682,13 +690,13 @@ func drawWhenWhere(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, y float64) float
 		if venue != "" {
 			doc.SetFont(fontFamily, "B", spec.whereFS)
 			doc.SetXY(textX, wy)
-			doc.MultiCell(textW, spec.whereFS*spec.whereLineH, venue, "", "L", false)
+			multiCell(doc, textW, spec.whereFS*spec.whereLineH, venue, align, dirAuto)
 			wy = doc.GetY()
 		}
 		if address != "" {
 			doc.SetFont(fontFamily, "", spec.whereFS)
 			doc.SetXY(textX, wy)
-			doc.MultiCell(textW, spec.whereFS*spec.whereLineH, address, "", "L", false)
+			multiCell(doc, textW, spec.whereFS*spec.whereLineH, address, align, dirAuto)
 		}
 	}
 
@@ -715,6 +723,10 @@ func drawDirections(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, textX, textW fl
 	}
 	s := stringsFor(t.Locale)
 	lineH := spec.whereFS * spec.whereLineH
+	if s.RTL {
+		drawDirectionsRTL(doc, t, spec, s, textX, textW)
+		return
+	}
 	left, top, right, _ := doc.GetMargins()
 	doc.SetMargins(textX, top, spec.pageW-textX-textW)
 	defer doc.SetMargins(left, top, right)
@@ -731,6 +743,54 @@ func drawDirections(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, textX, textW fl
 	doc.WriteLinkString(lineH, "Waze", t.DirectionsWazeURL)
 	doc.SetFont(fontFamily, "", spec.whereFS)
 	doc.Ln(lineH)
+}
+
+// drawDirectionsRTL is the same line on a right-to-left page. gofpdf's Write
+// only flows left to right, so the pieces are placed one by one from the right
+// edge of the text column, each link in its own clickable cell.
+func drawDirectionsRTL(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings, textX, textW float64) {
+	lineH := spec.whereFS * spec.whereLineH
+	const separator = "·"
+	pieces := []struct{ text, style, url string }{
+		{text: visualText(s.Directions+":", dirRTL)},
+		{text: "Google Maps", style: "U", url: t.DirectionsGoogleURL},
+		{text: separator},
+		{text: "Waze", style: "U", url: t.DirectionsWazeURL},
+	}
+	width := func(i int) float64 {
+		doc.SetFont(fontFamily, pieces[i].style, spec.whereFS)
+		return doc.GetStringWidth(pieces[i].text)
+	}
+
+	doc.SetFont(fontFamily, "", spec.whereFS)
+	space := doc.GetStringWidth(" ")
+	setText(doc, colorMuted)
+
+	right := textX + textW
+	x, y := right, doc.GetY()+spec.whereGap/2
+	for i, p := range pieces {
+		w := width(i)
+		need := w
+		if p.text == separator {
+			need += space + width(i+1) // never leave it at a line's end
+		}
+		if x < right && x-space-need < textX {
+			x, y = right, y+lineH
+			if p.text == separator {
+				continue
+			}
+		}
+		if x < right {
+			x -= space
+		}
+		x -= w
+		doc.SetFont(fontFamily, p.style, spec.whereFS)
+		doc.SetXY(x, y)
+		doc.CellFormat(w, lineH, p.text, "", 0, "L", false, 0, p.url)
+	}
+	doc.SetFont(fontFamily, "", spec.whereFS)
+	left, _, _, _ := doc.GetMargins()
+	doc.SetXY(left, y+lineH)
 }
 
 // fitDirections drops the directions line from a ticket whose flowing block
@@ -751,7 +811,12 @@ func fitDirections(t Ticket, spec layoutSpec) Ticket {
 }
 
 // infoCell is one label/value pair in the info row.
-type infoCell struct{ label, value string }
+type infoCell struct {
+	label, value string
+	// dir is the base direction of the value: dirAuto for buyer and organizer
+	// data, the page's own for the seat the renderer composes.
+	dir textDir
+}
 
 // infoRows assembles the info block row by row, skipping every cell whose
 // value is empty: a general-admission ticket has no Seat cell, a free or
@@ -773,7 +838,7 @@ func infoRows(t Ticket, s ticketStrings) [][]infoCell {
 	top := make([]infoCell, 0, 3)
 	for _, c := range []infoCell{
 		{label: s.Category, value: strings.TrimSpace(t.TierName)},
-		{label: s.Seat, value: seatValue(t, s)},
+		{label: s.Seat, value: seatValue(t, s), dir: s.dir()},
 		{label: s.Price, value: price},
 	} {
 		if c.value != "" {
@@ -815,14 +880,15 @@ func drawInfo(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings, y fl
 		if i > 0 {
 			y += spec.infoRowGap
 		}
-		y = drawInfoRow(doc, row, spec, y)
+		y = drawInfoRow(doc, row, spec, s, y)
 	}
 	return y
 }
 
 // drawInfoRow draws one row of equal-width cells — small uppercase label
-// above a bold value — and returns the y cursor below the tallest of them.
-func drawInfoRow(doc *gofpdf.Fpdf, row []infoCell, spec layoutSpec, y float64) float64 {
+// above a bold value — and returns the y cursor below the tallest of them. A
+// right-to-left page runs the cells, and the text inside them, from the right.
+func drawInfoRow(doc *gofpdf.Fpdf, row []infoCell, spec layoutSpec, s ticketStrings, y float64) float64 {
 	colW := spec.contentW() / float64(len(row))
 	cellW := colW - spec.infoCellPadRight
 	top := y + spec.infoCellPadTop
@@ -830,14 +896,21 @@ func drawInfoRow(doc *gofpdf.Fpdf, row []infoCell, spec layoutSpec, y float64) f
 
 	for i, c := range row {
 		x := spec.sideMargin + float64(i)*colW
+		if s.RTL {
+			x = spec.pageW - spec.sideMargin - float64(i)*colW - cellW
+		}
 
-		label := strings.ToUpper(c.label)
+		label := visualText(strings.ToUpper(c.label), s.dir())
 		fs, tracking := fitTrackedLabel(doc, label, spec.infoLabelFS, spec.infoLabelTracking, cellW)
 		setText(doc, colorLabel)
+		labelX := x
+		if s.RTL {
+			labelX = x + cellW - trackedWidth(doc, label, fs, tracking)
+		}
 		// gofpdf's own baseline rule for a cell of height h is
 		// top + 0.5*h + 0.3*fontSize; Text() takes the baseline directly, so
 		// the label's is placed explicitly to sit on the same optical line.
-		drawTracked(doc, label, x, top+fs, fs, tracking)
+		drawTracked(doc, label, labelX, top+fs, fs, tracking)
 
 		valueFS := spec.infoValueFS
 		if runeLen(c.value) > spec.infoValueLongThreshold {
@@ -846,7 +919,7 @@ func drawInfoRow(doc *gofpdf.Fpdf, row []infoCell, spec layoutSpec, y float64) f
 		doc.SetFont(fontFamily, "B", valueFS)
 		setText(doc, colorBody)
 		doc.SetXY(x, top+fs+spec.infoLabelGap)
-		doc.MultiCell(cellW, valueFS*spec.infoValueLineH, c.value, "", "L", false)
+		multiCell(doc, cellW, valueFS*spec.infoValueLineH, c.value, s.align(), c.dir)
 		if b := doc.GetY(); b > bottom {
 			bottom = b
 		}
@@ -893,6 +966,16 @@ func fitTrackedLabel(doc *gofpdf.Fpdf, label string, fs, tracking, maxW float64)
 		}
 	}
 	return infoLabelMinFS, 0
+}
+
+// trackedWidth is how wide drawTracked prints s.
+func trackedWidth(doc *gofpdf.Fpdf, s string, fs, tracking float64) float64 {
+	doc.SetFont(fontFamily, "B", fs)
+	w := -tracking
+	for _, r := range s {
+		w += doc.GetStringWidth(string(r)) + tracking
+	}
+	return w
 }
 
 // drawTracked prints s with per-glyph letter-spacing at the given baseline.
@@ -1002,7 +1085,7 @@ func drawBottom(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings) er
 	setText(doc, colorMuted)
 	doc.SetXY(spec.sideMargin, y)
 	doc.CellFormat(spec.contentW(), spec.ticketNoFS*spec.ticketNoLineH,
-		s.TicketNo+" "+displayTicketNumber(t), "", 0, "C", false, 0, "")
+		visualText(s.TicketNo+" "+displayTicketNumber(t), dirAuto), "", 0, "C", false, 0, "")
 	y += spec.ticketNoFS*spec.ticketNoLineH + spec.footPadTop
 
 	doc.SetFont(fontFamily, "", spec.footFS)
@@ -1027,7 +1110,8 @@ func drawBottom(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings) er
 //	<closing note>
 //
 // Every line but the last is optional. The closing note is the only one that
-// wraps, so it is split here with the footer font already selected.
+// wraps, so it is split here with the footer font already selected. Every line
+// comes back in visual order, ready to draw.
 //
 // The legal block is the EU "commercial communications" minimum
 // identification — the WordPress original has no equivalent, but the
@@ -1049,8 +1133,15 @@ func footerLines(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, s ticketStrings) [
 	if note == "" {
 		note = defaultNoteFor(t.Locale)
 	}
+	for i, line := range out {
+		out[i] = visualText(line, dirAuto)
+	}
 	doc.SetFont(fontFamily, "", spec.footFS)
-	for _, line := range doc.SplitLines([]byte(note), spec.pageW-2*spec.footSideMargin) {
+	noteW := spec.pageW - 2*spec.footSideMargin
+	if hasRTL(note) {
+		return append(out, wrapVisual(doc, noteW, note, dirAuto)...)
+	}
+	for _, line := range doc.SplitLines([]byte(note), noteW) {
 		out = append(out, string(line))
 	}
 	return out

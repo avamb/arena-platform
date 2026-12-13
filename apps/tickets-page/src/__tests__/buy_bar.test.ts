@@ -91,7 +91,7 @@ describe('buy tickets bar', () => {
     }
   });
 
-  it.each(['data-cart-open', 'data-map-expanded'])('is hidden while the widget has %s', async (name) => {
+  it.each(['data-cart-open', 'data-map-expanded', 'data-sales-closed'])('is hidden while the widget has %s', async (name) => {
     render();
     observer().emit(false);
     widget().setAttribute(name, '');

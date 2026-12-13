@@ -13,15 +13,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.545",
-    "@remotion/cli": "4.0.545",
-    "@remotion/renderer": "4.0.545",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "music-metadata": "^11.0.0",
     "playwright": "^1.65.1",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "remotion": "4.0.545",
+    "remotion": "4.0.549",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

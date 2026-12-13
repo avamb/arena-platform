@@ -188,6 +188,8 @@ export function getPaymentStrings(locale: string): PaymentStrings {
 const NO_FUNDS = new Set(['insufficient_funds']);
 const BANK_DECLINED = new Set([
   'card_declined',
+  // Checkout Elements names a plain bank refusal this way (no `card_declined` around it).
+  'generic_decline',
   'do_not_honor',
   'fraudulent',
   'lost_card',
@@ -232,8 +234,12 @@ export function declineGroup(err: {
   code?: string | null;
   decline_code?: string | null;
   declineCode?: string | null;
+  paymentFailed?: { declineCode?: string | null } | null;
 }): DeclineGroup {
+  // Checkout Elements `confirm()`: {code:'paymentFailed', paymentFailed:{declineCode}}.
+  const nested = err.paymentFailed?.declineCode ?? '';
   return (
+    groupOfOne(nested) ??
     groupOfOne(err.decline_code ?? err.declineCode ?? '') ??
     groupOfOne(err.code ?? '') ??
     'other'
