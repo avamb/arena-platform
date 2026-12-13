@@ -34,6 +34,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/holdpolicy"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ReservationProcessor handles background TTL expiration of reservations.
@@ -244,6 +245,13 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		if err != nil {
 			return err
 		}
+		shopPayment, err := shop.LinkedHoldPaymentOwnsStock(ctx, q, r.ID)
+		if err != nil {
+			return fmt.Errorf("expire: linked checkout payment lookup: %w", err)
+		}
+		if shopPayment {
+			return tx.Commit(ctx)
+		}
 		if owner != "" {
 			p.logger.Info("reservation_processor: a checkout owns the hold, left to the conversion",
 				slog.String("reservation_id", r.ID.String()),
@@ -316,6 +324,9 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		)
 	}
 
+	if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, q, r.ID, shop.StatusExpired); err != nil {
+		return fmt.Errorf("expire: release linked products: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit expire tx: %w", err)
 	}

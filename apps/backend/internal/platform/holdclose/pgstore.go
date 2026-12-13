@@ -13,6 +13,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/txretry"
 )
 
@@ -125,7 +126,11 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 	if err != nil {
 		return false, err
 	}
-	if paid {
+	shopPayment, err := shop.LinkedHoldPaymentOwnsStock(ctx, txq, reservationID)
+	if err != nil {
+		return false, err
+	}
+	if paid || shopPayment {
 		if err := txq.ClearHoldCloseMark(ctx, reservationID, mark); err != nil {
 			return false, fmt.Errorf("holdclose: clear mark: %w", err)
 		}

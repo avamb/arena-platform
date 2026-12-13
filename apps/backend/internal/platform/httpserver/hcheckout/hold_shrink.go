@@ -15,6 +15,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -148,6 +149,9 @@ func ShrinkHoldTx(ctx context.Context, txq *gen.Queries, in HoldMutationInput) (
 			}
 			return HoldMutationResult{}, fmt.Errorf("hcheckout: cancel emptied reservation: %w", err)
 		}
+		if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, txq, res.ID, shop.StatusCancelled); err != nil {
+			return HoldMutationResult{}, err
+		}
 		return HoldMutationResult{
 			Reservation:  cancelled,
 			Seats:        freed,
@@ -171,7 +175,37 @@ func ShrinkHoldTx(ctx context.Context, txq *gen.Queries, in HoldMutationInput) (
 	if err != nil {
 		return HoldMutationResult{}, fmt.Errorf("hcheckout: read locked prices: %w", err)
 	}
+	if !in.deferAddonCheck {
+		if err := releaseProductsWithoutEntryTx(ctx, txq, res.ID); err != nil {
+			return HoldMutationResult{}, err
+		}
+	}
 	return HoldMutationResult{Reservation: updated, Seats: freed, LockedPrices: prices}, nil
+}
+
+func releaseProductsWithoutEntryTx(ctx context.Context, q *gen.Queries, reservationID uuid.UUID) error {
+	var hasProducts bool
+	if err := q.DB().QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM checkout_sessions cs JOIN shop_orders o ON o.checkout_session_id = cs.id
+			WHERE cs.reservation_id = $1 AND o.origin = 'ticket_cart' AND o.status = 'pending_payment'
+		)`, reservationID).Scan(&hasProducts); err != nil || !hasProducts {
+		return err
+	}
+	tiers, err := heldTierIDsTx(ctx, q, reservationID)
+	if err != nil {
+		return err
+	}
+	nonAdmitting, err := q.ListNonAdmittingTierIDs(ctx, tiers)
+	if err != nil {
+		return err
+	}
+	for _, tier := range tiers {
+		if !nonAdmitting[tier] {
+			return nil
+		}
+	}
+	return shop.CloseLinkedShopOrdersOfHoldTx(ctx, q, reservationID, shop.StatusCancelled)
 }
 
 // shrunkHoldAddonsOKTx refuses (ErrAddonWithoutMain) a shrink that leaves a
@@ -517,7 +551,7 @@ func ExpireHoldForOrderTx(ctx context.Context, txq *gen.Queries, reservationID u
 	if err := releaseHoldCapacityTx(ctx, txq, res.SessionID, res.ID, res.TierID, res.Quantity, releasedSeats); err != nil {
 		return fmt.Errorf("hcheckout: release capacity: %w", err)
 	}
-	return nil
+	return shop.CloseLinkedShopOrdersOfHoldTx(ctx, txq, res.ID, shop.StatusExpired)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

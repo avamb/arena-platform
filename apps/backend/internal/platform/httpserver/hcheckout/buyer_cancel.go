@@ -41,6 +41,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // BuyerCancelReason is the order_events.cancelled reason of a buyer's cancel.
@@ -91,6 +92,9 @@ type BuyerCancelInput struct {
 	// step. A reservation without a hold key (the old path, the gateway) is
 	// released as before whatever this says.
 	KeepHold bool
+	// DeferShopClose requires the caller to close this checkout's shop order
+	// after it finishes the ticket writes of the replacement checkout.
+	DeferShopClose bool
 }
 
 // ErrCheckoutNotFound: no checkout session with that id.
@@ -298,6 +302,11 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 			ResourceID: in.CheckoutSessionID.String(), IP: in.IP, Metadata: meta,
 		}); err != nil {
 			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: audit buyer cancel: %w", err)
+		}
+	}
+	if !in.DeferShopClose {
+		if err := shop.CloseLinkedShopOrderTx(ctx, txq, in.CheckoutSessionID, shop.StatusCancelled); err != nil {
+			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: close linked shop order: %w", err)
 		}
 	}
 	res.Outcome = BuyerCancelCancelled

@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -457,9 +458,13 @@ func ReleaseHold(ctx context.Context, pool TxStarter, q *gen.Queries, reservatio
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
-		res, txErr := releaseHoldTx(ctx, q.WithTx(tx), reservationID)
+		txq := q.WithTx(tx)
+		res, txErr := releaseHoldTx(ctx, txq, reservationID)
 		if txErr != nil {
 			return txErr
+		}
+		if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, txq, reservationID, shop.StatusCancelled); err != nil {
+			return fmt.Errorf("hcheckout: close linked shop orders: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return fmt.Errorf("hcheckout: commit release: %w", err)

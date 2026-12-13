@@ -68,6 +68,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // HandlePublicCheckoutRecover serves
@@ -772,6 +773,18 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	// A checkout from before the linked-order close can still carry a
+	// pending product hold after the original reservation ended.
+	if cs.State == "expired" || origRes.State == "expired" || origRes.State == "cancelled" {
+		status := shop.StatusExpired
+		if origRes.State == "cancelled" {
+			status = shop.StatusCancelled
+		}
+		if err := shop.CloseLinkedShopOrderTx(ctx, csTxQ, cs.ID, status); err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+	}
 	ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, updatedCS)
 	if err != nil {
 		h.refuseShopItems(w, r, err)

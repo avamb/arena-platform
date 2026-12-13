@@ -1796,10 +1796,12 @@ func (h *Handler) confirmPublicCheckout(
 	}
 
 	var customerID *uuid.UUID
+	var supersededCheckout uuid.UUID
 	if shopCart != nil && shopCart.directHoldTx != nil {
 		customerID = h.attachDirectShopCustomer(ctx, tx, cs, shopCart.directCustomer)
+		supersededCheckout = shopCart.directCustomer.supersededCheckout
 	} else {
-		customerID = h.resolvePublicCustomer(ctx, tx, checkCtx, cs, buyer)
+		customerID, supersededCheckout = h.resolvePublicCustomer(ctx, tx, checkCtx, cs, buyer)
 	}
 	orderID, err := h.createPublicOrder(ctx, tx, txq, checkCtx, cs, buyer, tierUnitPrices, attr, customerID)
 	if err != nil {
@@ -1815,7 +1817,7 @@ func (h *Handler) confirmPublicCheckout(
 
 	var shopAnswer checkoutShopItems
 	if shopCart != nil {
-		if _, err := shop.UpsertLinkedShopOrderTx(ctx, tx, cs, checkCtx.SessionID, shopCart.items, shopCart.ageConfirmed); err != nil {
+		if _, err := shop.UpsertReplacingLinkedShopOrderTx(ctx, tx, cs, checkCtx.SessionID, shopCart.items, shopCart.ageConfirmed, supersededCheckout); err != nil {
 			h.refuseShopItems(w, r, err)
 			return
 		}
@@ -1872,6 +1874,12 @@ func (h *Handler) confirmPublicCheckout(
 	if shopCart != nil && paid && !prepare {
 		paymentLines, err = loadHostedLines(ctx, txq, cs, ticketPart, shopPart)
 		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+	}
+	if shopCart == nil {
+		if err := shop.CloseLinkedShopOrderTx(ctx, txq, supersededCheckout, shop.StatusCancelled); err != nil {
 			h.refuseShopItems(w, r, err)
 			return
 		}
@@ -2113,9 +2121,9 @@ func (h *Handler) resolvePublicCustomer(
 	checkCtx gen.PublicCheckoutContextRow,
 	cs gen.CheckoutSessionRow,
 	buyer publicOrderBuyer,
-) *uuid.UUID {
+) (*uuid.UUID, uuid.UUID) {
 	if buyer.Email == "" {
-		return nil
+		return nil, uuid.Nil
 	}
 	// The same savepoint covers resolution and the reservation link. An
 	// order can use the resolved ID only after both writes succeed.
@@ -2141,10 +2149,14 @@ func (h *Handler) resolvePublicCustomer(
 	// new order is then minted WITHOUT customer_id, because
 	// orders_one_pending_per_customer_session_uq admits one open order per
 	// customer and session. The reservation keeps its customer link.
-	if !committed || !h.supersedeOpenOrder(ctx, tx, checkCtx, cs.ID, resolvedID, buyer.Email, false) {
-		return nil
+	if !committed {
+		return nil, uuid.Nil
 	}
-	return &resolvedID
+	link, superseded := h.supersedeOpenOrder(ctx, tx, checkCtx, cs.ID, resolvedID, buyer.Email, false)
+	if !link {
+		return nil, uuid.Nil
+	}
+	return &resolvedID, superseded
 }
 
 func resolvePublicIdentity(ctx context.Context, q *gen.Queries, checkCtx gen.PublicCheckoutContextRow, buyer publicOrderBuyer) (uuid.UUID, error) {
@@ -2200,8 +2212,9 @@ func (h *Handler) supersedeOpenOrder(
 	customerID uuid.UUID,
 	buyerEmail string,
 	directShop bool,
-) bool {
+) (bool, uuid.UUID) {
 	link := false
+	var superseded uuid.UUID
 	committed := h.bestEffort(ctx, tx, "supersede open order", checkoutID, func(sp pgx.Tx) error {
 		spq := gen.New(sp)
 		open, err := ordering.FindOpenOrder(ctx, spq, customerID, checkCtx.SessionID)
@@ -2276,6 +2289,7 @@ func (h *Handler) supersedeOpenOrder(
 			Reason:            ordering.ReasonSupersededByNewCheckout,
 			Via:               "public_feed_checkout",
 			Now:               time.Now().UTC(),
+			DeferShopClose:    true,
 		})
 		if err != nil {
 			return fmt.Errorf("supersede open order %s: %w", open.ID, err)
@@ -2285,6 +2299,7 @@ func (h *Handler) supersedeOpenOrder(
 			return nil
 		}
 		link = true
+		superseded = open.CheckoutSessionID
 		h.logger.Info("public_feed_checkout: superseded open order",
 			slog.String("order_id", open.ID.String()),
 			slog.String("customer_id", customerID.String()),
@@ -2295,7 +2310,10 @@ func (h *Handler) supersedeOpenOrder(
 	})
 	// A savepoint that did not commit undid the cancel: the old order may
 	// still be open, so the new one must not take the customer link.
-	return committed && link
+	if !committed {
+		return false, uuid.Nil
+	}
+	return link, superseded
 }
 
 // sameEmail compares an order's stored buyer e-mail with the new buyer's,

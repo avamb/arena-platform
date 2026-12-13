@@ -1001,11 +1001,7 @@ func TestPayableTotalRecoverChargesTicketsAndGoodsOnce(t *testing.T) {
 	}
 	want := tickets + goods
 
-	// The hold ends as the hold sweep would, then the buyer recovers it.
-	if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
-		t.Fatalf("release hold: %v", err)
-	}
-	shopCartExec(t, pool, `UPDATE orders SET expires_at = now() - interval '1 minute' WHERE checkout_session_id = $1`, csID)
+	// Recovery must return the same live hold and keep the original payment page.
 	rec := callCheckoutShopItems(t, srv, http.MethodPost, "/v1/public/checkout/"+start.CheckoutToken+"/recover", map[string]any{})
 	var recovered struct {
 		CheckoutSession struct {
@@ -1013,18 +1009,14 @@ func TestPayableTotalRecoverChargesTicketsAndGoodsOnce(t *testing.T) {
 			Subtotal      int64  `json:"subtotal"`
 			Total         int64  `json:"total"`
 		} `json:"checkout_session"`
-		Pricing struct {
-			Subtotal int64 `json:"subtotal"`
-			Total    int64 `json:"total"`
-		} `json:"pricing"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &recovered); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("recover = %d %s", rec.Code, rec.Body)
 	}
-	if recovered.CheckoutSession.Total != want || recovered.Pricing.Total != tickets ||
-		recovered.CheckoutSession.Subtotal != recovered.Pricing.Subtotal+goods ||
-		recovered.CheckoutSession.ReservationID == cs.ReservationID.String() {
-		t.Fatalf("recover answered %s; want total %d (tickets %d + goods %d) on a new hold", rec.Body, want, tickets, goods)
+	if recovered.CheckoutSession.Total != want || cs.Subtotal == nil ||
+		recovered.CheckoutSession.Subtotal != *cs.Subtotal+goods ||
+		recovered.CheckoutSession.ReservationID != cs.ReservationID.String() {
+		t.Fatalf("recover answered %s; want total %d (tickets %d + goods %d) on the same hold", rec.Body, want, tickets, goods)
 	}
 	_, publicJSON := getEmbeddedStatusAt(t, srv, "/v1/public/checkout/"+start.CheckoutToken)
 	var public struct {

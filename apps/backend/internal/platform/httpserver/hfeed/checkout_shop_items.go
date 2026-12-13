@@ -69,8 +69,9 @@ type checkoutStartShopCart struct {
 }
 
 type publicStartCustomer struct {
-	id        uuid.UUID
-	linkOrder bool
+	id                 uuid.UUID
+	linkOrder          bool
+	supersededCheckout uuid.UUID
 }
 
 func (h *Handler) prepareDirectShopCustomer(ctx context.Context, tx pgx.Tx, check gen.PublicCheckoutContextRow, buyer publicOrderBuyer) publicStartCustomer {
@@ -85,7 +86,7 @@ func (h *Handler) prepareDirectShopCustomer(ctx context.Context, tx pgx.Tx, chec
 	}) {
 		return publicStartCustomer{}
 	}
-	customer.linkOrder = h.supersedeOpenOrder(ctx, tx, check, uuid.Nil, customer.id, buyer.Email, true)
+	customer.linkOrder, customer.supersededCheckout = h.supersedeOpenOrder(ctx, tx, check, uuid.Nil, customer.id, buyer.Email, true)
 	return customer
 }
 

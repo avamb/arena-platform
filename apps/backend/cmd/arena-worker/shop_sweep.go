@@ -18,11 +18,13 @@ import (
 
 // registerShopSweepHandler registers shop.order.expire_sweep.
 func registerShopSweepHandler(reg *worker.Registry, pool *pgxpool.Pool, logger *slog.Logger) {
+	service := shop.New(pool, logger)
 	reg.Register(shop.JobType, shop.NewSweepHandler(shop.SweepOptions{
-		Service:   shop.New(pool, logger),
+		Service:   service,
 		Scheduler: shop.NewPGScheduler(pool),
 		Logger:    logger,
 	}))
+	reg.Register(shop.LinkedShopSweepJobType, service.LinkedShopSweepHandler(pool))
 }
 
 // scheduleShopSweep seeds the first run at start-up. Non-fatal: a late first
@@ -30,6 +32,9 @@ func registerShopSweepHandler(reg *worker.Registry, pool *pgxpool.Pool, logger *
 func scheduleShopSweep(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) {
 	if err := shop.ScheduleInitialJob(ctx, pool); err != nil {
 		logger.Warn("could not schedule initial shop order expire sweep job", "error", err.Error())
+	}
+	if err := shop.ScheduleInitialLinkedShopSweep(ctx, pool); err != nil {
+		logger.Warn("could not schedule initial linked shop order expire sweep job", "error", err.Error())
 	}
 }
 
