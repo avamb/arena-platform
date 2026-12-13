@@ -507,3 +507,48 @@ var (
 	_ httpadapter.Deps
 	_ = httpadapter.NewRouter
 )
+
+// TestNewRouter_SwitchingProtocolsIsNotTimedOrTimedOut: a WebSocket upgrade
+// (101) that outlives the request timeout keeps its 101 (chi's Timeout must
+// not turn it into a 504) and is counted without a duration observation (the
+// scanner app's hint socket, spec 69 MA-16).
+func TestNewRouter_SwitchingProtocolsIsNotTimedOrTimedOut(t *testing.T) {
+	m, err := observability.New(nil)
+	if err != nil {
+		t.Fatalf("observability.New: %v", err)
+	}
+	r := httpadapter.NewRouter(httpadapter.Deps{Metrics: m, RequestTimeout: 20 * time.Millisecond})
+	r.Get("/socket", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusSwitchingProtocols)
+		time.Sleep(60 * time.Millisecond) // the socket lives past the timeout
+	})
+
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/socket", nil))
+	if rr.Code != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d, want 101", rr.Code)
+	}
+
+	families, err := m.Registry().Gather()
+	if err != nil {
+		t.Fatalf("registry.Gather: %v", err)
+	}
+	var counted bool
+	for _, mf := range families {
+		for _, metric := range mf.GetMetric() {
+			switch mf.GetName() {
+			case "arena_http_request_duration_seconds":
+				if h := metric.GetHistogram(); h != nil && h.GetSampleCount() > 0 {
+					t.Fatalf("a socket's lifetime was observed as a request duration")
+				}
+			case "arena_http_requests_total":
+				if metric.GetCounter().GetValue() > 0 {
+					counted = true
+				}
+			}
+		}
+	}
+	if !counted {
+		t.Fatal("the upgrade was not counted")
+	}
+}

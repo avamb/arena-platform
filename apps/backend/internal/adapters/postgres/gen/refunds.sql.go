@@ -348,7 +348,10 @@ func (q *Queries) InsertRefundEvent(
 // ─────────────────────────────────────────────────────────────────────────────
 
 const sumNonFailedRefundsByIntent = `-- name: SumNonFailedRefundsByIntent :one
-SELECT COALESCE(SUM(amount), 0)::BIGINT
+SELECT (COALESCE(SUM(amount), 0) + COALESCE((SELECT SUM(x.amount) FROM refunds x
+		JOIN orders xo ON xo.id = x.order_id
+		JOIN payment_intents xp ON xp.checkout_session_id = xo.checkout_session_id AND xp.org_id = xo.org_id
+		WHERE xp.id = $1 AND x.settlement = 'external' AND x.state NOT IN ('failed', 'rejected')), 0))::BIGINT
 FROM   refunds
 WHERE  payment_intent_id = $1
   AND  state NOT IN ('failed', 'rejected')
@@ -372,7 +375,10 @@ WHERE  payment_intent_id = $1
 // the SAME rule as the engine's
 // countsAgainstBudgetSQL (internal/platform/refunds/drive.go), so the flat
 // routes and the engine never disagree on what is left (PAY-03 fifth review,
-// LOW d).
+// LOW d). Money returned OUTSIDE arena for the payment's order (settlement
+// 'external' rows, which name the order and ticket, never the payment) is
+// added, so the same money cannot be refunded again through the provider
+// (task 19; the engine adds the same text, refunds.externalOnPaymentSQL).
 //
 // Call inside a transaction that holds a FOR UPDATE lock on the payment_intents
 // row (via GetPaymentIntentByIDForUpdate) to ensure a consistent view against

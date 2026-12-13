@@ -8,6 +8,8 @@ import { REFUND_CREATE_TIMEOUT_MS } from "@/lib/api/endpoints";
 import { UPLOAD_TIMEOUT_MS, call, download } from "@/lib/api/http";
 import { API } from "@/lib/api/routes";
 import type {
+  EventShopOffers,
+  EventShopOffersReplaceRequest,
   MediaObject,
   SalesChannelItem,
   ShopOrder,
@@ -234,4 +236,21 @@ export async function fetchCourierText(orgId: string, orderId: string): Promise<
     fallbackName: "courier.txt",
   });
   return file.blob.text();
+}
+
+// ─── Products sold with the tickets of an event (spec 71) ───────────────────
+
+/** The event's offers: needs `event.update` and `shop.read`. The `version` goes back with the save. */
+export function fetchEventShopOffers(orgId: string, eventId: string): Promise<EventShopOffers> {
+  return call<EventShopOffers>({ route: API.eventShopOffers, params: { org_id: orgId, event_id: eventId } });
+}
+
+/** Replaces the whole list. `If-Match` carries the version the editor loaded, in double quotes. */
+export function saveEventShopOffers(orgId: string, eventId: string, body: EventShopOffersReplaceRequest, version: string): Promise<EventShopOffers> {
+  return call<EventShopOffers>({
+    route: API.eventShopOffersPut,
+    params: { org_id: orgId, event_id: eventId },
+    body,
+    headers: { "If-Match": `"${version}"` },
+  });
 }

@@ -30,6 +30,12 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
+// ErrRefundPriceExceedsTicket: REFUND_TICKET's refundPrice is more than what
+// is left of the ticket's price (its order line less earlier refunds of the
+// ticket). The RefundTicketFunc returns it wrapped; the command answers
+// ResultCodeInvalidRequest (-2) and nothing is cancelled.
+var ErrRefundPriceExceedsTicket = errors.New("hbil24: refundPrice exceeds what is left of the ticket's price")
+
 // handleBil24RefundTicket implements REFUND_TICKET (spec §7.13).
 //
 // Bil24 request fields used:
@@ -43,7 +49,8 @@ import (
 // Result codes:
 //
 //	 0 — refunded, or the ticket was already cancelled (idempotent replay)
-//	-2 — ticketId missing / not an int64
+//	-2 — ticketId missing / not an int64, or refundPrice above what is left
+//	     of the ticket's price
 //	-3 — no such ticket, or it belongs to another organization
 //	-4 — credential failure (written by authenticateCommand)
 //	-99 — the refund surface is not wired on this deployment
@@ -118,6 +125,19 @@ func (h *Handler) handleBil24RefundTicket(w http.ResponseWriter, r *http.Request
 		RefundPrice: refundPriceMinorUnits(req.RefundPrice),
 		Actor:       actor,
 	})
+	if errors.Is(refErr, ErrRefundPriceExceedsTicket) {
+		h.logger.Warn("bil24_compat: REFUND_TICKET: refundPrice above the ticket's price",
+			slog.Int64("system_ticket_id", systemTicketID),
+			slog.String("actor", actor),
+			slog.String("error", refErr.Error()),
+		)
+		writeBil24JSON(w, http.StatusOK, bil24Error(
+			req.Command, ResultCodeInvalidRequest,
+			h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+				"bil24.invalid_request", "refundPrice is more than what is left of the ticket's price", nil),
+		))
+		return
+	}
 	if refErr != nil {
 		h.logger.Error("bil24_compat: REFUND_TICKET: refund failed",
 			slog.Int64("system_ticket_id", systemTicketID),

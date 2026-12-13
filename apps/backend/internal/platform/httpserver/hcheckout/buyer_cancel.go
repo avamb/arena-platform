@@ -3,11 +3,10 @@
 //
 // One transaction, retried whole on a deadlock like every hold mutation:
 //
-//  1. the checkout row is locked FIRST, then the order — the same order the
-//     payment webhook takes them in (CompleteCheckoutSession, then MarkPaid),
-//     so a cancel racing a payment waits instead of deadlocking. A cancel
-//     with KeepHold of a hold of the click (spec 67) locks the reservation
-//     row before both, the lock order of every change of an existing hold;
+//  1. a hold_token checkout locks the reservation first, then the checkout
+//     and order. The old path locks the checkout and order before the
+//     reservation. The checkout must still point to the reservation read
+//     before locking;
 //  2. the state is decided from the rows read under those locks: a checkout
 //     already completed (or an order already paid) is NOT cancelled — the
 //     buyer sees "thank you"; an expired one is left as it is (its places
@@ -67,6 +66,9 @@ const (
 	BuyerCancelExpired BuyerCancelOutcome = "expired"
 	// BuyerCancelUnderReview: an operator holds the order (manual_review).
 	BuyerCancelUnderReview BuyerCancelOutcome = "under_review"
+	// BuyerCancelStale: the checkout no longer matches the reservation read
+	// before locking. The caller reports the current public status.
+	BuyerCancelStale BuyerCancelOutcome = "stale"
 )
 
 // BuyerCancelInput names the checkout and who asked.
@@ -146,40 +148,43 @@ func releaseHoldIfNotKept(ctx context.Context, txq *gen.Queries, reservationID u
 // transaction; write reports whether anything must be committed. Besides
 // CancelUnpaidCheckout, hfeed runs it when a new checkout of the same buyer
 // closes an older one that can no longer be paid (reason
-// ordering.ReasonSupersededByNewCheckout). It locks the checkout first, then
-// the order, the same order the payment webhook takes them in.
+// ordering.ReasonSupersededByNewCheckout).
 func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, auditW audit.Writer, in BuyerCancelInput) (BuyerCancelResult, bool, error) {
-	if in.KeepHold {
-		// A cancel that keeps a hold of the click changes an existing hold,
-		// so it takes that hold's lock order: the reservation row FIRST, then
-		// the checkout, then the order (spec 67). hold_token_hash never
-		// changes, so the unlocked read below picks the order; a reservation
-		// of the old path keeps the classic order (checkout, order, then the
-		// reservation inside releaseHoldTx).
-		var resID uuid.UUID
-		var hasToken bool
-		err := tx.QueryRow(ctx, `SELECT r.id, r.hold_token_hash IS NOT NULL
-			FROM checkout_sessions cs JOIN reservations r ON r.id = cs.reservation_id
-			WHERE cs.id = $1`, in.CheckoutSessionID).Scan(&resID, &hasToken)
+	// The hold token hash is fixed at creation. Use the unlocked lookup
+	// to choose the lock order and verify the link under the checkout lock.
+	var reservationID uuid.UUID
+	var hasToken bool
+	err := tx.QueryRow(ctx, `SELECT r.id, r.hold_token_hash IS NOT NULL
+		FROM checkout_sessions cs JOIN reservations r ON r.id = cs.reservation_id
+		WHERE cs.id = $1`, in.CheckoutSessionID).Scan(&reservationID, &hasToken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BuyerCancelResult{}, false, ErrCheckoutNotFound
+	}
+	if err != nil {
+		return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: read hold of checkout: %w", err)
+	}
+	var hold gen.HoldCheckoutRow
+	if hasToken {
+		var lockErr error
+		hold, lockErr = txq.LockHoldCheckout(ctx, reservationID)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			// No checkout (or no reservation): answered below.
-		case err != nil:
-			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: read hold of checkout: %w", err)
-		case hasToken:
-			if _, err := txq.LockHoldCheckout(ctx, resID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: lock hold: %w", err)
-			}
+		case errors.Is(lockErr, pgx.ErrNoRows):
+			return BuyerCancelResult{Outcome: BuyerCancelStale}, false, nil
+		case lockErr != nil:
+			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: lock hold: %w", lockErr)
 		}
 	}
 	var state string
-	var reservationID, orgID uuid.UUID
+	var linkedReservationID, orgID uuid.UUID
 	if err := tx.QueryRow(ctx, `SELECT state, reservation_id, org_id FROM checkout_sessions WHERE id = $1 FOR UPDATE`,
-		in.CheckoutSessionID).Scan(&state, &reservationID, &orgID); err != nil {
+		in.CheckoutSessionID).Scan(&state, &linkedReservationID, &orgID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return BuyerCancelResult{}, false, ErrCheckoutNotFound
 		}
 		return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: lock checkout: %w", err)
+	}
+	if linkedReservationID != reservationID {
+		return BuyerCancelResult{Outcome: BuyerCancelStale}, false, nil
 	}
 
 	var res BuyerCancelResult
@@ -219,11 +224,12 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 	released := true
 	kept := false
 	if in.KeepHold {
-		// A hold of the click is locked already (first, above); this reads
-		// it under that lock. A reservation of the old path is locked here,
-		// after the checkout and the order, the order releaseHoldTx below
-		// takes it in too.
-		hold, err := txq.LockHoldCheckout(ctx, reservationID)
+		// The token hold is already locked. For a legacy hold, read it
+		// under lock here, as on the ordinary release path.
+		var err error
+		if !hasToken {
+			hold, err = txq.LockHoldCheckout(ctx, reservationID)
+		}
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			released = false
