@@ -444,6 +444,10 @@ func TestCloseLinkedShopSafetySweepAfterReleaseHoldFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeHold, err := q.GetReservationByID(ctx, order.ReservationID)
+	if err != nil || beforeHold.State != "draft" {
+		t.Fatalf("hold before cancel: state=%q err=%v", beforeHold.State, err)
+	}
 
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
@@ -461,8 +465,8 @@ func TestCloseLinkedShopSafetySweepAfterReleaseHoldFailure(t *testing.T) {
 		t.Fatalf("order after failed hold release: status=%q err=%v", order.Status, err)
 	}
 	hold, err := q.GetReservationByID(ctx, order.ReservationID)
-	if err != nil || hold.State != "active" || heldOf(t, ctx, pool, f.sessionID) != 1 {
-		t.Fatalf("hold release did not roll back: state=%q err=%v", hold.State, err)
+	if err != nil || hold.State != beforeHold.State || heldOf(t, ctx, pool, f.sessionID) != 1 {
+		t.Fatalf("hold release did not roll back: state=%q want %q err=%v", hold.State, beforeHold.State, err)
 	}
 	checkout, err := q.GetCheckoutSessionByID(ctx, id)
 	if err != nil || checkout.State == "expired" || checkout.State == "abandoned" {
@@ -523,9 +527,16 @@ func TestCloseLinkedShopSupersedeRollsBackOnPriceChange(t *testing.T) {
 	}
 	requireShopCartError(t, status, raw, http.StatusConflict, "checkout.price_changed")
 	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	q := gen.New(pool)
+	if order, err := q.GetOrderByCheckoutSession(ctx, id); err != nil || order.Status != ordering.StatusPendingPayment {
+		t.Fatalf("ticket order after price conflict: status=%q err=%v", order.Status, err)
+	}
 	status, raw = f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
 	if status != http.StatusCreated {
 		t.Fatalf("replacement = %d %s", status, raw)
 	}
 	assertLinkedShopHold(t, pool, id, shop.StatusCancelled, 1)
+	if order, err := q.GetOrderByCheckoutSession(ctx, id); err != nil || order.Status != ordering.StatusCancelled {
+		t.Fatalf("ticket order after replacement: status=%q err=%v", order.Status, err)
+	}
 }

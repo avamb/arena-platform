@@ -103,8 +103,8 @@ func (h *Handler) attachDirectShopCustomer(ctx context.Context, tx pgx.Tx, cs ge
 	return &customer.id
 }
 
-// Inspect the old cart under the checkout lock so PUT cannot add products
-// while it is being superseded. Linked shop release is a separate step.
+// Lock a direct checkout before checking its attempts. The replacement locks
+// its shop orders after ticket inventory, then locks the old and new variants together.
 func lockDirectShopSupersede(ctx context.Context, q *gen.Queries, open gen.OrderRow) (string, error) {
 	window, err := q.GetCheckoutHoldWindow(ctx, open.CheckoutSessionID)
 	if err != nil {
@@ -114,21 +114,8 @@ func lockDirectShopSupersede(ctx context.Context, q *gen.Queries, open gen.Order
 	if window.HasHoldToken {
 		return "hold_token", nil
 	}
-	if _, err := q.LockLinkedShopCheckout(ctx, open.CheckoutSessionID); err != nil {
-		return "", err
-	}
-	var linked bool
-	if err := q.DB().QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM shop_orders WHERE checkout_session_id = $1 AND org_id = $2
-			  AND origin = 'ticket_cart' AND status <> 'cancelled'
-		)`, open.CheckoutSessionID, open.OrgID).Scan(&linked); err != nil {
-		return "", err
-	}
-	if linked {
-		return "linked_shop_order", nil
-	}
-	return "", nil
+	_, err = q.LockLinkedShopCheckout(ctx, open.CheckoutSessionID)
+	return "", err
 }
 
 // A direct mixed cart commits its ticket hold together with the linked

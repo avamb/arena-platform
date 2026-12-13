@@ -185,8 +185,8 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// ── 5. Idempotency: if the original reservation is still active, return it ─
-	if origRes.State == "active" && origRes.ExpiresAt.After(time.Now().UTC()) {
+	// ── 5. Idempotency: return a live hold, including a draft from checkout/start ─
+	if (origRes.State == "draft" || origRes.State == "active") && origRes.ExpiresAt.After(time.Now().UTC()) {
 		ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, cs)
 		if err != nil {
 			h.refuseShopItems(w, r, err)
