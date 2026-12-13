@@ -38,7 +38,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/holdpolicy"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
@@ -47,10 +49,12 @@ import (
 // POST /v1/public/feeds/{feed_token}/checkout/quote.
 type PublicFeedCheckoutQuoteRequest struct {
 	shopItemsInput
-	SessionID string         `json:"session_id"`
-	PromoCode *string        `json:"promo_code"`
-	Seats     []string       `json:"seats,omitempty"`
-	GaItems   []PublicGAItem `json:"ga_items,omitempty"`
+	SessionID     string         `json:"session_id"`
+	PromoCode     *string        `json:"promo_code"`
+	Seats         []string       `json:"seats,omitempty"`
+	GaItems       []PublicGAItem `json:"ga_items,omitempty"`
+	HoldToken     string         `json:"hold_token,omitempty"`
+	CheckoutToken string         `json:"checkout_token,omitempty"`
 	// MarketingConsent is the buyer's tick on the organizer's mailings
 	// (spec 51-1); ticked, it may earn the organizer's reward code.
 	MarketingConsent *PublicMarketingConsent `json:"marketing_consent,omitempty"`
@@ -69,8 +73,10 @@ type PublicFeedCheckoutQuoteRequest struct {
 
 // PublicFeedCheckoutQuoteResponse is the 200 body.
 type PublicFeedCheckoutQuoteResponse struct {
-	Pricing hcheckout.PricingBreakdown `json:"pricing"`
-	Shop    *checkoutShopPricing       `json:"shop,omitempty"`
+	Pricing       hcheckout.PricingBreakdown `json:"pricing"`
+	Shop          *checkoutShopPricing       `json:"shop,omitempty"`
+	CheckoutToken string                     `json:"checkout_token,omitempty"`
+	LinesVersion  *int64                     `json:"lines_version,omitempty"`
 	// PromoApplied is true when a promo_code was supplied and its discount is
 	// part of Pricing.
 	PromoApplied bool `json:"promo_applied"`
@@ -129,12 +135,27 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 	}
 	hasSeats := len(req.Seats) > 0
 	hasGA := len(req.GaItems) > 0
+	req.HoldToken = strings.TrimSpace(req.HoldToken)
+	req.CheckoutToken = strings.TrimSpace(req.CheckoutToken)
 	shopItems, err := parseShopItems(req.ShopItems, sessionID)
 	if err != nil {
 		h.refuseShopItems(w, r, err)
 		return
 	}
-	if !hasSeats && !hasGA {
+	fromHold := len(shopItems) != 0 && req.HoldToken != ""
+	if req.CheckoutToken != "" && (hasSeats || hasGA || req.HoldToken != "" || len(shopItems) != 0) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(
+			"checkout.invalid_body", "Send checkout_token with session_id to read the saved cart.", r,
+		))
+		return
+	}
+	if fromHold && hasGA {
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelope(
+			ErrCodeHoldAndSeats, "Send either hold_token or the ticket selection.", r,
+		))
+		return
+	}
+	if !hasSeats && !hasGA && !fromHold && req.CheckoutToken == "" {
 		if len(shopItems) != 0 {
 			h.refuseShopItems(w, r, shopTicketRequired())
 			return
@@ -195,6 +216,24 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 			"checkout.context_failed", "We could not check this checkout. Try again in a minute.", r,
 		))
 		return
+	}
+	if req.CheckoutToken != "" {
+		h.quoteEditableShopCart(w, r, checkCtx, req.CheckoutToken)
+		return
+	}
+	var heldSeats []gen.SessionSeatRow
+	if fromHold {
+		var ok bool
+		heldSeats, ok = h.quoteShopHoldSeats(w, r, checkCtx, req.HoldToken)
+		if !ok {
+			return
+		}
+		if !hasSeats {
+			for _, seat := range heldSeats {
+				req.Seats = append(req.Seats, seat.SeatKey)
+			}
+		}
+		hasSeats = true
 	}
 	// A session a partner box office sells (migration 0221): 409
 	// session.sold_externally, the answer checkout/start gives.
@@ -257,7 +296,16 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 			))
 			return
 		}
-		seats, serr := h.reservationQueries.ListSessionSeatsByKeys(ctx, sessionID, normalizedSeats)
+		seats := heldSeats
+		var serr error
+		if fromHold {
+			if len(normalizedSeats) != len(heldSeats) {
+				writeHoldConfirmRefusal(w, r, holdConfirmChanged)
+				return
+			}
+		} else {
+			seats, serr = h.reservationQueries.ListSessionSeatsByKeys(ctx, sessionID, normalizedSeats)
+		}
 		if serr != nil {
 			h.logger.Error("public_feed_quote: read seats failed", slog.String("error", serr.Error()))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
@@ -371,6 +419,106 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 		MarketingDiscountApplied: rewardWon && discount > 0,
 	})
 	h.queueQuoteAddToCart(r, checkCtx.OrgID, sessionID, req, bd)
+}
+
+func (h *Handler) quoteShopHoldSeats(w http.ResponseWriter, r *http.Request, check gen.PublicCheckoutContextRow, token string) ([]gen.SessionSeatRow, bool) {
+	ctx := r.Context()
+	hold, err := h.reservationQueries.GetPublicHoldByTokenHash(ctx, holdpolicy.HashHoldToken(token))
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (hold.OrgID != check.OrgID || hold.ChannelID != check.SalesChannelID || hold.SessionID != check.SessionID)) {
+		writeHoldNotFound(w, r)
+		return nil, false
+	}
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return nil, false
+	}
+	if !holdLive(gen.HoldCheckoutRow{State: hold.State, ExpiresAt: hold.ExpiresAt, ClosingStartedAt: hold.ClosingStartedAt}, time.Now().UTC()) {
+		writeHoldExpired(w, r)
+		return nil, false
+	}
+	seats, err := h.reservationQueries.ListReservationSeats(ctx, hold.ID)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return nil, false
+	}
+	for i := range seats {
+		seat := &seats[i]
+		if seat.Status != "held" || seat.ReservationID == nil || *seat.ReservationID != hold.ID || seat.SessionID != check.SessionID {
+			writeHoldExpired(w, r)
+			return nil, false
+		}
+		// SeatConflicts checks that every requested key is in this hold.
+		// Only the returned rows are marked available for this quote.
+		seat.Status = "available"
+	}
+	if len(seats) == 0 {
+		writeHoldExpired(w, r)
+		return nil, false
+	}
+	return seats, true
+}
+
+func (h *Handler) quoteEditableShopCart(w http.ResponseWriter, r *http.Request, check gen.PublicCheckoutContextRow, token string) {
+	if h.pool == nil {
+		h.refuseShopItems(w, r, errors.New("checkout database unavailable"))
+		return
+	}
+	ctx := r.Context()
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := gen.New(tx)
+	cs, err := q.GetCheckoutSessionByToken(ctx, token)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (cs.OrgID != check.OrgID || cs.ChannelID != check.SalesChannelID)) {
+		writeShopQuoteNotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	order, err := editableShopOrder(ctx, q, cs)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (order.SessionID != check.SessionID || order.EventID != check.EventID)) {
+		writeShopQuoteNotFound(w, r)
+		return
+	}
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	pricing, err := storedShopTicketPricing(ctx, q, cs, order)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	orders, err := q.ListLinkedShopOrders(ctx, cs.ID, cs.OrgID)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	items, err := buildLinkedShopItemsResponse(ctx, q, cs, orders, false)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	settings, err := q.GetShopSettings(ctx, cs.OrgID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	items.AgeGateMinAge = settings.AgeGateMinAge
+	httputil.WriteJSON(w, http.StatusOK, PublicFeedCheckoutQuoteResponse{
+		Pricing: pricing, Shop: &items.checkoutShopPricing, CheckoutToken: cs.CheckoutToken, LinesVersion: &items.LinesVersion,
+	})
+}
+
+func writeShopQuoteNotFound(w http.ResponseWriter, r *http.Request) {
+	httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(
+		"checkout.not_found", "We cannot find an editable checkout for this date. Open the ticket page again.", r,
+	))
 }
 
 // queueQuoteAddToCart queues the cart's AddToCart ("atc:<id>") or, with

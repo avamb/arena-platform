@@ -429,6 +429,11 @@ func TestShopOffers_PublicFeedBlock(t *testing.T) {
 		t.Fatalf("no offers yet, block %v", b)
 	}
 	e.replace(fmt.Sprintf(`[{"product_id":%q,"max_per_order":4}]`, e.product))
+	e.exec(`UPDATE sales_channels SET provider = 'stripe' WHERE id = $1`, e.channelA)
+	if b := e.feedBlock(); b != nil {
+		t.Fatalf("stripe channel offers products: %v", b)
+	}
+	e.exec(`UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, e.channelA)
 
 	b := e.feedBlock()
 	if b == nil {

@@ -23,7 +23,7 @@ func TestLinkedShopHoldQueryContract(t *testing.T) {
 	}
 }
 
-func TestLinkedShopChannel(t *testing.T) {
+func TestShopOffersLinkedShopChannel(t *testing.T) {
 	for _, tt := range []struct {
 		provider string
 		mode     string
@@ -35,7 +35,7 @@ func TestLinkedShopChannel(t *testing.T) {
 		{"payplus", "direct_merchant", false},
 	} {
 		t.Run(tt.provider+"/"+tt.mode, func(t *testing.T) {
-			err := checkLinkedShopChannel(gen.SalesChannelRow{Provider: tt.provider, PaymentMode: tt.mode})
+			err := CheckLinkedShopChannel(gen.SalesChannelRow{Provider: tt.provider, PaymentMode: tt.mode})
 			if tt.wantOK {
 				if err != nil {
 					t.Fatal(err)

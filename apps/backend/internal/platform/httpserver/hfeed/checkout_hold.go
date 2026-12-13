@@ -101,7 +101,7 @@ func (h *Handler) channelCanExpirePage(ctx context.Context, orgID, channelID uui
 // has written the answer and reports false.
 func (h *Handler) lockHoldForCheckout(
 	ctx context.Context, w http.ResponseWriter, r *http.Request,
-	txq *gen.Queries, holdToken string, sessionID, orgID, channelID uuid.UUID,
+	txq *gen.Queries, holdToken string, sessionID, orgID, channelID uuid.UUID, withShop bool,
 ) (gen.HoldCheckoutRow, []gen.SessionSeatRow, bool) {
 	hold, err := txq.LockHoldCheckoutByTokenHash(ctx, holdpolicy.HashHoldToken(holdToken))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -132,7 +132,7 @@ func (h *Handler) lockHoldForCheckout(
 		writeHoldExpired(w, r)
 		return hold, nil, false
 	}
-	if refused := h.refuseHoldInPayment(ctx, w, r, txq, hold.ID); refused {
+	if refused := h.refuseHoldInPayment(ctx, w, r, txq, hold.ID, withShop); refused {
 		return hold, nil, false
 	}
 	seats, err := txq.ListReservationSeats(ctx, hold.ID)
@@ -161,8 +161,8 @@ func (h *Handler) lockHoldForCheckout(
 // refuseHoldInPayment answers 409 hold.in_payment when the hold already has
 // an open checkout (a second tab, a double press). The same Idempotency-Key
 // is answered by the middleware before this runs.
-func (h *Handler) refuseHoldInPayment(ctx context.Context, w http.ResponseWriter, r *http.Request, txq *gen.Queries, reservationID uuid.UUID) bool {
-	_, _, err := txq.FindOpenCheckoutOfHold(ctx, reservationID)
+func (h *Handler) refuseHoldInPayment(ctx context.Context, w http.ResponseWriter, r *http.Request, txq *gen.Queries, reservationID uuid.UUID, withShop bool) bool {
+	checkoutID, _, err := txq.FindOpenCheckoutOfHold(ctx, reservationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false
 	}
@@ -173,6 +173,16 @@ func (h *Handler) refuseHoldInPayment(ctx context.Context, w http.ResponseWriter
 			"checkout.unavailable", "We could not check your seats. Try again in a minute.", r,
 		))
 		return true
+	}
+	if withShop {
+		written, err := writeEditableShopStartConflict(ctx, w, r, txq, checkoutID)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return true
+		}
+		if written {
+			return true
+		}
 	}
 	httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
 		ErrCodeHoldInPayment, "These seats are already in a payment. Finish it, or cancel it first.", r,

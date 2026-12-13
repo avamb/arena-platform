@@ -33163,6 +33163,8 @@ export interface components {
             qty: number;
         };
         PublicCheckoutShopPricing: {
+            /** @description Minimum buyer age in years when the shop requires age confirmation. */
+            age_gate_min_age?: number;
             /**
              * Format: int64
              * @description Ticket total including discounts and fees, in minor units.
@@ -33202,7 +33204,18 @@ export interface components {
              */
             lines_version: number;
         };
-        PublicCheckoutShopItemsResponse: components["schemas"]["PublicCheckoutShopPricing"] & {
+        PublicCheckoutStartShopPricing: components["schemas"]["PublicCheckoutShopPricing"] & {
+            /**
+             * Format: int64
+             * @description Current product selection version to send on the next replacement.
+             */
+            lines_version: number;
+        };
+        PublicCheckoutShopItemsResponse: {
+            /** @description Stored pricing breakdown for the tickets in minor units. */
+            pricing: components["schemas"]["PricingBreakdownItem"];
+            /** @description Product availability and combined total including tickets. */
+            shop: components["schemas"]["PublicCheckoutShopPricing"];
             /**
              * Format: int64
              * @description Current product selection version to send on the next replacement.
@@ -34461,7 +34474,7 @@ export interface components {
         };
         PublicFeedCheckoutStartResponse: {
             /** @description The combined total, product availability and version when the buyer selected products. */
-            shop?: components["schemas"]["PublicCheckoutShopItemsResponse"];
+            shop?: components["schemas"]["PublicCheckoutStartShopPricing"];
             /** @description The created checkout session with pricing snapshot and state. */
             checkout_session: components["schemas"]["CheckoutSessionItem"];
             /**
@@ -34622,6 +34635,10 @@ export interface components {
              * @description UUID of the event session the cart belongs to.
              */
             session_id: string;
+            /** @description Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold. */
+            hold_token?: string;
+            /** @description Key of an existing editable checkout. Send with session_id to read the saved cart snapshot. */
+            checkout_token?: string;
             /** @description Seat keys for seated or hybrid sessions. */
             seats?: string[];
             /** @description GA items for GA or hybrid sessions. */
@@ -34668,6 +34685,13 @@ export interface components {
         };
         /** @description The priced cart. Nothing was held, reserved or created. */
         PublicFeedCheckoutQuoteResponse: {
+            /** @description Token of the existing editable checkout when the request reads its saved cart. */
+            checkout_token?: string;
+            /**
+             * Format: int64
+             * @description Current product selection version when the request reads an existing editable checkout.
+             */
+            lines_version?: number;
             /** @description The combined total and product availability when the buyer selected products. */
             shop?: components["schemas"]["PublicCheckoutShopPricing"];
             /**
@@ -77053,6 +77077,9 @@ export interface operations {
              *     channel has no embedded form, the total is zero or the embedded
              *     session could not be created (`details.reason`; nothing stays
              *     held), or `shop.out_of_stock` when a product has insufficient stock.
+             *     When a mixed start names a hold that already has an editable
+             *     checkout, `checkout.shop_items_changed` includes the existing
+             *     `details.checkout_token` and `details.lines_version`.
              */
             409: {
                 headers: {
@@ -77188,7 +77215,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A ticket category is not in this session. */
+            /** @description A ticket category, seat hold, or editable checkout could not be found for this session. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -77204,7 +77231,8 @@ export interface operations {
              *     session was cancelled (`session.cancelled`) or set to "coming
              *     soon" (`session.sales_not_started`) or "sold out"
              *     (`session.sold_out`) by the organizer, or a requested product
-             *     has insufficient stock (`shop.out_of_stock`).
+             *     has insufficient stock (`shop.out_of_stock`). A hold used in a
+             *     mixed quote may have expired (`hold.expired`) or changed (`hold.changed`).
              */
             409: {
                 headers: {
@@ -77220,6 +77248,8 @@ export interface operations {
              *     match the lines, a category cannot be priced here, or a product
              *     is refused, for example `checkout.shop_items_without_ticket`
              *     when the cart lacks an entry ticket for the pickup session,
+             *     `shop.age_confirmation_required` with `details.age_gate_min_age`
+             *     when the buyer must confirm the minimum age,
              *     or `checkout.free_shop_cart_unavailable` when tickets and products
              *     together cost zero. Remove the products to complete the free ticket order.
              */
@@ -79219,6 +79249,8 @@ export interface operations {
              * @description Stale version (`checkout.shop_items_changed`), payment already
              *     started (`checkout.payment_in_progress`), ticket hold expired
              *     (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+             *     A stale version includes the current `details.lines_version` and
+             *     the editable `details.checkout_token`.
              */
             409: {
                 headers: {

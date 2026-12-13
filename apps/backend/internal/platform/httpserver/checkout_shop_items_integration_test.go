@@ -33,6 +33,12 @@ func newCheckoutShopItemsFixture(t *testing.T, pool *pgxpool.Pool) (*allpayFixtu
 	t.Helper()
 	f := newAllPayFixture(t, t.Context(), pool, "cart-products")
 	t.Cleanup(f.cleanup)
+	variant := installCheckoutShopFixture(t, pool, f.hostedOrgFixture)
+	return f, variant, allpayServer(t, pool, newStubAllPayServer(t, f))
+}
+
+func installCheckoutShopFixture(t *testing.T, pool *pgxpool.Pool, f *hostedOrgFixture) uuid.UUID {
+	t.Helper()
 	connectShopModuleForTest(t, pool, f.orgID)
 	t.Cleanup(func() {
 		for _, sql := range []string{
@@ -57,7 +63,7 @@ func newCheckoutShopItemsFixture(t *testing.T, pool *pgxpool.Pool) (*allpayFixtu
 		VALUES ($1, $2, 'Default', 700, 4, true)`, variant, product)
 	shopCartExec(t, pool, `INSERT INTO event_shop_offers (org_id, event_id, product_id)
 		VALUES ($1, $2, $3)`, f.orgID, f.eventID, product)
-	return f, variant, allpayServer(t, pool, newStubAllPayServer(t, f))
+	return variant
 }
 
 func checkoutShopItem(session, variant uuid.UUID, qty int) map[string]any {
@@ -65,14 +71,22 @@ func checkoutShopItem(session, variant uuid.UUID, qty int) map[string]any {
 }
 
 type shopCartHTTPReply struct {
-	LinesVersion int64 `json:"lines_version"`
-	TicketTotal  int64 `json:"ticket_total"`
-	ShopTotal    int64 `json:"shop_total"`
-	Total        int64 `json:"total"`
-	Stock        []struct {
+	LinesVersion  int64  `json:"lines_version"`
+	TicketTotal   int64  `json:"ticket_total"`
+	ShopTotal     int64  `json:"shop_total"`
+	Total         int64  `json:"total"`
+	AgeGateMinAge *int32 `json:"age_gate_min_age"`
+	Stock         []struct {
 		VariantID uuid.UUID `json:"variant_id"`
 		Available int       `json:"available"`
 	} `json:"stock"`
+}
+
+type shopItemsEditReply struct {
+	quoteBody
+	CheckoutToken string            `json:"checkout_token"`
+	LinesVersion  *int64            `json:"lines_version"`
+	Shop          shopCartHTTPReply `json:"shop"`
 }
 
 func callCheckoutShopItems(t *testing.T, srv *Server, method, path string, body any) *httptest.ResponseRecorder {
@@ -123,6 +137,10 @@ func TestCheckoutShopItemsQuoteStartAndPreparedBuyer(t *testing.T) {
 	body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 1)}
 	status, raw := f.quote(t, srv, body)
 	requireShopCartError(t, status, raw, http.StatusUnprocessableEntity, "shop.age_confirmation_required")
+	var ageRefusal map[string]any
+	if err := json.Unmarshal(raw, &ageRefusal); err != nil || errDetail(ageRefusal, "age_gate_min_age") != float64(18) {
+		t.Fatalf("age confirmation details = %s", raw)
+	}
 	body["age_confirmed"] = true
 	status, raw = f.quote(t, srv, body)
 	var quoted struct {
@@ -131,13 +149,22 @@ func TestCheckoutShopItemsQuoteStartAndPreparedBuyer(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &quoted); err != nil || status != http.StatusOK ||
 		quoted.Shop.ShopTotal != 700 || quoted.Shop.Total != quoted.Pricing.Total+700 ||
-		len(quoted.Shop.Stock) != 1 || quoted.Shop.Stock[0].Available != 4 {
+		len(quoted.Shop.Stock) != 1 || quoted.Shop.Stock[0].Available != 4 ||
+		quoted.Shop.AgeGateMinAge == nil || *quoted.Shop.AgeGateMinAge != 18 {
 		t.Fatalf("quote = %d %s", status, raw)
 	}
 	var orders int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM shop_orders WHERE org_id = $1`, f.orgID).Scan(&orders); err != nil || orders != 0 {
 		t.Fatalf("quote wrote shop orders: %d, %v", orders, err)
 	}
+
+	shopCartExec(t, pool, `UPDATE sales_channels SET provider = 'stripe' WHERE id = $1`, f.channelID)
+	status, raw = f.quote(t, srv, body)
+	requireShopCartError(t, status, raw, http.StatusUnprocessableEntity, "checkout.shop_items_not_allowed")
+	body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	status, raw = f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
+	requireShopCartError(t, status, raw, http.StatusUnprocessableEntity, "checkout.shop_items_not_allowed")
+	shopCartExec(t, pool, `UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, f.channelID)
 
 	other := uuid.New()
 	body["shop_items"] = []any{checkoutShopItem(other, variant, 1)}
@@ -213,9 +240,14 @@ func TestCheckoutShopItemsTourAndConflicts(t *testing.T) {
 	refuse(products.LinesVersion, http.StatusConflict, "shop.out_of_stock", firstItem, checkoutShopItem(second, variant, 3))
 
 	ok := put(products.LinesVersion, firstItem, secondItem)
-	var replaced shopCartHTTPReply
-	if err := json.Unmarshal(ok.Body.Bytes(), &replaced); err != nil || ok.Code != http.StatusOK ||
-		replaced.LinesVersion != products.LinesVersion+1 || replaced.ShopTotal != 2100 ||
+	var replacement shopItemsEditReply
+	err := json.Unmarshal(ok.Body.Bytes(), &replacement)
+	replaced := replacement.Shop
+	if err != nil || ok.Code != http.StatusOK || replacement.LinesVersion == nil {
+		t.Fatalf("PUT = %d %s", ok.Code, ok.Body)
+	}
+	replaced.LinesVersion = *replacement.LinesVersion
+	if replaced.LinesVersion != products.LinesVersion+1 || replaced.ShopTotal != 2100 ||
 		replaced.Total != products.TicketTotal+2100 || len(replaced.Stock) != 1 ||
 		replaced.Stock[0].VariantID != variant || replaced.Stock[0].Available != 1 {
 		t.Fatalf("PUT = %d %s", ok.Code, ok.Body)
@@ -248,14 +280,102 @@ func TestCheckoutShopItemsTourAndConflicts(t *testing.T) {
 	shopCartExec(t, pool, `UPDATE payment_intents SET state = 'failed' WHERE id = $1`, intent)
 
 	removed := put(replaced.LinesVersion, []map[string]any{}...)
-	var empty shopCartHTTPReply
+	var empty shopItemsEditReply
 	if err := json.Unmarshal(removed.Body.Bytes(), &empty); err != nil || removed.Code != http.StatusOK ||
-		empty.LinesVersion != replaced.LinesVersion+1 || empty.ShopTotal != 0 || empty.Total != products.TicketTotal {
+		empty.LinesVersion == nil || *empty.LinesVersion != replaced.LinesVersion+1 ||
+		empty.Shop.ShopTotal != 0 || empty.Shop.Total != products.TicketTotal {
 		t.Fatalf("remove products = %d %s", removed.Code, removed.Body)
 	}
 	shopCartExec(t, pool, `UPDATE reservations SET paying_until = now() + interval '5 minutes'
 		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID)
-	refuse(empty.LinesVersion, http.StatusConflict, "checkout.payment_in_progress", firstItem)
+	refuse(*empty.LinesVersion, http.StatusConflict, "checkout.payment_in_progress", firstItem)
+}
+
+func TestCheckoutShopItemsEditQuoteAndReplace(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+	started, products := prepareCheckoutWithShopItems(t, srv, f, variant)
+	query := map[string]any{"session_id": f.sessionID, "checkout_token": started.CheckoutToken}
+	status, raw := f.quote(t, srv, query)
+	var quoted shopItemsEditReply
+	if err := json.Unmarshal(raw, &quoted); err != nil || status != http.StatusOK ||
+		quoted.CheckoutToken != started.CheckoutToken || quoted.LinesVersion == nil || *quoted.LinesVersion != products.LinesVersion ||
+		quoted.Pricing.Total != products.TicketTotal || quoted.Shop.Total != products.Total || len(quoted.Shop.Stock) != 1 {
+		t.Fatalf("saved quote = %d %s", status, raw)
+	}
+
+	path := "/v1/public/checkout/" + started.CheckoutToken + "/shop-items"
+	body := map[string]any{
+		"shop_items":    []any{checkoutShopItem(f.sessionID, variant, 2)},
+		"age_confirmed": true, "lines_version": *quoted.LinesVersion,
+	}
+	reply := callCheckoutShopItems(t, srv, http.MethodPut, path, body)
+	var replaced shopItemsEditReply
+	if err := json.Unmarshal(reply.Body.Bytes(), &replaced); err != nil || reply.Code != http.StatusOK ||
+		replaced.LinesVersion == nil || *replaced.LinesVersion != *quoted.LinesVersion+1 || replaced.Pricing != quoted.Pricing ||
+		replaced.Shop.ShopTotal != 1400 || replaced.Shop.Total != quoted.Pricing.Total+1400 ||
+		len(replaced.Shop.Stock) != 1 || replaced.Shop.Stock[0].Available != 2 {
+		t.Fatalf("replacement = %d %s", reply.Code, reply.Body)
+	}
+	reply = callCheckoutShopItems(t, srv, http.MethodPut, path, body)
+	requireShopCartError(t, reply.Code, reply.Body.Bytes(), http.StatusConflict, "checkout.shop_items_changed")
+	var conflict map[string]any
+	if err := json.Unmarshal(reply.Body.Bytes(), &conflict); err != nil ||
+		errDetail(conflict, "checkout_token") != started.CheckoutToken ||
+		errDetail(conflict, "lines_version") != float64(*replaced.LinesVersion) {
+		t.Fatalf("stale replacement = %s", reply.Body)
+	}
+}
+
+func TestCheckoutShopItemsQuoteClickHold(t *testing.T) {
+	pool := integrationPool(t)
+	f := newSeatHoldFixture(t, t.Context(), pool, "products-hold")
+	t.Cleanup(f.cleanup)
+	pay := &allpayFixture{hostedOrgFixture: f.hostedOrgFixture, login: "shop-hold", apiKey: "test-shop-hold"}
+	shopCartExec(t, pool, `UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, f.channelID)
+	shopCartExec(t, pool, `UPDATE payment_provider_configs SET provider = 'allpay',
+		secrets = jsonb_build_object('merchant_id', $2::text, 'secret_key', $3::text) WHERE id = $1`, f.configID, pay.login, pay.apiKey)
+	shopCartExec(t, pool, `UPDATE sessions SET currency = 'ILS' WHERE id = $1`, f.sessionID)
+	shopCartExec(t, pool, `UPDATE ticket_tiers SET currency = 'ILS' WHERE session_id = $1`, f.sessionID)
+	variant := installCheckoutShopFixture(t, pool, f.hostedOrgFixture)
+	srv := allpayServer(t, pool, newStubAllPayServer(t, pay))
+	body := map[string]any{
+		"session_id": f.sessionID, "seats": []string{"S-A-1", "S-A-2"},
+		"shop_items": []any{checkoutShopItem(f.sessionID, variant, 1)}, "age_confirmed": true,
+	}
+	status, raw := f.quote(t, srv, body)
+	requireShopCartError(t, status, raw, http.StatusConflict, "reservation.seats_conflict")
+	body["hold_token"] = "unknown"
+	status, raw = f.quote(t, srv, body)
+	requireShopCartError(t, status, raw, http.StatusNotFound, "hold.not_found")
+	body["hold_token"] = f.holdToken
+	status, raw = f.quote(t, srv, body)
+	var quote shopItemsEditReply
+	if err := json.Unmarshal(raw, &quote); err != nil || status != http.StatusOK ||
+		quote.Pricing.Quantity != 2 || quote.Shop.ShopTotal != 700 || quote.Shop.Total != quote.Pricing.Total+700 ||
+		quote.CheckoutToken != "" || quote.LinesVersion != nil {
+		t.Fatalf("hold quote = %d %s", status, raw)
+	}
+	body["seats"] = []string{"S-A-1", "S-A-3"}
+	status, raw = f.quote(t, srv, body)
+	requireShopCartError(t, status, raw, http.StatusConflict, "reservation.seats_conflict")
+	delete(body, "seats")
+	status, raw = f.quote(t, srv, body)
+	if err := json.Unmarshal(raw, &quote); err != nil || status != http.StatusOK || quote.Pricing.Quantity != 2 {
+		t.Fatalf("quote with hold token alone = %d %s", status, raw)
+	}
+	body["prepare"] = true
+	body["capabilities"] = []string{"stripe_elements"}
+	status, started, raw := postHoldStart(t, srv, f, body)
+	if status != http.StatusCreated {
+		t.Fatalf("start from hold = %d %s", status, raw)
+	}
+	status, refused, raw := postHoldStart(t, srv, f, body)
+	requireShopCartError(t, status, raw, http.StatusConflict, "checkout.shop_items_changed")
+	if errDetail(refused, "checkout_token") != started["checkout_token"] ||
+		errDetail(refused, "lines_version") != float64(0) {
+		t.Fatalf("start conflict = %s", raw)
+	}
 }
 
 func TestCheckoutShopItemsLegacyTicketResponses(t *testing.T) {
@@ -266,7 +386,8 @@ func TestCheckoutShopItemsLegacyTicketResponses(t *testing.T) {
 	cart["shop_items"] = []any{}
 	withEmptyStatus, withEmpty := f.quote(t, srv, cart)
 	if status != http.StatusOK || withEmptyStatus != status || !bytes.Equal(legacy, withEmpty) ||
-		bytes.Contains(legacy, []byte(`"shop"`)) {
+		bytes.Contains(legacy, []byte(`"shop"`)) || bytes.Contains(legacy, []byte(`"checkout_token"`)) ||
+		bytes.Contains(legacy, []byte(`"lines_version"`)) {
 		t.Fatalf("ticket quote = %d %s, empty shop_items = %d %s", status, legacy, withEmptyStatus, withEmpty)
 	}
 	status, raw := f.startCheckout(t, srv, hostedTicketsBaseURL)

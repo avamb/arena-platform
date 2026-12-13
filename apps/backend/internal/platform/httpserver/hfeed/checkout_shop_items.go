@@ -15,10 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/allpay"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/orgmodules"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
@@ -40,16 +40,23 @@ type checkoutShopStock struct {
 }
 
 type checkoutShopPricing struct {
-	TicketTotal int64               `json:"ticket_total"`
-	ShopTotal   int64               `json:"shop_total"`
-	Total       int64               `json:"total"`
-	Currency    string              `json:"currency"`
-	Stock       []checkoutShopStock `json:"stock"`
+	AgeGateMinAge *int32              `json:"age_gate_min_age,omitempty"`
+	TicketTotal   int64               `json:"ticket_total"`
+	ShopTotal     int64               `json:"shop_total"`
+	Total         int64               `json:"total"`
+	Currency      string              `json:"currency"`
+	Stock         []checkoutShopStock `json:"stock"`
 }
 
 type checkoutShopItems struct {
 	checkoutShopPricing
 	LinesVersion int64 `json:"lines_version"`
+}
+
+type checkoutShopItemsResponse struct {
+	Pricing      hcheckout.PricingBreakdown `json:"pricing"`
+	Shop         checkoutShopPricing        `json:"shop"`
+	LinesVersion int64                      `json:"lines_version"`
 }
 
 type checkoutStartShopCart struct {
@@ -279,16 +286,16 @@ func quoteShopItems(ctx context.Context, q *gen.Queries, check gen.PublicCheckou
 		return checkoutShopPricing{}, shop.ErrShopNotFound
 	}
 	if settings.AgeGateMinAge != nil && !ageConfirmed {
-		return checkoutShopPricing{}, shopCartError("shop.age_confirmation_required", "Confirm that you meet the minimum age.")
+		err := shopCartError("shop.age_confirmation_required", "Confirm that you meet the minimum age.")
+		err.Details = map[string]any{"age_gate_min_age": *settings.AgeGateMinAge}
+		return checkoutShopPricing{}, err
 	}
 	channel, err := q.GetSalesChannelByIDAnyKind(ctx, check.SalesChannelID, check.OrgID)
 	if err != nil {
 		return checkoutShopPricing{}, err
 	}
-	// The combined-cart provider allowlist is narrower than the set of
-	// providers supporting partial refunds.
-	if channel.PaymentMode == "merchant_of_record" || channel.Provider != allpay.Name {
-		return checkoutShopPricing{}, shopCartError("checkout.shop_items_not_allowed", "This sales channel cannot sell products with tickets.")
+	if err := shop.CheckLinkedShopChannel(channel); err != nil {
+		return checkoutShopPricing{}, err
 	}
 	session, err := q.GetSessionByID(ctx, check.SessionID, check.EventID)
 	if err != nil {
@@ -304,7 +311,9 @@ func quoteShopItems(ctx context.Context, q *gen.Queries, check gen.PublicCheckou
 	if err != nil {
 		return checkoutShopPricing{}, err
 	}
-	return priceQuotedShopItems(pricing, session.StartAt, now, settings.MaxLineQty, items, offers, variants)
+	quoted, err := priceQuotedShopItems(pricing, session.StartAt, now, settings.MaxLineQty, items, offers, variants)
+	quoted.AgeGateMinAge = settings.AgeGateMinAge
+	return quoted, err
 }
 
 func checkShopEntryTicket(ctx context.Context, q *gen.Queries, lines []hcheckout.PricingLineInput) error {
@@ -471,10 +480,10 @@ func (h *Handler) HandlePublicCheckoutShopItems(w http.ResponseWriter, r *http.R
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRow, items []shop.ShopItem, ageConfirmed bool, version int64) (checkoutShopItems, error) {
+func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRow, items []shop.ShopItem, ageConfirmed bool, version int64) (checkoutShopItemsResponse, error) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
@@ -483,37 +492,45 @@ func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRo
 	// and takes this same checkout lock before marking it.
 	cs, err = q.LockLinkedShopCheckout(ctx, cs.ID)
 	if err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
 	hold, err := q.GetCheckoutHoldWindow(ctx, cs.ID)
 	if err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
 	intents, err := q.ListPaymentIntentsByCheckout(ctx, cs.ID)
 	if err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
 	if hold.PayingUntil != nil || checkoutShopPaymentStarted(intents) {
-		return checkoutShopItems{}, &shop.Error{Status: http.StatusConflict, Code: ErrCodePaymentInProgress,
+		return checkoutShopItemsResponse{}, &shop.Error{Status: http.StatusConflict, Code: ErrCodePaymentInProgress,
 			Message: "Your payment is already in progress. Check the order status."}
 	}
 	if !holdLive(gen.HoldCheckoutRow{
 		State: hold.ReservationState, ExpiresAt: hold.ExpiresAt, ClosingStartedAt: hold.ClosingStartedAt,
 	}, time.Now().UTC()) {
-		return checkoutShopItems{}, &shop.Error{Status: http.StatusConflict, Code: ErrCodeHoldExpired,
+		return checkoutShopItemsResponse{}, &shop.Error{Status: http.StatusConflict, Code: ErrCodeHoldExpired,
 			Message: "The time to hold these tickets is over. Choose the tickets again."}
 	}
 	if err := checkShopItemsVersion(ctx, tx, cs, version); err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
+	}
+	order, err := q.GetOrderByCheckoutSession(ctx, cs.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return checkoutShopItemsResponse{}, err
+	}
+	pricing, err := storedShopTicketPricing(ctx, q, cs, order)
+	if err != nil {
+		return checkoutShopItemsResponse{}, err
 	}
 	if err := shop.ReplaceLinkedShopItemsTx(ctx, tx, cs.ID, items, ageConfirmed, version); err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
 	result, err := linkedShopItemsResponse(ctx, q, cs)
 	if err != nil {
-		return checkoutShopItems{}, err
+		return checkoutShopItemsResponse{}, err
 	}
-	return result, tx.Commit(ctx)
+	return checkoutShopItemsResponse{Pricing: pricing, Shop: result.checkoutShopPricing, LinesVersion: result.LinesVersion}, tx.Commit(ctx)
 }
 
 // Keep the ticket snapshot intact. A zero-price ticket can still form a
@@ -550,7 +567,8 @@ func checkShopItemsVersion(ctx context.Context, tx pgx.Tx, cs gen.CheckoutSessio
 	}
 	if current != seen {
 		return &shop.Error{Status: http.StatusConflict, Code: "checkout.shop_items_changed",
-			Message: "Reload the cart before changing products."}
+			Message: "Reload the cart before changing products.",
+			Details: map[string]any{"checkout_token": cs.CheckoutToken, "lines_version": current}}
 	}
 	return nil
 }
@@ -574,6 +592,10 @@ func linkedShopItemsResponse(ctx context.Context, q *gen.Queries, cs gen.Checkou
 	if err != nil {
 		return checkoutShopItems{}, err
 	}
+	return buildLinkedShopItemsResponse(ctx, q, cs, orders, true)
+}
+
+func buildLinkedShopItemsResponse(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, orders []gen.ShopOrderRow, lockStock bool) (checkoutShopItems, error) {
 	version, err := shop.LinkedShopLinesVersion(orders)
 	if err != nil {
 		return checkoutShopItems{}, err
@@ -590,7 +612,7 @@ func linkedShopItemsResponse(ctx context.Context, q *gen.Queries, cs gen.Checkou
 		total += order.Total
 		active = append(active, order.ID)
 	}
-	stock, err := linkedShopStock(ctx, q, cs.OrgID, active)
+	stock, err := linkedShopStock(ctx, q, cs.OrgID, active, lockStock)
 	if err != nil {
 		return checkoutShopItems{}, err
 	}
@@ -598,7 +620,7 @@ func linkedShopItemsResponse(ctx context.Context, q *gen.Queries, cs gen.Checkou
 	return checkoutShopItems{checkoutShopPricing: pricing, LinesVersion: version}, err
 }
 
-func linkedShopStock(ctx context.Context, q *gen.Queries, orgID uuid.UUID, orders []uuid.UUID) ([]checkoutShopStock, error) {
+func linkedShopStock(ctx context.Context, q *gen.Queries, orgID uuid.UUID, orders []uuid.UUID, lockStock bool) ([]checkoutShopStock, error) {
 	stock := make([]checkoutShopStock, 0)
 	if len(orders) == 0 {
 		return stock, nil
@@ -613,7 +635,11 @@ func linkedShopStock(ctx context.Context, q *gen.Queries, orgID uuid.UUID, order
 			ids = append(ids, *line.VariantID)
 		}
 	}
-	variants, err := q.LockShopVariantsForCheckout(ctx, orgID, ids)
+	readVariants := q.ReadShopVariantsForCheckout
+	if lockStock {
+		readVariants = q.LockShopVariantsForCheckout
+	}
+	variants, err := readVariants(ctx, orgID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -621,4 +647,84 @@ func linkedShopStock(ctx context.Context, q *gen.Queries, orgID uuid.UUID, order
 		stock = append(stock, checkoutShopStock{VariantID: variant.ID, Available: shop.FeedAvailable(variant.ShopVariantRow)})
 	}
 	return stock, nil
+}
+
+func storedShopTicketPricing(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, order gen.OrderRow) (hcheckout.PricingBreakdown, error) {
+	var groups []orderItemGroup
+	if order.ID != uuid.Nil {
+		var err error
+		_, groups, err = readOrderCart(ctx, q.DB(), order.ID)
+		if err != nil {
+			return hcheckout.PricingBreakdown{}, err
+		}
+	}
+	pricing := breakdownFromItems(derefInt64(cs.Total), derefOr(cs.Currency), groups)
+	pricing.Subtotal = derefInt64(cs.Subtotal)
+	pricing.Discount = derefInt64(cs.Discount)
+	pricing.PlatformFee = derefInt64(cs.PlatformFee)
+	pricing.ProviderFee = derefInt64(cs.ProviderFee)
+	pricing.Tax = derefInt64(cs.Tax)
+	if pricing.Quantity > 0 {
+		pricing.UnitPrice = pricing.Subtotal / int64(pricing.Quantity)
+	}
+	return pricing, nil
+}
+
+func editableShopOrder(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow) (gen.OrderRow, error) {
+	if cs.State != "pricing_confirmed" {
+		return gen.OrderRow{}, pgx.ErrNoRows
+	}
+	hold, err := q.GetCheckoutHoldWindow(ctx, cs.ID)
+	if err != nil {
+		return gen.OrderRow{}, err
+	}
+	if hold.PayingUntil != nil || !holdLive(gen.HoldCheckoutRow{
+		State: hold.ReservationState, ExpiresAt: hold.ExpiresAt, ClosingStartedAt: hold.ClosingStartedAt,
+	}, time.Now().UTC()) {
+		return gen.OrderRow{}, pgx.ErrNoRows
+	}
+	intents, err := q.ListPaymentIntentsByCheckout(ctx, cs.ID)
+	if err != nil {
+		return gen.OrderRow{}, err
+	}
+	if checkoutShopPaymentStarted(intents) {
+		return gen.OrderRow{}, pgx.ErrNoRows
+	}
+	order, err := q.GetOrderByCheckoutSession(ctx, cs.ID)
+	if err == nil && (order.OrgID != cs.OrgID || order.ChannelID != cs.ChannelID || order.Status != ordering.StatusPendingPayment) {
+		return gen.OrderRow{}, pgx.ErrNoRows
+	}
+	return order, err
+}
+
+// An existing click hold can already have an editable checkout. A refusal
+// that rolls back a new checkout has no token to send to the buyer.
+func writeEditableShopStartConflict(ctx context.Context, w http.ResponseWriter, r *http.Request, q *gen.Queries, checkoutID uuid.UUID) (bool, error) {
+	cs, err := q.GetCheckoutSessionByID(ctx, checkoutID)
+	if err != nil {
+		return false, err
+	}
+	if cs.CheckoutToken == "" {
+		return false, nil
+	}
+	if _, err = editableShopOrder(ctx, q, cs); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	orders, err := q.ListLinkedShopOrders(ctx, cs.ID, cs.OrgID)
+	if err != nil {
+		return false, err
+	}
+	version, err := shop.LinkedShopLinesVersion(orders)
+	if err != nil {
+		return false, err
+	}
+	writeShopItemsError(w, r, &shop.Error{
+		Status: http.StatusConflict, Code: "checkout.shop_items_changed",
+		Message: "This checkout is already open. Review its products before continuing.",
+		Details: map[string]any{"checkout_token": cs.CheckoutToken, "lines_version": version},
+	})
+	return true, nil
 }

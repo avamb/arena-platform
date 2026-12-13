@@ -19660,6 +19660,9 @@ components:
       type: object
       required: [ticket_total, shop_total, total, currency, stock]
       properties:
+        age_gate_min_age:
+          type: integer
+          description: Minimum buyer age in years when the shop requires age confirmation.
         ticket_total:
           type: integer
           format: int64
@@ -19708,7 +19711,7 @@ components:
           format: int64
           minimum: 0
           description: Product selection version seen by the client. The initial version is zero.
-    PublicCheckoutShopItemsResponse:
+    PublicCheckoutStartShopPricing:
       allOf:
         - $ref: "#/components/schemas/PublicCheckoutShopPricing"
         - type: object
@@ -19719,6 +19722,23 @@ components:
               format: int64
               minimum: 0
               description: Current product selection version to send on the next replacement.
+    PublicCheckoutShopItemsResponse:
+      type: object
+      required: [pricing, shop, lines_version]
+      properties:
+        pricing:
+          allOf:
+            - $ref: "#/components/schemas/PricingBreakdownItem"
+          description: Stored pricing breakdown for the tickets in minor units.
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+          description: Product availability and combined total including tickets.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Current product selection version to send on the next replacement.
     PublicFeedCheckoutStartRequest:
       type: object
       required: [session_id, holder_email]
@@ -21199,7 +21219,7 @@ components:
       properties:
         shop:
           allOf:
-            - $ref: "#/components/schemas/PublicCheckoutShopItemsResponse"
+            - $ref: "#/components/schemas/PublicCheckoutStartShopPricing"
           description: The combined total, product availability and version when the buyer selected products.
         checkout_session:
           description: The created checkout session with pricing snapshot and state.
@@ -21383,6 +21403,12 @@ components:
           type: string
           format: uuid
           description: UUID of the event session the cart belongs to.
+        hold_token:
+          type: string
+          description: Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold.
+        checkout_token:
+          type: string
+          description: Key of an existing editable checkout. Send with session_id to read the saved cart snapshot.
         seats:
           type: array
           items:
@@ -21448,6 +21474,14 @@ components:
       description: The priced cart. Nothing was held, reserved or created.
       required: [pricing, promo_applied]
       properties:
+        checkout_token:
+          type: string
+          description: Token of the existing editable checkout when the request reads its saved cart.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Current product selection version when the request reads an existing editable checkout.
         shop:
           allOf:
             - $ref: "#/components/schemas/PublicCheckoutShopPricing"
@@ -65278,6 +65312,9 @@ paths:
             channel has no embedded form, the total is zero or the embedded
             session could not be created (`details.reason`; nothing stays
             held), or `shop.out_of_stock` when a product has insufficient stock.
+            When a mixed start names a hold that already has an editable
+            checkout, `checkout.shop_items_changed` includes the existing
+            `details.checkout_token` and `details.lines_version`.
           content:
             application/json:
               schema:
@@ -65435,7 +65472,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
-          description: A ticket category is not in this session.
+          description: A ticket category, seat hold, or editable checkout could not be found for this session.
           content:
             application/json:
               schema:
@@ -65448,7 +65485,8 @@ paths:
             session was cancelled (`session.cancelled`) or set to "coming
             soon" (`session.sales_not_started`) or "sold out"
             (`session.sold_out`) by the organizer, or a requested product
-            has insufficient stock (`shop.out_of_stock`).
+            has insufficient stock (`shop.out_of_stock`). A hold used in a
+            mixed quote may have expired (`hold.expired`) or changed (`hold.changed`).
           content:
             application/json:
               schema:
@@ -65460,6 +65498,8 @@ paths:
             match the lines, a category cannot be priced here, or a product
             is refused, for example `checkout.shop_items_without_ticket`
             when the cart lacks an entry ticket for the pickup session,
+            `shop.age_confirmation_required` with `details.age_gate_min_age`
+            when the buyer must confirm the minimum age,
             or `checkout.free_shop_cart_unavailable` when tickets and products
             together cost zero. Remove the products to complete the free ticket order.
           content:
@@ -67448,6 +67488,8 @@ paths:
             Stale version (`checkout.shop_items_changed`), payment already
             started (`checkout.payment_in_progress`), ticket hold expired
             (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+            A stale version includes the current `details.lines_version` and
+            the editable `details.checkout_token`.
           content:
             application/json:
               schema:

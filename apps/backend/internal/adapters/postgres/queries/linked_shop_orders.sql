@@ -26,6 +26,17 @@ SELECT id, org_id, number, order_token, customer_id, status, buyer_name, buyer_e
 FROM shop_orders WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
 ORDER BY id FOR UPDATE;
 
+-- name: ListLinkedShopOrders :many
+SELECT id, org_id, number, order_token, customer_id, status, buyer_name, buyer_email, buyer_phone,
+       ship_name, ship_address1, ship_address2, ship_city, ship_postal, ship_country, delivery_kind,
+       delivery_note, currency, subtotal, discount, shipping_fee, total, refunded_minor,
+       payment_intent_id, provider, buyer_locale, source, external_ref, paid_at, shipped_at,
+       cancelled_at, tracking_note, expires_at, metadata, created_at, updated_at,
+       staff_note, staff_note_by, staff_note_at, review_reason, promo_code_id, fulfillment_step,
+       origin, checkout_session_id, ticket_order_id, pickup_session_id
+FROM shop_orders WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
+ORDER BY id;
+
 -- name: LockLinkedShopSession :one
 SELECT s.event_id, s.currency, s.start_at, s.status,
        EXISTS (

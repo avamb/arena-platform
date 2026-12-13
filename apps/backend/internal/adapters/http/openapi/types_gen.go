@@ -17301,11 +17301,23 @@ type PublicCheckoutShopItemsRequest struct {
 
 // PublicCheckoutShopItemsResponse defines model for PublicCheckoutShopItemsResponse.
 type PublicCheckoutShopItemsResponse struct {
-	// Currency ISO 4217 currency of the cart.
-	Currency string `json:"currency"`
-
 	// LinesVersion Current product selection version to send on the next replacement.
 	LinesVersion int64 `json:"lines_version"`
+
+	// Pricing Stored pricing breakdown for the tickets in minor units.
+	Pricing PricingBreakdownItem `json:"pricing"`
+
+	// Shop Product availability and combined total including tickets.
+	Shop PublicCheckoutShopPricing `json:"shop"`
+}
+
+// PublicCheckoutShopPricing defines model for PublicCheckoutShopPricing.
+type PublicCheckoutShopPricing struct {
+	// AgeGateMinAge Minimum buyer age in years when the shop requires age confirmation.
+	AgeGateMinAge *int `json:"age_gate_min_age,omitempty"`
+
+	// Currency ISO 4217 currency of the cart.
+	Currency string `json:"currency"`
 
 	// ShopTotal Product total in minor units.
 	ShopTotal int64 `json:"shop_total"`
@@ -17326,10 +17338,16 @@ type PublicCheckoutShopItemsResponse struct {
 	Total int64 `json:"total"`
 }
 
-// PublicCheckoutShopPricing defines model for PublicCheckoutShopPricing.
-type PublicCheckoutShopPricing struct {
+// PublicCheckoutStartShopPricing defines model for PublicCheckoutStartShopPricing.
+type PublicCheckoutStartShopPricing struct {
+	// AgeGateMinAge Minimum buyer age in years when the shop requires age confirmation.
+	AgeGateMinAge *int `json:"age_gate_min_age,omitempty"`
+
 	// Currency ISO 4217 currency of the cart.
 	Currency string `json:"currency"`
+
+	// LinesVersion Current product selection version to send on the next replacement.
+	LinesVersion int64 `json:"lines_version"`
 
 	// ShopTotal Product total in minor units.
 	ShopTotal int64 `json:"shop_total"`
@@ -17441,8 +17459,14 @@ type PublicFeedCheckoutQuoteRequest struct {
 	// Any other value queues nothing and never fails the quote.
 	CartEvent *string `json:"cart_event,omitempty"`
 
+	// CheckoutToken Key of an existing editable checkout. Send with session_id to read the saved cart snapshot.
+	CheckoutToken *string `json:"checkout_token,omitempty"`
+
 	// GaItems GA items for GA or hybrid sessions.
 	GaItems *[]PublicGAItem `json:"ga_items,omitempty"`
+
+	// HoldToken Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold.
+	HoldToken *string `json:"hold_token,omitempty"`
 
 	// MarketingConsent The buyer's marketing consent tick (spec 51-1). Ticked, it may
 	// earn the organizer's reward code; the one-use-per-buyer cap is
@@ -17471,6 +17495,12 @@ type PublicFeedCheckoutQuoteRequest struct {
 
 // PublicFeedCheckoutQuoteResponse The priced cart. Nothing was held, reserved or created.
 type PublicFeedCheckoutQuoteResponse struct {
+	// CheckoutToken Token of the existing editable checkout when the request reads its saved cart.
+	CheckoutToken *string `json:"checkout_token,omitempty"`
+
+	// LinesVersion Current product selection version when the request reads an existing editable checkout.
+	LinesVersion *int64 `json:"lines_version,omitempty"`
+
 	// MarketingDiscountApplied True when the cart's discount is the reward for the marketing
 	// consent tick (it won over any typed code, which is then not
 	// applied: `promo_applied` is false).
@@ -17737,7 +17767,7 @@ type PublicFeedCheckoutStartResponse struct {
 	RedirectUrl string `json:"redirect_url"`
 
 	// Shop The combined total, product availability and version when the buyer selected products.
-	Shop *PublicCheckoutShopItemsResponse `json:"shop,omitempty"`
+	Shop *PublicCheckoutStartShopPricing `json:"shop,omitempty"`
 }
 
 // PublicFeedRemovedEvent An event that left a public feed token's list (spec 62 §6.1, item P-6).

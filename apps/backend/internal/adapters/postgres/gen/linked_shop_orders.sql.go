@@ -24,13 +24,22 @@ func (q *Queries) LockLinkedShopTicketOrder(ctx context.Context, checkoutID uuid
 	return scanOrderRow(q.db.QueryRow(ctx, getOrderByCheckoutSession+" FOR KEY SHARE", checkoutID))
 }
 
-const listLinkedShopOrdersForUpdate = `-- name: ListLinkedShopOrdersForUpdate :many
-SELECT ` + shopOrderColumns + `
+const linkedShopOrdersSelect = `SELECT ` + shopOrderColumns + `
 FROM shop_orders WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
-ORDER BY id FOR UPDATE`
+ORDER BY id`
 
 func (q *Queries) ListLinkedShopOrdersForUpdate(ctx context.Context, checkoutID, orgID uuid.UUID) ([]ShopOrderRow, error) {
-	rows, err := q.db.Query(ctx, listLinkedShopOrdersForUpdate, checkoutID, orgID)
+	rows, err := q.db.Query(ctx, `-- name: ListLinkedShopOrdersForUpdate :many
+`+linkedShopOrdersSelect+" FOR UPDATE", checkoutID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return collectShopOrders(rows)
+}
+
+func (q *Queries) ListLinkedShopOrders(ctx context.Context, checkoutID, orgID uuid.UUID) ([]ShopOrderRow, error) {
+	rows, err := q.db.Query(ctx, `-- name: ListLinkedShopOrders :many
+`+linkedShopOrdersSelect, checkoutID, orgID)
 	if err != nil {
 		return nil, err
 	}

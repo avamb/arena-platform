@@ -259,13 +259,14 @@ func linkedShopSettings(ctx context.Context, q *gen.Queries, checkout gen.Checko
 	if err != nil {
 		return settings, err
 	}
-	if err := checkLinkedShopChannel(channel); err != nil {
+	if err := CheckLinkedShopChannel(channel); err != nil {
 		return settings, err
 	}
 	return settings, nil
 }
 
-func checkLinkedShopChannel(channel gen.SalesChannelRow) error {
+// CheckLinkedShopChannel enforces the combined-cart provider allowlist.
+func CheckLinkedShopChannel(channel gen.SalesChannelRow) error {
 	if channel.PaymentMode == "merchant_of_record" {
 		return invalid("checkout.shop_items_not_allowed", "This sales channel cannot sell products with tickets.")
 	}

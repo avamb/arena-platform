@@ -691,6 +691,11 @@ func (q *Queries) LockShopVariantsForCheckout(ctx context.Context, orgID uuid.UU
 	if _, err := q.db.Exec(ctx, lockShopVariantRows, ids, orgID); err != nil {
 		return nil, err
 	}
+	return q.ReadShopVariantsForCheckout(ctx, orgID, ids)
+}
+
+// ReadShopVariantsForCheckout reads live variants and their held quantities.
+func (q *Queries) ReadShopVariantsForCheckout(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]ShopCheckoutVariantRow, error) {
 	rows, err := q.db.Query(ctx, readShopVariantsForCheckout, ids, orgID)
 	if err != nil {
 		return nil, err

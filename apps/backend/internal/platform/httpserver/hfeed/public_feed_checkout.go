@@ -786,7 +786,7 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// The hold row is locked first; nothing of the hold changes in this
 	// transaction, so a refusal below leaves the seats with the buyer.
 	if fromHold {
-		hold, locked, ok := h.lockHoldForCheckout(ctx, w, r, resQ, req.HoldToken, sessionID, checkCtx.OrgID, checkCtx.SalesChannelID)
+		hold, locked, ok := h.lockHoldForCheckout(ctx, w, r, resQ, req.HoldToken, sessionID, checkCtx.OrgID, checkCtx.SalesChannelID, len(shopItems) != 0)
 		if !ok {
 			return
 		}
@@ -1662,6 +1662,9 @@ func (h *Handler) confirmPublicCheckout(
 			return
 		}
 		if outcome != holdConfirmOK {
+			if shopCart != nil && outcome == holdConfirmInPayment && h.refuseHoldInPayment(ctx, w, r, txq, hold.reservationID, true) {
+				return
+			}
 			writeHoldConfirmRefusal(w, r, outcome)
 			return
 		}
