@@ -11,9 +11,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api/http";
-import { fetchTierSchedule, listSmartPrice, putTierSchedule, updateTier, type TierRef } from "@/lib/api/endpoints";
+import { deleteTier, fetchTierSchedule, listSmartPrice, putTierSchedule, updateTier, type TierRef } from "@/lib/api/endpoints";
 import type { TicketTierItem } from "@/lib/api/types";
 import {
+  canRemoveCategory,
   categoryCaps,
   categoryPriceNow,
   chainTargetName,
@@ -41,7 +42,7 @@ interface Notice {
   params?: Params;
 }
 
-type Mode = "none" | "price" | "priceConfirm" | "qty" | "windowStart" | "windowEnd" | "goodsConfirm";
+type Mode = "none" | "price" | "priceConfirm" | "qty" | "windowStart" | "windowEnd" | "goodsConfirm" | "removeConfirm";
 
 type Action =
   | { kind: "toggle"; open: boolean }
@@ -49,7 +50,8 @@ type Action =
   | { kind: "goods"; goods: boolean }
   | { kind: "price"; amount: number }
   | { kind: "qty"; value: number }
-  | { kind: "window"; edge: "start" | "end"; day: string | null };
+  | { kind: "window"; edge: "start" | "end"; day: string | null }
+  | { kind: "remove" };
 
 export interface CategoryCardProps {
   orgId: string;
@@ -62,10 +64,13 @@ export interface CategoryCardProps {
   timezone: string | null;
   /** The moment the whole date stops selling (RFC 3339). It caps every window. */
   salesEndAt: string | null;
+  /** The person may remove categories (tier.delete). */
+  canDelete?: boolean;
+  chainReadOk?: boolean;
   onClose: () => void;
 }
 
-export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezone, salesEndAt, onClose }: CategoryCardProps) {
+export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezone, salesEndAt, canDelete = false, chainReadOk = false, onClose }: CategoryCardProps) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const tier = tiers.find((x) => x.id === tierId);
@@ -101,9 +106,12 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
   });
 
   const write = useMutation({
-    mutationFn: async (a: Action): Promise<Notice> => {
+    mutationFn: async (a: Action): Promise<Notice | null> => {
       if (tier === undefined) throw new Error("the category is gone");
       switch (a.kind) {
+        case "remove":
+          await deleteTier(ref);
+          return null; // nothing to say: the card closes
         case "toggle":
           await updateTier(ref, { is_open: a.open });
           return { key: a.open ? "categories.toggle.openedDone" : "categories.toggle.closedDone" };
@@ -142,6 +150,7 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
       void queryClient.invalidateQueries({ queryKey: ["tierSchedule", orgId, eventId, sessionId, tierId] });
       void queryClient.invalidateQueries({ queryKey: smartPriceQueryKey(orgId, sessionId) });
       void queryClient.invalidateQueries({ queryKey: ["sessionSummary", orgId, sessionId] });
+      if (done === null) onClose();
     },
     onError: () => {
       // The list may have moved under us (a sale, another editor): read it again.
@@ -219,6 +228,7 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
 
   // A refusal below what is sold or held has its own sentence with the real floor.
   const err = write.error;
+  const removeBlocked = err instanceof ApiError && err.code === "tier.not_empty";
   const belowUsed = err instanceof ApiError && err.code === "tier.quantity_below_used";
   const detailFloor = err instanceof ApiError && typeof err.details?.floor === "number" ? err.details.floor : floor;
 
@@ -336,7 +346,12 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
           {t(notice.key, notice.params)}
         </p>
       )}
-      {err !== null && !belowUsed && <ErrorNotice error={err} testId="category-error" />}
+      {err !== null && !belowUsed && !removeBlocked && <ErrorNotice error={err} testId="category-error" />}
+      {removeBlocked && (
+        <p className="notice notice-bad" role="alert" data-testid="category-error">
+          {t("categories.remove.blocked")}
+        </p>
+      )}
       {belowUsed && (
         <p className="notice notice-bad" role="alert" data-testid="category-error">
           {t("categories.qty.belowUsed", { floor: formatNumber(detailFloor, locale) })}
@@ -565,6 +580,40 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
                 </button>
               </div>
             </form>
+          )}
+        </div>
+      )}
+
+      {/* Remove: only an empty category, and only after a question. */}
+      {canDelete && chainReadOk && canRemoveCategory(tier, tiers) && (
+        <div data-testid="category-remove-block">
+          {mode !== "removeConfirm" ? (
+            <div className="actions">
+              <button type="button" className="btn" disabled={write.isPending} onClick={() => go("removeConfirm")} data-testid="category-remove">
+                {t("categories.remove.button")}
+              </button>
+            </div>
+          ) : (
+            <div role="group" aria-labelledby="remove-confirm-title" data-testid="remove-confirm">
+              <p id="remove-confirm-title">
+                <strong>{t("categories.remove.confirm", { name: tier.name })}</strong>
+              </p>
+              <p>{t("categories.remove.confirmNext")}</p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={write.isPending}
+                  onClick={() => run({ kind: "remove" })}
+                  data-testid="remove-yes"
+                >
+                  {t("categories.remove.yes")}
+                </button>
+                <button type="button" className="btn" disabled={write.isPending} onClick={() => go("none")} data-testid="remove-cancel">
+                  {t("categories.cancel")}
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

@@ -328,6 +328,8 @@ export function SessionScreen() {
               tiers={tiers.data.tiers}
               timezone={tz}
               salesEndAt={item?.sales_end_at ?? null}
+              canDelete={access.can("tier.delete")}
+              chainReadOk={tiers.isSuccess && tiers.data.chain_read_ok === true}
               onClose={() => setOpenTier(null)}
             />
           )}
