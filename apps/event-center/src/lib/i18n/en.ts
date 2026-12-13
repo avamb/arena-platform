@@ -1379,6 +1379,7 @@ export const en = {
   "categories.gone": "This category is no longer on this session. The list shows the current categories.",
   "categories.cancel": "Cancel",
   "categories.remove.button": "Remove category",
+  "categories.remove.blocked": "This category has places or is part of a price chain.",
   "categories.remove.confirm": "Remove the category “{name}”?",
   "categories.remove.confirmNext": "The category goes away from this session. You cannot get it back here.",
   "categories.remove.yes": "Remove",

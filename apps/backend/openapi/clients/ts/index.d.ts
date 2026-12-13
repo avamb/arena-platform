@@ -6013,6 +6013,9 @@ export interface paths {
          * @description Soft-deletes a ticket tier (sets `deleted_at = now()`) and writes a
          *     `v1.tier.delete` audit event inside the same transaction. Requires
          *     JWT + the `tier.delete` permission.
+         *     By default, deleting a general-admission category also removes its
+         *     free places. Use `empty_only=true` to require an empty category
+         *     outside any category chain.
          */
         delete: operations["deleteTicketTier"];
         options?: never;
@@ -30983,6 +30986,8 @@ export interface components {
         };
         /** @description List-ticket-tiers response envelope. */
         TicketTierListResponse: {
+            /** @description Whether the server read the session's category chain links successfully. */
+            chain_read_ok?: boolean;
             /** @description Ticket tiers for the session, ordered by sort_order. */
             tiers: components["schemas"]["TicketTierItem"][];
         };
@@ -65893,7 +65898,10 @@ export interface operations {
     };
     deleteTicketTier: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require the category to have no places and no incoming or outgoing category chain link. */
+                empty_only?: boolean;
+            };
             header?: never;
             path: {
                 /** @description UUIDv7 of the owning organization. */
@@ -65916,6 +65924,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketTierDeleteResponse"];
+                };
+            };
+            /** @description Invalid value for the empty_only parameter (`tier.invalid_empty_only`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description Missing or invalid JWT. */
@@ -65950,7 +65967,8 @@ export interface operations {
              *     `tier.in_use` (it still holds or has sold places, or has an
              *     active ticket — close it instead of deleting it),
              *     `tier.seated_category` (its places come from the
-             *     seating-plan geometry).
+             *     seating-plan geometry), `tier.not_empty` (the `empty_only`
+             *     request found free places or a category chain link).
              */
             409: {
                 headers: {

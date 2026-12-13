@@ -318,6 +318,31 @@ func TestS1a_PatchedSeatShowsOnePriceInAllThreeRenders(t *testing.T) {
 	}
 }
 
+func TestHybridSchemaOverlayUsesLiveStandingTier(t *testing.T) {
+	f := newS1aFixture()
+	f.geom.Categories = append(f.geom.Categories, seating.Category{
+		Index: 3, Name: "Plan standing", Color: "#abcdef", Kind: seating.KindGeneralAdmission,
+	})
+	seats := append(f.seats(map[string]*gen.TicketTierRow{"a1": &f.balcony}),
+		gen.SessionSeatRow{SeatKey: "ga|c3|000001", Kind: "ga_unit", TierID: &f.balcony.ID},
+		gen.SessionSeatRow{SeatKey: "ga|c3|000002", Kind: "ga_unit", TierID: &f.balcony.ID},
+		gen.SessionSeatRow{SeatKey: "ga|t3|000001", Kind: "ga_unit", TierID: &f.std.ID},
+	)
+	res := resolveSeatCategories(f.geom, seats, f.tiers(), seatKeyIndex(f.geom)).
+		withTierColors(map[uuid.UUID]string{f.balcony.ID: "#123456"}).
+		withSharedHomeColors(f.geom)
+	cats, extra := buildCategoryOverlay(f.geom, res, nil)
+	if zone := cats[2]; zone["tier_id"] != f.balcony.ID.String() ||
+		zone["tier_name"] != f.balcony.Name || zone["color"] != "#123456" ||
+		zone["price_amount"] != f.balcony.PriceAmount {
+		t.Errorf("standing zone overlay = %v", zone)
+	}
+	if len(extra) != 1 || res.EffectiveIndex("s|1|a1", 1) != 4 ||
+		extra[0]["tier_id"] != f.balcony.ID.String() || extra[0]["color"] != "#123456" {
+		t.Errorf("repainted seat overlay = %v, overrides = %v", extra, res.SeatIndex)
+	}
+}
+
 // TestS1a_SBT10CategoryTierIDsIncludesSyntheticCategories keeps sbt:id and
 // sbt:price derived from one source: the exported map covers every category
 // the encoder emits.

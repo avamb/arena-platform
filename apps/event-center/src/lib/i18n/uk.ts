@@ -1335,6 +1335,7 @@ export const uk: Record<MessageKey, string> = {
   "categories.gone": "Цієї категорії вже немає в цьому сеансі. У списку наведено актуальні категорії.",
   "categories.cancel": "Скасувати",
   "categories.remove.button": "Видалити категорію",
+  "categories.remove.blocked": "У категорії є місця або вона входить до ланцюжка цін.",
   "categories.remove.confirm": "Видалити категорію «{name}»?",
   "categories.remove.confirmNext": "Категорія зникне з цього сеансу. Відновити її тут не можна.",
   "categories.remove.yes": "Видалити",

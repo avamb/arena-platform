@@ -1379,6 +1379,7 @@ export const es: Record<MessageKey, string> = {
   "categories.gone": "Esta categoría ya no está en esta sesión. La lista muestra lo que hay ahora.",
   "categories.cancel": "Cancelar",
   "categories.remove.button": "Eliminar categoría",
+  "categories.remove.blocked": "Esta categoría tiene plazas o forma parte de una cadena de precios.",
   "categories.remove.confirm": "¿Eliminar la categoría «{name}»?",
   "categories.remove.confirmNext": "La categoría desaparece de esta sesión. Aquí no se puede recuperar.",
   "categories.remove.yes": "Eliminar",

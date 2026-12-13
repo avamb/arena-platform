@@ -66,10 +66,11 @@ export interface CategoryCardProps {
   salesEndAt: string | null;
   /** The person may remove categories (tier.delete). */
   canDelete?: boolean;
+  chainReadOk?: boolean;
   onClose: () => void;
 }
 
-export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezone, salesEndAt, canDelete = false, onClose }: CategoryCardProps) {
+export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezone, salesEndAt, canDelete = false, chainReadOk = false, onClose }: CategoryCardProps) {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const tier = tiers.find((x) => x.id === tierId);
@@ -227,6 +228,7 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
 
   // A refusal below what is sold or held has its own sentence with the real floor.
   const err = write.error;
+  const removeBlocked = err instanceof ApiError && err.code === "tier.not_empty";
   const belowUsed = err instanceof ApiError && err.code === "tier.quantity_below_used";
   const detailFloor = err instanceof ApiError && typeof err.details?.floor === "number" ? err.details.floor : floor;
 
@@ -344,7 +346,12 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
           {t(notice.key, notice.params)}
         </p>
       )}
-      {err !== null && !belowUsed && <ErrorNotice error={err} testId="category-error" />}
+      {err !== null && !belowUsed && !removeBlocked && <ErrorNotice error={err} testId="category-error" />}
+      {removeBlocked && (
+        <p className="notice notice-bad" role="alert" data-testid="category-error">
+          {t("categories.remove.blocked")}
+        </p>
+      )}
       {belowUsed && (
         <p className="notice notice-bad" role="alert" data-testid="category-error">
           {t("categories.qty.belowUsed", { floor: formatNumber(detailFloor, locale) })}
@@ -578,7 +585,7 @@ export function CategoryCard({ orgId, eventId, sessionId, tierId, tiers, timezon
       )}
 
       {/* Remove: only an empty category, and only after a question. */}
-      {canDelete && canRemoveCategory(tier, tiers) && (
+      {canDelete && chainReadOk && canRemoveCategory(tier, tiers) && (
         <div data-testid="category-remove-block">
           {mode !== "removeConfirm" ? (
             <div className="actions">

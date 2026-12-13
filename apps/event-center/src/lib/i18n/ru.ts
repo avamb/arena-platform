@@ -1379,6 +1379,7 @@ export const ru: Record<MessageKey, string> = {
   "categories.gone": "Этой категории больше нет у этого сеанса. Список показывает, что есть сейчас.",
   "categories.cancel": "Отмена",
   "categories.remove.button": "Удалить категорию",
+  "categories.remove.blocked": "У категории есть места или она входит в цепочку цен.",
   "categories.remove.confirm": "Удалить категорию «{name}»?",
   "categories.remove.confirmNext": "Категория пропадёт из этого сеанса. Вернуть её здесь нельзя.",
   "categories.remove.yes": "Удалить",

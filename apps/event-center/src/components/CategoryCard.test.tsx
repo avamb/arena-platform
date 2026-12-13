@@ -26,7 +26,7 @@ const empty = {
 
 const tier = (over: Partial<TicketTierItem>): TicketTierItem => ({ ...empty, ...over });
 
-function render(item: TicketTierItem, canDelete: boolean, others: TicketTierItem[] = []): string {
+function render(item: TicketTierItem, canDelete: boolean, others: TicketTierItem[] = [], chainReadOk = true): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <I18nProvider locale="en">
@@ -39,6 +39,7 @@ function render(item: TicketTierItem, canDelete: boolean, others: TicketTierItem
           timezone="Europe/Madrid"
           salesEndAt={null}
           canDelete={canDelete}
+          chainReadOk={chainReadOk}
           onClose={() => {}}
         />
       </I18nProvider>
@@ -84,6 +85,10 @@ describe("CategoryCard: remove", () => {
   it("hides it without the right or with places", () => {
     expect(render(empty, false)).not.toContain("category-remove");
     expect(render(tier({ seat_count: 4 }), true)).not.toContain("category-remove");
+  });
+
+  it("hides it when the session's category chains could not be read", () => {
+    expect(render(empty, true, [], false)).not.toContain("category-remove");
   });
 
   it("calls DELETE on the category and knows the refusal", () => {

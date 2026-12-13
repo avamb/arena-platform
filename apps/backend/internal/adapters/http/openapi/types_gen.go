@@ -25246,6 +25246,9 @@ type TicketTierItemPricingMode string
 
 // TicketTierListResponse List-ticket-tiers response envelope.
 type TicketTierListResponse struct {
+	// ChainReadOk Whether the server read the session's category chain links successfully.
+	ChainReadOk *bool `json:"chain_read_ok,omitempty"`
+
 	// Tiers Ticket tiers for the session, ordered by sort_order.
 	Tiers []TicketTierItem `json:"tiers"`
 }
@@ -28436,6 +28439,12 @@ type GetSessionMACSExportParamsDownload string
 
 // GetSessionMACSExportParamsTickets defines parameters for GetSessionMACSExport.
 type GetSessionMACSExportParamsTickets string
+
+// DeleteTicketTierParams defines parameters for DeleteTicketTier.
+type DeleteTicketTierParams struct {
+	// EmptyOnly Require the category to have no places and no incoming or outgoing category chain link.
+	EmptyOnly *bool `form:"empty_only,omitempty" json:"empty_only,omitempty"`
+}
 
 // ReplaceEventShopOffersParams defines parameters for ReplaceEventShopOffers.
 type ReplaceEventShopOffersParams struct {

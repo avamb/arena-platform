@@ -11,10 +11,9 @@
 //
 // Model:
 //
-//   - Home tier of a plan category = the tier carried by most of its seats
-//     (ties: the tier met first in seat_key order). It labels the category
-//     entry itself, so moving a few seats, even the first one, never changes
-//     what the rest of the category shows.
+//   - Home tier of a plan category = the tier carried by most of its places
+//     (ties: the tier met first in seat_key order). Standing zones count
+//     their plan-minted GA places and use the same rule for their label.
 //   - A seat whose tier is its category's home tier keeps the plan category.
 //   - A seat with another tier moves to the category that is home to that tier
 //     (the lowest such index). A tier that is home to no plan category gets a
@@ -31,6 +30,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/seating"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/seatmint"
 )
 
 // syntheticCategoryPalette colours the synthetic categories of tiers without a
@@ -51,8 +51,7 @@ type extraCategory struct {
 
 // seatCategoryResolution is the per-seat category truth of one session.
 type seatCategoryResolution struct {
-	// Home maps a plan category index to its home tier. A category none of
-	// whose seats carries a resolvable tier is absent.
+	// Home maps each plan category that has resolvable places to its home tier.
 	Home map[int]gen.TicketTierRow
 	// Extra lists the synthetic categories, ordered by Index.
 	Extra []extraCategory
@@ -80,6 +79,13 @@ func resolveSeatCategories(
 		tierPos[t.ID.String()] = i
 	}
 
+	gaZones := make(map[int]bool)
+	for _, c := range g.Categories {
+		if c.IsGA() {
+			gaZones[c.Index] = true
+		}
+	}
+
 	type seatTier struct {
 		key  string
 		cat  int
@@ -93,24 +99,37 @@ func resolveSeatCategories(
 		if s.TierID == nil {
 			continue
 		}
-		seat, ok := seatIdx[s.SeatKey]
-		if !ok {
-			continue
+		var cat int
+		isGA := s.Kind == "ga_unit"
+		if isGA {
+			idx, ok := seatmint.PlanZoneIndex(s.SeatKey)
+			if !ok || !gaZones[idx] {
+				continue
+			}
+			cat = idx
+		} else {
+			seat, ok := seatIdx[s.SeatKey]
+			if !ok {
+				continue
+			}
+			cat = seat.CategoryIndex
 		}
 		tid := s.TierID.String()
 		if _, ok := tierByID[tid]; !ok {
 			continue
 		}
-		c := counts[seat.CategoryIndex]
+		if !isGA {
+			resolved = append(resolved, seatTier{key: s.SeatKey, cat: cat, tier: tid})
+		}
+		c := counts[cat]
 		if c == nil {
 			c = make(map[string]int)
-			counts[seat.CategoryIndex] = c
+			counts[cat] = c
 		}
 		if c[tid] == 0 {
-			order[seat.CategoryIndex] = append(order[seat.CategoryIndex], tid)
+			order[cat] = append(order[cat], tid)
 		}
 		c[tid]++
-		resolved = append(resolved, seatTier{key: s.SeatKey, cat: seat.CategoryIndex, tier: tid})
 	}
 
 	res := seatCategoryResolution{
@@ -129,9 +148,12 @@ func resolveSeatCategories(
 		res.Home[cat] = tierByID[best]
 	}
 
-	// Representative plan index of a tier: the lowest category it is home to.
+	// Representative seated index of a tier: the lowest seated category it is home to.
 	rep := make(map[string]int)
 	for cat, tid := range homeID {
+		if gaZones[cat] {
+			continue
+		}
 		if cur, ok := rep[tid]; !ok || cat < cur {
 			rep[tid] = cat
 		}

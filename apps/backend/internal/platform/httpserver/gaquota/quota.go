@@ -110,6 +110,9 @@ var (
 	// places, or has ever issued an active ticket, and may therefore only
 	// be closed, never removed (decision 2).
 	ErrCategoryInUse = errors.New("gaquota: category has held or sold places")
+
+	// ErrCategoryNotEmpty is returned by strict deletion for places or a chain link.
+	ErrCategoryNotEmpty = errors.New("gaquota: category has places or belongs to a chain")
 )
 
 // BelowUsedError reports a quantity change refused because it would drop a
@@ -556,6 +559,16 @@ func SetOpen(ctx context.Context, txq *gen.Queries, sessionID, tierID uuid.UUID,
 // number (unit_seq) stays retired so its old place keys can never be minted
 // again.
 func DeleteCategory(ctx context.Context, txq *gen.Queries, sessionID, tierID uuid.UUID) error {
+	return deleteCategory(ctx, txq, sessionID, tierID, false)
+}
+
+// DeleteEmptyCategory removes a category only if it owns no places and
+// neither sends nor receives places in a category chain.
+func DeleteEmptyCategory(ctx context.Context, txq *gen.Queries, sessionID, tierID uuid.UUID) error {
+	return deleteCategory(ctx, txq, sessionID, tierID, true)
+}
+
+func deleteCategory(ctx context.Context, txq *gen.Queries, sessionID, tierID uuid.UUID, emptyOnly bool) error {
 	if txq == nil {
 		return errors.New("gaquota: nil queries")
 	}
@@ -588,6 +601,22 @@ func DeleteCategory(ctx context.Context, txq *gen.Queries, sessionID, tierID uui
 	}
 	if stats.Held > 0 || stats.Sold > 0 {
 		return ErrCategoryInUse
+	}
+	if emptyOnly {
+		if stats.Quantity > 0 {
+			return ErrCategoryNotEmpty
+		}
+		// Bundle imports update the session under the same row lock before
+		// writing category links.
+		links, err := txq.ListTierChainForSession(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("gaquota: read category chain: %w", err)
+		}
+		for _, link := range links {
+			if link.TierID == tierID || link.NextTierID == tierID {
+				return ErrCategoryNotEmpty
+			}
+		}
 	}
 	tickets, err := txq.CountActiveTicketsForTier(ctx, sessionID, tierID)
 	if err != nil {
