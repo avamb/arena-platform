@@ -131,7 +131,7 @@ func (s Sale) PageVariants(variants []gen.ShopVariantRow) []gen.ShopVariantRow {
 	return selected
 }
 
-func checkSaleTargets(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, in SaleInput, publish bool) error {
+func checkSaleTargets(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, in SaleInput, publish, requireDiscountConfirmation bool) error {
 	if in.PageImageMediaID != nil {
 		ok, err := gen.New(tx).ShopMediaUsable(ctx, *in.PageImageMediaID, orgID)
 		if err != nil {
@@ -141,18 +141,22 @@ func checkSaleTargets(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, in SaleIn
 			return saleInvalid("page_image_media_id", "Select a shop image from this organization.")
 		}
 	}
+	if requireDiscountConfirmation && in.Percent != nil && *in.Percent > 50 {
+		return errSaleDeepDiscount
+	}
 	if len(in.Items) == 0 {
 		return nil
 	}
-	var missing, inactive, badPrice bool
+	var missing, inactive, badPrice, deepDiscount bool
 	err := tx.QueryRow(ctx, `
         SELECT bool_or(p.id IS NULL OR (i.variant_id IS NOT NULL AND v.id IS NULL)),
                bool_or(p.status IS DISTINCT FROM 'active'),
-               COALESCE(bool_or(i.price_minor >= v.price_minor), false)
+               COALESCE(bool_or(i.price_minor >= v.price_minor), false),
+               COALESCE(bool_or(i.price_minor < v.price_minor - i.price_minor), false)
         FROM jsonb_to_recordset($2::jsonb) i(product_id uuid, variant_id uuid, price_minor bigint)
         LEFT JOIN shop_products p ON p.org_id = $1 AND p.id = i.product_id AND p.deleted_at IS NULL
         LEFT JOIN shop_variants v ON v.product_id = p.id AND v.id = i.variant_id AND v.deleted_at IS NULL`,
-		orgID, in.Items).Scan(&missing, &inactive, &badPrice)
+		orgID, in.Items).Scan(&missing, &inactive, &badPrice, &deepDiscount)
 	if err != nil {
 		return err
 	}
@@ -163,6 +167,8 @@ func checkSaleTargets(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, in SaleIn
 		return saleInvalid("items", "Activate the selected products before publishing.")
 	case publish && badPrice:
 		return saleInvalid("items", "Set each sale price below the regular price.")
+	case requireDiscountConfirmation && deepDiscount:
+		return errSaleDeepDiscount
 	}
 	return nil
 }

@@ -61,11 +61,17 @@ export interface ShopImage {
   height?: number;
 }
 
+interface VariantSale {
+  ends_at: string;
+  show_countdown: boolean;
+}
+
 export interface ShopVariant {
   id: string;
   title: string;
   price_minor: number;
   compare_at_minor?: number | null;
+  sale?: VariantSale | null;
   /** True while the variant can be sold (wire: in_stock). */
   available: boolean;
   /** Units still for sale, null = unlimited (wire: available). */
@@ -104,6 +110,7 @@ export interface MenuItem {
 }
 
 export interface ShopData {
+  saleClock?: { serverMs: number; receivedAt: number };
   settings: ShopSettings;
   products: ShopProduct[];
   /** Static pages WITHOUT the policies. */
@@ -122,6 +129,7 @@ export interface ShopPage {
 
 export interface CheckoutRequest {
   items: { variant_id: string; qty: number }[];
+  expected_subtotal_minor?: number;
   buyer: { name: string; email: string; phone: string };
   /** Omitted when the cart holds no physical product. */
   ship?: { address1: string; address2?: string; city: string; postal?: string; country: string };
@@ -212,6 +220,7 @@ interface WireVariant {
   title: string;
   price_minor: number;
   compare_at_minor?: number | null;
+  sale?: VariantSale | null;
   available: number | null;
   in_stock: boolean;
   option1?: string | null;
@@ -248,6 +257,7 @@ interface WireSettings {
   white_label?: boolean;
 }
 interface WireCatalog {
+  server_now?: string;
   org?: { slug: string; name: string; shop_domain?: string | null; captcha_site_key?: string | null };
   captcha_site_key?: string | null;
   settings: WireSettings;
@@ -393,6 +403,7 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
       title: v.title,
       price_minor: v.price_minor,
       compare_at_minor: v.compare_at_minor ?? null,
+      ...(v.sale ? { sale: v.sale } : {}),
       available: v.in_stock,
       max: v.available ?? null,
       option1: v.option1 ?? null,
@@ -405,7 +416,9 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
 export function normalizeCatalog(c: WireCatalog): ShopData {
   const s = c.settings;
   const links = c.pages ?? [];
+  const serverMs = Date.parse(c.server_now ?? '');
   return {
+    ...(Number.isFinite(serverMs) ? { saleClock: { serverMs, receivedAt: performance.now() } } : {}),
     settings: {
       currency: s.currency,
       shipping_fee_minor: s.shipping_fee_minor,

@@ -186,6 +186,7 @@ describe('storefront wiring', () => {
     const post = calls.filter((c) => c.method === 'POST').pop();
     expect((post?.body as { items: unknown }).items).toEqual([{ variant_id: 'a1', qty: 1 }]);
     expect(post?.body).not.toHaveProperty('captcha_token');
+    expect(post?.body).toHaveProperty('expected_subtotal_minor', 3000);
     document.documentElement.lang = 'ru';
   });
 
@@ -268,5 +269,65 @@ describe('storefront wiring', () => {
     expect(document.getElementById('popup')?.hasAttribute('open')).toBe(false);
     spy.mockRestore();
     set.mockRestore();
+  });
+
+  it('shows the changed prices and waits for confirmation before trying checkout again', async () => {
+    localStorage.removeItem('arena_shop_order:einatwinery');
+    await go('/einatwinery/checkout');
+    const posts = () => calls.filter(({ method }) => method === 'POST');
+    const before = posts().length;
+    createReply = { status: 409, body: { error: { code: 'shop.price_changed', details: {
+      subtotal_minor: 2400,
+      items: [{ variant_id: 'b1', price_minor: 2400, regular_price_minor: 3000 }],
+    } } } };
+    submit(fillCheckout());
+    await until(() => main().includes('Подтвердить и оплатить'), 'the revised checkout');
+    expect(posts()).toHaveLength(before + 1);
+    expect(posts().at(-1)?.body).toHaveProperty('expected_subtotal_minor', 3000);
+    expect(document.querySelector('#checkout-pay')?.textContent).toContain('74');
+    expect(document.querySelector<HTMLInputElement>('#Checkout-name')?.value).toBe('Anna Levi');
+    expect(localStorage.getItem('arena_shop_order:einatwinery')).toBeNull();
+
+    createReply = { status: 201, body: { order_token: 'tok-repriced', payment_url: '', total: 7400 } };
+    statusBody = { status: 'paid', number: 12, total: 7400, currency: 'ILS', items: [] };
+    submit(document.getElementById('checkout-form') as HTMLFormElement);
+    await until(() => location.pathname.endsWith('/checkout/tok-repriced'), 'the confirmed checkout');
+    expect(posts()).toHaveLength(before + 2);
+    expect(posts().at(-1)?.body).toHaveProperty('expected_subtotal_minor', 2400);
+  });
+
+  it('counts down from the server clock and reloads the catalog at expiry', async () => {
+    const now = Date.parse('2040-12-13T10:00:00Z');
+    let active = true;
+    const catalogReads = () => calls.filter(({ url }) => url.endsWith('/v1/public/shop/einatwinery')).length;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const original = fakeFetch(input, init);
+      if (!String(input).endsWith('/v1/public/shop/einatwinery')) return original;
+      const product = wireProduct('a', 'a1', 3);
+      const variants = product.variants.map((variant) => ({
+        ...variant,
+        price_minor: active ? 2000 : 3000,
+        sale: active ? { ends_at: new Date(now + 3000).toISOString(), show_countdown: true } : null,
+      }));
+      return Promise.resolve(json(200, {
+        ...catalog, server_now: new Date(now + (active ? 0 : 3000)).toISOString(),
+        products: [{ ...product, variants }],
+      }));
+    });
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await go('/einatwinery/cart');
+      await go('/einatwinery/products/a');
+      expect(document.querySelector('[data-sale-end]')?.textContent).toBe('До конца акции: 00:00:03');
+      const before = catalogReads();
+      active = false;
+      elapsed.mockReturnValue(3000);
+      await until(() => document.querySelector('[data-sale-end]') === null, 'the expired sale');
+      expect(catalogReads()).toBe(before + 1);
+      expect(document.querySelector('.price-item--regular')?.textContent).toContain('30');
+    } finally {
+      elapsed.mockRestore();
+      vi.stubGlobal('fetch', fakeFetch);
+    }
   });
 });

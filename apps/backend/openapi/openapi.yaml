@@ -34099,11 +34099,26 @@ components:
           minimum: 1
           description: Current sale version. A different version returns 409.
 
+    ShopSaleConfirmation:
+      type: object
+      description: Explicit acknowledgement of a sale change that requires confirmation.
+      properties:
+        confirm:
+          type: boolean
+          description: Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+
     ShopSalePatch:
       description: Edit a sale. Send only the fields to change and the current version.
       allOf:
         - $ref: "#/components/schemas/ShopSaleFields"
         - $ref: "#/components/schemas/ShopSaleVersion"
+        - $ref: "#/components/schemas/ShopSaleConfirmation"
+
+    ShopSalePublish:
+      description: Publish a draft with its current version and confirm a discount above 50 percent.
+      allOf:
+        - $ref: "#/components/schemas/ShopSaleVersion"
+        - $ref: "#/components/schemas/ShopSaleConfirmation"
 
     ShopSale:
       description: A shop sale and its status at the time of the request.
@@ -83800,7 +83815,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: "Reload the sale (shop.version_conflict) or check which fields the current status allows (shop.sale_not_editable)."
+          description: "Reload the sale (shop.version_conflict), check which fields the current status allows (shop.sale_not_editable), or confirm the change (shop.sale_confirmation_required)."
           content:
             application/json:
               schema:
@@ -83912,7 +83927,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ShopSaleVersion"
+              $ref: "#/components/schemas/ShopSalePublish"
       responses:
         "200":
           description: "The requested result."
@@ -83945,7 +83960,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: "Reload the sale (shop.version_conflict) or publish a draft (shop.sale_not_editable)."
+          description: "Reload the sale (shop.version_conflict), publish a draft (shop.sale_not_editable), or confirm the discount (shop.sale_confirmation_required)."
           content:
             application/json:
               schema:

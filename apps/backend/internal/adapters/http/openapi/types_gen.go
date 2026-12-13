@@ -23878,6 +23878,12 @@ type ShopSaleState string
 // ShopSaleStatus Sale status at the current database time.
 type ShopSaleStatus string
 
+// ShopSaleConfirmation Explicit acknowledgement of a sale change that requires confirmation.
+type ShopSaleConfirmation struct {
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+}
+
 // ShopSaleCreate defines model for ShopSaleCreate.
 type ShopSaleCreate struct {
 	// BadgeText Optional short label for the price badge. An empty string uses the default label.
@@ -23991,6 +23997,9 @@ type ShopSalePatch struct {
 	// BadgeText Optional short label for the price badge. An empty string uses the default label.
 	BadgeText *string `json:"badge_text,omitempty"`
 
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+
 	// DiscountKind How the sale sets the price.
 	DiscountKind *ShopSalePatchDiscountKind `json:"discount_kind,omitempty"`
 
@@ -24063,6 +24072,15 @@ type ShopSalePreviewLine struct {
 
 // ShopSalePreviewLineWarnings defines model for ShopSalePreviewLine.Warnings.
 type ShopSalePreviewLineWarnings string
+
+// ShopSalePublish defines model for ShopSalePublish.
+type ShopSalePublish struct {
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+
+	// Version Current sale version. A different version returns 409.
+	Version int `json:"version"`
+}
 
 // ShopSaleVersion The version the organizer loaded.
 type ShopSaleVersion struct {
@@ -30643,7 +30661,7 @@ type CreateShopSaleJSONRequestBody = ShopSaleCreate
 type UpdateShopSaleJSONRequestBody = ShopSalePatch
 
 // PublishShopSaleJSONRequestBody defines body for PublishShopSale for application/json ContentType.
-type PublishShopSaleJSONRequestBody = ShopSaleVersion
+type PublishShopSaleJSONRequestBody = ShopSalePublish
 
 // PutShopSettingsJSONRequestBody defines body for PutShopSettings for application/json ContentType.
 type PutShopSettingsJSONRequestBody = ShopSettingsUpdateRequest

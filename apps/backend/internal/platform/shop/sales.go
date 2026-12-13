@@ -19,9 +19,11 @@ import (
 )
 
 var (
-	ErrSaleNotFound    = newErr(http.StatusNotFound, "shop.sale_not_found", "This sale could not be found.")
-	errSaleNotEditable = newErr(http.StatusConflict, "shop.sale_not_editable", "This change is unavailable in the current sale status. Reload the sale.")
-	errSaleVersion     = newErr(http.StatusConflict, "shop.version_conflict", "Someone edited this sale. Reload it and try again.")
+	ErrSaleNotFound     = newErr(http.StatusNotFound, "shop.sale_not_found", "This sale could not be found.")
+	errSaleNotEditable  = newErr(http.StatusConflict, "shop.sale_not_editable", "This change is unavailable in the current sale status. Reload the sale.")
+	errSaleVersion      = newErr(http.StatusConflict, "shop.version_conflict", "Someone edited this sale. Reload it and try again.")
+	errSaleExpansion    = newErr(http.StatusConflict, "shop.sale_confirmation_required", "Confirm the change to the active sale with confirm=true.")
+	errSaleDeepDiscount = newErr(http.StatusConflict, "shop.sale_confirmation_required", "Confirm the discount above 50% with confirm=true.")
 )
 
 func saleInvalid(field, message string) *Error {
@@ -113,24 +115,60 @@ func normalizeSale(in *SaleInput, allowUndated bool) error {
 	return nil
 }
 
-func saleUpdateAllowed(before Sale, after SaleInput, now time.Time) bool {
+func saleUpdateAllowed(before Sale, after SaleInput, now time.Time, confirmed bool) error {
 	switch before.Status {
 	case "draft":
-		return true
+		return nil
 	case "upcoming":
-		return after.StartsAt != nil && !after.StartsAt.Before(now)
+		if after.StartsAt != nil && !after.StartsAt.Before(now) {
+			return nil
+		}
 	case "active":
-		return sameSaleTime(before.StartsAt, after.StartsAt) &&
-			before.Title == after.Title && before.DiscountKind == after.DiscountKind
+		if sameSaleTime(before.StartsAt, after.StartsAt) && before.Title == after.Title && before.DiscountKind == after.DiscountKind {
+			if !confirmed && (after.EndsAt.After(*before.EndsAt) || saleScopeExpanded(before.SaleInput, after) ||
+				(after.Percent != nil && before.Percent != nil && *after.Percent > *before.Percent)) {
+				return errSaleExpansion
+			}
+			return nil
+		}
 	case "ended":
 		if after.EndsAt == nil || !after.EndsAt.After(now) || !sameSaleTime(before.StartsAt, after.StartsAt) {
-			return false
+			return errSaleNotEditable
 		}
 		after.StartsAt, after.EndsAt = before.StartsAt, before.EndsAt
-		return reflect.DeepEqual(before.SaleInput, after)
-	default:
+		if reflect.DeepEqual(before.SaleInput, after) {
+			return nil
+		}
+	}
+	return errSaleNotEditable
+}
+
+func saleScopeExpanded(before, after SaleInput) bool {
+	if before.Scope == "all" {
 		return false
 	}
+	if after.Scope == "all" {
+		return true
+	}
+	type target struct{ product, variant uuid.UUID }
+	key := func(item SaleItem) target {
+		if item.VariantID != nil {
+			return target{item.ProductID, *item.VariantID}
+		}
+		return target{product: item.ProductID}
+	}
+	existing := make(map[target]*int64, len(before.Items))
+	for _, item := range before.Items {
+		existing[key(item)] = item.PriceMinor
+	}
+	for _, item := range after.Items {
+		price, ok := existing[key(item)]
+		// A new target or a lower fixed price gives the buyer a bigger discount.
+		if !ok || (price != nil && item.PriceMinor != nil && *item.PriceMinor < *price) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameSaleTime(a, b *time.Time) bool {
@@ -167,6 +205,7 @@ type SaleChange struct {
 	Action  string
 	ID      uuid.UUID
 	Version int
+	Confirm bool
 	Input   SaleInput
 	Patch   func(*SaleInput) error
 	Audit   SaleAudit
@@ -231,7 +270,7 @@ func applySaleChange(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, before Sal
 			if err := normalizeSale(&sale.SaleInput, false); err != nil {
 				return Sale{}, err
 			}
-			if err := checkSaleTargets(ctx, tx, orgID, sale.SaleInput, false); err != nil {
+			if err := checkSaleTargets(ctx, tx, orgID, sale.SaleInput, false, false); err != nil {
 				return Sale{}, err
 			}
 		}
@@ -248,8 +287,8 @@ func applySaleChange(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, before Sal
 		if err := normalizeSale(&sale.SaleInput, before.Status == "draft" && before.StartsAt == nil); err != nil {
 			return Sale{}, err
 		}
-		if !saleUpdateAllowed(before, sale.SaleInput, now) {
-			return Sale{}, errSaleNotEditable
+		if err := saleUpdateAllowed(before, sale.SaleInput, now, change.Confirm); err != nil {
+			return Sale{}, err
 		}
 	case "publish":
 		if before.Status != "draft" {
@@ -278,7 +317,7 @@ func applySaleChange(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, before Sal
 		if published && (sale.EndsAt == nil || !sale.EndsAt.After(now)) {
 			return Sale{}, saleInvalid("ends_at", "Set an end time in the future.")
 		}
-		if err := checkSaleTargets(ctx, tx, orgID, sale.SaleInput, published); err != nil {
+		if err := checkSaleTargets(ctx, tx, orgID, sale.SaleInput, published, published && !change.Confirm); err != nil {
 			return Sale{}, err
 		}
 	}

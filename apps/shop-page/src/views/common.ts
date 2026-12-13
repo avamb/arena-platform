@@ -115,6 +115,8 @@ export function priceBlock(ctx: Ctx, p: ShopProduct, opts: PriceOpts = {}): stri
     .filter(Boolean)
     .join(' ');
   const compareText = compareAt > 0 ? money(ctx, compareAt) : '';
+  const sale = (v ?? p.variants.find((variant) => variant.price_minor === price))?.sale;
+  const end = sale?.show_countdown ? Date.parse(sale.ends_at) : NaN;
   return `<div class="${cls}">
   <div class="price__container"><div class="price__regular"><span class="visually-hidden visually-hidden--inline">${T.regularPrice}</span>
         <span class="price-item price-item--regular">
@@ -150,7 +152,7 @@ export function priceBlock(ctx: Ctx, p: ShopProduct, opts: PriceOpts = {}): stri
       ${T.soldOut}
     </span>`
       : ''
-  }</div>`;
+  }</div>${Number.isFinite(end) ? `<small data-sale-end="${end}" hidden></small>` : ''}`;
 }
 
 /** ` srcset=... sizes=...` for a cart / checkout thumbnail drawn `cssWidth` wide, or '' when it cannot be resized. */

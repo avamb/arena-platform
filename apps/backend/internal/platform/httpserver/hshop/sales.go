@@ -65,9 +65,14 @@ func (h *Handler) HandleSalePreview(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+type saleWriteVersion struct {
+	Version int  `json:"version"`
+	Confirm bool `json:"confirm"`
+}
+
 type saleUpdateBody struct {
 	shop.SaleInput
-	Version int `json:"version"`
+	saleWriteVersion
 }
 
 func (h *Handler) SaleMutation(action string) http.HandlerFunc {
@@ -105,13 +110,11 @@ func readSaleChange(w http.ResponseWriter, r *http.Request, change *shop.SaleCha
 		change.Input.ShowCountdown = true
 		return readBody(w, r, &change.Input, false)
 	case "publish":
-		var body struct {
-			Version int `json:"version"`
-		}
+		var body saleWriteVersion
 		if !readBody(w, r, &body, false) {
 			return false
 		}
-		change.Version = body.Version
+		change.Version, change.Confirm = body.Version, body.Confirm
 	case "update":
 		var raw json.RawMessage
 		if !readBody(w, r, &raw, false) {
@@ -124,7 +127,7 @@ func readSaleChange(w http.ResponseWriter, r *http.Request, change *shop.SaleCha
 			writeErr(w, r, http.StatusBadRequest, "shop.invalid_body", "Check the sale field names and types.")
 			return false
 		}
-		change.Version = body.Version
+		change.Version, change.Confirm = body.Version, body.Confirm
 		change.Patch = func(in *shop.SaleInput) error {
 			// Decode into an independent copy. JSON may reuse slice and pointer
 			// storage, which would otherwise change the pre-edit values.

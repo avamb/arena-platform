@@ -45,15 +45,16 @@ import {
   variantLimit,
   variantLimitById,
   visibleCount,
-  visibleItems,
   wantedQty,
   withTitles,
   validateCheckoutForm,
   validatePostal,
   type CartItem,
+  type CartLine,
   type CheckoutForm,
 } from './lib/cart';
 import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/captcha';
+import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
 import { capturePromo, forgetPromo, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
 import { MSG, REF, T } from './lib/i18n';
@@ -83,6 +84,8 @@ interface State {
 
 let state: State | null = null;
 let pollTimer: number | undefined;
+let saleTimer: number | undefined;
+const refreshedSaleEnds = new Set<number>();
 let checkoutState: CheckoutViewState = { values: { ...EMPTY_FORM }, errors: {} };
 const pageCache = new Map<string, ShopPage>();
 /** The files of the order the status page shows; the signed links are kept in memory only. */
@@ -175,6 +178,7 @@ function setMeta(title: string, description?: string): void {
 }
 
 function resetTransient(): void {
+  window.clearTimeout(saleTimer);
   if (pollTimer !== undefined) {
     window.clearTimeout(pollTimer);
     pollTimer = undefined;
@@ -182,6 +186,32 @@ function resetTransient(): void {
   // <product-modal> moves itself to <body> and would outlive the page that made it.
   document.querySelectorAll('body > product-modal').forEach((n) => n.remove());
   document.body.classList.remove('overflow-hidden', 'overflow-hidden-tablet', 'overflow-hidden-desktop', 'overflow-hidden-mobile');
+}
+
+function updateSaleCountdowns(): void {
+  window.clearTimeout(saleTimer);
+  const clock = state?.shop.saleClock;
+  if (!clock) return;
+  const now = clock.serverMs + performance.now() - clock.receivedAt;
+  let next = Infinity;
+  let expired = false;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-sale-end]')) {
+    const end = Number(el.dataset.saleEnd);
+    el.textContent = countdownLabel(end, now);
+    el.hidden = !el.textContent;
+    if (end > now) next = Math.min(next, end - now, 1000);
+    else if (!refreshedSaleEnds.has(end)) {
+      refreshedSaleEnds.add(end);
+      expired = true;
+    }
+  }
+  if (Number.isFinite(next)) saleTimer = window.setTimeout(updateSaleCountdowns, next);
+  if (expired) {
+    const url = location.href;
+    void refreshCatalog(url).then((refreshed) => {
+      if (refreshed && location.href === url) return rerender();
+    });
+  }
 }
 
 /** Links typed into CMS content ("/pages/contact", the old domain) must stay inside this storefront. */
@@ -345,6 +375,7 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
 function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, description?: string, missing = false): void {
   applyTheme(kind);
   root().innerHTML = layout(ctx, main, kind === 'home');
+  updateSaleCountdowns();
   setMeta(title, description);
   setRobots(missing || kind === 'cart' || kind === 'checkout' || kind === 'status');
   showCartNotices();
@@ -406,15 +437,18 @@ async function navigate(to: string, replace = false): Promise<void> {
  * Loads the catalog again (bypassing the 30 s browser cache) and brings the basket in line with it:
  * a hidden or deleted product leaves the basket, a quantity past the stock is cut. A failed request keeps the old catalog.
  */
-async function refreshCatalog(): Promise<void> {
+async function refreshCatalog(expectedUrl?: string): Promise<boolean> {
   const s = state;
-  if (!s) return;
+  if (!s) return false;
   try {
-    s.shop = await getShop(s.org, true);
+    const shop = await getShop(s.org, true);
+    if (expectedUrl !== undefined && location.href !== expectedUrl) return false;
+    s.shop = shop;
   } catch {
-    return;
+    return false;
   }
   syncCart();
+  return true;
 }
 
 function syncCart(): void {
@@ -884,6 +918,7 @@ function applyVariant(product: ShopProduct, variant: ShopVariant): void {
   const s = state as State;
   const priceHost = document.getElementById('price-product__main');
   if (priceHost) priceHost.innerHTML = priceBlock(ctxOf(s), product, { variant, showBadges: true, large: true });
+  updateSaleCountdowns();
   const form = document.getElementById('product-form-product__main') as HTMLFormElement | null;
   if (form) {
     form.dataset.variantId = variant.id;
@@ -1015,6 +1050,33 @@ function pageLocale(): string {
 /** Set by "Оформить новый заказ": the next submit does not look for an unpaid order first. */
 let skipResume = false;
 
+function applyCheckoutPrices(lines: CartLine[], details: unknown): boolean {
+  const quote = details as {
+    subtotal_minor?: unknown;
+    items?: { variant_id?: string; price_minor?: number; regular_price_minor?: number }[];
+  } | null;
+  if (!Array.isArray(quote?.items)) return false;
+  const prices = new Map(quote.items.map((item) => [item?.variant_id, item]));
+  let subtotal = 0;
+  for (const { variant, qty } of lines) {
+    const price = prices.get(variant.id);
+    const current = price?.price_minor ?? -1;
+    const regular = price?.regular_price_minor ?? -1;
+    if (!Number.isSafeInteger(current) || !Number.isSafeInteger(regular) || current < 0 || regular < current) return false;
+    subtotal += current * qty;
+  }
+  if (!Number.isSafeInteger(subtotal) || subtotal !== quote.subtotal_minor) return false;
+
+  for (const { variant } of lines) {
+    const price = prices.get(variant.id)!;
+    if (variant.price_minor === price.price_minor) continue;
+    variant.price_minor = price.price_minor!;
+    variant.compare_at_minor = price.regular_price_minor!;
+    variant.sale = null;
+  }
+  return true;
+}
+
 /**
  * An unpaid order this browser started and whose payment page can still be opened. The buyer who
  * came back with "Назад" is offered it instead of a second order and a second reservation.
@@ -1041,6 +1103,7 @@ async function findResumeOffer(s: State): Promise<ResumeOffer | undefined> {
 }
 
 async function submitCheckout(form: HTMLFormElement): Promise<void> {
+  if (form.querySelector<HTMLButtonElement>('#checkout-pay')?.disabled) return;
   const s = state as State;
   const values = readCheckoutForm(form);
   const lines = resolveLines(s.cart, s.shop.products);
@@ -1081,7 +1144,7 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
   checkoutState = { values, errors: {}, submitting: true };
   try {
     const req = buildCheckoutRequest(
-      visibleItems(s.cart, s.shop.products),
+      lines.map(({ item }) => item),
       values,
       location.origin + buildHref(s.base, '/checkout/result'),
       pageLocale(),
@@ -1089,6 +1152,7 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
       ships,
       captcha || undefined,
     );
+    req.expected_subtotal_minor = subtotalMinor(lines);
     const created = await createCheckout(s.org, req);
     // A Turnstile token is good for one request.
     resetCaptcha();
@@ -1127,7 +1191,16 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
     let notes: string[] | undefined;
     let resume: ResumeOffer | undefined;
     if (e instanceof ApiError) {
-      if (e.code === 'shop.out_of_stock') {
+      if (e.code === 'shop.price_changed') {
+        if (!applyCheckoutPrices(lines, e.details)) await refreshCatalog();
+        checkoutState = {
+          values, errors: {}, priceChanged: true,
+          message: 'Цены товаров изменились. Проверьте сумму заказа и подтвердите оплату.',
+        };
+        await rerender();
+        document.getElementById('checkout-pay')?.focus();
+        return;
+      } else if (e.code === 'shop.out_of_stock') {
         // Cut the basket to what the server says is left, say what changed, then bring the catalog up to date.
         const cut = applyShortage(s.cart, s.shop.products, parseShortage(e.details));
         commitCart(cut.items);

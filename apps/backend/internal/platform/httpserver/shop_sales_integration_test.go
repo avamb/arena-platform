@@ -398,3 +398,91 @@ func TestShopSalePriceIsUsedBeforeFriendDiscount(t *testing.T) {
 		t.Fatalf("friend checkout during sale = %d %v", code, order)
 	}
 }
+
+func TestShopSaleActiveChangesRequireConfirmation(t *testing.T) {
+	f := newShopFixture(t)
+	product, _ := f.openShop(2000, 5)
+	now := shopSaleNow(t, f)
+	for _, tt := range []struct {
+		name  string
+		patch string
+	}{
+		{"extend end", fmt.Sprintf(`"ends_at":%q`, now.Add(2*time.Hour).Format(time.RFC3339Nano))},
+		{"expand scope", `"scope":"all","items":[]`},
+		{"raise percentage", `"percent":21`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			id := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), uuid.NewString(),
+				fmt.Sprintf(`"discount_kind":"percent","percent":20,"scope":"selected","items":[{"product_id":%q}]`, product))
+			publishShopSale(t, f, id)
+			path := f.orgPath(f.orgA, "/sales/"+id)
+			code, body, _ := f.do(http.MethodPatch, path, f.ownerA, `{"version":2,`+tt.patch+`}`)
+			if code != http.StatusConflict || shopErrCode(body) != "shop.sale_confirmation_required" {
+				t.Fatalf("unconfirmed update = %d %v", code, body)
+			}
+			code, body, _ = f.do(http.MethodPatch, path, f.ownerA, `{"version":2,"confirm":true,`+tt.patch+`}`)
+			if code != http.StatusOK || body["version"] != float64(3) {
+				t.Fatalf("confirmed update = %d %v", code, body)
+			}
+		})
+	}
+}
+
+func TestShopSaleActiveFixedPriceChanges(t *testing.T) {
+	f := newShopFixture(t)
+	product, variant := f.openShop(2000, 5)
+	now := shopSaleNow(t, f)
+	id := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), "fixed", fmt.Sprintf(
+		`"discount_kind":"fixed_price","scope":"selected","items":[{"product_id":%q,"variant_id":%q,"price_minor":1500}]`, product, variant))
+	publishShopSale(t, f, id)
+	path := f.orgPath(f.orgA, "/sales/"+id)
+	patch := func(version, price int, confirm bool) (int, map[string]any) {
+		t.Helper()
+		code, body, _ := f.do(http.MethodPatch, path, f.ownerA, fmt.Sprintf(
+			`{"version":%d,"confirm":%t,"items":[{"product_id":%q,"variant_id":%q,"price_minor":%d}]}`,
+			version, confirm, product, variant, price))
+		return code, body
+	}
+	if code, body := patch(2, 1600, false); code != http.StatusOK || body["version"] != float64(3) {
+		t.Fatalf("raised price = %d %v", code, body)
+	}
+	if code, body := patch(3, 1400, false); code != http.StatusConflict || shopErrCode(body) != "shop.sale_confirmation_required" {
+		t.Fatalf("unconfirmed lower price = %d %v", code, body)
+	}
+	if code, body := patch(3, 1400, true); code != http.StatusOK || body["version"] != float64(4) {
+		t.Fatalf("confirmed lower price = %d %v", code, body)
+	}
+}
+
+func TestShopSaleDeepDiscountRequiresConfirmation(t *testing.T) {
+	f := newShopFixture(t)
+	product, variant := f.openShop(2000, 5)
+	now := shopSaleNow(t, f)
+	for _, tt := range []struct {
+		name   string
+		fields string
+		deep   bool
+	}{
+		{"percent above 50", `"discount_kind":"percent","percent":51,"scope":"all"`, true},
+		{"percent exactly 50", `"discount_kind":"percent","percent":50,"scope":"all"`, false},
+		{"fixed above 50", fmt.Sprintf(`"discount_kind":"fixed_price","scope":"selected","items":[{"product_id":%q,"variant_id":%q,"price_minor":999}]`, product, variant), true},
+		{"fixed exactly 50", fmt.Sprintf(`"discount_kind":"fixed_price","scope":"selected","items":[{"product_id":%q,"variant_id":%q,"price_minor":1000}]`, product, variant), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			id := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), uuid.NewString(), tt.fields)
+			if !tt.deep {
+				publishShopSale(t, f, id)
+				return
+			}
+			path := f.orgPath(f.orgA, "/sales/"+id+"/publish")
+			code, body, _ := f.do(http.MethodPost, path, f.ownerA, `{"version":1,"confirm":false}`)
+			if code != http.StatusConflict || shopErrCode(body) != "shop.sale_confirmation_required" {
+				t.Fatalf("unconfirmed publication = %d %v", code, body)
+			}
+			code, body, _ = f.do(http.MethodPost, path, f.ownerA, `{"version":1,"confirm":true}`)
+			if code != http.StatusOK || body["state"] != "published" || body["version"] != float64(2) {
+				t.Fatalf("confirmed publication = %d %v", code, body)
+			}
+		})
+	}
+}

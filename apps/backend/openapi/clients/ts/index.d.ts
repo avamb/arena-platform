@@ -45151,8 +45151,15 @@ export interface components {
             /** @description Current sale version. A different version returns 409. */
             version: number;
         };
+        /** @description Explicit acknowledgement of a sale change that requires confirmation. */
+        ShopSaleConfirmation: {
+            /** @description Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage. */
+            confirm?: boolean;
+        };
         /** @description Edit a sale. Send only the fields to change and the current version. */
-        ShopSalePatch: components["schemas"]["ShopSaleFields"] & components["schemas"]["ShopSaleVersion"];
+        ShopSalePatch: components["schemas"]["ShopSaleFields"] & components["schemas"]["ShopSaleVersion"] & components["schemas"]["ShopSaleConfirmation"];
+        /** @description Publish a draft with its current version and confirm a discount above 50 percent. */
+        ShopSalePublish: components["schemas"]["ShopSaleVersion"] & components["schemas"]["ShopSaleConfirmation"];
         /** @description A shop sale and its status at the time of the request. */
         ShopSale: components["schemas"]["ShopSaleFields"] & components["schemas"]["ShopSaleVersion"] & {
             /**
@@ -97551,7 +97558,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Reload the sale (shop.version_conflict) or check which fields the current status allows (shop.sale_not_editable). */
+            /** @description Reload the sale (shop.version_conflict), check which fields the current status allows (shop.sale_not_editable), or confirm the change (shop.sale_confirmation_required). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -97603,7 +97610,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ShopSaleVersion"];
+                "application/json": components["schemas"]["ShopSalePublish"];
             };
         };
         responses: {
@@ -97652,7 +97659,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Reload the sale (shop.version_conflict) or publish a draft (shop.sale_not_editable). */
+            /** @description Reload the sale (shop.version_conflict), publish a draft (shop.sale_not_editable), or confirm the discount (shop.sale_confirmation_required). */
             409: {
                 headers: {
                     [name: string]: unknown;

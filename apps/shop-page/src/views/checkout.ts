@@ -96,6 +96,7 @@ export interface CheckoutViewState {
   errors: FormErrors;
   /** A request-level problem (out of stock, payment unavailable, network). */
   message?: string;
+  priceChanged?: boolean;
   /** What changed in the basket after a shortage answer, one line each. */
   notes?: string[];
   /** An unpaid order of this buyer is still waiting: offered instead of a second order. */
@@ -254,7 +255,7 @@ export function checkoutView(ctx: Ctx, lines: CartLine[], st: CheckoutViewState)
         st.resume
           ? ''
           : `<button type="submit" class="button button--full-width shop-checkout__pay" id="checkout-pay"${st.submitting ? ' disabled' : ''}>
-        Оплатить <span data-ref-total>${esc(money(ctx, payable))}</span>
+        ${st.priceChanged ? 'Подтвердить и оплатить' : 'Оплатить'} <span data-ref-total>${esc(money(ctx, payable))}</span>
       </button>`
       }
     </form>
