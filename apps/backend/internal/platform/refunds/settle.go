@@ -237,10 +237,17 @@ func (e *Engine) cancelOne(ctx context.Context, req CancelRequest) bool {
 // refund names no order; its payment's checkout session does. It reports
 // whether the projection is in place (true when there is no order).
 func (e *Engine) projectOrder(ctx context.Context, r Refund, pay Payment) bool {
-	if r.OrderID == nil && pay.CheckoutSessionID == nil {
+	if r.ShopOrderID == nil && r.OrderID == nil && pay.CheckoutSessionID == nil {
 		return e.projectPaymentOnly(ctx, r, pay)
 	}
-	err := e.inTx(ctx, func(tx pgx.Tx) error { return e.ProjectOrderTx(ctx, tx, r, pay) })
+	err := e.inTx(ctx, func(tx pgx.Tx) error {
+		if r.ShopOrderID != nil && pay.ID != uuid.Nil {
+			if err := LockPayment(ctx, tx, pay.ID); err != nil {
+				return err
+			}
+		}
+		return e.ProjectOrderTx(ctx, tx, r, pay)
+	})
 	if err != nil {
 		e.logger.Error("refunds: order projection failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
 		return false
@@ -262,16 +269,16 @@ func (e *Engine) projectPaymentOnly(ctx context.Context, r Refund, pay Payment) 
 	return true
 }
 
-// ProjectOrderTx is projectOrder's body on the caller's transaction, so a
-// caller that records a refund and cancels tickets in one transaction can
-// project the order status in the same one.
+// ProjectOrderTx updates the order affected by the refund on the caller's
+// transaction. The caller holds the payment lock for a shop-order refund.
 func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) error {
-	if r.OrderID == nil && pay.CheckoutSessionID == nil {
-		return nil
-	}
 	if r.ShopOrderID != nil {
-		// A shop-order refund on a shared-cart payment returns goods money:
-		// the ticket order's status and events never follow it (spec 71 §8).
+		if e.projectPayment == nil || pay.ID == uuid.Nil {
+			return nil
+		}
+		return e.projectPayment(ctx, tx, pay.ID)
+	}
+	if r.OrderID == nil && pay.CheckoutSessionID == nil {
 		return nil
 	}
 	orderID := r.OrderID

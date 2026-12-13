@@ -419,11 +419,15 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		if pi.State != "succeeded" {
 			return newErr(http.StatusConflict, "shop.order_not_refundable", "the payment of this order is "+pi.State+", not succeeded")
 		}
-		_, live, err := q.SumShopPaymentRefunds(ctx, pi.ID)
+		totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
 		if err != nil {
 			return err
 		}
-		remaining := min(o.Total, pi.Amount) - live
+		paymentLive, err := q.SumNonFailedRefundsByIntent(ctx, pi.ID)
+		if err != nil {
+			return err
+		}
+		remaining := shopRefundBalance(o.Total, totals.Live, pi.Amount, paymentLive)
 		amount, currency = remaining, o.Currency
 		if in.Amount != nil {
 			amount = *in.Amount
@@ -504,6 +508,10 @@ func errKeyReused() *Error {
 		"this Idempotency-Key was already used for a different refund request")
 }
 
+func shopRefundBalance(orderTotal, orderLive, paymentTotal, paymentLive int64) int64 {
+	return min(orderTotal-orderLive, paymentTotal-paymentLive)
+}
+
 // SyncRefunds folds the order's succeeded refunds into it (see
 // syncRefundsTx), in a transaction of its own.
 func (s *Service) SyncRefunds(ctx context.Context, orgID, id uuid.UUID) (gen.ShopOrderRow, error) {
@@ -548,16 +556,12 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	if o.PaymentIntentID == nil {
 		return o, nil
 	}
-	accepted, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
+	totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
 	if err != nil {
 		return o, err
 	}
-	accepted = min(accepted, o.Total)
-	cashback, err := q.SumShopPaymentCashback(ctx, *o.PaymentIntentID)
-	if err != nil {
-		return o, err
-	}
-	status := refundStatus(o, accepted, cashback)
+	accepted := min(totals.Accepted, o.Total)
+	status := refundStatus(o, accepted, totals.Cashback)
 	if accepted == o.RefundedMinor && status == o.Status {
 		return o, nil
 	}

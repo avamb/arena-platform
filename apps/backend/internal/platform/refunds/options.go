@@ -88,13 +88,18 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 		// without reducing any one ticket, and no ticket may offer more. The
 		// ticket part of the payment is measured against ticket refunds only:
 		// a shop refund spends the shop part, already left out of TicketAmount.
-		var taken int64
-		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
-			WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND shop_order_id IS NULL AND `+countsAgainstBudgetSQL,
-			pay.ID).Scan(&taken); err != nil {
+		// The provider still caps every refund by the remaining charge.
+		var ticketTaken, paymentTaken int64
+		if err := tx.QueryRow(ctx, `SELECT
+			(COALESCE(SUM(amount) FILTER (WHERE shop_order_id IS NULL), 0) + external_refunds.external_amount)::bigint,
+			(COALESCE(SUM(amount), 0) + external_refunds.external_amount)::bigint
+			FROM (SELECT `+externalOnPaymentSQL("$1")+` AS external_amount) external_refunds
+			LEFT JOIN refunds ON payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL+`
+			GROUP BY external_refunds.external_amount`,
+			pay.ID).Scan(&ticketTaken, &paymentTaken); err != nil {
 			return err
 		}
-		paymentLeft := max(pay.TicketAmount()-taken, 0)
+		paymentLeft := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
 		out.PaymentLeft = paymentLeft
 
 		rows, err := tx.Query(ctx, `

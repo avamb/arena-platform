@@ -121,6 +121,9 @@ func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund
 // are still valid.
 func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 	return func(ctx context.Context, tx pgx.Tx, res refunds.DashboardRefund) error {
+		if res.Refund.ShopOrderID != nil {
+			return h.refundEngine.ProjectOrderTx(ctx, tx, res.Refund, res.Payment)
+		}
 		if res.Payment.CheckoutSessionID == nil {
 			return nil
 		}
