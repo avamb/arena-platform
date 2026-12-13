@@ -664,6 +664,14 @@ func alertText(r Refund, ticketStatus string) string {
 			text += arenaNextStep(r)
 			return text
 		}
+		if code == FailureExternalOverlap {
+			text = fmt.Sprintf("Refund %s (%d %s via %s) was stopped before it was sent: money for the same ticket or payment was recorded as returned outside arena (the selling site or the organizer). Nothing was sent for this refund. Check whether the buyer is still owed anything before refunding again. Order %s.",
+				r.ID, r.Amount, esc(r.Currency), esc(deref(r.Provider)), uuidString(r.OrderID))
+			if r.TicketID != nil {
+				text += fmt.Sprintf(" Ticket %s is %s.", r.TicketID, esc(ticketStatusWord(ticketStatus)))
+			}
+			return text
+		}
 		if code == failureLateOverBudget && deref(r.ProviderStatus) != string(payments.RefundSucceeded) {
 			text += " The provider accepted it as pending and has not confirmed it yet; arena does not read it back: check in the provider dashboard whether it completed."
 		}
@@ -845,6 +853,13 @@ func (e *Engine) applyStatus(ctx context.Context, id uuid.UUID, pay Payment, res
 		}
 		if cur.State != StateProviderPending {
 			updated = cur
+			if cur.State == StateSucceeded && res.Status == payments.RefundSucceeded &&
+				deref(cur.RequestedBy) == "provider_dashboard" {
+				// A repeated event of a dashboard refund: the shop order is
+				// recomputed from the payment's refunds, so nothing doubles
+				// and an order that did not follow the refund catches up.
+				return e.projectPaymentTx(ctx, tx, pay)
+			}
 			return nil
 		}
 		var sql string

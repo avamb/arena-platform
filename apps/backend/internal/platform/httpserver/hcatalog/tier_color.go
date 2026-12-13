@@ -64,5 +64,10 @@ func (h *Handler) withColor(ctx context.Context, tr tierResponse) tierResponse {
 	} else {
 		h.logger.Warn("tier: add-on flag read failed (non-fatal)", slog.String("tier_id", tr.ID), slog.String("error", aerr.Error()))
 	}
+	if goods, gerr := h.tierQueries.ListNonAdmittingTierIDs(ctx, []uuid.UUID{id}); gerr == nil {
+		tr.Admits = !goods[id]
+	} else {
+		h.logger.Warn("tier: admits flag read failed (non-fatal)", slog.String("tier_id", tr.ID), slog.String("error", gerr.Error()))
+	}
 	return tr
 }

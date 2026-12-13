@@ -41,7 +41,7 @@ const (
 // graphics state it touches (alpha, transform, font, colour) so the code
 // block drawn afterwards is byte-for-byte what it is on a real ticket.
 func drawWatermark(doc *gofpdf.Fpdf, t Ticket, spec layoutSpec, accent rgb) {
-	text := strings.ToUpper(strings.TrimSpace(t.Watermark))
+	text := visualText(strings.ToUpper(strings.TrimSpace(t.Watermark)), dirAuto)
 	if text == "" {
 		return
 	}

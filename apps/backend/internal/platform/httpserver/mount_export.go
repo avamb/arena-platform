@@ -33,6 +33,15 @@ func (s *Server) mountExportRoutes(r chi.Router) {
 		// price, per ticket. Buyers' contacts: an API key is refused.
 		pr.Get("/organizations/{org_id}/exports/accounting.xlsx", s.handleExportAccounting)
 	})
+	// The scan log of a date (spec 69 MA-1B): scan_event.read, not order.read,
+	// because it prints no contacts; the holder's name only to a person and
+	// only until the names cutoff.
+	r.Group(func(pr chi.Router) {
+		s.applyAuth(pr, "scan_event.read", "scan_events")
+		pr.Use(s.orgScoped("session.read"))
+		pr.Use(permissions.RequirePermission(s.perms, "session.read", "sessions"))
+		pr.Get("/organizations/{org_id}/sessions/{session_id}/scan-log.csv", s.handleExportSessionScanLog)
+	})
 	// The automatic guest list is a setting of the calling person (package
 	// guestlist); it needs order.read because the file it sends holds buyers.
 	r.Group(func(pr chi.Router) {
@@ -107,6 +116,13 @@ func (s *Server) handleExportSessionGuestList(w http.ResponseWriter, r *http.Req
 		return
 	}
 	s.exportHandler().HandleSessionGuestList(w, r)
+}
+
+func (s *Server) handleExportSessionScanLog(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceOrgMembership(w, r, "org_id") {
+		return
+	}
+	s.exportHandler().HandleSessionScanLog(w, r)
 }
 
 func (s *Server) handleGetGuestListSettings(w http.ResponseWriter, r *http.Request) {

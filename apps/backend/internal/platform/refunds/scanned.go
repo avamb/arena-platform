@@ -73,9 +73,16 @@ const ticketScannedSQL = `(t.used_at IS NOT NULL OR EXISTS (
 // noScanSinceGrantSQL is true when ticket t was not scanned after its
 // exception sx was granted: the exception covers the scans before it (a show
 // stopped half-way, a scan made by mistake), and a later scan is a real entry.
+// A record of the door-control app (scanner_scans, spec 69) that counts as an
+// entry after the grant is one too, unless an admitted undo took it back: a
+// second pass of a ticket already inside leaves used_at as it was, so used_at
+// alone does not see it.
 const noScanSinceGrantSQL = `NOT (t.used_at > sx.created_at
 	OR EXISTS (SELECT 1 FROM barcodes gb WHERE gb.ticket_id = t.id AND gb.scanned_at > sx.created_at)
-	OR EXISTS (SELECT 1 FROM scan_events ge WHERE ge.ticket_id = t.id AND ge.result = 'admitted' AND ge.scanned_at > sx.created_at))`
+	OR EXISTS (SELECT 1 FROM scan_events ge WHERE ge.ticket_id = t.id AND ge.result = 'admitted' AND ge.scanned_at > sx.created_at)
+	OR EXISTS (SELECT 1 FROM scanner_scans ga WHERE ga.ticket_id = t.id AND ga.counts_as_entry AND ga.effective_at > sx.created_at
+	           AND NOT EXISTS (SELECT 1 FROM scanner_scans gu
+	                           WHERE gu.target_id = ga.id AND gu.kind = 'undo' AND gu.verdict = 'admitted')))`
 
 // scanExemptLiveSQL is true for a ticket t with a platform superadmin's
 // exception that is still unspent and unexpired (refund_scan_exceptions,

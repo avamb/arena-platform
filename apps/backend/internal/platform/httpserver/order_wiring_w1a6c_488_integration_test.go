@@ -154,6 +154,7 @@ func (f *w1a6cFixture) cleanup() {
 		{`DELETE FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID},
 		{`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID},
 		{`DELETE FROM orders WHERE org_id = $1`, f.orgID},
+		{`DELETE FROM payment_intents WHERE checkout_session_id IN (SELECT id FROM checkout_sessions WHERE org_id = $1)`, f.orgID},
 		{`DELETE FROM checkout_sessions WHERE org_id = $1`, f.orgID},
 		{`DELETE FROM reservation_ga_items WHERE reservation_id IN (SELECT id FROM reservations WHERE session_id = $1)`, f.sessionID},
 		{`DELETE FROM reservation_seats WHERE reservation_id IN (SELECT id FROM reservations WHERE session_id = $1)`, f.sessionID},
@@ -176,6 +177,33 @@ func (f *w1a6cFixture) cleanup() {
 	for _, s := range stmts {
 		if _, err := f.pool.Exec(ctx, s.sql, s.arg); err != nil {
 			f.t.Logf("W1A6c cleanup (%.60s): %v", s.sql, err)
+		}
+	}
+}
+
+func waitForDatabaseBlocker(t *testing.T, ctx context.Context, pool *pgxpool.Pool, blockerPID uint32, workerDone <-chan struct{}) {
+	t.Helper()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var blocked bool
+		err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND $1::bigint = ANY(pg_blocking_pids(pid))
+			)`, int64(blockerPID)).Scan(&blocked)
+		if err != nil {
+			t.Fatalf("inspect database blocking for backend %d: %v", blockerPID, err)
+		}
+		if blocked {
+			return
+		}
+		select {
+		case <-workerDone:
+			t.Fatalf("worker finished before waiting on backend %d", blockerPID)
+		case <-ctx.Done():
+			t.Fatalf("worker did not wait on backend %d: %v", blockerPID, ctx.Err())
+		case <-ticker.C:
 		}
 	}
 }
@@ -282,9 +310,69 @@ func TestW1A6c_PublicFeedPurchase_OrderItemsAndOrderPaid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCheckoutSessionByID: %v", err)
 	}
-	tickets, err := srv.ticketsHandler().IssueTicketsForCheckout(ctx, cs)
+	// A buyer cancellation first holds checkout and then needs the order.
+	checkoutTx, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("IssueTicketsForCheckout: %v", err)
+		t.Fatal(err)
+	}
+	defer checkoutTx.Rollback(context.Background())
+	if _, err = checkoutTx.Exec(ctx, `SELECT id FROM checkout_sessions WHERE id=$1 FOR UPDATE`, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	noteTx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noteTx.Rollback(context.Background())
+	issueCtx, cancelIssue := context.WithTimeout(ctx, 15*time.Second)
+	issueDone := make(chan struct{})
+	defer func() {
+		cancelIssue()
+		_ = checkoutTx.Rollback(context.Background())
+		_ = noteTx.Rollback(context.Background())
+		select {
+		case <-issueDone:
+		case <-time.After(5 * time.Second):
+			t.Error("issuance worker did not stop")
+		}
+	}()
+	var tickets []gen.TicketRow
+	var issueErr error
+	go func() {
+		defer close(issueDone)
+		tickets, issueErr = srv.ticketsHandler().IssueTicketsForCheckout(issueCtx, cs)
+	}()
+	waitForDatabaseBlocker(t, issueCtx, pool, checkoutTx.Conn().PgConn().PID(), issueDone)
+	if _, err = noteTx.Exec(ctx, `SELECT id FROM orders WHERE id=$1 FOR UPDATE NOWAIT`, order.ID); err != nil {
+		t.Fatalf("issuance locked the order before the checkout: %v", err)
+	}
+	if _, err = noteTx.Exec(ctx, `UPDATE orders SET scanner_message='door note' WHERE id=$1`, order.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkoutTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A concurrent organizer note update must delay issuance until its order
+	// lock is released, otherwise SetTicketOrder would fail after payment.
+	waitForDatabaseBlocker(t, issueCtx, pool, noteTx.Conn().PgConn().PID(), issueDone)
+	// PAY_ORDER holds the order before CompleteCheckoutSession updates these
+	// non-key columns. This must remain compatible with the issuer's checkout
+	// KEY SHARE, otherwise both transactions would wait for one another.
+	if _, err = noteTx.Exec(issueCtx, `UPDATE checkout_sessions SET state=state, payment_intent_id=payment_intent_id,
+		payment_provider=payment_provider, completed_at=completed_at, updated_at=now() WHERE id=$1`, cs.ID); err != nil {
+		t.Fatalf("order-first payment could not update checkout while issuer waited: %v", err)
+	}
+	if err = noteTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-issueDone:
+	case <-issueCtx.Done():
+		t.Fatalf("issuance did not resume after note update: %v", issueCtx.Err())
+	}
+	if issueErr != nil {
+		t.Fatalf("IssueTicketsForCheckout: %v", issueErr)
 	}
 	if len(tickets) != qty {
 		t.Fatalf("issued tickets = %d, want %d", len(tickets), qty)

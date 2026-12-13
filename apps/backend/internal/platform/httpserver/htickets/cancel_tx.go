@@ -110,6 +110,9 @@ type CancelTicketError struct {
 	Code string
 	// Message is the human-readable message.
 	Message string
+	// Details is the error envelope's details object, nil when there is none
+	// (the scanned refusal carries ticket_id and reason).
+	Details map[string]any
 	// Err is the underlying database error, when there was one.
 	Err error
 }
@@ -127,11 +130,14 @@ func (e *CancelTicketError) Unwrap() error { return e.Err }
 
 // CancelTicketTx runs the whole AB-49 cancellation transaction for one
 // ticket: status transition, inventory release, ledger capacity restore,
-// barcode/credential revocation and the audit row — then commits and fires
-// the v1.ticket.cancelled outbox event.
+// barcode/credential revocation, the audit row and the v1.ticket.cancelled
+// outbox event — then commits.
 //
-// It performs NO money operation: the refund (automatic) or the outstanding
-// obligation (manual) is the caller's business, strictly after this returns.
+// It calls no payment provider. A refund decision it books itself comes in
+// through p.Refund (money returned outside arena) or p.RefundID (a refund the
+// provider already accepted). The operator route's refund_mode=automatic does
+// not come through here: cancelWithRefundTx runs CancelTicketInTx and books
+// the refund row in one transaction under the payment's refund lock.
 func (h *Handler) CancelTicketTx(ctx context.Context, p CancelTicketParams) (CancelTicketOutcome, *CancelTicketError) {
 	var out CancelTicketOutcome
 	if h.ticketQueries == nil || h.pool == nil {
@@ -166,26 +172,15 @@ func (h *Handler) CancelTicketTx(ctx context.Context, p CancelTicketParams) (Can
 			Err:     err,
 		}
 	}
-
-	h.PublishTicketCancelled(ctx, out, p)
 	return out, nil
-}
-
-// PublishTicketCancelled fires the v1.ticket.cancelled outbox event of a
-// COMMITTED cancellation: the ticket no longer admits, and the scanner
-// pipeline (AB-50 feeds MACS from these events) must hear it. A caller of
-// CancelTicketInTx calls it once per outcome, after its own commit.
-func (h *Handler) PublishTicketCancelled(ctx context.Context, out CancelTicketOutcome, p CancelTicketParams) {
-	if h.publishTicketCancelledEvent != nil {
-		h.publishTicketCancelledEvent(ctx, out.Ticket, p.Reason, p.RefundMode)
-	}
 }
 
 // CancelTicketInTx is the body of CancelTicketTx on the CALLER's
 // transaction, so several tickets (a staff invitation, spec 46) are
-// cancelled together or not at all. It neither commits nor fires the
-// outbox event: the caller commits and then calls PublishTicketCancelled
-// for every outcome. Any error leaves the transaction to be rolled back.
+// cancelled together or not at all. It does not commit. Its last step
+// writes the v1.ticket.cancelled outbox event on the same transaction (the
+// scanner pipeline, AB-50, feeds MACS from it), so the cancellation and its
+// event commit together. Any error leaves the transaction to be rolled back.
 func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicketParams) (CancelTicketOutcome, *CancelTicketError) {
 	var out CancelTicketOutcome
 	if h.ticketQueries == nil {
@@ -239,7 +234,7 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 		}
 		if blocked {
 			e := refunds.ScannedRefusal(p.TicketID)
-			return out, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message}
+			return out, &CancelTicketError{Status: e.Status, Code: e.Code, Message: e.Message, Details: e.Details}
 		}
 	}
 
@@ -309,7 +304,15 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 	RevokeTicketArtifactsTx(ctx, h.logger, h.barcodeQueries, h.credentialQueries, tx, []gen.TicketRow{cancelled})
 
 	if p.Refund != nil {
-		recorded, recErr := recordCancelRefundTx(ctx, txq, cancelled, *p.Refund)
+		recorded, recErr := recordCancelRefundTx(ctx, tx, txq, cancelled, *p.Refund)
+		if errors.Is(recErr, ErrGatewayRefundExceedsPrice) {
+			return out, &CancelTicketError{
+				Status:  http.StatusUnprocessableEntity,
+				Code:    "order.refund_exceeds_price",
+				Message: "the amount is more than what is left of the ticket's price",
+				Err:     recErr,
+			}
+		}
 		if recErr != nil {
 			h.logger.Error("ticket.cancel: refund record failed",
 				slog.String("id", p.TicketID.String()),
@@ -380,6 +383,22 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 		}
 	}
 
+	// The ticket stops admitting: the scanner pipeline hears it through the
+	// outbox event written on this transaction. Without the event the
+	// cancellation is not committed.
+	if h.appendTicketCancelledEvent != nil {
+		if evErr := h.appendTicketCancelledEvent(ctx, tx, cancelled, p.Reason, p.RefundMode); evErr != nil {
+			h.logger.Error("ticket.cancel: cancellation event write failed",
+				slog.String("id", p.TicketID.String()), slog.String("error", evErr.Error()))
+			return out, &CancelTicketError{
+				Status:  http.StatusInternalServerError,
+				Code:    "ticket.event_failed",
+				Message: "failed to record the cancellation event",
+				Err:     evErr,
+			}
+		}
+	}
+
 	out.Ticket = cancelled
 	out.Release = release
 	out.CapacityRestored = capacityRestored
@@ -394,9 +413,21 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 // The registry row names the owning order and takes its currency. A ticket
 // with no orders row (pre-#488 legacy data) keeps only the ticket-level
 // record — there is no order to attribute the money to.
-func recordCancelRefundTx(ctx context.Context, txq *gen.Queries, t gen.TicketRow, r CancelRefundRecord) (gen.TicketRow, error) {
+//
+// A positive amount may not exceed what is left of the ticket's price
+// (order_items.total less the refunds of the ticket that still count):
+// ErrGatewayRefundExceedsPrice. A ticket without an order line has no known
+// price and is not capped.
+func recordCancelRefundTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, t gen.TicketRow, r CancelRefundRecord) (gen.TicketRow, error) {
 	var refundID *uuid.UUID
 	if r.Price != nil && *r.Price > 0 {
+		left, priced, err := refunds.TicketPriceLeftTx(ctx, tx, t.ID)
+		if err != nil {
+			return gen.TicketRow{}, fmt.Errorf("ticket price: %w", err)
+		}
+		if priced && *r.Price > left {
+			return gen.TicketRow{}, fmt.Errorf("%w: %d asked, %d left", ErrGatewayRefundExceedsPrice, *r.Price, max(left, 0))
+		}
 		order, err := txq.GetOrderByCheckoutSession(ctx, t.CheckoutSessionID)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -426,6 +457,11 @@ func recordCancelRefundTx(ctx context.Context, txq *gen.Queries, t gen.TicketRow
 // ─────────────────────────────────────────────────────────────────────────────
 // REFUND_TICKET gateway entry point (feature #509, W1-B8, spec §7.13)
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ErrGatewayRefundExceedsPrice: the gateway's refundPrice is more than what
+// is left of the ticket's price (order_items.total less the refunds of the
+// ticket that still count). Nothing is cancelled or booked.
+var ErrGatewayRefundExceedsPrice = errors.New("htickets: refund price exceeds what is left of the ticket's price")
 
 // GatewayRefundParams is the input of RefundTicketForGateway.
 type GatewayRefundParams struct {
@@ -473,11 +509,68 @@ type GatewayRefundResult struct {
 // The order projection is best-effort: an orders-side failure must never undo
 // a committed cancellation (the seat is already back on sale). Failures are
 // logged and reported through an empty OrderStatus.
+//
+// The transaction first takes the refund engine's payment lock on every
+// succeeded payment of the ticket's checkout (before the sessions row, the
+// order every refund writer uses), so a provider refund of the same money
+// cannot be claimed meanwhile. Arena's refunds of the ticket, or of the whole
+// payment, that were never sent are stopped in manual_review with an alert
+// (refunds.StopUnsentForExternalTx): the site already returned that money. A
+// refund that was already sent is left alone; the ops watchdog check
+// external_refund_overlap reports it. refundPrice above what is left of the
+// ticket's price is ErrGatewayRefundExceedsPrice and nothing is written.
 func (h *Handler) RefundTicketForGateway(ctx context.Context, p GatewayRefundParams) (GatewayRefundResult, error) {
 	var res GatewayRefundResult
+	if h.ticketQueries == nil || h.pool == nil {
+		return res, &CancelTicketError{Status: http.StatusServiceUnavailable,
+			Code: "dependency.database_unavailable", Message: "database is not available"}
+	}
+
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return res, &CancelTicketError{Status: http.StatusServiceUnavailable,
+			Code: "dependency.database_unavailable", Message: "failed to begin transaction", Err: err}
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	gwFail := func(msg string, err error) (GatewayRefundResult, error) {
+		return GatewayRefundResult{}, &CancelTicketError{Status: http.StatusInternalServerError,
+			Code: "ticket.cancel_failed", Message: msg, Err: err}
+	}
+
+	// The ticket's checkout never changes, so reading it unlocked is safe; a
+	// missing ticket falls through to the cancellation's own "not active".
+	if pre, perr := h.ticketQueries.WithTx(tx).GetTicketByID(ctx, p.TicketID); perr == nil {
+		payments, lerr := refunds.LockCheckoutPaymentsTx(ctx, tx, pre.CheckoutSessionID, p.OrgID)
+		if lerr != nil {
+			return gwFail("failed to lock the ticket's payment", lerr)
+		}
+		stopped, serr := refunds.StopUnsentForExternalTx(ctx, tx, p.TicketID, payments)
+		if serr != nil {
+			return gwFail("failed to stop the unsent refunds of the ticket", serr)
+		}
+		for _, s := range stopped {
+			h.logger.Error("refunds: REFUND NEEDS MANUAL REVIEW",
+				slog.String("event", "refund_manual_review"), slog.String("refund_id", s.ID.String()),
+				slog.String("failure_code", refunds.FailureExternalOverlap), slog.String("ticket_id", p.TicketID.String()),
+				slog.String("actor", p.Actor))
+			if h.audit != nil {
+				if aerr := h.audit.WriteTx(ctx, tx, audit.Event{
+					OccurredAt: time.Now().UTC(), ActorType: "system", Action: "v1.refund.external_overlap_stop",
+					ResourceType: "refund", ResourceID: s.ID.String(),
+					RequestID: logging.RequestID(ctx), TraceID: logging.TraceID(ctx),
+					Metadata: map[string]any{"ticket_id": p.TicketID.String(), "actor": p.Actor,
+						"amount": s.Amount, "currency": s.Currency, "failure_code": refunds.FailureExternalOverlap},
+				}); aerr != nil {
+					return gwFail("failed to write audit event", aerr)
+				}
+			}
+		}
+	} else if !errors.Is(perr, pgx.ErrNoRows) {
+		return gwFail("failed to load the ticket", perr)
+	}
 
 	now := time.Now().UTC()
-	outcome, cErr := h.CancelTicketTx(ctx, CancelTicketParams{
+	outcome, cErr := h.CancelTicketInTx(ctx, tx, CancelTicketParams{
 		TicketID:   p.TicketID,
 		Reason:     p.Reason,
 		RefundMode: RefundModeManual,
@@ -498,6 +591,10 @@ func (h *Handler) RefundTicketForGateway(ctx context.Context, p GatewayRefundPar
 	})
 	if cErr != nil {
 		return res, cErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return res, &CancelTicketError{Status: http.StatusInternalServerError,
+			Code: "ticket.commit_failed", Message: "failed to commit cancellation", Err: err}
 	}
 
 	res.Ticket = outcome.Ticket

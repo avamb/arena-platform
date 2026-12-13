@@ -133,23 +133,25 @@ func newTicket(row Row, orderID int64) Ticket {
 
 	price := row.SoldPrice
 	return Ticket{
-		ID:             row.SystemTicketID,
-		SeatID:         row.SeatSystemID,
-		OrderID:        orderID, // rewritten once the order id is final
-		TicketUUID:     row.TicketID,
-		Seated:         seated,
-		Seat:           seat,
-		TierName:       tierName,
-		Price:          price,
-		Discount:       0, // finalizeMoney
-		Charge:         price,
-		TotalPrice:     price,
-		DiscountReason: discountReason(row),
-		Barcode:        barcode,
-		PlatformStatus: row.TicketStatus,
-		RefundDate:     row.RefundDate,
-		RefundPrice:    row.RefundPrice,
-		CancelledAt:    row.CancelledAt,
+		ID:              row.SystemTicketID,
+		SeatID:          row.SeatSystemID,
+		OrderID:         orderID, // rewritten once the order id is final
+		TicketUUID:      row.TicketID,
+		Seated:          seated,
+		Seat:            seat,
+		TierName:        tierName,
+		Price:           price,
+		Discount:        0, // finalizeMoney
+		Charge:          price,
+		TotalPrice:      price,
+		DiscountReason:  discountReason(row),
+		Barcode:         barcode,
+		PlatformStatus:  row.TicketStatus,
+		RefundDate:      row.RefundDate,
+		RefundPrice:     row.RefundPrice,
+		CancelledAt:     row.CancelledAt,
+		Admits:          row.TierAdmits,
+		AdmitsChangedAt: row.TierAdmitsChangedAt,
 		Event: Event{
 			EventID:        row.EventID,
 			SessionID:      row.SessionID,

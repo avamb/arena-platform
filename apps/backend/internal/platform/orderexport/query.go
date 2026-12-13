@@ -69,6 +69,10 @@ type Row struct {
 	// OrderIsTest is orders.is_test: the order came through a test sales
 	// channel. False for a legacy ticket without an orders row.
 	OrderIsTest bool
+	// TierAdmits is ticket_tiers.admits (migration 0238), true for a ticket
+	// without a category; TierAdmitsChangedAt is when it last changed.
+	TierAdmits          bool
+	TierAdmitsChangedAt *time.Time
 }
 
 const sessionQuery = `
@@ -124,7 +128,9 @@ SELECT
     pc.code AS promo_code_name,
     v.timezone AS venue_timezone,
     ord.source AS order_source,
-    COALESCE(ord.is_test, false) AS order_is_test
+    COALESCE(ord.is_test, false) AS order_is_test,
+    COALESCE(tt.admits, true) AS tier_admits,
+    tt.admits_changed_at AS tier_admits_changed_at
 FROM tickets t
 LEFT JOIN orders ord ON ord.id = t.order_id
 JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -288,6 +294,8 @@ func query(ctx context.Context, pool *pgxpool.Pool, sql string, id uuid.UUID) ([
 			&r.VenueTimezone,
 			&r.OrderSource,
 			&r.OrderIsTest,
+			&r.TierAdmits,
+			&r.TierAdmitsChangedAt,
 		); err != nil {
 			return nil, fmt.Errorf("orderexport scan: %w", err)
 		}
