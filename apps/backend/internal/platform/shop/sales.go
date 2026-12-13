@@ -101,7 +101,7 @@ func normalizeSale(in *SaleInput, allowUndated bool) error {
 		}
 		seen[key] = true
 	}
-	if (in.StartsAt == nil || in.EndsAt == nil) && !(allowUndated && in.StartsAt == nil && in.EndsAt == nil) {
+	if (in.StartsAt == nil || in.EndsAt == nil) && (!allowUndated || in.StartsAt != nil || in.EndsAt != nil) {
 		return saleInvalid("ends_at", "Set the start and end of the sale.")
 	}
 	if in.StartsAt != nil && in.EndsAt != nil {
@@ -237,7 +237,7 @@ func (s *Service) ChangeSale(ctx context.Context, orgID uuid.UUID, change SaleCh
 		}
 		if settings.Timezone == nil {
 			if _, err := tx.Exec(ctx, "UPDATE shop_settings SET timezone = $2, updated_at = now() WHERE org_id = $1",
-				orgID, ShopTimezone(settings)); err != nil {
+				orgID, Timezone(settings)); err != nil {
 				return err
 			}
 		}
@@ -337,7 +337,7 @@ func applySaleChange(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, before Sal
 	return result, err
 }
 
-func ShopTimezone(settings gen.ShopSettingsRow) string {
+func Timezone(settings gen.ShopSettingsRow) string {
 	if settings.Timezone != nil {
 		return *settings.Timezone
 	}

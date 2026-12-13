@@ -66,7 +66,7 @@ func toSettingsJSON(v shop.SettingsView) settingsJSON {
 		AgeGateMinAge: v.AgeGateMinAge, AnnouncementText: v.AnnouncementText, ContactEmail: v.ContactEmail,
 		LogisticsNote: v.LogisticsNote, SalesChannelID: uuidPtrStr(v.SalesChannelID), ShopDomain: v.ShopDomain,
 		ShopName: v.ShopName, SenderEmail: v.SenderEmail,
-		Timezone:   shop.ShopTimezone(v.ShopSettingsRow),
+		Timezone:   shop.Timezone(v.ShopSettingsRow),
 		MaxLineQty: v.MaxLineQty, Enabled: v.Enabled, OpenBlockers: []string{},
 	}
 	if v.Configured {

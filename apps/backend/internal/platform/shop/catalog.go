@@ -363,7 +363,7 @@ func (s *Service) PutSettings(ctx context.Context, orgID uuid.UUID, in SettingsI
 		if !sameStr(sender, cur.SenderEmail) && !in.MayChangeSender {
 			return errSenderNotAllowed
 		}
-		zone := ShopTimezone(gen.ShopSettingsRow{Timezone: cur.Timezone, CountryISO2: in.CountryISO2})
+		zone := Timezone(gen.ShopSettingsRow{Timezone: cur.Timezone, CountryISO2: in.CountryISO2})
 		if in.Timezone != nil {
 			zone = *in.Timezone
 		}

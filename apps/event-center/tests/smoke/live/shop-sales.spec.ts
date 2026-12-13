@@ -24,6 +24,8 @@ test("shop sales live twin: save, preview, publish, show product prices and stop
     return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
   };
   await signInAs(page, owner);
+  // Wait for the sign-in to finish: going to another page at once cancels it.
+  await expect(page).toHaveURL(new RegExp(`/o/${env.org_id}/events`));
   await page.goto(`/o/${env.org_id}/shop/products`);
   await page.getByTestId("shop-nav-sales").click();
   try {
