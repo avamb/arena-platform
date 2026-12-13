@@ -57,6 +57,8 @@ type CheckoutInput struct {
 	// PromoCode is the personal "Refer a friend" code the buyer typed (spec 52
 	// section 3.5), "" for none. The shop takes no other promo codes.
 	PromoCode string
+	// ExpectedSubtotalMinor is the sum of products the buyer confirmed.
+	ExpectedSubtotalMinor *int64
 	// HoldFor is how long the order holds its goods: the provider's payment
 	// window plus a grace, so the hold outlives the hosted page.
 	HoldFor time.Duration
@@ -117,6 +119,9 @@ type PlacedOrder struct {
 
 // normalizeCheckout validates the input and merges repeated variants.
 func normalizeCheckout(in *CheckoutInput) error {
+	if in.ExpectedSubtotalMinor != nil && *in.ExpectedSubtotalMinor < 0 {
+		return invalid("shop.invalid_subtotal", "Send a non-negative subtotal for the products.")
+	}
 	if len(in.Items) == 0 || len(in.Items) > MaxCheckoutLines {
 		return invalid("shop.invalid_items", "the cart must hold between 1 and 50 lines")
 	}
@@ -227,6 +232,12 @@ type shortage struct {
 	VariantID uuid.UUID `json:"variant_id"`
 	Requested int       `json:"requested"`
 	Available int       `json:"available"`
+}
+
+type checkoutPrice struct {
+	VariantID         uuid.UUID `json:"variant_id"`
+	PriceMinor        int64     `json:"price_minor"`
+	RegularPriceMinor int64     `json:"regular_price_minor"`
 }
 
 // Available is what a variant can still sell: unlimited (-1) when it does not
@@ -348,6 +359,10 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		if err != nil {
 			return err
 		}
+		pricing, err := salePricing(ctx, tx, in.OrgID, false)
+		if err != nil {
+			return err
+		}
 		byID := map[uuid.UUID]gen.ShopCheckoutVariantRow{}
 		for _, v := range locked {
 			byID[v.ID] = v
@@ -355,6 +370,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 
 		var short []shortage
 		lines := make([]gen.ShopOrderItemRow, 0, len(in.Items))
+		prices := make([]checkoutPrice, 0, len(in.Items))
 		var subtotal int64
 		needsShipping := false
 		for i, it := range in.Items {
@@ -369,7 +385,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 				continue
 			}
 			vid := v.ID
-			total := v.PriceMinor * int64(it.Qty)
+			price := PriceAt(v.ShopVariantRow, pricing.Sales, pricing.ServerNow)
+			prices = append(prices, checkoutPrice{VariantID: vid, PriceMinor: price.PriceMinor, RegularPriceMinor: v.PriceMinor})
+			total := price.PriceMinor * int64(it.Qty)
 			subtotal += total
 			kind := v.ProductKind
 			if kind == "" {
@@ -381,9 +399,13 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			lines = append(lines, gen.ShopOrderItemRow{
 				ProductKind: kind,
 				VariantID:   &vid, ProductTitle: v.ProductTitle, VariantTitle: v.Title, SKU: v.SKU,
-				Qty: int32(it.Qty), UnitPriceMinor: v.PriceMinor, TotalMinor: total, //nolint:gosec // qty <= 99
+				Qty: int32(it.Qty), UnitPriceMinor: price.PriceMinor, TotalMinor: total, //nolint:gosec // qty <= 99
 				Ordinal: int32(i + 1), //nolint:gosec // lines <= 50
 			})
+			if price.Sale != nil {
+				lines[len(lines)-1].ListPriceMinor = &v.PriceMinor
+				lines[len(lines)-1].SaleID = &price.Sale.ID
+			}
 			if kind == KindDigital {
 				// The file the buyer pays for, fixed now: a later swap of the
 				// product's file never changes what this order downloads.
@@ -394,6 +416,11 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			sort.Slice(short, func(a, b int) bool { return short[a].VariantID.String() < short[b].VariantID.String() })
 			e := newErr(http.StatusConflict, "shop.out_of_stock", "some items are not available in the quantity requested")
 			e.Details = map[string]any{"items": short}
+			return e
+		}
+		if in.ExpectedSubtotalMinor != nil && *in.ExpectedSubtotalMinor != subtotal {
+			e := newErr(http.StatusConflict, "shop.price_changed", "Product prices changed. Review the new subtotal and try again.")
+			e.Details = map[string]any{"items": prices, "subtotal_minor": subtotal}
 			return e
 		}
 		// Only physical goods travel: a cart of digital goods and services

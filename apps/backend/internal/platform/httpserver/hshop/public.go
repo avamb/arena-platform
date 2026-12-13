@@ -80,9 +80,15 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "public catalog pages", err)
 		return
 	}
+	pricingStarted := time.Now()
+	pricing, err := h.o.Service.SalePricing(r.Context(), sf.Org.ID)
+	if err != nil {
+		h.fail(w, r, "public catalog sale pricing", err)
+		return
+	}
 	products := make([]publicProductJSON, 0, len(ps))
 	for _, p := range ps {
-		products = append(products, h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty))
+		products = append(products, h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty, pricing))
 	}
 	links := make([]pageLinkJSON, 0, len(pages))
 	for _, p := range pages {
@@ -90,7 +96,7 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	st := sf.Settings
 	referralActive, referralPct := h.o.Service.ReferralProgram(r.Context(), sf.Org.ID)
-	cacheable(w)
+	cacheSalePricing(w, pricing, time.Since(pricingStarted))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"org": publicOrgJSON{Slug: sf.Org.Slug, Name: sf.Org.Name, ShopDomain: st.ShopDomain},
 		"settings": publicSettingsJSON{
@@ -101,8 +107,9 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 			ReferralActive: referralActive, ReferralFriendDiscountPct: referralPct,
 			WhiteLabel: h.whiteLabel(r.Context(), sf.Org.ID),
 		},
-		"products": products,
-		"pages":    links,
+		"products":   products,
+		"pages":      links,
+		"server_now": pricing.ServerNow,
 	})
 }
 
@@ -121,10 +128,17 @@ func (h *Handler) HandlePublicProduct(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "public product", err)
 		return
 	}
-	cacheable(w)
+	pricingStarted := time.Now()
+	pricing, err := h.o.Service.SalePricing(r.Context(), sf.Org.ID)
+	if err != nil {
+		h.fail(w, r, "public product sale pricing", err)
+		return
+	}
+	cacheSalePricing(w, pricing, time.Since(pricingStarted))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"currency": sf.Settings.Currency,
-		"product":  h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty),
+		"currency":   sf.Settings.Currency,
+		"product":    h.toPublicProduct(r.Context(), p, sf.Settings.MaxLineQty, pricing),
+		"server_now": pricing.ServerNow,
 	})
 }
 
@@ -220,7 +234,8 @@ type checkoutBody struct {
 	CaptchaToken string `json:"captcha_token"`
 	// PromoCode is a friend's personal code of the shop's "Refer a friend"
 	// programme (optional; refused 422 promo.* when it does not apply).
-	PromoCode string `json:"promo_code"`
+	PromoCode             string `json:"promo_code"`
+	ExpectedSubtotalMinor *int64 `json:"expected_subtotal_minor"`
 }
 
 // HandlePublicCheckout serves POST /v1/public/shop/{org_slug}/checkout.
@@ -264,16 +279,17 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := shop.CheckoutInput{
-		OrgID:        sf.Org.ID,
-		Buyer:        shop.Buyer{Name: b.Buyer.Name, Email: b.Buyer.Email, Phone: b.Buyer.Phone},
-		Ship:         shop.Address{Name: b.Ship.Name, Address1: b.Ship.Address1, Address2: b.Ship.Address2, City: b.Ship.City, Postal: b.Ship.Postal, Country: b.Ship.Country},
-		DeliveryNote: b.DeliveryNote,
-		Locale:       b.Locale,
-		AgeConfirmed: b.AgeConfirmed,
-		PromoCode:    b.PromoCode,
-		HoldFor:      h.o.Window + h.o.Grace,
-		PaymentReady: ready,
-		ChannelID:    channelID,
+		OrgID:                 sf.Org.ID,
+		Buyer:                 shop.Buyer{Name: b.Buyer.Name, Email: b.Buyer.Email, Phone: b.Buyer.Phone},
+		Ship:                  shop.Address{Name: b.Ship.Name, Address1: b.Ship.Address1, Address2: b.Ship.Address2, City: b.Ship.City, Postal: b.Ship.Postal, Country: b.Ship.Country},
+		DeliveryNote:          b.DeliveryNote,
+		Locale:                b.Locale,
+		AgeConfirmed:          b.AgeConfirmed,
+		PromoCode:             b.PromoCode,
+		ExpectedSubtotalMinor: b.ExpectedSubtotalMinor,
+		HoldFor:               h.o.Window + h.o.Grace,
+		PaymentReady:          ready,
+		ChannelID:             channelID,
 		// The live-unpaid cap per address is counted in the database on this.
 		ClientKeyHash: h.clientKeyHash(r),
 	}

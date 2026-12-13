@@ -31809,6 +31809,9 @@ components:
       description: The shop settings of an organization (migration 0172). Money in minor units of `currency`.
       required: [org_id, configured, currency, shipping_fee_minor, shipping_label, announcement_text, logistics_note, max_line_qty, enabled, module_active, shop_mode, can_open, open_blockers]
       properties:
+        timezone:
+          type: string
+          description: The IANA time zone for sale scheduling. Before the first save it follows the shop country, with UTC as the fallback.
         org_id:
           type: string
           format: uuid
@@ -32196,6 +32199,9 @@ components:
         sender_email:
           type: [string, "null"]
           description: From address of the shop letters (platform superadmin only, 403 `shop.sender_superadmin_only` otherwise); absent or null keeps it, an empty string clears it.
+        timezone:
+          type: [string, "null"]
+          description: IANA time zone for sale scheduling. Omit it or send null to keep the current time zone.
         max_line_qty:
           type: [integer, "null"]
           format: int32
@@ -33769,11 +33775,11 @@ components:
         price_minor:
           type: integer
           format: int64
-          description: Price, minor units.
+          description: Current price in minor units, including any sale.
         compare_at_minor:
           type: [integer, "null"]
           format: int64
-          description: Former price, or null.
+          description: The ordinary price during a sale, or the shop's existing former price outside a sale.
         available:
           type: [integer, "null"]
           description: How many units a buyer can put in a cart, the real stock capped at the shop's `max_line_qty` (the exact shelf is never shown; an untracked variant reports the cap). Null only when the shop has no line limit and the variant does not track stock. The article number is not published.
@@ -33789,6 +33795,31 @@ components:
         option3:
           type: [string, "null"]
           description: Third option value.
+        sale:
+          oneOf:
+            - $ref: "#/components/schemas/ShopPublicVariantSale"
+            - type: "null"
+          description: The sale that set this price, or null.
+
+    ShopPublicVariantSale:
+      type: object
+      description: Information about the sale that set the current price of the variant.
+      required: [sale_id, ends_at, show_countdown, badge]
+      properties:
+        sale_id:
+          type: string
+          format: uuid
+          description: Sale identifier.
+        ends_at:
+          type: string
+          format: date-time
+          description: First instant after the sale.
+        show_countdown:
+          type: boolean
+          description: Whether to show the buyer a countdown.
+        badge:
+          type: string
+          description: Short text for the price badge.
 
     ShopPublicProduct:
       type: object
@@ -33850,6 +33881,10 @@ components:
       description: A storefront's catalog.
       required: [org, settings, products, pages]
       properties:
+        server_now:
+          type: string
+          format: date-time
+          description: Server time used to price all products in this catalog.
         org:
           allOf:
             - $ref: "#/components/schemas/ShopPublicOrg"
@@ -33874,6 +33909,10 @@ components:
       description: One storefront product.
       required: [currency, product]
       properties:
+        server_now:
+          type: string
+          format: date-time
+          description: Server time used to price this product.
         currency:
           type: string
           description: ISO 4217 code of the prices.
@@ -33909,6 +33948,11 @@ components:
       description: A storefront purchase.
       required: [items, buyer]
       properties:
+        expected_subtotal_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Product subtotal the buyer confirmed in minor units, before the friend discount and delivery. A mismatch returns 409 and no order.
         items:
           type: array
           description: The cart, 1-50 lines.
@@ -33940,6 +33984,266 @@ components:
         promo_code:
           type: string
           description: A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code.
+
+    ShopSaleItem:
+      type: object
+      description: A selected product or priced variant in a sale.
+      required: [product_id]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: Product in this shop.
+        variant_id:
+          type: [string, "null"]
+          format: uuid
+          description: Variant for a fixed-price sale. Omit it or send null for a percentage sale.
+        price_minor:
+          type: [integer, "null"]
+          format: int64
+          minimum: 0
+          description: Fixed price in minor units. Omit it or send null for a percentage sale.
+
+    ShopSaleFields:
+      type: object
+      description: Fields the organizer can set for a sale.
+      properties:
+        title:
+          type: string
+          maxLength: 200
+          description: Sale name for the organizer.
+        discount_kind:
+          type: string
+          enum: [percent, fixed_price]
+          description: How the sale sets the price.
+        percent:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 90
+          description: Percentage to take off. Send null for a fixed-price sale.
+        scope:
+          type: string
+          enum: [all, selected]
+          description: All active products or only the selected products and variants. A fixed-price sale requires a selection.
+        starts_at:
+          type: [string, "null"]
+          format: date-time
+          description: First instant of the sale. Null in an undated copy.
+        ends_at:
+          type: [string, "null"]
+          format: date-time
+          description: First instant after the sale. Set it within 90 days of the start. Null in an undated copy.
+        show_countdown:
+          type: boolean
+          description: Whether to show a countdown on the storefront. Enabled by default on a new sale.
+        badge_text:
+          type: string
+          maxLength: 40
+          description: Optional short label for the price badge. An empty string uses the default label.
+        page_slug:
+          type: [string, "null"]
+          maxLength: 200
+          description: Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page.
+        page_title:
+          type: string
+          maxLength: 300
+          description: Public page title. An empty string uses the sale name.
+        page_body:
+          type: string
+          description: Public page text in sanitized rich-text HTML.
+        page_image_media_id:
+          type: [string, "null"]
+          format: uuid
+          description: Shop image from this organization, or null.
+        items:
+          type: array
+          description: Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products.
+          items:
+            $ref: "#/components/schemas/ShopSaleItem"
+
+    ShopSaleCreate:
+      description: Create a draft with a start and end.
+      allOf:
+        - $ref: "#/components/schemas/ShopSaleFields"
+        - type: object
+          required: [title, discount_kind, scope, starts_at, ends_at]
+          properties:
+            title:
+              type: string
+              maxLength: 200
+              description: Sale name for the organizer.
+            discount_kind:
+              type: string
+              enum: [percent, fixed_price]
+              description: How the sale sets the price.
+            scope:
+              type: string
+              enum: [all, selected]
+              description: All active products or only the selected products and variants. A fixed-price sale requires a selection.
+            starts_at:
+              type: string
+              format: date-time
+              description: First instant of the sale.
+            ends_at:
+              type: string
+              format: date-time
+              description: First instant after the sale. Set it within 90 days of the start.
+
+    ShopSaleVersion:
+      type: object
+      description: The version the organizer loaded.
+      required: [version]
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: Current sale version. A different version returns 409.
+
+    ShopSalePatch:
+      description: Edit a sale. Send only the fields to change and the current version.
+      allOf:
+        - $ref: "#/components/schemas/ShopSaleFields"
+        - $ref: "#/components/schemas/ShopSaleVersion"
+
+    ShopSale:
+      description: A shop sale and its status at the time of the request.
+      allOf:
+        - $ref: "#/components/schemas/ShopSaleFields"
+        - $ref: "#/components/schemas/ShopSaleVersion"
+        - type: object
+          required: [id, org_id, state, status, created_by, created_at, updated_at, stopped_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+              description: Sale identifier.
+            org_id:
+              type: string
+              format: uuid
+              description: The organization that owns the sale.
+            state:
+              type: string
+              enum: [draft, published, stopped]
+              x-enum-varnames: [ShopSaleStateDraft, ShopSaleStatePublished, ShopSaleStateStopped]
+              description: Stored sale state.
+            status:
+              type: string
+              enum: [draft, upcoming, active, ended, stopped]
+              x-enum-varnames: [ShopSaleStatusDraft, ShopSaleStatusUpcoming, ShopSaleStatusActive, ShopSaleStatusEnded, ShopSaleStatusStopped]
+              description: Sale status at the current database time.
+            created_by:
+              type: [string, "null"]
+              format: uuid
+              description: User who created the sale, when available.
+            created_at:
+              type: string
+              format: date-time
+              description: When the sale was created.
+            updated_at:
+              type: string
+              format: date-time
+              description: When the sale was last changed.
+            stopped_at:
+              type: [string, "null"]
+              format: date-time
+              description: When the organizer stopped the sale, or null.
+
+    ShopSalesList:
+      type: object
+      description: Shop sales that match the requested status, newest first.
+      required: [items, server_now]
+      properties:
+        items:
+          type: array
+          description: Sales in the list.
+          items:
+            $ref: "#/components/schemas/ShopSale"
+        server_now:
+          type: string
+          format: date-time
+          description: Server time used to compute each status.
+
+    ShopSalePreviewLine:
+      type: object
+      description: Price preview for one selected variant.
+      required: [product_id, variant_id, regular_price_minor, price_minor, warnings]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: Product identifier.
+        variant_id:
+          type: string
+          format: uuid
+          description: Variant identifier.
+        regular_price_minor:
+          type: integer
+          format: int64
+          description: Ordinary price in minor units.
+        price_minor:
+          type: integer
+          format: int64
+          description: Price in minor units if this sale applies.
+        warnings:
+          type: array
+          description: Inactive product, fixed price at or above the ordinary price, or another sale covering this variant during the same period.
+          items:
+            type: string
+            enum: [product_inactive, fixed_price_not_lower, overlap]
+
+    ShopSalePreview:
+      type: object
+      description: Preview of the selected variants.
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Variant prices and warnings.
+          items:
+            $ref: "#/components/schemas/ShopSalePreviewLine"
+
+    ShopPublicSale:
+      type: object
+      description: The public sale page, which shows storefront prices.
+      required: [title, body_html, image_url, status, starts_at, ends_at, server_now, currency, show_countdown, products]
+      properties:
+        title:
+          type: string
+          description: Public page title.
+        body_html:
+          type: string
+          description: Public page text in sanitized HTML.
+        image_url:
+          type: [string, "null"]
+          description: Page image address, or null.
+        status:
+          type: string
+          enum: [upcoming, active, ended]
+          x-enum-varnames: [ShopPublicSaleStatusUpcoming, ShopPublicSaleStatusActive, ShopPublicSaleStatusEnded]
+          description: Public sale status. A stopped sale appears as ended.
+        starts_at:
+          type: string
+          format: date-time
+          description: First instant of the sale.
+        ends_at:
+          type: string
+          format: date-time
+          description: Scheduled end of the sale.
+        server_now:
+          type: string
+          format: date-time
+          description: Server time used to price the selected variants.
+        currency:
+          type: string
+          description: ISO 4217 code of the prices.
+        show_countdown:
+          type: boolean
+          description: Whether to show the buyer a countdown.
+        products:
+          type: array
+          description: Active products and variants selected for this sale.
+          items:
+            $ref: "#/components/schemas/ShopPublicProduct"
 
     ShopCheckoutResponse:
       type: object
@@ -83240,6 +83544,667 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales:
+    get:
+      operationId: listShopSales
+      summary: List shop sales
+      description: Requires shop.read and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          description: Filter by the status at the current database time.
+          schema:
+            type: string
+            enum: [draft, upcoming, active, ended, stopped]
+            x-enum-varnames: [ShopSaleFilterDraft, ShopSaleFilterUpcoming, ShopSaleFilterActive, ShopSaleFilterEnded, ShopSaleFilterStopped]
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSalesList"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Unknown status (shop.sale_invalid)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: createShopSale
+      summary: Create a shop sale
+      description: Creates a draft. Requires shop.manage and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSaleCreate"
+      responses:
+        "201":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "400":
+          description: "Check the request body (shop.invalid_body)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Check the sale field named in details.field (shop.sale_invalid)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales/{sale_id}:
+    get:
+      operationId: getShopSale
+      summary: Read a shop sale
+      description: Requires shop.read and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: updateShopSale
+      summary: Edit a shop sale
+      description: Requires shop.manage and the connected shop module. The current sale status determines which fields can change.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSalePatch"
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "400":
+          description: "Check the request body (shop.invalid_body)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Reload the sale (shop.version_conflict) or check which fields the current status allows (shop.sale_not_editable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Check the sale field named in details.field (shop.sale_invalid)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    delete:
+      operationId: deleteShopSale
+      summary: Delete a shop sale draft
+      description: Requires shop.manage and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: "Draft deleted."
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Only a draft can be deleted (shop.sale_not_editable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales/{sale_id}/publish:
+    post:
+      operationId: publishShopSale
+      summary: Publish a shop sale
+      description: Requires shop.manage and the connected shop module. During overlapping sales the storefront applies the lowest price.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSaleVersion"
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "400":
+          description: "Check the request body (shop.invalid_body)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Reload the sale (shop.version_conflict) or publish a draft (shop.sale_not_editable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Check the sale field named in details.field (shop.sale_invalid)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales/{sale_id}/stop:
+    post:
+      operationId: stopShopSale
+      summary: Stop a shop sale
+      description: Requires shop.manage and the connected shop module. Stops an active or upcoming sale immediately.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Only an active or upcoming sale can be stopped (shop.sale_not_editable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales/{sale_id}/duplicate:
+    post:
+      operationId: duplicateShopSale
+      summary: Duplicate a shop sale
+      description: Requires shop.manage and the connected shop module. Creates a draft with empty dates and no public page address.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSale"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales/{sale_id}/preview:
+    get:
+      operationId: previewShopSale
+      summary: Preview shop sale prices
+      description: Requires shop.read and the connected shop module. Shows the proposed price and warnings for each selected variant.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: sale_id
+          in: path
+          required: true
+          description: Sale identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSalePreview"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or sale is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/{org_slug}/sales/{page_slug}:
+    get:
+      operationId: getPublicShopSale
+      summary: Read a public shop sale page
+      description: Shows active products selected for the sale and their current storefront prices.
+      tags: [v1]
+      security: []
+      parameters:
+        - name: org_slug
+          in: path
+          required: true
+          description: Slug of the organization that owns the shop.
+          schema:
+            type: string
+        - name: page_slug
+          in: path
+          required: true
+          description: Public page address of the sale.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopPublicSale"
+        "404":
+          description: "The shop or sale page is unavailable (shop.not_found or shop.sale_not_found)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Rate limit reached (shop.rate_limited). Check Retry-After."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/organizations/{org_id}/shop/settings:
     get:
       operationId: getShopSettings
@@ -85230,11 +86195,12 @@ paths:
         Returns money of a paid order through the organization's payment
         provider: a refund is recorded on the order's payment, approved and driven
         to the provider (the same refund engine as tickets). `amount_minor` left out
-        refunds what is left. The answer carries the order and the refund's state:
+        refunds what is left. For orders that include a sale, the refundable
+        amount excludes delivery. The answer carries the order and the refund's state:
         `succeeded`, `provider_pending` (no answer yet; refund.sweep follows it up),
         `failed` or `manual_review`. Only succeeded refunds count: the order becomes
-        `refunded` when all of it went back and `partially_refunded` when some did (an
-        order in `manual_review` stays there until all of it went back), and
+        `refunded` when the refundable amount went back and `partially_refunded` when
+        some did (an order in `manual_review` stays there until the refund is complete), and
         `v1.shop.order.refunded` is written; a pending refund changes the order when
         the provider confirms it. Stock is not put back. From the web event center the request needs
         a fresh password confirmation (`X-Step-Up-Token`).
@@ -85884,7 +86850,7 @@ paths:
           description: The catalog.
           headers:
             Cache-Control:
-              description: "`public, max-age=30`: the answer may be cached for 30 seconds."
+              description: The answer may be cached for up to 30 seconds, limited by the next sale price change.
               schema:
                 type: string
             Vary:
@@ -86012,7 +86978,7 @@ paths:
           description: The product.
           headers:
             Cache-Control:
-              description: "`public, max-age=30`: the answer may be cached for 30 seconds."
+              description: The answer may be cached for up to 30 seconds, limited by the next sale price change.
               schema:
                 type: string
             Vary:
@@ -86107,13 +87073,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: Some items are not available in the quantity requested (`shop.out_of_stock`), or the buyer's e-mail or address already has 3 orders waiting for payment here (`shop.too_many_pending`).
+          description: Stock is insufficient (`shop.out_of_stock`), the buyer has too many orders waiting for payment (`shop.too_many_pending`), or prices changed (`shop.price_changed`). For a price change, `details.subtotal_minor` is the current product subtotal and `details.items` lists `variant_id`, `price_minor` and `regular_price_minor` for every line. No order or hold is created for a price change.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
-          description: The cart, buyer or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`).
+          description: The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`).
           content:
             application/json:
               schema:

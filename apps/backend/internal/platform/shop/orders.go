@@ -406,17 +406,26 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		if pi.State != "succeeded" {
 			return newErr(http.StatusConflict, "shop.order_not_refundable", "the payment of this order is "+pi.State+", not succeeded")
 		}
-		_, live, err := q.SumShopPaymentRefunds(ctx, pi.ID)
+		_, live, liveGoods, err := q.SumShopPaymentRefunds(ctx, pi.ID)
 		if err != nil {
 			return err
 		}
 		remaining := min(o.Total, pi.Amount) - live
+		if o.ShippingFee > 0 {
+			hasSale, err := q.ShopOrderHasSale(ctx, o.ID)
+			if err != nil {
+				return err
+			}
+			if hasSale {
+				remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
+			}
+		}
 		amount, currency = remaining, o.Currency
 		if in.Amount != nil {
 			amount = *in.Amount
 		}
 		if remaining <= 0 {
-			return newErr(http.StatusConflict, "shop.nothing_to_refund", "the whole order has been refunded already")
+			return newErr(http.StatusConflict, "shop.nothing_to_refund", "No refundable amount remains on this order.")
 		}
 		if amount <= 0 || amount > remaining {
 			e := invalid("shop.invalid_refund_amount",
@@ -535,7 +544,7 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	if o.PaymentIntentID == nil {
 		return o, nil
 	}
-	accepted, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
+	accepted, _, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
 	if err != nil {
 		return o, err
 	}
@@ -545,6 +554,16 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 		return o, err
 	}
 	status := refundStatus(o, accepted, cashback)
+	if (status == StatusPartiallyRefunded || status == StatusManualReview) &&
+		o.ShippingFee > 0 && accepted > 0 && accepted >= o.Total-o.ShippingFee {
+		hasSale, err := q.ShopOrderHasSale(ctx, o.ID)
+		if err != nil {
+			return o, err
+		}
+		if hasSale {
+			status = StatusRefunded
+		}
+	}
 	if accepted == o.RefundedMinor && status == o.Status {
 		return o, nil
 	}

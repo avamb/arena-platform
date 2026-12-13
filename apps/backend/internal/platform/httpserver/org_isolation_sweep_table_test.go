@@ -384,6 +384,13 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/shop/products/{product_id}/images":              "shop",
 	"PUT /v1/organizations/{org_id}/shop/pages/{slug}":                               "shop",
 	"PUT /v1/organizations/{org_id}/shop/products/{product_id}/variants":             "shop",
+	"DELETE /v1/organizations/{org_id}/shop/sales/{sale_id}":                         "shop.readSale and scoped DELETE",
+	"GET /v1/organizations/{org_id}/shop/sales/{sale_id}":                            "shop.readSale",
+	"GET /v1/organizations/{org_id}/shop/sales/{sale_id}/preview":                    "shop.PreviewSale scopes the sale and products to org_id",
+	"PATCH /v1/organizations/{org_id}/shop/sales/{sale_id}":                          "shop.readSale and scoped UPDATE",
+	"POST /v1/organizations/{org_id}/shop/sales/{sale_id}/duplicate":                 "shop.readSale scopes the source to org_id",
+	"POST /v1/organizations/{org_id}/shop/sales/{sale_id}/publish":                   "shop.readSale and scoped UPDATE",
+	"POST /v1/organizations/{org_id}/shop/sales/{sale_id}/stop":                      "shop.readSale and scoped UPDATE",
 
 	// hcatalog tiers, price schedules, bulk pricing: requireSessionInOrg
 	// (hcatalog/tier_org.go, EC-15) and requireEventInOrg; tier_org_isolation_integration_test.go.

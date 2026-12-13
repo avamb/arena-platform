@@ -15796,6 +15796,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List shop sales
+         * @description Requires shop.read and the connected shop module.
+         */
+        get: operations["listShopSales"];
+        put?: never;
+        /**
+         * Create a shop sale
+         * @description Creates a draft. Requires shop.manage and the connected shop module.
+         */
+        post: operations["createShopSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales/{sale_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a shop sale
+         * @description Requires shop.read and the connected shop module.
+         */
+        get: operations["getShopSale"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a shop sale draft
+         * @description Requires shop.manage and the connected shop module.
+         */
+        delete: operations["deleteShopSale"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a shop sale
+         * @description Requires shop.manage and the connected shop module. The current sale status determines which fields can change.
+         */
+        patch: operations["updateShopSale"];
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales/{sale_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a shop sale
+         * @description Requires shop.manage and the connected shop module. During overlapping sales the storefront applies the lowest price.
+         */
+        post: operations["publishShopSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales/{sale_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a shop sale
+         * @description Requires shop.manage and the connected shop module. Stops an active or upcoming sale immediately.
+         */
+        post: operations["stopShopSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales/{sale_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate a shop sale
+         * @description Requires shop.manage and the connected shop module. Creates a draft with empty dates and no public page address.
+         */
+        post: operations["duplicateShopSale"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales/{sale_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview shop sale prices
+         * @description Requires shop.read and the connected shop module. Shows the proposed price and warnings for each selected variant.
+         */
+        get: operations["previewShopSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/{org_slug}/sales/{page_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a public shop sale page
+         * @description Shows active products selected for the sale and their current storefront prices.
+         */
+        get: operations["getPublicShopSale"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/settings": {
         parameters: {
             query?: never;
@@ -16350,11 +16502,12 @@ export interface paths {
          * @description Returns money of a paid order through the organization's payment
          *     provider: a refund is recorded on the order's payment, approved and driven
          *     to the provider (the same refund engine as tickets). `amount_minor` left out
-         *     refunds what is left. The answer carries the order and the refund's state:
+         *     refunds what is left. For orders that include a sale, the refundable
+         *     amount excludes delivery. The answer carries the order and the refund's state:
          *     `succeeded`, `provider_pending` (no answer yet; refund.sweep follows it up),
          *     `failed` or `manual_review`. Only succeeded refunds count: the order becomes
-         *     `refunded` when all of it went back and `partially_refunded` when some did (an
-         *     order in `manual_review` stays there until all of it went back), and
+         *     `refunded` when the refundable amount went back and `partially_refunded` when
+         *     some did (an order in `manual_review` stays there until the refund is complete), and
          *     `v1.shop.order.refunded` is written; a pending refund changes the order when
          *     the provider confirms it. Stock is not put back. From the web event center the request needs
          *     a fresh password confirmation (`X-Step-Up-Token`).
@@ -43233,6 +43386,8 @@ export interface components {
         };
         /** @description The shop settings of an organization (migration 0172). Money in minor units of `currency`. */
         ShopSettings: {
+            /** @description The IANA time zone for sale scheduling. Before the first save it follows the shop country, with UTC as the fallback. */
+            timezone?: string;
             /**
              * Format: uuid
              * @description The organization.
@@ -43570,6 +43725,8 @@ export interface components {
             shop_name?: string | null;
             /** @description From address of the shop letters (platform superadmin only, 403 `shop.sender_superadmin_only` otherwise); absent or null keeps it, an empty string clears it. */
             sender_email?: string | null;
+            /** @description IANA time zone for sale scheduling. Omit it or send null to keep the current time zone. */
+            timezone?: string | null;
             /**
              * Format: int32
              * @description How many units of one variant an order may hold, 1-99; absent or null keeps the stored value (24 for a new shop).
@@ -44762,12 +44919,12 @@ export interface components {
             title: string;
             /**
              * Format: int64
-             * @description Price, minor units.
+             * @description Current price in minor units, including any sale.
              */
             price_minor: number;
             /**
              * Format: int64
-             * @description Former price, or null.
+             * @description The ordinary price during a sale, or the shop's existing former price outside a sale.
              */
             compare_at_minor?: number | null;
             /** @description How many units a buyer can put in a cart, the real stock capped at the shop's `max_line_qty` (the exact shelf is never shown; an untracked variant reports the cap). Null only when the shop has no line limit and the variant does not track stock. The article number is not published. */
@@ -44780,6 +44937,25 @@ export interface components {
             option2?: string | null;
             /** @description Third option value. */
             option3?: string | null;
+            /** @description The sale that set this price, or null. */
+            sale?: components["schemas"]["ShopPublicVariantSale"] | null;
+        };
+        /** @description Information about the sale that set the current price of the variant. */
+        ShopPublicVariantSale: {
+            /**
+             * Format: uuid
+             * @description Sale identifier.
+             */
+            sale_id: string;
+            /**
+             * Format: date-time
+             * @description First instant after the sale.
+             */
+            ends_at: string;
+            /** @description Whether to show the buyer a countdown. */
+            show_countdown: boolean;
+            /** @description Short text for the price badge. */
+            badge: string;
         };
         /** @description A product on the storefront. */
         ShopPublicProduct: {
@@ -44816,6 +44992,11 @@ export interface components {
         };
         /** @description A storefront's catalog. */
         ShopPublicCatalog: {
+            /**
+             * Format: date-time
+             * @description Server time used to price all products in this catalog.
+             */
+            server_now?: string;
             /** @description The organization. */
             org: components["schemas"]["ShopPublicOrg"];
             /** @description Public settings. */
@@ -44827,6 +45008,11 @@ export interface components {
         };
         /** @description One storefront product. */
         ShopPublicProductResponse: {
+            /**
+             * Format: date-time
+             * @description Server time used to price this product.
+             */
+            server_now?: string;
             /** @description ISO 4217 code of the prices. */
             currency: string;
             /** @description The product. */
@@ -44849,6 +45035,11 @@ export interface components {
         };
         /** @description A storefront purchase. */
         ShopCheckoutRequest: {
+            /**
+             * Format: int64
+             * @description Product subtotal the buyer confirmed in minor units, before the friend discount and delivery. A mismatch returns 409 and no order.
+             */
+            expected_subtotal_minor?: number;
             /** @description The cart, 1-50 lines. */
             items: components["schemas"]["ShopCheckoutLine"][];
             /** @description Who pays. */
@@ -44867,6 +45058,218 @@ export interface components {
             captcha_token?: string;
             /** @description A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code. */
             promo_code?: string;
+        };
+        /** @description A selected product or priced variant in a sale. */
+        ShopSaleItem: {
+            /**
+             * Format: uuid
+             * @description Product in this shop.
+             */
+            product_id: string;
+            /**
+             * Format: uuid
+             * @description Variant for a fixed-price sale. Omit it or send null for a percentage sale.
+             */
+            variant_id?: string | null;
+            /**
+             * Format: int64
+             * @description Fixed price in minor units. Omit it or send null for a percentage sale.
+             */
+            price_minor?: number | null;
+        };
+        /** @description Fields the organizer can set for a sale. */
+        ShopSaleFields: {
+            /** @description Sale name for the organizer. */
+            title?: string;
+            /**
+             * @description How the sale sets the price.
+             * @enum {string}
+             */
+            discount_kind?: "percent" | "fixed_price";
+            /** @description Percentage to take off. Send null for a fixed-price sale. */
+            percent?: number | null;
+            /**
+             * @description All active products or only the selected products and variants. A fixed-price sale requires a selection.
+             * @enum {string}
+             */
+            scope?: "all" | "selected";
+            /**
+             * Format: date-time
+             * @description First instant of the sale. Null in an undated copy.
+             */
+            starts_at?: string | null;
+            /**
+             * Format: date-time
+             * @description First instant after the sale. Set it within 90 days of the start. Null in an undated copy.
+             */
+            ends_at?: string | null;
+            /** @description Whether to show a countdown on the storefront. Enabled by default on a new sale. */
+            show_countdown?: boolean;
+            /** @description Optional short label for the price badge. An empty string uses the default label. */
+            badge_text?: string;
+            /** @description Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page. */
+            page_slug?: string | null;
+            /** @description Public page title. An empty string uses the sale name. */
+            page_title?: string;
+            /** @description Public page text in sanitized rich-text HTML. */
+            page_body?: string;
+            /**
+             * Format: uuid
+             * @description Shop image from this organization, or null.
+             */
+            page_image_media_id?: string | null;
+            /** @description Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products. */
+            items?: components["schemas"]["ShopSaleItem"][];
+        };
+        /** @description Create a draft with a start and end. */
+        ShopSaleCreate: components["schemas"]["ShopSaleFields"] & {
+            /** @description Sale name for the organizer. */
+            title: string;
+            /**
+             * @description How the sale sets the price.
+             * @enum {string}
+             */
+            discount_kind: "percent" | "fixed_price";
+            /**
+             * @description All active products or only the selected products and variants. A fixed-price sale requires a selection.
+             * @enum {string}
+             */
+            scope: "all" | "selected";
+            /**
+             * Format: date-time
+             * @description First instant of the sale.
+             */
+            starts_at: string;
+            /**
+             * Format: date-time
+             * @description First instant after the sale. Set it within 90 days of the start.
+             */
+            ends_at: string;
+        };
+        /** @description The version the organizer loaded. */
+        ShopSaleVersion: {
+            /** @description Current sale version. A different version returns 409. */
+            version: number;
+        };
+        /** @description Edit a sale. Send only the fields to change and the current version. */
+        ShopSalePatch: components["schemas"]["ShopSaleFields"] & components["schemas"]["ShopSaleVersion"];
+        /** @description A shop sale and its status at the time of the request. */
+        ShopSale: components["schemas"]["ShopSaleFields"] & components["schemas"]["ShopSaleVersion"] & {
+            /**
+             * Format: uuid
+             * @description Sale identifier.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The organization that owns the sale.
+             */
+            org_id: string;
+            /**
+             * @description Stored sale state.
+             * @enum {string}
+             */
+            state: "draft" | "published" | "stopped";
+            /**
+             * @description Sale status at the current database time.
+             * @enum {string}
+             */
+            status: "draft" | "upcoming" | "active" | "ended" | "stopped";
+            /**
+             * Format: uuid
+             * @description User who created the sale, when available.
+             */
+            created_by: string | null;
+            /**
+             * Format: date-time
+             * @description When the sale was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the sale was last changed.
+             */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description When the organizer stopped the sale, or null.
+             */
+            stopped_at: string | null;
+        };
+        /** @description Shop sales that match the requested status, newest first. */
+        ShopSalesList: {
+            /** @description Sales in the list. */
+            items: components["schemas"]["ShopSale"][];
+            /**
+             * Format: date-time
+             * @description Server time used to compute each status.
+             */
+            server_now: string;
+        };
+        /** @description Price preview for one selected variant. */
+        ShopSalePreviewLine: {
+            /**
+             * Format: uuid
+             * @description Product identifier.
+             */
+            product_id: string;
+            /**
+             * Format: uuid
+             * @description Variant identifier.
+             */
+            variant_id: string;
+            /**
+             * Format: int64
+             * @description Ordinary price in minor units.
+             */
+            regular_price_minor: number;
+            /**
+             * Format: int64
+             * @description Price in minor units if this sale applies.
+             */
+            price_minor: number;
+            /** @description Inactive product, fixed price at or above the ordinary price, or another sale covering this variant during the same period. */
+            warnings: ("product_inactive" | "fixed_price_not_lower" | "overlap")[];
+        };
+        /** @description Preview of the selected variants. */
+        ShopSalePreview: {
+            /** @description Variant prices and warnings. */
+            items: components["schemas"]["ShopSalePreviewLine"][];
+        };
+        /** @description The public sale page, which shows storefront prices. */
+        ShopPublicSale: {
+            /** @description Public page title. */
+            title: string;
+            /** @description Public page text in sanitized HTML. */
+            body_html: string;
+            /** @description Page image address, or null. */
+            image_url: string | null;
+            /**
+             * @description Public sale status. A stopped sale appears as ended.
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended";
+            /**
+             * Format: date-time
+             * @description First instant of the sale.
+             */
+            starts_at: string;
+            /**
+             * Format: date-time
+             * @description Scheduled end of the sale.
+             */
+            ends_at: string;
+            /**
+             * Format: date-time
+             * @description Server time used to price the selected variants.
+             */
+            server_now: string;
+            /** @description ISO 4217 code of the prices. */
+            currency: string;
+            /** @description Whether to show the buyer a countdown. */
+            show_countdown: boolean;
+            /** @description Active products and variants selected for this sale. */
+            products: components["schemas"]["ShopPublicProduct"][];
         };
         /** @description A placed order and where to pay it. */
         ShopCheckoutResponse: {
@@ -96768,6 +97171,805 @@ export interface operations {
             };
         };
     };
+    listShopSales: {
+        parameters: {
+            query?: {
+                /** @description Filter by the status at the current database time. */
+                status?: "draft" | "upcoming" | "active" | "ended" | "stopped";
+            };
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSalesList"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Unknown status (shop.sale_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSaleCreate"];
+            };
+        };
+        responses: {
+            /** @description The requested result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the sale field named in details.field (shop.sale_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Draft deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only a draft can be deleted (shop.sale_not_editable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSalePatch"];
+            };
+        };
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Reload the sale (shop.version_conflict) or check which fields the current status allows (shop.sale_not_editable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the sale field named in details.field (shop.sale_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    publishShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSaleVersion"];
+            };
+        };
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Reload the sale (shop.version_conflict) or publish a draft (shop.sale_not_editable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the sale field named in details.field (shop.sale_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stopShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only an active or upcoming sale can be stopped (shop.sale_not_editable). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    duplicateShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSale"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Sale identifier. */
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSalePreview"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or sale is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicShopSale: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Slug of the organization that owns the shop. */
+                org_slug: string;
+                /** @description Public page address of the sale. */
+                page_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopPublicSale"];
+                };
+            };
+            /** @description The shop or sale page is unavailable (shop.not_found or shop.sale_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limit reached (shop.rate_limited). Check Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getShopSettings: {
         parameters: {
             query?: never;
@@ -99585,7 +100787,7 @@ export interface operations {
             /** @description The catalog. */
             200: {
                 headers: {
-                    /** @description `public, max-age=30`: the answer may be cached for 30 seconds. */
+                    /** @description The answer may be cached for up to 30 seconds, limited by the next sale price change. */
                     "Cache-Control"?: string;
                     /** @description Includes `Origin`. */
                     Vary?: string;
@@ -99715,7 +100917,7 @@ export interface operations {
             /** @description The product. */
             200: {
                 headers: {
-                    /** @description `public, max-age=30`: the answer may be cached for 30 seconds. */
+                    /** @description The answer may be cached for up to 30 seconds, limited by the next sale price change. */
                     "Cache-Control"?: string;
                     /** @description Includes `Origin`. */
                     Vary?: string;
@@ -99806,7 +101008,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Some items are not available in the quantity requested (`shop.out_of_stock`), or the buyer's e-mail or address already has 3 orders waiting for payment here (`shop.too_many_pending`). */
+            /** @description Stock is insufficient (`shop.out_of_stock`), the buyer has too many orders waiting for payment (`shop.too_many_pending`), or prices changed (`shop.price_changed`). For a price change, `details.subtotal_minor` is the current product subtotal and `details.items` lists `variant_id`, `price_minor` and `regular_price_minor` for every line. No order or hold is created for a price change. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -99815,7 +101017,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The cart, buyer or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`). */
+            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`). */
             422: {
                 headers: {
                     [name: string]: unknown;
