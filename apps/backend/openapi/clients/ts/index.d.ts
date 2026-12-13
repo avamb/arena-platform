@@ -44990,6 +44990,16 @@ export interface components {
             /** @description Page title. */
             title: string;
         };
+        /** @description An active sale shown in the storefront announcement bar. */
+        ShopPublicSaleAnnouncement: {
+            /** @description Public label for the sale. An empty label uses the storefront's default. */
+            title: string;
+            /**
+             * Format: date-time
+             * @description First instant after the sale.
+             */
+            ends_at: string;
+        };
         /** @description A storefront's catalog. */
         ShopPublicCatalog: {
             /**
@@ -44997,6 +45007,8 @@ export interface components {
              * @description Server time used to price all products in this catalog.
              */
             server_now?: string;
+            /** @description Active countdown sale ending first, or null when the normal announcement applies. */
+            sale_announcement?: components["schemas"]["ShopPublicSaleAnnouncement"] | null;
             /** @description The organization. */
             org: components["schemas"]["ShopPublicOrg"];
             /** @description Public settings. */

@@ -83,3 +83,30 @@ func TestSalePricingMaxAge(t *testing.T) {
 		t.Fatalf("cache age immediately before end = %d; want 0", got)
 	}
 }
+
+func TestSalePricingAnnouncement(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour)
+	near := now.Add(time.Hour)
+	far := now.Add(2 * time.Hour)
+	active := Sale{
+		ID: uuid.New(), State: "published", CreatedAt: start,
+		SaleInput: SaleInput{StartsAt: &start, EndsAt: &near, ShowCountdown: true},
+	}
+	later, tie, silent, finished, upcoming, stopped := active, active, active, active, active, active
+	later.ID, later.EndsAt = uuid.New(), &far
+	tie.ID, tie.CreatedAt = uuid.New(), now
+	silent.ShowCountdown = false
+	finished.EndsAt = &now
+	upcoming.StartsAt, upcoming.EndsAt = &near, &far
+	stopped.State = "stopped"
+
+	pricing := SalePricing{ServerNow: now, Sales: []Sale{silent, finished, upcoming, stopped}}
+	if got := pricing.Announcement(); got != nil {
+		t.Fatalf("announcement = %v, want none", got)
+	}
+	pricing.Sales = append(pricing.Sales, later, tie, active)
+	if got := pricing.Announcement(); got == nil || got.ID != active.ID {
+		t.Fatalf("announcement = %v, want the earlier sale ending at %v", got, near)
+	}
+}

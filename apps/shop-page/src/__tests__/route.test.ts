@@ -44,6 +44,15 @@ describe('parseShopPath', () => {
 });
 
 describe('locate', () => {
+  it('resolves a sale on both host types and decodes its slug', () => {
+    const slug = 'праздник';
+    const path = '/sale/' + encodeURIComponent(slug);
+    const route = { kind: 'sale', slug };
+    expect(locate('shop.arenasoldout.com', '/shop' + path)).toEqual({ orgSlug: 'shop', base: '/shop', route });
+    expect(locate('shop.example.com', path + '/')).toEqual({ orgSlug: null, base: '', route });
+    expect(parseShopPath('/sale/no%2Fsuch')).toEqual({ kind: 'not_found' });
+  });
+
   it('takes the organization from the first segment on a platform host', () => {
     const l = locate('shop-staging.arenasoldout.com', '/einatwinery/products/two-cats');
     expect(l.orgSlug).toBe('einatwinery');

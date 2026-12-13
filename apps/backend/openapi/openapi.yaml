@@ -33876,6 +33876,19 @@ components:
           type: string
           description: Page title.
 
+    ShopPublicSaleAnnouncement:
+      type: object
+      description: An active sale shown in the storefront announcement bar.
+      required: [title, ends_at]
+      properties:
+        title:
+          type: string
+          description: Public label for the sale. An empty label uses the storefront's default.
+        ends_at:
+          type: string
+          format: date-time
+          description: First instant after the sale.
+
     ShopPublicCatalog:
       type: object
       description: A storefront's catalog.
@@ -33885,6 +33898,11 @@ components:
           type: string
           format: date-time
           description: Server time used to price all products in this catalog.
+        sale_announcement:
+          oneOf:
+            - $ref: "#/components/schemas/ShopPublicSaleAnnouncement"
+            - type: "null"
+          description: Active countdown sale ending first, or null when the normal announcement applies.
         org:
           allOf:
             - $ref: "#/components/schemas/ShopPublicOrg"

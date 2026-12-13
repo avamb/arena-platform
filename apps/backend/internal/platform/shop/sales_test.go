@@ -7,6 +7,21 @@ import (
 	"github.com/google/uuid"
 )
 
+func TestSaleRequiresEndDate(t *testing.T) {
+	start := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	percent := int16(15)
+	in := SaleInput{Title: "Holiday sale", DiscountKind: "percent", Scope: "all", StartsAt: &start, Percent: &percent}
+	err, ok := normalizeSale(&in, false).(*Error)
+	if !ok || err.Details["field"] != "ends_at" {
+		t.Fatalf("normalizing a sale without an end returned %v, want ends_at error", err)
+	}
+	end := start.Add(time.Hour)
+	in.EndsAt = &end
+	if err := normalizeSale(&in, false); err != nil {
+		t.Fatalf("normalizing a sale with a valid end: %v", err)
+	}
+}
+
 func TestActiveSaleTargetChanges(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	start, end := now.Add(-time.Hour), now.Add(time.Hour)

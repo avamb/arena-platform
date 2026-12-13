@@ -66,6 +66,7 @@ const PAGE_SECTIONS = [imageBanner, slider, card, articleCard, featuredBlog, sli
 const BODY: Record<Route['kind'], string[]> = {
   home: [imageBanner, card, price, slider, templateCollection, rating, volumePricing],
   collection: [collectionHero, card, price, slider, templateCollection, quickAdd, rating, volumePricing],
+  sale: [card, price, templateCollection, quickAdd],
   product: [mainProduct, accordion, price, slider, rating, loadingOverlay, deferredMedia, pickupAvailability, card, price, relatedProducts],
   cart: [cart, cartItems, totals, price, discounts, loadingOverlay, quantityPopover, cart, totals, price, discounts],
   checkout: [cart, cartItems, totals, price, discounts, quantityPopover, mainPage],

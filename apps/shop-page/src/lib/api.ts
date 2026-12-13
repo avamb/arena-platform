@@ -5,6 +5,7 @@
  *   GET  /v1/public/shop/by-host?host=                  custom domain -> {org_slug}
  *   GET  /v1/public/shop/{org_slug}                     {org, settings, products, pages}
  *   GET  /v1/public/shop/{org_slug}/products/{slug}     {currency, product}
+ *   GET  /v1/public/shop/{org_slug}/sales/{slug}        sale page and selected products
  *   GET  /v1/public/shop/pages/{org_slug}               {pages: [{slug, title, body_html, ...}]}
  *   POST /v1/public/shop/{org_slug}/checkout            201 {order_token, number, status, payment_url, ...}
  *                                                        409 shop.out_of_stock
@@ -64,6 +65,17 @@ export interface ShopImage {
 interface VariantSale {
   ends_at: string;
   show_countdown: boolean;
+  badge?: string;
+}
+
+interface SaleAnnouncement {
+  title: string;
+  ends_at: string;
+}
+
+export interface SaleClock {
+  serverMs: number;
+  receivedAt: number;
 }
 
 export interface ShopVariant {
@@ -110,7 +122,8 @@ export interface MenuItem {
 }
 
 export interface ShopData {
-  saleClock?: { serverMs: number; receivedAt: number };
+  saleClock?: SaleClock;
+  saleAnnouncement?: SaleAnnouncement | null;
   settings: ShopSettings;
   products: ShopProduct[];
   /** Static pages WITHOUT the policies. */
@@ -125,6 +138,19 @@ export interface ShopPage {
   /** 'policy' bodies are wrapped in the policy layout, 'pages' in the page layout. */
   kind?: string;
   slug?: string;
+}
+
+export interface ShopSale {
+  title: string;
+  body_html: string;
+  image_url: string | null;
+  status: 'upcoming' | 'active' | 'ended';
+  currency: string;
+  starts_at: string;
+  ends_at: string;
+  show_countdown: boolean;
+  saleClock?: SaleClock;
+  products: ShopProduct[];
 }
 
 export interface CheckoutRequest {
@@ -258,6 +284,7 @@ interface WireSettings {
 }
 interface WireCatalog {
   server_now?: string;
+  sale_announcement?: SaleAnnouncement | null;
   org?: { slug: string; name: string; shop_domain?: string | null; captcha_site_key?: string | null };
   captcha_site_key?: string | null;
   settings: WireSettings;
@@ -413,12 +440,17 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
   };
 }
 
+function saleClock(serverNow: string | undefined): SaleClock | undefined {
+  const serverMs = Date.parse(serverNow ?? '');
+  if (Number.isFinite(serverMs)) return { serverMs, receivedAt: performance.now() };
+}
+
 export function normalizeCatalog(c: WireCatalog): ShopData {
   const s = c.settings;
   const links = c.pages ?? [];
-  const serverMs = Date.parse(c.server_now ?? '');
   return {
-    ...(Number.isFinite(serverMs) ? { saleClock: { serverMs, receivedAt: performance.now() } } : {}),
+    saleClock: saleClock(c.server_now),
+    saleAnnouncement: c.sale_announcement,
     settings: {
       currency: s.currency,
       shipping_fee_minor: s.shipping_fee_minor,
@@ -468,6 +500,13 @@ export async function getProduct(orgSlug: string, slug: string): Promise<ShopPro
     `/v1/public/shop/${seg(orgSlug)}/products/${seg(slug)}`,
   );
   return normalizeProduct(r.product);
+}
+
+export async function getSale(orgSlug: string, slug: string): Promise<ShopSale> {
+  const { products, server_now, ...sale } = await request<
+    Omit<ShopSale, 'products' | 'saleClock'> & { products: WireProduct[]; server_now: string }
+  >(`/v1/public/shop/${seg(orgSlug)}/sales/${seg(slug)}`, { cache: 'no-store' });
+  return { ...sale, products: products.map(normalizeProduct), saleClock: saleClock(server_now) };
 }
 
 // One request carries every page of the shop, so keep the answer for the life

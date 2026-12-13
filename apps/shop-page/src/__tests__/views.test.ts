@@ -7,7 +7,7 @@ import { EINAT_THEME } from '../lib/theme';
 import { cartView, notificationProduct } from '../views/cart';
 import { collectionView, homeView } from '../views/catalog';
 import { checkoutView, downloadsCaption, EMPTY_FORM, lineLabel, refreshFeedback, statusView } from '../views/checkout';
-import type { Ctx } from '../views/common';
+import { compareAtOf, productCard, type Ctx } from '../views/common';
 import { layout } from '../views/layout';
 import { productView } from '../views/product';
 import { notFoundView, pageView, platformHomeView, policyView, searchProducts, searchView } from '../views/static';
@@ -46,6 +46,22 @@ describe('home', () => {
 });
 
 describe('collection', () => {
+  it('uses the cheapest variant for both prices and escapes its sale badge', () => {
+    const example = shop.products[0];
+    const [regular, cheaper] = example.variants;
+    const product = { ...example, variants: [
+      { ...regular, price_minor: 8000, compare_at_minor: 10000, available: true },
+      { ...cheaper, price_minor: 4000, compare_at_minor: 5000, available: true,
+        sale: { ends_at: '2040-12-31T12:00:00Z', badge: '<em>−20 %</em>', show_countdown: false } },
+    ] };
+    const doc = dom(productCard(ctx(), product, { sectionId: 'test', quickAdd: true, showSecondary: false }));
+    expect(compareAtOf(product)).toBe(5000);
+    expect(doc.querySelector('s')?.textContent?.trim()).toBe('50.00 NIS');
+    expect(doc.querySelector('.price-item--sale')?.textContent).toContain('40.00 NIS');
+    expect(doc.querySelector('.card__badge .badge')?.textContent).toBe('<em>−20 %</em>');
+    expect(doc.querySelector('.card__badge em, [data-countdown]')).toBeNull();
+  });
+
   it('has quick add: a button for single variants, "choose options" for the gift set', () => {
     const doc = dom(collectionView(ctx()));
     expect(doc.querySelectorAll('.quick-add__submit').length).toBe(7);

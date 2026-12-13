@@ -40,6 +40,7 @@ map $host $shop_staging {
 map "$shop_custom:$uri" $shop_known_route {
     default 0;
     ~^0: 1;
+    ~^1:/sale/[^/]+/?$ 1;
     # Shopify's machine endpoints (/cart.js, /products/x.js, /products.json)
     # are gone, never the app.
     ~^1:/.*\.(js|json|atom)$ 0;
@@ -71,6 +72,8 @@ map "$shop_staging:$shop_custom:$request_uri" $shop_robots {
     ~^1:                                              "noindex, nofollow";
     ~^0:1:/(cart|checkout|order|search)(/|\?|$)       "noindex, nofollow";
     ~^0:0:/[^/?]+/(cart|checkout|order|search)(/|\?|$) "noindex, nofollow";
+    ~^0:1:/sale/                                     "noindex";
+    ~^0:0:/[^/?]+/sale/                              "noindex";
 }
 
 server {

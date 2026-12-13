@@ -127,9 +127,8 @@ export function homeView(ctx: Ctx): string {
   return imageBanner(ctx, 'home__image_banner') + featuredCollection(ctx, ctx.shop.products);
 }
 
-export function collectionView(ctx: Ctx): string {
-  const sid = 'collection__grid';
-  const items = ctx.shop.products
+export function catalogGrid(ctx: Ctx, products: ShopProduct[], sid: string): string {
+  const items = products
     .map(
       (p, i) => `<li
             id="Slide-${sid}-${i + 1}"
@@ -140,6 +139,17 @@ ${productCard(ctx, p, { sectionId: sid, showSecondary: true, quickAdd: true, laz
           </li>`,
     )
     .join('');
+  return `<slider-component class="slider-mobile-gutter page-width page-width-desktop">
+    <ul
+      id="Slider-${sid}"
+      class="grid product-grid contains-card contains-card--product contains-card--standard grid--4-col-desktop grid--2-col-tablet-down"
+      role="list"
+      aria-label="${T.slider}"
+    >${items}</ul></slider-component>`;
+}
+
+export function collectionView(ctx: Ctx): string {
+  const sid = 'collection__grid';
   return `<div id="shopify-section-collection__banner" class="shopify-section section">
 
 <style data-shopify>@media screen and (max-width: 749px) {
@@ -157,13 +167,7 @@ ${productCard(ctx, p, { sectionId: sid, showSecondary: true, quickAdd: true, laz
     <div class="collection__title title-wrapper title-wrapper--no-top-margin page-width"><h2 class="title inline-richtext h1">
           ${T.allProducts}
         </h2></div>
-    <slider-component class="slider-mobile-gutter page-width page-width-desktop">
-      <ul
-        id="Slider-${sid}"
-        class="grid product-grid contains-card contains-card--product contains-card--standard grid--4-col-desktop grid--2-col-tablet-down"
-        role="list"
-        aria-label="${T.slider}"
-      >${items}</ul></slider-component></div>
+    ${catalogGrid(ctx, ctx.shop.products, sid)}</div>
 </div>
 </section>`;
 }

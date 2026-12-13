@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -274,6 +275,11 @@ func TestShopSalePublicPageLifecycle(t *testing.T) {
 		code, page, _ := f.do(http.MethodGet, publicPath, "", "")
 		if code != http.StatusOK || page["status"] != status || page["server_now"] == nil {
 			t.Fatalf("public page = %d %v; want %s", code, page, status)
+		}
+		// The sale was created with the internal title "Special offer" and no page_title:
+		// the public page must not show it.
+		if page["title"] != "" || strings.Contains(fmt.Sprint(page), "Special offer") {
+			t.Fatalf("public page leaks the internal sale title: %v", page)
 		}
 		products := page["products"].([]any)
 		if len(products) != wantProducts || (len(products) > 0 && products[0].(map[string]any)["price_min_minor"] != wantPrice) {

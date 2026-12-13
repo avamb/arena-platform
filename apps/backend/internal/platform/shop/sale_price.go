@@ -155,6 +155,22 @@ type SalePricing struct {
 	Sales     []Sale
 }
 
+// Announcement returns the active countdown sale that ends first.
+func (p SalePricing) Announcement() *Sale {
+	var next *Sale
+	for i := range p.Sales {
+		sale := &p.Sales[i]
+		if !sale.ShowCountdown || sale.statusAt(p.ServerNow) != "active" {
+			continue
+		}
+		if next == nil || sale.EndsAt.Before(*next.EndsAt) ||
+			(sale.EndsAt.Equal(*next.EndsAt) && saleEarlier(sale, next)) {
+			next = sale
+		}
+	}
+	return next
+}
+
 // MaxAge returns whole seconds to the next published price boundary, capped
 // at the storefront's default lifetime.
 func (p SalePricing) MaxAge(elapsed time.Duration) int {

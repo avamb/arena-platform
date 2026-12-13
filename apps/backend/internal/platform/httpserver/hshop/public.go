@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
@@ -96,6 +97,17 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	st := sf.Settings
 	referralActive, referralPct := h.o.Service.ReferralProgram(r.Context(), sf.Org.ID)
+	var announcement *openapi.ShopPublicSaleAnnouncement
+	if sale := pricing.Announcement(); sale != nil {
+		title := sale.BadgeText
+		if title == "" {
+			title = sale.PageTitle
+		}
+		if title == "" && sale.Percent != nil {
+			title = sale.Badge()
+		}
+		announcement = &openapi.ShopPublicSaleAnnouncement{Title: title, EndsAt: *sale.EndsAt}
+	}
 	cacheSalePricing(w, pricing, time.Since(pricingStarted))
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"org": publicOrgJSON{Slug: sf.Org.Slug, Name: sf.Org.Name, ShopDomain: st.ShopDomain},
@@ -107,9 +119,10 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 			ReferralActive: referralActive, ReferralFriendDiscountPct: referralPct,
 			WhiteLabel: h.whiteLabel(r.Context(), sf.Org.ID),
 		},
-		"products":   products,
-		"pages":      links,
-		"server_now": pricing.ServerNow,
+		"products":          products,
+		"pages":             links,
+		"server_now":        pricing.ServerNow,
+		"sale_announcement": announcement,
 	})
 }
 

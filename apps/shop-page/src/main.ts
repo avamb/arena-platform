@@ -14,11 +14,13 @@ import {
   getReferral,
   getPage,
   getProduct,
+  getSale,
   getShop,
   isPolicySlug,
   resolveHost,
   takePrefetch,
   type OrderStatus,
+  type SaleClock,
   type ShopData,
   type ShopProduct,
   type ShopVariant,
@@ -71,8 +73,9 @@ import { cartView, notificationProduct } from './views/cart';
 import { collectionView, homeView } from './views/catalog';
 import { checkoutView, EMPTY_FORM, hasDigitalLines, statusView, type CheckoutViewState, type DownloadsState, type ResumeOffer } from './views/checkout';
 import { money, priceBlock, type Ctx } from './views/common';
-import { cartBubble, layout } from './views/layout';
+import { announcementBar, cartBubble, layout } from './views/layout';
 import { buyButtonHtml, productView } from './views/product';
+import { saleView } from './views/sale';
 import { notFoundView, pageView, platformHomeView, policyView, searchView, unreachableView } from './views/static';
 
 interface State {
@@ -85,7 +88,11 @@ interface State {
 let state: State | null = null;
 let pollTimer: number | undefined;
 let saleTimer: number | undefined;
-const refreshedSaleEnds = new Set<number>();
+/** Longest delay setTimeout takes safely (its delay is a 32-bit integer; longer fires at once). */
+const MAX_TIMER_DELAY_MS = 3_600_000;
+let renderedSaleClock: SaleClock | undefined;
+let renderVersion = 0;
+let saleRefreshVersion: number | undefined;
 let checkoutState: CheckoutViewState = { values: { ...EMPTY_FORM }, errors: {} };
 const pageCache = new Map<string, ShopPage>();
 /** The files of the order the status page shows; the signed links are kept in memory only. */
@@ -134,7 +141,7 @@ function rememberHost(host: string, slug: string): void {
 
 // ---- rendering ------------------------------------------------------------------
 
-/** The cart, the checkout, an order page and a not-found page are not for the index: tell crawlers so (robots.txt only stops crawling). */
+/** Marks pages that should stay out of search indexes. */
 function setRobots(noindex: boolean): void {
   let m = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
   if (!noindex) {
@@ -190,27 +197,55 @@ function resetTransient(): void {
 
 function updateSaleCountdowns(): void {
   window.clearTimeout(saleTimer);
-  const clock = state?.shop.saleClock;
+  const clock = renderedSaleClock;
   if (!clock) return;
   const now = clock.serverMs + performance.now() - clock.receivedAt;
   let next = Infinity;
-  let expired = false;
-  for (const el of document.querySelectorAll<HTMLElement>('[data-sale-end]')) {
-    const end = Number(el.dataset.saleEnd);
-    el.textContent = countdownLabel(end, now);
-    el.hidden = !el.textContent;
-    if (end > now) next = Math.min(next, end - now, 1000);
-    else if (!refreshedSaleEnds.has(end)) {
-      refreshedSaleEnds.add(end);
-      expired = true;
+  for (const el of root().querySelectorAll<HTMLElement>('[data-sale-boundary]')) {
+    const boundary = Number(el.dataset.saleBoundary);
+    if (!Number.isFinite(boundary)) continue;
+    if (el.dataset.countdown) {
+      el.textContent = countdownLabel(boundary, now, el.dataset.countdown === 'start' ? 'start' : 'end');
+      el.hidden = !el.textContent;
+      next = Math.min(next, 1000);
     }
+    next = Math.min(next, boundary - now);
   }
-  if (Number.isFinite(next)) saleTimer = window.setTimeout(updateSaleCountdowns, next);
-  if (expired) {
-    const url = location.href;
-    void refreshCatalog(url).then((refreshed) => {
-      if (refreshed && location.href === url) return rerender();
-    });
+  if (next <= 0) {
+    void refreshSaleDisplay();
+  } else if (Number.isFinite(next)) {
+    // setTimeout stores its delay in 32 bits: a longer one fires at once and loops.
+    saleTimer = window.setTimeout(updateSaleCountdowns, Math.min(next, MAX_TIMER_DELAY_MS));
+  }
+}
+
+async function refreshSaleDisplay(): Promise<void> {
+  const s = state as State;
+  const url = location.href;
+  const version = renderVersion;
+  if (saleRefreshVersion === version) return;
+  saleRefreshVersion = version;
+  const sameView = () => version === renderVersion && location.href === url;
+  const kind = currentRoute().kind;
+  try {
+    const shop = await getShop(s.org, true);
+    if (!sameView()) return;
+    if (kind === 'checkout' || kind === 'status') {
+      // Keep the buyer's form, price confirmation and order polling intact.
+      s.shop.saleAnnouncement = shop.saleAnnouncement;
+      s.shop.saleClock = renderedSaleClock = shop.saleClock;
+      const bar = document.getElementById('shopify-section-announcement-bar');
+      if (bar) bar.outerHTML = announcementBar(ctxOf(s));
+      updateSaleCountdowns();
+    } else {
+      s.shop = shop;
+      syncCart();
+      await rerender();
+    }
+  } catch {
+    if (sameView()) saleTimer = window.setTimeout(updateSaleCountdowns, 5000);
+  } finally {
+    if (saleRefreshVersion === version) saleRefreshVersion = undefined;
   }
 }
 
@@ -238,11 +273,15 @@ function fixContentLinks(base: string): void {
 
 async function renderRoute(route: Route, fresh = false): Promise<void> {
   const s = state as State;
+  const version = ++renderVersion;
+  resetTransient();
   viewedProduct = undefined;
   // Opening the basket or the checkout: prices and stock may have moved since the catalog was loaded.
-  if (fresh && (route.kind === 'cart' || route.kind === 'checkout')) await refreshCatalog();
-  const ctx = ctxOf(s);
-  resetTransient();
+  if (fresh && (route.kind === 'cart' || route.kind === 'checkout' || route.kind === 'sale')) {
+    await refreshCatalog(location.href);
+    if (version !== renderVersion) return;
+  }
+  let ctx = ctxOf(s);
   const shopName = s.shop.settings.shop_name || EINAT_THEME.shopName;
   const lines = resolveLines(s.cart, s.shop.products);
   let main = '';
@@ -263,6 +302,23 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
       main = collectionView(ctx);
       title = `${T.collectionProducts} – ${shopName}`;
       break;
+    case 'sale': {
+      try {
+        const sale = await getSale(s.org, route.slug);
+        if (version !== renderVersion) return;
+        if (sale.saleClock) ctx = { ...ctx, shop: { ...ctx.shop, saleClock: sale.saleClock } };
+        main = saleView(ctx, sale);
+        title = `${sale.title || T.saleTitle} – ${shopName}`;
+      } catch (e) {
+        if (version !== renderVersion) return;
+        const notFound = isNotFound(e);
+        main = notFound ? notFoundView(ctx) : unreachableView();
+        kind = 'not_found';
+        missing = true;
+        title = `${notFound ? T.notFoundTitle : MSG.unreachableTitle} – ${shopName}`;
+      }
+      break;
+    }
     case 'product': {
       let p = s.shop.products.find((x) => x.slug === route.slug);
       let unreachable = false;
@@ -276,6 +332,7 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
           if (!isNotFound(e)) console.error(e);
         }
       }
+      if (version !== renderVersion) return;
       if (!p && unreachable) {
         main = unreachableView();
         kind = 'not_found';
@@ -342,6 +399,7 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
           pageUnreachable = isTransient(e);
         }
       }
+      if (version !== renderVersion) return;
       if (!page && pageUnreachable) {
         main = unreachableView();
         kind = 'not_found';
@@ -375,9 +433,10 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
 function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, description?: string, missing = false): void {
   applyTheme(kind);
   root().innerHTML = layout(ctx, main, kind === 'home');
+  renderedSaleClock = ctx.shop.saleClock;
   updateSaleCountdowns();
   setMeta(title, description);
-  setRobots(missing || kind === 'cart' || kind === 'checkout' || kind === 'status');
+  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status');
   showCartNotices();
   fixContentLinks(ctx.base);
   applyAgeGate();
@@ -494,6 +553,7 @@ function paintStatus(view: string): void {
   const s = state as State;
   const ctx = ctxOf(s);
   root().innerHTML = layout(ctx, view);
+  updateSaleCountdowns();
   fixContentLinks(ctx.base);
   applyAgeGate();
 }
@@ -1050,31 +1110,39 @@ function pageLocale(): string {
 /** Set by "Оформить новый заказ": the next submit does not look for an unpaid order first. */
 let skipResume = false;
 
-function applyCheckoutPrices(lines: CartLine[], details: unknown): boolean {
+type PriceChange = 'started' | 'ended' | 'other';
+
+function applyCheckoutPrices(lines: CartLine[], details: unknown): PriceChange | undefined {
   const quote = details as {
     subtotal_minor?: unknown;
     items?: { variant_id?: string; price_minor?: number; regular_price_minor?: number }[];
   } | null;
-  if (!Array.isArray(quote?.items)) return false;
+  if (!Array.isArray(quote?.items)) return undefined;
   const prices = new Map(quote.items.map((item) => [item?.variant_id, item]));
   let subtotal = 0;
   for (const { variant, qty } of lines) {
     const price = prices.get(variant.id);
     const current = price?.price_minor ?? -1;
     const regular = price?.regular_price_minor ?? -1;
-    if (!Number.isSafeInteger(current) || !Number.isSafeInteger(regular) || current < 0 || regular < current) return false;
+    if (!Number.isSafeInteger(current) || !Number.isSafeInteger(regular) || current < 0 || regular < current) return undefined;
     subtotal += current * qty;
   }
-  if (!Number.isSafeInteger(subtotal) || subtotal !== quote.subtotal_minor) return false;
+  if (!Number.isSafeInteger(subtotal) || subtotal !== quote.subtotal_minor) return undefined;
 
+  let change: PriceChange | undefined;
   for (const { variant } of lines) {
     const price = prices.get(variant.id)!;
     if (variant.price_minor === price.price_minor) continue;
+    let lineChange: PriceChange = 'other';
+    const regular = price.regular_price_minor!;
+    if (!variant.sale && variant.price_minor === regular && price.price_minor! < regular) lineChange = 'started';
+    if (variant.sale && variant.compare_at_minor === regular && price.price_minor === regular) lineChange = 'ended';
+    change = change === undefined || change === lineChange ? lineChange : 'other';
     variant.price_minor = price.price_minor!;
-    variant.compare_at_minor = price.regular_price_minor!;
+    variant.compare_at_minor = regular;
     variant.sale = null;
   }
-  return true;
+  return change ?? 'other';
 }
 
 /**
@@ -1192,10 +1260,12 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
     let resume: ResumeOffer | undefined;
     if (e instanceof ApiError) {
       if (e.code === 'shop.price_changed') {
-        if (!applyCheckoutPrices(lines, e.details)) await refreshCatalog();
+        const change = applyCheckoutPrices(lines, e.details);
+        if (!change) await refreshCatalog();
+        const reason = change === 'started' ? 'Акция началась. ' : change === 'ended' ? 'Акция закончилась. ' : '';
         checkoutState = {
           values, errors: {}, priceChanged: true,
-          message: 'Цены товаров изменились. Проверьте сумму заказа и подтвердите оплату.',
+          message: reason + 'Цены товаров изменились. Проверьте сумму заказа и подтвердите оплату.',
         };
         await rerender();
         document.getElementById('checkout-pay')?.focus();

@@ -207,10 +207,9 @@ func (h *Handler) HandlePublicSale(w http.ResponseWriter, r *http.Request) {
 	if status == "stopped" {
 		status = "ended"
 	}
+	// The organizer's internal sale.Title never leaves the server: an empty page_title
+	// lets the storefront show its own generic heading.
 	title := sale.PageTitle
-	if title == "" {
-		title = sale.Title
-	}
 	var imageURL *string
 	if sale.PageImageMediaID != nil && h.o.MediaURL != nil {
 		if url := h.o.MediaURL(ctx, *sale.PageImageMediaID); url != "" {

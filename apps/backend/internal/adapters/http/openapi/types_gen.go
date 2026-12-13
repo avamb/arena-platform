@@ -23520,6 +23520,9 @@ type ShopPublicCatalog struct {
 	// Products Active products in display order.
 	Products []ShopPublicProduct `json:"products"`
 
+	// SaleAnnouncement Active countdown sale ending first, or null when the normal announcement applies.
+	SaleAnnouncement *ShopPublicSaleAnnouncement `json:"sale_announcement"`
+
 	// ServerNow Server time used to price all products in this catalog.
 	ServerNow *time.Time `json:"server_now,omitempty"`
 
@@ -23625,6 +23628,15 @@ type ShopPublicSale struct {
 
 // ShopPublicSaleStatus Public sale status. A stopped sale appears as ended.
 type ShopPublicSaleStatus string
+
+// ShopPublicSaleAnnouncement An active sale shown in the storefront announcement bar.
+type ShopPublicSaleAnnouncement struct {
+	// EndsAt First instant after the sale.
+	EndsAt time.Time `json:"ends_at"`
+
+	// Title Public label for the sale. An empty label uses the storefront's default.
+	Title string `json:"title"`
+}
 
 // ShopPublicSettings What the storefront needs of the shop settings.
 type ShopPublicSettings struct {
