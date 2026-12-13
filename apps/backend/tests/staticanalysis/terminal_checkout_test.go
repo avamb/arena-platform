@@ -188,8 +188,8 @@ var terminalContinuation = map[string]string{
 	"hbil24.payLocked":      "ExpireHoldForOrderTx",
 	// These cancel the ticket order first. ReleaseHold closes the linked
 	// shop order in the reservation transaction, after releasing tickets.
-	"hbil24.handleBil24CancelWired": "hcheckout.ReleaseHold",
-	"hbil24.payCancelOrder":         "hcheckout.ReleaseHold",
+	"hbil24.handleBil24CancelWired": "releaseCancelledOrderHold",
+	"hbil24.payCancelOrder":         "releaseCancelledOrderHold",
 	"horders.HandleCancel":          "hcheckout.ReleaseHold",
 }
 

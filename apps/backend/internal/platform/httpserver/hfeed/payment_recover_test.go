@@ -37,6 +37,10 @@ func (s *fakeRecoverStore) SetPaymentIntentHostedURL(_ context.Context, id uuid.
 	return true, nil
 }
 
+func (s *fakeRecoverStore) WithOpenHostedAttempt(_ context.Context, row gen.StalledHostedPaymentAttemptRow, use func(recoverAttemptQueries, openHostedAttempt) error) error {
+	return use(s, openHostedAttempt{holdExpiresAt: row.HoldExpiresAt})
+}
+
 type fakeRecoverProvider struct {
 	lookups   map[string]payments.HostedPaymentLookupResult
 	lookupErr map[string]error

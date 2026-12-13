@@ -20,10 +20,14 @@ const linkedShopSweepInterval = 10 * time.Minute
 // cancelled order for a previous reservation cannot close a recovered cart.
 const linkedShopSweepEligibleSQL = `(
 	cs.state IN ('expired', 'abandoned')
+OR EXISTS (
+	SELECT 1 FROM reservations r
+	WHERE r.id = cs.reservation_id AND r.state IN ('expired', 'cancelled')
+)
 	OR (cs.state IN ('created', 'pricing_confirmed', 'payment_started') AND EXISTS (
 		SELECT 1 FROM orders ord
 		WHERE ord.checkout_session_id = cs.id AND ord.org_id = cs.org_id
-		  AND ord.reservation_id = cs.reservation_id AND ord.status = 'cancelled'
+		  AND ord.reservation_id = cs.reservation_id AND ord.status IN ('cancelled', 'expired')
 	))
 )`
 
@@ -71,12 +75,18 @@ func (s *Service) sweepLinkedShopOrders(ctx context.Context, db gen.DBTX) error 
 
 func (s *Service) sweepLinkedShopCheckout(ctx context.Context, id uuid.UUID) error {
 	var state string
+	var expired bool
 	var closed int
 	err := s.inTx(ctx, func(tx pgx.Tx, q *gen.Queries) error {
 		err := tx.QueryRow(ctx, `
-			SELECT cs.state FROM checkout_sessions cs
+			SELECT cs.state, cs.state = 'expired' OR EXISTS (
+				SELECT 1 FROM reservations r WHERE r.id = cs.reservation_id AND r.state = 'expired'
+			) OR EXISTS (
+				SELECT 1 FROM orders ord WHERE ord.checkout_session_id = cs.id AND ord.org_id = cs.org_id
+				AND ord.reservation_id = cs.reservation_id AND ord.status = 'expired'
+			) FROM checkout_sessions cs
 			WHERE cs.id = $1 AND `+linkedShopSweepEligibleSQL+`
-			FOR UPDATE OF cs SKIP LOCKED`, id).Scan(&state)
+			FOR UPDATE OF cs SKIP LOCKED`, id).Scan(&state, &expired)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -84,7 +94,7 @@ func (s *Service) sweepLinkedShopCheckout(ctx context.Context, id uuid.UUID) err
 			return err
 		}
 		status := StatusCancelled
-		if state == "expired" {
+		if expired {
 			status = StatusExpired
 		}
 		closed, err = closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{id}, status)

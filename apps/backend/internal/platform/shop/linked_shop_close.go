@@ -17,7 +17,7 @@ type linkedShopRelease struct {
 const linkedPaymentOwnsStockSQL = `EXISTS (
 	SELECT 1 FROM payment_intents pi
 	WHERE pi.checkout_session_id = %s
-	  AND pi.state IN ('processing', 'succeeded', 'manual_review')
+	  AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')
 )`
 
 // LinkedCheckoutPaymentOwnsStock reports whether an in-flight or accepted

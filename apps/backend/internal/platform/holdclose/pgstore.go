@@ -125,11 +125,7 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 	if err != nil {
 		return false, err
 	}
-	shopPayment, err := shop.LinkedHoldPaymentOwnsStock(ctx, txq, reservationID)
-	if err != nil {
-		return false, err
-	}
-	if paid || shopPayment {
+	if paid {
 		if err := txq.ClearHoldCloseMark(ctx, reservationID, mark); err != nil {
 			return false, fmt.Errorf("holdclose: clear mark: %w", err)
 		}
@@ -175,6 +171,18 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 		  AND  state IN ('created', 'requires_action')`,
 		open, FailureCodeSessionExpired); err != nil {
 		return false, fmt.Errorf("holdclose: fail payment attempts: %w", err)
+	}
+	// Exclude only the attempts whose pages the provider confirmed closed.
+	// Any other live or accepted payment still owns the stock.
+	shopPayment, err := shop.LinkedHoldPaymentOwnsStock(ctx, txq, reservationID)
+	if err != nil {
+		return false, err
+	}
+	if shopPayment {
+		if err := txq.ClearHoldCloseMark(ctx, reservationID, mark); err != nil {
+			return false, fmt.Errorf("holdclose: clear mark: %w", err)
+		}
+		return false, tx.Commit(ctx)
 	}
 
 	now := time.Now().UTC()

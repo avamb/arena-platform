@@ -87,7 +87,7 @@ func (h *Handler) handleBil24CancelOrder(w http.ResponseWriter, r *http.Request,
 
 // handleBil24CancelWired resolves the order (org-scoped to the caller's
 // channel when authenticated) and cancels it via ordering.Cancel, then
-// best-effort releases the reservation hold — mirroring horders.HandleCancel
+// releases the reservation hold — mirroring horders.HandleCancel
 // (the admin-facing equivalent), minus the gateway's own auth/localization
 // wrapping.
 func (h *Handler) handleBil24CancelWired(w http.ResponseWriter, r *http.Request, req bil24Request, allowReservationID bool) {
@@ -144,17 +144,9 @@ func (h *Handler) handleBil24CancelWired(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	// A hold already released by a racing expiry/cancel is not an error: the
-	// order transition above already succeeded and is what the caller asked
-	// for. Only an unexpected failure gets logged.
-	if _, relErr := hcheckout.ReleaseHold(ctx, h.orderDeps.Pool, h.orderDeps.Q, updated.ReservationID); relErr != nil {
-		var notReleasable *hcheckout.NotReleasableError
-		if !errors.As(relErr, &notReleasable) && !errors.Is(relErr, hcheckout.ErrHoldNotFound) {
-			h.logger.Error("bil24_compat: "+req.Command+": release hold failed",
-				slog.String("order_id", order.ID.String()),
-				slog.String("error", relErr.Error()),
-			)
-		}
+	if err := h.releaseCancelledOrderHold(ctx, updated); err != nil {
+		h.payTransient(w, req, "release hold after cancellation failed", err)
+		return
 	}
 
 	h.logger.Info("bil24_compat: "+req.Command+": order cancelled",
@@ -164,6 +156,15 @@ func (h *Handler) handleBil24CancelWired(w http.ResponseWriter, r *http.Request,
 	)
 
 	writeBil24JSON(w, http.StatusOK, bil24OK(req.Command, nil))
+}
+
+func (h *Handler) releaseCancelledOrderHold(ctx context.Context, order gen.OrderRow) error {
+	_, err := hcheckout.ReleaseHold(ctx, h.orderDeps.Pool, h.orderDeps.Q, order.ReservationID)
+	var notReleasable *hcheckout.NotReleasableError
+	if errors.As(err, &notReleasable) || errors.Is(err, hcheckout.ErrHoldNotFound) {
+		return nil
+	}
+	return err
 }
 
 // cancelOrderQuerier is the read surface resolveCancelOrderRef needs on top

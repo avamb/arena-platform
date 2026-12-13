@@ -27,7 +27,7 @@ UPDATE payment_intents
 -- $2, whose checkout, order and hold are all still open.
 SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, pi.amount, pi.shop_amount, pi.currency,
        cs.id, cs.channel_id, cs.checkout_token, cs.buyer_locale, cs.return_url,
-       o.id, o.buyer_email, o.buyer_name, o.buyer_phone, r.expires_at, e.name
+       o.id, o.buyer_email, o.buyer_name, o.buyer_phone, r.id, r.expires_at, e.name
   FROM payment_intents pi
   JOIN checkout_sessions cs ON cs.id = pi.checkout_session_id
   JOIN reservations r      ON r.id = cs.reservation_id

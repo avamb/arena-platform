@@ -47,6 +47,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/txretry"
 )
 
@@ -922,6 +923,13 @@ func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, 
 			return gen.PaymentIntentRow{}, err
 		}
 	}
+	if shopPart > 0 && a.holdReservationID == uuid.Nil {
+		cs, err := q.GetCheckoutSessionByID(ctx, a.checkoutSessionID)
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+		a.holdReservationID = cs.ReservationID
+	}
 	if a.holdReservationID != uuid.Nil {
 		row, err := q.LockHoldCheckout(ctx, a.holdReservationID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !holdLive(row, time.Now().UTC())) {
@@ -938,6 +946,18 @@ func (h *Handler) recordCartPageAttemptOnce(ctx context.Context, a pageAttempt, 
 	if cs.State != "pricing_confirmed" || cs.OrgID != a.orgID ||
 		(a.holdReservationID != uuid.Nil && cs.ReservationID != a.holdReservationID) {
 		return gen.PaymentIntentRow{}, errHoldClosedForPage
+	}
+	if shopPart > 0 {
+		order, err := q.GetOrderByCheckoutSession(ctx, cs.ID)
+		if err == nil {
+			order, err = q.LockOrderForUpdate(ctx, order.ID, cs.OrgID)
+		}
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (order.Status != ordering.StatusPendingPayment || order.ReservationID != cs.ReservationID)) {
+			return gen.PaymentIntentRow{}, errHoldClosedForPage
+		}
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
 	}
 	tickets, products, err := hcheckout.PayableTotal(ctx, tx, cs)
 	if err != nil {
@@ -1053,6 +1073,8 @@ func (h *Handler) startHostedPayment(
 			if in.ShopAmount > 0 {
 				attempt := newPageAttempt(in, a.Provider, a.ProviderPaymentID, "")
 				attempt.amount = in.amount()
+				// Keep the deadline sent to the provider even when its answer is lost.
+				attempt.pageExpiresAt = in.pageExpiry(h.paymentGrace)
 				pi, err = h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
 			} else {
 				pi, err = h.checkoutQueries.InsertHostedPaymentAttempt(ctx,

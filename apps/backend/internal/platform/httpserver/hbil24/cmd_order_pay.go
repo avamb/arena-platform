@@ -22,8 +22,8 @@
 //     inside that same transaction anyway, as insurance for the case where the
 //     process dies between COMMIT and the synchronous call.
 //
-// Every PAY_ORDER call takes a row-level lock on the order FIRST
-// (LockOrderForUpdate) and makes its ENTIRE decision inside that one
+// Every PAY_ORDER call locks payment attempts, checkout, hold and order
+// in that sequence and makes its ENTIRE decision inside that one
 // transaction: concurrent PAY_ORDER calls for the same order (a WordPress
 // retry storm, or several requests landing right at the payment-window
 // boundary) serialize on the lock instead of racing a read-then-write status
@@ -325,7 +325,7 @@ const (
 )
 
 // payLocked is the single entry point for PAY_ORDER's whole decision. It
-// takes a row-level lock on the order FIRST (LockOrderForUpdate) and decides
+// locks the payment attempts, checkout and reservation before the order and decides
 // everything else — pay, expire, or leave alone — from the row it reads
 // UNDER that lock, never from a value read before the transaction opened.
 // That is what makes 10 concurrent PAY_ORDER calls for the same order safe:
@@ -345,20 +345,49 @@ func (h *Handler) payLocked(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	txq := gen.New(tx)
-	now := time.Now().UTC()
 	actor := orderActor(req)
 
+	if _, err := txq.LockPaymentAttemptsOfReservation(ctx, order.ReservationID); err != nil {
+		return 0, gen.CheckoutSessionRow{}, fmt.Errorf("lock payment attempts: %w", err)
+	}
+	cs, err := txq.LockCheckoutSessionForPayment(ctx, order.CheckoutSessionID)
+	if err != nil {
+		return 0, gen.CheckoutSessionRow{}, fmt.Errorf("lock checkout: %w", err)
+	}
+	if cs.ReservationID != order.ReservationID {
+		return 0, gen.CheckoutSessionRow{}, errors.New("order reservation changed before payment")
+	}
+	res, err := txq.LockHoldAfterCheckout(ctx, cs.ReservationID)
+	if err != nil {
+		return 0, gen.CheckoutSessionRow{}, fmt.Errorf("lock reservation: %w", err)
+	}
 	locked, err := txq.LockOrderForUpdate(ctx, order.ID, order.OrgID)
 	if err != nil {
 		return 0, gen.CheckoutSessionRow{}, fmt.Errorf("lock order: %w", err)
 	}
+	if locked.ReservationID != res.ID || locked.CheckoutSessionID != cs.ID {
+		return 0, gen.CheckoutSessionRow{}, errors.New("order links changed before payment")
+	}
+	now := time.Now().UTC()
 
 	switch locked.Status {
 	case ordering.StatusPaid:
 		return payOutcomeAlreadyPaid, gen.CheckoutSessionRow{}, tx.Commit(ctx)
 	case ordering.StatusExpired:
 		return payOutcomeOrderExpired, gen.CheckoutSessionRow{}, tx.Commit(ctx)
-	case ordering.StatusCancelled, payStatusRefunded, payStatusPartiallyRefunded, payStatusAbandoned:
+	case ordering.StatusCancelled:
+		events, err := txq.ListOrderEventsByOrder(ctx, locked.ID)
+		if err != nil {
+			return 0, gen.CheckoutSessionRow{}, fmt.Errorf("load cancellation reason: %w", err)
+		}
+		if ordering.LastCancelReason(events) != "hold_expired" {
+			return payOutcomeOrderCancelled, gen.CheckoutSessionRow{}, tx.Commit(ctx)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			return 0, gen.CheckoutSessionRow{}, err
+		}
+		return payOutcomeOrderCancelled, gen.CheckoutSessionRow{}, h.releaseCancelledOrderHold(ctx, locked)
+	case payStatusRefunded, payStatusPartiallyRefunded, payStatusAbandoned:
 		return payOutcomeOrderCancelled, gen.CheckoutSessionRow{}, tx.Commit(ctx)
 	case payStatusManualReview:
 		// Legacy rows only (nothing writes this status any more): answer the
@@ -405,7 +434,11 @@ func (h *Handler) payLocked(
 	// Cases (b)/(c): still inside the window — live hold pays normally, a
 	// TTL'd-but-reacquirable hold is re-taken and pays, a hold genuinely
 	// lost to someone else cancels the order.
-	cs, err := h.payExecuteLocked(ctx, tx, txq, req, locked, ttl, now, actor)
+	if res.State == "expired" || res.State == "cancelled" || cs.State == "expired" || cs.State == "abandoned" {
+		err = errPayHoldExpired
+	} else {
+		cs, err = h.payExecuteLocked(ctx, tx, txq, req, locked, cs, ttl, now, actor)
+	}
 	switch {
 	case errors.Is(err, errPayHoldExpired):
 		// Roll back EXPLICITLY, right now, before doing anything else: this
@@ -419,8 +452,7 @@ func (h *Handler) payLocked(
 		// separate transaction/statement, mirroring CANCEL_ORDER
 		// (cmd_order_cancel.go).
 		_ = tx.Rollback(ctx)
-		h.payCancelOrder(ctx, req, locked, "hold_expired")
-		return payOutcomeHoldExpired, gen.CheckoutSessionRow{}, nil
+		return payOutcomeHoldExpired, gen.CheckoutSessionRow{}, h.payCancelOrder(ctx, req, locked, "hold_expired")
 	case err != nil:
 		return 0, gen.CheckoutSessionRow{}, err
 	}
@@ -434,13 +466,13 @@ func (h *Handler) payLocked(
 // 2026-09-13: no manual review). It mirrors CANCEL_ORDER
 // (cmd_order_cancel.go handleBil24CancelWired): cancel the order aggregate
 // via the ordering lifecycle (an order_event with the reason, so the audit
-// trail shows exactly why), then best-effort release whatever the hold still
+// trail shows exactly why), then release whatever the hold still
 // holds. Both steps run outside any transaction the caller was in — that
 // transaction already rolled back — and are individually idempotent, so a
 // concurrent caller reaching the same conclusion for the same order cannot
 // corrupt anything: Cancel is a no-op on an already-cancelled order and
 // ReleaseHold tolerates an already-released one.
-func (h *Handler) payCancelOrder(ctx context.Context, req bil24Request, order gen.OrderRow, reason string) {
+func (h *Handler) payCancelOrder(ctx context.Context, req bil24Request, order gen.OrderRow, reason string) error {
 	actor := orderActor(req)
 	updated, err := ordering.Cancel(ctx, h.orderDeps.Q, ordering.CancelInput{
 		OrderID: order.ID,
@@ -458,23 +490,13 @@ func (h *Handler) payCancelOrder(ctx context.Context, req bil24Request, order ge
 				slog.String("order_id", order.ID.String()),
 				slog.String("reason", reason),
 			)
-			return
+			return nil
 		}
-		h.logger.Error("bil24_compat: PAY_ORDER: could not cancel the order after a lost hold",
-			slog.String("order_id", order.ID.String()),
-			slog.String("error", err.Error()),
-		)
-		return
+		return fmt.Errorf("cancel order after a lost hold: %w", err)
 	}
 
-	if _, relErr := hcheckout.ReleaseHold(ctx, h.orderDeps.Pool, h.orderDeps.Q, updated.ReservationID); relErr != nil {
-		var notReleasable *hcheckout.NotReleasableError
-		if !errors.As(relErr, &notReleasable) && !errors.Is(relErr, hcheckout.ErrHoldNotFound) {
-			h.logger.Error("bil24_compat: PAY_ORDER: release hold after cancel failed",
-				slog.String("order_id", order.ID.String()),
-				slog.String("error", relErr.Error()),
-			)
-		}
+	if err := h.releaseCancelledOrderHold(ctx, updated); err != nil {
+		return fmt.Errorf("release hold after cancellation: %w", err)
 	}
 
 	h.logger.Warn("bil24_compat: PAY_ORDER: order cancelled — hold could not be secured",
@@ -484,6 +506,7 @@ func (h *Handler) payCancelOrder(ctx context.Context, req bil24Request, order ge
 		slog.String("reason", reason),
 		slog.String("actor", actor),
 	)
+	return nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -500,35 +523,11 @@ func (h *Handler) payExecuteLocked(
 	txq *gen.Queries,
 	req bil24Request,
 	order gen.OrderRow,
+	cs gen.CheckoutSessionRow,
 	ttl time.Duration,
 	now time.Time,
 	actor string,
 ) (gen.CheckoutSessionRow, error) {
-	// Lock the hold before its checkout, in the order the reservation sweep
-	// takes them (reservation, then checkout_sessions): the sweep frees the
-	// places and expires the checkout in one transaction, so a hold or a
-	// checkout it already expired is refused here, never paid.
-	res, err := txq.LockReservationForUpdate(ctx, order.ReservationID)
-	if err != nil {
-		return gen.CheckoutSessionRow{}, fmt.Errorf("lock reservation: %w", err)
-	}
-	if res.State == "expired" || res.State == "cancelled" {
-		return gen.CheckoutSessionRow{}, errPayHoldExpired
-	}
-	locked, err := txq.LockCheckoutSessionsOfReservation(ctx, order.ReservationID)
-	if err != nil {
-		return gen.CheckoutSessionRow{}, fmt.Errorf("lock checkout sessions: %w", err)
-	}
-	for _, c := range locked {
-		if c.ID == order.CheckoutSessionID && (c.State == "expired" || c.State == "abandoned") {
-			return gen.CheckoutSessionRow{}, errPayHoldExpired
-		}
-	}
-	cs, err := txq.GetCheckoutSessionByID(ctx, order.CheckoutSessionID)
-	if err != nil {
-		return gen.CheckoutSessionRow{}, fmt.Errorf("load checkout session: %w", err)
-	}
-
 	// Step 2 — the hold.
 	if err := h.payEnsureHold(ctx, txq, order, actor, ttl, now); err != nil {
 		return gen.CheckoutSessionRow{}, err
@@ -899,7 +898,7 @@ func payPayload(v map[string]any) json.RawMessage {
 // answers -99 for a pre-commit failure: the shop is expected to retry, and a
 // retry is safe because every write happens in one transaction.
 func (h *Handler) payTransient(w http.ResponseWriter, req bil24Request, msg string, err error) {
-	h.logger.Error("bil24_compat: PAY_ORDER: "+msg,
+	h.logger.Error("bil24_compat: "+req.Command+": "+msg,
 		slog.String("fid", req.FID),
 		slog.String("order_id", req.OrderID),
 		slog.String("error", err.Error()),

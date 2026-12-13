@@ -55,11 +55,20 @@ const (
 	DefaultRecoverMinWindow = 2 * time.Minute
 )
 
-// PaymentRecoverStore is the database side of the recovery (gen.Queries).
+// PaymentRecoverStore lists stalled attempts and revalidates one before using its page.
 type PaymentRecoverStore interface {
-	hostedLineStore
-	GetCheckoutSessionByID(ctx context.Context, id uuid.UUID) (gen.CheckoutSessionRow, error)
 	ListStalledHostedPaymentAttempts(ctx context.Context, provider string, createdBefore time.Time, limit int32) ([]gen.StalledHostedPaymentAttemptRow, error)
+	WithOpenHostedAttempt(context.Context, gen.StalledHostedPaymentAttemptRow, func(recoverAttemptQueries, openHostedAttempt) error) error
+}
+
+type openHostedAttempt struct {
+	checkout      gen.CheckoutSessionRow
+	holdExpiresAt time.Time
+	pageExpiresAt *time.Time
+}
+
+type recoverAttemptQueries interface {
+	hostedLineStore
 	SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, hostedCheckoutURL string) (bool, error)
 }
 
@@ -192,7 +201,7 @@ func (p *PaymentRecoverer) RecoverStalledPayments(ctx context.Context, limit int
 				return stats, err
 			}
 			stats.Examined++
-			p.recoverOne(ctx, logger, now(), minWindow, row, &stats)
+			p.recoverOne(ctx, logger, now, minWindow, row, &stats)
 		}
 	}
 	return stats, nil
@@ -201,7 +210,7 @@ func (p *PaymentRecoverer) RecoverStalledPayments(ctx context.Context, limit int
 func (p *PaymentRecoverer) recoverOne(
 	ctx context.Context,
 	logger *slog.Logger,
-	now time.Time,
+	now func() time.Time,
 	minWindow time.Duration,
 	row gen.StalledHostedPaymentAttemptRow,
 	stats *RecoverStats,
@@ -219,7 +228,8 @@ func (p *PaymentRecoverer) recoverOne(
 		return
 	}
 
-	switch decideRecover(lk.Result) {
+	action := decideRecover(lk.Result)
+	switch action {
 	case recoverApply:
 		if p.Apply == nil {
 			stats.Failed++
@@ -236,39 +246,58 @@ func (p *PaymentRecoverer) recoverOne(
 		log.Info("payment_recover: the provider reports the attempt paid; processed as its webhook",
 			slog.String("event_kind", string(lk.Result.Event.Kind)))
 		return
-	case recoverStoreURL:
-		if _, err := p.Store.SetPaymentIntentHostedURL(ctx, row.PaymentIntentID, strings.TrimSpace(lk.Result.URL)); err != nil {
-			stats.Failed++
-			log.Error("payment_recover: storing the provider's payment page failed", slog.String("error", err.Error()))
-			return
-		}
-		stats.Relinked++
-		log.Info("payment_recover: the provider's existing payment page was stored again")
-		return
+	case recoverStoreURL, recoverRecreate:
+		// Recheck the attempt and cart under locks before asking for a page or saving it.
 	case recoverStalled:
 		stats.Pending++
 		if _, seen := p.stalledLogged.LoadOrStore(row.PaymentIntentID, struct{}{}); !seen {
 			log.Warn("payment_recover: the provider holds an unpaid order without a known page; it is not created again and the attempt stays stalled")
 		}
 		return
-	case recoverRecreate:
-		// Ask for the page again below.
 	default:
 		stats.Pending++
 		return
 	}
 
-	pageExpires := row.HoldExpiresAt.Add(-p.Grace)
-	if pageExpires.Before(now.Add(minWindow)) {
+	var tooLate, stored bool
+	err = p.Store.WithOpenHostedAttempt(ctx, row, func(q recoverAttemptQueries, attempt openHostedAttempt) error {
+		url := strings.TrimSpace(lk.Result.URL)
+		if action == recoverRecreate {
+			pageExpires := attempt.holdExpiresAt.Add(-p.Grace)
+			// Reconciliation uses the original deadline even after a lost response.
+			if attempt.pageExpiresAt != nil && attempt.pageExpiresAt.Before(pageExpires) {
+				pageExpires = *attempt.pageExpiresAt
+			}
+			if pageExpires.Before(now().Add(minWindow)) {
+				tooLate = true
+				return nil
+			}
+			var err error
+			url, err = p.recreateHostedPage(ctx, q, attempt.checkout, row, pageExpires)
+			if err != nil {
+				return err
+			}
+		}
+		var err error
+		stored, err = q.SetPaymentIntentHostedURL(ctx, row.PaymentIntentID, url)
+		return err
+	})
+	switch {
+	case err != nil:
+		stats.Failed++
+		log.Warn("payment_recover: restoring the payment page failed", slog.String("error", err.Error()))
+	case tooLate:
 		stats.TooLate++
-		return
+	case stored:
+		stats.Relinked++
+		log.Info("payment_recover: the payment page was restored under the recorded reference")
 	}
+}
+
+func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAttemptQueries, cs gen.CheckoutSessionRow, row gen.StalledHostedPaymentAttemptRow, pageExpires time.Time) (string, error) {
 	returnBase, err := p.ReturnURLs.Resolve(derefOr(row.ReturnURL))
 	if err != nil {
-		stats.Failed++
-		log.Warn("payment_recover: no page to send the buyer back to; the payment page is not asked for again",
-			slog.String("error", err.Error()))
-		return
+		return "", fmt.Errorf("resolve payment return URL: %w", err)
 	}
 	productName := strings.TrimSpace(row.EventName)
 	if productName == "" {
@@ -276,15 +305,27 @@ func (p *PaymentRecoverer) recoverOne(
 	}
 	var lines []payments.HostedCheckoutLine
 	if row.ShopAmount > 0 {
-		lines, err = p.recoverHostedLines(ctx, row)
+		ticketPart := row.Amount - row.ShopAmount
+		if cs.Total == nil || ticketPart < 0 || *cs.Total != ticketPart {
+			return "", errors.New("stored payment amount disagrees with checkout pricing")
+		}
+		lines, err = loadHostedLines(ctx, q, cs, ticketPart, row.ShopAmount)
 		if err != nil {
-			stats.Failed++
-			log.Warn("payment_recover: could not rebuild the payment lines", slog.String("error", err.Error()))
-			return
+			return "", fmt.Errorf("rebuild payment lines: %w", err)
+		}
+	}
+	provider := p.Provider
+	if starter, ok := provider.(*StripePaymentStarter); ok {
+		if txq, ok := q.(*gen.Queries); ok {
+			bound := *starter
+			bound.orgQueries, bound.channelQueries = txq, txq
+			provider = &bound
 		}
 	}
 	orderID := row.OrderID
-	res, err := p.Provider.StartHostedCheckout(ctx, HostedCheckoutRequest{
+	callCtx, cancel := context.WithTimeout(ctx, hostedPaymentStartTimeout)
+	defer cancel()
+	res, err := provider.StartHostedCheckout(callCtx, HostedCheckoutRequest{
 		OrgID:             row.OrgID,
 		ChannelID:         row.ChannelID,
 		CheckoutSessionID: row.CheckoutSessionID,
@@ -303,36 +344,12 @@ func (p *PaymentRecoverer) recoverOne(
 		ExpectProvider:    row.Provider,
 	})
 	if err != nil {
-		stats.Failed++
-		log.Warn("payment_recover: asking the provider for the payment page again failed", slog.String("error", err.Error()))
-		return
+		return "", fmt.Errorf("ask the provider for the payment page: %w", err)
 	}
-	if res.SessionID != row.ProviderPaymentID {
-		stats.Failed++
-		log.Error("payment_recover: the provider filed the page under another id; it is not stored",
-			slog.String("provider_payment_id", row.ProviderPaymentID),
-			slog.String("answered_id", res.SessionID))
-		return
+	if res == nil || res.SessionID != row.ProviderPaymentID || strings.TrimSpace(res.RedirectURL) == "" {
+		return "", errors.New("the provider did not return a page under the recorded reference")
 	}
-	if _, err := p.Store.SetPaymentIntentHostedURL(ctx, row.PaymentIntentID, res.RedirectURL); err != nil {
-		stats.Failed++
-		log.Error("payment_recover: storing the payment page failed", slog.String("error", err.Error()))
-		return
-	}
-	stats.Relinked++
-	log.Info("payment_recover: the payment page was asked for again under the same reference and stored")
-}
-
-func (p *PaymentRecoverer) recoverHostedLines(ctx context.Context, row gen.StalledHostedPaymentAttemptRow) ([]payments.HostedCheckoutLine, error) {
-	cs, err := p.Store.GetCheckoutSessionByID(ctx, row.CheckoutSessionID)
-	if err != nil {
-		return nil, err
-	}
-	ticketPart := row.Amount - row.ShopAmount
-	if cs.OrgID != row.OrgID || cs.Total == nil || ticketPart < 0 || *cs.Total != ticketPart {
-		return nil, errors.New("stored payment amount disagrees with checkout pricing")
-	}
-	return loadHostedLines(ctx, p.Store, cs, ticketPart, row.ShopAmount)
+	return res.RedirectURL, nil
 }
 
 // LookupHostedPayment implements PaymentRecoverProvider: it reads one

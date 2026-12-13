@@ -51,8 +51,8 @@ func holdTooLateForPage(expiresAt, now time.Time) bool {
 
 // pageAttempt is the payment_intents row of a provider page just created.
 type pageAttempt struct {
-	// holdReservationID is the hold of the click the page is for; uuid.Nil
-	// on the old path (no lock, no check).
+	// holdReservationID is the hold of the click the page is for. Mixed
+	// legacy carts resolve the reservation before recording their attempt.
 	holdReservationID uuid.UUID
 	checkoutSessionID uuid.UUID
 	orgID             uuid.UUID

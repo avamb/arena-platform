@@ -1,8 +1,7 @@
 //go:build integration
 
 // pay_order_expired_hold_integration_test.go — task 20: PAY_ORDER locks the
-// hold and its checkout (reservation, then checkout_sessions, the order the
-// reservation sweep takes them) and refuses a hold or a checkout the sweep
+// checkout and its hold after existing payment attempts, and refuses a hold or a checkout the sweep
 // already expired. It never pays the old checkout row and issues no ticket on
 // places that went back on sale.
 package compat_bil24_test
@@ -13,6 +12,7 @@ import (
 	"log/slog"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -105,5 +105,57 @@ func TestCompatBil24_PayOrder_ExpiredCheckoutIsRefused(t *testing.T) {
 	t20AssertRefused(t, st, pwPay(t, base, st, sess, user, strconv.FormatInt(systemID, 10)), orderID)
 	if got := t20CheckoutState(t, st, checkoutID); got == "completed" {
 		t.Errorf("checkout %s completed after an expired state", checkoutID)
+	}
+}
+
+func TestCompatBil24_PayOrder_WaitsForCheckoutBeforeLockingOrder(t *testing.T) {
+	st := setupHarness(t)
+	base := startHarnessServer(t, st)
+	action := mustActionEventID(t, st, st.AssignedSessID)
+	tier := sc6TierWireID(t, st, st.AssignedTierID)
+	sess, user, _, orderID, _, checkoutID := pwNewOrder(t, base, st, action, tier,
+		"harness-pay-locks@example.test", sortedSeatLabels(st)[0], "pay-locks")
+	systemID := strconv.FormatInt(sc5SystemID(t, st, orderID), 10)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := st.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	if _, err := gen.New(tx).LockCheckoutSessionForPayment(ctx, checkoutID); err != nil {
+		t.Fatal(err)
+	}
+	var pid int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan map[string]interface{}, 1)
+	go func() { done <- pwPay(t, base, st, sess, user, systemID) }()
+	for {
+		var waiting bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("waiting for PAY_ORDER: %v", err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var locked uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT id FROM orders WHERE id = $1 FOR UPDATE NOWAIT`, orderID).Scan(&locked); err != nil {
+		t.Fatalf("order was locked before checkout: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case resp := <-done:
+		if code := numberField(t, resp, "resultCode"); code != 0 {
+			t.Fatalf("PAY_ORDER after unlocking checkout: %v", resp)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }

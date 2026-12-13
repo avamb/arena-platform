@@ -241,6 +241,28 @@ func TestCloseLinkedShopHoldClose(t *testing.T) {
 	assertLinkedAvailable(t, q, f, variant, 4)
 }
 
+func TestCloseLinkedShopHoldCloseRequiresProviderConfirmation(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
+	ctx := t.Context()
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark, claimed, err := claimForClose(ctx, pool, cs.ReservationID)
+	if err != nil || !claimed {
+		t.Fatalf("claim hold: claimed=%t err=%v", claimed, err)
+	}
+	if released, err := holdclose.NewPGStore(pool).Release(ctx, cs.ReservationID, mark, nil); err != nil || released {
+		t.Fatalf("unconfirmed close: released=%t err=%v", released, err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	closeLinkedShopHoldForTest(t, pool, cs.ReservationID)
+	assertLinkedShopHold(t, pool, id, shop.StatusExpired, 1)
+}
+
 func TestCloseLinkedShopAbandonIsAtomic(t *testing.T) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
@@ -350,14 +372,20 @@ func startLinkedShopForCloseTest(t *testing.T, f *allpayFixture, srv *Server, va
 	return uuid.MustParse(started.CheckoutSession.ID), body
 }
 
-func TestCloseLinkedShopProcessingOutlivesHold(t *testing.T) {
+func TestCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T) {
+	for _, state := range []string{"created", "requires_action", "authorized", "processing"} {
+		t.Run(state, func(t *testing.T) { testCloseLinkedShopOpenPaymentOutlivesHold(t, state) })
+	}
+}
+
+func testCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T, state string) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
 	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
 	ctx := t.Context()
 	q := gen.New(pool)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	shopCartExec(t, pool, `UPDATE payment_intents SET state = 'processing' WHERE checkout_session_id = $1`, id)
+	shopCartExec(t, pool, `UPDATE payment_intents SET state = $2, page_expires_at = NULL WHERE checkout_session_id = $1`, id, state)
 	shopCartExec(t, pool, `UPDATE orders SET expires_at = now() - interval '1 hour' WHERE checkout_session_id = $1`, id)
 	shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - interval '1 hour'
 		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, id)
@@ -373,8 +401,71 @@ func TestCloseLinkedShopProcessingOutlivesHold(t *testing.T) {
 	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
 	ord, err := q.GetOrderByCheckoutSession(ctx, id)
 	if err != nil || ord.Status != ordering.StatusPendingPayment || heldOf(t, ctx, pool, f.sessionID) != 1 {
-		t.Fatalf("processing order status=%q err=%v", ord.Status, err)
+		t.Fatalf("%s order status=%q err=%v", state, ord.Status, err)
 	}
+}
+
+func TestCloseLinkedShopReleasedHoldKeepsOpenPaymentStock(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
+	ctx := t.Context()
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
+		t.Fatal(err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	run := shop.New(pool, slog.New(slog.NewTextHandler(io.Discard, nil))).LinkedShopSweepHandler(&scopedLinkedShopSweepDB{DBTX: pool, checkoutID: id})
+	if err := run(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	failIntentsOf(t, ctx, pool, id)
+	if err := run(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusCancelled, 1)
+}
+
+func TestCloseLinkedShopExpiredAllPayPageReleasesStockAfterReadBack(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, _ := newCheckoutShopItemsFixture(t, pool)
+	stub := newStubAllPayServer(t, f)
+	srv := allpayServer(t, pool, stub)
+	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
+	ctx := t.Context()
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pageExpiry *time.Time
+	if err := pool.QueryRow(ctx, `SELECT page_expires_at FROM payment_intents WHERE checkout_session_id = $1`, id).Scan(&pageExpiry); err != nil || pageExpiry == nil {
+		t.Fatalf("recorded AllPay page deadline = %v, err=%v", pageExpiry, err)
+	}
+	if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
+		t.Fatal(err)
+	}
+	shopCartExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '1 hour' WHERE checkout_session_id = $1`, id)
+	r := testPaymentRecoverer(pool, srv, stub)
+	if stats, err := r.ReconcileUnsettledPayments(ctx, 10); err != nil || stats.Settled != 0 {
+		t.Fatalf("payable page reconciled as closed: stats=%+v err=%v", stats, err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
+	shopCartExec(t, pool, `UPDATE payment_intents SET page_expires_at = now() - interval '30 minutes', provider_checked_at = NULL WHERE checkout_session_id = $1`, id)
+	shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - interval '30 minutes' WHERE id = $1`, cs.ReservationID)
+	if stats, err := r.ReconcileUnsettledPayments(ctx, 10); err != nil || stats.Settled != 1 {
+		t.Fatalf("expired page still open: stats=%+v err=%v", stats, err)
+	}
+	run := shop.New(pool, slog.New(slog.NewTextHandler(io.Discard, nil))).LinkedShopSweepHandler(&scopedLinkedShopSweepDB{DBTX: pool, checkoutID: id})
+	if err := run(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertLinkedShopHold(t, pool, id, shop.StatusCancelled, 1)
 }
 
 // Restrict the real candidate query to this test's checkout. The worker's
@@ -434,7 +525,7 @@ func TestCloseLinkedShopSafetySweep(t *testing.T) {
 	}
 }
 
-func TestCloseLinkedShopSafetySweepAfterReleaseHoldFailure(t *testing.T) {
+func TestCloseLinkedShopCancelRetriesReleaseHoldFailure(t *testing.T) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
 	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
@@ -451,13 +542,16 @@ func TestCloseLinkedShopSafetySweepAfterReleaseHoldFailure(t *testing.T) {
 
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	failIntentsOf(t, ctx, pool, id)
+	var starter hcheckout.TxStarter = failLinkedShopReleasePool{pool}
 	router := chi.NewRouter()
-	router.Post("/v1/organizations/{org_id}/orders/{id}/cancel",
-		horders.New(q, failLinkedShopReleasePool{pool}, logger).HandleCancel)
+	router.Post("/v1/organizations/{org_id}/orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		horders.New(q, starter, logger).HandleCancel(w, r)
+	})
 	path := "/v1/organizations/" + f.orgID.String() + "/orders/" + order.ID.String() + "/cancel"
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil))
-	if res.Code != http.StatusOK || !strings.Contains(logs.String(), "injected stock release failure") {
+	if res.Code != http.StatusInternalServerError || !strings.Contains(logs.String(), "injected stock release failure") {
 		t.Fatalf("cancel = %d %s, log=%q", res.Code, res.Body, logs.String())
 	}
 	order, err = q.GetOrderByCheckoutSession(ctx, id)
@@ -475,22 +569,15 @@ func TestCloseLinkedShopSafetySweepAfterReleaseHoldFailure(t *testing.T) {
 	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
 	assertLinkedAvailable(t, q, f, variant, 3)
 
-	run := shop.New(pool, logger).LinkedShopSweepHandler(&scopedLinkedShopSweepDB{DBTX: pool, checkoutID: id})
-	shopCartExec(t, pool, `UPDATE payment_intents SET state = 'processing' WHERE checkout_session_id = $1`, id)
-	if err := run(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
-	assertLinkedShopHold(t, pool, id, shop.StatusPendingPayment, 0)
-	failIntentsOf(t, ctx, pool, id)
+	starter = pool
 	for range 2 {
-		if err := run(ctx, nil); err != nil {
-			t.Fatal(err)
+		res = httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("retry cancel = %d %s", res.Code, res.Body)
 		}
 		assertLinkedShopHold(t, pool, id, shop.StatusCancelled, 1)
 		assertLinkedAvailable(t, q, f, variant, 4)
-	}
-	if count := strings.Count(logs.String(), "level=WARN"); count != 1 || !strings.Contains(logs.String(), id.String()) {
-		t.Fatalf("expected one warning for the repaired checkout, log=%q", logs.String())
 	}
 }
 

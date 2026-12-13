@@ -362,7 +362,7 @@ func (h *Handler) HandleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	order, err := h.queries.GetOrderByID(r.Context(), orderID, orgID)
+	_, err := h.queries.GetOrderByID(r.Context(), orderID, orgID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteJSON(w, http.StatusNotFound,
@@ -405,13 +405,14 @@ func (h *Handler) HandleCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A hold already released by a racing expiry/cancel is not an error here:
-	// the order transition above already succeeded and is what the caller asked
-	// for. Only an unexpected failure gets logged.
-	if _, relErr := hcheckout.ReleaseHold(r.Context(), h.pool, h.queries, order.ReservationID); relErr != nil {
+	// Cancel is idempotent, so a retry after a failed release reaches this step again.
+	if _, relErr := hcheckout.ReleaseHold(r.Context(), h.pool, h.queries, updated.ReservationID); relErr != nil {
 		var notReleasable *hcheckout.NotReleasableError
 		if !errors.As(relErr, &notReleasable) && !errors.Is(relErr, hcheckout.ErrHoldNotFound) {
 			h.logger.Error("horders: release hold failed", slog.Any("error", relErr), slog.String("order_id", orderID.String()))
+			httputil.WriteJSON(w, http.StatusInternalServerError,
+				httputil.ErrorEnvelope("orders.internal", "order cancelled but hold release failed, retry cancellation", r))
+			return
 		}
 	}
 

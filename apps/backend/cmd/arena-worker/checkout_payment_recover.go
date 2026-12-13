@@ -62,7 +62,7 @@ func buildPaymentRecoverer(pool *pgxpool.Pool, cfg *config.Config, logger *slog.
 		nil, nil, nil,
 	).WithLatePaymentHold(httpserver.WidgetPaymentWindow(cfg), httpserver.WidgetPaymentGrace(cfg))
 	return &hfeed.PaymentRecoverer{
-		Store:    q,
+		Store:    hfeed.NewPaymentRecoverStore(pool),
 		Provider: starter,
 		Apply: func(ctx context.Context, src hcheckout.ConfirmedPaymentSource, ev payments.NormalizedEvent) error {
 			_, _, err := webhook.ApplyProviderConfirmedPayment(ctx, src, ev)

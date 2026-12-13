@@ -65,7 +65,7 @@ func testPaymentRecoverer(pool *pgxpool.Pool, srv *Server, stub *stubAllPayServe
 	webhook := hcheckout.New(q, q, q, q, nil, nil, nil, nil, nil, nil, pool, logger,
 		hcheckout.PricingRules{}, "", "", nil, nil, nil)
 	return &hfeed.PaymentRecoverer{
-		Store: q,
+		Store: hfeed.NewPaymentRecoverStore(pool),
 		Provider: hfeed.NewStripePaymentStarter(q, q, "").
 			WithFlitt("", srv.cfg.APIPublicBaseURL()).
 			WithAllPay(stub.baseURL()),
@@ -77,6 +77,60 @@ func testPaymentRecoverer(pool *pgxpool.Pool, srv *Server, stub *stubAllPayServe
 		Grace:      WidgetPaymentGrace(srv.cfg),
 		Providers:  []string{"allpay"},
 		Logger:     logger,
+	}
+}
+
+type cancelDuringPaymentLookup struct {
+	hfeed.PaymentRecoverProvider
+	cancel func()
+	starts int
+}
+
+func (p *cancelDuringPaymentLookup) LookupHostedPayment(context.Context, uuid.UUID, string, string) (hfeed.HostedPaymentLookup, error) {
+	p.cancel()
+	return hfeed.HostedPaymentLookup{Result: payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnknown}}, nil
+}
+
+func (p *cancelDuringPaymentLookup) StartHostedCheckout(ctx context.Context, req hfeed.HostedCheckoutRequest) (*hfeed.HostedCheckoutResult, error) {
+	p.starts++
+	return p.PaymentRecoverProvider.StartHostedCheckout(ctx, req)
+}
+
+func TestCheckoutPaymentRecover_HoldCancelledDuringLookup(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f, product, _ := newCheckoutShopItemsFixture(t, pool)
+	stub := newStubAllPayServer(t, f)
+	srv := allpayServer(t, pool, stub)
+	stub.loseCreateAnswers = 1
+	request := f.gaCart(1, "", "")
+	request["shop_items"] = []any{checkoutShopItem(f.sessionID, product, 1)}
+	request["age_confirmed"] = true
+	request["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	request["consent"] = map[string]any{"accepted": true}
+	request["return_url"] = hostedTicketsBaseURL + "/shows/p19"
+	code, body := f.postJSON(t, srv, f.feedToken, "/checkout/start", request)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("checkout/start = %d: %s", code, body)
+	}
+	reference := stub.last(t)["order_id"].(string)
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByID(ctx, uuid.MustParse(reference))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shopCartExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '10 minutes' WHERE checkout_session_id = $1`, cs.ID)
+	r := testPaymentRecoverer(pool, srv, stub)
+	provider := &cancelDuringPaymentLookup{PaymentRecoverProvider: r.Provider, cancel: func() {
+		if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	r.Provider = provider
+	stats, err := r.RecoverStalledPayments(ctx, 10)
+	pi, piErr := q.GetPaymentIntentByProviderID(ctx, reference)
+	if err != nil || piErr != nil || stats.Examined != 1 || provider.starts != 0 || pi.HostedCheckoutURL != nil {
+		t.Fatalf("recovery after cancellation: stats=%+v starts=%d URL=%v err=%v read intent=%v", stats, provider.starts, pi.HostedCheckoutURL, err, piErr)
 	}
 }
 
