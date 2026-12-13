@@ -177,6 +177,15 @@ func (h *Handler) HandleCreateInvitation(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(ctx) //nolint:errcheck
 	q := gen.New(tx)
 
+	// Serialize the membership check and invitation write with member removal.
+	if err := q.LockOrgOwners(ctx, orgID); err != nil {
+		h.logger.Error("hbot: lock organization for invitation failed", slog.String("error", err.Error()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"bot.invite_failed", "failed to save the invitation", r,
+		))
+		return
+	}
+
 	// 1. The user.
 	var userID uuid.UUID
 	userCreated := false

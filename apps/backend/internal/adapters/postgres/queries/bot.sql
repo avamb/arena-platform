@@ -70,6 +70,22 @@ WHERE  user_id = $1
   AND  revoked_at IS NULL
   AND (accepted_at IS NOT NULL OR expires_at > now());
 
+-- name: RevokePendingBotInvitationsOfFormerMember :execrows
+-- A member removed from the organization keeps no pending invitation code:
+-- every not-yet-accepted, not-revoked invitation of the person to the
+-- organization is annulled, unless they still hold another active membership
+-- there. Runs inside the removal's transaction, after the membership change.
+UPDATE bot_invitations
+SET    revoked_at = now()
+WHERE  user_id = $1
+  AND  org_id  = $2
+  AND  accepted_at IS NULL
+  AND  revoked_at IS NULL
+  AND  NOT EXISTS (
+           SELECT 1 FROM memberships m
+           WHERE  m.user_id = $1 AND m.org_id = $2 AND m.status = 'active'
+       );
+
 -- name: BotInvitationCreatedMembership :one
 -- Whether ANY invitation of the person to the organization (revoked or not)
 -- inserted the membership: a second invitation to someone the first one

@@ -2798,6 +2798,24 @@ function botInviteNotice(email: string, res: BotInviteResponse): BotInviteNotice
   };
 }
 
+/**
+ * Whether the bot-invitation notice must go away after a membership of
+ * `revokedEmail` was revoked. The server annuls the person's pending
+ * invitations when they keep no other active membership in the organization,
+ * so the card goes too; `remainingEmails` are the e-mails of the other active
+ * memberships still listed.
+ */
+export function botNoticeGoneAfterRevoke(
+  notice: BotInviteNotice | null,
+  revokedEmail: string | undefined,
+  remainingEmails: readonly (string | undefined)[],
+): boolean {
+  if (notice === null || revokedEmail === undefined) return false;
+  const key = revokedEmail.trim().toLowerCase();
+  if (notice.email.trim().toLowerCase() !== key) return false;
+  return !remainingEmails.some((e) => e !== undefined && e.trim().toLowerCase() === key);
+}
+
 async function sendBotInvitation(
   orgId: string,
   email: string,
@@ -2945,14 +2963,18 @@ function UsersTab({ org }: { org: AdminOrganization }) {
     },
   });
 
-  const deactivate = useMutation<unknown, ApiError, { id: string }>({
+  const deactivate = useMutation<unknown, ApiError, { id: string; email?: string }>({
     mutationFn: ({ id }) =>
       authedFetch<unknown>({
         method: "DELETE",
         path: `/v1/admin/organizations/${org.id}/members/${id}`,
       }),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       setRowError(null);
+      const remaining = (query.data?.memberships ?? [])
+        .filter((m) => m.id !== vars.id && m.status === "active")
+        .map((m) => m.email);
+      setBotNotice((cur) => (botNoticeGoneAfterRevoke(cur, vars.email, remaining) ? null : cur));
       invalidate();
     },
     onError: (err, vars) => {
@@ -3149,7 +3171,7 @@ function UsersTab({ org }: { org: AdminOrganization }) {
                                   `Revoke ${formatMembershipRole(m.role)} membership for ${memberDisplayName(m)}?`,
                                 )
                               ) {
-                                deactivate.mutate({ id: m.id });
+                                deactivate.mutate({ id: m.id, email: m.email });
                               }
                             }}
                             data-testid={`orgs-drawer-users-revoke-${m.id}`}
@@ -3239,7 +3261,7 @@ function RoleEditor({
   );
 }
 
-function AddMemberDialog({
+export function AddMemberDialog({
   orgId,
   onClose,
   onCreated,
@@ -3267,7 +3289,11 @@ function AddMemberDialog({
   useFocusOnMount<HTMLButtonElement>(true, closeRef);
   useFocusRestore(true);
 
-  const userErr = userInput.length > 0 ? validateMemberUserInput(userInput) : null;
+  // Missing choices are reported only after a click on submit.
+  const [submitted, setSubmitted] = useState(false);
+
+  const userErr =
+    submitted || userInput.length > 0 ? validateMemberUserInput(userInput) : null;
   const localValid = validateMemberUserInput(userInput) === null;
 
   const typedEmail = !UUID_RE.test(userInput.trim()) && EMAIL_RE.test(userInput.trim());
@@ -3276,6 +3302,9 @@ function AddMemberDialog({
   const channels = inviteChannels(offerBot, sendMode);
   const botLocaleMissing = channels.bot && botLocale === "";
   const sendBlocked = channels.missing || botLocaleMissing;
+  const sendErr = submitted && channels.missing ? "Select what to send." : null;
+  const botLocaleErr =
+    submitted && botLocaleMissing ? "Select the language of the bot e-mail." : null;
 
   const mutation = useMutation<MembershipEnvelope | null, ApiError, void>({
     mutationFn: async () => {
@@ -3346,6 +3375,7 @@ function AddMemberDialog({
   function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setServerErrors({});
+    setSubmitted(true);
     if (!localValid || sendBlocked) {
       return;
     }
@@ -3378,7 +3408,7 @@ function AddMemberDialog({
         </header>
         <form onSubmit={onSubmit} style={formStyle} noValidate>
           <FieldRow
-            label="User ID or e-mail"
+            label="User ID or e-mail (required)"
             htmlFor="orgs-add-member-user"
             error={serverErrors.user ?? null}
             localError={userErr}
@@ -3468,10 +3498,10 @@ function AddMemberDialog({
 
           {offerBot ? (
             <FieldRow
-              label="What to send"
+              label="What to send (required)"
               htmlFor="orgs-add-member-send"
               error={null}
-              localError={null}
+              localError={sendErr}
               hint="Console: a new user gets an e-mail to make a password. Use it for people who work in this admin console. Bot: a one-time Telegram link. It is enough for an organizer who uses only the bot (no console password). Both: the two e-mails. For an owner, the bot opens Team and Events. For an organizer, it opens Events."
             >
               <select
@@ -3479,7 +3509,7 @@ function AddMemberDialog({
                 value={sendMode}
                 onChange={(e) => setSendMode(parseInviteSendMode(e.target.value))}
                 style={inputStyle}
-                aria-invalid={sendMode === ""}
+                aria-invalid={sendErr !== null}
                 data-testid="orgs-drawer-users-add-send"
               >
                 <option value="">Select what to send</option>
@@ -3487,25 +3517,34 @@ function AddMemberDialog({
                 <option value="bot">Telegram bot invitation only</option>
                 <option value="both">Both: console and bot</option>
               </select>
-              {channels.bot ? (
-                <select
-                  value={botLocale}
-                  onChange={(e) =>
-                    setBotLocale(e.target.value === "" ? "" : parseBotInviteLocale(e.target.value))
-                  }
-                  style={inputStyle}
-                  aria-label="Bot invitation language"
-                  aria-invalid={botLocale === ""}
-                  data-testid="orgs-drawer-users-add-bot-locale"
-                >
-                  <option value="">Select the language of the bot e-mail</option>
-                  {BOT_INVITE_LANGUAGES.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      Bot e-mail in {l.name}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
+            </FieldRow>
+          ) : null}
+
+          {offerBot && channels.bot ? (
+            <FieldRow
+              label="Language of the bot e-mail (required)"
+              htmlFor="orgs-add-member-bot-locale"
+              error={null}
+              localError={botLocaleErr}
+              hint={null}
+            >
+              <select
+                id="orgs-add-member-bot-locale"
+                value={botLocale}
+                onChange={(e) =>
+                  setBotLocale(e.target.value === "" ? "" : parseBotInviteLocale(e.target.value))
+                }
+                style={inputStyle}
+                aria-invalid={botLocaleErr !== null}
+                data-testid="orgs-drawer-users-add-bot-locale"
+              >
+                <option value="">Select the language of the bot e-mail</option>
+                {BOT_INVITE_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    Bot e-mail in {l.name}
+                  </option>
+                ))}
+              </select>
             </FieldRow>
           ) : null}
 
@@ -3531,14 +3570,7 @@ function AddMemberDialog({
             <button
               type="submit"
               style={primaryButtonStyle}
-              disabled={!localValid || sendBlocked || mutation.isPending}
-              title={
-                channels.missing
-                  ? "First select what to send"
-                  : botLocaleMissing
-                    ? "First select the language of the bot invitation e-mail"
-                    : undefined
-              }
+              disabled={mutation.isPending}
               data-testid="orgs-drawer-users-add-submit"
             >
               {mutation.isPending ? "Sending…" : "Invite or add member"}
