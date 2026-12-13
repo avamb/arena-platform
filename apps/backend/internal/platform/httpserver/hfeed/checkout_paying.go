@@ -158,9 +158,10 @@ func (h *Handler) markPayingOnce(ctx context.Context, cs gen.CheckoutSessionRow)
 		}
 	}
 
-	// 2. The checkout.
+	// 2. The checkout, still linked to the reservation read above.
 	var state string
-	if err := tx.QueryRow(ctx, `SELECT state FROM checkout_sessions WHERE id = $1 FOR UPDATE`, cs.ID).Scan(&state); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT state FROM checkout_sessions
+		WHERE id = $1 AND reservation_id = $2 FOR UPDATE`, cs.ID, cs.ReservationID).Scan(&state); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return payingResult{outcome: payingClosed}, nil
 		}

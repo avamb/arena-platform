@@ -8,6 +8,7 @@ import type { OrderDetail } from "@/lib/api/types";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { seatText, ticketDelivery } from "@/lib/orders";
+import { ScannerMessage } from "@/components/ScannerMessage";
 import { TicketScans } from "@/components/TicketScans";
 import { TicketVipBadge, TicketVipButton } from "@/components/TicketVip";
 
@@ -56,7 +57,9 @@ export function OrderTickets({ orgId, order, canUpdate }: { orgId: string; order
               ? `ticket.status.${tk.status}`
               : "ticket.status.active";
           const letterProblem = d !== null && d.status !== "sent";
-          const extra = letterProblem || (tk.scans?.length ?? 0) > 0;
+          // The door controller's message exists only for a ticket that still gives entry.
+          const message = canUpdate && tk.status === "active";
+          const extra = message || letterProblem || (tk.scans?.length ?? 0) > 0;
           return (
             <tbody key={tk.id} data-testid="ticket-row">
               <tr>
@@ -94,6 +97,7 @@ export function OrderTickets({ orgId, order, canUpdate }: { orgId: string; order
                       </p>
                     )}
                     <TicketScans scans={tk.scans} tz={tz} />
+                    {message && <ScannerMessage orgId={orgId} target={{ kind: "ticket", id: tk.id }} number={tk.system_ticket_id} />}
                   </td>
                 </tr>
               )}

@@ -543,7 +543,7 @@ func overBudget(ctx context.Context, tx pgx.Tx, cur Refund, pay Payment) (bool, 
 	var payUsed, ticketUsed int64
 	var ticketPrice *int64
 	err := tx.QueryRow(ctx, `SELECT
-		(SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
+		(SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
 		  WHERE payment_intent_id = $1 AND id <> $2 AND state NOT IN ('failed', 'rejected')
 		    AND `+countsAgainstBudgetSQL+`),
 		(SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds

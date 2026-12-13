@@ -321,6 +321,10 @@ type Config struct {
 	DBPoolMaxConns    int32         `env:"DB_POOL_MAX_CONNS"          required:"false" default:"20"`
 	DBPoolMaxConnLife time.Duration `env:"DB_POOL_MAX_CONN_LIFETIME"  required:"false" default:"1h"`
 	DBPoolMaxConnIdle time.Duration `env:"DB_POOL_MAX_CONN_IDLE_TIME" required:"false" default:"30m"`
+	// ScannerListenDatabaseURL is a DIRECT connection for the LISTEN of the
+	// scanner app's hint socket (spec 69 MA-16). LISTEN does not work through
+	// a transaction-mode pooler; empty uses DATABASE_URL.
+	ScannerListenDatabaseURL string `env:"SCANNER_LISTEN_DATABASE_URL" required:"false" default:""`
 	// DBLogQueries enables per-statement SQL logging. Forbidden in production
 	// because it leaks PII and degrades performance.
 	DBLogQueries bool `env:"DB_LOG_QUERIES" required:"false" default:"false"`
@@ -785,6 +789,32 @@ type Config struct {
 	// unauthenticated behaviour, which stays the default for local compose /
 	// same-network Prometheus scraping.
 	MetricsBearerToken string `env:"METRICS_BEARER_TOKEN" required:"false" default:""`
+
+	// ScannerIOSTeamID is the Apple developer team id of the ticket-scanner
+	// app (spec 69 A.1). With it GET /.well-known/apple-app-site-association
+	// answers; empty means that route is a 404. Ten letters or digits.
+	ScannerIOSTeamID string `env:"SCANNER_IOS_TEAM_ID" required:"false" default:""`
+	// ScannerAndroidCertSHA256 holds the SHA-256 fingerprints (AA:BB:...) of
+	// the scanner app's signing certificates, for GET
+	// /.well-known/assetlinks.json. Empty means that route is a 404.
+	ScannerAndroidCertSHA256 []string `env:"SCANNER_ANDROID_CERT_SHA256" required:"false" default:""`
+}
+
+var (
+	scannerIOSTeamIDRe = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	scannerCertSHARe   = regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`)
+)
+
+// parseScannerCertList splits the comma-separated SCANNER_ANDROID_CERT_SHA256
+// value, upper-cases each fingerprint and drops blanks.
+func parseScannerCertList(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.ToUpper(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // DBDSN is an alias for DatabaseURL that matches the terminology used in the
@@ -988,8 +1018,9 @@ func LoadFor(role Role) (*Config, error) {
 		CORSAllowedOrigins: splitCSV(getenv("CORS_ALLOWED_ORIGINS", "*")),
 		HealthAddr:         getenv("HEALTH_ADDR", ""),
 
-		DatabaseURL: getenv("DATABASE_URL", ""),
-		RedisURL:    getenv("REDIS_URL", ""),
+		DatabaseURL:              getenv("DATABASE_URL", ""),
+		ScannerListenDatabaseURL: getenv("SCANNER_LISTEN_DATABASE_URL", ""),
+		RedisURL:                 getenv("REDIS_URL", ""),
 
 		JWTSecretStub: getenv("JWT_SIGNING_SECRET", ""),
 		JWTIssuer:     getenv("JWT_ISSUER", "arena-dev"),
@@ -1085,6 +1116,9 @@ func LoadFor(role Role) (*Config, error) {
 		MetaWebhookVerifyToken:      strings.TrimSpace(getenv("META_WEBHOOK_VERIFY_TOKEN", "")),
 
 		MetricsBearerToken: getenv("METRICS_BEARER_TOKEN", ""),
+
+		ScannerIOSTeamID:         strings.ToUpper(strings.TrimSpace(getenv("SCANNER_IOS_TEAM_ID", ""))),
+		ScannerAndroidCertSHA256: parseScannerCertList(getenv("SCANNER_ANDROID_CERT_SHA256", "")),
 	}
 
 	// Parse errors are collected together with Validate() errors so a single
@@ -1607,6 +1641,18 @@ func (c *Config) Validate() error {
 		errs = append(errs, fmt.Errorf(
 			"MEDIA_VARIANT_WORKERS %d is out of range (allowed: 1..8)", c.MediaVariantWorkers,
 		))
+	}
+
+	// --- Scanner app links (spec 69 A.1) ----------------------------------------
+	if c.ScannerIOSTeamID != "" && !scannerIOSTeamIDRe.MatchString(c.ScannerIOSTeamID) {
+		errs = append(errs, errors.New(
+			"SCANNER_IOS_TEAM_ID is invalid (allowed: 10 letters or digits)"))
+	}
+	for _, fp := range c.ScannerAndroidCertSHA256 {
+		if !scannerCertSHARe.MatchString(fp) {
+			errs = append(errs, fmt.Errorf(
+				"SCANNER_ANDROID_CERT_SHA256 entry %q is invalid (allowed: 32 hex pairs AA:BB:..., comma-separated)", fp))
+		}
 	}
 
 	// --- HTTP -----------------------------------------------------------------

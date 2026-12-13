@@ -268,10 +268,11 @@ func (d *Dispatcher) dispatchSingleTicketPaid(ctx context.Context, ev outbox.Eve
 		return nil
 	}
 
-	// QueryAndBuildTicket returns the ticket together with its order header,
-	// and — because the projection is scoped to this one ticket — that order
-	// already carries exactly this ticket in ticketList.
-	ticket, order, err := QueryAndBuildTicket(ctx, d.pool, ticketID)
+	// QueryAndBuildEntryTicket returns the ticket together with its order
+	// header, and — because the projection is scoped to this one ticket —
+	// that order already carries exactly this ticket in ticketList. A ticket
+	// that does not admit (migration 0238) is not told to MACS at all.
+	ticket, order, err := QueryAndBuildEntryTicket(ctx, d.pool, ticketID)
 	if err != nil {
 		return fmt.Errorf("macs dispatcher: build ticket %s: %w", ticketID, err)
 	}
