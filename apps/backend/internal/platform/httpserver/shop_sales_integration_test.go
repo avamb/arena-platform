@@ -133,6 +133,10 @@ func TestShopSalesCheckoutKeepsTheWinningPrice(t *testing.T) {
 	if err != nil || pi.Amount != 19000 {
 		t.Fatalf("payment = %d (%v)", pi.Amount, err)
 	}
+	// Shipped: the delivery fee stays with the shop.
+	if code, out, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+order.ID.String()+"/ship"), f.ownerA, `{}`); code != http.StatusOK {
+		t.Fatalf("ship = %d %v", code, out)
+	}
 	refundPath := f.orgPath(f.orgA, "/orders/"+order.ID.String()+"/refund")
 	code, out, _ = f.do(http.MethodPost, refundPath, f.ownerA, `{"amount_minor":14001}`)
 	if code != http.StatusUnprocessableEntity || shopErrCode(out) != "shop.invalid_refund_amount" {
@@ -143,9 +147,115 @@ func TestShopSalesCheckoutKeepsTheWinningPrice(t *testing.T) {
 		t.Fatalf("partial refund = %d %v", code, out)
 	}
 	code, out, _ = f.do(http.MethodPost, refundPath, f.ownerA, "")
-	if code != http.StatusOK || out["order"].(map[string]any)["refunded_minor"] != float64(14000) {
-		t.Fatalf("refund remaining products = %d %v", code, out)
+	if code != http.StatusOK || out["order"].(map[string]any)["refunded_minor"] != float64(14000) ||
+		out["order"].(map[string]any)["status"] != "refunded" {
+		t.Fatalf("refund remaining products = %d %v; want 14000 and refunded", code, out)
 	}
+}
+
+// Owner decision 2026-12-13: a refund keeps the delivery fee back only when
+// the order was shipped, for every order (a sale line or not); an order never
+// shipped refunds everything paid, delivery included.
+func TestShopRefundKeepsDeliveryOnlyAfterShipping(t *testing.T) {
+	ctx := context.Background()
+	f := newShopFixture(t)
+	_, variant := f.openShop(4500, 10)
+	refund := func(o uuid.UUID, body string) (int, map[string]any) {
+		t.Helper()
+		code, out, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+o.String()+"/refund"), f.ownerA, body)
+		return code, out
+	}
+
+	t.Run("shipped without a sale line is capped and becomes refunded", func(t *testing.T) {
+		o := f.paidOrder(variant, 1) // 4500 + 5000 delivery
+		if code, out, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+o.ID.String()+"/ship"), f.ownerA, `{}`); code != http.StatusOK {
+			t.Fatalf("ship = %d %v", code, out)
+		}
+		code, out := refund(o.ID, `{"amount_minor":4501}`)
+		if code != http.StatusUnprocessableEntity || shopErrCode(out) != "shop.invalid_refund_amount" {
+			t.Fatalf("refund over the goods of a shipped order = %d %v", code, out)
+		}
+		code, out = refund(o.ID, "")
+		ord, _ := out["order"].(map[string]any)
+		if code != http.StatusOK || ord["refunded_minor"] != float64(4500) || ord["status"] != "refunded" {
+			t.Fatalf("refund of a shipped order = %d %v; want 4500 and refunded", code, out)
+		}
+	})
+
+	t.Run("delivery refunded before shipping never leaves a negative remainder", func(t *testing.T) {
+		o := f.paidOrder(variant, 1)
+		code, out := refund(o.ID, `{"amount_minor":5000}`)
+		if code != http.StatusOK || out["order"].(map[string]any)["status"] != "partially_refunded" {
+			t.Fatalf("delivery-sized refund before shipping = %d %v", code, out)
+		}
+		f.exec(`UPDATE shop_orders SET shipped_at = now() WHERE id = $1`, o.ID)
+		code, out = refund(o.ID, "")
+		if code != http.StatusConflict || shopErrCode(out) != "shop.nothing_to_refund" {
+			t.Fatalf("refund after shipping = %d %v; want 409 shop.nothing_to_refund", code, out)
+		}
+	})
+
+	now := shopSaleNow(t, f)
+	saleID := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), "refund-rule", `"discount_kind":"percent","percent":20,"scope":"all"`)
+	publishShopSale(t, f, saleID)
+	hasSale := func(o uuid.UUID) {
+		t.Helper()
+		lines, err := f.q.ListShopOrderItems(ctx, []uuid.UUID{o})
+		if err != nil || len(lines) != 1 || lines[0].SaleID == nil {
+			t.Fatalf("order lines = %+v (%v); want one sale line", lines, err)
+		}
+	}
+
+	t.Run("not shipped with a sale line refunds the whole total", func(t *testing.T) {
+		o := f.paidOrder(variant, 1) // 3600 + 5000 delivery
+		hasSale(o.ID)
+		if o.Total != 8600 {
+			t.Fatalf("order total = %d; want 8600", o.Total)
+		}
+		code, out := refund(o.ID, `{"amount_minor":8601}`)
+		if code != http.StatusUnprocessableEntity || shopErrCode(out) != "shop.invalid_refund_amount" {
+			t.Fatalf("refund over the total = %d %v", code, out)
+		}
+		code, out = refund(o.ID, `{"amount_minor":3600}`)
+		if code != http.StatusOK || out["order"].(map[string]any)["status"] != "partially_refunded" {
+			t.Fatalf("goods-only refund of an unshipped order = %d %v; want partially_refunded", code, out)
+		}
+		code, out = refund(o.ID, "")
+		ord, _ := out["order"].(map[string]any)
+		if code != http.StatusOK || ord["refunded_minor"] != float64(8600) || ord["status"] != "refunded" {
+			t.Fatalf("rest of an unshipped order = %d %v; want 8600 and refunded", code, out)
+		}
+	})
+
+	t.Run("shipped with a sale line is capped and becomes refunded", func(t *testing.T) {
+		o := f.paidOrder(variant, 1)
+		hasSale(o.ID)
+		if code, out, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+o.ID.String()+"/ship"), f.ownerA, `{}`); code != http.StatusOK {
+			t.Fatalf("ship = %d %v", code, out)
+		}
+		code, out := refund(o.ID, "")
+		ord, _ := out["order"].(map[string]any)
+		if code != http.StatusOK || ord["refunded_minor"] != float64(3600) || ord["status"] != "refunded" {
+			t.Fatalf("refund of a shipped sale order = %d %v; want 3600 and refunded", code, out)
+		}
+	})
+
+	t.Run("paid with no stock returns the delivery too", func(t *testing.T) {
+		_, scarce := f.openShop(4500, 1)
+		late := f.lateParked(scarce)
+		hasSale(late.ID)
+		code, body, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+late.ID.String()+"/resolve"), f.ownerA, `{"action":"refund_and_cancel"}`)
+		if code != http.StatusOK {
+			t.Fatalf("resolve refund_and_cancel = %d %v", code, body)
+		}
+		r, _ := body["refund"].(map[string]any)
+		if r == nil || r["amount"] != float64(late.Total) || late.Total != 8600 {
+			t.Fatalf("refund = %v (order total %d); want the whole 8600 with delivery", r, late.Total)
+		}
+		if st := body["order"].(map[string]any)["status"]; st != "refunded" {
+			t.Fatalf("order after the refund = %v; want refunded", st)
+		}
+	})
 }
 
 func TestShopSalePublicPageLifecycle(t *testing.T) {

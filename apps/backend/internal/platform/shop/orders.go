@@ -411,15 +411,13 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 			return err
 		}
 		remaining := min(o.Total, pi.Amount) - live
-		if o.ShippingFee > 0 {
-			hasSale, err := q.ShopOrderHasSale(ctx, o.ID)
-			if err != nil {
-				return err
-			}
-			if hasSale {
-				remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
-			}
+		if deliveryWithheld(o) {
+			// Owner decision 2026-12-13: once the order was shipped the
+			// delivery fee is spent and stays with the shop, with or without
+			// a sale line. An order never shipped refunds everything paid.
+			remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
 		}
+		remaining = max(remaining, 0)
 		amount, currency = remaining, o.Currency
 		if in.Amount != nil {
 			amount = *in.Amount
@@ -495,6 +493,15 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 	return RefundResult{Order: view, Refund: r, Replayed: replayed}, nil
 }
 
+// deliveryWithheld reports whether a refund of o keeps its delivery fee back:
+// only when the order was shipped (ShippedAt set) and charged a fee, whatever
+// its lines (a sale line or not). An order never shipped (paid with no stock,
+// cancelled before sending) refunds everything paid, delivery included, and
+// becomes refunded only when its whole total went back.
+func deliveryWithheld(o gen.ShopOrderRow) bool {
+	return o.ShippedAt != nil && o.ShippingFee > 0
+}
+
 func errKeyReused() *Error {
 	return newErr(http.StatusConflict, "shop.idempotency_key_reused",
 		"this Idempotency-Key was already used for a different refund request")
@@ -555,14 +562,10 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	}
 	status := refundStatus(o, accepted, cashback)
 	if (status == StatusPartiallyRefunded || status == StatusManualReview) &&
-		o.ShippingFee > 0 && accepted > 0 && accepted >= o.Total-o.ShippingFee {
-		hasSale, err := q.ShopOrderHasSale(ctx, o.ID)
-		if err != nil {
-			return o, err
-		}
-		if hasSale {
-			status = StatusRefunded
-		}
+		deliveryWithheld(o) && accepted > 0 && accepted >= o.Total-o.ShippingFee {
+		// A shipped order refunded down to its delivery fee has given back
+		// all it can (see deliveryWithheld).
+		status = StatusRefunded
 	}
 	if accepted == o.RefundedMinor && status == o.Status {
 		return o, nil
