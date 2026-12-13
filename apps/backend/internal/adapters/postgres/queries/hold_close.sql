@@ -10,10 +10,13 @@
 -- to hold.close_payment until that hard limit. A hold of the click with an
 -- open attempt of a page-closing provider ($3) whose page_expires_at was never
 -- recorded is left to it too, up to expires_at + the longest page of its
--- policy (at least $4 seconds) + grace. A hold of the click with a checkout
--- in manual_review or a succeeded payment attempt is never a candidate (same
--- guard as holdclose's Release). A row of the old path is a candidate
--- exactly as before.
+-- policy (at least $4 seconds) + grace. A reservation whose checkout owns its
+-- places (completed, or manual_review with a payment attempt in flight or
+-- succeeded; the processor's checkoutOwnsHold re-checks it under lock) is
+-- never a candidate, and neither is a hold of the click with a checkout in
+-- manual_review or a succeeded payment attempt (same guard as holdclose's
+-- Release). These rows are filtered BEFORE the LIMIT, so they cannot fill
+-- every batch and keep later rows from being expired.
 SELECT r.id, r.org_id, r.channel_id, r.session_id, r.tier_id, r.user_id, r.quantity, r.state,
        r.expires_at, r.created_at, r.updated_at, r.cancelled_at, r.converted_at, r.expired_at
 FROM   reservations r
@@ -42,17 +45,21 @@ WHERE  r.state IN ('draft', 'active')
                            + make_interval(secs => $2::float8) > now())
                   )
        )
-  AND  NOT (
-           r.hold_token_hash IS NOT NULL
-       AND EXISTS (
-               SELECT 1
-               FROM   checkout_sessions cs
-               WHERE  cs.reservation_id = r.id
-                 AND  (cs.state = 'manual_review'
-                       OR EXISTS (SELECT 1 FROM payment_intents pi
-                                  WHERE  pi.checkout_session_id = cs.id
-                                    AND  pi.state = 'succeeded'))
-           )
+  AND  NOT EXISTS (
+           SELECT 1
+           FROM   checkout_sessions cs
+           WHERE  cs.reservation_id = r.id
+             AND  (cs.state = 'completed'
+                   OR (cs.state = 'manual_review'
+                       AND EXISTS (SELECT 1 FROM payment_intents pi
+                                   WHERE  pi.checkout_session_id = cs.id
+                                     AND  pi.state IN ('created', 'requires_action', 'processing',
+                                                       'authorized', 'succeeded', 'manual_review')))
+                   OR (r.hold_token_hash IS NOT NULL
+                       AND (cs.state = 'manual_review'
+                            OR EXISTS (SELECT 1 FROM payment_intents pi
+                                       WHERE  pi.checkout_session_id = cs.id
+                                         AND  pi.state = 'succeeded'))))
        )
 ORDER BY r.expires_at ASC
 LIMIT  $1

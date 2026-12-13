@@ -74,7 +74,9 @@ func TestCompatBil24_PayOrder_AfterSweepExpiredTheHoldIsRefused(t *testing.T) {
 	if got := pwReservationState(t, st, reservationID); got != "expired" {
 		t.Fatalf("reservation after the sweep = %s, want expired", got)
 	}
-	t.Logf("checkout after the sweep = %s", t20CheckoutState(t, st, checkoutID))
+	if got := t20CheckoutState(t, st, checkoutID); got != "expired" {
+		t.Fatalf("checkout after the sweep = %s, want expired", got)
+	}
 
 	t20AssertRefused(t, st, pwPay(t, base, st, sess, user, strconv.FormatInt(systemID, 10)), orderID)
 }

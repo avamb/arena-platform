@@ -332,6 +332,8 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 // checkoutOwnsHold names the state of a locked checkout of the reservation
 // that owns its places: "completed", or "manual_review" when one of its
 // payment attempts is still in flight or succeeded. Empty when none does.
+// GetExpiredReservationsHoldAware filters the same rows out before its
+// LIMIT; this is the re-check under the row locks. Keep the two in step.
 func checkoutOwnsHold(ctx context.Context, tx pgx.Tx, reservationID uuid.UUID, checkouts []gen.LockedCheckoutOfHold) (string, error) {
 	review := false
 	for _, c := range checkouts {

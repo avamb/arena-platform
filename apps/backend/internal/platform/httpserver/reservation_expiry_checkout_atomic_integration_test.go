@@ -256,3 +256,84 @@ func TestReservationExpiry_CheckoutOwnsTheHold(t *testing.T) {
 		})
 	}
 }
+
+// A reservation whose checkout owns the hold is filtered out of the sweep's
+// poll before its LIMIT: with a batch of one, a protected row that is the
+// oldest expired one must not be picked again and again while a later
+// expired hold waits behind it.
+func TestReservationExpiry_ProtectedRowsDoNotFillTheBatch(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	q := gen.New(pool)
+
+	fp, doneP := lateFixture(t, ctx, pool, "t20p")
+	defer doneP()
+	srvP := allpayServer(t, pool, newStubAllPayServer(t, fp))
+	protected := uuid.MustParse(lateStartCheckout(t, srvP, fp, nil).CheckoutSession.ID)
+
+	fo, doneO := lateFixture(t, ctx, pool, "t20o")
+	defer doneO()
+	srvO := allpayServer(t, pool, newStubAllPayServer(t, fo))
+	open := uuid.MustParse(lateStartCheckout(t, srvO, fo, nil).CheckoutSession.ID)
+
+	// The protected hold: manual_review with a payment in flight, expired
+	// long before anything else in the database.
+	if _, err := pool.Exec(ctx, `UPDATE checkout_sessions SET state = 'manual_review' WHERE id = $1`, protected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE payment_intents SET state = 'created' WHERE checkout_session_id = $1`, protected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE reservations SET expires_at = now() - interval '20 years'
+		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, protected); err != nil {
+		t.Fatal(err)
+	}
+	// The ordinary hold, expired a minute ago.
+	if _, err := pool.Exec(ctx, `UPDATE reservations SET expires_at = now() - interval '1 minute'
+		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, open); err != nil {
+		t.Fatal(err)
+	}
+
+	stateOf := func(csID uuid.UUID) (cs, res string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT cs.state, r.state FROM checkout_sessions cs
+			JOIN reservations r ON r.id = cs.reservation_id WHERE cs.id = $1`, csID).Scan(&cs, &res); err != nil {
+			t.Fatalf("states: %v", err)
+		}
+		return cs, res
+	}
+
+	proc := hcheckout.NewReservationProcessor(pool, q, logger).WithCheckoutQueries(q)
+	// Batches of one. Other expired rows left in a shared database are
+	// worked off one per pass; the protected row must never take the slot.
+	passes := 0
+	for ; passes < 500; passes++ {
+		if _, res := stateOf(open); res == "expired" {
+			break
+		}
+		n, err := proc.ProcessExpiredReservations(ctx, 1)
+		if err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	cs, res := stateOf(open)
+	t.Logf("after %d passes: open checkout=%s reservation=%s", passes, cs, res)
+	if cs != "expired" || res != "expired" {
+		t.Errorf("open hold checkout=%s reservation=%s; want expired/expired (a protected row starved the batch)", cs, res)
+	}
+	if held := heldOf(t, ctx, pool, fo.sessionID); held != 0 {
+		t.Errorf("open hold still holds %d places; want 0", held)
+	}
+
+	cs, res = stateOf(protected)
+	if cs != "manual_review" || res == "expired" {
+		t.Errorf("protected hold checkout=%s reservation=%s; want manual_review, not expired", cs, res)
+	}
+	if held := heldOf(t, ctx, pool, fp.sessionID); held != 2 {
+		t.Errorf("protected hold holds %d places; want 2", held)
+	}
+}
