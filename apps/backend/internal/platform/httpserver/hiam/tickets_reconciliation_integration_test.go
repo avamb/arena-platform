@@ -202,6 +202,32 @@ func TestAdminTickets_Reconciliation_EventAndSessionFilters(t *testing.T) {
 		t.Error("other event's filter leaked the first event's ticket")
 	}
 
+	// review_hold=true lists only the tickets parked for review.
+	heldID := uuid.New()
+	mustExec(`INSERT INTO tickets (id, session_id, checkout_session_id, tier_id, status, issued_at, ordinal, review_hold, review_hold_reason)
+		VALUES ($1, $2, $3, $4, 'active', NOW(), 2, TRUE, 'needs review')`,
+		heldID, sessionID, csID, tierID)
+	respAll := doList("event_id=" + eventID.String())
+	if n := len(respAll["tickets"].([]any)); n != 2 {
+		t.Fatalf("without review_hold: got %d tickets, want 2", n)
+	}
+	respHeld := doList("event_id=" + eventID.String() + "&review_hold=true")
+	ticketsHeld, _ := respHeld["tickets"].([]any)
+	if len(ticketsHeld) != 1 {
+		t.Fatalf("review_hold=true: got %d tickets, want 1: %+v", len(ticketsHeld), respHeld)
+	}
+	rowHeld, _ := ticketsHeld[0].(map[string]any)
+	if rowHeld["id"] != heldID.String() || rowHeld["review_hold"] != true || rowHeld["review_hold_reason"] != "needs review" {
+		t.Errorf("review_hold=true row: %+v", rowHeld)
+	}
+	badHold := httptest.NewRequest(http.MethodGet, "/v1/admin/tickets?review_hold=maybe", nil)
+	badHold.Header.Set("X-Admin-Reason", "reconciliation test")
+	badHoldRec := httptest.NewRecorder()
+	h.HandleSuperadminListTickets(badHoldRec, badHold)
+	if badHoldRec.Code != http.StatusBadRequest {
+		t.Errorf("review_hold=maybe: status = %d, want 400", badHoldRec.Code)
+	}
+
 	// Malformed event_id is a 400, not a 500 or a silently-ignored filter.
 	badReq := httptest.NewRequest(http.MethodGet, "/v1/admin/tickets?event_id=not-a-uuid", nil)
 	badReq.Header.Set("X-Admin-Reason", "reconciliation test")

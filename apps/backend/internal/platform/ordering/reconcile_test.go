@@ -271,3 +271,42 @@ func TestReconcileLines_RejectsNegativeQuantity(t *testing.T) {
 		t.Fatal("want an error for a negative quantity")
 	}
 }
+
+// With Replace wired, the drop and the add go to it together, once, and the
+// separate mutators are not called: one transaction, so a refusal leaves the
+// hold as it was. Its failure on a cart that adds is ErrCapacityUnavailable
+// and still carries the mutator's own error.
+func TestReconcileLines_ReplaceDoesDropAndAddInOneCall(t *testing.T) {
+	resID := uuid.New()
+	out, in := uuid.New(), uuid.New()
+	f := heldStore(resID, gen.ReservationGAItemRow{TierID: out, Quantity: 2, UnitPrice: 1000})
+	m := &recordingMutators{}
+	muts := m.mutators()
+	var calls int
+	var drop, add []TierQuantity
+	refusal := errors.New("refused")
+	muts.Replace = func(_ context.Context, _ uuid.UUID, d, a []TierQuantity) error {
+		calls++
+		drop, add = d, a
+		return nil
+	}
+	if _, err := ReconcileLines(context.Background(), f, muts, ReconcileInput{
+		ReservationID: resID, Lines: []Line{{TierID: in, Quantity: 1}},
+	}); err != nil {
+		t.Fatalf("ReconcileLines: %v", err)
+	}
+	if calls != 1 || len(m.callOrder) != 0 {
+		t.Fatalf("replace calls = %d, separate calls = %v", calls, m.callOrder)
+	}
+	if len(drop) != 1 || drop[0] != (TierQuantity{TierID: out, Quantity: 2}) || len(add) != 1 || add[0] != (TierQuantity{TierID: in, Quantity: 1}) {
+		t.Fatalf("drop %v add %v", drop, add)
+	}
+
+	muts.Replace = func(context.Context, uuid.UUID, []TierQuantity, []TierQuantity) error { return refusal }
+	_, err := ReconcileLines(context.Background(), f, muts, ReconcileInput{
+		ReservationID: resID, Lines: []Line{{TierID: in, Quantity: 1}},
+	})
+	if !errors.Is(err, ErrCapacityUnavailable) || !errors.Is(err, refusal) {
+		t.Fatalf("err = %v, want ErrCapacityUnavailable wrapping the refusal", err)
+	}
+}

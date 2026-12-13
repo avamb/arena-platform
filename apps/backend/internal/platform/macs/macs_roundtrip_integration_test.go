@@ -325,7 +325,7 @@ func TestMACS_CancelEnqueuesExactlyOne_OutboxEvent(t *testing.T) {
 	f := seedRoundtripFixture(t, pool, recv)
 
 	// Insert a v1.ticket.cancelled outbox event (simulating what
-	// PublishTicketCancelledEvent does after HandleCancelTicket commits).
+	// AppendTicketCancelledEventTx writes in the cancellation transaction).
 	const insertSQL = `
 		INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, occurred_at)
 		VALUES ('ticket', $1, 'v1.ticket.cancelled',

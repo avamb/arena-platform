@@ -13,9 +13,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 )
@@ -247,10 +250,13 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 			"max_attempts", maxSendAttempts,
 			"error", lastErr.Error(),
 		)
+		if errors.Is(lastErr, ErrPermanent) {
+			return fmt.Errorf("opsalert: Telegram send refused: %w", lastErr)
+		}
 	}
 
 	// Never log n.botToken — only the fact that delivery failed and why.
-	n.logger.Error("opsalert: Telegram send failed after retries; message dropped",
+	n.logger.Error("opsalert: Telegram send failed after retries; message not delivered",
 		"attempts", maxSendAttempts,
 		"error", lastErr.Error(),
 	)
@@ -263,21 +269,67 @@ func (n *TelegramNotifier) SendConfirmed(ctx context.Context, text string) error
 func (n *TelegramNotifier) attemptSend(ctx context.Context, url string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return fmt.Errorf("build request: %w", stripURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := n.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("do request: %w", err)
+		return fmt.Errorf("do request: %w", stripURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("telegram responded with status %d", resp.StatusCode)
+		desc := errorDescription(resp.Body)
+		err := fmt.Errorf("telegram responded with status %d: %s", resp.StatusCode, desc)
+		if resp.StatusCode == http.StatusBadRequest && isContentError(desc) {
+			return fmt.Errorf("%w: %w", ErrPermanent, err)
+		}
+		return err
 	}
 	return nil
 }
+
+// ErrPermanent marks a message whose text Telegram rejects, so repeating it
+// cannot help. A refusal of access (bad token, bot removed or blocked, chat
+// unavailable) is NOT permanent: the message is deliverable once access
+// returns. SendConfirmed returns it wrapped; test with errors.Is.
+var ErrPermanent = errors.New("opsalert: Telegram refused the message for good")
+
+// contentErrors are the Bot API descriptions that blame the text itself. An
+// unknown description is treated as temporary: resending is safer than losing.
+var contentErrors = []string{
+	"message is too long",
+	"message text is empty",
+	"text must be non-empty",
+	"can't parse entities",
+	"must be encoded in utf-8",
+}
+
+func isContentError(description string) bool {
+	d := strings.ToLower(description)
+	for _, s := range contentErrors {
+		if strings.Contains(d, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// errorDescription reads the "description" of a Bot API error body; it is
+// empty when there is none.
+func errorDescription(body io.Reader) string {
+	var reply struct {
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, maxErrorBody)).Decode(&reply); err != nil {
+		return ""
+	}
+	return reply.Description
+}
+
+// maxErrorBody bounds how much of an error reply is read.
+const maxErrorBody = 4 << 10
 
 // truncate cuts s to at most max runes, appending truncationMarker when it
 // had to cut (the marker itself counts toward max so the result never
@@ -313,3 +365,14 @@ var (
 	_ Notifier = (*TelegramNotifier)(nil)
 	_ Notifier = (*noopNotifier)(nil)
 )
+
+// stripURL returns the error a *url.Error wraps, without its URL: the
+// request URL carries the bot token in its path, and net/http puts the whole
+// URL into the text of every transport error.
+func stripURL(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+	return err
+}

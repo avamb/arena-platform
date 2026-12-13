@@ -1,6 +1,8 @@
 package refunds
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -34,5 +36,31 @@ func TestBudgetPredicate_HandCopiesMatchTheEngine(t *testing.T) {
 		if !strings.Contains(want, part) {
 			t.Errorf("countsAgainstBudgetSQL lacks %q", part)
 		}
+	}
+}
+
+// The flat routes' payment sum (gen.SumNonFailedRefundsByIntent, written by
+// hand) must add the external refunds of the payment's order with the same
+// text the engine adds (task 19), and so must the queue's retry verdict.
+func TestBudgetPredicate_ExternalRefundsCountAgainstThePayment(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "adapters", "postgres", "gen", "refunds.sql.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	start := strings.Index(src, "const sumNonFailedRefundsByIntent")
+	if start < 0 {
+		t.Fatal("gen.SumNonFailedRefundsByIntent not found")
+	}
+	end := strings.Index(src[start:], "`\n")
+	query := normalizePredicate(src[start:start+end], "")
+	if want := normalizePredicate(externalOnPaymentSQL("$1"), ""); !strings.Contains(query, want) {
+		t.Errorf("gen.SumNonFailedRefundsByIntent does not add the external refunds:\n got %s\nwant it to contain %s", query, want)
+	}
+	if want := normalizePredicate(countsAgainstBudgetSQL, ""); !strings.Contains(query, want) {
+		t.Errorf("gen.SumNonFailedRefundsByIntent drifted from countsAgainstBudgetSQL:\n got %s", query)
+	}
+	if !strings.Contains(normalizePredicate(retryBlockedColumn, ""), normalizePredicate(externalOnPaymentListSQL, "")) {
+		t.Error("list.go retryBlockedColumn does not add the external refunds of the payment")
 	}
 }

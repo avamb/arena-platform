@@ -98,6 +98,7 @@ func baseRow() orderexport.Row {
 		SoldPrice:         1500,
 		PromoCodeName:     nil,
 		VenueTimezone:     nil,
+		TierAdmits:        true,
 	}
 }
 

@@ -53,6 +53,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
@@ -522,8 +523,8 @@ func TestCompatBil24_508_WPReceiverRoundTrip(t *testing.T) {
 	recv.Reset()
 
 	cancelledTicket := ticketIDs[0]
-	publishCancelled := func(cancelCtx context.Context, ticket gen.TicketRow, reason, refundMode string) {
-		_, dbErr := pool.Exec(cancelCtx, `
+	publishCancelled := func(cancelCtx context.Context, tx pgx.Tx, ticket gen.TicketRow, reason, refundMode string) error {
+		_, dbErr := tx.Exec(cancelCtx, `
 			INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, occurred_at)
 			VALUES ('ticket', $1::text, $2,
 				jsonb_build_object(
@@ -538,6 +539,7 @@ func TestCompatBil24_508_WPReceiverRoundTrip(t *testing.T) {
 		if dbErr != nil {
 			t.Errorf("publishCancelled: insert outbox_events: %v", dbErr)
 		}
+		return dbErr
 	}
 
 	genQ := gen.New(pool)
