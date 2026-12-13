@@ -1,24 +1,50 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ApiError } from '../api.js';
-import { cancelOrderOnLeave, cancelUnpaidOrder } from './leavePayment.js';
+import { cancelUnpaidOrder, leavePaymentScreen } from './leavePayment.js';
 
-describe('leaving a reopened payment with no hold', () => {
-  it('cancels the order on the server (no keep_hold) and goes to the picker', async () => {
-    const cancel = vi.fn().mockResolvedValue({ status: 'cancelled', cancelled: true });
-    expect(await cancelOrderOnLeave('tok1', '/api', cancel)).toBe('picker');
-    expect(cancel).toHaveBeenCalledWith('tok1', '/api', { keepalive: true });
-  });
-  it('a paid order is never cancelled: its status is shown', async () => {
-    const cancel = vi.fn().mockResolvedValue({ status: 'paid', cancelled: false });
-    expect(await cancelOrderOnLeave('tok1', '', cancel)).toBe('status');
-  });
-  it('payment in progress (409) shows the status', async () => {
-    const cancel = vi.fn().mockRejectedValue(new ApiError('x', { status: 409, code: 'checkout.payment_in_progress' }));
-    expect(await cancelOrderOnLeave('tok1', '', cancel)).toBe('status');
-  });
-  it('a network failure still lets the buyer out', async () => {
-    const cancel = vi.fn().mockRejectedValue(new Error('offline'));
-    expect(await cancelOrderOnLeave('tok1', '', cancel)).toBe('picker');
+function handlers() {
+  return { cancelled: vi.fn(), status: vi.fn(), stay: vi.fn() };
+}
+
+describe('"Back" from the payment screen, with and without a hold', () => {
+  for (const keepHold of [true, false]) {
+    const label = keepHold ? 'with a hold' : 'without a hold';
+    it(`${label}: the picker only after the answer "cancelled"`, async () => {
+      const on = handlers();
+      const cancel = vi.fn().mockResolvedValue({ status: 'cancelled', cancelled: true });
+      expect(await leavePaymentScreen('tok1', '/api', keepHold, () => true, on, cancel)).toBe('cancelled');
+      expect(cancel).toHaveBeenCalledWith('tok1', '/api', keepHold ? { keepalive: true, keepHold: true } : { keepalive: true });
+      expect(on.cancelled).toHaveBeenCalledTimes(1);
+      expect(on.status).not.toHaveBeenCalled();
+      expect(on.stay).not.toHaveBeenCalled();
+    });
+    it(`${label}: "paid" shows the status, never the picker`, async () => {
+      const on = handlers();
+      await leavePaymentScreen('tok1', '', keepHold, () => true, on, vi.fn().mockResolvedValue({ status: 'paid', cancelled: false }));
+      expect(on.status).toHaveBeenCalledTimes(1);
+      expect(on.cancelled).not.toHaveBeenCalled();
+    });
+    it(`${label}: 409 keeps the order and says the payment page is open`, async () => {
+      const on = handlers();
+      const busy = vi.fn().mockRejectedValue(new ApiError('x', { status: 409, code: 'checkout.payment_in_progress' }));
+      await leavePaymentScreen('tok1', '', keepHold, () => true, on, busy);
+      expect(on.stay).toHaveBeenCalledWith('in_progress');
+      expect(on.cancelled).not.toHaveBeenCalled();
+      expect(on.status).not.toHaveBeenCalled();
+    });
+    it(`${label}: a network error keeps the order and says so`, async () => {
+      const on = handlers();
+      await leavePaymentScreen('tok1', '', keepHold, () => true, on, vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+      expect(on.stay).toHaveBeenCalledWith('error');
+      expect(on.cancelled).not.toHaveBeenCalled();
+    });
+  }
+  it('an answer for an order that is no longer this screen\'s does nothing', async () => {
+    const on = handlers();
+    await leavePaymentScreen('tok1', '', false, () => false, on, vi.fn().mockResolvedValue({ status: 'cancelled' }));
+    expect(on.cancelled).not.toHaveBeenCalled();
+    expect(on.status).not.toHaveBeenCalled();
+    expect(on.stay).not.toHaveBeenCalled();
   });
 });
 

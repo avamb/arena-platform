@@ -183,6 +183,15 @@ describe('storage helpers', () => {
     expect(restoreDurableCheckoutToken('f', 'e', null)).toBeNull();
   });
 
+  it('clearDurableCheckoutToken with a token removes only that order\'s copy', () => {
+    saveDurableCheckoutToken('tok-other-tab', 'f', 'event-a', storage, 0);
+    clearDurableCheckoutToken('f', 'event-a', storage, 'tok-mine');
+    expect(restoreDurableCheckoutToken('f', 'event-a', storage, 0)).toBe('tok-other-tab');
+    clearDurableCheckoutToken('f', 'event-a', storage, 'tok-other-tab');
+    expect(restoreDurableCheckoutToken('f', 'event-a', storage, 0)).toBeNull();
+    expect(() => clearDurableCheckoutToken('f', 'event-a', storage, 'tok-mine')).not.toThrow();
+  });
+
   it('restoreCheckoutToken returns null when nothing is stored', () => {
     expect(restoreCheckoutToken(storage)).toBeNull();
   });

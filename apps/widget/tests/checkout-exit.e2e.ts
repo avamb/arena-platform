@@ -25,7 +25,8 @@ const TIER_ID = 'tier-exit-standard';
 const STORAGE_KEY = `arena_checkout_token:${SESSION_ID}`;
 /** The closed-tab copy in localStorage: feed token AND scope. */
 const DURABLE_KEY = `arena_checkout_token:durable:${FEED_TOKEN}:${SESSION_ID}`;
-const HOSTED = 'http://localhost:4173/fake-hosted-pay';
+/** On the demo server's own port, so localStorage reads below see the widget's origin. */
+const HOSTED = `http://localhost:${process.env['WIDGET_E2E_PORT'] ?? '4173'}/fake-hosted-pay`;
 const DEMO = '/demo/checkout-exit.html';
 
 function eventSummary(): Record<string, unknown> {
@@ -91,6 +92,12 @@ interface Platform {
   cancelCalls: string[];
   /** The cancel answers 409 checkout.payment_in_progress. */
   cancelRefused: boolean;
+  /** The cancel answers "paid" (the order was paid after all). */
+  cancelPaid: boolean;
+  /** The cancel never reaches the platform (network error). */
+  cancelOffline: boolean;
+  /** A status read with ?include=payment re-supplies the embedded payment block. */
+  resumePayment: boolean;
   starts: number;
 }
 
@@ -99,7 +106,17 @@ interface Platform {
  * embedded payment block (`elements`) or a hosted page redirect (`hosted`).
  */
 async function mockPlatform(target: Page | BrowserContext, start: 'elements' | 'hosted', token: string): Promise<Platform> {
-  const p: Platform = { status: new Map(), statusCalls: [], hostedCalls: 0, cancelCalls: [], cancelRefused: false, starts: 0 };
+  const p: Platform = {
+    status: new Map(),
+    statusCalls: [],
+    hostedCalls: 0,
+    cancelCalls: [],
+    cancelRefused: false,
+    cancelPaid: false,
+    cancelOffline: false,
+    resumePayment: false,
+    starts: 0,
+  };
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   // Anything not mocked below answers 404 (fire-and-forget calls such as /paying).
   // (Not **/v1/**: the widget bundle itself is served from /dist/v1/.)
@@ -131,8 +148,17 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
     const t = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
     p.statusCalls.push(t);
     const s = p.status.get(t) ?? 'pending';
+    const withPayment = p.resumePayment && s === 'pending' && route.request().url().includes('include=payment');
     return route.fulfill(
       json({
+        ...(withPayment
+          ? {
+              payment: { provider: 'stripe', mode: 'elements', client_secret: 'cs_test_fake_secret', publishable_key: 'pk_test_fake' },
+              payment_expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
+              total: 2500,
+              currency: 'EUR',
+            }
+          : {}),
         status: s,
         checkout_token: t,
         checkout_session_id: `cs-${t}`,
@@ -151,6 +177,11 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
   await target.route(/\/v1\/public\/checkout\/[^/]+\/cancel$/, (route) => {
     const t = decodeURIComponent(route.request().url().split('/').slice(-2)[0] ?? '');
     p.cancelCalls.push(t);
+    if (p.cancelOffline) return route.abort('internetdisconnected');
+    if (p.cancelPaid) {
+      p.status.set(t, 'paid');
+      return route.fulfill(json({ checkout_token: t, status: 'paid', cancelled: false }));
+    }
     if (p.cancelRefused) {
       // A Stripe hosted page that is still open: the server cannot expire it.
       return route.fulfill(
@@ -244,6 +275,21 @@ async function choseOneTicketAndPay(page: Page): Promise<void> {
   await sheet.locator('.cta-btn').click();
   await sheet.locator('input[type="email"]').fill('buyer@example.com');
   await sheet.locator('button[type="submit"]').click();
+}
+
+/**
+ * The buyer started an embedded payment, then reloaded the page: the payment
+ * screen comes back for the stored order, with no cart and no hold in this tab.
+ */
+async function reopenedPayment(page: Page, token: string): Promise<Platform> {
+  await page.addInitScript(fakeStripe);
+  const p = await mockPlatform(page, 'elements', token);
+  p.resumePayment = true;
+  await choseOneTicketAndPay(page);
+  await expect(page.getByTestId('payment-screen')).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(page.getByTestId('payment-back')).toBeVisible({ timeout: 15_000 });
+  return p;
 }
 
 const pixel5 = (() => {
@@ -346,6 +392,69 @@ for (const [label, device] of [
       await unpaid.getByTestId('choose-other-seats').click();
       await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
       expect(p.cancelCalls).toEqual(['ck-busy', 'ck-busy']);
+    });
+
+    test('Back from a reopened payment (no hold): the picker only after "cancelled"; another tab\'s order stays stored', async ({ page }) => {
+      const p = await reopenedPayment(page, 'ck-pay-back');
+      // Another tab of the page has stored its own order since.
+      const otherTab = JSON.stringify({ token: 'ck-other-tab', saved_at: Date.now() });
+      await page.evaluate(([k, v]) => localStorage.setItem(k, v), [DURABLE_KEY, otherTab] as const);
+
+      await page.getByTestId('payment-back').click();
+      const widget = page.locator('#widget-exit');
+      await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
+      expect(p.cancelCalls).toEqual(['ck-pay-back']);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBeNull();
+      expect(await page.evaluate((k) => localStorage.getItem(k), DURABLE_KEY)).toBe(otherTab);
+    });
+
+    test('Back from a reopened payment clears the shared copy when it is this order\'s', async ({ page }) => {
+      await reopenedPayment(page, 'ck-pay-own');
+      expect(await page.evaluate((k) => localStorage.getItem(k), DURABLE_KEY)).toContain('ck-pay-own');
+      await page.getByTestId('payment-back').click();
+      await expect(page.locator('#widget-exit').getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
+      expect(await page.evaluate((k) => localStorage.getItem(k), DURABLE_KEY)).toBeNull();
+    });
+
+    test('Back from a reopened payment answered "paid" shows the status, never the picker', async ({ page }) => {
+      const p = await reopenedPayment(page, 'ck-pay-paid');
+      p.cancelPaid = true;
+      await page.getByTestId('payment-back').click();
+      const widget = page.locator('#widget-exit');
+      await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 15_000 });
+      await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      expect(p.cancelCalls).toEqual(['ck-pay-paid']);
+    });
+
+    test('Back from a reopened payment refused with 409 keeps the order and says why', async ({ page }) => {
+      const p = await reopenedPayment(page, 'ck-pay-busy');
+      p.cancelRefused = true;
+      await page.getByTestId('payment-back').click();
+      await expect(page.getByTestId('payment-back-error')).toHaveText(
+        'The payment page of this order is still open. Finish the payment there, or wait until it closes and try again.',
+      );
+      await expect(page.getByTestId('payment-screen')).toBeVisible();
+      await expect(page.locator('#widget-exit').getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      expect(p.cancelCalls).toEqual(['ck-pay-busy']);
+      const kept = await page.evaluate(([s, d]) => [sessionStorage.getItem(s), localStorage.getItem(d)], [STORAGE_KEY, DURABLE_KEY] as const);
+      expect(kept[0]).toBe('ck-pay-busy');
+      expect(kept[1]).toContain('ck-pay-busy');
+    });
+
+    test('Back from a reopened payment on a network error keeps the order and says so', async ({ page }) => {
+      const p = await reopenedPayment(page, 'ck-pay-offline');
+      p.cancelOffline = true;
+      await page.getByTestId('payment-back').click();
+      await expect(page.getByTestId('payment-back-error')).toHaveText('Something went wrong. Please try again.');
+      await expect(page.getByTestId('payment-screen')).toBeVisible();
+      await expect(page.locator('#widget-exit').getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      expect(p.cancelCalls).toEqual(['ck-pay-offline']);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-pay-offline');
+
+      // The platform is reachable again: the same Back now lets the buyer out.
+      p.cancelOffline = false;
+      await page.getByTestId('payment-back').click();
+      await expect(page.locator('#widget-exit').getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
     });
 
     test('a return through the cancel arrow turns into "not paid yet", and a late payment still shows paid', async ({ page }) => {

@@ -52,7 +52,8 @@ describe('seated legend names the service fee', () => {
   it('all five locales have the line', () => {
     for (const l of ['en', 'ru', 'cs', 'he', 'es'] as const) expect(CHECKOUT_I18N[l].legend_fee_note).toContain('{pct}');
   });
-  it('the back from payment without a hold cancels the order', () => {
-    expect(widgetSource).toContain('cancelOrderOnLeave(leaving, resolvedApiBase)');
+  it('the back from payment without a hold cancels the order, read strictly', () => {
+    expect(widgetSource).toContain('leavePayment(leaving, !!holdView.holdToken, backToPicker)');
+    expect(widgetSource).not.toContain('cancelOrderOnLeave');
   });
 });

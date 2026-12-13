@@ -1,32 +1,16 @@
 /**
- * Leaving a reopened payment screen that has no cart in this tab and no seat
- * hold: the open order must go on the server too, or it stays pending and
- * keeps the places until its window ends. The cancel route is safe for an
- * order that was paid after all (it answers "paid" and cancels nothing) and
- * refuses with 409 while a payment is in progress.
+ * Leaving an unpaid order (the payment screen's "Back", the not-paid-yet
+ * view's "Cancel and choose seats"). The cancel route is safe for an order
+ * that was paid after all (it answers "paid" and cancels nothing) and refuses
+ * with 409 while a payment is in progress.
  */
 import { ApiError, postCheckoutCancel, type CheckoutCancelResponse } from '../api.js';
 
-/** `picker`: the order is closed, go back to choosing. `status`: it is paid or being paid, show its status. */
-export type LeavePaymentOutcome = 'picker' | 'status';
-
-export async function cancelOrderOnLeave(
-  checkoutToken: string,
-  apiBase: string,
-  cancel: (
-    token: string,
-    base: string,
-    opts: { keepalive?: boolean; keepHold?: boolean },
-  ) => Promise<CheckoutCancelResponse | null> = postCheckoutCancel,
-): Promise<LeavePaymentOutcome> {
-  try {
-    const res = await cancel(checkoutToken, apiBase, { keepalive: true });
-    return res?.status === 'paid' ? 'status' : 'picker';
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 409) return 'status';
-    return 'picker';
-  }
-}
+type CancelFn = (
+  token: string,
+  base: string,
+  opts: { keepalive?: boolean; keepHold?: boolean },
+) => Promise<CheckoutCancelResponse | null>;
 
 /**
  * What a cancel of an unpaid order answered, read strictly:
@@ -43,11 +27,7 @@ export async function cancelUnpaidOrder(
   checkoutToken: string,
   apiBase: string,
   keepHold: boolean,
-  cancel: (
-    token: string,
-    base: string,
-    opts: { keepalive?: boolean; keepHold?: boolean },
-  ) => Promise<CheckoutCancelResponse | null> = postCheckoutCancel,
+  cancel: CancelFn = postCheckoutCancel,
 ): Promise<CancelAnswer> {
   try {
     const res = await cancel(checkoutToken, apiBase, keepHold ? { keepalive: true, keepHold: true } : { keepalive: true });
@@ -57,4 +37,36 @@ export async function cancelUnpaidOrder(
     if (err instanceof ApiError && err.status === 409) return 'in_progress';
     return 'error';
   }
+}
+
+/** What the widget does on each answer of the payment screen's "Back". */
+export interface LeavePaymentHandlers {
+  /** The order is closed: choose again (the picker, or the contacts with a cart). */
+  cancelled(): void;
+  /** Paid or otherwise settled: show its status. */
+  status(): void;
+  /** 409 or a failure: the order and its token stay, the screen says why. */
+  stay(answer: 'in_progress' | 'error'): void;
+}
+
+/**
+ * "Back" from the payment screen, with or without a hold: the order is
+ * cancelled on the server and only its answer decides where the buyer goes.
+ * Nothing happens when `isCurrent()` says another order took this one's place
+ * while the cancel was on its way.
+ */
+export async function leavePaymentScreen(
+  checkoutToken: string,
+  apiBase: string,
+  keepHold: boolean,
+  isCurrent: () => boolean,
+  on: LeavePaymentHandlers,
+  cancel: CancelFn = postCheckoutCancel,
+): Promise<CancelAnswer> {
+  const answer = await cancelUnpaidOrder(checkoutToken, apiBase, keepHold, cancel);
+  if (!isCurrent()) return answer;
+  if (answer === 'cancelled') on.cancelled();
+  else if (answer === 'status') on.status();
+  else on.stay(answer);
+  return answer;
 }

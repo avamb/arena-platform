@@ -114,13 +114,32 @@ export function restoreDurableCheckoutToken(
   return null;
 }
 
+/**
+ * Removes the durable copy. With `onlyToken` the copy is removed only when it
+ * holds that token: the copy is shared by every tab of the page, so another
+ * tab may have stored its own order there since.
+ */
 export function clearDurableCheckoutToken(
   feed: string | null | undefined,
   scope?: string | null,
   storage: Storage | null = localStore(),
+  onlyToken?: string,
 ): void {
   if (!storage) return;
-  try { storage.removeItem(durableCheckoutTokenKey(feed, scope)); } catch { /* ignore */ }
+  const key = durableCheckoutTokenKey(feed, scope);
+  try {
+    if (onlyToken !== undefined) {
+      const raw = storage.getItem(key);
+      if (!raw) return;
+      let stored = '';
+      try {
+        const v = JSON.parse(raw) as { token?: unknown };
+        stored = typeof v?.token === 'string' ? v.token.trim() : '';
+      } catch { /* a broken entry belongs to nobody: keep it for restore to drop */ }
+      if (stored !== onlyToken) return;
+    }
+    storage.removeItem(key);
+  } catch { /* ignore */ }
 }
 
 /** True for a date the organizer cancelled: it stays listed but cannot be bought. */

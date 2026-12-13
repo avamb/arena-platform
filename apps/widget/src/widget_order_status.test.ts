@@ -72,31 +72,44 @@ describe('pending order that is not paid yet', () => {
   it('never on a status-only widget, and the pending status keeps being asked', () => {
     expect(widgetSource).toContain('unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}');
     expect(widgetSource).toContain('onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}');
-    expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*cancelOrderOnLeave\(leaving, resolvedApiBase\)/);
+    expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, hold !== null\)/);
     expect(widgetSource).toContain('PENDING_POLL_MS');
   });
 
   it('a token from a closed tab is resumed only while the order is pending', () => {
-    expect(widgetSource).toMatch(/function resumeFromOtherTab[\s\S]*s\.status === 'pending'[\s\S]*=== 404 \? 'drop' : 'keep'[\s\S]*clearDurableCheckoutToken\(normFeedToken, tokenScope\)/);
-    expect(widgetSource).toMatch(/function forgetCheckoutToken\(\): void \{[\s\S]*?clearDurableCheckoutToken\(normFeedToken, tokenScope\)/);
+    expect(widgetSource).toMatch(/function resumeFromOtherTab[\s\S]*s\.status === 'pending'[\s\S]*=== 404 \? 'drop' : 'keep'[\s\S]*clearDurableCheckoutToken\(normFeedToken, tokenScope, undefined, token\)/);
+  });
+
+  it('the shared copy is cleared only when it holds the order being forgotten', () => {
+    expect(widgetSource).toMatch(/function forgetCheckoutToken\(owner: string \| null\): void \{[\s\S]*?if \(owner\) clearDurableCheckoutToken\(normFeedToken, tokenScope, undefined, owner\)/);
+    // Every caller names its order.
+    expect(widgetSource).not.toContain('forgetCheckoutToken()');
+    expect(widgetSource).not.toMatch(/clearDurableCheckoutToken\(normFeedToken, tokenScope\)/);
   });
 
   it('a cancel goes back to the picker only on "cancelled", from the unpaid view and from the payment screen', () => {
     expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, hold !== null\)/);
-    expect(widgetSource).toMatch(/function backToCart[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, true\)[\s\S]*?answer === 'cancelled'\) handleRetry\(\)/);
     expect(widgetSource).toContain("answer === 'in_progress' ? t.unpaid_payment_open");
+    // The payment screen's Back: one strict path, with and without a hold.
+    const cart = widgetSource.slice(widgetSource.indexOf('function backToCart'), widgetSource.indexOf('function leavePayment'));
+    expect(cart).toContain('leavePayment(leaving, !!holdView.holdToken, backToPicker)');
+    expect(cart).not.toContain('cancelOrderOnLeave');
+    const leave = widgetSource.slice(widgetSource.indexOf('function leavePayment'), widgetSource.indexOf('function restartPayment'));
+    expect(leave).toContain('leavePaymentScreen(leaving, resolvedApiBase, keepHold, () => checkoutToken === leaving');
+    expect(leave).toMatch(/status: \(\) => \{[\s\S]*?void finishPayment\(\)/);
+    expect(leave).toContain("paymentBackError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic");
+    expect(widgetSource).toContain('data-testid="payment-back-error"');
     // Back to the contacts with a hold: the token is dropped only after "cancelled".
     const contacts = widgetSource.slice(
       widgetSource.indexOf('function backToContacts'),
       widgetSource.indexOf('function backToCart'),
     );
-    expect(contacts).toContain('cancelUnpaidOrder(leaving, resolvedApiBase, true)');
     expect(contacts).not.toContain('postCheckoutCancel');
-    const beforeAnswer = contacts.slice(0, contacts.indexOf("answer === 'cancelled'"));
-    expect(beforeAnswer).not.toContain('forgetCheckoutToken()');
-    expect(beforeAnswer).not.toContain('checkoutToken = null');
-    expect(contacts).toMatch(/answer === 'cancelled'\) \{[\s\S]*?forgetCheckoutToken\(\)[\s\S]*?cartSheetOpen = true/);
-    expect(contacts).toMatch(/answer === 'status'\) \{\s*void finishPayment\(\)/);
+    const beforeCall = contacts.slice(0, contacts.indexOf('leavePayment(leaving, true, () => {'));
+    expect(contacts).toContain('leavePayment(leaving, true, () => {');
+    expect(beforeCall).not.toContain('forgetCheckoutToken(');
+    expect(beforeCall).not.toContain('checkoutToken = null');
+    expect(contacts).toMatch(/leavePayment\(leaving, true, \(\) => \{[\s\S]*?forgetCheckoutToken\(leaving\)[\s\S]*?cartSheetOpen = true/);
     expect(widgetSource).toContain('announceOnce(`paid:${token}`)');
   });
 

@@ -56,7 +56,7 @@
     type CheckoutErrorChange,
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
-  import { cancelOrderOnLeave, cancelUnpaidOrder } from './lib/leavePayment.js';
+  import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
@@ -243,9 +243,15 @@
     saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
 
-  function forgetCheckoutToken(): void {
+  /**
+   * @param owner The order being forgotten. The localStorage copy is shared
+   *              by every tab of the page, so it goes only while it still
+   *              holds this order (another tab may have stored its own since);
+   *              with no order nothing is taken from it.
+   */
+  function forgetCheckoutToken(owner: string | null): void {
     clearCheckoutToken(undefined, tokenScope);
-    clearDurableCheckoutToken(normFeedToken, tokenScope);
+    if (owner) clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, owner);
   }
   const hasToken = $derived(normFeedToken !== '');
   const dir = $derived(isRtlLocale(normLocale) ? 'rtl' : 'ltr');
@@ -545,6 +551,7 @@
     paymentBlock = null;
     paymentAwaitReturn = false;
     payingNotice = false;
+    paymentBackError = null;
   }
   let orderActionLoading = $state(false);
   let orderActionError = $state<string | null>(null);
@@ -787,6 +794,9 @@
   let holdNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   // "Payment in progress" was sent to the platform: the screen says so.
   let payingNotice = $state(false);
+  /** Why the payment screen's "Back" did not leave (409 or a failure). */
+  let paymentBackError = $state<string | null>(null);
+  let paymentBackBusy = $state(false);
   let nowMs = $state(Date.now());
   // Rendered seat map: refresh the statuses now, light the nearest free seats.
   let seatMap = $state<{ refreshStatuses(): Promise<void>; highlightNearest(seatKey: string): number; collapse(): void } | null>(null);
@@ -1724,7 +1734,7 @@
       // a second master class (first production events, 2026-09-20). The
       // return page itself keeps working: its token is in the URL.
       if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled') {
-        forgetCheckoutToken();
+        forgetCheckoutToken(token);
       }
       if (status === 'paid') {
         // The hold became the order: its key is of no use any more.
@@ -1764,7 +1774,7 @@
         } catch (recoveryErr) {
           // Recovery also failed — clear token, set visible error, fall back
           // to normal init so the user can start a fresh checkout.
-          forgetCheckoutToken();
+          forgetCheckoutToken(token);
           checkoutToken = null;
           loadError = buyerErrorText(recoveryErr, normLocale, t.error_recovery);
           stage = 'selecting';
@@ -1777,7 +1787,7 @@
       }
       // 404 = token doesn't exist in the backend; clear and reset to normal init.
       if (apiErr?.status === 404) {
-        forgetCheckoutToken();
+        forgetCheckoutToken(token);
         checkoutToken = null;
         loadError = buyerErrorText(err, normLocale, t.error_order_status);
         stage = 'selecting';
@@ -1809,7 +1819,7 @@
     }
     loading = false;
     if (verdict !== 'pending') {
-      if (verdict === 'drop') clearDurableCheckoutToken(normFeedToken, tokenScope);
+      if (verdict === 'drop') clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, token);
       if (normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
       return;
     }
@@ -1980,21 +1990,16 @@
       // "continue" starts a new order on the same hold. Only on the server's
       // word: "cancelled" opens the contacts, a paid (or otherwise settled)
       // order shows its status, a 409 or a failure keeps the token and this
-      // screen.
+      // screen with a message.
       const hold = holdCtl;
-      void cancelUnpaidOrder(leaving, resolvedApiBase, true).then((answer) => {
-        if (checkoutToken !== leaving) return;
-        if (answer === 'cancelled') {
-          clearPaymentBlock();
-          checkoutError = null;
-          forgetCheckoutToken();
-          checkoutToken = null;
-          void hold?.refresh();
-          stage = 'selecting';
-          cartSheetOpen = true;
-        } else if (answer === 'status') {
-          void finishPayment();
-        }
+      leavePayment(leaving, true, () => {
+        clearPaymentBlock();
+        checkoutError = null;
+        forgetCheckoutToken(leaving);
+        checkoutToken = null;
+        void hold?.refresh();
+        stage = 'selecting';
+        cartSheetOpen = true;
       });
       return;
     }
@@ -2016,27 +2021,43 @@
       return;
     }
     const leaving = checkoutToken;
-    if (leaving && holdView.holdToken) {
-      // The order goes, the seats stay in the hold, but only on the server's
-      // word: a paid order shows its status, a 409 (payment going through)
-      // keeps the token and this screen, and only "cancelled" goes back.
-      void cancelUnpaidOrder(leaving, resolvedApiBase, true).then((answer) => {
-        if (checkoutToken !== leaving) return;
-        if (answer === 'cancelled') handleRetry();
-        else if (answer === 'status') void finishPayment();
-      });
-      return;
-    } else if (leaving) {
-      // No hold to keep: the order itself must be closed on the server, never
-      // a paid one (the route answers "paid" and the status is shown instead).
-      void cancelOrderOnLeave(leaving, resolvedApiBase).then((outcome) => {
-        if (checkoutToken !== leaving) return;
-        if (outcome === 'status') void finishPayment();
-        else handleRetry();
-      });
+    if (leaving) {
+      // With a hold the order goes and the seats stay in it; without one the
+      // order itself is closed. Either way only on the server's word: a paid
+      // order shows its status, a 409 (payment going through) or a failure
+      // keeps the token and this screen with a message, and only "cancelled"
+      // goes back to the picker.
+      leavePayment(leaving, !!holdView.holdToken, backToPicker);
       return;
     }
+    backToPicker();
+  }
+
+  /** The picker again; a page reopened on a payment has not loaded the event yet. */
+  function backToPicker(): void {
     handleRetry();
+    if (!event && normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
+  }
+
+  function leavePayment(leaving: string, keepHold: boolean, onCancelled: () => void): void {
+    if (paymentBackBusy) return;
+    paymentBackBusy = true;
+    paymentBackError = null;
+    void leavePaymentScreen(leaving, resolvedApiBase, keepHold, () => checkoutToken === leaving, {
+      cancelled: () => {
+        paymentBackError = null;
+        onCancelled();
+      },
+      status: () => {
+        paymentBackError = null;
+        void finishPayment();
+      },
+      stay: (answer) => {
+        paymentBackError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+      },
+    }).finally(() => {
+      paymentBackBusy = false;
+    });
   }
 
   /** "Start again" on the payment screen: the order cannot be paid here any more. */
@@ -2048,7 +2069,7 @@
     // The Stripe client secret never outlives the screen that used it.
     clearPaymentBlock();
     // Clear token and return to selecting stage.
-    forgetCheckoutToken();
+    forgetCheckoutToken(checkoutToken);
     checkoutToken = null;
     orderStatus = null;
     orderUnpaidAfterMs = null;
@@ -2474,6 +2495,9 @@
             onRestart={statusOnly ? undefined : restartPayment}
             onBack={!statusOnly ? backToCart : undefined}
           />
+          {#if paymentBackError && payView.shown}
+            <p class="arena-tickets-limit" role="alert" data-testid="payment-back-error">{paymentBackError}</p>
+          {/if}
           {#if payingNotice && payView.shown}
             <p class="arena-tickets-limit" role="status" data-testid="hold-paying">{holdRt?.getHoldStrings(normLocale).hold_paying}</p>
           {/if}
