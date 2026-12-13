@@ -27722,6 +27722,9 @@ type SuperadminListTicketsParams struct {
 
 	// CheckoutSessionId Checkout session UUID.
 	CheckoutSessionId *openapi_types.UUID `form:"checkout_session_id,omitempty" json:"checkout_session_id,omitempty"`
+
+	// ReviewHold When `true`, only tickets parked for review (review hold) are listed. Any other non-empty value is a 400.
+	ReviewHold *bool `form:"review_hold,omitempty" json:"review_hold,omitempty"`
 }
 
 // GetAdminTicketDeliveryParams defines parameters for GetAdminTicketDelivery.
