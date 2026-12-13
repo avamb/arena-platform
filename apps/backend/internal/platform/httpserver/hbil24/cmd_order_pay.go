@@ -504,6 +504,26 @@ func (h *Handler) payExecuteLocked(
 	now time.Time,
 	actor string,
 ) (gen.CheckoutSessionRow, error) {
+	// Lock the hold before its checkout, in the order the reservation sweep
+	// takes them (reservation, then checkout_sessions): the sweep frees the
+	// places and expires the checkout in one transaction, so a hold or a
+	// checkout it already expired is refused here, never paid.
+	res, err := txq.LockReservationForUpdate(ctx, order.ReservationID)
+	if err != nil {
+		return gen.CheckoutSessionRow{}, fmt.Errorf("lock reservation: %w", err)
+	}
+	if res.State == "expired" || res.State == "cancelled" {
+		return gen.CheckoutSessionRow{}, errPayHoldExpired
+	}
+	locked, err := txq.LockCheckoutSessionsOfReservation(ctx, order.ReservationID)
+	if err != nil {
+		return gen.CheckoutSessionRow{}, fmt.Errorf("lock checkout sessions: %w", err)
+	}
+	for _, c := range locked {
+		if c.ID == order.CheckoutSessionID && (c.State == "expired" || c.State == "abandoned") {
+			return gen.CheckoutSessionRow{}, errPayHoldExpired
+		}
+	}
 	cs, err := txq.GetCheckoutSessionByID(ctx, order.CheckoutSessionID)
 	if err != nil {
 		return gen.CheckoutSessionRow{}, fmt.Errorf("load checkout session: %w", err)
@@ -532,6 +552,10 @@ func (h *Handler) payExecuteLocked(
 
 	completed, err := txq.CompleteCheckoutSession(ctx, cs.ID, intent.ID.String(), payProviderManual)
 	switch {
+	case errors.Is(err, pgx.ErrNoRows) && (cs.State == "expired" || cs.State == "abandoned"):
+		// Cannot happen under the checkout lock above; stay defensive: an
+		// expired checkout's places may belong to somebody else now.
+		return gen.CheckoutSessionRow{}, errPayHoldExpired
 	case errors.Is(err, pgx.ErrNoRows):
 		// Not pricing_confirmed any more. The order was not paid (we checked
 		// under the lock), so this is a session another path already
