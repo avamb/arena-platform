@@ -10,7 +10,7 @@
   import type { ShopCartLine } from '../shopStep/types.js';
   import type { CartState } from '../lib/cart.js';
   import BuyerForm from './BuyerForm.svelte';
-  import type { BuyerFieldConfig, BuyerFormValues, CheckoutShopItemsResponse } from '../lib/checkout.js';
+  import type { BuyerDraft, BuyerFieldConfig, BuyerFormValues, CheckoutShopItemsResponse } from '../lib/checkout.js';
   import type { SessionConsent } from '../lib/consent.js';
   import type { SessionMarketingOptIn } from '../lib/marketing.js';
 
@@ -110,13 +110,15 @@
     onCheckout: (values: BuyerFormValues) => void;
     /** The buyer edited the e-mail field (a promo refusal for the old address goes stale). */
     onEmailChange?: (email: string) => void;
+    /** The widget's memory of the buyer form: it survives closing the cart and going back. */
+    buyerDraft?: BuyerDraft | null;
   }
   const {
     cart, oneStep = false, buyerFields, locale = 'en', serviceFeePercent = null, showWithdrawalNotice = false, consent = null, marketing = null, marketingDiscountUsed = false, marketingTicked = false, marketingQuote = null, onMarketingChange, cartReminder = false, submitting = false, submitError = null,
     promoCode = null, promoQuote = null, cartKey = '', promoAvailable = false, promoExpanded = false, promoPrefill = '', promoBusy = false, promoError = null, promoNote = null,
     onApplyPromo, onRemovePromo, onContinue,
     conflictKeys, onContinueWithoutConflicts,
-    onClose, onRemoveLine, onCheckout, onEmailChange,
+    onClose, onRemoveLine, onCheckout, onEmailChange, buyerDraft = null,
     covered = false, shopLines = [], shopPricing = null, shopPricingPending = false, shopLocked = false, shopError = null, onEditShop,
   }: Props = $props();
 
@@ -283,6 +285,7 @@
     {onMarketingChange}
     onSubmit={onCheckout}
     {onEmailChange}
+    draft={buyerDraft}
   />
 {/snippet}
 
