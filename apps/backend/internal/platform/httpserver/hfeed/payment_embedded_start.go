@@ -110,7 +110,9 @@ func (h *Handler) tryEmbeddedPayment(ctx context.Context, w http.ResponseWriter,
 	csID := in.Session.ID
 	// The attempt and its page expiry in one row; on the hold path under the
 	// hold's row lock, refused when the hold closed meanwhile.
-	_, err = h.recordPageAttempt(ctx, newPageAttempt(in, res.Provider, res.SessionID, ""))
+	attempt := newPageAttempt(in, res.Provider, res.SessionID, "")
+	attempt.amount = in.amount()
+	_, err = h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
 	if errors.Is(err, errHoldClosedForPage) {
 		h.refuseClosedHoldPage(ctx, w, r, in.CheckCtx.OrgID, in.CheckCtx.SalesChannelID, csID, res.Provider, res.SessionID)
 		return nil, true, false
@@ -134,7 +136,7 @@ func (h *Handler) tryEmbeddedPayment(ctx context.Context, w http.ResponseWriter,
 		slog.String("checkout_session_id", csID.String()),
 		slog.String("org_id", in.CheckCtx.OrgID.String()),
 		slog.String("provider_payment_id", res.SessionID),
-		slog.Int64("amount", in.Breakdown.Total),
+		slog.Int64("amount", in.amount()),
 		slog.String("currency", in.Breakdown.Currency),
 	)
 	block := res.Block
@@ -152,8 +154,9 @@ func (h *Handler) embeddedCheckoutRequest(ctx context.Context, in hostedPaymentI
 		CheckoutSessionID: in.Session.ID,
 		CheckoutToken:     in.CheckoutToken,
 		OrderID:           in.OrderID,
-		Amount:            in.Breakdown.Total,
+		Amount:            in.amount(),
 		Currency:          in.Breakdown.Currency,
+		Lines:             in.Lines,
 		ProductName:       h.hostedLineItemName(ctx, in.CheckCtx),
 		BuyerEmail:        in.Buyer.Email,
 		BuyerName:         derefOr(in.Buyer.Name),

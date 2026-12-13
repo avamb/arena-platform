@@ -65,6 +65,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/customers"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/templates"
@@ -1559,9 +1560,9 @@ func (h *Handler) confirmPublicCheckout(
 	// payment window, before anything is written. Resolving the return URL
 	// first means a misconfigured embed fails before it has an order and a
 	// confirmed checkout to abandon.
-	paid := bd.Total > 0
+	quotedTotal := bd.Total
 	if shopCart != nil {
-		paid = shopCart.total > 0
+		quotedTotal = shopCart.total
 	}
 	// A paid sale needs the buyer's tick on the sale terms (spec 68 section
 	// 5.1); a free one does not. The total is known only now, so the refusal
@@ -1569,7 +1570,7 @@ func (h *Handler) confirmPublicCheckout(
 	// written. A prepared order has no buyer yet; its tick is checked at the
 	// buyer attach. The hold of the old path is released at once; a hold of
 	// the click keeps its seats (spec 67: a seat is never taken away).
-	if paid && !prepare && consent == nil {
+	if quotedTotal > 0 && !prepare && consent == nil {
 		if hold == nil && (shopCart == nil || shopCart.directHoldTx == nil) {
 			if _, relErr := hcheckout.ReleaseHold(ctx, h.pool, h.reservationQueries, reservationID); relErr != nil {
 				h.logger.Warn("public_feed_checkout: release hold after a missing consent failed",
@@ -1582,7 +1583,7 @@ func (h *Handler) confirmPublicCheckout(
 		return
 	}
 	var returnBase string
-	if paid {
+	if quotedTotal > 0 {
 		base, rErr := h.returnURLPolicy.Resolve(returnURL)
 		if rErr != nil {
 			pse, _ := AsPaymentStartError(rErr)
@@ -1614,11 +1615,11 @@ func (h *Handler) confirmPublicCheckout(
 		// A hold of the click gets its payment step once, in the
 		// transaction below (startHoldPaymentStepTx).
 		holdStep = h.holdPaymentStep(ctx, hold, checkCtx.OrgID, checkCtx.SalesChannelID)
-	} else if paid && shopCart != nil && shopCart.directHoldTx != nil {
+	} else if quotedTotal > 0 && shopCart != nil && shopCart.directHoldTx != nil {
 		if shopCart.paymentWindow > 0 {
 			holdExpiresAt = time.Now().UTC().Add(shopCart.paymentWindow + h.paymentGrace)
 		}
-	} else if paid && h.paymentWindow > 0 {
+	} else if quotedTotal > 0 && h.paymentWindow > 0 {
 		window := h.channelPaymentWindow(ctx, checkCtx.OrgID, checkCtx.SalesChannelID)
 		holdExpiresAt = time.Now().UTC().Add(window + h.paymentGrace)
 	}
@@ -1649,7 +1650,7 @@ func (h *Handler) confirmPublicCheckout(
 		// The hold row first (AGENTS.md), checked again under the lock: an
 		// expiry, a closing or another tab's order may have come in since
 		// the pricing transaction.
-		holdExp, outcome, err := h.startHoldPaymentStepTx(ctx, txq, hold, holdStep, paid, time.Now().UTC())
+		holdExp, outcome, err := h.startHoldPaymentStepTx(ctx, txq, hold, holdStep, quotedTotal > 0, time.Now().UTC())
 		if err != nil {
 			h.logger.Error("public_feed_checkout: start the payment step of the hold failed",
 				slog.String("reservation_id", reservationID.String()),
@@ -1828,12 +1829,19 @@ func (h *Handler) confirmPublicCheckout(
 		}
 	}
 
-	// A zero-total ticket cart has nothing to pay, so it is finished right here —
+	ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, cs)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	paid := ticketPart+shopPart > 0
+
+	// A zero-total cart has nothing to pay, so it is finished right here —
 	// completed, tickets enqueued, order paid, hold queued for conversion,
 	// all in THIS transaction through the same helper the payment webhook
 	// uses. Before this, checkout/start answered a "/checkout/<id>/complete"
 	// URL that no route has ever served: a free order simply never arrived.
-	if !paid && shopCart == nil {
+	if !paid {
 		if _, err := hcheckout.CompleteFreeCheckoutTx(ctx, tx, txq, cs.ID); err != nil {
 			h.logger.Error("public_feed_checkout: complete free checkout failed",
 				slog.String("checkout_session_id", cs.ID.String()),
@@ -1857,6 +1865,15 @@ func (h *Handler) confirmPublicCheckout(
 		}
 	}
 
+	var paymentLines []payments.HostedCheckoutLine
+	if shopCart != nil && paid && !prepare {
+		paymentLines, err = loadHostedLines(ctx, txq, cs, ticketPart, shopPart)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		h.logger.Error("public_feed_checkout: commit checkout tx failed",
 			slog.String("checkout_session_id", cs.ID.String()),
@@ -1875,9 +1892,9 @@ func (h *Handler) confirmPublicCheckout(
 			checkCtx.SessionID, bd, attr.buyerCtx, 0)
 	}
 
-	if shopCart != nil {
-		// Mixed carts stop before starting a payment. The payment layer will
-		// start AllPay with both amounts and record the product portion.
+	if shopCart != nil && prepare {
+		// A prepared mixed cart has no buyer yet. Payment can only begin
+		// after the buyer is attached.
 		body := map[string]any{
 			"checkout_session":           hcheckout.CheckoutSessionFromRow(cs),
 			"redirect_url":               "",
@@ -1887,9 +1904,7 @@ func (h *Handler) confirmPublicCheckout(
 			"shop":                       shopAnswer,
 			"marketing_discount_applied": growth.rewardWon && bd.Discount > 0,
 		}
-		if prepare {
-			body["prepared"] = true
-		}
+		body["prepared"] = true
 		httputil.WriteJSON(w, http.StatusCreated, body)
 		return
 	}
@@ -1924,6 +1939,8 @@ func (h *Handler) confirmPublicCheckout(
 		CheckoutToken: checkoutToken,
 		OrderID:       orderID,
 		Breakdown:     bd,
+		ShopAmount:    shopPart,
+		Lines:         paymentLines,
 		Buyer:         buyer,
 		ReturnBase:    returnBase,
 		ExpiresAt:     expiresAt,
@@ -1971,6 +1988,9 @@ func (h *Handler) confirmPublicCheckout(
 	}
 	if prepare {
 		body["prepared"] = true
+	}
+	if shopCart != nil {
+		body["shop"] = shopAnswer
 	}
 	if answer.embedded != nil {
 		h.writeEmbeddedStartAnswer(w, r, body, answer.embedded)

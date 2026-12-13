@@ -210,6 +210,17 @@ func (h *Handler) HandlePriceBreakdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ticketPart, shopPart, err := PayableTotal(ctx, h.checkoutQueries.DB(), cs)
+	if err != nil {
+		h.logger.Error("checkout: price_breakdown product total failed", "checkout_session_id", cs.ID, "error", err)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"checkout.get_failed", "failed to retrieve checkout pricing", r,
+		))
+		return
+	}
+	bd.Subtotal += shopPart
+	bd.Total = ticketPart + shopPart
+
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"price_breakdown": bd,
 	})

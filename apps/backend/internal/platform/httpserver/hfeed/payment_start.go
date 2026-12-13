@@ -34,10 +34,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
@@ -812,6 +814,8 @@ type hostedPaymentInput struct {
 	CheckoutToken string
 	OrderID       *uuid.UUID
 	Breakdown     hcheckout.PricingBreakdown
+	ShopAmount    int64
+	Lines         []payments.HostedCheckoutLine
 	Buyer         publicOrderBuyer
 	ReturnBase    string
 	ExpiresAt     time.Time
@@ -823,6 +827,133 @@ type hostedPaymentInput struct {
 	// KeepHold: the checkout is of a seat hold of the click, so a refused
 	// payment start closes the order but keeps the seats in the hold.
 	KeepHold bool
+}
+
+func (in hostedPaymentInput) amount() int64 {
+	return in.Breakdown.Total + in.ShopAmount
+}
+
+func loadHostedLines(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, ticketPart, shopPart int64) ([]payments.HostedCheckoutLine, error) {
+	rows, err := q.DB().Query(ctx, `
+		SELECT id FROM shop_orders
+		WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
+		  AND status = 'pending_payment'
+		ORDER BY id`, cs.ID, cs.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("no linked product orders for payment lines")
+	}
+	items, err := q.ListShopOrderItems(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return hostedLines(ticketPart, shopPart, derefInt64(cs.PlatformFee)+derefInt64(cs.ProviderFee), items)
+}
+
+func hostedLines(ticketPart, shopPart, fee int64, items []gen.ShopOrderItemRow) ([]payments.HostedCheckoutLine, error) {
+	lines := make([]payments.HostedCheckoutLine, 0, len(items)+2)
+	if fee < 0 || fee > ticketPart {
+		return nil, errors.New("invalid ticket fee for payment lines")
+	}
+	if ticketPart > fee {
+		lines = append(lines, payments.HostedCheckoutLine{Name: "Tickets", Amount: ticketPart - fee})
+	}
+	if fee > 0 {
+		lines = append(lines, payments.HostedCheckoutLine{Name: "Service fee", Amount: fee})
+	}
+	var itemTotal int64
+	for _, item := range items {
+		if item.TotalMinor < 0 || item.TotalMinor > shopPart-itemTotal {
+			return nil, errors.New("invalid product amount for payment lines")
+		}
+		itemTotal += item.TotalMinor
+		if item.TotalMinor > 0 {
+			lines = append(lines, payments.HostedCheckoutLine{
+				Name: strings.TrimSpace(item.ProductTitle), Amount: item.TotalMinor, Quantity: item.Qty,
+			})
+		}
+	}
+	if itemTotal != shopPart || !payments.LinesMatch(lines, ticketPart+shopPart) {
+		return nil, errors.New("payment lines disagree with the checkout")
+	}
+	return lines, nil
+}
+
+// recordCartPageAttempt keeps both portions invisible until they are written
+// and rechecks the cart under the checkout lock used by PUT shop-items.
+func (h *Handler) recordCartPageAttempt(ctx context.Context, a pageAttempt, shopPart int64, lines []payments.HostedCheckoutLine) (gen.PaymentIntentRow, error) {
+	if shopPart == 0 {
+		return h.recordPageAttempt(ctx, a)
+	}
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := gen.New(tx)
+	if a.holdReservationID != uuid.Nil {
+		row, err := q.LockHoldCheckout(ctx, a.holdReservationID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !holdLive(row, time.Now().UTC())) {
+			return gen.PaymentIntentRow{}, errHoldClosedForPage
+		}
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+	}
+	cs, err := q.LockLinkedShopCheckout(ctx, a.checkoutSessionID)
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
+	}
+	if cs.State != "pricing_confirmed" || cs.OrgID != a.orgID ||
+		(a.holdReservationID != uuid.Nil && cs.ReservationID != a.holdReservationID) {
+		return gen.PaymentIntentRow{}, errHoldClosedForPage
+	}
+	tickets, products, err := hcheckout.PayableTotal(ctx, tx, cs)
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
+	}
+	if products != shopPart || tickets+products != a.amount {
+		return gen.PaymentIntentRow{}, errors.New("checkout amount changed before payment was recorded")
+	}
+	currentLines, err := loadHostedLines(ctx, q, cs, tickets, products)
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
+	}
+	if !slices.Equal(currentLines, lines) {
+		return gen.PaymentIntentRow{}, errors.New("checkout lines changed before payment was recorded")
+	}
+	var pi gen.PaymentIntentRow
+	if a.reuseExisting {
+		pi, err = q.GetPaymentIntentByProviderID(ctx, a.providerPaymentID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return gen.PaymentIntentRow{}, err
+		}
+	}
+	if pi.ID == uuid.Nil {
+		pi, err = insertPageAttempt(ctx, q, a)
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE payment_intents SET shop_amount = $2 WHERE id = $1`, pi.ID, shopPart); err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+		pi.ShopAmount = shopPart
+	}
+	if pi.CheckoutSessionID == nil || *pi.CheckoutSessionID != cs.ID || pi.Amount != a.amount || pi.ShopAmount != shopPart {
+		return gen.PaymentIntentRow{}, errors.New("stored payment attempt disagrees with the checkout")
+	}
+	if a.supersededID != uuid.Nil {
+		if _, err := q.MarkPaymentIntentSuperseded(ctx, a.supersededID); err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+	}
+	return pi, tx.Commit(ctx)
 }
 
 // pageExpiry is the expiry the provider page is created with.
@@ -888,10 +1019,18 @@ func (h *Handler) startHostedPayment(
 	var recordAttempt func(context.Context, PaymentAttempt) error
 	if h.checkoutQueries != nil {
 		recordAttempt = func(ctx context.Context, a PaymentAttempt) error {
-			pi, err := h.checkoutQueries.InsertHostedPaymentAttempt(ctx,
-				&csID, in.CheckCtx.OrgID, a.Provider, a.ProviderPaymentID,
-				in.Breakdown.Total, in.Breakdown.Currency,
-			)
+			var pi gen.PaymentIntentRow
+			var err error
+			if in.ShopAmount > 0 {
+				attempt := newPageAttempt(in, a.Provider, a.ProviderPaymentID, "")
+				attempt.amount = in.amount()
+				pi, err = h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
+			} else {
+				pi, err = h.checkoutQueries.InsertHostedPaymentAttempt(ctx,
+					&csID, in.CheckCtx.OrgID, a.Provider, a.ProviderPaymentID,
+					in.amount(), in.Breakdown.Currency,
+				)
+			}
 			if err != nil {
 				h.logger.Error("public_feed_checkout: recording the payment attempt failed; the provider is not called",
 					slog.String("checkout_session_id", csID.String()),
@@ -911,8 +1050,9 @@ func (h *Handler) startHostedPayment(
 		CheckoutSessionID: in.Session.ID,
 		CheckoutToken:     in.CheckoutToken,
 		OrderID:           in.OrderID,
-		Amount:            in.Breakdown.Total,
+		Amount:            in.amount(),
 		Currency:          in.Breakdown.Currency,
+		Lines:             in.Lines,
 		ProductName:       h.hostedLineItemName(ctx, in.CheckCtx),
 		BuyerEmail:        in.Buyer.Email,
 		BuyerName:         derefOr(in.Buyer.Name),
@@ -990,7 +1130,9 @@ func (h *Handler) startHostedPayment(
 		// every checkout.session.* webhook event identifies this payment by.
 		// The attempt and its page expiry in one row; on the hold path under
 		// the hold's row lock, refused when the hold closed meanwhile.
-		_, err := h.recordPageAttempt(ctx, newPageAttempt(in, result.Provider, result.SessionID, result.RedirectURL))
+		attempt := newPageAttempt(in, result.Provider, result.SessionID, result.RedirectURL)
+		attempt.amount = in.amount()
+		_, err := h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
 		if errors.Is(err, errHoldClosedForPage) {
 			h.refuseClosedHoldPage(ctx, w, r, in.CheckCtx.OrgID, in.CheckCtx.SalesChannelID, csID, result.Provider, result.SessionID)
 			return "", false
@@ -1015,7 +1157,7 @@ func (h *Handler) startHostedPayment(
 		slog.String("checkout_session_id", in.Session.ID.String()),
 		slog.String("org_id", in.CheckCtx.OrgID.String()),
 		slog.String("provider_payment_id", result.SessionID),
-		slog.Int64("amount", in.Breakdown.Total),
+		slog.Int64("amount", in.amount()),
 		slog.String("currency", in.Breakdown.Currency),
 	)
 	return result.RedirectURL, true

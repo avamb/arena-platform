@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/allpay"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 )
@@ -302,6 +305,140 @@ func TestCheckoutShopItemsStartWithProducts(t *testing.T) {
 		started.Shop.TicketTotal != quote.Shop.TicketTotal || started.Shop.ShopTotal != 1400 ||
 		len(started.Shop.Stock) != 1 || started.Shop.Stock[0].Available != 2 {
 		t.Fatalf("start = %d %s", status, raw)
+	}
+}
+
+func TestPayableTotalDirectAllPayStart(t *testing.T) {
+	for _, mode := range []string{"discount and fee", "free ticket", "fully discounted ticket"} {
+		t.Run(mode, func(t *testing.T) {
+			pool := integrationPool(t)
+			f, variant, _ := newCheckoutShopItemsFixture(t, pool)
+			provider := newStubAllPayServer(t, f)
+			srv := allpayServer(t, pool, provider)
+			shopCartExec(t, pool, `UPDATE sales_channels SET fee_percent = 10 WHERE id = $1`, f.channelID)
+			promo := ""
+			switch mode {
+			case "discount and fee", "fully discounted ticket":
+				percent := 25
+				if mode == "fully discounted ticket" {
+					percent = 100
+				}
+				promo = "CART"
+				shopCartExec(t, pool, `INSERT INTO promo_codes (org_id, code, discount_type, discount_value)
+					VALUES ($1, $2, 'percent', $3)`, f.orgID, promo, percent)
+			case "free ticket":
+				shopCartExec(t, pool, `UPDATE ticket_tiers SET pricing_mode = 'free', price_amount = 0 WHERE id = $1`, f.tierID)
+			}
+			body := f.gaCart(1, promo, "")
+			body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 2)}
+			body["age_confirmed"] = true
+			body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+			body["consent"] = map[string]any{"accepted": true}
+			status, raw := f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
+			var start hostedStartResponse
+			if err := json.Unmarshal(raw, &start); err != nil || status != http.StatusCreated || start.RedirectURL == "" {
+				t.Fatalf("checkout/start = %d %s", status, raw)
+			}
+			q := gen.New(pool)
+			cs, err := q.GetCheckoutSessionByID(t.Context(), uuid.MustParse(start.CheckoutSession.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pi, err := q.GetPaymentIntentByProviderID(t.Context(), cs.ID.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			tickets, products, err := hcheckout.PayableTotal(t.Context(), pool, cs)
+			if err != nil || pi.Amount != tickets+products || products != 1400 || pi.ShopAmount != products {
+				t.Fatalf("tickets = %d, products = %d, intent = %+v, error = %v", tickets, products, pi, err)
+			}
+			wantNames := []string{"Event product × 2"}
+			if mode == "discount and fee" {
+				if cs.PlatformFee == nil || *cs.PlatformFee <= 0 || cs.Discount == nil || *cs.Discount <= 0 {
+					t.Fatalf("expected a ticket fee and discount: %+v", cs)
+				}
+				wantNames = append([]string{"Tickets", "Service fee"}, wantNames...)
+			} else if tickets != 0 || cs.State == "completed" {
+				t.Fatalf("free tickets with paid products: tickets = %d, state = %s", tickets, cs.State)
+			}
+			items := provider.last(t)["items"].([]any)
+			if len(items) != len(wantNames) {
+				t.Fatalf("AllPay items = %+v", items)
+			}
+			vat := items[0].(map[string]any)["vat"]
+			var sum int64
+			for i, item := range items {
+				fields := item.(map[string]any)
+				price, ok := allpay.MajorToMinor(fmt.Sprint(fields["price"]))
+				if !ok || fields["name"] != wantNames[i] || fields["vat"] != vat || fmt.Sprint(fields["qty"]) != "1" {
+					t.Fatalf("AllPay item %d = %+v, valid price = %v", i, fields, ok)
+				}
+				sum += price
+			}
+			if sum != pi.Amount {
+				t.Fatalf("AllPay items total %d, intent is %d", sum, pi.Amount)
+			}
+			_, publicJSON := getEmbeddedStatusAt(t, srv, "/v1/public/checkout/"+start.CheckoutToken)
+			var public struct {
+				Total            int64   `json:"total"`
+				PaymentExpiresAt *string `json:"payment_expires_at"`
+			}
+			if err := json.Unmarshal([]byte(publicJSON), &public); err != nil || public.Total != pi.Amount || public.PaymentExpiresAt == nil {
+				t.Fatalf("public payment total or window is missing: %s", publicJSON)
+			}
+		})
+	}
+}
+
+func TestPayableTotalHostedFallbackAfterEmbedded(t *testing.T) {
+	pool := integrationPool(t)
+	f, _ := embeddedFixture(t, t.Context(), pool, "cart-fallback")
+	t.Cleanup(f.cleanup)
+	stripe := newStubStripe(t)
+	srv := buildEmbeddedServer(t, pool, stripe.baseURL(), true)
+	start := startOne(t, srv, f, []string{"stripe_elements"})
+	csID := uuid.MustParse(start.CheckoutSess.ID)
+	intent := intentsOf(t, t.Context(), pool, start.CheckoutSess.ID)[0]
+	// AllPay has no embedded mode. Seed the linked total and original intent
+	// on the embedded fixture to exercise the provider-neutral fallback.
+	shopID := uuid.New()
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.WithoutCancel(t.Context()), `DELETE FROM shop_orders WHERE id = $1`, shopID); err != nil {
+			t.Error(err)
+		}
+	})
+	shopCartExec(t, pool, `INSERT INTO shop_orders
+		(id, org_id, order_token, currency, subtotal, total, origin, checkout_session_id, pickup_session_id, delivery_kind)
+		SELECT $1::uuid, org_id, replace($1::uuid::text, '-', '') || replace($1::uuid::text, '-', ''),
+			currency, 700, 700, 'ticket_cart', id, $2, 'pickup'
+		FROM checkout_sessions WHERE id = $3`, shopID, f.sessionID, csID)
+	shopCartExec(t, pool, `INSERT INTO shop_order_items
+		(order_id, product_title, qty, unit_price_minor, total_minor, ordinal)
+		VALUES ($1, 'Event product', 1, 700, 700, 1)`, shopID)
+	pagesBefore := len(stripe.sessions)
+	code, answer := postHostedFallback(t, srv, start.CheckoutToken)
+	if errBody, _ := answer["error"].(map[string]any); code != http.StatusConflict ||
+		errBody["code"] != "checkout.hosted_fallback_unavailable" {
+		t.Fatalf("fallback accepted ticket-only intent: %d %v", code, answer)
+	}
+	if session, _ := stripe.elementsSession(*intent.ProviderPaymentID); session.status == "expired" || len(stripe.expired()) != 0 {
+		t.Fatal("fallback expired the embedded session before validating its amount")
+	}
+	if len(stripe.sessions) != pagesBefore || len(intentsOf(t, t.Context(), pool, start.CheckoutSess.ID)) != 1 {
+		t.Fatal("fallback opened a second payment page for a mismatched amount")
+	}
+	shopCartExec(t, pool, `UPDATE payment_intents SET amount = amount + 700, shop_amount = 700 WHERE id = $1`, intent.ID)
+	if code, answer := postHostedFallback(t, srv, start.CheckoutToken); code != http.StatusOK {
+		t.Fatalf("fallback = %d %v", code, answer)
+	}
+	want := intent.Amount + 700
+	forms := stripe.lastForm(t)
+	if got := forms.Get("line_items[0][price_data][unit_amount]"); got != strconv.FormatInt(want, 10) {
+		t.Fatalf("hosted amount = %q, want %d", got, want)
+	}
+	attempts := intentsOf(t, t.Context(), pool, start.CheckoutSess.ID)
+	if len(attempts) != 2 || attempts[0].Amount != want || attempts[0].ShopAmount != 700 {
+		t.Fatalf("fallback intents = %+v", attempts)
 	}
 }
 
@@ -709,5 +846,94 @@ func TestCheckoutShopItemsDirectStartPriceRaceReleasesTickets(t *testing.T) {
 	retry := callCheckoutShopItems(t, srv, http.MethodPost, path, body)
 	if retry.Code != http.StatusCreated {
 		t.Fatalf("retry with tickets only = %d %s", retry.Code, retry.Body)
+	}
+}
+
+// A recovered checkout with linked goods still owes tickets + goods, once:
+// recover and the status show that sum, no second page or shop order is
+// made, and the page opened at start is paid for that sum exactly.
+func TestPayableTotalRecoverChargesTicketsAndGoodsOnce(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f, variant, _ := newCheckoutShopItemsFixture(t, pool)
+	provider := newStubAllPayServer(t, f)
+	srv := allpayServer(t, pool, provider)
+	q := gen.New(pool)
+
+	body := f.gaCart(1, "", "")
+	body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 2)}
+	body["age_confirmed"] = true
+	body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	status, raw := f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
+	var start hostedStartResponse
+	if err := json.Unmarshal(raw, &start); err != nil || status != http.StatusCreated || start.RedirectURL == "" {
+		t.Fatalf("checkout/start = %d %s", status, raw)
+	}
+	csID := uuid.MustParse(start.CheckoutSession.ID)
+	cs, err := q.GetCheckoutSessionByID(ctx, csID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tickets, goods, err := hcheckout.PayableTotal(ctx, pool, cs)
+	if err != nil || tickets <= 0 || goods != 1400 {
+		t.Fatalf("payable before recover: tickets %d, goods %d, err %v", tickets, goods, err)
+	}
+	want := tickets + goods
+
+	// The hold ends as the hold sweep would, then the buyer recovers it.
+	if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
+		t.Fatalf("release hold: %v", err)
+	}
+	shopCartExec(t, pool, `UPDATE orders SET expires_at = now() - interval '1 minute' WHERE checkout_session_id = $1`, csID)
+	rec := callCheckoutShopItems(t, srv, http.MethodPost, "/v1/public/checkout/"+start.CheckoutToken+"/recover", map[string]any{})
+	var recovered struct {
+		CheckoutSession struct {
+			ReservationID string `json:"reservation_id"`
+			Subtotal      int64  `json:"subtotal"`
+			Total         int64  `json:"total"`
+		} `json:"checkout_session"`
+		Pricing struct {
+			Subtotal int64 `json:"subtotal"`
+			Total    int64 `json:"total"`
+		} `json:"pricing"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &recovered); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("recover = %d %s", rec.Code, rec.Body)
+	}
+	if recovered.CheckoutSession.Total != want || recovered.Pricing.Total != tickets ||
+		recovered.CheckoutSession.Subtotal != recovered.Pricing.Subtotal+goods ||
+		recovered.CheckoutSession.ReservationID == cs.ReservationID.String() {
+		t.Fatalf("recover answered %s; want total %d (tickets %d + goods %d) on a new hold", rec.Body, want, tickets, goods)
+	}
+	_, publicJSON := getEmbeddedStatusAt(t, srv, "/v1/public/checkout/"+start.CheckoutToken)
+	var public struct {
+		Status string `json:"status"`
+		Total  int64  `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(publicJSON), &public); err != nil || public.Total != want || public.Status != "pending" {
+		t.Fatalf("status after recover = %s, want pending with total %d", publicJSON, want)
+	}
+
+	// The page opened at start is the only one and is paid for the sum.
+	pi := payViaAllPay(t, srv, provider, f, q, csID)
+	if pi.Amount != want || pi.ShopAmount != goods {
+		t.Fatalf("intent amount %d (goods %d), want %d (goods %d)", pi.Amount, pi.ShopAmount, want, goods)
+	}
+	provider.mu.Lock()
+	pages := len(provider.orders)
+	provider.mu.Unlock()
+	intents := intentsOf(t, ctx, pool, csID.String())
+	if pages != 1 || len(intents) != 1 || intents[0].State != "succeeded" || intents[0].Amount != want {
+		t.Fatalf("payment pages %d, intents %+v; want one page and one succeeded intent of %d", pages, intents, want)
+	}
+	var orderStatus string
+	var shopOrders int
+	var shopTotal int64
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT status FROM orders WHERE checkout_session_id = $1),
+		(SELECT count(*) FROM shop_orders WHERE checkout_session_id = $1),
+		(SELECT COALESCE(sum(total), 0)::bigint FROM shop_orders WHERE checkout_session_id = $1)`, csID).
+		Scan(&orderStatus, &shopOrders, &shopTotal); err != nil || orderStatus != "paid" || shopOrders != 1 || shopTotal != goods {
+		t.Fatalf("after payment: order %q, shop orders %d of %d total, err %v", orderStatus, shopOrders, shopTotal, err)
 	}
 }

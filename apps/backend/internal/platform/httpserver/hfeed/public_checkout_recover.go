@@ -186,6 +186,11 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 
 	// ── 5. Idempotency: if the original reservation is still active, return it ─
 	if origRes.State == "active" && origRes.ExpiresAt.After(time.Now().UTC()) {
+		ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, cs)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
 		updatedCS, err := csTxQ.ConfirmCheckoutSession(
 			ctx, cs.ID,
 			derefInt64(cs.Subtotal), derefInt64(cs.Discount),
@@ -208,7 +213,7 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 			slog.String("reservation_id", origRes.ID.String()),
 		)
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"checkout_session": hcheckout.CheckoutSessionFromRow(updatedCS),
+			"checkout_session": recoverCheckoutSession(updatedCS, ticketPart, shopPart),
 			"checkout_token":   checkoutToken,
 			"expires_at":       origRes.ExpiresAt.Format(time.RFC3339),
 		})
@@ -767,6 +772,11 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, updatedCS)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 			"reservation.commit_failed", "We could not hold the tickets. Try again in a minute.", r,
@@ -785,11 +795,22 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"checkout_session": hcheckout.CheckoutSessionFromRow(updatedCS),
+		"checkout_session": recoverCheckoutSession(updatedCS, ticketPart, shopPart),
 		"checkout_token":   checkoutToken,
 		"expires_at":       expiresAt.Format(time.RFC3339),
 		"pricing":          bd,
 	})
+}
+
+func recoverCheckoutSession(cs gen.CheckoutSessionRow, ticketPart, shopPart int64) hcheckout.CheckoutSessionResponse {
+	resp := hcheckout.CheckoutSessionFromRow(cs)
+	if shopPart > 0 {
+		total := ticketPart + shopPart
+		subtotal := derefInt64(cs.Subtotal) + shopPart
+		resp.Total = &total
+		resp.Subtotal = &subtotal
+	}
+	return resp
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
