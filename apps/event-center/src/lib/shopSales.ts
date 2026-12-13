@@ -123,7 +123,7 @@ export function variantSale(product: ShopProduct, variant: ShopVariant, sales: r
     const item = sale.items?.find((target) => target.product_id === product.id && (!target.variant_id || target.variant_id === variant.id));
     if (sale.scope !== "all" && !item) continue;
     const price = sale.discount_kind === "percent" && sale.percent != null && sale.percent >= 1 && sale.percent <= 90
-      ? Number(BigInt(variant.price_minor) * BigInt(100 - sale.percent) / 100n)
+      ? Math.max(1, Number(BigInt(variant.price_minor) * BigInt(100 - sale.percent) / 100n)) // the server never prices a percent sale at 0
       : item?.price_minor;
     if (price == null || price < 0 || price >= variant.price_minor) continue;
     const timeOrder = best ? Date.parse(sale.created_at) - Date.parse(best.sale.created_at) : 0;
