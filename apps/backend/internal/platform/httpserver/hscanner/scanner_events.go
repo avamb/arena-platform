@@ -344,15 +344,20 @@ func BuildTicketCancelledPayload(ticketID, sessionID, seatKey, reason, refundMod
 	return payload
 }
 
-// PublishTicketCancelledEvent emits one v1.ticket.cancelled outbox event for
-// an operator-cancelled ticket (AB-49). Fired after the cancellation
-// transaction commits; the refund decision is informational only.
-func (h *Handler) PublishTicketCancelledEvent(ctx context.Context, ticket gen.TicketRow, reason, refundMode string) {
+// AppendTicketCancelledEventTx writes one v1.ticket.cancelled outbox event
+// for a cancelled ticket (AB-49) on the CANCELLATION's own transaction, so
+// the cancellation and its event commit together or not at all. It is the
+// only writer of v1.ticket.cancelled. An error must roll the cancellation
+// back. Without an outbox writer (unit-test servers) it writes nothing.
+func (h *Handler) AppendTicketCancelledEventTx(ctx context.Context, tx pgx.Tx, ticket gen.TicketRow, reason, refundMode string) error {
+	if h.outboxWriter == nil {
+		return nil
+	}
 	seatKey := ""
 	if ticket.SeatKey != nil {
 		seatKey = *ticket.SeatKey
 	}
-	h.PublishScannerEvent(ctx, outbox.Event{
+	return h.outboxWriter.Append(ctx, tx, outbox.Event{
 		AggregateType: TicketAggregateType,
 		AggregateID:   ticket.ID.String(),
 		EventType:     TicketCancelledEventType,
@@ -360,6 +365,27 @@ func (h *Handler) PublishTicketCancelledEvent(ctx context.Context, ticket gen.Ti
 			ticket.ID.String(), ticket.SessionID.String(), seatKey, reason, refundMode,
 		),
 	})
+}
+
+// AppendTicketRefundedV1EventsTx writes one v1.ticket.refunded outbox event
+// per ticket on the caller's transaction (the refund engine's publish claim),
+// so the claim and the events commit together. Without an outbox writer it
+// writes nothing.
+func (h *Handler) AppendTicketRefundedV1EventsTx(ctx context.Context, tx pgx.Tx, ticketIDs []string, checkoutSessionID, refundID, currency string, amount int64) error {
+	if h.outboxWriter == nil {
+		return nil
+	}
+	for _, tid := range ticketIDs {
+		if err := h.outboxWriter.Append(ctx, tx, outbox.Event{
+			AggregateType: TicketAggregateType,
+			AggregateID:   tid,
+			EventType:     TicketRefundedEventType,
+			Payload:       BuildTicketRefundedV1Payload(tid, checkoutSessionID, refundID, currency, amount),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PublishSessionCancelledEvent emits a single v1.session.cancelled outbox event

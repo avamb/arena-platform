@@ -28,6 +28,12 @@ type OutboxWriter interface {
 	Append(ctx context.Context, tx pgx.Tx, event outbox.Event) error
 }
 
+// TicketCancelledEventAppender writes the v1.ticket.cancelled outbox event of
+// a cancelled ticket on the cancellation's transaction
+// (hscanner.AppendTicketCancelledEventTx). A non-nil error rolls the
+// cancellation back.
+type TicketCancelledEventAppender func(ctx context.Context, tx pgx.Tx, ticket gen.TicketRow, reason, refundMode string) error
+
 // TxStarter is the narrow subset of PoolDB that htickets requires.
 // PoolDB satisfies this by structural typing.
 type TxStarter interface {
@@ -51,12 +57,15 @@ type Handler struct {
 
 	// Cross-domain callbacks. tickets.IssueTicketsForCheckout publishes
 	// ticket.issued events; complimentary revocation publishes per-ticket
-	// ticket.revoked events; AB-49 operator cancellation publishes
-	// v1.ticket.cancelled. Injecting them keeps htickets free of the
+	// ticket.revoked events. Injecting them keeps htickets free of the
 	// scanner-events writer wiring.
 	publishTicketIssuedEvents    func(ctx context.Context, tickets []gen.TicketRow)
 	publishTicketRevokedV1Events func(ctx context.Context, ticketIDs []string, complimentaryIssuanceID, reason string)
-	publishTicketCancelledEvent  func(ctx context.Context, ticket gen.TicketRow, reason, refundMode string)
+	// appendTicketCancelledEvent writes v1.ticket.cancelled on the
+	// cancellation's own transaction (CancelTicketInTx), so the cancellation
+	// and its event commit together; an error rolls the cancellation back.
+	// nil writes no event (tests and processes that never cancel).
+	appendTicketCancelledEvent TicketCancelledEventAppender
 
 	// outboxWriter is optional: when nil, issuance still links tickets to
 	// their order but publishes no v1.order.paid. Attached via
@@ -96,7 +105,7 @@ func New(
 	logger *slog.Logger,
 	publishTicketIssuedEvents func(ctx context.Context, tickets []gen.TicketRow),
 	publishTicketRevokedV1Events func(ctx context.Context, ticketIDs []string, complimentaryIssuanceID, reason string),
-	publishTicketCancelledEvent func(ctx context.Context, ticket gen.TicketRow, reason, refundMode string),
+	appendTicketCancelledEvent TicketCancelledEventAppender,
 ) *Handler {
 	return &Handler{
 		ticketQueries:                ticketQ,
@@ -113,6 +122,6 @@ func New(
 		logger:                       logger,
 		publishTicketIssuedEvents:    publishTicketIssuedEvents,
 		publishTicketRevokedV1Events: publishTicketRevokedV1Events,
-		publishTicketCancelledEvent:  publishTicketCancelledEvent,
+		appendTicketCancelledEvent:   appendTicketCancelledEvent,
 	}
 }

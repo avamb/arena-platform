@@ -63,6 +63,10 @@ func (s *Server) mountOrderRoutes(r chi.Router) {
 		pr.Post("/organizations/{org_id}/orders/{order_id}/resend-tickets", s.handleResendOrderTickets)
 		// The organizer's private VIP mark of one ticket (V1).
 		pr.Patch("/organizations/{org_id}/tickets/{ticket_id}/vip", s.handleSetTicketVIP)
+		pr.Get("/organizations/{org_id}/tickets/{ticket_id}/scanner-message", s.handleTicketScannerMessage)
+		pr.Put("/organizations/{org_id}/tickets/{ticket_id}/scanner-message", s.handleTicketScannerMessage)
+		pr.Get("/organizations/{org_id}/orders/{order_id}/scanner-message", s.handleOrderScannerMessage)
+		pr.Put("/organizations/{org_id}/orders/{order_id}/scanner-message", s.handleOrderScannerMessage)
 		// Replace every ticket of an order sent to a wrong address (spec 63):
 		// the check screen, the replacement, and the letter again.
 		pr.Get("/organizations/{org_id}/orders/{order_id}/reissue-options", s.handleReissueOptions)

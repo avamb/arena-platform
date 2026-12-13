@@ -285,3 +285,346 @@ func TestHoldLockOrder_PayingExtendReleaseConcurrent(t *testing.T) {
 	t.Logf("of 20 rounds: released by the racing close %d, /paying 200 %d, extend 200 %d",
 		releasedRounds, payingOK, extendOK)
 }
+
+func TestHoldLockOrder_CheckoutBuyerAndPayingRaceCancel(t *testing.T) {
+	pool := integrationPool(t)
+	for _, action := range []struct {
+		path      string
+		staleCode string
+	}{
+		{path: "buyer", staleCode: "checkout.not_payable"},
+		{path: "paying", staleCode: "hold.expired"},
+	} {
+		t.Run(action.path, func(t *testing.T) {
+			ctx := t.Context()
+			f := newSeatHoldFixture(t, ctx, pool, "hlc")
+			defer f.cleanup()
+			stripe := newStubStripe(t)
+			srv := holdLockOrderServer(t, pool, stripe.baseURL())
+			code, out, body := postHoldStart(t, srv, f, preparedHold)
+			if code != http.StatusCreated {
+				t.Fatalf("prepared start = %d %s", code, body)
+			}
+			token, ok := out["checkout_token"].(string)
+			if !ok || token == "" {
+				t.Fatal("prepared start did not return a checkout token")
+			}
+			base := "/v1/public/checkout/" + token
+			version := phSeatVersion(t, ctx, pool, f.sessionID)
+
+			// Hold the reservation so both requests must queue before either
+			// can proceed. Check the actual waiting statements: a retry could
+			// otherwise hide an incorrect order behind a successful response.
+			blocker, err := pool.BeginTx(ctx, pgx.TxOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			defer func() {
+				_ = blocker.Rollback(ctx)
+				wg.Wait()
+			}()
+			if _, err := gen.New(blocker).LockHoldCheckout(ctx, f.reservationID); err != nil {
+				t.Fatal(err)
+			}
+			pid := int64(blocker.Conn().PgConn().PID())
+			var actionHTTP, cancelHTTP int
+			var actionOut, cancelOut map[string]any
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				if action.path == "buyer" {
+					actionHTTP, actionOut = attachBuyer(t, srv, token, map[string]any{
+						"email": f.buyerMail, "name": "Hold Buyer", "phone": f.buyerPhone,
+					}, nil)
+					return
+				}
+				actionHTTP, actionOut, _ = postJSON(t, srv, base+"/paying", nil)
+			}()
+			go func() {
+				defer wg.Done()
+				cancelHTTP, cancelOut, _ = postJSON(t, srv, base+"/cancel", nil)
+			}()
+			waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				var waiting, reservationLocks int
+				// The second waiter can be queued behind the first, so
+				// follow the chain rooted at the fixture's blocking PID.
+				err := pool.QueryRow(waitCtx, `
+					WITH RECURSIVE blocked(pid) AS (
+						SELECT $1::integer
+						UNION
+						SELECT a.pid FROM pg_stat_activity a
+						JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+						WHERE a.datname = current_database() AND a.wait_event_type = 'Lock'
+					)
+					SELECT count(*), count(*) FILTER (WHERE a.query LIKE '-- name: LockHoldCheckout :one%')
+					FROM blocked b JOIN pg_stat_activity a USING (pid)
+					WHERE b.pid <> $1`, pid).Scan(&waiting, &reservationLocks)
+				if err != nil {
+					t.Fatalf("wait for checkout requests on the reservation: %v", err)
+				}
+				if waiting == 2 {
+					if reservationLocks != 2 {
+						t.Fatalf("only %d of 2 checkout requests locked the reservation first", reservationLocks)
+					}
+					break
+				}
+				select {
+				case <-waitCtx.Done():
+					t.Fatalf("only %d checkout requests waited for the reservation", waiting)
+				case <-tick.C:
+				}
+			}
+			if err := blocker.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+
+			if actionHTTP != http.StatusOK && (actionHTTP != http.StatusConflict || prepErrCode(actionOut) != action.staleCode) {
+				t.Errorf("/%s = %d %v, want 200 or 409 %s", action.path, actionHTTP, actionOut, action.staleCode)
+			}
+			if cancelHTTP != http.StatusOK || cancelOut["cancelled"] != true {
+				t.Fatalf("/cancel = %d %v", cancelHTTP, cancelOut)
+			}
+			if code, out, _ := postJSON(t, srv, base+"/cancel", nil); code != http.StatusOK || out["cancelled"] != true {
+				t.Fatalf("repeat /cancel = %d %v", code, out)
+			}
+			if hold := f.hold(t, ctx); hold.state != "cancelled" {
+				t.Errorf("hold state = %s, want cancelled", hold.state)
+			}
+			var available int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_seats
+				WHERE session_id = $1 AND seat_key IN ('S-A-1', 'S-A-2')
+				  AND status = 'available' AND reservation_id IS NULL`, f.sessionID).Scan(&available); err != nil {
+				t.Fatal(err)
+			}
+			if after := phSeatVersion(t, ctx, pool, f.sessionID); available != 2 || after != version+1 {
+				t.Errorf("available seats = %d, seat status version %d -> %d, want 2 seats and one increment", available, version, after)
+			}
+		})
+	}
+}
+
+func TestBuyerCancel_StaleHoldReturnsCurrentCheckoutStatus(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f := newSeatHoldFixture(t, ctx, pool, "hcs")
+	defer f.cleanup()
+	srv := holdLockOrderServer(t, pool, newStubStripe(t).baseURL())
+	code, out, body := postHoldStart(t, srv, f, preparedHold)
+	if code != http.StatusCreated {
+		t.Fatalf("prepared start = %d %s", code, body)
+	}
+	token, ok := out["checkout_token"].(string)
+	if !ok || token == "" {
+		t.Fatal("prepared start did not return a checkout token")
+	}
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var orderVersion string
+	if err := pool.QueryRow(ctx, `SELECT xmin::text FROM orders WHERE checkout_session_id = $1`, cs.ID).Scan(&orderVersion); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := hcheckout.CreateSeatedHold(ctx, pool, q, hcheckout.SeatedHoldInput{
+		OrgID: f.orgID, ChannelID: f.channelID, SessionID: f.sessionID,
+		SeatKeys: []string{"S-A-3"}, ExpiresAt: time.Now().UTC().Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacementID := replacement.Reservation.ID
+	seatVersion := phSeatVersion(t, ctx, pool, f.sessionID)
+
+	blocker, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	defer func() {
+		_ = blocker.Rollback(ctx)
+		wg.Wait()
+	}()
+	if _, err := gen.New(blocker).LockHoldCheckout(ctx, f.reservationID); err != nil {
+		t.Fatal(err)
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		code, out, _ = postJSON(t, srv, "/v1/public/checkout/"+token+"/cancel", nil)
+	}()
+	// Cancel has read the old checkout link once it queues on the old hold.
+	waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	pid := int64(blocker.Conn().PgConn().PID())
+	for {
+		var waiting bool
+		err := pool.QueryRow(waitCtx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND query LIKE '-- name: LockHoldCheckout :one%'
+			  AND $1::integer = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("wait for cancel to lock the old hold: %v", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatal("cancel did not wait for the old hold")
+		case <-tick.C:
+		}
+	}
+	var checkoutVersion string
+	if err := blocker.QueryRow(ctx, `UPDATE checkout_sessions
+		SET reservation_id = $2, state = 'expired', expired_at = now() WHERE id = $1
+		RETURNING xmin::text`, cs.ID, replacementID).Scan(&checkoutVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	if code != http.StatusOK || len(out) != 3 || out["checkout_token"] != token || out["status"] != "expired" || out["cancelled"] != false {
+		t.Fatalf("/cancel = %d %v, want 200 with the token, expired and cancelled:false", code, out)
+	}
+	var checkoutAfter, orderAfter string
+	if err := pool.QueryRow(ctx, `SELECT cs.xmin::text, o.xmin::text FROM checkout_sessions cs
+		JOIN orders o ON o.checkout_session_id = cs.id WHERE cs.id = $1`, cs.ID).Scan(&checkoutAfter, &orderAfter); err != nil {
+		t.Fatal(err)
+	}
+	if checkoutAfter != checkoutVersion || orderAfter != orderVersion {
+		t.Error("stale cancel wrote to the checkout or order")
+	}
+	var held int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_seats s JOIN reservations r ON r.id = s.reservation_id
+		WHERE s.session_id = $1 AND s.status = 'held' AND r.state IN ('draft', 'active')
+		  AND ((s.seat_key IN ('S-A-1', 'S-A-2') AND r.id = $2) OR (s.seat_key = 'S-A-3' AND r.id = $3))`,
+		f.sessionID, f.reservationID, replacementID).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	if after := phSeatVersion(t, ctx, pool, f.sessionID); held != 3 || after != seatVersion {
+		t.Errorf("held seats = %d, seat status version %d -> %d, want all 3 seats held at the same version", held, seatVersion, after)
+	}
+}
+
+func TestBuyerCancel_StaleHoldLeavesPayableCheckoutUntouched(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	f := newSeatHoldFixture(t, ctx, pool, "hcp")
+	defer f.cleanup()
+	srv := holdLockOrderServer(t, pool, newStubStripe(t).baseURL())
+	code, out, body := postHoldStart(t, srv, f, preparedHold)
+	if code != http.StatusCreated {
+		t.Fatalf("prepared start = %d %s", code, body)
+	}
+	token, ok := out["checkout_token"].(string)
+	if !ok || token == "" {
+		t.Fatal("prepared start did not return a checkout token")
+	}
+	q := gen.New(pool)
+	cs, err := q.GetCheckoutSessionByToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var orderVersion, orderStatus string
+	if err := pool.QueryRow(ctx, `SELECT xmin::text, status FROM orders WHERE checkout_session_id = $1`,
+		cs.ID).Scan(&orderVersion, &orderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if cs.State != "pricing_confirmed" || orderStatus != "pending_payment" {
+		t.Fatalf("checkout state = %s, order status = %s, want pricing_confirmed and pending_payment", cs.State, orderStatus)
+	}
+	replacement, err := hcheckout.CreateSeatedHold(ctx, pool, q, hcheckout.SeatedHoldInput{
+		OrgID: f.orgID, ChannelID: f.channelID, SessionID: f.sessionID,
+		SeatKeys: []string{"S-A-3"}, ExpiresAt: time.Now().UTC().Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacementID := replacement.Reservation.ID
+	seatVersion := phSeatVersion(t, ctx, pool, f.sessionID)
+
+	blocker, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	defer func() {
+		_ = blocker.Rollback(ctx)
+		wg.Wait()
+	}()
+	if _, err := gen.New(blocker).LockHoldCheckout(ctx, f.reservationID); err != nil {
+		t.Fatal(err)
+	}
+	wg.Go(func() {
+		code, out, _ = postJSON(t, srv, "/v1/public/checkout/"+token+"/cancel", nil)
+	})
+
+	// Once cancel is waiting for the old hold, change only its checkout link.
+	waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	pid := int64(blocker.Conn().PgConn().PID())
+	for {
+		var waiting bool
+		err := pool.QueryRow(waitCtx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'
+			  AND query LIKE '-- name: LockHoldCheckout :one%'
+			  AND $1::integer = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("wait for cancel to lock the old hold: %v", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatal("cancel did not wait for the old hold")
+		case <-tick.C:
+		}
+	}
+	var checkoutVersion string
+	if err := blocker.QueryRow(waitCtx, `UPDATE checkout_sessions SET reservation_id = $2 WHERE id = $1
+		RETURNING xmin::text`, cs.ID, replacementID).Scan(&checkoutVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	if code != http.StatusOK || len(out) != 3 || out["checkout_token"] != token || out["status"] != "pending" || out["cancelled"] != false {
+		t.Errorf("/cancel = %d %v, want 200 with the token, pending and cancelled:false", code, out)
+	}
+	var checkoutAfter, orderAfter string
+	if err := pool.QueryRow(ctx, `SELECT cs.xmin::text, o.xmin::text FROM checkout_sessions cs
+		JOIN orders o ON o.checkout_session_id = cs.id WHERE cs.id = $1`, cs.ID).Scan(&checkoutAfter, &orderAfter); err != nil {
+		t.Fatal(err)
+	}
+	if checkoutAfter != checkoutVersion || orderAfter != orderVersion {
+		t.Errorf("checkout xmin %s -> %s, order xmin %s -> %s, want both unchanged",
+			checkoutVersion, checkoutAfter, orderVersion, orderAfter)
+	}
+	var held int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM session_seats s JOIN reservations r ON r.id = s.reservation_id
+		WHERE s.session_id = $1 AND s.status = 'held' AND r.state IN ('draft', 'active')
+		  AND ((s.seat_key IN ('S-A-1', 'S-A-2') AND r.id = $2) OR (s.seat_key = 'S-A-3' AND r.id = $3))`,
+		f.sessionID, f.reservationID, replacementID).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	if after := phSeatVersion(t, ctx, pool, f.sessionID); held != 3 || after != seatVersion {
+		t.Errorf("held seats = %d, seat status version %d -> %d, want all 3 seats held at the same version", held, seatVersion, after)
+	}
+}

@@ -80,7 +80,13 @@ type Ticket struct {
 	// the MACS revoked-list export to answer "what changed since X" without
 	// requiring a refund to have happened.
 	CancelledAt *time.Time
-	Event       Event
+	// Admits is false for a ticket of a category that does not admit
+	// (migration 0238): goods handed over by the ticket's barcode. The
+	// projection keeps every such ticket; only an entry feed (MACS) leaves it
+	// out. AdmitsChangedAt is when the category's flag last changed.
+	Admits          bool
+	AdmitsChangedAt *time.Time
+	Event           Event
 }
 
 // RefundOrCancelDate is when the ticket stopped being valid: the refund date

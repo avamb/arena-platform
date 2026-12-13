@@ -199,13 +199,18 @@ func applyArenaCategoryExtras(
 		}
 	}
 
-	// Add-on categories (migration 0197): absent keeps the stored flag.
+	// Add-on categories (migration 0197) and categories whose tickets do not
+	// admit (migration 0238): absent keeps the stored flag. Both are written
+	// in one statement, so a category that stops being an add-on and starts
+	// admitting again is never caught between the two.
 	for i, c := range list {
-		if c.IsAddon == nil {
-			continue
-		}
-		if err := q.SetTicketTierAddon(ctx, ordered[i], *c.IsAddon); err != nil {
-			return nil, fmt.Errorf("write add-on category flag: %w", err)
+		if err := q.SetTicketTierFlags(ctx, ordered[i], c.IsAddon, c.Admits); err != nil {
+			if gen.IsTierAdmitsRequiresAddon(err) {
+				return nil, failImportAt(http.StatusUnprocessableEntity, "tier.admits_requires_addon",
+					fmt.Sprintf("/categoryList/%d/admits", i),
+					"only an add-on category can be one whose tickets do not admit")
+			}
+			return nil, fmt.Errorf("write category flags: %w", err)
 		}
 	}
 

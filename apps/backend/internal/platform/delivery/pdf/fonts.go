@@ -23,10 +23,9 @@ import (
 // DejaVuSansCondensed{,-Bold,-Oblique}.ttf ship inside the gofpdf module
 // itself (font/ directory) specifically to back AddUTF8FontFromBytes, so no
 // network fetch or extra dependency is needed. DejaVu covers Latin
-// Extended-A/B, Cyrillic, Greek and a good chunk of Hebrew — see the
-// Hebrew caveat on RenderFormat's doc comment and the render_i18n_test.go
-// TestRender_Hebrew_GlyphsPresent test for what "a good chunk" means in
-// practice (glyphs render; no bidi/shaping).
+// Extended-A/B, Cyrillic, Greek and Hebrew. gofpdf draws runes left to right,
+// so right-to-left text is reordered before it is drawn (bidi.go); there is no
+// glyph shaping.
 //
 // The three TTFs plus fonts/LICENSE-DejaVu.txt are vendored verbatim from
 // github.com/jung-kurt/gofpdf@v1.16.2's font/ directory (Bitstream Vera

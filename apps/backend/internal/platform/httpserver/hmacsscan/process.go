@@ -290,5 +290,6 @@ func scannedPayload(s scan, row gen.ScanEventRow, t gen.MACSScanTicketRow, orgID
 		"system_ticket_id": t.SystemTicketID,
 		"first_admission":  first,
 		"barcode_revoked":  t.BarcodeRevoked,
+		"vip":              t.VIP,
 	}
 }

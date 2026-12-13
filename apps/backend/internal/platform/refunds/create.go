@@ -497,7 +497,7 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 	}
 
 	var already int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
+	if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
 		WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected')
 		  AND `+countsAgainstBudgetSQL, pay.ID).Scan(&already); err != nil {
 		return nil, err
