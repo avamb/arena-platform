@@ -14,6 +14,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/jobretention"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/marketing"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/promoattempts"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
@@ -31,6 +32,12 @@ func registerJobRetentionHandler(reg *worker.Registry, pool *pgxpool.Pool, logge
 				logger.Warn("worker jobs cleanup: marketing consent purge failed", "error", err.Error())
 			} else if n > 0 {
 				logger.Info("worker jobs cleanup: marketing consents purged", "deleted", n)
+			}
+			// The scanner app's copy journal (7 days) and download records (30 days), spec 69 MA-15.
+			if n, err := scannerapp.PurgeCopyJournal(ctx, pool, now); err != nil {
+				logger.Warn("worker jobs cleanup: scanner copy journal purge failed", "error", err.Error())
+			} else if n > 0 {
+				logger.Info("worker jobs cleanup: scanner copy journal purged", "deleted", n)
 			}
 			n, err := promoattempts.Purge(ctx, pool, now)
 			if err != nil {

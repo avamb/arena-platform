@@ -75,6 +75,7 @@ export type ApiErrorStem =
   | "server"
   | "generic"
   | "sellerSiteOrder"
+  | "scannerMessageInvalid"
   | "sessionChangeSite"
   | "contactMissing"
   | "changeMessageTooLong"
@@ -233,6 +234,12 @@ export type ApiErrorStem =
   | "shopDuplicateDomain"
   | "shopVariantsChanged"
   | "shopSettingsChanged"
+  | "eventShopChanged"
+  | "eventShopProduct"
+  | "eventShopCurrency"
+  | "eventShopTooMany"
+  | "eventShopDuplicate"
+  | "eventShopInvalid"
   | "shopCurrencyLocked"
   | "shopCurrencyUnsupported"
   | "shopModuleOff"
@@ -269,7 +276,7 @@ export type ApiErrorStem =
 /** Every stem, for the catalog test. */
 export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "network", "unauthorized", "forbidden", "stepUpRequired", "stepUpWrong", "notFound", "conflict", "invalid",
-  "tooMany", "slow", "server", "generic", "sellerSiteOrder", "sessionChangeSite", "contactMissing",
+  "tooMany", "slow", "server", "generic", "sellerSiteOrder", "scannerMessageInvalid", "sessionChangeSite", "contactMissing",
   "changeMessageTooLong", "refundScanned", "refundInProgress", "refundNotRefundable", "refundNotSupported",
   "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
@@ -314,6 +321,8 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "shopVariantsChanged", "shopSettingsChanged", "shopCurrencyLocked", "shopCurrencyUnsupported",
   // Spec 61: the shop as a paid module, the storefront switch
   "shopModuleOff", "shopCannotOpen",
+  // Spec 71: the shop products sold with the tickets of an event
+  "eventShopChanged", "eventShopProduct", "eventShopCurrency", "eventShopTooMany", "eventShopDuplicate", "eventShopInvalid",
   // Spec 61 section 7b: the delivery steps
   "shopFulfillmentClosed", "shopFulfillmentUnpaid", "shopFulfillmentInReview", "shopFulfillmentInvalidStep", "shopFulfillmentBadStep", "shopFulfillmentReason",
   // Refer a friend (spec 52)
@@ -333,6 +342,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
  * here falls back by suffix (`*.not_found`) and then by HTTP status.
  */
 export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
+  "scanner_message.invalid": "scannerMessageInvalid",
   "order.seller_site_order": "sellerSiteOrder",
   "growth.promo_code_not_found": "growthCodeNotFound",
   "growth.promo_code_needs_one_use_per_buyer": "growthCodeOnePerBuyer",
@@ -564,6 +574,15 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "shop.currency_locked": "shopCurrencyLocked",
   "shop.currency_unsupported": "shopCurrencyUnsupported",
   "shop.module_not_enabled": "shopModuleOff",
+  "event_shop.changed": "eventShopChanged",
+  "event_shop.version_required": "eventShopChanged",
+  "event_shop.product_not_allowed": "eventShopProduct",
+  "event_shop.currency_mismatch": "eventShopCurrency",
+  "event_shop.too_many_offers": "eventShopTooMany",
+  "event_shop.duplicate_product": "eventShopDuplicate",
+  "event_shop.invalid_offer": "eventShopInvalid",
+  "event_shop.invalid_max_per_order": "eventShopInvalid",
+  "event_shop.invalid_cutoff": "eventShopInvalid",
   "shop.cannot_open": "shopCannotOpen",
   "shop.fulfillment_order_closed": "shopFulfillmentClosed",
   "shop.fulfillment_order_unpaid": "shopFulfillmentUnpaid",

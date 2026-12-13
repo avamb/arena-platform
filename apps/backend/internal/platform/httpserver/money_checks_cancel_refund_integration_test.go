@@ -2,36 +2,31 @@
 
 // money_checks_cancel_refund_integration_test.go — money-checks audit,
 // 2026-12, question 3: POST /v1/tickets/{id}/cancel with
-// refund_mode=automatic creates the refund AFTER the cancellation committed
-// (htickets/cancel.go:206). When that step fails the answer carries
-// refund_task_failed=true. What is left behind, and does anything retry it?
-// Defect D1 (fixed): nothing surfaced it. The ops watchdog's
-// cancel_refund_missing check now alerts on such a ticket until a refund
-// speaks for it; there is deliberately no automatic retry.
+// refund_mode=automatic. The cancellation and the refund row it owes are
+// written in ONE transaction: the payment's refund lock is taken first, then
+// the ticket is cancelled, then the refund is booked under the same lock. A
+// cancellation that cannot book its refund is not committed at all, so a
+// ticket is never left cancelled without the refund the operator asked for.
 //
-// The failure is forced the way it happens in production: another refund of
+// The refusal is forced the way it happens in production: another refund of
 // the same payment (the order-refund route, the refund engine, a second
-// operator) takes the payment's refund lock and spends the budget while the
-// cancellation is in flight, so insertAutomaticRefundTx refuses with
-// errAutomaticRefundExceeds (cancel.go:405).
+// operator) holds the payment's refund lock and spends the budget while the
+// cancellation is in flight.
 package httpserver
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
-func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
+func TestMoneyChecks_CancelAutomaticRefund_LockRaceRefusesTheWholeCancel(t *testing.T) {
 	e := newScanEnv(t, "ticket.cancel", "refund.read")
 	ctx := context.Background()
 	pool := e.srv.pgxPool
@@ -49,8 +44,7 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason, by := "competing refund", "money-checks"
-	competing, err := gen.New(tx).InsertRefund(ctx, e.f.pay, e.org, 5000, "EUR", &reason, &by)
-	if err != nil {
+	if _, err := gen.New(tx).InsertRefund(ctx, e.f.pay, e.org, 5000, "EUR", &reason, &by); err != nil {
 		t.Fatalf("competing refund: %v", err)
 	}
 
@@ -65,8 +59,7 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
 		done <- result{st, out}
 	}()
 
-	// Wait until the request is blocked on the refund lock, i.e. the
-	// cancellation itself has committed and createAutomaticRefund runs.
+	// Wait until the request is blocked on the payment's refund lock.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var waiting int
@@ -95,99 +88,76 @@ func TestMoneyChecks_CancelAutomaticRefundTaskFailure_IsAlerted(t *testing.T) {
 	}
 	t.Logf("cancel answer: %d %v", r.status, r.out)
 
-	// The response: 200, the ticket cancelled, refund_task_failed.
-	if r.status != http.StatusOK {
-		t.Fatalf("cancel = %d %v; want 200", r.status, r.out)
-	}
-	if failed, _ := r.out["refund_task_failed"].(bool); !failed || r.out["refund"] != nil {
-		t.Fatalf("refund_task_failed=%v refund=%v; want true and null", r.out["refund_task_failed"], r.out["refund"])
+	// The answer: 422, nothing cancelled.
+	if r.status != http.StatusUnprocessableEntity || prom0113Code(r.out) != "ticket.refund_amount_exceeds_refundable" {
+		t.Fatalf("cancel = %d %v; want 422 ticket.refund_amount_exceeds_refundable", r.status, r.out)
 	}
 
-	// What remains in the database.
-	var status, mode string
+	// What remains in the database: the ticket is still active, no refund
+	// names it, and no cancellation event went out.
+	var status string
 	var refundID *uuid.UUID
 	var refundDate *time.Time
-	if err := pool.QueryRow(ctx, `SELECT status, COALESCE(refund_mode, ''), refund_id, refund_date FROM tickets WHERE id = $1`, ticket).
-		Scan(&status, &mode, &refundID, &refundDate); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT status, refund_id, refund_date FROM tickets WHERE id = $1`, ticket).
+		Scan(&status, &refundID, &refundDate); err != nil {
 		t.Fatal(err)
 	}
-	if status != "cancelled" || mode != "automatic" || refundID != nil || refundDate != nil {
-		t.Fatalf("ticket %s mode %q refund_id %v refund_date %v; want cancelled/automatic with no refund", status, mode, refundID, refundDate)
+	if status != "active" || refundID != nil || refundDate != nil {
+		t.Fatalf("ticket %s refund_id %v refund_date %v; want active with no refund", status, refundID, refundDate)
 	}
 	if n := e.count(t, `SELECT count(*) FROM refunds WHERE cancelled_ticket_id = $1`, ticket); n != 0 {
 		t.Fatalf("refunds naming the ticket = %d; want 0", n)
 	}
-	// Anything that could retry or surface the failed money task: a worker
-	// job naming the ticket, an ops alert, an audit row of the failure.
-	jobs := e.count(t, `SELECT count(*) FROM worker_jobs WHERE payload::text LIKE '%' || $1 || '%' AND job_type <> 'ticket.deliver'`, ticket.String())
-	alerts := e.count(t, `SELECT count(*) FROM ops_alerts WHERE details::text LIKE '%' || $1 || '%' OR (title ILIKE '%refund%' AND last_seen_at > now() - interval '1 minute')`, ticket.String())
-	failAudit := e.count(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND action ILIKE '%refund%fail%'`, ticket.String())
-	cancelAudit := e.count(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND metadata->>'refund_mode' = 'automatic'`, ticket.String())
-	t.Logf("retry/alert traces: worker_jobs=%d ops_alerts=%d refund-failure audit=%d cancel audit with refund_mode=automatic=%d",
-		jobs, alerts, failAudit, cancelAudit)
-	// No automatic retry is queued (deliberately, see below) and the
-	// watchdog has not run yet.
-	if jobs != 0 || alerts != 0 || failAudit != 0 {
-		t.Fatalf("unexpected retry or alert trace before the watchdog ran (jobs %d, alerts %d, audit %d)", jobs, alerts, failAudit)
+	if n := e.count(t, `SELECT count(*) FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'v1.ticket.cancelled'`, ticket.String()); n != 0 {
+		t.Fatalf("v1.ticket.cancelled events = %d; want 0", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND action = 'v1.ticket.cancel'`, ticket.String()); n != 0 {
+		t.Fatalf("cancel audit rows = %d; want 0", n)
+	}
+}
+
+func TestMoneyChecks_CancelAutomaticRefund_CancelsAndBooksTheRefundTogether(t *testing.T) {
+	e := newScanEnv(t, "ticket.cancel", "refund.read")
+	ctx := context.Background()
+	pool := e.srv.pgxPool
+	ticket := e.f.tickets[1]
+
+	st, out := e.pf.do(t, http.MethodPost, "/v1/tickets/"+ticket.String()+"/cancel", e.key,
+		`{"reason":"money-checks","refund_mode":"automatic","refund_amount":2500}`)
+	if st != http.StatusOK {
+		t.Fatalf("cancel = %d %v; want 200", st, out)
+	}
+	if failed, _ := out["refund_task_failed"].(bool); failed {
+		t.Fatalf("refund_task_failed = true; want false: %v", out)
+	}
+	summary, _ := out["refund"].(map[string]any)
+	if summary == nil {
+		t.Fatalf("refund = null; want the booked refund: %v", out)
+	}
+	refundID, err := uuid.Parse(summary["id"].(string))
+	if err != nil {
+		t.Fatalf("refund id: %v", err)
 	}
 
-	// D1 fixed: the ops watchdog's cancel_refund_missing check surfaces the
-	// owed refund once the cancellation is older than its threshold, with the
-	// ticket and order system numbers only, and resolves when a refund speaks
-	// for the ticket. No automatic retry (see the check's comment): the
-	// operator's own refund of the payment must not race a second one.
-	fp := "cancel_refund_missing:" + ticket.String()
-	defer func() {
-		c := context.Background()
-		_, _ = pool.Exec(c, `UPDATE tickets SET refund_id = NULL WHERE id = $1`, ticket)
-		_, _ = pool.Exec(c, `DELETE FROM ops_alerts WHERE fingerprint = $1`, fp)
-	}()
-	// Ten minutes later: move the cancellation back instead of the
-	// watchdog's clock, whose cursors live in the shared database. A refund
-	// of the payment from 24 hours before the cancellation on counts as the
-	// operator's hand refund (dashboard first, cancel second) and settles the
-	// alert, so the competing refund is moved out of that window: here it
-	// stands for an older, unrelated refund of the same payment.
-	if _, err := pool.Exec(ctx, `UPDATE tickets SET cancelled_at = cancelled_at - interval '10 minutes' WHERE id = $1`, ticket); err != nil {
+	var status, mode string
+	var linked *uuid.UUID
+	var price *int64
+	if err := pool.QueryRow(ctx, `SELECT status, COALESCE(refund_mode, ''), refund_id, refund_price FROM tickets WHERE id = $1`, ticket).
+		Scan(&status, &mode, &linked, &price); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE refunds SET requested_at = requested_at - interval '25 hours' WHERE id = $1`, competing.ID); err != nil {
+	if status != "cancelled" || mode != "automatic" || linked == nil || *linked != refundID || price == nil || *price != 2500 {
+		t.Fatalf("ticket %s mode %q refund_id %v price %v; want cancelled/automatic linked to %s for 2500", status, mode, linked, price, refundID)
+	}
+	var marker *uuid.UUID
+	var amount int64
+	if err := pool.QueryRow(ctx, `SELECT cancelled_ticket_id, amount FROM refunds WHERE id = $1`, refundID).Scan(&marker, &amount); err != nil {
 		t.Fatal(err)
 	}
-	notifier := &embeddedRecordingNotifier{}
-	watchdog := opswatchdog.NewHandler(opswatchdog.Options{Pool: pool, Notifier: notifier})
-	if err := watchdog(ctx, nil); err != nil {
-		t.Fatalf("watchdog run: %v", err)
+	if marker == nil || *marker != ticket || amount != 2500 {
+		t.Fatalf("refund marker %v amount %d; want %s and 2500", marker, amount, ticket)
 	}
-	var ticketNo int64
-	if err := pool.QueryRow(ctx, `SELECT system_ticket_id FROM tickets WHERE id = $1`, ticket).Scan(&ticketNo); err != nil {
-		t.Fatal(err)
-	}
-	alert, err := opswatchdog.NewPGAlertStore(pool).Get(ctx, fp)
-	if err != nil || alert == nil || alert.ResolvedAt != nil {
-		t.Fatalf("ops alert %s = %+v (err %v); want an open alert for the cancelled ticket without its refund", fp, alert, err)
-	}
-	if alert.Severity != "critical" || fmt.Sprint(alert.Details["ticket"]) != fmt.Sprint(ticketNo) {
-		t.Fatalf("alert %+v; want critical naming ticket %d", alert, ticketNo)
-	}
-	if !notifier.contains(fmt.Sprintf("ticket: %d", ticketNo)) {
-		t.Fatalf("no ops message names ticket %d; sent: %v", ticketNo, notifier.all())
-	}
-	for _, m := range notifier.all() {
-		if strings.Contains(m, fmt.Sprintf("ticket: %d", ticketNo)) && (strings.Contains(m, "@") || strings.Contains(m, ticket.String())) {
-			t.Fatalf("the alert carries buyer data or the ticket uuid: %s", m)
-		}
-	}
-
-	// The refund is linked to the ticket: the alert resolves.
-	if _, err := pool.Exec(ctx, `UPDATE tickets SET refund_id = $2 WHERE id = $1`, ticket, competing.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := watchdog(ctx, nil); err != nil {
-		t.Fatalf("watchdog run: %v", err)
-	}
-	alert, err = opswatchdog.NewPGAlertStore(pool).Get(ctx, fp)
-	if err != nil || alert == nil || alert.ResolvedAt == nil {
-		t.Fatalf("ops alert %s after the refund was linked = %+v (err %v); want resolved", fp, alert, err)
+	if n := e.count(t, `SELECT count(*) FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'v1.ticket.cancelled'`, ticket.String()); n != 1 {
+		t.Fatalf("v1.ticket.cancelled events = %d; want exactly 1", n)
 	}
 }

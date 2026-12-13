@@ -78,6 +78,7 @@ WHERE  ($1::uuid IS NULL OR cs.org_id = $1)
   AND  ($2::text  IS NULL OR t.status = $2)
   AND  ($3::uuid IS NULL OR s.event_id = $3)
   AND  ($4::uuid IS NULL OR t.session_id = $4)
+  AND  ($7::bool IS NOT TRUE OR t.review_hold)
 ORDER BY t.issued_at DESC, t.id DESC
 LIMIT  $5 OFFSET $6`
 
@@ -93,9 +94,10 @@ func (q *Queries) ListTicketsForReconciliation(
 	sessionID *uuid.UUID,
 	limit int32,
 	offset int32,
+	reviewHoldOnly bool,
 ) ([]TicketReconciliationRow, error) {
 	rows, err := q.db.Query(ctx, listTicketsForReconciliation,
-		orgID, statusFilter, eventID, sessionID, limit, offset)
+		orgID, statusFilter, eventID, sessionID, limit, offset, reviewHoldOnly)
 	if err != nil {
 		return nil, err
 	}

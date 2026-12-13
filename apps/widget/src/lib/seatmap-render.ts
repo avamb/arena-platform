@@ -162,10 +162,18 @@ export function buildTierColorMap(categoryPrices: CategoryPrice[]): Map<string, 
   return map;
 }
 
-/** Normalize a hex color: ensure it has a `#` prefix and lowercase digits. */
-function normalizeColor(hex: string): string {
-  const s = hex.trim().replace(/^#/, '').toLowerCase();
-  return `#${s}`;
+/**
+ * Normalize a category colour. Only #rgb / #rrggbb is accepted (the backend
+ * stores #rrggbb only); anything else becomes FALLBACK_COLOR, so a colour can
+ * never carry characters into an SVG attribute.
+ */
+export function normalizeColor(hex: string): string {
+  const s = String(hex).trim().toLowerCase();
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+  if (!m) return FALLBACK_COLOR;
+  const d = m[1];
+  const full = d.length === 3 ? d[0] + d[0] + d[1] + d[1] + d[2] + d[2] : d;
+  return `#${full}`;
 }
 
 // ─── SVG builder ─────────────────────────────────────────────────────────────

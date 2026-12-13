@@ -162,6 +162,9 @@ other = "Na naší straně se něco pokazilo. Zkuste to znovu za minutu."
 ["bil24.sample_ticket"]
 other = "Toto je vzorová vstupenka. Neopravňuje ke vstupu."
 
+["bil24.ticket_not_admitting"]
+other = "Nejde o vstupenku: zboží k vydání."
+
 ["contact.email.subject"]
 other = "Zpráva od kupujícího: {{.Name}}"
 

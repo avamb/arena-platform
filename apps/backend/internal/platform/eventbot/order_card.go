@@ -57,7 +57,7 @@ func (b *Bot) showOrderCard(ctx context.Context, chatID int64, editMsgID *int, f
 	}
 	meta := orderMetaOf(detail)
 
-	st.CardID = &orderID
+	st.CardID, st.NoteTicket = &orderID, nil
 	if editMsgID != nil {
 		st.MsgID = *editMsgID
 	}
@@ -65,12 +65,14 @@ func (b *Bot) showOrderCard(ctx context.Context, chatID int64, editMsgID *int, f
 
 	loc := id.Locale()
 	private := chatID == from.ID
-	html := note + b.orderCardText(loc, detail, meta, private, false)
-	plain := note + b.orderCardText(loc, detail, meta, private, true)
+	messages, offerMessage := b.scannerMessageCard(ctx, id, jwt, detail, private) // MA-1C, order_scanner_message.go
+	html := note + b.orderCardText(loc, detail, meta, private, false) + messages
+	plain := note + b.orderCardText(loc, detail, meta, private, true) + messages
 	kb := b.withResendButton(b.orderCardKeyboard(loc, detail), id, detail, private) // EC-13, resend.go
 	kb = b.withRefundButton(kb, id, detail, private)                                // EC-21, refund_dialog.go
 	kb = b.withReissueButton(kb, id, detail, private)                               // spec 63 R-4, reissue.go
-	kb = b.withVIPButtons(kb, id, detail)                                           // V1, order_vip.go
+	kb = b.withScannerMessageButton(kb, loc, detail.Id, offerMessage)
+	kb = b.withVIPButtons(kb, id, detail) // V1, order_vip.go
 	if ticketLetterStatus(detail).failed() {
 		// A lost ticket letter: the resend button says what it does now.
 		kb = relabelButton(kb, "or:r:s:"+detail.Id.String(), b.texts.T(loc, "bot.ord.letter_retry_btn", nil))
