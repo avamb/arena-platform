@@ -213,8 +213,13 @@ docker run --rm \
   -e APP_ENV=production \
   -e ENABLE_DEV_AUTH=false \
   --entrypoint /app/arena-migrate \
-  your-registry/arena-api:latest up
+  your-registry/arena-api:<SHA> up
 ```
+
+`<SHA>` is the exact short-SHA tag of the image that runs in production (the
+one `arena-api` uses), never `:latest`. Do NOT use `down` to "fix" a restore:
+a Down migration may delete data (for example Down 0228 deletes rows of
+`conversion_deliveries`); see `deploy/DOKPLOY.md` section 6.
 
 ### Step 7 — Reset Redis
 

@@ -561,15 +561,62 @@ docker run --rm \
   --env ENABLE_DEV_AUTH=false \
   --env LOG_LEVEL=info \
   --entrypoint /app/arena-migrate \
-  your-registry/arena-api:latest up
+  your-registry/arena-api:<SHA> up
 ```
 
-**Rollback:**
+`<SHA>` is the exact short-SHA tag of the image that is being deployed (see
+§13.3), the same one `arena-api` runs. Never write `:latest` in a
+migration command: it is mutable, so it can run another build's migrations
+than the code you deploy, and it makes a rollback ambiguous. Two runs of
+`arena-migrate up` at once are safe: the tool takes a Postgres advisory lock,
+so the second waits for the first and then finds nothing to apply.
+
+**Rollback of the schema:**
 
 ```bash
-# Roll back the last migration:
-docker run --rm ... --entrypoint /app/arena-migrate your-registry/arena-api:latest down 1
+# Roll back the last migration (read the warning below first):
+docker run --rm ... --entrypoint /app/arena-migrate your-registry/arena-api:<SHA> down
 ```
+
+> **WARNING: a Down migration may delete data.** `down` and `down-to` are not
+> an "undo": many Down blocks drop tables, columns or rows, and what they drop
+> is gone for good. Examples: Down 0228 runs `DELETE FROM conversion_deliveries`
+> for the kinds `tickets_click`, `add_payment_info` and `accept_terms` (Down 0225
+> does the same for `add_to_cart`); Down 0227 drops the table
+> `early_provider_refunds`; Down 0226 drops `hold_policy_profiles` and the
+> columns `events.hold_profile` and `payment_intents.page_expires_at`. Before any
+> `down`: take a dump (`deploy/BACKUP_RESTORE_RUNBOOK.md`), read the Down block
+> of that migration file in `apps/backend/internal/migrations/sql/`, and run it
+> first on a copy of the database. Use the image `<SHA>` that CONTAINS the
+> migration being rolled back: an older image does not know that file. Do not
+> run `down` on production in an emergency; roll the image back instead (see
+> below) when the schema is additive.
+
+### 6.1 When an image can be rolled back after a migration
+
+The pair "old image + new schema" works only when every migration applied since
+that image was built is **additive**: new tables, new nullable columns or
+columns with a default, new indexes, new permissions. It breaks when a
+migration renamed or dropped something the old code reads, added a NOT NULL
+column without a default that the old code does not write, or narrowed a CHECK
+constraint.
+
+How to check, always on a copy of the database and never on production:
+
+1. List the migrations between the old image and the new one:
+   `git diff --name-only <OLD_SHA> <NEW_SHA> -- apps/backend/internal/migrations/sql/`.
+2. Read each Up block: any `DROP`, `RENAME`, `SET NOT NULL`, new `NOT NULL`
+   without `DEFAULT`, or a tighter `CHECK` means the old image may fail.
+3. Restore a recent dump into a scratch database, run `arena-migrate up` with
+   the NEW image, then start the OLD image against that database and run the
+   smoke tests of §9.
+4. Note that `/readyz` checks the connection to Postgres and Redis, not the
+   schema version, so a healthy probe does not prove the old image fits the
+   new schema.
+
+If a migration is not additive, the rollback is the old image AND a restore of
+the dump taken before the deploy (`deploy/BACKUP_RESTORE_RUNBOOK.md`), which
+loses the data written since.
 
 ---
 

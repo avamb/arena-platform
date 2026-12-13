@@ -638,6 +638,10 @@ func (b *Bot) shopMoneyErrorText(loc string, st shopRefundDialog, ae *APIError) 
 		return b.texts.T(loc, "bot.sh.err_out_of_stock", vars)
 	case "shop.payment_unconfirmed":
 		return b.texts.T(loc, "bot.sh.err_payment_unconfirmed", vars)
+	case "shop.refund_in_progress":
+		return b.texts.T(loc, "bot.sh.err_refund_in_progress", vars)
+	case "shop.partial_refund_review":
+		return b.texts.T(loc, "bot.sh.err_partial_refund_review", vars)
 	case "shop.order_not_resolvable":
 		return b.texts.T(loc, "bot.sh.err_not_resolvable", vars)
 	case "shop.order_not_in_review":

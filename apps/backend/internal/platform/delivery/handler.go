@@ -384,6 +384,32 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			)
 			return nil // permanent failure — bad UUID
 		}
+		// ── 1b. Guard: only an ACTIVE ticket gets a letter ────────────────────
+		// The ticket may have been cancelled after this job was queued (or the
+		// job was queued by a resend that raced the cancel). Re-check right
+		// before anything is rendered or sent; a non-active ticket ends the job
+		// as skipped, permanently, and no PDF is made. A review_hold is a flag
+		// on an active ticket and does not stop the letter.
+		if opts.TicketQueries != nil {
+			tk, tkErr := opts.TicketQueries.GetTicketByID(ctx, ticketID)
+			if tkErr != nil && !errors.Is(tkErr, pgx.ErrNoRows) {
+				return fmt.Errorf("delivery: get ticket %s: %w", ticketID, tkErr)
+			}
+			if tkErr == nil && tk.Status != "active" {
+				logger.Info("delivery: ticket is not active; skipping",
+					slog.String("ticket_id", ticketID.String()),
+					slog.String("ticket_status", tk.Status),
+				)
+				if opts.DeliveryJobQueries != nil {
+					if dj, djErr := opts.DeliveryJobQueries.GetDeliveryJobByTicketID(ctx, ticketID); djErr == nil && dj.ID != uuid.Nil &&
+						(dj.Status == StatusPending || dj.Status == StatusProcessing) {
+						reason := "ticket is not active (" + tk.Status + ")"
+						_, _ = opts.DeliveryJobQueries.UpdateDeliveryJobStatus(ctx, dj.ID, StatusSkipped, &reason)
+					}
+				}
+				return nil
+			}
+		}
 		// The organizer contact follows the owner rule at render time
 		// (ContactRoute): before the letter's other tickets copy the payload.
 		applyContactRoute(ctx, queriesOrNil(opts.TicketQueries), formLink{opts.TicketsBaseURL, opts.ContactFormEnabled}, ticketID, &p, logger)
