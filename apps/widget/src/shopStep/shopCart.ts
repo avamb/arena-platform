@@ -1,5 +1,5 @@
-import { ApiError, getCheckoutStatus, putCheckoutShopItems } from '../api.js';
-import type { PublicShopItem } from '../lib/checkout.js';
+import { ApiError, putCheckoutShopItems } from '../api.js';
+import type { CheckoutQuoteResponse, PublicShopItem } from '../lib/checkout.js';
 import type { ShopCartLine, ShopOffers } from './types.js';
 
 export function offersForSession(offers: ShopOffers | null, sessionId: string, now = Date.now()): ShopOffers | null {
@@ -36,27 +36,37 @@ function readVersion(data: { lines_version?: unknown }): number | null {
 export function shopEditAfterRefusal(error: ApiError, current: ShopEdit | null): ShopEdit | null {
   // A refusal can occur before any checkout was created. Only an existing
   // editable checkout can accept a replacement.
-  const token = current?.token ?? error.details.checkout_token;
+  const token = error.details.checkout_token ?? current?.token;
   return typeof token === 'string' && token ? { token, version: readVersion(error.details) } : null;
 }
 
-export async function replaceShopItems(edit: ShopEdit, items: PublicShopItem[], ageConfirmed: boolean, apiBase: string) {
+export async function replaceShopItems(
+  edit: ShopEdit,
+  items: PublicShopItem[],
+  ageConfirmed: boolean,
+  apiBase: string,
+  readCheckout: (token: string) => Promise<CheckoutQuoteResponse>,
+) {
   let version = edit.version;
   if (version === null) {
-    const status = await getCheckoutStatus(edit.token, apiBase);
-    if (status.status !== 'pending') {
-      throw new ApiError('Checkout is no longer editable', { status: 409, code: 'checkout.payment_in_progress' });
+    const snapshot = await readCheckout(edit.token);
+    version = readVersion(snapshot);
+    if (snapshot.checkout_token !== edit.token || version === null) {
+      throw new Error('Checkout quote has no matching token or version');
     }
-    version = readVersion(status as typeof status & { lines_version?: number });
-    if (version === null) throw new Error('Checkout status has no lines_version');
   }
   const response = await putCheckoutShopItems(
     edit.token, { shop_items: items, age_confirmed: ageConfirmed, lines_version: version }, apiBase,
   );
-  if (readVersion(response) === null || !Number.isSafeInteger(response.pricing?.total) || !response.pricing.currency) {
-    throw new Error('Checkout replacement has no version or total');
-  }
+  if (readVersion(response) === null) throw new Error('Checkout replacement has no version');
   return response;
+}
+
+export function shopCartPricing({ pricing, shop }: CheckoutQuoteResponse): CheckoutQuoteResponse['pricing'] {
+  if (!pricing || !shop || !Number.isSafeInteger(shop.total) || !shop.currency) {
+    throw new Error('Shop quote has no combined total');
+  }
+  return { ...pricing, total: shop.total, currency: shop.currency };
 }
 
 export function stockLimits(details: Record<string, unknown>): Record<string, number> {

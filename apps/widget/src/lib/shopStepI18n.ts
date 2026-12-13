@@ -1,7 +1,8 @@
 import type { SupportedLocale } from './checkout.js';
 
 type ShopStepKey = 'title' | 'back' | 'skip' | 'next' | 'age' | 'edit' | 'remove' | 'unitPrice'
-  | 'stock' | 'changed' | 'paying' | 'unavailable' | 'retry' | 'pricing';
+  | 'stock' | 'changed' | 'paying' | 'unavailable' | 'retry' | 'pricing'
+  | 'invalidItem' | 'invalidItems' | 'freeCart' | 'ageRequired' | 'ageWithoutLimit';
 
 export const SHOP_STEP_STRINGS = {
   en: {
@@ -12,6 +13,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'Payment is in progress. You can no longer change the products.',
     unavailable: 'Products are no longer available for these tickets. Skip this step to continue.',
     retry: 'Could not update your cart. Try again.', pricing: 'Updating the total…',
+    invalidItem: 'A product is no longer available. Remove it to continue.',
+    invalidItems: 'Reduce the quantities or remove a product to continue.',
+    freeCart: 'A cart with products cannot be free. Remove the products to get your free tickets.',
+    ageRequired: 'Confirm that you meet the minimum age.',
+    ageWithoutLimit: 'I meet the minimum age',
   },
   ru: {
     title: 'Добавить к заказу', back: 'Назад', skip: 'Пропустить', next: 'Продолжить',
@@ -21,6 +27,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'Идёт оплата. Изменить товары уже нельзя.',
     unavailable: 'Товары для этих билетов уже недоступны. Пропустите этот шаг, чтобы продолжить.',
     retry: 'Не удалось обновить корзину. Попробуйте ещё раз.', pricing: 'Обновляем итог…',
+    invalidItem: 'Один из товаров больше недоступен. Уберите его, чтобы продолжить.',
+    invalidItems: 'Уменьшите количество товаров или уберите товар, чтобы продолжить.',
+    freeCart: 'Корзина с товарами не может быть бесплатной. Уберите товары, чтобы оформить бесплатные билеты.',
+    ageRequired: 'Подтвердите, что вы достигли минимального возраста.',
+    ageWithoutLimit: 'Мне достаточно лет для заказа',
   },
   cs: {
     title: 'Přidat k objednávce', back: 'Zpět', skip: 'Přeskočit', next: 'Pokračovat',
@@ -30,6 +41,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'Probíhá platba. Zboží už nelze změnit.',
     unavailable: 'Zboží k těmto vstupenkám už není dostupné. Pro pokračování tento krok přeskočte.',
     retry: 'Košík se nepodařilo aktualizovat. Zkuste to znovu.', pricing: 'Aktualizujeme celkovou částku…',
+    invalidItem: 'Jeden z produktů už není dostupný. Odeberte ho a pokračujte.',
+    invalidItems: 'Snižte množství nebo odeberte produkt a pokračujte.',
+    freeCart: 'Košík s produkty nemůže být zdarma. Pro objednání bezplatných vstupenek odeberte produkty.',
+    ageRequired: 'Potvrďte, že splňujete minimální věk.',
+    ageWithoutLimit: 'Splňuji minimální věk',
   },
   he: {
     title: 'הוספה להזמנה', back: 'חזרה', skip: 'דילוג', next: 'המשך',
@@ -39,6 +55,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'התשלום מתבצע. כבר אי אפשר לשנות את המוצרים.',
     unavailable: 'המוצרים לכרטיסים האלה כבר אינם זמינים. אפשר לדלג על השלב כדי להמשיך.',
     retry: 'לא הצלחנו לעדכן את הסל. כדאי לנסות שוב.', pricing: 'הסכום הכולל מתעדכן…',
+    invalidItem: 'אחד המוצרים כבר אינו זמין. יש להסיר אותו כדי להמשיך.',
+    invalidItems: 'כדי להמשיך יש להפחית את הכמות או להסיר מוצר.',
+    freeCart: 'סל עם מוצרים לא יכול להיות בחינם. כדי להזמין כרטיסים בחינם, יש להסיר את המוצרים.',
+    ageRequired: 'יש לאשר שהגעת לגיל המינימלי.',
+    ageWithoutLimit: 'הגעתי לגיל המינימלי',
   },
   es: {
     title: 'Añadir al pedido', back: 'Atrás', skip: 'Omitir', next: 'Continuar',
@@ -48,6 +69,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'El pago está en curso. Ya no puedes cambiar los productos.',
     unavailable: 'Ya no hay productos disponibles para estas entradas. Omite este paso para continuar.',
     retry: 'No se pudo actualizar el carrito. Inténtalo de nuevo.', pricing: 'Actualizando el total…',
+    invalidItem: 'Uno de los productos ya no está disponible. Quítalo para continuar.',
+    invalidItems: 'Reduce las cantidades o quita un producto para continuar.',
+    freeCart: 'El carrito con productos no puede ser gratuito. Quita los productos para obtener tus entradas gratuitas.',
+    ageRequired: 'Confirma que cumples la edad mínima.',
+    ageWithoutLimit: 'Cumplo la edad mínima',
   },
   de: {
     title: 'Zur Bestellung hinzufügen', back: 'Zurück', skip: 'Überspringen', next: 'Weiter',
@@ -57,6 +83,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'Die Zahlung läuft. Du kannst die Produkte nicht mehr ändern.',
     unavailable: 'Für diese Tickets sind keine Produkte mehr verfügbar. Überspringe diesen Schritt, um fortzufahren.',
     retry: 'Der Warenkorb konnte nicht aktualisiert werden. Versuche es erneut.', pricing: 'Gesamtbetrag wird aktualisiert…',
+    invalidItem: 'Ein Produkt ist nicht mehr verfügbar. Entferne es, um fortzufahren.',
+    invalidItems: 'Verringere die Mengen oder entferne ein Produkt, um fortzufahren.',
+    freeCart: 'Ein Warenkorb mit Produkten kann nicht kostenlos sein. Entferne die Produkte für kostenlose Tickets.',
+    ageRequired: 'Bestätige, dass du das Mindestalter erreicht hast.',
+    ageWithoutLimit: 'Ich habe das Mindestalter erreicht',
   },
   fr: {
     title: 'Ajouter à la commande', back: 'Retour', skip: 'Passer', next: 'Continuer',
@@ -66,6 +97,11 @@ export const SHOP_STEP_STRINGS = {
     paying: 'Le paiement est en cours. Vous ne pouvez plus modifier les produits.',
     unavailable: 'Les produits ne sont plus disponibles pour ces billets. Passez cette étape pour continuer.',
     retry: 'Impossible de mettre à jour le panier. Réessayez.', pricing: 'Mise à jour du total…',
+    invalidItem: 'Un produit n’est plus disponible. Retirez-le pour continuer.',
+    invalidItems: 'Réduisez les quantités ou retirez un produit pour continuer.',
+    freeCart: 'Un panier avec des produits ne peut pas être gratuit. Retirez les produits pour obtenir vos billets gratuits.',
+    ageRequired: 'Confirmez que vous avez l’âge minimum.',
+    ageWithoutLimit: 'J’ai l’âge minimum',
   },
 } satisfies Record<SupportedLocale | 'de' | 'fr', Record<ShopStepKey, string>>;
 

@@ -14,17 +14,20 @@
     error?: string | null;
     quantities: Record<string, number>;
     ageConfirmed: boolean;
+    ageRequired: boolean;
+    minAge: number | null;
     stock: Record<string, number>;
     busy?: boolean;
     locked?: boolean;
   }
   let {
     offers, sessionId, locale = 'en', onSubmit, onBack, error = null,
-    quantities = $bindable(), ageConfirmed = $bindable(), stock, busy = false, locked = false,
+    quantities = $bindable(), ageConfirmed = $bindable(), ageRequired, minAge, stock, busy = false, locked = false,
   }: Props = $props();
   const strings = $derived(getShopStepStrings(locale));
   const rtl = $derived(isRtlLocale(locale));
   const selected = $derived(Object.values(quantities).some((qty) => qty > 0));
+  const showAge = $derived(selected && (ageRequired || minAge !== null));
   const exceedsStock = $derived(Object.entries(stock).some(([id, limit]) => (quantities[id] ?? 0) > limit));
 
   function setQty(variantId: string, value: number, max: number): void {
@@ -76,14 +79,14 @@
     </article>
   {/each}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if offers.age_gate_min_age !== null && selected}
+  {#if showAge}
     <label class="shop-age"><input type="checkbox" disabled={busy || locked} bind:checked={ageConfirmed} />
-      {interpolate(strings.age, { age: String(offers.age_gate_min_age) })}
+      {minAge === null ? strings.ageWithoutLimit : interpolate(strings.age, { age: String(minAge) })}
     </label>
   {/if}
   <footer>
     <button type="button" disabled={busy || locked} onclick={() => send([])}>{strings.skip}</button>
-    <button type="button" disabled={busy || locked || exceedsStock || (selected && offers.age_gate_min_age !== null && !ageConfirmed)} onclick={submit}>{strings.next}</button>
+    <button type="button" disabled={busy || locked || exceedsStock || (showAge && !ageConfirmed)} onclick={submit}>{strings.next}</button>
   </footer>
 </div>
 

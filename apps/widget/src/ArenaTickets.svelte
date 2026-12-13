@@ -110,7 +110,7 @@
   import CartSheet from './components/CartSheet.svelte';
   import ShopStep from './shopStep/ShopStep.svelte';
   import type { ShopOffers } from './shopStep/types.js';
-  import { offersForSession, replaceShopItems, shopCartLines, shopEditAfterRefusal, stockLimits, type ShopEdit } from './shopStep/shopCart.js';
+  import { offersForSession, replaceShopItems, shopCartLines, shopCartPricing, shopEditAfterRefusal, stockLimits, type ShopEdit } from './shopStep/shopCart.js';
   import { getShopStepStrings } from './lib/shopStepI18n.js';
   import GaTierCard from './components/GaTierCard.svelte';
   import SaleStateNotice from './components/SaleStateNotice.svelte';
@@ -327,12 +327,13 @@
   let shopDraftSession: string | undefined;
   let shopQuantities = $state<Record<string, number>>({});
   let shopAgeConfirmed = $state(false);
+  let shopAgeRefused = $state<{ minAge: number | null } | null>(null);
   let selectedShopAgeConfirmed = false;
   let shopStock = $state<Record<string, number>>({});
   let shopBusy = $state(false);
   let shopLocked = $state(false);
   let shopEdit = $state.raw<(ShopEdit & { cartKey: string }) | null>(null);
-  let shopPrice = $state.raw<{ key: string; pricing: CheckoutShopItemsResponse['pricing'] & { discount?: number } } | null>(null);
+  let shopPrice = $state.raw<{ key: string; pricing: CheckoutQuoteResponse['pricing'] } | null>(null);
   let shopError = $state<string | null>(null);
   const shopOffers = $derived((event as (FeedEvent & { shop_offers?: ShopOffers | null }) | null)?.shop_offers ?? null);
   const shopStrings = $derived(getShopStepStrings(normLocale));
@@ -813,6 +814,7 @@
         shopDraftSession = session;
         shopQuantities = {};
         shopAgeConfirmed = false;
+        shopAgeRefused = null;
         shopStock = {};
       }
     });
@@ -822,7 +824,7 @@
     if (!cartSheetOpen || shopStepOffers || !shopPricePending || shopBusy || shopError || promo.busy) return;
     const key = shopQuoteContext;
     const abort = new AbortController();
-    void quoteShopItems(selectedShopItems, abort.signal).then((pricing) => {
+    void quoteShopItems(selectedShopItems, selectedShopAgeConfirmed, abort.signal).then((pricing) => {
       if (!abort.signal.aborted && key === shopQuoteContext) shopPrice = { key, pricing };
     }).catch((error: unknown) => {
       if (abort.signal.aborted || key !== shopQuoteContext) return;
@@ -1481,21 +1483,21 @@
     noteCheckoutChange({ type: 'cart_left' });
   }
 
-  async function quoteShopItems(items: PublicShopItem[], signal?: AbortSignal): Promise<CheckoutQuoteResponse['pricing']> {
+  async function quoteShopItems(
+    items: PublicShopItem[], ageConfirmed: boolean, signal?: AbortSignal,
+  ): Promise<CheckoutQuoteResponse['pricing']> {
     if (!selectedSession) throw new Error('No session selected');
     const payload = buildQuotePayload(selectedSession.id, [...selectedSeatKeys], buildGaItems(gaQuantities), promo.code);
     payload.shop_items = items;
+    payload.age_confirmed = ageConfirmed;
+    if (holdView.holdToken && !payload.ga_items?.length) payload.hold_token = holdView.holdToken;
     if (marketingTicked) {
       payload.marketing_consent = marketingPayload(
         selectedSession.marketing_optin, true, marketingDiscountUsedFor === selectedSession.id,
       );
     }
     const timeout = AbortSignal.timeout(8000);
-    const response = await postPlainQuote(payload, signal ? AbortSignal.any([signal, timeout]) : timeout);
-    if (!Number.isSafeInteger(response.pricing?.total) || !response.pricing.currency) {
-      throw new Error('Shop quote has no total');
-    }
-    return response.pricing;
+    return shopCartPricing(await postPlainQuote(payload, signal ? AbortSignal.any([signal, timeout]) : timeout));
   }
 
   function showShopRefusal(error: unknown): boolean {
@@ -1508,6 +1510,22 @@
       case 'checkout.shop_items_changed':
         shopError = shopStrings.changed;
         break;
+      case 'shop.invalid_item':
+        shopError = shopStrings.invalidItem;
+        break;
+      case 'shop.invalid_items':
+        shopError = shopStrings.invalidItems;
+        break;
+      case 'checkout.free_shop_cart_unavailable':
+        shopError = shopStrings.freeCart;
+        break;
+      case 'shop.age_confirmation_required': {
+        const age = error.details.age_gate_min_age;
+        shopAgeRefused = { minAge: typeof age === 'number' && Number.isInteger(age) && age > 0 ? age : null };
+        shopAgeConfirmed = false;
+        shopError = shopStrings.ageRequired;
+        break;
+      }
       case 'checkout.payment_in_progress':
         if (!shopEdit && !selectedShopItems.length) return false;
         shopLocked = true;
@@ -1740,8 +1758,8 @@
         paymentBlock = embedded;
         paymentAwaitReturn = false;
         paymentExpiresAt = response.payment_expires_at ?? response.expires_at ?? null;
-        paymentTotal = response.pricing?.total ?? null;
-        paymentCurrency = response.pricing?.currency ?? '';
+        paymentTotal = response.shop?.total ?? response.pricing?.total ?? null;
+        paymentCurrency = response.shop?.currency ?? response.pricing?.currency ?? '';
         cartSheetOpen = false;
         stage = 'paying';
         return;
@@ -1767,14 +1785,19 @@
   }
 
   async function finishShopStep(items: PublicShopItem[], ageConfirmed: boolean): Promise<void> {
-    if (shopBusy || shopLocked || !shopStepOffers) return;
+    if (shopBusy || shopLocked || !shopStepOffers || !selectedSession) return;
     const key = shopQuoteContext;
+    const sessionId = selectedSession.id;
     shopBusy = true;
     try {
       const edit = shopEdit;
-      const replacement = edit ? await replaceShopItems(edit, items, ageConfirmed, resolvedApiBase) : null;
+      const replacement = edit ? await replaceShopItems(edit, items, ageConfirmed, resolvedApiBase, (token) =>
+        postPlainQuote({ session_id: sessionId, checkout_token: token }, AbortSignal.timeout(8000)),
+      ) : null;
       if (edit && shopEdit === edit && replacement) shopEdit = { ...edit, version: replacement.lines_version };
-      const pricing = replacement?.pricing ?? (items.length ? await quoteShopItems(items) : null);
+      const pricing = replacement
+        ? shopCartPricing(replacement)
+        : items.length ? await quoteShopItems(items, ageConfirmed) : null;
       if (key !== shopQuoteContext || !shopStepOffers) return;
       selectedShopItems = items;
       selectedShopAgeConfirmed = ageConfirmed;
@@ -2580,7 +2603,7 @@
         {shopLocked}
         {shopError}
         onEditShop={shopOffers ? () => {
-          shopStepOffers = availableShopOffers() ?? (selectedShopItems.length ? shopOffers : null);
+          shopStepOffers = availableShopOffers() ?? (selectedShopItems.length || shopError ? shopOffers : null);
         } : undefined}
         {oneStep}
         buyerFields={selectedSession.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[]}
@@ -2628,6 +2651,8 @@
         locale={normLocale}
         bind:quantities={shopQuantities}
         bind:ageConfirmed={shopAgeConfirmed}
+        ageRequired={shopAgeRefused !== null}
+        minAge={shopAgeRefused ? shopAgeRefused.minAge : shopStepOffers.age_gate_min_age}
         stock={shopStock}
         busy={shopBusy}
         locked={shopLocked}
