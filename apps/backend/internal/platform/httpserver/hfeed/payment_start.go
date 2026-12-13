@@ -897,6 +897,15 @@ func (h *Handler) recordCartPageAttempt(ctx context.Context, a pageAttempt, shop
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
+	// The replaced payment attempt first, then the hold and the checkout: the
+	// payment webhook updates its intent before it locks the checkout
+	// (spec 71 section 6.6), so taking the checkout first here and the intent
+	// second could wait on each other.
+	if a.supersededID != uuid.Nil {
+		if _, err := q.GetPaymentIntentByIDForUpdate(ctx, a.supersededID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return gen.PaymentIntentRow{}, err
+		}
+	}
 	if a.holdReservationID != uuid.Nil {
 		row, err := q.LockHoldCheckout(ctx, a.holdReservationID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !holdLive(row, time.Now().UTC())) {

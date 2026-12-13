@@ -534,14 +534,16 @@ func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRo
 }
 
 // Keep the ticket snapshot intact. A zero-price ticket can still form a
-// payable cart while a linked shop order has a positive balance.
+// payable cart while a linked shop order has a positive balance. The product
+// portion is the one hcheckout.PayableTotal reports, so "is there anything to
+// pay" here and the payment amount can never disagree.
 func pendingShopTotal(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow) (int64, error) {
-	var total int64
-	err := q.DB().QueryRow(ctx, `
-		SELECT COALESCE(sum(total), 0)::bigint FROM shop_orders
-		WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
-		  AND status = 'pending_payment'`, cs.ID, cs.OrgID).Scan(&total)
-	return total, err
+	if cs.Total == nil {
+		zero := int64(0)
+		cs.Total = &zero
+	}
+	_, shopPart, err := hcheckout.PayableTotal(ctx, q.DB(), cs)
+	return shopPart, err
 }
 
 // Read the version under the checkout lock without taking the shop order

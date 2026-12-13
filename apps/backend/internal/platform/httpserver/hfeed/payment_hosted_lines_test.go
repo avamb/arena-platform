@@ -29,6 +29,21 @@ func TestHostedLinesUseDiscountedTicketsAndSeparateFee(t *testing.T) {
 	}
 }
 
+func TestHostedLinesLeaveFreeProductsOffThePage(t *testing.T) {
+	items := []gen.ShopOrderItemRow{
+		{ProductTitle: "Gift", Qty: 1, TotalMinor: 0},
+		{ProductTitle: "Programme", Qty: 2, TotalMinor: 600},
+	}
+	lines, err := hostedLines(500, 600, 0, items)
+	want := []payments.HostedCheckoutLine{
+		{Name: "Tickets", Amount: 500},
+		{Name: "Programme", Amount: 600, Quantity: 2},
+	}
+	if err != nil || !slices.Equal(lines, want) || !payments.LinesMatch(lines, 1100) {
+		t.Fatalf("lines = %+v, error = %v, want %+v", lines, err, want)
+	}
+}
+
 func TestHostedLinesWithFreeTicketsAndPaidProducts(t *testing.T) {
 	items := []gen.ShopOrderItemRow{{ProductTitle: "Programme", Qty: 2, TotalMinor: 600}}
 	lines, err := hostedLines(0, 600, 0, items)
