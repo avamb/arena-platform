@@ -618,6 +618,28 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if current.CheckoutSessionID != nil && (req.State == "succeeded" || req.State == "failed") &&
+		(current.State == "manual_review" || current.State == req.State) {
+		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, req.State)
+		switch {
+		case errors.Is(decisionErr, errNotLinkedPurchase) && updated.State == current.State:
+			// Keep the ordinary transition and terminal guard below.
+		case errors.Is(decisionErr, errLinkedDecisionConflict), errors.Is(decisionErr, errNotLinkedPurchase):
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "check the linked purchase before deciding", r))
+			return
+		case decisionErr != nil:
+			h.logger.Error("linked purchase decision failed", slog.String("id", id.String()), slog.Any("error", decisionErr))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("payment_intent.transition_failed", "failed to transition payment intent", r))
+			return
+		default:
+			if changed {
+				h.queueReceiptArchiveAfterTransition(ctx, "manual_review", updated)
+			}
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"payment_intent": paymentIntentFromRow(updated)})
+			return
+		}
+	}
+
 	// Guard: reject transitions from terminal states.
 	if isTerminalPaymentIntentState(current.State) {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(

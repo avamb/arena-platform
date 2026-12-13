@@ -191,6 +191,8 @@ var terminalContinuation = map[string]string{
 	"hbil24.handleBil24CancelWired": "releaseCancelledOrderHold",
 	"hbil24.payCancelOrder":         "releaseCancelledOrderHold",
 	"horders.HandleCancel":          "hcheckout.ReleaseHold",
+	// An operator confirms the payment: the goods order is paid, not closed.
+	"hcheckout.completeReviewedCartTx": "applyLinkedShopTx",
 }
 
 // The helper returns the retired checkout ID. Its caller is checked through
