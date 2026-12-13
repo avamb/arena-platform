@@ -126,6 +126,7 @@ var botKeys = []string{
 	"salesnotify.bot.toast_done",
 	"salesnotify.bot.toast_stale",
 	"salesnotify.bot.toast_closed",
+	"salesnotify.bot.toast_refund_hold",
 	"salesnotify.bot.toast_error",
 	"salesnotify.bot.toast_not_connected",
 	"salesnotify.bot.prompt_expired",

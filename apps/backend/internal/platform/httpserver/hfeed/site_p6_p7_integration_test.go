@@ -531,6 +531,16 @@ func TestSiteP7_MyTicketsByLink(t *testing.T) {
 	if w := pdf(o.orderID, other.ticketID); w.Code != 404 {
 		t.Fatalf("mismatched ticket pdf: %d", w.Code)
 	}
+	// A cancelled ticket of the buyer's own order gets no PDF (410, the same
+	// answer the public checkout route gives); a restored one gets it again.
+	siteExec(t, pool, `UPDATE tickets SET status = 'cancelled', cancelled_at = now() WHERE id = $1`, o.ticketID)
+	if w := pdf(o.orderID, o.ticketID); w.Code != http.StatusGone || bytes.HasPrefix(w.Body.Bytes(), []byte("%PDF")) {
+		t.Fatalf("cancelled ticket pdf: %d, want 410", w.Code)
+	}
+	siteExec(t, pool, `UPDATE tickets SET status = 'active', cancelled_at = NULL WHERE id = $1`, o.ticketID)
+	if w := pdf(o.orderID, o.ticketID); w.Code != 200 {
+		t.Fatalf("restored ticket pdf: %d", w.Code)
+	}
 
 	// No or wrong bearer: 401. Logout revokes on the server.
 	if w := siteDo(h.HandleMyTicketsOrders, http.MethodGet, "/x", "", nil, nil); w.Code != 401 {

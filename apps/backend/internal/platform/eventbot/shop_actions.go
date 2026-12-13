@@ -151,7 +151,18 @@ func (b *Bot) shopActionError(ctx context.Context, chatID int64, edit *int, from
 		b.shopError(ctx, chatID, edit, id, err, "sh:b")
 		return
 	}
-	key, vars := "bot.error_generic", map[string]any(nil)
+	key, vars, known := shopActionErrorKey(ae)
+	if !known {
+		b.logger.Warn("eventbot: shop order call refused", slog.Int64("telegram_user_id", from.ID),
+			slog.Int("status", ae.Status), slog.String("code", ae.Code))
+	}
+	b.showShopCard(ctx, chatID, edit, from, id, jwt, st, orderID, b.texts.T(id.Locale(), key, vars)+"\n\n")
+}
+
+// shopActionErrorKey is the text key (and its values) of a refusal of a shop
+// order action; known is false for a refusal the bot has no sentence for.
+func shopActionErrorKey(ae *APIError) (key string, vars map[string]any, known bool) {
+	key, known = "bot.error_generic", true
 	switch {
 	case ae.Code == "shop.fulfillment_order_closed":
 		key = "bot.sh.err_closed"
@@ -163,6 +174,10 @@ func (b *Bot) shopActionError(ctx context.Context, chatID int64, edit *int, from
 		key = "bot.sh.err_out_of_stock"
 	case ae.Code == "shop.payment_unconfirmed":
 		key = "bot.sh.err_payment_unconfirmed"
+	case ae.Code == "shop.refund_in_progress":
+		key = "bot.sh.err_refund_in_progress"
+	case ae.Code == "shop.partial_refund_review":
+		key = "bot.sh.err_partial_refund_review"
 	case ae.Code == "shop.postal_required":
 		key = "bot.sh.err_postal_required"
 	case ae.Code == "shop.invalid_postal":
@@ -182,10 +197,9 @@ func (b *Bot) shopActionError(ctx context.Context, chatID int64, edit *int, from
 	case ae.Status == http.StatusConflict:
 		key = "bot.sh.err_changed"
 	default:
-		b.logger.Warn("eventbot: shop order call refused", slog.Int64("telegram_user_id", from.ID),
-			slog.Int("status", ae.Status), slog.String("code", ae.Code))
+		known = false
 	}
-	b.showShopCard(ctx, chatID, edit, from, id, jwt, st, orderID, b.texts.T(id.Locale(), key, vars)+"\n\n")
+	return key, vars, known
 }
 
 // shopShip hands the order to the courier with the tracking number ("" for none).
