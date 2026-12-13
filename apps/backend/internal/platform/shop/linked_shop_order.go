@@ -27,6 +27,35 @@ type ShopItem struct {
 
 type ShopOrder = gen.ShopOrderRow
 
+// A cart edit can leave a cancelled row with no items for the removed
+// pickup session. Lock it in id order with the rest, then omit it from payment.
+func lockLinkedOrdersWithItems(ctx context.Context, q *gen.Queries, checkoutID, orgID uuid.UUID) ([]gen.ShopOrderRow, error) {
+	orders, err := q.ListLinkedShopOrdersForUpdate(ctx, checkoutID, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("shop: lock linked orders: %w", err)
+	}
+	var removedCandidates []uuid.UUID
+	for _, order := range orders {
+		if order.Status == StatusCancelled && order.Total == 0 {
+			removedCandidates = append(removedCandidates, order.ID)
+		}
+	}
+	if len(removedCandidates) == 0 {
+		return orders, nil
+	}
+	items, err := q.ListShopOrderItems(ctx, removedCandidates)
+	if err != nil {
+		return nil, fmt.Errorf("shop: read cancelled linked order items: %w", err)
+	}
+	hasItems := make(map[uuid.UUID]bool, len(items))
+	for _, item := range items {
+		hasItems[item.OrderID] = true
+	}
+	return slices.DeleteFunc(orders, func(order gen.ShopOrderRow) bool {
+		return order.Status == StatusCancelled && order.Total == 0 && !hasItems[order.ID]
+	}), nil
+}
+
 // UpsertLinkedShopOrderTx changes the order for one pickup session. A nil
 // order and nil error mean there was nothing to create or cancel.
 func UpsertLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, sessionID uuid.UUID, items []ShopItem, ageConfirmed bool) (*ShopOrder, error) {
