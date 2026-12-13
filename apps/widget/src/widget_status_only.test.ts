@@ -29,7 +29,7 @@ describe('status-only', () => {
   it('hands out no way back to the picker', () => {
     expect(widgetSource).toContain('onRetry={statusOnly ? undefined : handleRetry}');
     expect(widgetSource).toContain('onRestart={statusOnly ? undefined : restartPayment}');
-    expect(widgetSource).toContain('onBack={!statusOnly && cart.lines.length > 0 ? backToContacts : undefined}');
+    expect(widgetSource).toContain('onBack={!statusOnly ? backToCart : undefined}');
     const restartButtons = paymentSource.match(/[^\n]*onclick=\{onRestart\}[^\n]*/g) ?? [];
     expect(restartButtons).toHaveLength(2);
     for (const button of restartButtons) expect(button).toContain('{#if onRestart}');

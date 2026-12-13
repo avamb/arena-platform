@@ -320,7 +320,7 @@ describe('Step 3: ArenaTickets module exports and resume-token contract', () => 
     );
     expect(src).toContain('apiErr?.status === 404');
     // Clearing goes through the event-scoped wrapper (see `checkoutTokenKey`).
-    expect(src).toContain('forgetCheckoutToken()');
+    expect(src).toContain('forgetCheckoutToken(token)');
     // Widget re-loads event data after clearing a dead 404 token.
     expect(src).toMatch(/status === 404[\s\S]{1,400}loadFromFeed/);
   });
