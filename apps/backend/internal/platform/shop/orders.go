@@ -315,6 +315,7 @@ func (s *Service) expirePage(ctx context.Context, orgID, orderID uuid.UUID, pi *
 
 // RefundInput is one refund of a shop order. Amount nil refunds what is left.
 type RefundInput struct {
+	shortage    bool // set only by resolveRefund for a ticket cart
 	OrgID       uuid.UUID
 	OrderID     uuid.UUID
 	Amount      *int64
@@ -349,6 +350,11 @@ const MaxIdempotencyKeyLen = 255
 // (opened or shipped goods); the operator corrects it in the variant list.
 func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, error) {
 	key := strings.TrimSpace(in.IdempotencyKey)
+	if suffix, reserved := strings.CutPrefix(key, "shortage:"); reserved && !in.shortage {
+		if id, err := uuid.Parse(suffix); err == nil && id.String() == suffix {
+			return RefundResult{}, errKeyReused()
+		}
+	}
 	if key == "" || len(key) > MaxIdempotencyKeyLen {
 		return RefundResult{}, newErr(http.StatusBadRequest, "shop.idempotency_key_required",
 			"an Idempotency-Key header of 1 to 255 characters is required")
@@ -409,6 +415,11 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 			}
 			refundID, amount, replayed = prior.ID, prior.Amount, true
 			return nil
+		}
+		// Only a replay can follow a completed decision. Check under the
+		// same lock as fulfil, after looking up the shared refund key.
+		if in.shortage && !reviewReasonIs(o, ReviewLatePaymentNoStock) {
+			return notInReview(o)
 		}
 		if o.Source == OrderSourceShopify {
 			return ErrOrderHistoric

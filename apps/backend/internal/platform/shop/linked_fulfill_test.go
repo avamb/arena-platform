@@ -46,6 +46,69 @@ func TestLinkedFulfillPaid(t *testing.T) {
 	f.checkJob(orderID, JobTypeLinkedStockReview, 0)
 }
 
+type reviewDB struct{ pgx.Tx }
+
+func (db reviewDB) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) {
+	return db.Begin(ctx)
+}
+
+func TestLinkedShortageDecisions(t *testing.T) {
+	f := newLinkedFulfillFixture(t, 1)
+	id := f.order(linkedOrderOrigin, StatusPendingPayment)
+	f.fulfill(f.intent("succeeded", true, 2000))
+	svc := New(reviewDB{f.tx}, nil)
+	in := ResolveInput{OrderID: id, OrgID: uuid.New(), Action: ResolveRefundAndCancel, IdempotencyKey: "first"}
+	if _, err := svc.Resolve(f.ctx, in); !errors.Is(err, ErrOrderNotFound) {
+		t.Fatalf("other org: %v", err)
+	}
+	in.OrgID = f.org
+	in.Action = ResolveFulfil
+	if _, err := svc.Resolve(f.ctx, in); err == nil {
+		t.Fatal("fulfilled before restock")
+	}
+	in.Action = ResolveRefundAndCancel
+	first, err := svc.Resolve(f.ctx, in)
+	if err != nil || first.Replayed || first.Refund == nil || first.Refund.Amount != 2000 {
+		t.Fatalf("first refund: %+v %v", first.Refund, err)
+	}
+	in.IdempotencyKey = "second"
+	in.RequestedBy = "second admin"
+	second, err := svc.Resolve(f.ctx, in)
+	if err != nil || !second.Replayed || second.Refund == nil || second.Refund.ID != first.Refund.ID {
+		t.Fatalf("second refund: %+v %v", second.Refund, err)
+	}
+	f.checkCount(1, `SELECT count(*) FROM refunds WHERE shop_order_id=$1 AND idempotency_key=$2 AND amount=2000`, id, "shortage:"+id.String())
+	f.exec(`UPDATE refunds SET state='succeeded', succeeded_at=now() WHERE id=$1`, first.Refund.ID)
+	for range 2 {
+		result, err := svc.Resolve(f.ctx, in)
+		if err != nil || !result.Replayed || result.Order.Status != StatusRefunded || result.Refund == nil || result.Refund.ID != first.Refund.ID {
+			t.Fatalf("settled refund: %+v %v", result.Refund, err)
+		}
+	}
+	f.checkCount(1, `SELECT count(*) FROM worker_jobs WHERE job_type=$1 AND payload->>'kind'=$2
+		AND payload->>'refund_id'=$3 AND payload->>'order_id'=$4`, JobTypeOrderEmail, EmailRefunded, first.Refund.ID.String(), id.String())
+}
+
+func TestLinkedShortageRestocked(t *testing.T) {
+	f := newLinkedFulfillFixture(t, 1)
+	id := f.order(linkedOrderOrigin, StatusPendingPayment)
+	pi := f.intent("succeeded", true, 2000)
+	f.fulfill(pi)
+	f.exec(`UPDATE shop_variants SET stock=3 WHERE id=$1`, f.variant)
+	svc := New(reviewDB{f.tx}, nil)
+	in := ResolveInput{OrderID: id, OrgID: f.org, Action: ResolveFulfil, IdempotencyKey: "restock"}
+	if _, err := svc.Resolve(f.ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	f.checkOrder(id, StatusPaid, "", &pi, true)
+	f.checkStock(1)
+	in.Action = ResolveRefundAndCancel
+	if _, err := svc.Resolve(f.ctx, in); err == nil {
+		t.Fatal("refunded after fulfil")
+	}
+	f.checkCount(0, `SELECT count(*) FROM refunds WHERE shop_order_id=$1`, id)
+}
+
 func TestLinkedFulfillStockReview(t *testing.T) {
 	f := newLinkedFulfillFixture(t, 1)
 	orderID := f.order(linkedOrderOrigin, StatusPendingPayment)

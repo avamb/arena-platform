@@ -33743,7 +33743,7 @@ components:
       properties:
         action:
           type: string
-          description: "`fulfil`: the goods are there again; the stock is checked once more and the order is paid like any other (taken off the shelf, `v1.shop.order.paid`, the buyer's \"received\" letter), ready to ship. `refund_and_cancel`: the goods will not come; the whole payment goes back through the refund engine and the order ends `refunded` as soon as the provider confirms it (it stays `manual_review` while the refund is pending, and stays there for another try if the refund fails)."
+          description: "`fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success."
 
     ShopResolveResponse:
       type: object
@@ -86807,7 +86807,7 @@ paths:
         more and pays the order like any other (409 `shop.out_of_stock`, with the short
         lines in the details, when the goods are still not free; 409
         `shop.payment_unconfirmed` when the payment is not `succeeded`).
-        `action: refund_and_cancel` returns the whole payment through the refund engine
+        `action: refund_and_cancel` returns the shop order amount through the refund engine
         (the same engine and rules as `.../refund`): the order ends `refunded` once the
         provider confirms, stays `manual_review` while the refund is pending, and stays
         for another try when it fails (the answer carries the refund and its state).
@@ -86820,8 +86820,10 @@ paths:
 
         The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
         Repeating it with the same key answers the first decision with `replayed: true`
-        and writes nothing; `refund_and_cancel` uses the key as the refund's key, so one
-        click can never return the money twice.
+        and writes nothing. For ticket cart shortages, `refund_and_cancel` always uses
+        `shortage:<shop_order_id>` instead of the supplied key. All administrators get
+        the same refund even after failure. The amount must cover the whole shop order
+        and excludes tickets. Other orders use the supplied key.
 
         Requires JWT or API key + the `shop.manage`, `refund.create` and `refund.approve` permissions and membership of the organization.
       tags: [v1]

@@ -23925,7 +23925,7 @@ type ShopResendEmailResponse struct {
 
 // ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock`.
 type ShopResolveRequest struct {
-	// Action `fulfil`: the goods are there again; the stock is checked once more and the order is paid like any other (taken off the shelf, `v1.shop.order.paid`, the buyer's "received" letter), ready to ship. `refund_and_cancel`: the goods will not come; the whole payment goes back through the refund engine and the order ends `refunded` as soon as the provider confirms it (it stays `manual_review` while the refund is pending, and stays there for another try if the refund fails).
+	// Action `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success.
 	Action string `json:"action"`
 }
 

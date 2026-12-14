@@ -165,10 +165,16 @@ func (s *Service) resolveRefund(ctx context.Context, in ResolveInput, key string
 	if o.Status == StatusManualReview && !reviewReasonIs(o, ReviewLatePaymentNoStock) {
 		return ResolveResult{}, notResolvable()
 	}
-	res, err := s.Refund(ctx, RefundInput{
+	input := RefundInput{
 		OrgID: in.OrgID, OrderID: in.OrderID, Reason: "Goods not available after the payment arrived",
 		RequestedBy: in.RequestedBy, IdempotencyKey: key,
-	})
+	}
+	if o.Origin == linkedOrderOrigin {
+		input.shortage = true
+		input.IdempotencyKey = "shortage:" + o.ID.String()
+		input.Amount = &o.Total
+	}
+	res, err := s.Refund(ctx, input)
 	if err != nil {
 		return ResolveResult{}, err
 	}

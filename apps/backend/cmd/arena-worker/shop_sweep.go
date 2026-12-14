@@ -12,6 +12,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
@@ -42,6 +43,11 @@ func scheduleShopSweep(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 // merchandise shop order. It shares the sender, media store and templates of
 // ticket.deliver (deliveryOpts), so it is built from the same options.
 func registerShopEmailHandler(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, deliveryOpts delivery.HandlerOptions) {
+	var bot salesnotify.Sender
+	if cfg.EventsTelegramBotToken != "" {
+		bot = salesnotify.NewTelegramSender(cfg.EventsTelegramBotToken, "")
+	}
+	reg.Register(shop.JobTypeLinkedStockReview, salesnotify.NewPGStore(pool).StockReviewHandler(bot))
 	reg.Register(shop.JobTypeOrderEmail, delivery.NewShopEmailHandler(delivery.ShopEmailOptions{
 		HandlerOptions: deliveryOpts,
 		DB:             pool,
