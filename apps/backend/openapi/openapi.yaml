@@ -33152,7 +33152,12 @@ components:
           description: Tracking number or note given when shipped.
         fulfillment_step:
           type: [string, "null"]
-          description: "The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`."
+          description: "The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`."
+        allowed_fulfillment_steps:
+          type: array
+          description: Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field.
+          items:
+            type: string
         events:
           type: array
           description: The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out.
@@ -33331,13 +33336,13 @@ components:
       properties:
         step:
           type: string
-          description: "`packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing."
+          description: "For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking."
         tracking:
           type: [string, "null"]
-          description: The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it.
+          description: The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking.
         reason:
           type: string
-          description: Why the delivery failed, required with `failed` (up to 500 characters).
+          description: Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`.
         note:
           type: string
           description: A free remark for the history, up to 2000 characters.
@@ -86524,6 +86529,10 @@ paths:
         of the order's history (`events`), the outbox event
         `v1.shop.order.fulfillment_changed` (the delivery card in the delivery
         group is edited from it) and the audit event `v1.shop.order.fulfillment`.
+        A pickup order moves from `waiting` to `handed_over` or `failed`,
+        and from `failed` to `handed_over`. The latter is terminal and sets
+        status `shipped` without tracking or a shipment letter. A pickup
+        failure records reason `no_show` automatically.
         The history names the signed-in user (or `API key`) and the client from
         `X-Client-Channel` (`telegram_bot`, `event_center_web`, `admin_web`).
         Works in the shop mode `orders_only` too.
@@ -86561,7 +86570,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ShopOrder"
         "400":
-          description: "The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or `failed` has no reason (`shop.fulfillment_reason_required`)."
+          description: "The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or a shipping order's `failed` step has no reason (`shop.fulfillment_reason_required`)."
           content:
             application/json:
               schema:

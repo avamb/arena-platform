@@ -16532,6 +16532,10 @@ export interface paths {
          *     of the order's history (`events`), the outbox event
          *     `v1.shop.order.fulfillment_changed` (the delivery card in the delivery
          *     group is edited from it) and the audit event `v1.shop.order.fulfillment`.
+         *     A pickup order moves from `waiting` to `handed_over` or `failed`,
+         *     and from `failed` to `handed_over`. The latter is terminal and sets
+         *     status `shipped` without tracking or a shipment letter. A pickup
+         *     failure records reason `no_show` automatically.
          *     The history names the signed-in user (or `API key`) and the client from
          *     `X-Client-Channel` (`telegram_bot`, `event_center_web`, `admin_web`).
          *     Works in the shop mode `orders_only` too.
@@ -44545,8 +44549,10 @@ export interface components {
             buyer_locale?: string | null;
             /** @description Tracking number or note given when shipped. */
             tracking_note: string;
-            /** @description The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`. */
+            /** @description The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`. */
             fulfillment_step?: string | null;
+            /** @description Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field. */
+            allowed_fulfillment_steps?: string[];
             /** @description The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out. */
             events?: components["schemas"]["ShopOrderEvent"][];
             /** @description Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund can ship up to and including the goods value. `shipping_refunded`: before first shipment with a positive shipping fee, succeeded refunds exceed total minus shipping fee. These actions return 409 `shop.shipping_refunded`. Refund the balance. Only the answers about one order carry it; the list leaves it out. */
@@ -44702,11 +44708,11 @@ export interface components {
         };
         /** @description The next delivery step of a shop order. */
         ShopFulfillmentRequest: {
-            /** @description `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing. */
+            /** @description For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking. */
             step: string;
-            /** @description The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it. */
+            /** @description The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking. */
             tracking?: string | null;
-            /** @description Why the delivery failed, required with `failed` (up to 500 characters). */
+            /** @description Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`. */
             reason?: string;
             /** @description A free remark for the history, up to 2000 characters. */
             note?: string;
@@ -100525,7 +100531,7 @@ export interface operations {
                     "application/json": components["schemas"]["ShopOrder"];
                 };
             };
-            /** @description The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or `failed` has no reason (`shop.fulfillment_reason_required`). */
+            /** @description The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or a shipping order's `failed` step has no reason (`shop.fulfillment_reason_required`). */
             400: {
                 headers: {
                     [name: string]: unknown;

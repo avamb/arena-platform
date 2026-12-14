@@ -23157,13 +23157,13 @@ type ShopFulfillmentRequest struct {
 	// Note A free remark for the history, up to 2000 characters.
 	Note *string `json:"note,omitempty"`
 
-	// Reason Why the delivery failed, required with `failed` (up to 500 characters).
+	// Reason Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`.
 	Reason *string `json:"reason,omitempty"`
 
-	// Step `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing.
+	// Step For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking.
 	Step string `json:"step"`
 
-	// Tracking The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it.
+	// Tracking The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking.
 	Tracking *string `json:"tracking"`
 }
 
@@ -23202,6 +23202,9 @@ type ShopImageAddRequest struct {
 
 // ShopOrder A shop order. total = subtotal - discount + shipping_fee.
 type ShopOrder struct {
+	// AllowedFulfillmentSteps Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field.
+	AllowedFulfillmentSteps *[]string `json:"allowed_fulfillment_steps,omitempty"`
+
 	// Buyer Who paid.
 	Buyer ShopBuyer `json:"buyer"`
 
@@ -23238,7 +23241,7 @@ type ShopOrder struct {
 	// ExternalRef Order number in the system the order was imported from.
 	ExternalRef *string `json:"external_ref"`
 
-	// FulfillmentStep The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`.
+	// FulfillmentStep The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`.
 	FulfillmentStep *string `json:"fulfillment_step"`
 
 	// Id The order.
