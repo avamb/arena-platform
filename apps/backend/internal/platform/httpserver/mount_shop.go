@@ -185,7 +185,9 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCatalog)(w, r)
 	})
 	r.Post(topUp, func(w http.ResponseWriter, r *http.Request) {
-		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCheckout)(w, r)
+		th := s.shopHandler()
+		th.ShareCheckoutLimit(h)
+		s.feedHandler().WithMyTicketsOrder(th.HandleTicketTopUpCheckout)(w, r)
 	})
 
 	if !s.authEnabled() {

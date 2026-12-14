@@ -253,6 +253,10 @@ type checkoutBody struct {
 	ExpectedSubtotalMinor *int64 `json:"expected_subtotal_minor"`
 }
 
+func checkoutShopKey(slug string) string {
+	return strings.ToLower(strings.TrimSpace(slug))
+}
+
 // HandlePublicCheckout serves POST /v1/public/shop/{org_slug}/checkout.
 //
 // Order of operations (the ticket widget's, hfeed/payment_start.go): the
@@ -272,7 +276,7 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Counted only once the body is a valid request, per shop and address.
-	if h.checkoutLimited(w, r, strings.ToLower(strings.TrimSpace(chi.URLParam(r, "org_slug")))) {
+	if h.checkoutLimited(w, r, checkoutShopKey(chi.URLParam(r, "org_slug"))) {
 		return
 	}
 	// The anti-robot test comes before anything that holds stock or reads the

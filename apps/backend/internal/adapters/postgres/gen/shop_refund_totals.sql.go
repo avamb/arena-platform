@@ -18,7 +18,7 @@ SELECT
     ), 0)::bigint AS accepted,
     COALESCE(SUM(r.amount) FILTER (
         WHERE r.state NOT IN ('failed', 'rejected')
-          AND (o.origin = 'shop' OR (
+          AND (o.origin IN ('shop', 'ticket_topup') OR (
               NOT (r.state = 'manual_review' AND r.provider_attempts = 0
                    AND r.provider_refund_id IS NULL AND r.provider IS NOT NULL)
               AND NOT (r.state = 'manual_review'
@@ -26,7 +26,7 @@ SELECT
           ))
     ), 0)::bigint AS live,
     COALESCE(SUM(r.amount) FILTER (
-        WHERE r.state = 'succeeded' AND r.origin = 'referral_cashback' AND o.origin = 'shop'
+        WHERE r.state = 'succeeded' AND r.origin = 'referral_cashback' AND o.origin IN ('shop', 'ticket_topup')
     ), 0)::bigint AS cashback,
     COUNT(*) FILTER (
         WHERE r.state IN ('requested', 'approved', 'provider_pending', 'manual_review')
@@ -35,7 +35,7 @@ SELECT
 FROM refunds r
 JOIN shop_orders o ON o.payment_intent_id = r.payment_intent_id
 WHERE o.id = $1
-  AND (r.shop_order_id = o.id OR o.origin = 'shop')
+  AND (r.shop_order_id = o.id OR o.origin IN ('shop', 'ticket_topup'))
 `
 
 type SumShopOrderPaymentRefundsRow struct {

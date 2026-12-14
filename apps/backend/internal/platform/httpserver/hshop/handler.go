@@ -164,6 +164,10 @@ func New(o Options) *Handler {
 	return h
 }
 
+// ShareCheckoutLimit makes h count checkouts in from's budget, so a handler
+// built for one request does not start a budget of its own.
+func (h *Handler) ShareCheckoutLimit(from *Handler) { h.checkout = from.checkout }
+
 func writeErr(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
 	httputil.WriteJSON(w, status, httputil.ErrorEnvelope(code, msg, r))
 }

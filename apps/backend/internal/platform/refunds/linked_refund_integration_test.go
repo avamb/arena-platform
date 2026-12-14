@@ -13,9 +13,77 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/handoverlist"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
+
+func TestTicketTopUpDashboardRefund(t *testing.T) {
+	for name, amount := range map[string]int64{"full": 1000, "partial": 300} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFixture(t, testPool(t), "pay03fake")
+			f.cleanProviderEvents(t)
+			q := gen.New(f.pool)
+			ref := uuid.NewString()
+			pi, err := q.InsertPaymentIntent(ctx, nil, f.org, "pay03fake", &ref, 1000, "EUR", "succeeded", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := uuid.New()
+			f.exec(t, `INSERT INTO shop_orders
+				(id, org_id, order_token, status, currency, subtotal, total, payment_intent_id, paid_at,
+				 origin, ticket_order_id, pickup_session_id, delivery_kind)
+				VALUES ($1, $2, md5($1::uuid::text) || md5($2::uuid::text), 'paid', 'EUR', 1000, 1000, $3, now(),
+				 'ticket_topup', $4, $5, 'pickup')`, id, f.org, pi.ID, f.order, f.session)
+			t.Cleanup(func() {
+				f.exec(t, `DELETE FROM outbox_events WHERE aggregate_id = $1`, id.String())
+				f.exec(t, `DELETE FROM shop_orders WHERE id = $1`, id)
+			})
+			products := shop.New(f.pool, nil)
+			m := &fakeModule{lookup: payments.RefundResult{Status: payments.RefundSucceeded, AmountMinor: amount, Currency: "EUR"}}
+			e := f.engineWith(m, true, func(o *refunds.Options) {
+				o.ProjectPayment = products.ProjectPaymentTx
+			})
+			ev := payments.NormalizedEvent{ProviderRefundID: uuid.NewString(), ProviderChargeRef: ref, RefundStatus: payments.RefundSucceeded}
+			res, err := e.RecordDashboardRefund(ctx, f.org, "pay03fake", ev, nil)
+			if err != nil || !res.Created || res.Full != (amount == 1000) {
+				t.Fatalf("dashboard refund = %+v, error = %v", res, err)
+			}
+			want := shop.StatusPartiallyRefunded
+			if amount == 1000 {
+				want = shop.StatusRefunded
+			}
+			order, err := q.GetShopOrder(ctx, id, f.org)
+			if err != nil || order.Status != want || order.RefundedMinor != amount {
+				t.Fatalf("order = %s/%d, want %s/%d, error = %v", order.Status, order.RefundedMinor, want, amount, err)
+			}
+			if amount < 1000 {
+				return
+			}
+			requireClosed := func(err error) {
+				t.Helper()
+				var se *shop.Error
+				if !errors.As(err, &se) || se.Code != "shop.fulfillment_order_closed" {
+					t.Fatalf("expected closed order, got %v", err)
+				}
+			}
+			_, err = products.Ship(ctx, f.org, id, "", shop.StepInput{})
+			requireClosed(err)
+			_, _, err = products.ApplyFulfillmentStep(ctx, f.org, id, shop.StepHandedOver, shop.StepInput{})
+			requireClosed(err)
+			scope := handoverlist.Scope{OrgID: f.org, SessionID: f.session}
+			if err := f.pool.QueryRow(ctx, `SELECT event_id FROM sessions WHERE id=$1`, f.session).Scan(&scope.EventID); err != nil {
+				t.Fatal(err)
+			}
+			list := handoverlist.New(f.pool, products, nil)
+			changed, err := list.Mark(ctx, scope, handoverlist.ShopOrder, id, handoverlist.Actor{UserID: uuid.New(), Via: "web"})
+			if changed || !errors.Is(err, handoverlist.ErrNotFound) {
+				t.Fatalf("pickup changed=%t, error=%v", changed, err)
+			}
+		})
+	}
+}
 
 func TestLinkedDashboardAllocation(t *testing.T) {
 	for name, amount := range map[string]int64{"whole": 6000, "parts": 1000} {

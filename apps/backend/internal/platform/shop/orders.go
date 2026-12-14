@@ -530,7 +530,7 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 // RefundBalance reads the remaining balance under the order's row lock and
 // the payment's refund lock. The amount is in the payment's minor units.
 func RefundBalance(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow, paymentID uuid.UUID, paymentAmount int64) (int64, error) {
-	if o.Origin != "shop" {
+	if o.Origin == "ticket_cart" {
 		totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
 		if err != nil {
 			return 0, err

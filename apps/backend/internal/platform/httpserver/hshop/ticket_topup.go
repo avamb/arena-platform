@@ -43,7 +43,7 @@ func (h *Handler) HandleTicketTopUpCheckout(w http.ResponseWriter, r *http.Reque
 		h.fail(w, r, "ticket top-up checkout", err)
 		return
 	}
-	if h.checkoutLimited(w, r, sess.OrgID.String()) {
+	if h.checkoutLimited(w, r, checkoutShopKey(sf.Org.Slug)) {
 		return
 	}
 	policy := h.o.ReturnPolicy
