@@ -113,17 +113,14 @@ func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund
 }
 
 // dashboardApply is the consequence of a refund made in the provider's
-// dashboard, run INSIDE the transaction that recorded it: a full refund
-// cancels the order's tickets and projects the order status (refunded plus
-// its order_events row), a smaller one flags the tickets for review. A
+// dashboard, run INSIDE the transaction that recorded it: a full ticket
+// refund cancels the order's tickets and projects the order status (refunded
+// plus its order_events row), an unallocated one flags the tickets for review. A
 // failure rolls the refund row back too, so the provider's redelivery
 // starts from nothing instead of finding a recorded refund whose tickets
 // are still valid.
 func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 	return func(ctx context.Context, tx pgx.Tx, res refunds.DashboardRefund) error {
-		if res.Refund.ShopOrderID != nil {
-			return h.refundEngine.ProjectOrderTx(ctx, tx, res.Refund, res.Payment)
-		}
 		if res.Payment.CheckoutSessionID == nil {
 			return nil
 		}
@@ -133,13 +130,13 @@ func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 			if h.ticketQueries == nil {
 				return nil
 			}
-			reason := "partial inbound refund " + row.ID.String() + " (" + strconv.FormatInt(row.Amount, 10) + " " +
+			reason := "unallocated inbound refund " + row.ID.String() + " (" + strconv.FormatInt(row.Amount, 10) + " " +
 				row.Currency + ") - attribute to specific tickets"
 			held, err := h.ticketQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, cs, reason)
 			if err != nil {
 				return fmt.Errorf("review hold: %w", err)
 			}
-			h.logger.Error("refund_webhook: PARTIAL refund made in the provider dashboard - tickets placed under review hold, operator must attribute it",
+			h.logger.Error("refund_webhook: unallocated refund made in the provider dashboard - tickets placed under review hold, operator must attribute it",
 				slog.String("refund_id", row.ID.String()), slog.String("checkout_session_id", cs.String()),
 				slog.Int64("refund_amount", row.Amount), slog.String("currency", row.Currency), slog.Int64("tickets_on_hold", held))
 			return nil

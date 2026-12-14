@@ -77,9 +77,9 @@ func (h *Handler) processRefundWebhook(w http.ResponseWriter, r *http.Request, r
 // carries: a refund the organizer made in the provider's dashboard (spec 36
 // section 7). A succeeded one of one of this organization's payments is
 // recorded with origin provider_dashboard and the AB-49 inbound policy is
-// applied: a refund that covers the payment cancels the order's tickets, a
-// smaller one flags them for human review. Anything else is acknowledged
-// untouched (the organizer's provider account also serves their other sites).
+// applied: a full ticket refund cancels the tickets, a shop refund updates
+// the shop order, and an unallocated refund flags tickets for review.
+// The organizer's provider account can also serve their other sites.
 func (h *Handler) recordDashboardRefund(w http.ResponseWriter, r *http.Request, route webhookRoute, ack func(string, bool)) {
 	ev := *route.Event
 	var outcome dashboardOutcome

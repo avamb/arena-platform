@@ -36,8 +36,7 @@ type DashboardRefund struct {
 	MaybeOurs bool
 	Refund    Refund
 	Payment   Payment
-	// Full: the payment's succeeded ticket refunds (shop refunds left out)
-	// now cover its whole ticket part.
+	// Full: this delivery completes the refund of the payment's ticket part.
 	Full bool
 	// Capped: the provider's amount exceeded what was still refundable and
 	// the row was written with the remainder (an alert is owed).
@@ -79,8 +78,8 @@ const reachedProviderSQL = `(state = 'succeeded' OR provider_attempts > 0 OR pro
 // may fail to be read back before arena stops asking the provider to retry.
 const MaxDashboardConfirmAttempts = 8
 
-// DashboardApply runs INSIDE the transaction that wrote the row, so the
-// row and its consequences (ticket cancellation, order status) commit
+// DashboardApply handles the ticket side INSIDE the transaction that wrote
+// the row, so the refund, cancellations and ticket order status commit
 // together or not at all. An error rolls everything back: the caller
 // answers 500 and the provider redelivers.
 type DashboardApply func(ctx context.Context, tx pgx.Tx, res DashboardRefund) error
@@ -300,17 +299,38 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			out.Capped = true
 			amount = left
 		}
+		var shopOrderID *uuid.UUID
+		shared := pay.CheckoutSessionID != nil && pay.ShopAmount > 0
+		if shared && !out.Capped {
+			// Only the confirmed amount can identify a part of the cart.
+			// Equal parts leave the target ambiguous.
+			switch {
+			case amount == pay.TicketAmount() && amount != pay.ShopAmount:
+				out.Full = true
+			case amount == pay.ShopAmount && amount != pay.TicketAmount():
+				err := tx.QueryRow(ctx, `SELECT id FROM shop_orders
+					WHERE payment_intent_id = $1 AND org_id = $2 AND checkout_session_id = $3
+					  AND origin = 'ticket_cart' AND total = $4 AND currency = $5
+					FOR UPDATE`, pay.ID, orgID, *pay.CheckoutSessionID, amount, pay.Currency).Scan(&shopOrderID)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				if shopOrderID != nil {
+					orderID = nil
+				}
+			}
+		}
 		// An alert is owed when the row is capped, when the recorded refunds
 		// cover only part of the ticket allocation (tickets go under review
 		// hold), or when a parked refund may be the same money.
 		r, err := scanRefund(tx.QueryRow(ctx, `
-			INSERT INTO refunds (payment_intent_id, org_id, order_id, amount, currency, reason, requested_by,
+			INSERT INTO refunds (payment_intent_id, org_id, order_id, shop_order_id, amount, currency, reason, requested_by,
 			                     state, settlement, provider, provider_refund_id, provider_status, origin,
 			                     cancel_ticket, succeeded_at, settled_at)
-			VALUES ($1, $2, $3, $4, $5, 'refund made in the provider dashboard', 'provider_dashboard',
-			        'succeeded', 'provider', $6, $7, 'succeeded', 'provider_dashboard', false, now(), now())
+			VALUES ($1, $2, $3, $4, $5, $6, 'refund made in the provider dashboard', 'provider_dashboard',
+			        'succeeded', 'provider', $7, $8, 'succeeded', 'provider_dashboard', false, now(), now())
 			ON CONFLICT (provider, provider_refund_id) WHERE provider IS NOT NULL AND provider_refund_id IS NOT NULL DO NOTHING
-			RETURNING `+refundColumns, pay.ID, orgID, orderID, amount, pay.Currency, provider, refundID))
+			RETURNING `+refundColumns, pay.ID, orgID, orderID, shopOrderID, amount, pay.Currency, provider, refundID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // a delivery that raced this one home
 		}
@@ -319,21 +339,22 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		}
 		out.LegacyParked = legacy
 		out.Created, out.Refund = true, r
-		var total int64
-		// Full is about the tickets: shop refunds spend the shop part of the
-		// payment, which TicketAmount already leaves out.
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
-			WHERE payment_intent_id = $1 AND state = 'succeeded' AND shop_order_id IS NULL`, pay.ID).Scan(&total); err != nil {
-			return err
+		if !shared {
+			// Keep cumulative settlement for a payment with one part.
+			var total int64
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0)::bigint FROM refunds
+				WHERE payment_intent_id = $1 AND state = 'succeeded' AND shop_order_id IS NULL`, pay.ID).Scan(&total); err != nil {
+				return err
+			}
+			out.Full = total >= pay.TicketAmount()
 		}
-		out.Full = total >= pay.TicketAmount()
 		code := ""
 		switch {
 		case len(legacy) > 0:
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
-		case !out.Full:
+		case !out.Full && shopOrderID == nil:
 			code = DashboardPartial
 		}
 		if code != "" {
@@ -344,7 +365,8 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			out.Refund = r
 		}
 		meta := map[string]any{"provider": provider, "amount": r.Amount, "provider_amount": confirmed.AmountMinor,
-			"currency": r.Currency, "order_id": uuidString(r.OrderID), "full": out.Full, "capped": out.Capped}
+			"currency": r.Currency, "order_id": uuidString(r.OrderID), "shop_order_id": uuidString(r.ShopOrderID),
+			"full": out.Full, "capped": out.Capped}
 		if len(legacy) > 0 {
 			ids := make([]string, 0, len(legacy))
 			for _, id := range legacy {
@@ -356,9 +378,10 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			ResourceType: "refund", ResourceID: r.ID.String(), Metadata: meta}); err != nil {
 			return err
 		}
-		// A payment that is not a ticket checkout (a shop order) follows the
-		// refund in this transaction: a failure rolls the row back and the
-		// provider delivers the event again.
+		if r.ShopOrderID != nil {
+			return e.ProjectOrderTx(ctx, tx, r, pay)
+		}
+		// Standalone shop orders also follow the refund in this transaction.
 		if err := e.projectPaymentTx(ctx, tx, pay); err != nil {
 			return err
 		}
