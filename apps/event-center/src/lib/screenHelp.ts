@@ -95,6 +95,7 @@ export type ScreenId =
   | "growth"
   | "entrance"
   | "shop"
+  | "shopSales"
   | "adsMeta"
   | "orgData"
   | "team"
@@ -121,6 +122,7 @@ const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
   growth: { primary: "nav-growth", items: "promotion" },
   entrance: { primary: "nav-scanner", items: ["nav-scanner", "nav-guest-list"] },
   shop: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSales: { primary: "nav-shop", items: ["nav-shop"] },
   adsMeta: { primary: "nav-ads-meta", items: ["nav-ads-meta"] },
   orgData: { primary: "nav-org-data", items: ["nav-org-data", "nav-payments"] },
   team: { primary: "nav-team", items: ["nav-team"] },
@@ -224,6 +226,13 @@ export function screenHelp(screenId: ScreenId, nav: NavContext, card?: EventCard
       : items.flatMap((id) => entries.filter(({ e }) => e.id === id));
   const own = entries.find(({ e }) => e.id === def.primary);
   if (own === undefined || wanted.length === 0) return null;
+  if (screenId === "shopSales") {
+    return {
+      screenId,
+      sections: [{ id: "items", lines: [{ id: "shop-sales", labelKey: "shop.sale.title", textKey: "shop.sale.help" }] }],
+      back: [...pathTo(own.g, own.e.id, own.e.labelKey, nav.access.can), "shop.sale.title"],
+    };
+  }
   const lines: HelpLine[] = wanted.flatMap((x) => {
     const text = ITEM_HELP[x.e.id];
     return text === undefined ? [] : [{ id: x.e.id, labelKey: x.e.labelKey, textKey: text }];

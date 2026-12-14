@@ -165,6 +165,9 @@ func (f *shopFixture) cleanup() {
 		   AND aggregate_id IN (SELECT id::text FROM shop_orders WHERE org_id = ANY($1))`,
 		`DELETE FROM shop_stock_moves WHERE org_id = ANY($1)`,
 		`DELETE FROM shop_order_items WHERE order_id IN (SELECT id FROM shop_orders WHERE org_id = ANY($1))`,
+		`DELETE FROM audit_events WHERE resource_type = 'shop_sale'
+			AND metadata->>'org_id' IN (SELECT id::text FROM organizations WHERE id = ANY($1))`,
+		`DELETE FROM shop_sales WHERE org_id = ANY($1)`,
 		`UPDATE shop_orders SET payment_intent_id = NULL WHERE org_id = ANY($1)`,
 		`DELETE FROM refunds WHERE org_id = ANY($1)`,
 		`DELETE FROM payment_intent_events WHERE payment_intent_id IN (SELECT id FROM payment_intents WHERE org_id = ANY($1))`,

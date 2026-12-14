@@ -104,6 +104,14 @@ describe("a refund that holds the goods on the order card", () => {
     expect(byId(el, "shop-order-resolve-refund")?.disabled).toBe(false);
   });
 
+  it("explains the shipping refund and keeps the remaining refund available", async () => {
+    const el = await mount(order({ status: "partially_refunded", review_reason: null, fulfillment_step: "waiting",
+      total: 9500, shipping_fee: 5000, refunded_minor: 4501, refund_hold: "shipping_refunded" }));
+    expect(byId(el, "shop-order-refund-hold")?.textContent).toContain("Refund the remaining balance.");
+    expect(byId(el, "shop-order-ship")?.disabled).toBe(true);
+    expect(byId(el, "shop-order-refund")?.disabled).toBe(false);
+  });
+
   it("keeps ship off on a paid order with a pending refund", async () => {
     const el = await mount(order({ status: "paid", review_reason: null, fulfillment_step: "waiting", refund_hold: "in_progress" }));
     expect(byId(el, "shop-order-refund-hold")).not.toBeNull();

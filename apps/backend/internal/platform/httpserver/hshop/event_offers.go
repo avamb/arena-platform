@@ -72,8 +72,9 @@ func (h *Handler) toEventOffersJSON(ctx context.Context, v shop.EventOffers) eve
 			}
 		}
 		for _, vr := range o.Variants {
+			price := shop.PriceAt(vr, v.Pricing.Sales, v.Pricing.ServerNow)
 			item.Variants = append(item.Variants, eventOfferVariantJSON{
-				ID: vr.ID.String(), Title: vr.Title, PriceMinor: vr.PriceMinor, Available: shop.Available(vr),
+				ID: vr.ID.String(), Title: vr.Title, PriceMinor: price.PriceMinor, Available: shop.Available(vr),
 			})
 		}
 		if o.UnsellableReason != "" {

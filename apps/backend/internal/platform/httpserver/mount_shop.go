@@ -178,6 +178,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	r.Get("/public/shop/{org_slug}", h.HandlePublicCatalog)
 	r.Get("/public/shop/{org_slug}/products/{slug}", h.HandlePublicProduct)
 	r.Get("/public/shop/{org_slug}/pages/{slug}", h.HandlePublicPage)
+	r.Get("/public/shop/{org_slug}/sales/{page_slug}", h.HandlePublicSale)
 	r.Post("/public/shop/{org_slug}/checkout", h.HandlePublicCheckout)
 
 	if !s.authEnabled() {
@@ -190,6 +191,9 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Get(base+"/products", s.orgGated(s.shopFull(h.HandleListProducts)))
 		pr.Get(base+"/products/{product_id}", s.orgGated(s.shopFull(h.HandleGetProduct)))
 		pr.Get(base+"/pages", s.orgGated(s.shopFull(h.HandleListPages)))
+		pr.Get(base+"/sales", s.orgGated(s.shopFull(h.HandleListSales)))
+		pr.Get(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.HandleGetSale)))
+		pr.Get(base+"/sales/{sale_id}/preview", s.orgGated(s.shopFull(h.HandleSalePreview)))
 		pr.Get(base+"/orders", s.orgGated(s.shopOrders(h.HandleListOrders)))
 		pr.Get(base+"/orders/counts", s.orgGated(s.shopOrders(h.HandleOrderCounts)))
 		// A search is a read whose filters (a buyer's name or e-mail) travel in
@@ -212,6 +216,12 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Put(base+"/products/{product_id}/variants", s.orgGated(s.shopFull(h.HandlePutVariants)))
 		pr.Put(base+"/pages/{slug}", s.orgGated(s.shopFull(h.HandlePutPage)))
 		pr.Delete(base+"/pages/{slug}", s.orgGated(s.shopFull(h.HandleDeletePage)))
+		pr.Post(base+"/sales", s.orgGated(s.shopFull(h.SaleMutation("create"))))
+		pr.Patch(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.SaleMutation("update"))))
+		pr.Delete(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.SaleMutation("delete"))))
+		pr.Post(base+"/sales/{sale_id}/publish", s.orgGated(s.shopFull(h.SaleMutation("publish"))))
+		pr.Post(base+"/sales/{sale_id}/stop", s.orgGated(s.shopFull(h.SaleMutation("stop"))))
+		pr.Post(base+"/sales/{sale_id}/duplicate", s.orgGated(s.shopFull(h.SaleMutation("duplicate"))))
 		pr.Post(base+"/orders/{order_id}/ship", s.orgGated(s.shopOrders(h.HandleShipOrder)))
 		// The delivery steps (spec 61 section 7b): the same writer as the
 		// delivery group's buttons and the bot.

@@ -20,6 +20,7 @@ export const T = {
   addToCart: 'Добавить в корзину',
   soldOut: 'Продано',
   onSale: 'Распродажа',
+  saleTitle: 'Акция',
   chooseOptions: 'Выберите варианты',
   regularPrice: 'Обычная цена',
   salePrice: 'Цена со скидкой',

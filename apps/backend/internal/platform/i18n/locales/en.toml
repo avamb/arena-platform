@@ -6758,6 +6758,9 @@ other = "We did not get a confirmation of the payment for this order, so we did 
 ["bot.sh.err_refund_in_progress"]
 other = "A refund of this order is in progress, so we did not change anything. You can send the products only if the payment provider refuses the refund."
 
+["bot.sh.err_shipping_refunded"]
+other = "You cannot ship this order. The buyer has already received a refund for part of the shipping fee. Refund the remaining balance."
+
 ["bot.sh.err_partial_refund_review"]
 other = "Part of the money already went back to the buyer, so we did not change anything. Refund the rest of the money, or review the order before you send the products."
 

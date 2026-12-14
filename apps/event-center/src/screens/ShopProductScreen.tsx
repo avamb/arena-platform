@@ -32,6 +32,8 @@ import { RichTextField } from "@/components/RichTextField";
 import { ShopImages } from "@/components/ShopImages";
 import { NoShopAccess, ShopNav, ShopReadOnlyNote } from "@/components/ShopNav";
 import { ShopVariantsEditor, type VariantStat } from "@/components/ShopVariantsEditor";
+import { listShopSales, shopSalesKey } from "@/lib/api/shopSalesApi";
+import { variantSale } from "@/lib/shopSales";
 import { SaveBar } from "@/components/SaveBar";
 import { UnsavedChangesGuard } from "@/components/UnsavedChangesGuard";
 import { Badge, ErrorBox, Loading } from "@/components/ui";
@@ -96,7 +98,7 @@ function leadingNames(names: readonly string[]): string[] {
   return out;
 }
 
-export function ProductForm({ orgId, currency, product, canManage, canViewMedia }: { orgId: string; currency: string; product?: ShopProductView; canManage: boolean; canViewMedia: boolean }) {
+export function ProductForm({ orgId, currency, product, canManage, canViewMedia, saleVariantIds }: { orgId: string; currency: string; product?: ShopProductView; canManage: boolean; canViewMedia: boolean; saleVariantIds?: ReadonlySet<string> }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -484,7 +486,7 @@ export function ProductForm({ orgId, currency, product, canManage, canViewMedia 
       <section aria-labelledby="shop-variants-title">
         <h2 id="shop-variants-title">{t("shop.variants.title")}</h2>
         <p className="field-hint">{t("shop.variants.hint")}</p>
-        <ShopVariantsEditor rows={rows} onChange={setRows} currency={currency} optionNames={used} optionCount={optionCount} check={check} disabled={disabled} digital={digital} newRowTracks={kindTracksStock(kind)} stats={stats} />
+        <ShopVariantsEditor rows={rows} onChange={setRows} currency={currency} optionNames={used} optionCount={optionCount} check={check} disabled={disabled} digital={digital} newRowTracks={kindTracksStock(kind)} stats={stats} saleVariantIds={saleVariantIds} />
         {variantsError !== null && (
           <ErrorNotice error={variantsError} testId={isStockChanged(variantsError) ? "shop-stock-changed" : isVariantsChanged(variantsError) ? "shop-variants-changed" : "shop-variants-error"} />
         )}
@@ -575,7 +577,12 @@ function ProductPage({ productId }: { productId: string | null }) {
     queryFn: () => fetchShopProduct(orgId, productId as string),
     enabled: canRead && productId !== null,
   });
+  const sales = useQuery({ queryKey: shopSalesKey(orgId), queryFn: () => listShopSales(orgId), enabled: canRead && productId !== null, retry: false, refetchInterval: 30_000 });
   if (!canRead) return <NoShopAccess />;
+  const currentProduct = product.data;
+  const saleVariantIds = new Set(
+    currentProduct?.variants.filter((variant) => variantSale(currentProduct, variant, sales.data?.items ?? []) !== null).map((variant) => variant.id),
+  );
   const currency = settings.data?.currency;
   const ready = currency !== undefined && (productId === null || product.data !== undefined);
 
@@ -614,6 +621,7 @@ function ProductPage({ productId }: { productId: string | null }) {
             product={productId === null ? undefined : product.data}
             canManage={canManage}
             canViewMedia={access.can("media.read")}
+            saleVariantIds={saleVariantIds}
           />
         </>
       )}

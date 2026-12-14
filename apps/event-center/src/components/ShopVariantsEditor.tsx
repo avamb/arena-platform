@@ -44,6 +44,7 @@ export interface ShopVariantsEditorProps {
   newRowTracks?: boolean;
   /** Held and available units of the saved variants, by id. */
   stats?: Readonly<Record<string, VariantStat>>;
+  saleVariantIds?: ReadonlySet<string>;
 }
 
 const PROBLEM_KEY: Record<VariantProblem, MessageKey> = {
@@ -57,7 +58,7 @@ const PROBLEM_KEY: Record<VariantProblem, MessageKey> = {
   duplicate: "shop.variants.err.duplicate",
 };
 
-export function ShopVariantsEditor({ rows, onChange, currency, optionNames, optionCount, check, disabled = false, digital = false, newRowTracks = true, stats }: ShopVariantsEditorProps) {
+export function ShopVariantsEditor({ rows, onChange, currency, optionNames, optionCount, check, disabled = false, digital = false, newRowTracks = true, stats, saleVariantIds }: ShopVariantsEditorProps) {
   const { t } = useI18n();
   // One version with nothing to tell versions apart: no empty name field, a plain word instead.
   const single = isSingleVersion(rows, optionNames);
@@ -183,7 +184,7 @@ export function ShopVariantsEditor({ rows, onChange, currency, optionNames, opti
                 />
                 <TextField
                   label={t("shop.variants.f.compareAt", { currency })}
-                  hint={t("shop.variants.f.compareAtHint")}
+                  hint={t(r.id && saleVariantIds?.has(r.id) ? "shop.sale.compareHint" : "shop.variants.f.compareAtHint")}
                   error={errorOf(r.key, "compareAt") ?? errorOf(r.key, "compareBelowPrice")}
                   value={r.compareAt}
                   onChange={(v) => patch(r.key, { compareAt: v })}

@@ -19,12 +19,16 @@ export function handleize(s: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function announcementBar(ctx: Ctx): string {
-  const text = ctx.shop.settings.announcement_text;
+export function announcementBar(ctx: Ctx): string {
+  const sale = ctx.shop.saleAnnouncement;
+  const end = Date.parse(sale?.ends_at ?? '');
+  const clock = ctx.shop.saleClock;
+  const showSale = sale && clock && end > clock.serverMs + performance.now() - clock.receivedAt;
+  const text = showSale ? (sale.title || T.onSale) : ctx.shop.settings.announcement_text;
   if (!text) return '';
-  const link = ctx.theme.announcementUrl;
+  const link = showSale ? '' : ctx.theme.announcementUrl;
   const message = `<p class="announcement-bar__message h5">
-            <span>${esc(text)}</span>${link ? icon('arrow') : ''}
+            <span>${esc(text)}</span>${showSale ? ` <small data-sale-boundary="${end}" data-countdown="end" hidden></small>` : ''}${link ? icon('arrow') : ''}
 </p>`;
   const inner = link
     ? `<a

@@ -552,3 +552,22 @@ func TestFormatMinor_FollowsTheCurrencyExponent(t *testing.T) {
 		}
 	}
 }
+
+// The delivery fee stays with the shop only once the order was shipped
+// (owner decision 2026-12-13), whatever its lines.
+func TestDeliveryWithheldOnlyAfterShipping(t *testing.T) {
+	shipped := time.Now()
+	for _, tc := range []struct {
+		name string
+		o    gen.ShopOrderRow
+		want bool
+	}{
+		{"shipped with a fee", gen.ShopOrderRow{ShippedAt: &shipped, ShippingFee: 5000}, true},
+		{"shipped without a fee", gen.ShopOrderRow{ShippedAt: &shipped}, false},
+		{"not shipped with a fee", gen.ShopOrderRow{ShippingFee: 5000}, false},
+	} {
+		if got := deliveryWithheld(tc.o); got != tc.want {
+			t.Errorf("%s: deliveryWithheld = %v; want %v", tc.name, got, tc.want)
+		}
+	}
+}

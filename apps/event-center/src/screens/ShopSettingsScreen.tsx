@@ -63,6 +63,7 @@ const PROBLEM_KEY: Record<SettingsProblem, MessageKey> = {
   contactEmail: "shop.settings.err.contactEmail",
   logisticsNote: "shop.settings.err.logisticsNote",
   maxLineQty: "shop.settings.err.maxLineQty",
+  timezone: "shop.sale.zoneError",
 };
 
 export interface ShopSettingsFormProps {
@@ -189,6 +190,14 @@ export function ShopSettingsForm(p: ShopSettingsFormProps) {
             </option>
           ))}
         </SelectField>
+        <TextField
+          label={t("shop.sale.zone")}
+          hint={t("shop.sale.zoneHint")}
+          error={err("timezone")}
+          value={draft.timezone ?? ""}
+          onChange={(timezone) => set({ timezone })}
+          testId="shop-settings-timezone"
+        />
         <TextField
           label={t("shop.settings.f.ageGate")}
           hint={t("shop.settings.f.ageGateHint")}
@@ -352,6 +361,7 @@ export function SettingsPage({ settings }: { settings: ShopSettingsView }) {
     setReloaded(false);
     if (Object.keys(checkSettings(draft, { currencyLocked })).length > 0) return false;
     const body: ShopSettingsUpdateRequest = settingsRequest(draft, baseline.updated_at);
+    if (draft.timezone === (baseline.timezone ?? "")) delete body.timezone;
     if (operator) {
       if (domain !== (baseline.shop_domain ?? "")) body.shop_domain = domain.trim();
     }

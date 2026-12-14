@@ -6582,6 +6582,9 @@ other = "El pago de este pedido todavía no está confirmado, así que no ha cam
 ["bot.sh.err_refund_in_progress"]
 other = "Hay un reembolso en curso para este pedido, así que no ha cambiado nada. Solo puedes enviar los productos si el proveedor de pagos rechaza el reembolso."
 
+["bot.sh.err_shipping_refunded"]
+other = "No puedes enviar este pedido. El comprador ya ha recibido un reembolso de parte de los gastos de envío. Devuelve el importe restante."
+
 ["bot.sh.err_partial_refund_review"]
 other = "Parte del dinero ya se devolvió al comprador, así que no ha cambiado nada. Devuelve el resto del dinero o revisa el pedido antes de enviar los productos."
 

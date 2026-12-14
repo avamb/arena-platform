@@ -6,7 +6,7 @@ package httpserver
 // settled, the goods neither leave the shelf nor leave the shop: resolve
 // fulfil, the handed_over step and ship answer 409 shop.refund_in_progress and
 // the stock stays as it was. Once the provider refused the refund they work
-// again. A refund that has SUCCEEDED in part does not stop the shipment of a
+// again. A settled refund up to the goods value does not stop shipment of a
 // paid order (SA-10), but it does stop a parked one (409
 // shop.partial_refund_review). Run against a FRESH migrated and seeded database:
 //
@@ -119,6 +119,46 @@ func TestShopRefundHold_ParkedOrderWithPendingRefund(t *testing.T) {
 	if v := f.variant(variant); v.Stock != stock-1 {
 		t.Fatalf("stock after fulfil = %d; want %d", v.Stock, stock-1)
 	}
+}
+
+func TestShopRefundHold_ShippingFee(t *testing.T) {
+	f := newShopFixture(t)
+	_, variant := f.openShop(4500, 10)
+	post := func(id uuid.UUID, action, payload string, want int, reason string) {
+		t.Helper()
+		path := f.orgPath(f.orgA, "/orders/"+id.String()+"/"+action)
+		code, body, _ := f.do(http.MethodPost, path, f.ownerA, payload)
+		if code != want || (reason != "" && shopErrCode(body) != reason) {
+			t.Fatalf("%s = %d %v, want %d %s", action, code, body, want, reason)
+		}
+	}
+	t.Run("refund first", func(t *testing.T) {
+		o := f.paidOrder(variant, 1)
+		post(o.ID, "refund", `{"amount_minor":4501}`, http.StatusOK, "")
+		if hold := f.orderRefundHold(o.ID); hold != shop.RefundHoldShipping {
+			t.Fatalf("refund_hold = %v, want shipping_refunded", hold)
+		}
+		post(o.ID, "ship", "{}", http.StatusConflict, "shop.shipping_refunded")
+		post(o.ID, "fulfillment", `{"step":"handed_over"}`, http.StatusConflict, "shop.shipping_refunded")
+		if got, err := f.q.GetShopOrder(context.Background(), o.ID, f.orgA); err != nil || got.ShippedAt != nil {
+			t.Fatalf("shipped_at = %v, error = %v", got.ShippedAt, err)
+		}
+		post(o.ID, "refund", `{"amount_minor":4999}`, http.StatusOK, "")
+	})
+	t.Run("ship first", func(t *testing.T) {
+		o := f.paidOrder(variant, 1)
+		post(o.ID, "ship", "{}", http.StatusOK, "")
+		post(o.ID, "refund", `{"amount_minor":4501}`, http.StatusUnprocessableEntity, "shop.invalid_refund_amount")
+		post(o.ID, "ship", "{}", http.StatusOK, "")
+	})
+	t.Run("exact goods value", func(t *testing.T) {
+		o := f.paidOrder(variant, 1)
+		post(o.ID, "refund", `{"amount_minor":4500}`, http.StatusOK, "")
+		if hold := f.orderRefundHold(o.ID); hold != nil {
+			t.Fatalf("refund_hold = %v, want none", hold)
+		}
+		post(o.ID, "ship", "{}", http.StatusOK, "")
+	})
 }
 
 // A paid order with a partial refund waiting at the provider is not shipped;

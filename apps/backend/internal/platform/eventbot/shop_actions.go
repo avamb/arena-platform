@@ -176,6 +176,8 @@ func shopActionErrorKey(ae *APIError) (key string, vars map[string]any, known bo
 		key = "bot.sh.err_payment_unconfirmed"
 	case ae.Code == "shop.refund_in_progress":
 		key = "bot.sh.err_refund_in_progress"
+	case ae.Code == "shop.shipping_refunded":
+		key = "bot.sh.err_shipping_refunded"
 	case ae.Code == "shop.partial_refund_review":
 		key = "bot.sh.err_partial_refund_review"
 	case ae.Code == "shop.postal_required":

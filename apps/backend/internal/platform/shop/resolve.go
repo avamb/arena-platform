@@ -119,6 +119,9 @@ func (s *Service) resolveFulfil(ctx context.Context, in ResolveInput, key string
 		if err := requireSucceededPayment(ctx, q, o); err != nil {
 			return err
 		}
+		if err := requireNoRefundHold(ctx, q, o); err != nil {
+			return err
+		}
 		if err := q.LockShopOrderVariants(ctx, o.ID); err != nil {
 			return err
 		}
@@ -146,7 +149,7 @@ func (s *Service) resolveFulfil(ctx context.Context, in ResolveInput, key string
 	return ResolveResult{Order: view, Replayed: replayed}, nil
 }
 
-// resolveRefund returns the whole payment of a parked order through the
+// resolveRefund returns the refundable amount of a parked order through the
 // refund engine (Refund: the key makes a repeat answer the first refund).
 func (s *Service) resolveRefund(ctx context.Context, in ResolveInput, key string) (ResolveResult, error) {
 	o, err := s.q.GetShopOrder(ctx, in.OrderID, in.OrgID)

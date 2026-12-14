@@ -280,6 +280,11 @@ export type SeatLayoutSlot = S["SeatLayoutSlot"];
 
 // ─── The shop (spec 47) ──────────────────────────────────────────────────────
 export type ShopSettings = S["ShopSettings"];
+export type ShopSale = S["ShopSale"];
+export type ShopSaleCreate = S["ShopSaleCreate"];
+export type ShopSalePatch = S["ShopSalePatch"];
+export type ShopSalesList = S["ShopSalesList"];
+export type ShopSalePreview = S["ShopSalePreview"];
 export type ShopSettingsUpdateRequest = S["ShopSettingsUpdateRequest"];
 export type ShopImage = S["ShopImage"];
 export type ShopVariant = S["ShopVariant"];

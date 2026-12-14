@@ -96,7 +96,8 @@ test.describe("the mini app entry /tg (live)", () => {
     const exchange = page.waitForRequest((r) => r.url().endsWith("/v1/auth/telegram-miniapp"));
     await page.goto(`/tg?next=${encodeURIComponent("https://evil.example/o/x")}`);
     expect((await exchange).postDataJSON()).not.toHaveProperty("next");
-    await expect(page.getByRole("heading", { name: "Select an organization" })).toBeVisible();
+    // The owner has one organization, so the chooser at once forwards to it.
+    await expect(page).toHaveURL(new RegExp(`/o/${env.org_id}/events`));
     expect(page.url()).not.toContain("evil.example");
   });
 
