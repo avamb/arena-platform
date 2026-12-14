@@ -19,6 +19,8 @@ export interface ApiRoute {
   readonly path: string;
 }
 
+const sessionHandovers = "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers";
+
 export const API = {
   login: { method: "POST", path: "/v1/auth/login" },
   refresh: { method: "POST", path: "/v1/auth/refresh" },
@@ -41,6 +43,11 @@ export const API = {
   },
   eventSummary: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/summary" },
   sessionSummary: { method: "GET", path: "/v1/organizations/{org_id}/sessions/{session_id}/summary" },
+  sessionHandovers: { method: "GET", path: sessionHandovers },
+  sessionHandoversSearch: { method: "POST", path: `${sessionHandovers}/search` },
+  sessionHandoverMark: { method: "PUT", path: `${sessionHandovers}/{source}/{target_id}` },
+  sessionHandoverUnmark: { method: "POST", path: `${sessionHandovers}/{source}/{target_id}/unmark` },
+  sessionHandoversXlsx: { method: "GET", path: `${sessionHandovers}/export.xlsx` },
   // EC-V1 and EC-V2 (spec 62 section 12.2): the whole organization in a date range, and the accountant's workbook.
   orgSummary: { method: "GET", path: "/v1/organizations/{org_id}/summary" },
   accountingXlsx: { method: "GET", path: "/v1/organizations/{org_id}/exports/accounting.xlsx" },

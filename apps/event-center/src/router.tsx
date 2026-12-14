@@ -21,6 +21,7 @@ import { EventEditScreen } from "@/screens/EventEditScreen";
 import { TranslationsScreen } from "@/screens/TranslationsScreen";
 import { EventFunnelScreen } from "@/screens/EventFunnelScreen";
 import { SessionScreen } from "@/screens/SessionScreen";
+import { HandoverScreen } from "@/screens/HandoverScreen";
 import { SessionInvitationsScreen } from "@/screens/SessionInvitationsScreen";
 import { SessionSeatsScreen } from "@/screens/SessionSeatsScreen";
 import { parseSeatsSearch } from "@/lib/seatManager/embed";
@@ -191,6 +192,12 @@ const sessionRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/events/$eventId/sessions/$sessionId",
   component: SessionScreen,
+});
+
+const sessionHandoversRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/events/$eventId/sessions/$sessionId/handovers",
+  component: HandoverScreen,
 });
 
 // S2b/S2c: the hall of a seated session (paint, close, lay out). ?embed=1 for the Telegram mini app.
@@ -482,6 +489,7 @@ export const routeTree = rootRoute.addChildren([
     eventEditRoute,
     eventTranslationsRoute,
     sessionRoute,
+    sessionHandoversRoute,
     sessionSeatsRoute,
     sessionInvitationsRoute,
     ordersRoute,

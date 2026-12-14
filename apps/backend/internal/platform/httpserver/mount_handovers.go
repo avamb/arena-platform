@@ -30,6 +30,7 @@ func (s *Server) mountHandoverRoutes(r chi.Router) {
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.handover", "shop")
 		pr.Get(base, s.handoverHandler(svc, "list"))
+		pr.Get(base+"/export.xlsx", s.handoverHandler(svc, "export"))
 		pr.Post(base+"/search", s.handoverHandler(svc, "search"))
 		pr.Put(base+"/{source}/{target_id}", s.handoverHandler(svc, "mark"))
 		pr.Post(base+"/{source}/{target_id}/unmark", s.handoverHandler(svc, "unmark"))
@@ -56,6 +57,10 @@ func (s *Server) handoverHandler(svc *handoverlist.Service, action string) http.
 			return
 		}
 		scope := handoverlist.Scope{OrgID: orgID, EventID: eventID, SessionID: sessionID}
+		if action == "export" {
+			s.exportHandovers(w, r, scope)
+			return
+		}
 		if action == "list" || action == "search" {
 			s.listHandovers(w, r, svc, scope, action == "search")
 			return

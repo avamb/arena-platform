@@ -112,6 +112,7 @@ export function SessionScreen() {
   const { eventId, sessionId } = useParams({ from: "/o/$orgId/events/$eventId/sessions/$sessionId" });
   const canSales = access.can("order.read");
   const canSessions = access.can("session.read");
+  const canHandover = access.can("shop.handover");
   const canTiers = access.can("tier.read");
   const canUpdate = access.can("session.update"); // 5-3
   // 5-4: a person who may change categories gets a card per category.
@@ -142,7 +143,7 @@ export function SessionScreen() {
   const external = isExternalSession(item);
 
   if (summary.isLoading || sessions.isLoading) return <Loading />;
-  if (head === undefined && item === undefined) {
+  if (head === undefined && item === undefined && (canSales || canSessions || !canHandover)) {
     return <ErrorBox error={summary.error ?? sessions.error} onRetry={() => void summary.refetch()} />;
   }
 
@@ -177,6 +178,16 @@ export function SessionScreen() {
       {external && <ExternalLine />}
 
       <div className="actions">
+        {canHandover && (
+          <Link
+            to="/o/$orgId/events/$eventId/sessions/$sessionId/handovers"
+            params={{ orgId, eventId, sessionId }}
+            className="btn"
+            data-testid="session-handovers-link"
+          >
+            {t("handover.title")}
+          </Link>
+        )}
         {canSales && canSessions && !external && (
           <>
             <DownloadButton

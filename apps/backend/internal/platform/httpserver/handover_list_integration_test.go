@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/handoverlist"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/xlsxexport"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/xlsxexport/xlsxtest"
 )
 
 func TestSessionHandovers(t *testing.T) {
@@ -89,21 +92,49 @@ func TestSessionHandovers(t *testing.T) {
 	if orderNumber == nil {
 		t.Fatal("shop order number is missing")
 	}
+	export := func(path string) xlsxtest.Parsed {
+		t.Helper()
+		rec := call(http.MethodGet, path, worker, "", http.StatusOK)
+		if rec.Header().Get("Content-Type") != xlsxexport.ContentType ||
+			rec.Header().Get("Cache-Control") != "no-store" ||
+			rec.Header().Get("Content-Disposition") != `attachment; filename="handovers.xlsx"` {
+			t.Fatalf("export headers: %v", rec.Header())
+		}
+		return xlsxtest.Open(t, rec.Body.Bytes())
+	}
+	exportPath := base + "/export.xlsx"
+	all := export(exportPath)
+	if len(all.Values()) != 3 {
+		t.Fatalf("export must include both sources: %v", all.Values())
+	}
+	for _, ref := range []string{"C2", "C3"} {
+		if phone, exists := all.CellAt(ref); exists {
+			t.Fatalf("hidden phone in %s: %+v", ref, phone)
+		}
+	}
 	for _, query := range []string{"TEST buyer", "pickup@example.test", fmt.Sprint(*orderNumber)} {
 		results := read(call(http.MethodPost, base+"/search", worker, fmt.Sprintf(`{"query":%q}`, query), http.StatusOK))
 		if len(results) != 1 || results[0].TargetID != order || results[0].Quantity != 2 {
 			t.Fatalf("search result: %+v", results)
 		}
+		book := export(exportPath + "?query=" + url.QueryEscape(query))
+		if rows := book.Values(); len(rows) != 2 || rows[1][4] != results[0].ProductName || rows[1][5] != "2" {
+			t.Fatalf("export search result: %v", rows)
+		}
 	}
+	call(http.MethodGet, exportPath+"?query="+strings.Repeat("a", handoverlist.MaxSearch+1), worker, "", http.StatusBadRequest)
 	call(http.MethodGet, base, f.member(t, "agent"), "", http.StatusForbidden)
+	call(http.MethodGet, exportPath, f.member(t, "agent"), "", http.StatusForbidden)
 	call(http.MethodPut, base+"/goods_ticket/"+f.ticket1.String(), worker, "", http.StatusNotFound)
 	wrongEvent := strings.Replace(base, f.eventID.String(), uuid.NewString(), 1)
 	call(http.MethodGet, wrongEvent, worker, "", http.StatusNotFound)
+	call(http.MethodGet, wrongEvent+"/export.xlsx", worker, "", http.StatusNotFound)
 	call(http.MethodPost, wrongEvent+"/search", worker, `{"query":"pickup"}`, http.StatusNotFound)
 	call(http.MethodPut, wrongEvent+"/shop_order/"+order.String(), worker, "", http.StatusNotFound)
 	call(http.MethodPost, wrongEvent+"/goods_ticket/"+f.ticket2.String()+"/unmark", worker, `{"reason":"Wrong pickup"}`, http.StatusNotFound)
 	other := newEC07FixtureOn(t, f.srv, f.secret)
 	call(http.MethodGet, base, other.member(t, "handover"), "", http.StatusForbidden)
+	call(http.MethodGet, exportPath, other.member(t, "handover"), "", http.StatusForbidden)
 	call(http.MethodPut, base+"/goods_ticket/"+other.ticket2.String(), worker, "", http.StatusNotFound)
 
 	for _, target := range []string{"/goods_ticket/" + f.ticket2.String(), "/shop_order/" + order.String()} {
@@ -143,5 +174,9 @@ func TestSessionHandovers(t *testing.T) {
 	exec(`UPDATE tickets SET status = 'cancelled' WHERE id = $1`, f.ticket2)
 	if items := read(call(http.MethodGet, base, worker, "", http.StatusOK)); len(items) != 0 {
 		t.Fatalf("closed pickups: %+v", items)
+	}
+	empty := export(exportPath)
+	if rows := empty.Values(); len(rows) != 1 || len(rows[0]) != 9 {
+		t.Fatalf("empty pickup export: %v", rows)
 	}
 }

@@ -499,6 +499,7 @@ var orgIsolationAuditedSafe = map[string]string{
 
 	// TestSessionHandovers exercises the session scope and scoped mutation targets.
 	"GET /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers":                              "handoverlist sessionScopeSQL",
+	"GET /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/export.xlsx":                  "handoverlist sessionScopeSQL",
 	"POST /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search":                      "handoverlist sessionScopeSQL",
 	"PUT /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}":         "handoverlist lockShopOrderSQL and LockHandoverTicket",
 	"POST /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark": "handoverlist lockShopOrderSQL and LockHandoverTicket",

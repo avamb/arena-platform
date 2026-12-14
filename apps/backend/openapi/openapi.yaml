@@ -53777,6 +53777,98 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/export.xlsx:
+    get:
+      operationId: exportSessionHandoversXlsx
+      summary: Download the product pickup list as Excel
+      description: Returns all matching pickup rows for the session. Hidden phone numbers are omitted. An empty result contains the column headers. Requires the shop.handover permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: query
+          in: query
+          description: Search by buyer name, buyer e-mail or order number.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: Pickup list workbook.
+          headers:
+            Content-Disposition:
+              description: Attachment file name.
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Pickup session not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Too many rows for one Excel sheet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search:
     post:
       operationId: searchSessionHandovers
