@@ -5,9 +5,20 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hexport"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/permissions"
 )
+
+func (s *Server) handleShopSalesExport(xlsx bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var db gen.DBTX
+		if s.pgxPool != nil {
+			db = s.pgxPool
+		}
+		s.exportHandler().HandleShopSales(w, r, db, xlsx)
+	}
+}
 
 // mountExportRoutes mounts the organizer's CSV exports (EC-07, spec 35
 // §5.8). The sales and summary files need BOTH `order.read` and

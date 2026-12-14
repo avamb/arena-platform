@@ -16287,6 +16287,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/sales.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop sales as CSV
+         * @description Downloads paid, shipped and partially refunded shop orders, including
+         *     orders placed with tickets or added to a ticket order. Includes the
+         *     order number, whether it came from an event, fulfillment step,
+         *     product quantity, gross, refunded and net amounts, and currency.
+         *     Money is in major units. The export is limited to 50,000 rows.
+         *     Requires `shop.read` and access to the organization's shop orders.
+         */
+        get: operations["getShopSalesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop sales as Excel
+         * @description Downloads paid, shipped and partially refunded shop orders, including
+         *     orders placed with tickets or added to a ticket order. Includes the
+         *     order number, whether it came from an event, fulfillment step,
+         *     product quantity, gross, refunded and net amounts, and currency.
+         *     Money is in major units. The export is limited to 50,000 rows.
+         *     Requires `shop.read` and access to the organization's shop orders.
+         */
+        get: operations["getShopSalesXlsx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/orders": {
         parameters: {
             query?: never;
@@ -99643,6 +99693,192 @@ export interface operations {
                 };
             };
             /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSalesCsv: {
+        parameters: {
+            query?: {
+                /** @description Restrict the export to orders picked up at sessions of this event. */
+                event_id?: string;
+                /** @description Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed. */
+                fulfillment_step?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop sales attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Invalid organization ID, event ID or fulfillment step. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks shop.read or organization access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found in the organization or the shop order module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export could not be built. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSalesXlsx: {
+        parameters: {
+            query?: {
+                /** @description Restrict the export to orders picked up at sessions of this event. */
+                event_id?: string;
+                /** @description Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed. */
+                fulfillment_step?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop sales attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid organization ID, event ID or fulfillment step. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks shop.read or organization access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found in the organization or the shop order module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export could not be built. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

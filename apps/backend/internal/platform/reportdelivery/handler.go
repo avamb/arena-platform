@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/reporting"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/csvexport"
+	eventreport "github.com/abhteam/arena_new/apps/backend/internal/platform/reporting"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
@@ -215,10 +219,18 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 // formatMinorAmount formats a minor-unit amount (e.g. cents) as a readable
 // string. Example: 12345 → "123.45".
 func formatMinorAmount(minor int64) string {
-	if minor == 0 {
-		return "0.00"
+	return csvexport.FormatMoney(minor)
+}
+
+func lineLabel(locale, category string) string {
+	switch category {
+	case reporting.CategorySales:
+		return csvexport.Label(locale, csvexport.ColTickets)
+	case eventreport.CategoryShopSales:
+		return csvexport.Label(locale, csvexport.ColProducts)
+	default:
+		return category
 	}
-	return fmt.Sprintf("%d.%02d", minor/100, minor%100)
 }
 
 // formatReportWindowLine returns a human-readable window string for the report.
@@ -274,7 +286,7 @@ func renderReportEmailHTML(
 				"<td style=\"text-align:right;padding:8px\">%s</td>"+
 				"<td style=\"text-align:right;padding:8px\">%s</td>"+
 				"<td style=\"text-align:right;padding:8px\">%s</td></tr>\n",
-			l.Category, l.Quantity,
+			html.EscapeString(lineLabel("en", l.Category)), l.Quantity,
 			formatMinorAmount(l.GrossAmount),
 			formatMinorAmount(l.NetAmount),
 			l.Currency,
@@ -309,7 +321,7 @@ func renderReportEmailText(
 
 	for _, l := range lines {
 		fmt.Fprintf(&sb, "%-16s| %-6d| %-11s| %-11s| %s\n",
-			l.Category, l.Quantity,
+			lineLabel("en", l.Category), l.Quantity,
 			formatMinorAmount(l.GrossAmount),
 			formatMinorAmount(l.NetAmount),
 			l.Currency,

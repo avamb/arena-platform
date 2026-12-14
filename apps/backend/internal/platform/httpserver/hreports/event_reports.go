@@ -30,6 +30,8 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/orgread"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/reporting"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -155,7 +157,7 @@ func (h *Handler) HandleGetEventReport(w http.ResponseWriter, r *http.Request) {
 // Returns 409 Conflict if a report is already pending or generating.
 // Auth + report.generate permission enforced by route middleware.
 func (h *Handler) HandleTriggerEventReport(w http.ResponseWriter, r *http.Request) {
-	if h.reportQueries == nil {
+	if h.reportQueries == nil || h.workerPool == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
 			"dependency.database_unavailable", "report service not available", r,
 		))
@@ -172,8 +174,26 @@ func (h *Handler) HandleTriggerEventReport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Check if a report already exists in a non-terminal state.
-	existing, err := h.reportQueries.GetEventReportByEventID(r.Context(), eventID)
+	ctx := r.Context()
+	tx, err := h.workerPool.Begin(ctx)
+	if err != nil {
+		writeTriggerError(w, r, eventID, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize triggers for the same event, including its first report.
+	var lockedID uuid.UUID
+	err = tx.QueryRow(ctx, "SELECT id FROM events WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE", eventID, orgID).Scan(&lockedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("event.not_found", "event not found", r))
+		return
+	}
+	if err != nil {
+		writeTriggerError(w, r, eventID, err)
+		return
+	}
+	queries := h.reportQueries.WithTx(tx)
+	existing, err := queries.GetEventReportByEventID(ctx, eventID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.ErrorContext(r.Context(), "handleTriggerEventReport: check existing failed",
 			"event_id", eventID, "error", err)
@@ -191,13 +211,20 @@ func (h *Handler) HandleTriggerEventReport(w http.ResponseWriter, r *http.Reques
 
 	// Create a new report row in 'pending' state.
 	now := time.Now().UTC()
-	report, err := h.reportQueries.InsertEventReport(r.Context(), eventID, orgID, &now, nil)
+	report, err := queries.InsertEventReport(ctx, eventID, orgID, &now, nil)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "handleTriggerEventReport: insert failed",
-			"event_id", eventID, "error", err)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"report.create_failed", "failed to create report", r,
-		))
+		writeTriggerError(w, r, eventID, err)
+		return
+	}
+	if _, err := worker.EnqueueInTx(ctx, tx, reporting.JobType, reporting.Payload{
+		EventID: eventID.String(), OrgID: orgID.String(), ReportID: report.ID.String(),
+		CutoffTime: now.Format(time.RFC3339),
+	}, 10); err != nil {
+		writeTriggerError(w, r, eventID, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeTriggerError(w, r, eventID, err)
 		return
 	}
 
@@ -215,6 +242,13 @@ func (h *Handler) HandleTriggerEventReport(w http.ResponseWriter, r *http.Reques
 		"report_id": report.ID.String(),
 		"state":     report.State,
 	})
+}
+
+func writeTriggerError(w http.ResponseWriter, r *http.Request, eventID uuid.UUID, err error) {
+	slog.ErrorContext(r.Context(), "event report: trigger failed", "event_id", eventID, "error", err)
+	httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+		"report.create_failed", "failed to create report", r,
+	))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

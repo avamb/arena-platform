@@ -339,9 +339,8 @@ func TestReportDelivery160_Step11_HTMLRendererIncludesReportLines(t *testing.T) 
 
 func TestReportDelivery160_Step12_HandlerHasFormatMinorAmountLogic(t *testing.T) {
 	content := findFileByName(t, "reportdelivery_handler.go")
-	// Ensure division by 100 (minor unit → major unit) is present
-	if !strings.Contains(content, "100") {
-		t.Fatal("reportdelivery/handler.go formatMinorAmount should divide by 100")
+	if !strings.Contains(content, "csvexport.FormatMoney(minor)") {
+		t.Fatal("reportdelivery/handler.go formatMinorAmount should use the shared money formatter")
 	}
 }
 

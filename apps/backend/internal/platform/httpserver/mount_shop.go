@@ -192,6 +192,8 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Get(base+"/products/{product_id}", s.orgGated(s.shopFull(h.HandleGetProduct)))
 		pr.Get(base+"/pages", s.orgGated(s.shopFull(h.HandleListPages)))
 		pr.Get(base+"/sales", s.orgGated(s.shopFull(h.HandleListSales)))
+		pr.Get(base+"/sales.csv", s.orgGated(s.shopOrders(s.handleShopSalesExport(false))))
+		pr.Get(base+"/sales.xlsx", s.orgGated(s.shopOrders(s.handleShopSalesExport(true))))
 		pr.Get(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.HandleGetSale)))
 		pr.Get(base+"/sales/{sale_id}/preview", s.orgGated(s.shopFull(h.HandleSalePreview)))
 		pr.Get(base+"/orders", s.orgGated(s.shopOrders(h.HandleListOrders)))

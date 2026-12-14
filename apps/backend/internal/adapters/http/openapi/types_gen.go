@@ -29634,6 +29634,30 @@ type ListShopSalesParams struct {
 // ListShopSalesParamsStatus defines parameters for ListShopSales.
 type ListShopSalesParamsStatus string
 
+// GetShopSalesCsvParams defines parameters for GetShopSalesCsv.
+type GetShopSalesCsvParams struct {
+	// EventId Restrict the export to orders picked up at sessions of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+
+	// FulfillmentStep Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed.
+	FulfillmentStep *string `form:"fulfillment_step,omitempty" json:"fulfillment_step,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetShopSalesXlsxParams defines parameters for GetShopSalesXlsx.
+type GetShopSalesXlsxParams struct {
+	// EventId Restrict the export to orders picked up at sessions of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+
+	// FulfillmentStep Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed.
+	FulfillmentStep *string `form:"fulfillment_step,omitempty" json:"fulfillment_step,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdSummaryParams defines parameters for GetV1OrganizationsOrgIdSummary.
 type GetV1OrganizationsOrgIdSummaryParams struct {
 	// From First day included, `YYYY-MM-DD` (UTC), or an RFC 3339 time. Sessions starting earlier are left out.

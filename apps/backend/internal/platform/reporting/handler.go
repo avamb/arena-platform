@@ -3,11 +3,10 @@
 //
 // After event.end_at + a configurable cutoff window, the worker job:
 //  1. Transitions the event_reports row to state='generating'.
-//  2. Runs per-category aggregation queries (sales, refunds, complimentary,
-//     scans, commissions, payouts) against the live database.
+//  2. Aggregates ticket activity and shop orders assigned to event pickup.
 //  3. Inserts one event_report_lines row per category.
 //  4. Transitions the event_reports row to state='ready'.
-//  5. Emits an outbox domain event (v1.report.generated) and an audit log entry.
+//  5. Emits an outbox domain event (v1.report.generated).
 //
 // On any aggregation error the handler transitions the row to state='failed',
 // stores the error message, and returns a non-nil error so the worker retries
@@ -19,8 +18,7 @@
 //	commissions = gross_amount - net_amount (= platform_fee + provider_fee)
 //	payouts     = net_amount
 //
-// This derivation avoids a separate aggregation query and keeps the six
-// canonical line categories in sync with the sales computation.
+// This derivation keeps the commission and payout lines in sync with ticket sales.
 package reporting
 
 import (
@@ -35,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/orderexport"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
@@ -47,6 +46,9 @@ const ReportEventType = "v1.report.generated"
 
 // ReportAggregateType is the outbox aggregate_type for report domain events.
 const ReportAggregateType = "event.report"
+
+// CategoryShopSales identifies the shop products line of an event report.
+const CategoryShopSales = "shop_sales"
 
 // DefaultCutoffDuration is the time window after event.end_at before report
 // generation is triggered. Operators may override this via configuration.
@@ -71,12 +73,10 @@ type HandlerOptions struct {
 	// ReportQueries provides access to event_reports and event_report_lines tables.
 	ReportQueries *gen.Queries
 
-	// OutboxWriter publishes the v1.report.generated domain event within a
-	// short-lived transaction. When nil, event publication is skipped (dev/test).
+	// OutboxWriter publishes v1.report.generated. When nil, event publication is skipped.
 	OutboxWriter outbox.Writer
 
-	// Pool is used to begin the transaction for outbox publishing.
-	// Required when OutboxWriter is non-nil; otherwise ignored.
+	// Pool keeps report lines, the ready state and the outbox event atomic.
 	Pool *pgxpool.Pool
 
 	// Logger receives structured log entries. Defaults to slog.Default() when nil.
@@ -116,147 +116,160 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			"event_id", eventID,
 		)
 
-		if opts.ReportQueries == nil {
-			return fmt.Errorf("reporting: ReportQueries is nil")
-		}
-
-		// 1. Transition to 'generating' state.
-		if _, err := opts.ReportQueries.UpdateEventReportState(ctx, reportID, "generating", nil); err != nil {
-			return fmt.Errorf("reporting: transition to generating: %w", err)
-		}
-
-		// 2. Run per-category aggregation queries.
-		sales, err := opts.ReportQueries.AggregateSalesForEvent(ctx, eventID)
+		orgID, err := uuid.Parse(p.OrgID)
 		if err != nil {
-			return markFailed(ctx, opts, reportID, fmt.Errorf("aggregate sales: %w", err), logger)
+			return fmt.Errorf("reporting: invalid org_id %q: %w", p.OrgID, err)
+		}
+		if opts.ReportQueries == nil || opts.Pool == nil {
+			return fmt.Errorf("reporting: database not configured")
 		}
 
-		complimentary, err := opts.ReportQueries.AggregateComplimentaryForEvent(ctx, eventID)
+		err = pgx.BeginFunc(ctx, opts.Pool, func(tx pgx.Tx) error {
+			return generateReport(ctx, tx, opts, reportID, eventID, orgID, logger)
+		})
 		if err != nil {
-			return markFailed(ctx, opts, reportID, fmt.Errorf("aggregate complimentary: %w", err), logger)
+			markFailed(ctx, opts, reportID, eventID, orgID, err, logger)
 		}
+		return err
+	}
+}
 
-		refunds, err := opts.ReportQueries.AggregateRefundsForEvent(ctx, eventID)
-		if err != nil {
-			return markFailed(ctx, opts, reportID, fmt.Errorf("aggregate refunds: %w", err), logger)
-		}
-
-		cashback, err := opts.ReportQueries.AggregateReferralCashbackForEvent(ctx, eventID)
-		if err != nil {
-			return markFailed(ctx, opts, reportID, fmt.Errorf("aggregate referral cashback: %w", err), logger)
-		}
-
-		scans, err := opts.ReportQueries.AggregateScansForEvent(ctx, eventID)
-		if err != nil {
-			return markFailed(ctx, opts, reportID, fmt.Errorf("aggregate scans: %w", err), logger)
-		}
-
-		// Derive commission and payout from the sales aggregation.
-		// commissions = platform_fee + provider_fee = gross - net
-		commissionAmt := sales.GrossAmount - sales.NetAmount
-		commissions := gen.EventReportAggRow{
-			Quantity:    sales.Quantity,
-			GrossAmount: commissionAmt,
-			NetAmount:   commissionAmt,
-			Currency:    sales.Currency,
-		}
-		payouts := gen.EventReportAggRow{
-			Quantity:    sales.Quantity,
-			GrossAmount: sales.NetAmount,
-			NetAmount:   sales.NetAmount,
-			Currency:    sales.Currency,
-		}
-
-		// 3. Insert one line per category.
-		lines := []struct {
-			category string
-			agg      gen.EventReportAggRow
-		}{
-			{"sales", sales},
-			{"refunds", refunds},
-			{"referral_cashback", cashback},
-			{"complimentary", complimentary},
-			{"scans", scans},
-			{"commissions", commissions},
-			{"payouts", payouts},
-		}
-
-		for _, l := range lines {
-			currency := l.agg.Currency
-			if currency == "" {
-				currency = "usd"
-			}
-			if _, err := opts.ReportQueries.InsertEventReportLine(
-				ctx,
-				reportID,
-				l.category,
-				l.agg.Quantity,
-				l.agg.GrossAmount,
-				l.agg.NetAmount,
-				currency,
-			); err != nil {
-				return markFailed(ctx, opts, reportID, fmt.Errorf("insert line %q: %w", l.category, err), logger)
-			}
-		}
-
-		// 4. Transition to 'ready' state.
-		if _, err := opts.ReportQueries.UpdateEventReportState(ctx, reportID, "ready", nil); err != nil {
-			return fmt.Errorf("reporting: transition to ready: %w", err)
-		}
-
-		// 5. Publish domain event to outbox.
-		if opts.OutboxWriter != nil && opts.Pool != nil {
-			eventPayload := map[string]any{
-				"report_id": reportID.String(),
-				"event_id":  eventID.String(),
-				"org_id":    p.OrgID,
-			}
-			tx, txErr := opts.Pool.BeginTx(ctx, pgx.TxOptions{})
-			if txErr == nil {
-				committed := false
-				defer func() {
-					if !committed {
-						tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
-					}
-				}()
-				if pubErr := opts.OutboxWriter.Append(ctx, tx, outbox.Event{
-					AggregateType: ReportAggregateType,
-					AggregateID:   reportID.String(),
-					EventType:     ReportEventType,
-					Payload:       eventPayload,
-				}); pubErr != nil {
-					// Outbox publish failure is non-fatal — log and continue.
-					logger.Warn("reporting: outbox append failed",
-						"report_id", reportID,
-						"error", pubErr,
-					)
-				} else if commitErr := tx.Commit(ctx); commitErr != nil {
-					logger.Warn("reporting: outbox tx commit failed",
-						"report_id", reportID,
-						"error", commitErr,
-					)
-				} else {
-					committed = true
-				}
-			} else {
-				logger.Warn("reporting: outbox begin tx failed",
-					"report_id", reportID,
-					"error", txErr,
-				)
-			}
-		}
-
-		logger.Info("report generation completed",
-			"report_id", reportID,
-			"event_id", eventID,
-			"sales_quantity", sales.Quantity,
-			"sales_gross", sales.GrossAmount,
-			"refunds_quantity", refunds.Quantity,
-			"scans_quantity", scans.Quantity,
-		)
-
+func generateReport(ctx context.Context, tx pgx.Tx, opts HandlerOptions, reportID, eventID, orgID uuid.UUID, logger *slog.Logger) error {
+	var state string
+	err := tx.QueryRow(ctx, `SELECT state FROM event_reports
+			WHERE id = $1 AND event_id = $2 AND org_id = $3 FOR UPDATE`, reportID, eventID, orgID).Scan(&state)
+	if err != nil {
+		return fmt.Errorf("reporting: lock report: %w", err)
+	}
+	if state == "ready" {
 		return nil
 	}
+	queries := opts.ReportQueries.WithTx(tx)
+	if _, err := queries.UpdateEventReportState(ctx, reportID, "generating", nil); err != nil {
+		return fmt.Errorf("reporting: transition to generating: %w", err)
+	}
+
+	// 2. Run per-category aggregation queries.
+	sales, err := queries.AggregateSalesForEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate sales: %w", err)
+	}
+
+	complimentary, err := queries.AggregateComplimentaryForEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate complimentary: %w", err)
+	}
+
+	refunds, err := queries.AggregateRefundsForEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate refunds: %w", err)
+	}
+
+	cashback, err := queries.AggregateReferralCashbackForEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate referral cashback: %w", err)
+	}
+
+	scans, err := queries.AggregateScansForEvent(ctx, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate scans: %w", err)
+	}
+	shopSales, err := orderexport.QueryEventShopSales(ctx, tx, orgID, eventID)
+	if err != nil {
+		return fmt.Errorf("aggregate shop sales: %w", err)
+	}
+	switch len(shopSales) {
+	case 0:
+	case 1:
+		total := shopSales[0]
+		if _, err := queries.InsertEventReportLine(ctx, reportID, CategoryShopSales,
+			total.Quantity, total.Gross, total.Net, total.Currency); err != nil {
+			return fmt.Errorf("insert shop sales line: %w", err)
+		}
+	default:
+		// The report schema holds one row per category.
+		return fmt.Errorf("aggregate shop sales: multiple currencies for event %s", eventID)
+	}
+
+	// Derive commission and payout from the sales aggregation.
+	// commissions = platform_fee + provider_fee = gross - net
+	commissionAmt := sales.GrossAmount - sales.NetAmount
+	commissions := gen.EventReportAggRow{
+		Quantity:    sales.Quantity,
+		GrossAmount: commissionAmt,
+		NetAmount:   commissionAmt,
+		Currency:    sales.Currency,
+	}
+	payouts := gen.EventReportAggRow{
+		Quantity:    sales.Quantity,
+		GrossAmount: sales.NetAmount,
+		NetAmount:   sales.NetAmount,
+		Currency:    sales.Currency,
+	}
+
+	// 3. Insert one line per category.
+	lines := []struct {
+		category string
+		agg      gen.EventReportAggRow
+	}{
+		{"sales", sales},
+		{"refunds", refunds},
+		{"referral_cashback", cashback},
+		{"complimentary", complimentary},
+		{"scans", scans},
+		{"commissions", commissions},
+		{"payouts", payouts},
+	}
+
+	for _, l := range lines {
+		currency := l.agg.Currency
+		if currency == "" {
+			currency = "usd"
+		}
+		if _, err := queries.InsertEventReportLine(
+			ctx,
+			reportID,
+			l.category,
+			l.agg.Quantity,
+			l.agg.GrossAmount,
+			l.agg.NetAmount,
+			currency,
+		); err != nil {
+			return fmt.Errorf("insert line %q: %w", l.category, err)
+		}
+	}
+
+	// 4. Transition to 'ready' state.
+	if _, err := queries.UpdateEventReportState(ctx, reportID, "ready", nil); err != nil {
+		return fmt.Errorf("reporting: transition to ready: %w", err)
+	}
+
+	// 5. Publish domain event to outbox.
+	if opts.OutboxWriter != nil {
+		if err := opts.OutboxWriter.Append(ctx, tx, outbox.Event{
+			AggregateType: ReportAggregateType,
+			AggregateID:   reportID.String(),
+			EventType:     ReportEventType,
+			Payload: map[string]any{
+				"report_id": reportID.String(),
+				"event_id":  eventID.String(),
+				"org_id":    orgID.String(),
+			},
+		}); err != nil {
+			return fmt.Errorf("publish report generated: %w", err)
+		}
+	}
+
+	logger.Info("report generation completed",
+		"report_id", reportID,
+		"event_id", eventID,
+		"sales_quantity", sales.Quantity,
+		"sales_gross", sales.GrossAmount,
+		"refunds_quantity", refunds.Quantity,
+		"scans_quantity", scans.Quantity,
+	)
+
+	return nil
 }
 
 // markFailed transitions the report to 'failed', stores the error message,
@@ -264,21 +277,20 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 func markFailed(
 	ctx context.Context,
 	opts HandlerOptions,
-	reportID uuid.UUID,
+	reportID, eventID, orgID uuid.UUID,
 	cause error,
 	logger *slog.Logger,
-) error {
-	errMsg := cause.Error()
-	if _, updateErr := opts.ReportQueries.UpdateEventReportState(
-		ctx, reportID, "failed", &errMsg,
-	); updateErr != nil {
+) {
+	if _, updateErr := opts.Pool.Exec(ctx, `UPDATE event_reports
+		SET state = $4, error_msg = $5, updated_at = now()
+		WHERE id = $1 AND event_id = $2 AND org_id = $3 AND state <> 'ready'`,
+		reportID, eventID, orgID, "failed", cause.Error()); updateErr != nil {
 		logger.Error("reporting: transition to failed after error also failed",
 			"report_id", reportID,
 			"original_error", cause,
 			"update_error", updateErr,
 		)
 	}
-	return cause
 }
 
 // ScheduleReportJob inserts a new event_reports row (state='pending') and

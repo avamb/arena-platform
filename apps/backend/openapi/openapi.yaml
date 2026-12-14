@@ -85754,6 +85754,174 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales.csv:
+    get:
+      operationId: getShopSalesCsv
+      summary: Download shop sales as CSV
+      description: |
+        Downloads paid, shipped and partially refunded shop orders, including
+        orders placed with tickets or added to a ticket order. Includes the
+        order number, whether it came from an event, fulfillment step,
+        product quantity, gross, refunded and net amounts, and currency.
+        Money is in major units. The export is limited to 50,000 rows.
+        Requires `shop.read` and access to the organization's shop orders.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: event_id
+          in: query
+          description: Restrict the export to orders picked up at sessions of this event.
+          schema: { type: string, format: uuid }
+        - name: fulfillment_step
+          in: query
+          description: "Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed."
+          schema: { type: string }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop sales attachment.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: Shop sales rows.
+        "400":
+          description: Invalid organization ID, event ID or fulfillment step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks shop.read or organization access.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found in the organization or the shop order module is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export could not be built.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/shop/sales.xlsx:
+    get:
+      operationId: getShopSalesXlsx
+      summary: Download shop sales as Excel
+      description: |
+        Downloads paid, shipped and partially refunded shop orders, including
+        orders placed with tickets or added to a ticket order. Includes the
+        order number, whether it came from an event, fulfillment step,
+        product quantity, gross, refunded and net amounts, and currency.
+        Money is in major units. The export is limited to 50,000 rows.
+        Requires `shop.read` and access to the organization's shop orders.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: event_id
+          in: query
+          description: Restrict the export to orders picked up at sessions of this event.
+          schema: { type: string, format: uuid }
+        - name: fulfillment_step
+          in: query
+          description: "Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed."
+          schema: { type: string }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop sales attachment.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: Shop sales rows.
+        "400":
+          description: Invalid organization ID, event ID or fulfillment step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks shop.read or organization access.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found in the organization or the shop order module is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export could not be built.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/organizations/{org_id}/shop/orders:
     get:
       operationId: listShopOrders
