@@ -178,8 +178,8 @@ func TestShopFulfillment_PickupThroughTheOrgAPI(t *testing.T) {
 			if code, body, _ = e.do(http.MethodPost, resend, e.ownerA, fmt.Sprintf(`{"kind":%q}`, kind)); code != http.StatusAccepted || body["kind"] != shop.EmailDelivered {
 				t.Fatalf("resend after collection = %d %v", code, body)
 			}
-			if e.emailJobs(o.ID, shop.EmailShipped) != 0 || e.emailJobs(o.ID, shop.EmailDelivered) != 1 {
-				t.Fatal("expected one collection letter and no shipping letters")
+			if e.emailJobs(o.ID, shop.EmailShipped) != 0 || e.emailJobs(o.ID, shop.EmailDelivered) != 0 {
+				t.Fatal("expected no automatic letter, only the resent collection letter")
 			}
 		})
 	}
