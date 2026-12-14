@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestMigration0240_GoodsHandoversUpDownUp(t *testing.T) {
+func TestMigration0242_GoodsHandoversUpDownUp(t *testing.T) {
 	ctx := context.Background()
 	conn := connectDB(t)
 	tx, err := conn.Begin(ctx)
@@ -17,7 +17,7 @@ func TestMigration0240_GoodsHandoversUpDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	body, err := os.ReadFile("sql/0240_goods_handovers.sql")
+	body, err := os.ReadFile("sql/0242_goods_handovers.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
--- 0240_goods_handovers.sql — organizer record of ticket handover (spec 71 §4.4).
+-- 0242_goods_handovers.sql — organizer record of ticket handover (spec 71 §4.4).
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
