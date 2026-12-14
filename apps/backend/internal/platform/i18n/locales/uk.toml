@@ -6628,6 +6628,18 @@ other = "🚚 Без доставки"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Самовивіз"
 
+["bot.sh.pickup_collect"]
+other = "Позначити видачу"
+
+["bot.sh.pickup_collected"]
+other = "Покупець забрав замовлення."
+
+["bot.sh.pickup_missed"]
+other = "Покупець не забрав замовлення."
+
+["bot.sh.pickup_letter"]
+other = "Лист «Замовлення видано»"
+
 ["bot.sh.delivery_hidden"]
 other = "🚚 Адреса доставки видна лише в особистому чаті з ботом."
 

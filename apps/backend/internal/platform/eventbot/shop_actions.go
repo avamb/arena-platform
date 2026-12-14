@@ -61,6 +61,10 @@ func (b *Bot) shopCardAction(ctx context.Context, chatID int64, msgID int, from 
 			b.renderShopCard(ctx, chatID, edit, from, id, st, o, b.texts.T(loc, "bot.sh.err_changed", nil)+"\n\n")
 			return
 		}
+		if o.DeliveryKind == shDeliveryPickup {
+			b.shopSetStep(ctx, chatID, edit, from, id, jwt, st, orderID, stepHandedOver, "")
+			return
+		}
 		st.CardID, st.MsgID = &orderID, msgID
 		b.saveShopState(ctx, tg, st, shStepShip)
 		b.reply(ctx, chatID, edit, b.texts.T(loc, "bot.sh.ship_ask", map[string]any{"Num": o.Number}), inline(
@@ -100,7 +104,11 @@ func (b *Bot) shopCardAction(ctx context.Context, chatID int64, msgID int, from 
 		}
 		var rows [][]models.InlineKeyboardButton
 		for _, k := range shopLetters(o) {
-			rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.letter_"+k, nil), "sh:rs:"+shopLetterCode(k)+":"+orderID.String())})
+			key := "bot.sh.letter_" + k
+			if o.DeliveryKind == shDeliveryPickup && k == "delivered" {
+				key = "bot.sh.pickup_letter"
+			}
+			rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, key, nil), "sh:rs:"+shopLetterCode(k)+":"+orderID.String())})
 		}
 		if len(rows) == 0 {
 			b.renderShopCard(ctx, chatID, edit, from, id, st, o, b.texts.T(loc, "bot.sh.err_changed", nil)+"\n\n")

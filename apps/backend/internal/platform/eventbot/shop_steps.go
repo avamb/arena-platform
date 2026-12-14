@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // The delivery steps, as the API reports them.
@@ -43,14 +44,6 @@ const (
 	// shopReasonMax is the server's limit for the reason of a failed delivery.
 	shopReasonMax = 500
 )
-
-// shopNextSteps is the server's transition table (shop.NextSteps).
-var shopNextSteps = map[string][]string{
-	stepWaiting:    {stepPacked, stepHandedOver, stepFailed},
-	stepPacked:     {stepHandedOver, stepFailed},
-	stepHandedOver: {stepDelivered, stepFailed},
-	stepFailed:     {stepHandedOver},
-}
 
 // shopReasonCodes are the reasons of the picker, by their one-letter callback
 // code. "other" has no API code: the person's own text is the reason.
@@ -98,13 +91,7 @@ func shopStepOffered(o openapi.ShopOrder, step string) bool {
 	default:
 		return false
 	}
-	cur := shopStep(o)
-	for _, s := range shopNextSteps[cur] {
-		if s == step {
-			return true
-		}
-	}
-	return false
+	return shop.CanMove(shopStep(o), step, o.DeliveryKind)
 }
 
 // shopStepWord is the word of a step in the person's language.
@@ -176,14 +163,20 @@ func (b *Bot) shopStepRows(loc string, o openapi.ShopOrder) [][]models.InlineKey
 		rows = append(rows, first)
 	}
 	if shopStepOffered(o, stepFailed) {
-		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.failed_btn", nil), "sh:ps:f:"+oid)})
+		key := "bot.sh.failed_btn"
+		if o.DeliveryKind == shDeliveryPickup {
+			key = "bot.sh.pickup_missed"
+		}
+		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, key, nil), "sh:ps:f:"+oid)})
 	}
 	return rows
 }
 
-// shopStepPress handles "sh:ps:<p|d|f>:<order>".
+// shopStepPress handles "sh:ps:<h|p|d|f>:<order>".
 func (b *Bot) shopStepPress(ctx context.Context, chatID int64, edit *int, from *models.User, id *Identity, jwt string, st shopDialog, orderID uuid.UUID, code string) {
 	switch code {
+	case "h":
+		b.shopSetStep(ctx, chatID, edit, from, id, jwt, st, orderID, stepHandedOver, "")
 	case "p":
 		b.shopSetStep(ctx, chatID, edit, from, id, jwt, st, orderID, stepPacked, "")
 	case "d":
@@ -197,6 +190,10 @@ func (b *Bot) shopStepPress(ctx context.Context, chatID int64, edit *int, from *
 		}
 		if !shopStepOffered(o, stepFailed) {
 			b.renderShopCard(ctx, chatID, edit, from, id, st, o, b.texts.T(loc, "bot.sh.err_changed", nil)+"\n\n")
+			return
+		}
+		if o.DeliveryKind == shDeliveryPickup {
+			b.shopSetStep(ctx, chatID, edit, from, id, jwt, st, orderID, stepFailed, "")
 			return
 		}
 		oidStr := orderID.String()
@@ -256,6 +253,14 @@ func (b *Bot) shopSetStep(ctx context.Context, chatID int64, edit *int, from *mo
 		return
 	}
 	b.shopTrack(ctx, from.ID, id.Current.OrgID, "step_"+step)
+	if o.DeliveryKind == shDeliveryPickup {
+		key := "bot.sh.pickup_collected"
+		if step == stepFailed {
+			key = "bot.sh.pickup_missed"
+		}
+		b.renderShopCard(ctx, chatID, edit, from, id, st, o, b.texts.T(id.Locale(), key, nil)+"\n\n")
+		return
+	}
 	b.renderShopCard(ctx, chatID, edit, from, id, st, o, b.texts.T(id.Locale(), "bot.sh.step_done", map[string]any{
 		"Num": o.Number, "Step": b.shopStepWord(id.Locale(), step),
 	})+"\n\n")

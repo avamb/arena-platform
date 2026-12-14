@@ -6348,6 +6348,18 @@ other = "🚚 Sin envío"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Recogida"
 
+["bot.sh.pickup_collect"]
+other = "Marcar como recogido"
+
+["bot.sh.pickup_collected"]
+other = "El comprador recogió el pedido."
+
+["bot.sh.pickup_missed"]
+other = "El comprador no recogió el pedido."
+
+["bot.sh.pickup_letter"]
+other = "Correo de pedido recogido"
+
 ["bot.sh.delivery_hidden"]
 other = "🚚 La dirección de envío solo se muestra en el chat privado con el bot."
 

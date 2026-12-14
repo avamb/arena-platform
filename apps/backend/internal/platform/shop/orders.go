@@ -180,8 +180,8 @@ func (s *Service) ListOrdersPage(ctx context.Context, orgID uuid.UUID, f OrderFi
 // Ship marks a paid order shipped: the delivery step handed_over
 // (SetFulfillmentStep), which writes v1.shop.order.shipped and the buyer's
 // letter the first time. Shipping an order that is shipped already, and at
-// handed_over, delivered or failed, only replaces its tracking note under the
-// order's row lock: no step moves (a delivered order stays delivered, a
+// handed_over, delivered or failed, only replaces a courier order's tracking
+// note under the order's row lock: no step moves (a delivered order stays delivered, a
 // failed one stays failed), no history row, no outbox event and no letter. A
 // new try of a failed delivery is an explicit handed_over step
 // (ApplyFulfillmentStep), not a note edit. Shipping an order parked in
@@ -216,7 +216,7 @@ func (s *Service) Ship(ctx context.Context, orgID, id uuid.UUID, trackingNote st
 		}
 		if trackingOnly(o) {
 			out = o
-			if o.TrackingNote != trackingNote {
+			if o.DeliveryKind != DeliveryPickup && o.TrackingNote != trackingNote {
 				out, err = q.SetShopOrderTracking(ctx, o.ID, trackingNote)
 			}
 			return err
@@ -232,7 +232,7 @@ func (s *Service) Ship(ctx context.Context, orgID, id uuid.UUID, trackingNote st
 }
 
 // trackingOnly: the order was handed over already and sits at a step after
-// that, so Ship edits the note and nothing else. A closed order (refunded,
+// that, so Ship can only edit a courier order's note. A closed order (refunded,
 // cancelled, expired) goes through the step machine, which refuses it.
 func trackingOnly(o gen.ShopOrderRow) bool {
 	if o.ShippedAt == nil || o.DeliveryKind == DeliveryNone || OrderClosed(o) {

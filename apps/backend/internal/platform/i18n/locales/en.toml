@@ -6524,6 +6524,18 @@ other = "🚚 No delivery"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Pickup"
 
+["bot.sh.pickup_collect"]
+other = "Mark as collected"
+
+["bot.sh.pickup_collected"]
+other = "The buyer collected the order."
+
+["bot.sh.pickup_missed"]
+other = "The buyer did not collect the order."
+
+["bot.sh.pickup_letter"]
+other = "“Order collected” e-mail"
+
 ["bot.sh.delivery_hidden"]
 other = "🚚 The bot shows the delivery address in the private chat only."
 

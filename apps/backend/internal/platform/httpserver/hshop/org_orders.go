@@ -219,9 +219,14 @@ func (h *Handler) HandleResendEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	// The budget is per order, and the order is looked up with its organization
 	// first: a foreign id must answer its own 404, not spend a minute.
-	if _, err := h.o.Service.GetOrder(r.Context(), org, id); err != nil {
+	order, err := h.o.Service.GetOrder(r.Context(), org, id)
+	if err != nil {
 		h.fail(w, r, "resend e-mail", err)
 		return
+	}
+	// Older clients request "shipped" because handover sets shipped_at.
+	if order.DeliveryKind == shop.DeliveryPickup && b.Kind == shop.EmailShipped {
+		b.Kind = shop.EmailDelivered
 	}
 	if ok, retry := h.resend.allow(id.String(), time.Now()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))

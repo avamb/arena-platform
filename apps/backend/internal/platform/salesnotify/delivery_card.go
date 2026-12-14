@@ -261,7 +261,7 @@ func RenderDeliveryCard(st CardState) DeliveryCard {
 	}
 	o := st.Shop.Order
 	card := DeliveryCard{Text: text, Rows: [][]Button{}}
-	if !shop.OrderClosed(o) && o.Status != shop.StatusPendingPayment && o.Status != shop.StatusManualReview {
+	if o.DeliveryKind != shop.DeliveryPickup && !shop.OrderClosed(o) && o.Status != shop.StatusPendingPayment && o.Status != shop.StatusManualReview {
 		if rows := StepButtons(st.Shop.Locale, shop.CurrentStep(o), o.ID); rows != nil {
 			card.Rows = rows
 		}

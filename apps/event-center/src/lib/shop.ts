@@ -831,9 +831,12 @@ export function resendLetters(
   if (!canManage || order.buyer.email.trim() === "") return [];
   if (!["paid", "shipped", "partially_refunded", "refunded"].includes(order.status)) return [];
   const out: OrderLetter[] = ["received"];
-  if (order.delivery_kind !== "none" && order.shipped_at !== null && order.shipped_at !== undefined) out.push("shipped");
-  // The "delivered" letter exists only for an order that reached that step (spec 61 section 7b.4).
-  if (order.delivery_kind !== "none" && order.fulfillment_step === "delivered") out.push("delivered");
+  if (order.delivery_kind === "pickup") {
+    if (order.shipped_at) out.push("delivered");
+  } else if (order.delivery_kind !== "none") {
+    if (order.shipped_at) out.push("shipped");
+    if (order.fulfillment_step === "delivered") out.push("delivered");
+  }
   if (order.status === "partially_refunded" || order.status === "refunded" || (order.refunded_minor ?? 0) > 0) out.push("refunded");
   return out;
 }

@@ -351,7 +351,7 @@ func (s *Service) handOverTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 		tracking = &empty
 	}
 	if o.ShippedAt != nil {
-		if tracking == nil || *tracking == o.TrackingNote {
+		if pickup || tracking == nil || *tracking == o.TrackingNote {
 			return o, nil
 		}
 		return q.SetShopOrderTracking(ctx, o.ID, *tracking)

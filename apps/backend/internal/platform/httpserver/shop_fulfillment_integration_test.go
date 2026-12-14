@@ -114,6 +114,10 @@ func TestShopFulfillment_PickupThroughTheOrgAPI(t *testing.T) {
 			if code != http.StatusOK || fmt.Sprint(body["allowed_fulfillment_steps"]) != "[handed_over failed]" {
 				t.Fatalf("pickup waiting = %d %v", code, body)
 			}
+			resend := e.orgPath(e.orgA, base+"/resend-email")
+			if code, body, _ = e.do(http.MethodPost, resend, e.ownerA, `{"kind":"delivered"}`); code != http.StatusConflict || shopErrCode(body) != "shop.order_email_unavailable" {
+				t.Fatalf("resend before collection = %d %v", code, body)
+			}
 			code, body = e.step(o.ID, `{"step":"packed"}`, nil)
 			if code != http.StatusConflict || shopErrCode(body) != "shop.fulfillment_invalid_step" {
 				t.Fatalf("pickup packed = %d %v", code, body)
@@ -153,6 +157,10 @@ func TestShopFulfillment_PickupThroughTheOrgAPI(t *testing.T) {
 			if code, body = e.step(o.ID, `{"step":"handed_over","tracking":"also unused"}`, nil); code != http.StatusOK || body["tracking_note"] != "" {
 				t.Fatalf("repeated pickup handover = %d %v", code, body)
 			}
+			if code, body, _ = e.do(http.MethodPost, e.orgPath(e.orgA, base+"/ship"), e.ownerA, `{"tracking_note":"also unused"}`); code != http.StatusOK ||
+				body["tracking_note"] != "" || body["fulfillment_step"] != shop.StepHandedOver {
+				t.Fatalf("ship after pickup = %d %v", code, body)
+			}
 			for _, step := range []string{shop.StepDelivered, shop.StepFailed} {
 				code, body = e.step(o.ID, fmt.Sprintf(`{"step":%q}`, step), nil)
 				if code != http.StatusConflict || shopErrCode(body) != "shop.fulfillment_invalid_step" {
@@ -162,6 +170,16 @@ func TestShopFulfillment_PickupThroughTheOrgAPI(t *testing.T) {
 			if e.eventRows(o.ID) != wantRows || e.outboxCount(shop.EventOrderFulfillmentChanged, o.ID) != wantRows ||
 				e.outboxCount(shop.EventOrderShipped, o.ID) != 0 || e.emailJobs(o.ID, shop.EmailShipped) != 0 {
 				t.Fatal("unexpected pickup history, outbox events or shipment letters")
+			}
+			kind := shop.EmailDelivered
+			if tc.noShow {
+				kind = shop.EmailShipped // Older clients use this value for a handover.
+			}
+			if code, body, _ = e.do(http.MethodPost, resend, e.ownerA, fmt.Sprintf(`{"kind":%q}`, kind)); code != http.StatusAccepted || body["kind"] != shop.EmailDelivered {
+				t.Fatalf("resend after collection = %d %v", code, body)
+			}
+			if e.emailJobs(o.ID, shop.EmailShipped) != 0 || e.emailJobs(o.ID, shop.EmailDelivered) != 1 {
+				t.Fatal("expected one collection letter and no shipping letters")
 			}
 		})
 	}
