@@ -32,8 +32,8 @@ const (
 	ReconcileEvery = 5 * time.Minute
 	// ReconcileMinAge leaves a fresh page to its own notification first.
 	ReconcileMinAge = 3 * time.Minute
-	// ReconcileMargin is how long after the hold ended a payment is still
-	// asked about.
+	// ReconcileMargin extends payment lookup past the hold and gives AllPay
+	// time to settle before an expired page is confirmed unpaid.
 	ReconcileMargin = 15 * time.Minute
 )
 
@@ -43,6 +43,7 @@ const (
 type UnsettledPaymentStore interface {
 	ListUnsettledHostedPayments(ctx context.Context, provider string, createdBefore, checkedBefore, holdEndedAfter time.Time, limit int32) ([]gen.UnsettledHostedPaymentRow, error)
 	MarkPaymentIntentProviderChecked(ctx context.Context, id uuid.UUID) error
+	MarkAllPayAttemptExpiredUnpaid(ctx context.Context, id uuid.UUID, pageExpiry *time.Time) (bool, error)
 }
 
 // ReconcileStats counts what one reconciliation pass did.
@@ -76,9 +77,10 @@ func (p *PaymentRecoverer) ReconcileUnsettledPayments(ctx context.Context, limit
 		providers = RecoverableProviders()
 	}
 	t := now()
+	expiredBefore := t.Add(-ReconcileMargin)
 	for _, provider := range providers {
 		rows, err := store.ListUnsettledHostedPayments(ctx, provider,
-			t.Add(-ReconcileMinAge), t.Add(-ReconcileEvery), t.Add(-ReconcileMargin), limit)
+			t.Add(-ReconcileMinAge), t.Add(-ReconcileEvery), expiredBefore, limit)
 		if err != nil {
 			return stats, err
 		}
@@ -87,14 +89,14 @@ func (p *PaymentRecoverer) ReconcileUnsettledPayments(ctx context.Context, limit
 				return stats, err
 			}
 			stats.Asked++
-			p.reconcileOne(ctx, logger, store, row, &stats)
+			p.reconcileOne(ctx, logger, store, row, expiredBefore, &stats)
 		}
 	}
 	return stats, nil
 }
 
 func (p *PaymentRecoverer) reconcileOne(ctx context.Context, logger *slog.Logger, store UnsettledPaymentStore,
-	row gen.UnsettledHostedPaymentRow, stats *ReconcileStats) {
+	row gen.UnsettledHostedPaymentRow, expiredBefore time.Time, stats *ReconcileStats) {
 	log := logger.With(
 		slog.String("payment_intent_id", row.PaymentIntentID.String()),
 		slog.String("checkout_session_id", row.CheckoutSessionID.String()),
@@ -111,6 +113,19 @@ func (p *PaymentRecoverer) reconcileOne(ctx context.Context, logger *slog.Logger
 	if err != nil {
 		stats.Failed++
 		log.Warn("payment_reconcile: the provider could not be asked", slog.String("error", err.Error()))
+		return
+	}
+	// An unpaid status alone does not close an AllPay page. Wait past the
+	// recorded deadline and the margin for provider timing and delayed events.
+	if lk.Result.State == payments.HostedPaymentUnpaid && row.AllPayPageExpiresAt != nil && !row.AllPayPageExpiresAt.After(expiredBefore) {
+		closed, err := store.MarkAllPayAttemptExpiredUnpaid(ctx, row.PaymentIntentID, row.AllPayPageExpiresAt)
+		if err != nil {
+			stats.Failed++
+			log.Warn("payment_reconcile: marking the expired AllPay page unpaid failed", slog.String("error", err.Error()))
+		} else if closed {
+			stats.Settled++
+			log.Info("payment_reconcile: AllPay confirmed the expired page unpaid")
+		}
 		return
 	}
 	if lk.Result.State != payments.HostedPaymentSettled || p.Apply == nil {

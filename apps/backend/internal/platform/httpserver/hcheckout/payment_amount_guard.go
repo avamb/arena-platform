@@ -13,11 +13,43 @@
 package hcheckout
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
+
+// PayableTotal reads the two parts of the payment. Locks, when required, belong
+// to the caller. A confirmed checkout keeps its ticket pricing snapshot.
+func PayableTotal(ctx context.Context, db gen.DBTX, checkout gen.CheckoutSessionRow) (ticketPart, shopPart int64, err error) {
+	if checkout.Total == nil {
+		return 0, 0, nil
+	}
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(sum(total), 0)::bigint FROM shop_orders
+		WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
+		  AND status NOT IN ('cancelled', 'expired')`, checkout.ID, checkout.OrgID).Scan(&shopPart)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read linked product total: %w", err)
+	}
+	ticketPart = *checkout.Total
+	if ticketPart < 0 || shopPart < 0 || shopPart > math.MaxInt64-ticketPart {
+		return 0, 0, errors.New("invalid checkout payable total")
+	}
+	return ticketPart, shopPart, nil
+}
+
+// IntentAmountMismatch checks the stored total and its product portion.
+func IntentAmountMismatch(pi gen.PaymentIntentRow, ticketPart, shopPart int64) string {
+	if pi.Amount != ticketPart+shopPart || pi.ShopAmount != shopPart {
+		return "the payment amount or its product portion disagrees with the checkout"
+	}
+	return ""
+}
 
 // failureCodeAmountMismatch marks an intent parked because the provider
 // reported another amount or currency than arena asked for.

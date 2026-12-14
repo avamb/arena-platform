@@ -5902,6 +5902,106 @@ export interface paths {
         patch: operations["patchSessionSeatsCategory"];
         trace?: never;
     };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List products for pickup
+         * @description Returns paid pickup order lines and active product tickets. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        get: operations["listSessionHandovers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/export.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the product pickup list as Excel
+         * @description Returns all matching pickup rows for the session. Hidden phone numbers are omitted. An empty result contains the column headers. Requires the shop.handover permission in the organization.
+         */
+        get: operations["exportSessionHandoversXlsx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search products for pickup
+         * @description Searches buyer name, buyer e-mail or order number. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        post: operations["searchSessionHandovers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark products as collected
+         * @description Marks a pickup order or an active product ticket as collected. A repeated mark makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        put: operations["markSessionHandover"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a pickup mark
+         * @description Removes an existing mark and records the reason. A repeated removal makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        post: operations["unmarkSessionHandover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers": {
         parameters: {
             query?: never;
@@ -9965,6 +10065,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/my-tickets/orders/{order_id}/shop-topup": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List products available for a ticket order
+         * @description Returns product variants for pickup at the ticket order's session.
+         */
+        get: operations["getPublicMyTicketsTopUp"];
+        put?: never;
+        /**
+         * Buy products for a ticket order
+         * @description Places a separate shop order for pickup at the ticket order's session.
+         */
+        post: operations["createPublicMyTicketsTopUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/my-tickets/orders/{order_id}/tickets/{ticket_id}/pdf": {
         parameters: {
             query?: never;
@@ -10509,6 +10639,29 @@ export interface paths {
          *     answer then carries `hold_kept`.
          */
         post: operations["cancelPublicCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/checkout/{checkout_token}/shop-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the products of a public checkout
+         * @description Replaces the product selection while the tickets are held and payment
+         *     is still pending setup. Each pickup session needs an entry ticket in
+         *     the cart. The checkout token authorizes the request. The answer is
+         *     never cached.
+         */
+        put: operations["replacePublicCheckoutShopItems"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -16264,6 +16417,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/sales.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop sales as CSV
+         * @description Downloads paid, shipped and partially refunded shop orders, including
+         *     orders placed with tickets or added to a ticket order. Includes the
+         *     order number, whether it came from an event, fulfillment step,
+         *     product quantity, gross, refunded and net amounts, and currency.
+         *     Money is in major units. The export is limited to 50,000 rows.
+         *     Requires `shop.read` and access to the organization's shop orders.
+         */
+        get: operations["getShopSalesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/sales.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop sales as Excel
+         * @description Downloads paid, shipped and partially refunded shop orders, including
+         *     orders placed with tickets or added to a ticket order. Includes the
+         *     order number, whether it came from an event, fulfillment step,
+         *     product quantity, gross, refunded and net amounts, and currency.
+         *     Money is in major units. The export is limited to 50,000 rows.
+         *     Requires `shop.read` and access to the organization's shop orders.
+         */
+        get: operations["getShopSalesXlsx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/orders": {
         parameters: {
             query?: never;
@@ -16459,6 +16662,10 @@ export interface paths {
          *     of the order's history (`events`), the outbox event
          *     `v1.shop.order.fulfillment_changed` (the delivery card in the delivery
          *     group is edited from it) and the audit event `v1.shop.order.fulfillment`.
+         *     A pickup order moves from `waiting` to `handed_over` or `failed`,
+         *     and from `failed` to `handed_over`. The latter is terminal and sets
+         *     status `shipped` without tracking or a shipment letter. A pickup
+         *     failure records reason `no_show` automatically.
          *     The history names the signed-in user (or `API key`) and the client from
          *     `X-Client-Channel` (`telegram_bot`, `event_center_web`, `admin_web`).
          *     Works in the shop mode `orders_only` too.
@@ -16557,7 +16764,7 @@ export interface paths {
          *     more and pays the order like any other (409 `shop.out_of_stock`, with the short
          *     lines in the details, when the goods are still not free; 409
          *     `shop.payment_unconfirmed` when the payment is not `succeeded`).
-         *     `action: refund_and_cancel` returns the whole payment through the refund engine
+         *     `action: refund_and_cancel` returns the shop order amount through the refund engine
          *     (the same engine and rules as `.../refund`): the order ends `refunded` once the
          *     provider confirms, stays `manual_review` while the refund is pending, and stays
          *     for another try when it fails (the answer carries the refund and its state).
@@ -16570,8 +16777,10 @@ export interface paths {
          *
          *     The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
          *     Repeating it with the same key answers the first decision with `replayed: true`
-         *     and writes nothing; `refund_and_cancel` uses the key as the refund's key, so one
-         *     click can never return the money twice.
+         *     and writes nothing. For ticket cart shortages, `refund_and_cancel` always uses
+         *     `shortage:<shop_order_id>` instead of the supplied key. All administrators get
+         *     the same refund even after failure. The amount must cover the whole shop order
+         *     and excludes tickets. Other orders use the supplied key.
          *
          *     Requires JWT or API key + the `shop.manage`, `refund.create` and `refund.approve` permissions and membership of the organization.
          */
@@ -16876,6 +17085,80 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A product line or product ticket for pickup. */
+        SessionHandoverEntry: {
+            /**
+             * @description Where the product comes from.
+             * @enum {string}
+             */
+            source: "shop_order" | "goods_ticket";
+            /**
+             * Format: uuid
+             * @description ID used to mark or unmark the pickup.
+             */
+            target_id: string;
+            /**
+             * Format: uuid
+             * @description ID of the product line or product ticket.
+             */
+            line_id: string;
+            /** @description Buyer name when recorded. */
+            buyer_name: string;
+            /** @description Buyer e-mail when recorded. */
+            buyer_email: string;
+            /** @description Buyer phone when recorded and visible. */
+            buyer_phone: string | null;
+            /**
+             * Format: int64
+             * @description Order number when the product has an order.
+             */
+            order_number: number | null;
+            /** @description Name of the product or ticket category. */
+            product_name: string;
+            /** @description Product variant when present. */
+            variant_name: string;
+            /**
+             * Format: int32
+             * @description Number of units in this row.
+             */
+            quantity: number;
+            /** @description Current pickup step. */
+            fulfillment_step: string;
+            /** @description Whether the product has been collected. */
+            handed_over: boolean;
+            /**
+             * Format: date-time
+             * @description Time of collection when recorded.
+             */
+            handed_at: string | null;
+            /**
+             * Format: uuid
+             * @description ID of the user who recorded collection when available.
+             */
+            handed_by: string | null;
+            /** @description Name of the user who recorded collection when available. */
+            handed_by_name: string | null;
+        };
+        /** @description One page of the session pickup list. */
+        SessionHandoverList: {
+            /** @description Products in this pickup list page. */
+            items: components["schemas"]["SessionHandoverEntry"][];
+        };
+        /** @description Search criteria for the session pickup list. */
+        SessionHandoverSearch: {
+            /** @description Buyer name, buyer e-mail or order number. */
+            query?: string;
+        };
+        /** @description Reason to remove an existing pickup mark. */
+        SessionHandoverUnmark: {
+            /** @description Reason recorded in the journal. */
+            reason: string;
+        };
+        /** @description Result of marking or unmarking a pickup target. */
+        SessionHandoverChange: {
+            /** @description True when the pickup mark changed. */
+            changed: boolean;
+        };
         /** @description A private message shown to a controller. */
         ScannerControllerMessage: {
             /** @description The message, or null to remove it. */
@@ -19236,11 +19519,11 @@ export interface components {
              */
             org_id: string;
             /**
-             * @description Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+             * @description Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
             /**
              * @description Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
              * @example active
@@ -19346,11 +19629,11 @@ export interface components {
              */
             last_name?: string;
             /**
-             * @description Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+             * @description Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description Request body for PATCH /v1/admin/organizations/{org_id}/members/{membership_id}
@@ -19358,11 +19641,11 @@ export interface components {
          */
         AdminChangeMemberRoleRequest: {
             /**
-             * @description New role to assign to the membership. org_admin is the organization owner.
+             * @description New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example agent
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description An organization's theme (migration 0203, spec 62 §12.1). Every key is
@@ -31528,7 +31811,7 @@ export interface components {
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "handover";
         };
         /**
          * @description Request body for
@@ -31542,7 +31825,7 @@ export interface components {
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description A single inventory_ledger row. Tracks real-time capacity state for a
@@ -33258,10 +33541,61 @@ export interface components {
             created_at: string;
             /** @description True when the session's date was cancelled. */
             session_cancelled: boolean;
+            /** @description Whether the order offers products for pickup at its session. */
+            shop_topup_available?: boolean;
             /** @description What the order is for. */
             event: components["schemas"]["CheckoutStatusEvent"];
             /** @description The order's tickets. */
             tickets: components["schemas"]["MyTicketsTicket"][];
+        };
+        /** @description One product variant available for pickup at the ticket session. */
+        MyTicketsTopUpOffer: {
+            /**
+             * Format: uuid
+             * @description The product ID shared by its variants.
+             */
+            product_id: string;
+            /**
+             * Format: uuid
+             * @description The product variant to send in the selection.
+             */
+            variant_id: string;
+            /** @description The product name. */
+            product_title: string;
+            /** @description The variant name. */
+            variant_title: string;
+            /**
+             * Format: int64
+             * @description Current unit price in the smallest currency unit.
+             */
+            price_minor: number;
+            /** @description Quantity available for this variant in the order. */
+            max_qty: number;
+            /** @description Maximum total quantity across the variants of this product. */
+            max_per_product: number;
+        };
+        /** @description Products available for the ticket order. */
+        MyTicketsTopUpCatalog: {
+            /** @description ISO 4217 currency code. */
+            currency: string;
+            /** @description Minimum age when the buyer must confirm their age. */
+            age_gate_min_age?: number;
+            /** @description Available product variants. */
+            offers: components["schemas"]["MyTicketsTopUpOffer"][];
+        };
+        /** @description Product selection for the ticket order. */
+        MyTicketsTopUpRequest: {
+            /** @description Selected product variants and quantities. */
+            items: components["schemas"]["ShopCheckoutLine"][];
+            /**
+             * Format: int64
+             * @description Product subtotal the buyer confirmed in the smallest currency unit.
+             */
+            expected_subtotal_minor: number;
+            /** @description Whether the buyer confirmed the minimum age. */
+            age_confirmed?: boolean;
+            /** @description My Tickets page to return to after hosted payment. */
+            return_url?: string;
         };
         /** @description One page of the session's orders. */
         MyTicketsOrdersPage: {
@@ -33289,6 +33623,81 @@ export interface components {
             /** @description Always `confirmed`. */
             status: string;
         };
+        /** @description A product to pick up at a session with an entry ticket in the cart. */
+        PublicCheckoutShopItem: {
+            /**
+             * Format: uuid
+             * @description ID of the pickup session.
+             */
+            session_id: string;
+            /**
+             * Format: uuid
+             * @description ID of a product variant offered for the session.
+             */
+            variant_id: string;
+            /** @description Number of units of the variant. */
+            qty: number;
+        };
+        PublicCheckoutShopPricing: {
+            /** @description Minimum buyer age in years when the shop requires age confirmation. */
+            age_gate_min_age?: number;
+            /**
+             * Format: int64
+             * @description Ticket total including discounts and fees, in minor units.
+             */
+            ticket_total: number;
+            /**
+             * Format: int64
+             * @description Product total in minor units.
+             */
+            shop_total: number;
+            /**
+             * Format: int64
+             * @description Combined total in minor units.
+             */
+            total: number;
+            /** @description ISO 4217 currency of the cart. */
+            currency: string;
+            /** @description Available stock of the selected product variants. */
+            stock: {
+                /**
+                 * Format: uuid
+                 * @description ID of the product variant.
+                 */
+                variant_id: string;
+                /** @description Units available for other holds, capped at 10. */
+                available: number;
+            }[];
+        };
+        PublicCheckoutShopItemsRequest: {
+            /** @description Complete product selection. Send an empty array to remove all products. */
+            shop_items: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed: boolean;
+            /**
+             * Format: int64
+             * @description Product selection version seen by the client. The initial version is zero.
+             */
+            lines_version: number;
+        };
+        PublicCheckoutStartShopPricing: components["schemas"]["PublicCheckoutShopPricing"] & {
+            /**
+             * Format: int64
+             * @description Current product selection version to send on the next replacement.
+             */
+            lines_version: number;
+        };
+        PublicCheckoutShopItemsResponse: {
+            /** @description Stored pricing breakdown for the tickets in minor units. */
+            pricing: components["schemas"]["PricingBreakdownItem"];
+            /** @description Product availability and combined total including tickets. */
+            shop: components["schemas"]["PublicCheckoutShopPricing"];
+            /**
+             * Format: int64
+             * @description Current product selection version to send on the next replacement.
+             */
+            lines_version: number;
+        };
         PublicFeedCheckoutStartRequest: {
             /**
              * Format: uuid
@@ -33307,6 +33716,10 @@ export interface components {
             seats?: string[];
             /** @description GA items for GA or hybrid sessions. */
             ga_items?: components["schemas"]["PublicGAItem"][];
+            /** @description Optional products to hold with entry tickets for the same session. */
+            shop_items?: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed?: boolean;
             /**
              * @description Structured buyer contact info (WID-0d). When present `buyer.email`
              *     supersedes `holder_email`; an empty name or phone is refused only
@@ -34536,6 +34949,8 @@ export interface components {
             letters: components["schemas"]["LetterInteractionsItem"][];
         };
         PublicFeedCheckoutStartResponse: {
+            /** @description The combined total, product availability and version when the buyer selected products. */
+            shop?: components["schemas"]["PublicCheckoutStartShopPricing"];
             /** @description The created checkout session with pricing snapshot and state. */
             checkout_session: components["schemas"]["CheckoutSessionItem"];
             /**
@@ -34560,7 +34975,7 @@ export interface components {
              *     returned `checkout_token`.
              *
              *     An empty string also when the payment is embedded (`payment` is
-             *     set, spec 65): the buyer pays on this page and does not leave it.
+             *     set, spec 65) or the combined cart is awaiting payment setup.
              */
             redirect_url: string;
             /** @description Opaque high-entropy token for WID-0b anonymous order lookup. */
@@ -34696,10 +35111,18 @@ export interface components {
              * @description UUID of the event session the cart belongs to.
              */
             session_id: string;
+            /** @description Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold. */
+            hold_token?: string;
+            /** @description Key of an existing editable checkout. Send with session_id to read the saved cart snapshot. */
+            checkout_token?: string;
             /** @description Seat keys for seated or hybrid sessions. */
             seats?: string[];
             /** @description GA items for GA or hybrid sessions. */
             ga_items?: components["schemas"]["PublicGAItem"][];
+            /** @description Optional products to price with entry tickets for the same session. */
+            shop_items?: components["schemas"]["PublicCheckoutShopItem"][];
+            /** @description Whether the buyer confirmed that they meet the shop's minimum age. */
+            age_confirmed?: boolean;
             /**
              * @description Promotional code to apply. Absent, null or blank prices the cart
              *     without a discount.
@@ -34738,6 +35161,15 @@ export interface components {
         };
         /** @description The priced cart. Nothing was held, reserved or created. */
         PublicFeedCheckoutQuoteResponse: {
+            /** @description Token of the existing editable checkout when the request reads its saved cart. */
+            checkout_token?: string;
+            /**
+             * Format: int64
+             * @description Current product selection version when the request reads an existing editable checkout.
+             */
+            lines_version?: number;
+            /** @description The combined total and product availability when the buyer selected products. */
+            shop?: components["schemas"]["PublicCheckoutShopPricing"];
             /**
              * @description The breakdown `checkout/start` would store for the same cart:
              *     subtotal, promo discount, service charge, total and currency.
@@ -44372,8 +44804,10 @@ export interface components {
             buyer_locale?: string | null;
             /** @description Tracking number or note given when shipped. */
             tracking_note: string;
-            /** @description The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`. */
+            /** @description The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`. */
             fulfillment_step?: string | null;
+            /** @description Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field. */
+            allowed_fulfillment_steps?: string[];
             /** @description The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out. */
             events?: components["schemas"]["ShopOrderEvent"][];
             /** @description Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund can ship up to and including the goods value. `shipping_refunded`: before first shipment with a positive shipping fee, succeeded refunds exceed total minus shipping fee. These actions return 409 `shop.shipping_refunded`. Refund the balance. Only the answers about one order carry it; the list leaves it out. */
@@ -44529,11 +44963,11 @@ export interface components {
         };
         /** @description The next delivery step of a shop order. */
         ShopFulfillmentRequest: {
-            /** @description `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing. */
+            /** @description For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking. */
             step: string;
-            /** @description The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it. */
+            /** @description The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking. */
             tracking?: string | null;
-            /** @description Why the delivery failed, required with `failed` (up to 500 characters). */
+            /** @description Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`. */
             reason?: string;
             /** @description A free remark for the history, up to 2000 characters. */
             note?: string;
@@ -44807,7 +45241,7 @@ export interface components {
         };
         /** @description The operator's decision on an order parked as `late_payment_no_stock`. */
         ShopResolveRequest: {
-            /** @description `fulfil`: the goods are there again; the stock is checked once more and the order is paid like any other (taken off the shelf, `v1.shop.order.paid`, the buyer's "received" letter), ready to ship. `refund_and_cancel`: the goods will not come; the whole payment goes back through the refund engine and the order ends `refunded` as soon as the provider confirms it (it stays `manual_review` while the refund is pending, and stays there for another try if the refund fails). */
+            /** @description `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success. */
             action: string;
         };
         /** @description The order after the decision. */
@@ -45321,7 +45755,7 @@ export interface components {
         };
         /** @description A placed order and where to pay it. */
         ShopCheckoutResponse: {
-            /** @description `shipping` when the order holds a physical product, `none` for digital products and services only. */
+            /** @description `shipping` for delivery of physical products, `pickup` at a ticket session, or `none` for digital products and services only. */
             delivery_kind: string;
             /** @description The buyer's handle on the order (for GET /v1/public/shop/checkout/{order_token}). */
             order_token: string;
@@ -45330,9 +45764,9 @@ export interface components {
              * @description Order number.
              */
             number: number;
-            /** @description `pending`, or `paid` for an order that cost nothing. */
+            /** @description Public payment status at the time the checkout answers. */
             status: string;
-            /** @description Provider-hosted payment page; empty for an order that cost nothing. */
+            /** @description The provider-hosted page when the buyer can pay. */
             payment_url: string;
             /** @description ISO 4217 code. */
             currency: string;
@@ -65869,6 +66303,487 @@ export interface operations {
             };
         };
     };
+    listSessionHandovers: {
+        parameters: {
+            query?: {
+                /** @description Maximum rows in the result. */
+                limit?: number;
+                /** @description Number of rows to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pickup list page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverList"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportSessionHandoversXlsx: {
+        parameters: {
+            query?: {
+                /** @description Search by buyer name, buyer e-mail or order number. */
+                query?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pickup list workbook. */
+            200: {
+                headers: {
+                    /** @description Attachment file name. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup session not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many rows for one Excel sheet. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    searchSessionHandovers: {
+        parameters: {
+            query?: {
+                /** @description Maximum rows in the result. */
+                limit?: number;
+                /** @description Number of rows to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionHandoverSearch"];
+            };
+        };
+        responses: {
+            /** @description Pickup list page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverList"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    markSessionHandover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+                /** @description Source of the pickup target. */
+                source: "shop_order" | "goods_ticket";
+                /** @description The target ID from the pickup list. */
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pickup mark state updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverChange"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Order state conflicts with the requested action. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pickup step could not be applied. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unmarkSessionHandover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+                /** @description Source of the pickup target. */
+                source: "shop_order" | "goods_ticket";
+                /** @description The target ID from the pickup list. */
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionHandoverUnmark"];
+            };
+        };
+        responses: {
+            /** @description Pickup mark state updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverChange"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Order state conflicts with the requested action. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pickup step could not be applied. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listTicketTiers: {
         parameters: {
             query?: never;
@@ -77446,7 +78361,10 @@ export interface operations {
              *     or `checkout.prepare_unavailable` for `prepare: true` when the
              *     channel has no embedded form, the total is zero or the embedded
              *     session could not be created (`details.reason`; nothing stays
-             *     held).
+             *     held), or `shop.out_of_stock` when a product has insufficient stock.
+             *     When a mixed start names a hold that already has an editable
+             *     checkout, `checkout.shop_items_changed` includes the existing
+             *     `details.checkout_token` and `details.lines_version`.
              */
             409: {
                 headers: {
@@ -77486,6 +78404,8 @@ export interface operations {
              *     `seats`, `ga_items`, `tier_id` or `qty` (`details.field` is
              *     `seats`); `checkout.hold_session_mismatch` when the hold is for
              *     another session (`details.field` is `session_id`).
+             *     `checkout.shop_items_without_ticket` when the cart lacks an
+             *     entry ticket for a requested product's pickup session.
              */
             422: {
                 headers: {
@@ -77580,7 +78500,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description A ticket category is not in this session. */
+            /** @description A ticket category, seat hold, or editable checkout could not be found for this session. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -77595,7 +78515,9 @@ export interface operations {
              *     or past the session's sales end (`tier.not_on_sale`), or the
              *     session was cancelled (`session.cancelled`) or set to "coming
              *     soon" (`session.sales_not_started`) or "sold out"
-             *     (`session.sold_out`) by the organizer.
+             *     (`session.sold_out`) by the organizer, or a requested product
+             *     has insufficient stock (`shop.out_of_stock`). A hold used in a
+             *     mixed quote may have expired (`hold.expired`) or changed (`hold.changed`).
              */
             409: {
                 headers: {
@@ -77608,7 +78530,13 @@ export interface operations {
             /**
              * @description The promo code does not apply (`promo.not_applicable`,
              *     `promo.minimum_not_reached`, `promo.exhausted`), the session's admission mode does not
-             *     match the lines, or a category cannot be priced here.
+             *     match the lines, a category cannot be priced here, or a product
+             *     is refused, for example `checkout.shop_items_without_ticket`
+             *     when the cart lacks an entry ticket for the pickup session,
+             *     `shop.age_confirmation_required` with `details.age_gate_min_age`
+             *     when the buyer must confirm the minimum age,
+             *     or `checkout.free_shop_cart_unavailable` when tickets and products
+             *     together cost zero. Remove the products to complete the free ticket order.
              */
             422: {
                 headers: {
@@ -78144,6 +79072,197 @@ export interface operations {
                 };
             };
             /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicMyTicketsTopUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available products. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTicketsTopUpCatalog"];
+                };
+            };
+            /** @description Invalid order identifier or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The My Tickets session is invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order was not found for this session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Products are unavailable or the selection fails the shop rules. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The shop could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required service is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createPublicMyTicketsTopUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTicketsTopUpRequest"];
+            };
+        };
+        responses: {
+            /** @description Shop order with a hosted payment URL when payment is due. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCheckoutResponse"];
+                };
+            };
+            /** @description Invalid order identifier or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The My Tickets session is invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order was not found for this session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A shop limit was reached or price or stock changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Products are unavailable or the selection fails the shop rules. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The shop could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required service is unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -79549,6 +80668,96 @@ export interface operations {
              *     checkout could not be read (`checkout.lookup_failed`) or the
              *     cancel could not be written (`checkout.cancel_failed`); retry.
              */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replacePublicCheckoutShopItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The opaque public token returned by checkout/start. */
+                checkout_token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicCheckoutShopItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description Current version, monetary totals and available stock. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicCheckoutShopItemsResponse"];
+                };
+            };
+            /** @description The body must contain shop_items, age_confirmed and lines_version. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Checkout token not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description Stale version (`checkout.shop_items_changed`), payment already
+             *     started (`checkout.payment_in_progress`), ticket hold expired
+             *     (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+             *     A stale version includes the current `details.lines_version` and
+             *     the editable `details.checkout_token`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
+             * @description Product selection refused, including a pickup session without
+             *     an entry ticket in the cart (`checkout.shop_items_without_ticket`).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Checkout token or IP rate limit exceeded. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The checkout could not be updated. Retry later. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -99429,6 +100638,192 @@ export interface operations {
             };
         };
     };
+    getShopSalesCsv: {
+        parameters: {
+            query?: {
+                /** @description Restrict the export to orders picked up at sessions of this event. */
+                event_id?: string;
+                /** @description Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed. */
+                fulfillment_step?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop sales attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Invalid organization ID, event ID or fulfillment step. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks shop.read or organization access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found in the organization or the shop order module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export could not be built. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSalesXlsx: {
+        parameters: {
+            query?: {
+                /** @description Restrict the export to orders picked up at sessions of this event. */
+                event_id?: string;
+                /** @description Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed. */
+                fulfillment_step?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop sales attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid organization ID, event ID or fulfillment step. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks shop.read or organization access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Event not found in the organization or the shop order module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export could not be built. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     listShopOrders: {
         parameters: {
             query?: {
@@ -100063,7 +101458,7 @@ export interface operations {
                     "application/json": components["schemas"]["ShopOrder"];
                 };
             };
-            /** @description The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or `failed` has no reason (`shop.fulfillment_reason_required`). */
+            /** @description The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or a shipping order's `failed` step has no reason (`shop.fulfillment_reason_required`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -100187,7 +101582,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`). */
+            /** @description The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`), or it belongs to a ticket cart (`shop.order_linked_to_tickets`). */
             409: {
                 headers: {
                     [name: string]: unknown;

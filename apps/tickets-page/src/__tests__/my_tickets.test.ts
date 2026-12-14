@@ -204,6 +204,37 @@ describe('the link landing', () => {
 });
 
 describe('the list', () => {
+  it('lets the buyer select and pay for a product on an eligible order', async () => {
+    saveSession();
+    fetchMock
+      .mockResolvedValueOnce(ordersAnswer(1, 1, [order({ shop_topup_available: true }), order({ order_id: 'o2' })]))
+      .mockResolvedValueOnce(json(200, {
+        currency: 'ILS',
+        offers: [{
+          product_id: 'p1', variant_id: 'v1', product_title: 'Product', variant_title: 'Small',
+          price_minor: 0, max_qty: 2, max_per_product: 2,
+        }],
+      }))
+      .mockResolvedValueOnce(json(201, { status: 'paid', payment_url: '' }));
+    mount();
+    await vi.waitFor(() => expect(buttonByText('Докупить товар')).toBeDefined());
+    expect(Array.from(main.querySelectorAll('button')).filter((b) => b.textContent === 'Докупить товар')).toHaveLength(1);
+    buttonByText('Докупить товар')!.click();
+    await vi.waitFor(() => expect(buttonByText('Перейти к оплате')?.disabled).toBe(true));
+    const qty = main.querySelector<HTMLInputElement>('input[type=number]')!;
+    qty.value = '2';
+    qty.dispatchEvent(new Event('input', { bubbles: true }));
+    buttonByText('Перейти к оплате')!.click();
+    await vi.waitFor(() => expect(main.textContent).toContain('Оплата получена.'));
+    const [url, init] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(url).toBe(`${API}/v1/public/my-tickets/orders/o1/shop-topup`);
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer sess' });
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      items: [{ variant_id: 'v1', qty: 2 }],
+      expected_subtotal_minor: 0,
+    });
+  });
+
   it('loads more pages', async () => {
     saveSession();
     fetchMock

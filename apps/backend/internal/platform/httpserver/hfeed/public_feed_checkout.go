@@ -65,6 +65,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/customers"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/templates"
@@ -74,6 +75,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/priceresolve"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/trackingconsent"
 )
 
@@ -100,6 +102,7 @@ type PublicBuyerInfo struct {
 // PublicFeedCheckoutStartRequest is the JSON body for
 // POST /v1/public/feeds/{feed_token}/checkout/start.
 type PublicFeedCheckoutStartRequest struct {
+	shopItemsInput
 	// Existing backward-compat GA fields (feature #153):
 	TierID      string  `json:"tier_id"`
 	SessionID   string  `json:"session_id"`
@@ -323,11 +326,20 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 		))
 		return
 	}
+	shopItems, err := parseShopItems(req.ShopItems, sessionID)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
 
 	// ── 3. A seat hold of the click (spec 67 section 4.4) names its seats
 	// itself: a cart sent with it is refused before anything is read.
 	req.HoldToken = strings.TrimSpace(req.HoldToken)
 	fromHold := req.HoldToken != ""
+	if len(shopItems) != 0 && !fromHold && len(req.Seats) == 0 && len(req.GaItems) == 0 && req.TierID == "" {
+		h.refuseShopItems(w, r, shopTicketRequired())
+		return
+	}
 	if fromHold && (len(req.Seats) > 0 || len(req.GaItems) > 0 || req.TierID != "" || req.Qty != 0) {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 			ErrCodeHoldAndSeats, "Send either hold_token or the seats, not both.", r,
@@ -393,6 +405,10 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// Legacy GA path: validate qty range for backward-compat (feature #153).
 	// This only fires when the caller used the old tier_id+qty format (no seats, no ga_items yet).
 	if !hasSeats && !hasGA {
+		if len(shopItems) != 0 {
+			h.refuseShopItems(w, r, shopTicketRequired())
+			return
+		}
 		// Neither seats nor ga_items provided.
 		// Check if the old tier_id+qty was invalid:
 		if req.TierID != "" {
@@ -491,7 +507,7 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	}
 	// A prepared order is paid only in the embedded form: a channel that
 	// cannot give it is refused before any hold (spec 65 early order).
-	if req.Prepare && !h.preparedPaymentAvailable(ctx, checkCtx) {
+	if req.Prepare && len(shopItems) == 0 && !h.preparedPaymentAvailable(ctx, checkCtx) {
 		writePrepareUnavailable(w, r, http.StatusConflict, prepareReasonNotEmbeddable)
 		return
 	}
@@ -602,7 +618,7 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	gaLines := gaPricingLines(pricedGA)
-	if !h.checkAddonCart(ctx, w, r, hasSeats, parsedGATierIDs) {
+	if !h.checkPublicCartTicketTypes(ctx, w, r, hasSeats, parsedGATierIDs, len(shopItems) != 0) {
 		return
 	}
 
@@ -707,7 +723,7 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	}
 	// A seated cart is priced from the tier bindings of the seats it locks,
 	// so it may turn out paid; a GA cart only when a priced line exists.
-	preflight := h.preparePaymentPreflight(ctx, checkCtx, req.ReturnURL, hasSeats || gaMayBePaid)
+	preflight := h.preparePaymentPreflight(ctx, checkCtx, req.ReturnURL, hasSeats || gaMayBePaid || len(shopItems) != 0)
 	// The attribution's sales link is looked up here, on the pool, before the
 	// hold transaction: inside it only the resolved values are written.
 	attr := h.resolveCheckoutAttribution(ctx, checkCtx.OrgID, req.Attribution, time.Now())
@@ -715,6 +731,10 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// Whether the channel's provider can close its page decides the payment
 	// step of a hold of the click (spec 67 section 5.5); read on the pool.
 	holdCanExpirePage := fromHold && h.channelCanExpirePage(ctx, checkCtx.OrgID, checkCtx.SalesChannelID)
+	var directShopWindow time.Duration
+	if !fromHold && len(shopItems) != 0 {
+		directShopWindow = h.channelPaymentWindow(ctx, checkCtx.OrgID, checkCtx.SalesChannelID)
+	}
 
 	// ── 10. Begin transaction ─────────────────────────────────────────────────
 	if h.inventoryQueries == nil || h.pool == nil {
@@ -735,6 +755,22 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 
 	invQ := h.inventoryQueries.WithTx(tx)
 	resQ := h.reservationQueries.WithTx(tx)
+	buyer := publicOrderBuyer{Email: req.HolderEmail, Name: buyerName, Phone: buyerPhone, Locale: buyerLocale}
+	var directCustomer publicStartCustomer
+	if !fromHold && len(shopItems) != 0 {
+		var reward *gen.PromoCodeRow
+		if mk.accepted && mk.reward {
+			reward = mk.offer.Code
+		}
+		if err := lockMixedStartPromos(ctx, resQ, promoRow, reward); err != nil {
+			h.logger.Error("public_feed_checkout: lock promo usage failed", "error", err)
+			h.refusePromo(w, r, promoAttempt, "checkout.promo_lookup_failed")
+			return
+		}
+		// The booking transaction also confirms the checkout. Resolve the
+		// buyer and handle any previous order before locking ticket inventory.
+		directCustomer = h.prepareDirectShopCustomer(ctx, tx, checkCtx, buyer)
+	}
 	// The seat tier prices and the seated cart's promo caps are read after
 	// the seats are locked, because the tier bindings come from the locked
 	// rows — but through THIS connection, never through the pool (see 9b).
@@ -750,7 +786,7 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// The hold row is locked first; nothing of the hold changes in this
 	// transaction, so a refusal below leaves the seats with the buyer.
 	if fromHold {
-		hold, locked, ok := h.lockHoldForCheckout(ctx, w, r, resQ, req.HoldToken, sessionID, checkCtx.OrgID, checkCtx.SalesChannelID)
+		hold, locked, ok := h.lockHoldForCheckout(ctx, w, r, resQ, req.HoldToken, sessionID, checkCtx.OrgID, checkCtx.SalesChannelID, len(shopItems) != 0)
 		if !ok {
 			return
 		}
@@ -777,19 +813,8 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 			return
 		}
 		bd := hcheckout.ComputePricingLines(seatLines, discount, currency, pricingRules)
-		if h.refuseChangedPrice(w, r, req.ExpectedTotal, bd) {
-			return
-		}
-		if req.Prepare && bd.Total <= 0 {
-			writePrepareUnavailable(w, r, http.StatusConflict, prepareReasonFree)
-			return
-		}
-		// A paid cart without the tick on the sale terms (spec 68 section
-		// 5.1): refused here, and the deferred rollback takes nothing.
-		if refuseMissingConsent(w, r, req.Prepare, bd.Total, req.Consent) {
-			return
-		}
-		if !h.applyPaymentPreflight(ctx, w, r, checkCtx, bd.Total, preflight) {
+		shopCart, ok := h.checkStartCart(ctx, w, r, resQ, checkCtx, req, bd, seatLines, shopItems, preflight)
+		if !ok {
 			return
 		}
 		// Only the lock is released: the confirmation transaction locks the
@@ -829,8 +854,8 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 			h.holdPricedHook(hold.ID)
 		}
 		h.confirmPublicCheckout(ctx, w, r, checkCtx, hold.ID, checkoutToken, bd, promoCodeID, hold.ExpiresAt,
-			publicOrderBuyer{Email: req.HolderEmail, Name: buyerName, Phone: buyerPhone, Locale: buyerLocale}, seatTierPrices, req.ReturnURL, buyerLocale, consent, attr, growth,
-			wantsEmbeddedCheckout(req.Capabilities), req.Prepare, hc)
+			buyer, seatTierPrices, req.ReturnURL, buyerLocale, consent, attr, growth,
+			wantsEmbeddedCheckout(req.Capabilities), req.Prepare, hc, shopCart)
 		return
 	}
 
@@ -1087,30 +1112,14 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 		// attempts "sold out" a 15-seat master class on 2026-09-20. The
 		// answer was gathered before the transaction opened (9b); only the
 		// decision is taken here, once the total is known.
-		if h.refuseChangedPrice(w, r, req.ExpectedTotal, bd) {
-			return // the deferred rollback releases the holds
-		}
-		if req.Prepare && bd.Total <= 0 {
-			// A free order would complete without a buyer.
-			writePrepareUnavailable(w, r, http.StatusConflict, prepareReasonFree)
-			return // the deferred rollback releases the holds
-		}
-		// A paid cart without the tick on the sale terms (spec 68 section
-		// 5.1): refused here, and the deferred rollback takes nothing.
-		if refuseMissingConsent(w, r, req.Prepare, bd.Total, req.Consent) {
-			return
-		}
-		if !h.applyPaymentPreflight(ctx, w, r, checkCtx, bd.Total, preflight) {
+		shopCart, ok := h.checkStartCart(ctx, w, r, resQ, checkCtx, req, bd, lines, shopItems, preflight)
+		if !ok {
 			return
 		}
 
-		// Commit the reservation transaction before creating the checkout session
-		// (matches the original #153 pattern: reservation tx committed first so that
-		// a checkout-session-insert failure does not roll back the seat holds).
-		if err := tx.Commit(ctx); err != nil {
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-				"reservation.commit_failed", "We could not hold the tickets. Try again in a minute.", r,
-			))
+		// Preserve the early ticket-only commit. Mixed carts keep the
+		// transaction open through the final price and stock checks.
+		if !finishPublicStartHold(ctx, w, r, tx, shopCart, directShopWindow, directCustomer) {
 			return
 		}
 
@@ -1135,8 +1144,8 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 			seatTierPrices[tid] = l.UnitPrice
 		}
 		h.confirmPublicCheckout(ctx, w, r, checkCtx, res.ID, checkoutToken, bd, promoCodeID, expiresAt,
-			publicOrderBuyer{Email: req.HolderEmail, Name: buyerName, Phone: buyerPhone, Locale: buyerLocale}, seatTierPrices, req.ReturnURL, buyerLocale, consent, attr, growth,
-			wantsEmbeddedCheckout(req.Capabilities), req.Prepare, nil)
+			buyer, seatTierPrices, req.ReturnURL, buyerLocale, consent, attr, growth,
+			wantsEmbeddedCheckout(req.Capabilities), req.Prepare, nil, shopCart)
 		return
 	}
 
@@ -1266,29 +1275,13 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// request: the deferred tx.Rollback releases the GA units and the
 	// reserved capacity instead of leaving them held until the TTL sweep.
 	// The configuration was read before the transaction opened (9b).
-	if h.refuseChangedPrice(w, r, req.ExpectedTotal, bd) {
-		return // the deferred rollback releases the holds
-	}
-	if req.Prepare && bd.Total <= 0 {
-		// A free order would complete without a buyer.
-		writePrepareUnavailable(w, r, http.StatusConflict, prepareReasonFree)
-		return // the deferred rollback releases the holds
-	}
-	// A paid cart without the tick on the sale terms (spec 68 section
-	// 5.1): refused here, and the deferred rollback takes nothing.
-	if refuseMissingConsent(w, r, req.Prepare, bd.Total, req.Consent) {
-		return
-	}
-	if !h.applyPaymentPreflight(ctx, w, r, checkCtx, bd.Total, preflight) {
+	shopCart, ok := h.checkStartCart(ctx, w, r, resQ, checkCtx, req, bd, gaLines, shopItems, preflight)
+	if !ok {
 		return
 	}
 
-	// Commit the reservation transaction before creating the checkout session
-	// (matches the original #153 pattern: reservation tx committed first).
-	if err := tx.Commit(ctx); err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"reservation.commit_failed", "We could not hold the tickets. Try again in a minute.", r,
-		))
+	// Use the same commit boundary as the seated branch.
+	if !finishPublicStartHold(ctx, w, r, tx, shopCart, directShopWindow, directCustomer) {
 		return
 	}
 
@@ -1303,8 +1296,8 @@ func (h *Handler) publicFeedCheckoutStart(w http.ResponseWriter, r *http.Request
 	// Pure GA: reservation_ga_items.unit_price is authoritative for every unit,
 	// so no tier price map is needed.
 	h.confirmPublicCheckout(ctx, w, r, checkCtx, reservation.ID, checkoutToken, bd, promoCodeID, expiresAt,
-		publicOrderBuyer{Email: req.HolderEmail, Name: buyerName, Phone: buyerPhone, Locale: buyerLocale}, nil, req.ReturnURL, buyerLocale, consent, attr, growth,
-		wantsEmbeddedCheckout(req.Capabilities), req.Prepare, nil)
+		buyer, nil, req.ReturnURL, buyerLocale, consent, attr, growth,
+		wantsEmbeddedCheckout(req.Capabilities), req.Prepare, nil, shopCart)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1561,20 +1554,24 @@ func (h *Handler) confirmPublicCheckout(
 	// hold is the seat hold of the click the checkout comes from (spec 67
 	// section 4.4), nil on the old path.
 	hold *holdCheckout,
+	shopCart *checkoutStartShopCart,
 ) {
 	// ── 0. A paid cart needs a place to send the buyer BACK to, and a
 	// payment window, before anything is written. Resolving the return URL
 	// first means a misconfigured embed fails before it has an order and a
 	// confirmed checkout to abandon.
-	paid := bd.Total > 0
+	quotedTotal := bd.Total
+	if shopCart != nil {
+		quotedTotal = shopCart.total
+	}
 	// A paid sale needs the buyer's tick on the sale terms (spec 68 section
 	// 5.1); a free one does not. The total is known only now, so the refusal
 	// is here, before this transaction opens: nothing of the checkout is
 	// written. A prepared order has no buyer yet; its tick is checked at the
 	// buyer attach. The hold of the old path is released at once; a hold of
 	// the click keeps its seats (spec 67: a seat is never taken away).
-	if paid && !prepare && consent == nil {
-		if hold == nil {
+	if quotedTotal > 0 && !prepare && consent == nil {
+		if hold == nil && (shopCart == nil || shopCart.directHoldTx == nil) {
 			if _, relErr := hcheckout.ReleaseHold(ctx, h.pool, h.reservationQueries, reservationID); relErr != nil {
 				h.logger.Warn("public_feed_checkout: release hold after a missing consent failed",
 					slog.String("reservation_id", reservationID.String()),
@@ -1586,7 +1583,7 @@ func (h *Handler) confirmPublicCheckout(
 		return
 	}
 	var returnBase string
-	if paid {
+	if quotedTotal > 0 {
 		base, rErr := h.returnURLPolicy.Resolve(returnURL)
 		if rErr != nil {
 			pse, _ := AsPaymentStartError(rErr)
@@ -1618,12 +1615,23 @@ func (h *Handler) confirmPublicCheckout(
 		// A hold of the click gets its payment step once, in the
 		// transaction below (startHoldPaymentStepTx).
 		holdStep = h.holdPaymentStep(ctx, hold, checkCtx.OrgID, checkCtx.SalesChannelID)
-	} else if paid && h.paymentWindow > 0 {
+	} else if quotedTotal > 0 && shopCart != nil && shopCart.directHoldTx != nil {
+		if shopCart.paymentWindow > 0 {
+			holdExpiresAt = time.Now().UTC().Add(shopCart.paymentWindow + h.paymentGrace)
+		}
+	} else if quotedTotal > 0 && h.paymentWindow > 0 {
 		window := h.channelPaymentWindow(ctx, checkCtx.OrgID, checkCtx.SalesChannelID)
 		holdExpiresAt = time.Now().UTC().Add(window + h.paymentGrace)
 	}
 
-	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	var tx pgx.Tx
+	if shopCart != nil {
+		tx = shopCart.directHoldTx
+	}
+	var err error
+	if tx == nil {
+		tx, err = h.pool.BeginTx(ctx, pgx.TxOptions{})
+	}
 	if err != nil {
 		h.logger.Error("public_feed_checkout: begin checkout tx failed",
 			slog.String("reservation_id", reservationID.String()),
@@ -1642,7 +1650,7 @@ func (h *Handler) confirmPublicCheckout(
 		// The hold row first (AGENTS.md), checked again under the lock: an
 		// expiry, a closing or another tab's order may have come in since
 		// the pricing transaction.
-		holdExp, outcome, err := h.startHoldPaymentStepTx(ctx, txq, hold, holdStep, paid, time.Now().UTC())
+		holdExp, outcome, err := h.startHoldPaymentStepTx(ctx, txq, hold, holdStep, quotedTotal > 0, time.Now().UTC())
 		if err != nil {
 			h.logger.Error("public_feed_checkout: start the payment step of the hold failed",
 				slog.String("reservation_id", reservationID.String()),
@@ -1654,6 +1662,9 @@ func (h *Handler) confirmPublicCheckout(
 			return
 		}
 		if outcome != holdConfirmOK {
+			if shopCart != nil && outcome == holdConfirmInPayment && h.refuseHoldInPayment(ctx, w, r, txq, hold.reservationID, true) {
+				return
+			}
 			writeHoldConfirmRefusal(w, r, outcome)
 			return
 		}
@@ -1694,9 +1705,8 @@ func (h *Handler) confirmPublicCheckout(
 
 	// The buyer's consent (P2) is evidence for the sale it belongs to. It is
 	// written here, in the checkout-confirmation transaction, because it needs
-	// the checkout session id; the hold transaction has already committed. A
-	// failed insert fails the request like any other confirmation failure:
-	// this transaction rolls back and the hold stays until its TTL sweep.
+	// the checkout session id. A failed insert rolls back checkout and any
+	// ticket hold acquired within the same transaction.
 	// Neither this code nor anything else of P2 logs the address or browser
 	// (the router's request log still records remote_addr and user_agent of
 	// every request; this row is the only stored copy with a retention rule).
@@ -1741,7 +1751,7 @@ func (h *Handler) confirmPublicCheckout(
 			_ = tx.Rollback(ctx)
 			// A hold of the click keeps its seats: the buyer may go on
 			// without the code (spec 67: a seat is never taken away).
-			if hold == nil {
+			if hold == nil && (shopCart == nil || shopCart.directHoldTx == nil) {
 				if _, relErr := hcheckout.ReleaseHold(ctx, h.pool, h.reservationQueries, reservationID); relErr != nil {
 					h.logger.Warn("public_feed_checkout: release hold after a refused promo code failed",
 						slog.String("reservation_id", reservationID.String()),
@@ -1785,7 +1795,15 @@ func (h *Handler) confirmPublicCheckout(
 		return
 	}
 
-	orderID, err := h.createPublicOrder(ctx, tx, txq, checkCtx, cs, buyer, tierUnitPrices, attr)
+	var customerID *uuid.UUID
+	var supersededCheckout uuid.UUID
+	if shopCart != nil && shopCart.directHoldTx != nil {
+		customerID = h.attachDirectShopCustomer(ctx, tx, cs, shopCart.directCustomer)
+		supersededCheckout = shopCart.directCustomer.supersededCheckout
+	} else {
+		customerID, supersededCheckout = h.resolvePublicCustomer(ctx, tx, checkCtx, cs, buyer)
+	}
+	orderID, err := h.createPublicOrder(ctx, tx, txq, checkCtx, cs, buyer, tierUnitPrices, attr, customerID)
 	if err != nil {
 		h.logger.Error("public_feed_checkout: create order failed",
 			slog.String("checkout_session_id", cs.ID.String()),
@@ -1796,6 +1814,32 @@ func (h *Handler) confirmPublicCheckout(
 		))
 		return
 	}
+
+	var shopAnswer checkoutShopItems
+	if shopCart != nil {
+		if _, err := shop.UpsertReplacingLinkedShopOrderTx(ctx, tx, cs, checkCtx.SessionID, shopCart.items, shopCart.ageConfirmed, supersededCheckout); err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+		var err error
+		shopAnswer, err = linkedShopItemsResponse(ctx, txq, cs)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+		combined := bd
+		combined.Total = shopAnswer.Total
+		if h.refuseChangedPrice(w, r, &shopCart.total, combined) {
+			return
+		}
+	}
+
+	ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, tx, cs)
+	if err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
+	paid := ticketPart+shopPart > 0
 
 	// A zero-total cart has nothing to pay, so it is finished right here —
 	// completed, tickets enqueued, order paid, hold queued for conversion,
@@ -1826,6 +1870,21 @@ func (h *Handler) confirmPublicCheckout(
 		}
 	}
 
+	var paymentLines []payments.HostedCheckoutLine
+	if shopCart != nil && paid && !prepare {
+		paymentLines, err = loadHostedLines(ctx, txq, cs, ticketPart, shopPart)
+		if err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+	}
+	if shopCart == nil {
+		if err := shop.CloseLinkedShopOrderTx(ctx, txq, supersededCheckout, shop.StatusCancelled); err != nil {
+			h.refuseShopItems(w, r, err)
+			return
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		h.logger.Error("public_feed_checkout: commit checkout tx failed",
 			slog.String("checkout_session_id", cs.ID.String()),
@@ -1842,6 +1901,23 @@ func (h *Handler) confirmPublicCheckout(
 	if growth.trackTerms {
 		h.queueCartEvent(ctx, checkCtx.OrgID, conversions.KindAcceptTerms, termsEventIDPfx+cs.ID.String(),
 			checkCtx.SessionID, bd, attr.buyerCtx, 0)
+	}
+
+	if shopCart != nil && prepare {
+		// A prepared mixed cart has no buyer yet. Payment can only begin
+		// after the buyer is attached.
+		body := map[string]any{
+			"checkout_session":           hcheckout.CheckoutSessionFromRow(cs),
+			"redirect_url":               "",
+			"checkout_token":             checkoutToken,
+			"expires_at":                 expiresAt.Format(time.RFC3339),
+			"pricing":                    bd,
+			"shop":                       shopAnswer,
+			"marketing_discount_applied": growth.rewardWon && bd.Discount > 0,
+		}
+		body["prepared"] = true
+		httputil.WriteJSON(w, http.StatusCreated, body)
+		return
 	}
 
 	// ── Free order: the buyer goes straight back to the embedding page,
@@ -1874,6 +1950,8 @@ func (h *Handler) confirmPublicCheckout(
 		CheckoutToken: checkoutToken,
 		OrderID:       orderID,
 		Breakdown:     bd,
+		ShopAmount:    shopPart,
+		Lines:         paymentLines,
 		Buyer:         buyer,
 		ReturnBase:    returnBase,
 		ExpiresAt:     expiresAt,
@@ -1921,6 +1999,9 @@ func (h *Handler) confirmPublicCheckout(
 	}
 	if prepare {
 		body["prepared"] = true
+	}
+	if shopCart != nil {
+		body["shop"] = shopAnswer
 	}
 	if answer.embedded != nil {
 		h.writeEmbeddedStartAnswer(w, r, body, answer.embedded)
@@ -1980,12 +2061,6 @@ func (h *Handler) bestEffort(
 // createPublicOrder mints the order aggregate for a just-confirmed public
 // checkout session, on the caller's transaction.
 //
-// It resolves (or creates) the customer behind the buyer's email first, so
-// the org's CRM rollup sees the sale, then hands the money snapshot to
-// ordering.CreateOrderFromCheckout. Only a genuine order-write failure is
-// returned: identity resolution and the fee-percent audit snapshot both
-// degrade quietly, because neither is worth failing a paid-for cart over.
-//
 // Returns the new order's id so the caller can stamp it onto the payment
 // provider's metadata — a Stripe dashboard row that cannot be traced back to
 // an arena order is useless during a dispute.
@@ -1998,12 +2073,8 @@ func (h *Handler) createPublicOrder(
 	buyer publicOrderBuyer,
 	tierUnitPrices map[uuid.UUID]int64,
 	attr orderAttribution,
+	customerID *uuid.UUID,
 ) (*uuid.UUID, error) {
-	customerID, err := h.resolvePublicCustomer(ctx, tx, txq, checkCtx, cs, buyer)
-	if err != nil {
-		return nil, err
-	}
-
 	// The channel fee percentage is an audit snapshot only; the exact charge
 	// travels in orders.charge, so a lookup failure degrades to 0.
 	var chargePercentBP int32
@@ -2043,84 +2114,69 @@ func (h *Handler) createPublicOrder(
 // reservation, and closes the buyer's previous open order on the same session
 // (supersedeOpenOrder). It is shared by the order creation of checkout/start
 // and by the buyer attach of a prepared order (spec 65), so the two cannot
-// drift apart. A buyer without an e-mail resolves to no customer. Only the
-// supersede step can fail the caller; the resolution itself is best-effort.
+// drift apart. Customer bookkeeping is best-effort.
 func (h *Handler) resolvePublicCustomer(
 	ctx context.Context,
 	tx pgx.Tx,
-	_ *gen.Queries,
 	checkCtx gen.PublicCheckoutContextRow,
 	cs gen.CheckoutSessionRow,
 	buyer publicOrderBuyer,
-) (*uuid.UUID, error) {
-	var customerID *uuid.UUID
-	if buyer.Email != "" {
-		// Best-effort by design (see the doc comment above), but "log and
-		// swallow" is NOT enough on its own: Postgres marks the whole
-		// checkout transaction aborted after any failed statement in this
-		// block (e.g. customers.Resolve exhausting its own internal race
-		// retries, or a genuine constraint error), and the later order
-		// write / COMMIT would then die with 25P02, silently losing an
-		// already-paid-for cart. A SAVEPOINT confines the damage to this
-		// section — AGENTS.md "best-effort writes... MUST sit behind a
-		// SAVEPOINT", mirroring hbil24.Handler.payBestEffort. resolvedID is
-		// only promoted to the outer customerID once the WHOLE section
-		// (resolve + org link + reservation link) has actually committed —
-		// otherwise a later statement in this same section failing after
-		// Resolve succeeded would leave customerID pointing at a customer
-		// row the savepoint rollback just undid.
-		var resolvedID uuid.UUID
-		committed := h.bestEffort(ctx, tx, "customer resolution", cs.ID, func(sp pgx.Tx) error {
-			spq := gen.New(sp)
-			store := customers.NewStoreFromQueries(spq)
-			name := ""
-			if buyer.Name != nil {
-				name = *buyer.Name
-			}
-			phone := ""
-			if buyer.Phone != nil {
-				phone = *buyer.Phone
-			}
-			res, resErr := customers.Resolve(ctx, store, customers.ResolveInput{
-				Email:     buyer.Email,
-				Phone:     phone,
-				Name:      name,
-				ChannelID: checkCtx.SalesChannelID,
-				// Applied only if this CREATES the customer; an existing
-				// row keeps the locale it already has.
-				Locale: buyer.Locale,
-				Now:    time.Now().UTC(),
-			})
-			if resErr != nil {
-				return fmt.Errorf("resolve customer: %w", resErr)
-			}
-			resolvedID = res.Customer.ID
-			if linkErr := customers.LinkOrg(ctx, store, resolvedID, checkCtx.OrgID, "order"); linkErr != nil {
-				return fmt.Errorf("link customer to org %s: %w", resolvedID.String(), linkErr)
-			}
-			// spec §12.2 call sites: attach the resolved buyer to the
-			// reservation itself, not just the order, so a cancelled/
-			// expired cart that never reaches an order still records who
-			// held it.
-			if resvErr := spq.UpdateReservationCustomer(ctx, cs.ReservationID, resolvedID); resvErr != nil {
-				return fmt.Errorf("link customer to reservation %s: %w", cs.ReservationID.String(), resvErr)
-			}
-			return nil
-		})
-		if committed {
-			customerID = &resolvedID
-		}
+) (*uuid.UUID, uuid.UUID) {
+	if buyer.Email == "" {
+		return nil, uuid.Nil
 	}
-
+	// The same savepoint covers resolution and the reservation link. An
+	// order can use the resolved ID only after both writes succeed.
+	var resolvedID uuid.UUID
+	committed := h.bestEffort(ctx, tx, "customer resolution", cs.ID, func(sp pgx.Tx) error {
+		spq := gen.New(sp)
+		var err error
+		resolvedID, err = resolvePublicIdentity(ctx, spq, checkCtx, buyer)
+		if err != nil {
+			return err
+		}
+		// spec §12.2 call sites: attach the resolved buyer to the
+		// reservation itself, not just the order, so a cancelled/
+		// expired cart that never reaches an order still records who
+		// held it.
+		if resvErr := spq.UpdateReservationCustomer(ctx, cs.ReservationID, resolvedID); resvErr != nil {
+			return fmt.Errorf("link customer to reservation %s: %w", cs.ReservationID.String(), resvErr)
+		}
+		return nil
+	})
 	// The customer's older open order on this session stays open when it may
 	// still be paid (or belongs to another e-mail of the same customer); the
 	// new order is then minted WITHOUT customer_id, because
 	// orders_one_pending_per_customer_session_uq admits one open order per
 	// customer and session. The reservation keeps its customer link.
-	if customerID != nil && !h.supersedeOpenOrder(ctx, tx, checkCtx, cs, *customerID, buyer.Email) {
-		customerID = nil
+	if !committed {
+		return nil, uuid.Nil
 	}
-	return customerID, nil
+	link, superseded := h.supersedeOpenOrder(ctx, tx, checkCtx, cs.ID, resolvedID, buyer.Email, false)
+	if !link {
+		return nil, uuid.Nil
+	}
+	return &resolvedID, superseded
+}
+
+func resolvePublicIdentity(ctx context.Context, q *gen.Queries, checkCtx gen.PublicCheckoutContextRow, buyer publicOrderBuyer) (uuid.UUID, error) {
+	store := customers.NewStoreFromQueries(q)
+	res, err := customers.Resolve(ctx, store, customers.ResolveInput{
+		Email:     buyer.Email,
+		Phone:     derefOr(buyer.Phone),
+		Name:      derefOr(buyer.Name),
+		ChannelID: checkCtx.SalesChannelID,
+		Locale:    buyer.Locale,
+		Now:       time.Now().UTC(),
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("resolve customer: %w", err)
+	}
+	id := res.Customer.ID
+	if err := customers.LinkOrg(ctx, store, id, checkCtx.OrgID, "order"); err != nil {
+		return uuid.Nil, fmt.Errorf("link customer to org %s: %w", id, err)
+	}
+	return id, nil
 }
 
 // supersedeOpenOrder decides what happens to the customer's previous
@@ -2152,12 +2208,14 @@ func (h *Handler) supersedeOpenOrder(
 	ctx context.Context,
 	tx pgx.Tx,
 	checkCtx gen.PublicCheckoutContextRow,
-	cs gen.CheckoutSessionRow,
+	checkoutID uuid.UUID,
 	customerID uuid.UUID,
 	buyerEmail string,
-) bool {
+	directShop bool,
+) (bool, uuid.UUID) {
 	link := false
-	committed := h.bestEffort(ctx, tx, "supersede open order", cs.ID, func(sp pgx.Tx) error {
+	var superseded uuid.UUID
+	committed := h.bestEffort(ctx, tx, "supersede open order", checkoutID, func(sp pgx.Tx) error {
 		spq := gen.New(sp)
 		open, err := ordering.FindOpenOrder(ctx, spq, customerID, checkCtx.SessionID)
 		if errors.Is(err, ordering.ErrNoOpenOrder) {
@@ -2167,7 +2225,7 @@ func (h *Handler) supersedeOpenOrder(
 		if err != nil {
 			return err
 		}
-		if open.CheckoutSessionID == cs.ID {
+		if open.CheckoutSessionID == checkoutID {
 			link = true
 			return nil
 		}
@@ -2177,12 +2235,24 @@ func (h *Handler) supersedeOpenOrder(
 				slog.String("open_order_id", open.ID.String()),
 				slog.String("customer_id", customerID.String()),
 				slog.String("session_id", checkCtx.SessionID.String()),
-				slog.String("checkout_session_id", cs.ID.String()),
+				slog.String("checkout_session_id", checkoutID.String()),
 			)
 		}
 		if !sameEmail(open.BuyerEmail, buyerEmail) {
 			logKept("other_email")
 			return nil
+		}
+		var lockedHoldID uuid.UUID
+		if directShop {
+			var why string
+			lockedHoldID, why, err = lockDirectShopSupersede(ctx, spq, open.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				logKept(why)
+				return nil
+			}
 		}
 		intents, err := spq.ListPaymentIntentsByCheckout(ctx, open.CheckoutSessionID)
 		if err != nil {
@@ -2200,12 +2270,28 @@ func (h *Handler) supersedeOpenOrder(
 				return nil
 			}
 		}
+		if directShop {
+			// The old checkout and hold are already locked. Take the order
+			// before the session row, which the new cart also needs.
+			currentOrder, err := spq.LockOrderForUpdate(ctx, open.ID, open.OrgID)
+			if err != nil {
+				return err
+			}
+			if currentOrder.ReservationID != lockedHoldID {
+				logKept("hold_changed")
+				return nil
+			}
+			if _, err := sp.Exec(ctx, "SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE", open.SessionID); err != nil {
+				return err
+			}
+		}
 		res, _, err := hcheckout.CancelUnpaidCheckoutTx(ctx, sp, spq, h.audit, hcheckout.BuyerCancelInput{
 			CheckoutSessionID: open.CheckoutSessionID,
 			ActorLabel:        "system:new_checkout",
 			Reason:            ordering.ReasonSupersededByNewCheckout,
 			Via:               "public_feed_checkout",
 			Now:               time.Now().UTC(),
+			DeferShopClose:    true,
 		})
 		if err != nil {
 			return fmt.Errorf("supersede open order %s: %w", open.ID, err)
@@ -2215,17 +2301,21 @@ func (h *Handler) supersedeOpenOrder(
 			return nil
 		}
 		link = true
+		superseded = open.CheckoutSessionID
 		h.logger.Info("public_feed_checkout: superseded open order",
 			slog.String("order_id", open.ID.String()),
 			slog.String("customer_id", customerID.String()),
 			slog.String("session_id", checkCtx.SessionID.String()),
-			slog.String("checkout_session_id", cs.ID.String()),
+			slog.String("checkout_session_id", checkoutID.String()),
 		)
 		return nil
 	})
 	// A savepoint that did not commit undid the cancel: the old order may
 	// still be open, so the new one must not take the customer link.
-	return committed && link
+	if !committed {
+		return false, uuid.Nil
+	}
+	return link, superseded
 }
 
 // sameEmail compares an order's stored buyer e-mail with the new buyer's,

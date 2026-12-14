@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // splitFreeSeats returns the locked rows that can be held and the conflicts
@@ -209,6 +210,9 @@ func ExtendHoldPartialTx(ctx context.Context, txq *gen.Queries, in HoldMutationI
 		}
 		return HoldMutationResult{}, nil, fmt.Errorf("hcheckout: grow reservation quantity: %w", err)
 	}
+	if err := shrunkHoldAddonsOKTx(ctx, txq, res.ID); err != nil {
+		return HoldMutationResult{}, nil, err
+	}
 	return HoldMutationResult{Reservation: updated, Seats: held}, conflicts, nil
 }
 
@@ -222,5 +226,9 @@ func ReleaseHoldTx(ctx context.Context, txq *gen.Queries, reservationID uuid.UUI
 	if txq == nil {
 		return gen.ReservationRow{}, errors.New("hcheckout: ReleaseHoldTx requires queries")
 	}
-	return releaseHoldTx(ctx, txq, reservationID)
+	res, err := releaseHoldTx(ctx, txq, reservationID)
+	if err != nil {
+		return res, err
+	}
+	return res, shop.CloseLinkedShopOrdersOfHoldTx(ctx, txq, reservationID, shop.StatusCancelled)
 }

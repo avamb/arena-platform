@@ -67,6 +67,9 @@ const orderEmailAttempts = 8
 // best-effort writes inside a money transaction), losing a paid order over a
 // letter. A failure is logged and the order goes on without its e-mail.
 func (s *Service) enqueueOrderEmailTx(ctx context.Context, tx pgx.Tx, kind string, o gen.ShopOrderRow) {
+	if kind == EmailReceived && o.Origin == linkedOrderOrigin {
+		return // The ticket letter includes the pickup order.
+	}
 	if o.BuyerEmail == "" {
 		return // nobody to write to
 	}

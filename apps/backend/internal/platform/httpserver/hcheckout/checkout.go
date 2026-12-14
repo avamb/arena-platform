@@ -34,6 +34,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1179,7 +1180,7 @@ func (h *Handler) HandleAbandonCheckout(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	cs, err := h.checkoutQueries.AbandonCheckoutSession(ctx, id)
+	cs, err := h.abandonCheckout(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
@@ -1200,4 +1201,21 @@ func (h *Handler) HandleAbandonCheckout(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"checkout_session": checkoutSessionFromRow(cs),
 	})
+}
+
+func (h *Handler) abandonCheckout(ctx context.Context, id uuid.UUID) (gen.CheckoutSessionRow, error) {
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return gen.CheckoutSessionRow{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := h.checkoutQueries.WithTx(tx)
+	cs, err := q.AbandonCheckoutSession(ctx, id)
+	if err != nil {
+		return cs, err
+	}
+	if err := shop.CloseLinkedShopOrderTx(ctx, q, id, shop.StatusCancelled); err != nil {
+		return cs, err
+	}
+	return cs, tx.Commit(ctx)
 }

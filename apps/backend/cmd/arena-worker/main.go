@@ -90,6 +90,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/referral"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/reporting"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/reservationexpiry"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
@@ -305,6 +306,7 @@ func run() error {
 	registerMediaGCHandler(registry, pool.Pool, cfg, mediaRepo, logger)
 	registerOpsWatchdogHandler(registry, pool.Pool, cfg, opsNotifier, logger)
 	registerEventWatchHandler(registry, pool.Pool, cfg, salesNotifier, logger)
+	registry.Register(sessionchange.JobTypePickupCancellation, salesNotifier.PickupCancellationHandler(cfg.EventCenterPublicURL))
 	// scanner.session_report: the door report of a date to the organization's
 	// own sales chats, two hours after it ended (spec 69 MA-1B).
 	registry.Register(scanreport.JobType, scanreport.New(scanreport.Options{
@@ -690,6 +692,12 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// a delivery handler is built, so a dependency missing here (Media was,
 	// for every ticket ever sent) is invisible everywhere else.
 	queries := gen.New(pool)
+	reg.Register(reporting.JobType, reporting.NewHandler(reporting.HandlerOptions{
+		ReportQueries: queries,
+		OutboxWriter:  outbox.NewPGEventsWriter(pool),
+		Pool:          pool,
+		Logger:        logger,
+	}))
 	deliveryOpts := buildDeliveryHandlerOptions(
 		cfg, queries, buildDeliveryMediaResolver(mediaRepo, cfg, logger), logger,
 	)

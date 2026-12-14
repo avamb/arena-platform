@@ -245,6 +245,32 @@ func TestShopCardKeyboard_StepButtons(t *testing.T) {
 	}
 }
 
+func TestShopCardKeyboard_Pickup(t *testing.T) {
+	t.Parallel()
+	b := ecTestBot(t)
+	o := shopStepOrder(shStatusPaid, stepWaiting)
+	o.DeliveryKind = shDeliveryPickup
+	o.Buyer.Email = "buyer@example.test"
+	waiting := shopCardButtons(t, b, o)
+	if !hasPrefixIn(waiting, "sh:ps:h:") || !hasPrefixIn(waiting, "sh:ps:f:") {
+		t.Fatalf("waiting pickup buttons = %v", waiting)
+	}
+	now := time.Now()
+	o.ShippedAt, o.Status, o.FulfillmentStep = &now, shStatusShipped, ptr(stepHandedOver)
+	collected := shopCardButtons(t, b, o)
+	if hasPrefixIn(collected, "sh:ps:") {
+		t.Errorf("collected order still has step buttons: %v", collected)
+	}
+	for _, k := range []string{"sh:sh:", "sh:cr:", "sh:ps:p:", "sh:ps:d:"} {
+		if hasPrefixIn(waiting, k) || hasPrefixIn(collected, k) {
+			t.Errorf("pickup offers courier button %q", k)
+		}
+	}
+	if got := strings.Join(shopLetters(o), ","); got != "received,delivered" {
+		t.Errorf("collected pickup letters = %q", got)
+	}
+}
+
 // The reason picker: four buttons with codes, "other" and a way back, and every
 // payload within 64 bytes.
 func TestShopReasonCodes(t *testing.T) {

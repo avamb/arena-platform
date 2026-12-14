@@ -102,6 +102,106 @@ components:
         example: "4bf92f3577b34da6a3ce929d0e0e4736"
 
   schemas:
+    SessionHandoverEntry:
+      type: object
+      description: A product line or product ticket for pickup.
+      required: [source, target_id, line_id, buyer_name, buyer_email, buyer_phone, order_number, product_name, variant_name, quantity, fulfillment_step, handed_over, handed_at, handed_by, handed_by_name]
+      properties:
+        source:
+          type: string
+          description: Where the product comes from.
+          enum: [shop_order, goods_ticket]
+        target_id:
+          type: string
+          description: ID used to mark or unmark the pickup.
+          format: uuid
+        line_id:
+          type: string
+          description: ID of the product line or product ticket.
+          format: uuid
+        buyer_name:
+          type: string
+          description: Buyer name when recorded.
+        buyer_email:
+          type: string
+          description: Buyer e-mail when recorded.
+        buyer_phone:
+          type: [string, "null"]
+          description: Buyer phone when recorded and visible.
+        order_number:
+          type: [integer, "null"]
+          description: Order number when the product has an order.
+          format: int64
+        product_name:
+          type: string
+          description: Name of the product or ticket category.
+        variant_name:
+          type: string
+          description: Product variant when present.
+        quantity:
+          type: integer
+          description: Number of units in this row.
+          format: int32
+        fulfillment_step:
+          type: string
+          description: Current pickup step.
+        handed_over:
+          type: boolean
+          description: Whether the product has been collected.
+        handed_at:
+          type: [string, "null"]
+          description: Time of collection when recorded.
+          format: date-time
+        handed_by:
+          type: [string, "null"]
+          description: ID of the user who recorded collection when available.
+          format: uuid
+        handed_by_name:
+          type: [string, "null"]
+          description: Name of the user who recorded collection when available.
+
+    SessionHandoverList:
+      type: object
+      description: One page of the session pickup list.
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Products in this pickup list page.
+          items:
+            $ref: "#/components/schemas/SessionHandoverEntry"
+
+    SessionHandoverSearch:
+      type: object
+      description: Search criteria for the session pickup list.
+      additionalProperties: false
+      properties:
+        query:
+          type: string
+          maxLength: 200
+          description: Buyer name, buyer e-mail or order number.
+
+    SessionHandoverUnmark:
+      type: object
+      description: Reason to remove an existing pickup mark.
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Reason recorded in the journal.
+
+    SessionHandoverChange:
+      type: object
+      description: Result of marking or unmarking a pickup target.
+      required: [changed]
+      properties:
+        changed:
+          type: boolean
+          description: True when the pickup mark changed.
+
     ScannerControllerMessage:
       type: object
       description: A private message shown to a controller.
@@ -2922,7 +3022,7 @@ components:
           example: "01929d0e-0e47-7000-8000-000000000001"
         role:
           type: string
-          description: Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+          description: Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
           example: "organizer"
           enum:
             - organizer
@@ -2932,6 +3032,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
         status:
           type: string
           description: Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
@@ -3046,7 +3147,7 @@ components:
           example: "Petrova"
         role:
           type: string
-          description: Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+          description: Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
           enum:
             - organizer
             - agent
@@ -3055,6 +3156,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           example: "organizer"
 
     AdminChangeMemberRoleRequest:
@@ -3067,7 +3169,7 @@ components:
       properties:
         role:
           type: string
-          description: New role to assign to the membership. org_admin is the organization owner.
+          description: New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
           enum:
             - organizer
             - agent
@@ -3076,6 +3178,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           example: "agent"
 
     OrganizationBranding:
@@ -17525,6 +17628,7 @@ components:
             - external_ticketing_operator
             - platform_superadmin
             - network_operator
+            - handover
           description: Named role to grant, scoped to the organization in the path.
           example: "organizer"
 
@@ -17547,6 +17651,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           description: The specific role binding to revoke. org_admin is the organization owner; the last active owner cannot be revoked (409 `membership.last_owner`).
           example: "organizer"
 
@@ -19589,6 +19694,9 @@ components:
         session_cancelled:
           type: boolean
           description: True when the session's date was cancelled.
+        shop_topup_available:
+          type: boolean
+          description: Whether the order offers products for pickup at its session.
         event:
           description: What the order is for.
           allOf:
@@ -19598,6 +19706,74 @@ components:
           description: The order's tickets.
           items:
             $ref: "#/components/schemas/MyTicketsTicket"
+    MyTicketsTopUpOffer:
+      type: object
+      description: One product variant available for pickup at the ticket session.
+      required: [product_id, variant_id, product_title, variant_title, price_minor, max_qty, max_per_product]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: The product ID shared by its variants.
+        variant_id:
+          type: string
+          format: uuid
+          description: The product variant to send in the selection.
+        product_title:
+          type: string
+          description: The product name.
+        variant_title:
+          type: string
+          description: The variant name.
+        price_minor:
+          type: integer
+          format: int64
+          description: Current unit price in the smallest currency unit.
+        max_qty:
+          type: integer
+          description: Quantity available for this variant in the order.
+        max_per_product:
+          type: integer
+          description: Maximum total quantity across the variants of this product.
+    MyTicketsTopUpCatalog:
+      type: object
+      description: Products available for the ticket order.
+      required: [currency, offers]
+      properties:
+        currency:
+          type: string
+          description: ISO 4217 currency code.
+        age_gate_min_age:
+          type: integer
+          description: Minimum age when the buyer must confirm their age.
+        offers:
+          type: array
+          description: Available product variants.
+          items:
+            $ref: "#/components/schemas/MyTicketsTopUpOffer"
+    MyTicketsTopUpRequest:
+      type: object
+      description: Product selection for the ticket order.
+      required: [items, expected_subtotal_minor]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Selected product variants and quantities.
+          items:
+            $ref: "#/components/schemas/ShopCheckoutLine"
+        expected_subtotal_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Product subtotal the buyer confirmed in the smallest currency unit.
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed the minimum age.
+        return_url:
+          type: string
+          description: My Tickets page to return to after hosted payment.
     MyTicketsOrdersPage:
       type: object
       description: One page of the session's orders.
@@ -19641,6 +19817,107 @@ components:
         status:
           type: string
           description: Always `confirmed`.
+    PublicCheckoutShopItem:
+      type: object
+      description: A product to pick up at a session with an entry ticket in the cart.
+      required: [session_id, variant_id, qty]
+      properties:
+        session_id:
+          type: string
+          format: uuid
+          description: ID of the pickup session.
+        variant_id:
+          type: string
+          format: uuid
+          description: ID of a product variant offered for the session.
+        qty:
+          type: integer
+          minimum: 1
+          maximum: 99
+          description: Number of units of the variant.
+    PublicCheckoutShopPricing:
+      type: object
+      required: [ticket_total, shop_total, total, currency, stock]
+      properties:
+        age_gate_min_age:
+          type: integer
+          description: Minimum buyer age in years when the shop requires age confirmation.
+        ticket_total:
+          type: integer
+          format: int64
+          description: Ticket total including discounts and fees, in minor units.
+        shop_total:
+          type: integer
+          format: int64
+          description: Product total in minor units.
+        total:
+          type: integer
+          format: int64
+          description: Combined total in minor units.
+        currency:
+          type: string
+          description: ISO 4217 currency of the cart.
+        stock:
+          type: array
+          description: Available stock of the selected product variants.
+          items:
+            type: object
+            required: [variant_id, available]
+            properties:
+              variant_id:
+                type: string
+                format: uuid
+                description: ID of the product variant.
+              available:
+                type: integer
+                minimum: 0
+                maximum: 10
+                description: Units available for other holds, capped at 10.
+    PublicCheckoutShopItemsRequest:
+      type: object
+      required: [shop_items, age_confirmed, lines_version]
+      properties:
+        shop_items:
+          type: array
+          description: Complete product selection. Send an empty array to remove all products.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Product selection version seen by the client. The initial version is zero.
+    PublicCheckoutStartShopPricing:
+      allOf:
+        - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+        - type: object
+          required: [lines_version]
+          properties:
+            lines_version:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Current product selection version to send on the next replacement.
+    PublicCheckoutShopItemsResponse:
+      type: object
+      required: [pricing, shop, lines_version]
+      properties:
+        pricing:
+          allOf:
+            - $ref: "#/components/schemas/PricingBreakdownItem"
+          description: Stored pricing breakdown for the tickets in minor units.
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+          description: Product availability and combined total including tickets.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Current product selection version to send on the next replacement.
     PublicFeedCheckoutStartRequest:
       type: object
       required: [session_id, holder_email]
@@ -19668,6 +19945,14 @@ components:
           items:
             $ref: "#/components/schemas/PublicGAItem"
           description: GA items for GA or hybrid sessions.
+        shop_items:
+          type: array
+          description: Optional products to hold with entry tickets for the same session.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
         buyer:
           $ref: "#/components/schemas/PublicBuyerInfo"
           description: |
@@ -21111,6 +21396,10 @@ components:
       type: object
       required: [checkout_session, redirect_url, checkout_token, expires_at]
       properties:
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutStartShopPricing"
+          description: The combined total, product availability and version when the buyer selected products.
         checkout_session:
           description: The created checkout session with pricing snapshot and state.
           $ref: "#/components/schemas/CheckoutSessionItem"
@@ -21138,7 +21427,7 @@ components:
             returned `checkout_token`.
 
             An empty string also when the payment is embedded (`payment` is
-            set, spec 65): the buyer pays on this page and does not leave it.
+            set, spec 65) or the combined cart is awaiting payment setup.
         checkout_token:
           type: string
           description: Opaque high-entropy token for WID-0b anonymous order lookup.
@@ -21293,6 +21582,12 @@ components:
           type: string
           format: uuid
           description: UUID of the event session the cart belongs to.
+        hold_token:
+          type: string
+          description: Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold.
+        checkout_token:
+          type: string
+          description: Key of an existing editable checkout. Send with session_id to read the saved cart snapshot.
         seats:
           type: array
           items:
@@ -21303,6 +21598,14 @@ components:
           items:
             $ref: "#/components/schemas/PublicGAItem"
           description: GA items for GA or hybrid sessions.
+        shop_items:
+          type: array
+          description: Optional products to price with entry tickets for the same session.
+          items:
+            $ref: "#/components/schemas/PublicCheckoutShopItem"
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed that they meet the shop's minimum age.
         promo_code:
           type: [string, "null"]
           description: |
@@ -21350,6 +21653,18 @@ components:
       description: The priced cart. Nothing was held, reserved or created.
       required: [pricing, promo_applied]
       properties:
+        checkout_token:
+          type: string
+          description: Token of the existing editable checkout when the request reads its saved cart.
+        lines_version:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Current product selection version when the request reads an existing editable checkout.
+        shop:
+          allOf:
+            - $ref: "#/components/schemas/PublicCheckoutShopPricing"
+          description: The combined total and product availability when the buyer selected products.
         pricing:
           allOf:
             - $ref: "#/components/schemas/PricingBreakdownItem"
@@ -33013,7 +33328,12 @@ components:
           description: Tracking number or note given when shipped.
         fulfillment_step:
           type: [string, "null"]
-          description: "The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`."
+          description: "The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`."
+        allowed_fulfillment_steps:
+          type: array
+          description: Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field.
+          items:
+            type: string
         events:
           type: array
           description: The history of the delivery steps, oldest first. Only the answers about one order carry it (read, ship, fulfillment, note and the other single-order routes); the list leaves it out.
@@ -33192,13 +33512,13 @@ components:
       properties:
         step:
           type: string
-          description: "`packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing."
+          description: "For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking."
         tracking:
           type: [string, "null"]
-          description: The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it.
+          description: The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking.
         reason:
           type: string
-          description: Why the delivery failed, required with `failed` (up to 500 characters).
+          description: Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`.
         note:
           type: string
           description: A free remark for the history, up to 2000 characters.
@@ -33604,7 +33924,7 @@ components:
       properties:
         action:
           type: string
-          description: "`fulfil`: the goods are there again; the stock is checked once more and the order is paid like any other (taken off the shelf, `v1.shop.order.paid`, the buyer's \"received\" letter), ready to ship. `refund_and_cancel`: the goods will not come; the whole payment goes back through the refund engine and the order ends `refunded` as soon as the provider confirms it (it stays `manual_review` while the refund is pending, and stays there for another try if the refund fails)."
+          description: "`fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success."
 
     ShopResolveResponse:
       type: object
@@ -34303,7 +34623,7 @@ components:
       properties:
         delivery_kind:
           type: string
-          description: "`shipping` when the order holds a physical product, `none` for digital products and services only."
+          description: "`shipping` for delivery of physical products, `pickup` at a ticket session, or `none` for digital products and services only."
         order_token:
           type: string
           description: The buyer's handle on the order (for GET /v1/public/shop/checkout/{order_token}).
@@ -34313,10 +34633,10 @@ components:
           description: Order number.
         status:
           type: string
-          description: "`pending`, or `paid` for an order that cost nothing."
+          description: Public payment status at the time the checkout answers.
         payment_url:
           type: string
-          description: Provider-hosted payment page; empty for an order that cost nothing.
+          description: The provider-hosted page when the buyer can pay.
         currency:
           type: string
           description: ISO 4217 code.
@@ -53439,6 +53759,488 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers:
+    get:
+      operationId: listSessionHandovers
+      summary: List products for pickup
+      description: Returns paid pickup order lines and active product tickets. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: Maximum rows in the result.
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          description: Number of rows to skip.
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      responses:
+        "200":
+          description: Pickup list page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverList"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/export.xlsx:
+    get:
+      operationId: exportSessionHandoversXlsx
+      summary: Download the product pickup list as Excel
+      description: Returns all matching pickup rows for the session. Hidden phone numbers are omitted. An empty result contains the column headers. Requires the shop.handover permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: query
+          in: query
+          description: Search by buyer name, buyer e-mail or order number.
+          schema:
+            type: string
+            maxLength: 200
+      responses:
+        "200":
+          description: Pickup list workbook.
+          headers:
+            Content-Disposition:
+              description: Attachment file name.
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Pickup session not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Too many rows for one Excel sheet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search:
+    post:
+      operationId: searchSessionHandovers
+      summary: Search products for pickup
+      description: Searches buyer name, buyer e-mail or order number. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: Maximum rows in the result.
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          description: Number of rows to skip.
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionHandoverSearch"
+      responses:
+        "200":
+          description: Pickup list page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverList"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}:
+    put:
+      operationId: markSessionHandover
+      summary: Mark products as collected
+      description: Marks a pickup order or an active product ticket as collected. A repeated mark makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: source
+          in: path
+          required: true
+          description: Source of the pickup target.
+          schema:
+            type: string
+            enum: [shop_order, goods_ticket]
+        - name: target_id
+          in: path
+          required: true
+          description: The target ID from the pickup list.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Pickup mark state updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverChange"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Order state conflicts with the requested action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: The pickup step could not be applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark:
+    post:
+      operationId: unmarkSessionHandover
+      summary: Remove a pickup mark
+      description: Removes an existing mark and records the reason. A repeated removal makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: source
+          in: path
+          required: true
+          description: Source of the pickup target.
+          schema:
+            type: string
+            enum: [shop_order, goods_ticket]
+        - name: target_id
+          in: path
+          required: true
+          description: The target ID from the pickup list.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionHandoverUnmark"
+      responses:
+        "200":
+          description: Pickup mark state updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverChange"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Order state conflicts with the requested action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: The pickup step could not be applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers:
     post:
       operationId: createTicketTier
@@ -65568,7 +66370,10 @@ paths:
             or `checkout.prepare_unavailable` for `prepare: true` when the
             channel has no embedded form, the total is zero or the embedded
             session could not be created (`details.reason`; nothing stays
-            held).
+            held), or `shop.out_of_stock` when a product has insufficient stock.
+            When a mixed start names a hold that already has an editable
+            checkout, `checkout.shop_items_changed` includes the existing
+            `details.checkout_token` and `details.lines_version`.
           content:
             application/json:
               schema:
@@ -65604,6 +66409,8 @@ paths:
             `seats`, `ga_items`, `tier_id` or `qty` (`details.field` is
             `seats`); `checkout.hold_session_mismatch` when the hold is for
             another session (`details.field` is `session_id`).
+            `checkout.shop_items_without_ticket` when the cart lacks an
+            entry ticket for a requested product's pickup session.
           content:
             application/json:
               schema:
@@ -65724,7 +66531,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
-          description: A ticket category is not in this session.
+          description: A ticket category, seat hold, or editable checkout could not be found for this session.
           content:
             application/json:
               schema:
@@ -65736,7 +66543,9 @@ paths:
             or past the session's sales end (`tier.not_on_sale`), or the
             session was cancelled (`session.cancelled`) or set to "coming
             soon" (`session.sales_not_started`) or "sold out"
-            (`session.sold_out`) by the organizer.
+            (`session.sold_out`) by the organizer, or a requested product
+            has insufficient stock (`shop.out_of_stock`). A hold used in a
+            mixed quote may have expired (`hold.expired`) or changed (`hold.changed`).
           content:
             application/json:
               schema:
@@ -65745,7 +66554,13 @@ paths:
           description: |
             The promo code does not apply (`promo.not_applicable`,
             `promo.minimum_not_reached`, `promo.exhausted`), the session's admission mode does not
-            match the lines, or a category cannot be priced here.
+            match the lines, a category cannot be priced here, or a product
+            is refused, for example `checkout.shop_items_without_ticket`
+            when the cart lacks an entry ticket for the pickup session,
+            `shop.age_confirmation_required` with `details.age_gate_min_age`
+            when the buyer must confirm the minimum age,
+            or `checkout.free_shop_cart_unavailable` when tickets and products
+            together cost zero. Remove the products to complete the free ticket order.
           content:
             application/json:
               schema:
@@ -66250,6 +67065,142 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/my-tickets/orders/{order_id}/shop-topup:
+    parameters:
+      - name: Authorization
+        in: header
+        required: true
+        description: My Tickets bearer token from the session exchange.
+        schema:
+          type: string
+      - name: order_id
+        in: path
+        required: true
+        description: Ticket order ID from My Tickets.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getPublicMyTicketsTopUp
+      summary: List products available for a ticket order
+      description: Returns product variants for pickup at the ticket order's session.
+      tags: [v1, public]
+      responses:
+        "200":
+          description: Available products.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTicketsTopUpCatalog"
+        "400":
+          description: "Invalid order identifier or request body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "The My Tickets session is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The order was not found for this session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Products are unavailable or the selection fails the shop rules."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "The shop could not complete the request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A required service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: createPublicMyTicketsTopUp
+      summary: Buy products for a ticket order
+      description: Places a separate shop order for pickup at the ticket order's session.
+      tags: [v1, public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyTicketsTopUpRequest"
+      responses:
+        "201":
+          description: Shop order with a hosted payment URL when payment is due.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopCheckoutResponse"
+        "400":
+          description: "Invalid order identifier or request body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "The My Tickets session is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The order was not found for this session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "A shop limit was reached or price or stock changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Products are unavailable or the selection fails the shop rules."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "The shop could not complete the request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A required service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/public/my-tickets/orders/{order_id}/tickets/{ticket_id}/pdf:
     get:
       operationId: getPublicMyTicketsPdf
@@ -67680,6 +68631,80 @@ paths:
             Database unavailable (`dependency.database_unavailable`), the
             checkout could not be read (`checkout.lookup_failed`) or the
             cancel could not be written (`checkout.cancel_failed`); retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/public/checkout/{checkout_token}/shop-items:
+    put:
+      operationId: replacePublicCheckoutShopItems
+      summary: Replace the products of a public checkout
+      description: |
+        Replaces the product selection while the tickets are held and payment
+        is still pending setup. Each pickup session needs an entry ticket in
+        the cart. The checkout token authorizes the request. The answer is
+        never cached.
+      tags: [v1, public]
+      parameters:
+        - name: checkout_token
+          in: path
+          required: true
+          description: The opaque public token returned by checkout/start.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicCheckoutShopItemsRequest"
+      responses:
+        "200":
+          description: Current version, monetary totals and available stock.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicCheckoutShopItemsResponse"
+        "400":
+          description: The body must contain shop_items, age_confirmed and lines_version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Checkout token not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: |
+            Stale version (`checkout.shop_items_changed`), payment already
+            started (`checkout.payment_in_progress`), ticket hold expired
+            (`hold.expired`) or insufficient stock (`shop.out_of_stock`).
+            A stale version includes the current `details.lines_version` and
+            the editable `details.checkout_token`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: |
+            Product selection refused, including a pickup session without
+            an entry ticket in the cart (`checkout.shop_items_without_ticket`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Checkout token or IP rate limit exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The checkout could not be updated. Retry later.
           content:
             application/json:
               schema:
@@ -85528,6 +86553,174 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/sales.csv:
+    get:
+      operationId: getShopSalesCsv
+      summary: Download shop sales as CSV
+      description: |
+        Downloads paid, shipped and partially refunded shop orders, including
+        orders placed with tickets or added to a ticket order. Includes the
+        order number, whether it came from an event, fulfillment step,
+        product quantity, gross, refunded and net amounts, and currency.
+        Money is in major units. The export is limited to 50,000 rows.
+        Requires `shop.read` and access to the organization's shop orders.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: event_id
+          in: query
+          description: Restrict the export to orders picked up at sessions of this event.
+          schema: { type: string, format: uuid }
+        - name: fulfillment_step
+          in: query
+          description: "Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed."
+          schema: { type: string }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop sales attachment.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: Shop sales rows.
+        "400":
+          description: Invalid organization ID, event ID or fulfillment step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks shop.read or organization access.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found in the organization or the shop order module is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export could not be built.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/shop/sales.xlsx:
+    get:
+      operationId: getShopSalesXlsx
+      summary: Download shop sales as Excel
+      description: |
+        Downloads paid, shipped and partially refunded shop orders, including
+        orders placed with tickets or added to a ticket order. Includes the
+        order number, whether it came from an event, fulfillment step,
+        product quantity, gross, refunded and net amounts, and currency.
+        Money is in major units. The export is limited to 50,000 rows.
+        Requires `shop.read` and access to the organization's shop orders.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: event_id
+          in: query
+          description: Restrict the export to orders picked up at sessions of this event.
+          schema: { type: string, format: uuid }
+        - name: fulfillment_step
+          in: query
+          description: "Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed."
+          schema: { type: string }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop sales attachment.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: Shop sales rows.
+        "400":
+          description: Invalid organization ID, event ID or fulfillment step.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks shop.read or organization access.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found in the organization or the shop order module is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export could not be built.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/organizations/{org_id}/shop/orders:
     get:
       operationId: listShopOrders
@@ -86130,6 +87323,10 @@ paths:
         of the order's history (`events`), the outbox event
         `v1.shop.order.fulfillment_changed` (the delivery card in the delivery
         group is edited from it) and the audit event `v1.shop.order.fulfillment`.
+        A pickup order moves from `waiting` to `handed_over` or `failed`,
+        and from `failed` to `handed_over`. The latter is terminal and sets
+        status `shipped` without tracking or a shipment letter. A pickup
+        failure records reason `no_show` automatically.
         The history names the signed-in user (or `API key`) and the client from
         `X-Client-Channel` (`telegram_bot`, `event_center_web`, `admin_web`).
         Works in the shop mode `orders_only` too.
@@ -86167,7 +87364,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ShopOrder"
         "400":
-          description: "The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or `failed` has no reason (`shop.fulfillment_reason_required`)."
+          description: "The body is not valid JSON for this route (`shop.invalid_body`), `step` is not a delivery step (`shop.invalid_fulfillment_step`) or a shipping order's `failed` step has no reason (`shop.fulfillment_reason_required`)."
           content:
             application/json:
               schema:
@@ -86258,7 +87455,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`).
+          description: The order is not waiting for its payment, or the buyer has paid it already (`shop.order_not_cancellable`), or it belongs to a ticket cart (`shop.order_linked_to_tickets`).
           content:
             application/json:
               schema:
@@ -86413,7 +87610,7 @@ paths:
         more and pays the order like any other (409 `shop.out_of_stock`, with the short
         lines in the details, when the goods are still not free; 409
         `shop.payment_unconfirmed` when the payment is not `succeeded`).
-        `action: refund_and_cancel` returns the whole payment through the refund engine
+        `action: refund_and_cancel` returns the shop order amount through the refund engine
         (the same engine and rules as `.../refund`): the order ends `refunded` once the
         provider confirms, stays `manual_review` while the refund is pending, and stays
         for another try when it fails (the answer carries the refund and its state).
@@ -86426,8 +87623,10 @@ paths:
 
         The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
         Repeating it with the same key answers the first decision with `replayed: true`
-        and writes nothing; `refund_and_cancel` uses the key as the refund's key, so one
-        click can never return the money twice.
+        and writes nothing. For ticket cart shortages, `refund_and_cancel` always uses
+        `shortage:<shop_order_id>` instead of the supplied key. All administrators get
+        the same refund even after failure. The amount must cover the whole shop order
+        and excludes tickets. Other orders use the supplied key.
 
         Requires JWT or API key + the `shop.manage`, `refund.create` and `refund.approve` permissions and membership of the organization.
       tags: [v1]

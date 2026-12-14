@@ -19,7 +19,7 @@ INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created')
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -73,9 +73,9 @@ func (q *Queries) SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, h
 // ─────────────────────────────────────────────────────────────────────────────
 
 const listStalledHostedPaymentAttempts = `-- name: ListStalledHostedPaymentAttempts :many
-SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, pi.amount, pi.currency,
+SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, pi.amount, pi.shop_amount, pi.currency,
        cs.id, cs.channel_id, cs.checkout_token, cs.buyer_locale, cs.return_url,
-       o.id, o.buyer_email, o.buyer_name, o.buyer_phone, r.expires_at, e.name
+       o.id, o.buyer_email, o.buyer_name, o.buyer_phone, r.id, r.expires_at, e.name
   FROM payment_intents pi
   JOIN checkout_sessions cs ON cs.id = pi.checkout_session_id
   JOIN reservations r      ON r.id = cs.reservation_id
@@ -101,6 +101,7 @@ type StalledHostedPaymentAttemptRow struct {
 	Provider          string    `json:"provider"`
 	ProviderPaymentID string    `json:"provider_payment_id"`
 	Amount            int64     `json:"amount"`
+	ShopAmount        int64     `json:"shop_amount"`
 	Currency          string    `json:"currency"`
 	CheckoutSessionID uuid.UUID `json:"checkout_session_id"`
 	ChannelID         uuid.UUID `json:"channel_id"`
@@ -111,6 +112,7 @@ type StalledHostedPaymentAttemptRow struct {
 	BuyerEmail        *string   `json:"buyer_email"`
 	BuyerName         *string   `json:"buyer_name"`
 	BuyerPhone        *string   `json:"buyer_phone"`
+	ReservationID     uuid.UUID `json:"reservation_id"`
 	// HoldExpiresAt is the reservation's expiry: the payment window plus
 	// the grace (checkout/start sets both on the same transaction).
 	HoldExpiresAt time.Time `json:"hold_expires_at"`
@@ -135,9 +137,9 @@ func (q *Queries) ListStalledHostedPaymentAttempts(
 	for rows.Next() {
 		var r StalledHostedPaymentAttemptRow
 		if err := rows.Scan(
-			&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.Amount, &r.Currency,
+			&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.Amount, &r.ShopAmount, &r.Currency,
 			&r.CheckoutSessionID, &r.ChannelID, &r.CheckoutToken, &r.BuyerLocale, &r.ReturnURL,
-			&r.OrderID, &r.BuyerEmail, &r.BuyerName, &r.BuyerPhone, &r.HoldExpiresAt, &r.EventName,
+			&r.OrderID, &r.BuyerEmail, &r.BuyerName, &r.BuyerPhone, &r.ReservationID, &r.HoldExpiresAt, &r.EventName,
 		); err != nil {
 			return nil, err
 		}

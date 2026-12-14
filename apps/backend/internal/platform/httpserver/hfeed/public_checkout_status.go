@@ -33,6 +33,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
 )
@@ -312,18 +313,36 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 
 	expiresAtStr := reservation.ExpiresAt.UTC().Format(time.RFC3339)
 
+	subtotal, total := cs.Subtotal, cs.Total
+	if total != nil {
+		ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, h.checkoutQueries.DB(), cs)
+		if err != nil {
+			h.logger.Error("public_checkout_status: payable total lookup failed", "checkout_session_id", cs.ID, "error", err)
+			httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+				"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+			))
+			return
+		}
+		combined := ticketPart + shopPart
+		total = &combined
+		if subtotal != nil && shopPart > 0 {
+			combinedSubtotal := *subtotal + shopPart
+			subtotal = &combinedSubtotal
+		}
+	}
+
 	resp := checkoutStatusResponse{
 		Status:            publicStatus,
 		CheckoutToken:     checkoutToken,
 		CheckoutSessionID: cs.ID.String(),
 		OrderNumber:       orderNumber,
 		ExpiresAt:         &expiresAtStr,
-		Subtotal:          cs.Subtotal,
+		Subtotal:          subtotal,
 		Discount:          cs.Discount,
 		PlatformFee:       cs.PlatformFee,
 		ProviderFee:       cs.ProviderFee,
 		Tax:               cs.Tax,
-		Total:             cs.Total,
+		Total:             total,
 		Currency:          cs.Currency,
 		Items:             []checkoutStatusItemResponse{},
 		Tickets:           []checkoutStatusTicketResponse{},
@@ -333,7 +352,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 
 	resp.Event = h.checkoutEventBlock(ctx, reservation.SessionID)
 
-	if publicStatus == publicStatusPending && h.paymentWindow > 0 && cs.Total != nil && *cs.Total > 0 {
+	if publicStatus == publicStatusPending && h.paymentWindow > 0 && total != nil && *total > 0 {
 		payUntil := reservation.ExpiresAt.Add(-h.paymentGrace)
 		// A hold of the click on the short payment step: "Pay" is taken
 		// until the earlier of its page's expiry (page_expires_at) and the

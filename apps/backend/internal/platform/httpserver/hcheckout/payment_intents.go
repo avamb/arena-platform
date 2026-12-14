@@ -42,6 +42,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentreceipts"
@@ -617,6 +618,27 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if current.CheckoutSessionID != nil && (req.State == "succeeded" || req.State == "failed") {
+		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, current.State, req.State)
+		switch {
+		case errors.Is(decisionErr, errNotLinkedPurchase) && updated.State == current.State:
+			// Keep the ordinary transition and terminal guard below.
+		case errors.Is(decisionErr, errLinkedDecisionConflict), errors.Is(decisionErr, errNotLinkedPurchase):
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "check the linked purchase before deciding", r))
+			return
+		case decisionErr != nil:
+			h.logger.Error("linked purchase decision failed", slog.String("id", id.String()), slog.Any("error", decisionErr))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("payment_intent.transition_failed", "failed to transition payment intent", r))
+			return
+		default:
+			if changed && current.State == "manual_review" {
+				h.queueReceiptArchiveAfterTransition(ctx, "manual_review", updated)
+			}
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{"payment_intent": paymentIntentFromRow(updated)})
+			return
+		}
+	}
+
 	// Guard: reject transitions from terminal states.
 	if isTerminalPaymentIntentState(current.State) {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
@@ -665,8 +687,8 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	if h.shopPayments != nil && current.CheckoutSessionID == nil {
 		updated, err = h.transitionShopPayment(ctx, id, current, req)
 	} else {
-		updated, err = h.paymentIntentQueries.UpdatePaymentIntentState(ctx,
-			id, req.State,
+		updated, err = h.paymentIntentQueries.UpdatePaymentIntentStateGuarded(ctx,
+			id, current.State, req.State,
 			req.ScaRedirectURL, req.ClientSecret,
 			req.FailureCode, req.FailureMessage,
 			req.ProviderPaymentID,
@@ -675,7 +697,7 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("payment_intent.not_found", "payment intent not found", r))
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "payment state changed, reload before deciding", r))
 			return
 		}
 		h.logger.Error("payment_intent: transition failed",
@@ -1388,8 +1410,8 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		})
 		return
 	}
-	// parkCheckout: the checkout and the order follow the intent into
-	// manual_review (D2, D3). The amount guard alone parks only the intent.
+	// D2 and D3 also park the ticket checkout. For a linked shop payment,
+	// the checkout follows the intent into review for an amount mismatch too.
 	parkCheckout := false
 
 	// A paid event must name the amount arena asked for
@@ -1470,6 +1492,22 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	txQ := gen.New(tx)
+
+	// Serialize checkout events on the attempt before either the event row
+	// or a matched early refund can take a foreign-key lock on the intent.
+	var lockedIntent gen.PaymentIntentRow
+	// A zero-priced product can also be linked to a paid checkout: such a
+	// payment is rechecked after the lock too.
+	lockIntent := pi.ShopAmount > 0 || (paidEvent && pi.CheckoutSessionID != nil)
+	if pi.CheckoutSessionID != nil || pi.ShopAmount > 0 {
+		var err error
+		lockedIntent, err = txQ.GetPaymentIntentByIDForUpdate(ctx, pi.ID)
+		if err != nil {
+			h.logger.Error("webhook: lock checkout intent failed", slog.Any("error", err))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
+			return
+		}
+	}
 
 	// Step 0 (D2, money-checks 2026-12): was this payment refunded at the
 	// provider before its success reached arena? The refund event named the
@@ -1553,6 +1591,14 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.event_record_failed", "failed to record webhook event", r))
 		return
 	}
+	if lockIntent && (lockedIntent.State != currentState || parkedUntilOperator(lockedIntent)) {
+		// Reconciliation or holdclose may have confirmed a page closed after
+		// the initial read. Reclassify on redelivery instead of fulfilling
+		// with the stale open state after the stock could have been released.
+		h.logger.Warn("webhook: checkout payment intent changed before settlement", slog.String("payment_intent_id", pi.ID.String()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
+		return
+	}
 
 	// Step 2: Advance the state machine within the same transaction.
 	updated, stateErr := txQ.UpdatePaymentIntentState(ctx,
@@ -1575,8 +1621,37 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "failed to update payment intent state", r))
 		return
 	}
-	if parkCheckout && updated.State == "manual_review" && updated.CheckoutSessionID != nil {
-		if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID, derefStr(updated.FailureCode)); parkErr != nil {
+	linkedShop, linkedErr := h.hasLinkedShopPayment(ctx, tx, updated)
+	if linkedErr != nil {
+		h.logger.Error("webhook: check linked shop order", slog.Any("error", linkedErr))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"webhook.shop_order_failed", "failed to find the shop order of this payment", r))
+		return
+	}
+	outcome := ticketsUnchanged
+	if updated.State == "failed" {
+		outcome = ticketsFailed
+	}
+	reviewCheckout := updated.State == "manual_review" && (parkCheckout || linkedShop)
+	var lockedCheckout gen.CheckoutSessionRow
+	var lockedHold gen.HoldCheckoutRow
+	if updated.CheckoutSessionID != nil && (updated.State == "succeeded" || reviewCheckout) {
+		var lockErr error
+		lockedCheckout, lockErr = txQ.LockCheckoutSessionForPayment(ctx, *updated.CheckoutSessionID)
+		if lockErr == nil {
+			lockedHold, lockErr = txQ.LockHoldAfterCheckout(ctx, lockedCheckout.ReservationID)
+		}
+		if lockErr != nil {
+			h.logger.Error("webhook: lock checkout and reservation failed", slog.String("error", lockErr.Error()))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.checkout_completion_failed", "failed to lock the checkout and its reservation", r))
+			return
+		}
+	}
+	if reviewCheckout && updated.CheckoutSessionID != nil {
+		outcome = ticketsManualReview
+		if linkedShop && lockedCheckout.State == "completed" && completedByAnotherPayment(lockedCheckout, pi.ID) {
+			outcome = ticketsSecondPayment
+		} else if parkErr := parkPaidCheckoutForReviewTx(ctx, tx, *updated.CheckoutSessionID, derefStr(updated.FailureCode)); parkErr != nil {
 			h.logger.Error("webhook: parking the checkout of a payment for review failed; rolling back so the provider redelivers",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("error", parkErr.Error()),
@@ -1591,8 +1666,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// Step 2a: a payment intent without a checkout session may pay for a
 	// merchandise shop order (spec 47 section 3). The shop's writes run on
 	// THIS transaction, so the order is paid exactly when the intent is;
-	// a failure answers 500 and the provider redelivers. Ticket payments
-	// always carry a checkout session and never reach the shop.
+	// a failure answers 500 and the provider redelivers.
 	shopOrderHandled, shopErr := h.applyShopPayment(ctx, tx, pi.ID, updated, req)
 	if shopErr != nil {
 		h.logger.Error("webhook: shop order update failed; rolling back so the provider redelivers",
@@ -1648,9 +1722,10 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// an order superseded by the same buyer's new checkout whose hold is
 	// still active, which completes and is revived by the fulfilment tail.
 	checkoutCompleted := false
+	var late lateSettlement
 	if updated.State == "succeeded" && updated.CheckoutSessionID != nil {
 		csID := *updated.CheckoutSessionID
-		closed, closedErr := orderClosedForPayment(ctx, tx, txQ, csID)
+		closed, closedErr := orderClosedForPayment(ctx, txQ, lockedCheckout, lockedHold)
 		if closedErr != nil {
 			h.logger.Error("webhook: order state check before checkout completion failed",
 				slog.String("checkout_session_id", csID.String()),
@@ -1678,6 +1753,11 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					slog.String("checkout_session_id", csID.String()),
 					slog.String("error", curErr.Error()),
 				)
+				if linkedShop {
+					httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+						"webhook.checkout_completion_failed", "failed to reload the checkout session", r))
+					return
+				}
 			case cur.State == "completed" && completedByAnotherPayment(cur, pi.ID):
 				// A SECOND payment for one checkout (spec 65 §3.5): the buyer
 				// paid on two provider sessions of the same hold (an embedded
@@ -1698,6 +1778,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					return
 				}
 				updated = parked
+				outcome = ticketsSecondPayment
 				h.logger.Error("DOUBLE PAYMENT: a checkout was paid twice; the second payment is parked in manual_review for a manual refund",
 					slog.String("payment_intent_id", pi.ID.String()),
 					slog.String("checkout_session_id", csID.String()),
@@ -1724,8 +1805,15 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				if route.Event != nil {
 					paidAt = route.Event.PaidAt
 				}
-				late, lateErr := h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt)
+				var lateErr error
+				late, lateErr = h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt, linkedShop)
 				if lateErr != nil {
+					if linkedShop {
+						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
+						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+							"webhook.checkout_completion_failed", "failed to settle the late payment", r))
+						return
+					}
 					h.logger.Error("webhook: late payment handling failed; parking for manual review",
 						slog.String("checkout_session_id", csID.String()),
 						slog.String("error", lateErr.Error()),
@@ -1733,6 +1821,24 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				}
 				if late.handled {
 					checkoutCompleted = late.completed
+					switch late.outcome {
+					case latepayment.OutcomeReacquired:
+						outcome = ticketsReacquired
+					case latepayment.OutcomeOperatorReview:
+						outcome = ticketsLateNoProviderRefund
+					}
+					break
+				}
+				if linkedShop {
+					var parkErr error
+					updated, parkErr = parkUncompletedLinkedPaymentTx(ctx, tx, txQ, updated)
+					if parkErr != nil {
+						h.logger.Error("webhook: park linked checkout", slog.Any("error", parkErr))
+						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+							"webhook.state_update_failed", "failed to park the linked payment for review", r))
+						return
+					}
+					outcome = ticketsManualReview
 					break
 				}
 				if spErr := h.parkCheckoutForManualReview(ctx, tx, csID); spErr != nil {
@@ -1790,6 +1896,22 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 				"webhook.enqueue_failed", "failed to enqueue ticket issuance job", r,
 			))
+			return
+		}
+		if outcome != ticketsReacquired {
+			outcome = ticketsCompleted
+		}
+	}
+
+	if linkedShop {
+		if shopErr := h.applyLinkedShopTx(ctx, tx, updated, outcome, late); shopErr != nil {
+			h.logger.Error("webhook: linked shop settlement failed",
+				slog.String("payment_intent_id", pi.ID.String()),
+				slog.Any("error", shopErr),
+			)
+			h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"webhook.shop_order_failed", "failed to settle the linked shop order", r))
 			return
 		}
 	}
@@ -1893,10 +2015,8 @@ func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eve
 
 // orderClosedForPayment reports whether a succeeded payment must NOT complete
 // checkout csID because its order was already cancelled while the checkout
-// itself stayed open ('pricing_confirmed'). It locks the checkout row first
-// (the order buyer_cancel and hfeed's supersede take: checkout, then order),
-// so a concurrent cancel cannot slip in between this check and the
-// completion.
+// itself stayed open ('pricing_confirmed'). The caller holds the checkout
+// and reservation locks. The order stays locked through fulfilment.
 //
 // One cancelled order is still payable: the newest cancelled event says
 // ordering.ReasonSupersededByNewCheckout and the checkout's reservation is
@@ -1908,28 +2028,22 @@ func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eve
 // Every other state answers false and leaves the decision to the existing
 // completion logic. A read error is returned: the transaction is aborted and
 // the caller answers 500 so the provider redelivers.
-func orderClosedForPayment(ctx context.Context, tx pgx.Tx, txQ *gen.Queries, csID uuid.UUID) (bool, error) {
-	var state string
-	var reservationID uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT state, reservation_id FROM checkout_sessions WHERE id = $1 FOR UPDATE`, csID).
-		Scan(&state, &reservationID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lock checkout session: %w", err)
-	}
-	if state != "pricing_confirmed" {
-		return false, nil
-	}
-	ord, err := txQ.GetOrderByCheckoutSession(ctx, csID)
+func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow) (bool, error) {
+	ord, err := txQ.GetOrderByCheckoutSession(ctx, cs.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("order lookup: %w", err)
 	}
-	if ord.Status != ordering.StatusCancelled {
+	ord, err = txQ.LockOrderForUpdate(ctx, ord.ID, ord.OrgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock order: %w", err)
+	}
+	if cs.State != "pricing_confirmed" || ord.Status != ordering.StatusCancelled {
 		return false, nil
 	}
 	events, err := txQ.ListOrderEventsByOrder(ctx, ord.ID)
@@ -1939,17 +2053,9 @@ func orderClosedForPayment(ctx context.Context, tx pgx.Tx, txQ *gen.Queries, csI
 	if ordering.LastCancelReason(events) != ordering.ReasonSupersededByNewCheckout {
 		return true, nil
 	}
-	var resState string
-	err = tx.QueryRow(ctx, `SELECT state FROM reservations WHERE id = $1`, reservationID).Scan(&resState)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("reservation lookup: %w", err)
-	}
 	// A live hold is 'draft' (a widget hold never leaves it before the sale)
 	// or 'active' — the same pair every hold query treats as live.
-	return resState != "draft" && resState != "active", nil
+	return hold.State != "draft" && hold.State != "active", nil
 }
 
 // parkCheckoutForManualReview moves a checkout session (and its order, when

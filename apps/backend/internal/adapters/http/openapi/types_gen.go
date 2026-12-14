@@ -20,6 +20,7 @@ const (
 const (
 	AdminAddMemberRequestRoleAgent                     AdminAddMemberRequestRole = "agent"
 	AdminAddMemberRequestRoleExternalTicketingOperator AdminAddMemberRequestRole = "external_ticketing_operator"
+	AdminAddMemberRequestRoleHandover                  AdminAddMemberRequestRole = "handover"
 	AdminAddMemberRequestRoleNetworkOperator           AdminAddMemberRequestRole = "network_operator"
 	AdminAddMemberRequestRoleOrgAdmin                  AdminAddMemberRequestRole = "org_admin"
 	AdminAddMemberRequestRoleOrganizer                 AdminAddMemberRequestRole = "organizer"
@@ -31,6 +32,7 @@ const (
 const (
 	AdminChangeMemberRoleRequestRoleAgent                     AdminChangeMemberRoleRequestRole = "agent"
 	AdminChangeMemberRoleRequestRoleExternalTicketingOperator AdminChangeMemberRoleRequestRole = "external_ticketing_operator"
+	AdminChangeMemberRoleRequestRoleHandover                  AdminChangeMemberRoleRequestRole = "handover"
 	AdminChangeMemberRoleRequestRoleNetworkOperator           AdminChangeMemberRoleRequestRole = "network_operator"
 	AdminChangeMemberRoleRequestRoleOrgAdmin                  AdminChangeMemberRoleRequestRole = "org_admin"
 	AdminChangeMemberRoleRequestRoleOrganizer                 AdminChangeMemberRoleRequestRole = "organizer"
@@ -482,6 +484,7 @@ const (
 const (
 	GrantMembershipRequestRoleAgent                     GrantMembershipRequestRole = "agent"
 	GrantMembershipRequestRoleExternalTicketingOperator GrantMembershipRequestRole = "external_ticketing_operator"
+	GrantMembershipRequestRoleHandover                  GrantMembershipRequestRole = "handover"
 	GrantMembershipRequestRoleNetworkOperator           GrantMembershipRequestRole = "network_operator"
 	GrantMembershipRequestRoleOrganizer                 GrantMembershipRequestRole = "organizer"
 	GrantMembershipRequestRolePlatformOperator          GrantMembershipRequestRole = "platform_operator"
@@ -523,6 +526,7 @@ const (
 const (
 	MembershipItemRoleAgent                     MembershipItemRole = "agent"
 	MembershipItemRoleExternalTicketingOperator MembershipItemRole = "external_ticketing_operator"
+	MembershipItemRoleHandover                  MembershipItemRole = "handover"
 	MembershipItemRoleNetworkOperator           MembershipItemRole = "network_operator"
 	MembershipItemRoleOrgAdmin                  MembershipItemRole = "org_admin"
 	MembershipItemRoleOrganizer                 MembershipItemRole = "organizer"
@@ -736,6 +740,7 @@ const (
 const (
 	Agent                     RevokeMembershipRequestRole = "agent"
 	ExternalTicketingOperator RevokeMembershipRequestRole = "external_ticketing_operator"
+	Handover                  RevokeMembershipRequestRole = "handover"
 	NetworkOperator           RevokeMembershipRequestRole = "network_operator"
 	OrgAdmin                  RevokeMembershipRequestRole = "org_admin"
 	Organizer                 RevokeMembershipRequestRole = "organizer"
@@ -776,6 +781,12 @@ const (
 const (
 	SeatingSchemaResponseAdmissionModeAssignedSeats SeatingSchemaResponseAdmissionMode = "assigned_seats"
 	SeatingSchemaResponseAdmissionModeHybrid        SeatingSchemaResponseAdmissionMode = "hybrid"
+)
+
+// Defines values for SessionHandoverEntrySource.
+const (
+	SessionHandoverEntrySourceGoodsTicket SessionHandoverEntrySource = "goods_ticket"
+	SessionHandoverEntrySourceShopOrder   SessionHandoverEntrySource = "shop_order"
 )
 
 // Defines values for SessionItemAdmissionMode.
@@ -1107,6 +1118,18 @@ const (
 	GetSessionMACSExportParamsTicketsValid   GetSessionMACSExportParamsTickets = "valid"
 )
 
+// Defines values for MarkSessionHandoverParamsSource.
+const (
+	MarkSessionHandoverParamsSourceGoodsTicket MarkSessionHandoverParamsSource = "goods_ticket"
+	MarkSessionHandoverParamsSourceShopOrder   MarkSessionHandoverParamsSource = "shop_order"
+)
+
+// Defines values for UnmarkSessionHandoverParamsSource.
+const (
+	UnmarkSessionHandoverParamsSourceGoodsTicket UnmarkSessionHandoverParamsSource = "goods_ticket"
+	UnmarkSessionHandoverParamsSourceShopOrder   UnmarkSessionHandoverParamsSource = "shop_order"
+)
+
 // Defines values for ListShopSalesParamsStatus.
 const (
 	ShopSaleFilterActive   ListShopSalesParamsStatus = "active"
@@ -1150,24 +1173,24 @@ type AdminAddMemberRequest struct {
 	// LastName Optional family name, stored only when email creates a new user.
 	LastName *string `json:"last_name,omitempty"`
 
-	// Role Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+	// Role Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
 	Role AdminAddMemberRequestRole `json:"role"`
 
 	// UserId UUIDv7 primary key of the existing user to add. Mutually exclusive with email.
 	UserId *openapi_types.UUID `json:"user_id,omitempty"`
 }
 
-// AdminAddMemberRequestRole Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+// AdminAddMemberRequestRole Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
 type AdminAddMemberRequestRole string
 
 // AdminChangeMemberRoleRequest Request body for PATCH /v1/admin/organizations/{org_id}/members/{membership_id}
 // (feature #234). Only the role field is mutable; identity is fixed by the path.
 type AdminChangeMemberRoleRequest struct {
-	// Role New role to assign to the membership. org_admin is the organization owner.
+	// Role New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
 	Role AdminChangeMemberRoleRequestRole `json:"role"`
 }
 
-// AdminChangeMemberRoleRequestRole New role to assign to the membership. org_admin is the organization owner.
+// AdminChangeMemberRoleRequestRole New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
 type AdminChangeMemberRoleRequestRole string
 
 // AdminCreateUserRequest SuperAdmin provisioning request. Global platform roles
@@ -12898,7 +12921,7 @@ type MembershipItem struct {
 	// OrgId UUIDv7 primary key of the organization the role is scoped to.
 	OrgId openapi_types.UUID `json:"org_id"`
 
-	// Role Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+	// Role Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
 	Role MembershipItemRole `json:"role"`
 
 	// Status Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
@@ -12908,7 +12931,7 @@ type MembershipItem struct {
 	UserId openapi_types.UUID `json:"user_id"`
 }
 
-// MembershipItemRole Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+// MembershipItemRole Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
 type MembershipItemRole string
 
 // MembershipItemStatus Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
@@ -13176,6 +13199,9 @@ type MyTicketsOrder struct {
 	// SessionCancelled True when the session's date was cancelled.
 	SessionCancelled bool `json:"session_cancelled"`
 
+	// ShopTopupAvailable Whether the order offers products for pickup at its session.
+	ShopTopupAvailable *bool `json:"shop_topup_available,omitempty"`
+
 	// Status The public order status, `paid`, `refunded` or `cancelled` (same words as the order status route).
 	Status string `json:"status"`
 
@@ -13241,6 +13267,57 @@ type MyTicketsTicket struct {
 
 	// TierName Name of the ticket category.
 	TierName *string `json:"tier_name"`
+}
+
+// MyTicketsTopUpCatalog Products available for the ticket order.
+type MyTicketsTopUpCatalog struct {
+	// AgeGateMinAge Minimum age when the buyer must confirm their age.
+	AgeGateMinAge *int `json:"age_gate_min_age,omitempty"`
+
+	// Currency ISO 4217 currency code.
+	Currency string `json:"currency"`
+
+	// Offers Available product variants.
+	Offers []MyTicketsTopUpOffer `json:"offers"`
+}
+
+// MyTicketsTopUpOffer One product variant available for pickup at the ticket session.
+type MyTicketsTopUpOffer struct {
+	// MaxPerProduct Maximum total quantity across the variants of this product.
+	MaxPerProduct int `json:"max_per_product"`
+
+	// MaxQty Quantity available for this variant in the order.
+	MaxQty int `json:"max_qty"`
+
+	// PriceMinor Current unit price in the smallest currency unit.
+	PriceMinor int64 `json:"price_minor"`
+
+	// ProductId The product ID shared by its variants.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// ProductTitle The product name.
+	ProductTitle string `json:"product_title"`
+
+	// VariantId The product variant to send in the selection.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// VariantTitle The variant name.
+	VariantTitle string `json:"variant_title"`
+}
+
+// MyTicketsTopUpRequest Product selection for the ticket order.
+type MyTicketsTopUpRequest struct {
+	// AgeConfirmed Whether the buyer confirmed the minimum age.
+	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
+
+	// ExpectedSubtotalMinor Product subtotal the buyer confirmed in the smallest currency unit.
+	ExpectedSubtotalMinor int64 `json:"expected_subtotal_minor"`
+
+	// Items Selected product variants and quantities.
+	Items []ShopCheckoutLine `json:"items"`
+
+	// ReturnUrl My Tickets page to return to after hosted payment.
+	ReturnUrl *string `json:"return_url,omitempty"`
 }
 
 // NetworkAgentsListResponse defines model for NetworkAgentsListResponse.
@@ -17362,6 +17439,99 @@ type PublicCheckoutConsent struct {
 	Locale *string `json:"locale,omitempty"`
 }
 
+// PublicCheckoutShopItem A product to pick up at a session with an entry ticket in the cart.
+type PublicCheckoutShopItem struct {
+	// Qty Number of units of the variant.
+	Qty int `json:"qty"`
+
+	// SessionId ID of the pickup session.
+	SessionId openapi_types.UUID `json:"session_id"`
+
+	// VariantId ID of a product variant offered for the session.
+	VariantId openapi_types.UUID `json:"variant_id"`
+}
+
+// PublicCheckoutShopItemsRequest defines model for PublicCheckoutShopItemsRequest.
+type PublicCheckoutShopItemsRequest struct {
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed bool `json:"age_confirmed"`
+
+	// LinesVersion Product selection version seen by the client. The initial version is zero.
+	LinesVersion int64 `json:"lines_version"`
+
+	// ShopItems Complete product selection. Send an empty array to remove all products.
+	ShopItems []PublicCheckoutShopItem `json:"shop_items"`
+}
+
+// PublicCheckoutShopItemsResponse defines model for PublicCheckoutShopItemsResponse.
+type PublicCheckoutShopItemsResponse struct {
+	// LinesVersion Current product selection version to send on the next replacement.
+	LinesVersion int64 `json:"lines_version"`
+
+	// Pricing Stored pricing breakdown for the tickets in minor units.
+	Pricing PricingBreakdownItem `json:"pricing"`
+
+	// Shop Product availability and combined total including tickets.
+	Shop PublicCheckoutShopPricing `json:"shop"`
+}
+
+// PublicCheckoutShopPricing defines model for PublicCheckoutShopPricing.
+type PublicCheckoutShopPricing struct {
+	// AgeGateMinAge Minimum buyer age in years when the shop requires age confirmation.
+	AgeGateMinAge *int `json:"age_gate_min_age,omitempty"`
+
+	// Currency ISO 4217 currency of the cart.
+	Currency string `json:"currency"`
+
+	// ShopTotal Product total in minor units.
+	ShopTotal int64 `json:"shop_total"`
+
+	// Stock Available stock of the selected product variants.
+	Stock []struct {
+		// Available Units available for other holds, capped at 10.
+		Available int `json:"available"`
+
+		// VariantId ID of the product variant.
+		VariantId openapi_types.UUID `json:"variant_id"`
+	} `json:"stock"`
+
+	// TicketTotal Ticket total including discounts and fees, in minor units.
+	TicketTotal int64 `json:"ticket_total"`
+
+	// Total Combined total in minor units.
+	Total int64 `json:"total"`
+}
+
+// PublicCheckoutStartShopPricing defines model for PublicCheckoutStartShopPricing.
+type PublicCheckoutStartShopPricing struct {
+	// AgeGateMinAge Minimum buyer age in years when the shop requires age confirmation.
+	AgeGateMinAge *int `json:"age_gate_min_age,omitempty"`
+
+	// Currency ISO 4217 currency of the cart.
+	Currency string `json:"currency"`
+
+	// LinesVersion Current product selection version to send on the next replacement.
+	LinesVersion int64 `json:"lines_version"`
+
+	// ShopTotal Product total in minor units.
+	ShopTotal int64 `json:"shop_total"`
+
+	// Stock Available stock of the selected product variants.
+	Stock []struct {
+		// Available Units available for other holds, capped at 10.
+		Available int `json:"available"`
+
+		// VariantId ID of the product variant.
+		VariantId openapi_types.UUID `json:"variant_id"`
+	} `json:"stock"`
+
+	// TicketTotal Ticket total including discounts and fees, in minor units.
+	TicketTotal int64 `json:"ticket_total"`
+
+	// Total Combined total in minor units.
+	Total int64 `json:"total"`
+}
+
 // PublicEventMaterials The materials of an event's page (task 1-2c), the same block on the
 // hosted page (`GET /v1/public/pages/{org_slug}/{event_slug}`) and on
 // the widget feed (`GET /v1/public/feeds/{feed_token}/events/{event_id}`).
@@ -17435,6 +17605,9 @@ type PublicFeedCheckoutQuoteRequest struct {
 	// 64 characters sends no event and never fails the quote.
 	AddToCartId *string `json:"add_to_cart_id,omitempty"`
 
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
+
 	// BuyerContext The browser's tracking context, the object `checkout/start` takes,
 	// optional. Only when its `tracking_consent` is true (with
 	// `tracking_consent_text_version`) and `add_to_cart_id` is usable
@@ -17450,8 +17623,14 @@ type PublicFeedCheckoutQuoteRequest struct {
 	// Any other value queues nothing and never fails the quote.
 	CartEvent *string `json:"cart_event,omitempty"`
 
+	// CheckoutToken Key of an existing editable checkout. Send with session_id to read the saved cart snapshot.
+	CheckoutToken *string `json:"checkout_token,omitempty"`
+
 	// GaItems GA items for GA or hybrid sessions.
 	GaItems *[]PublicGAItem `json:"ga_items,omitempty"`
+
+	// HoldToken Key of the live seat hold for a quote with products. Omit seats to quote all seats of the hold.
+	HoldToken *string `json:"hold_token,omitempty"`
 
 	// MarketingConsent The buyer's marketing consent tick (spec 51-1). Ticked, it may
 	// earn the organizer's reward code; the one-use-per-buyer cap is
@@ -17473,10 +17652,19 @@ type PublicFeedCheckoutQuoteRequest struct {
 
 	// SessionId UUID of the event session the cart belongs to.
 	SessionId openapi_types.UUID `json:"session_id"`
+
+	// ShopItems Optional products to price with entry tickets for the same session.
+	ShopItems *[]PublicCheckoutShopItem `json:"shop_items,omitempty"`
 }
 
 // PublicFeedCheckoutQuoteResponse The priced cart. Nothing was held, reserved or created.
 type PublicFeedCheckoutQuoteResponse struct {
+	// CheckoutToken Token of the existing editable checkout when the request reads its saved cart.
+	CheckoutToken *string `json:"checkout_token,omitempty"`
+
+	// LinesVersion Current product selection version when the request reads an existing editable checkout.
+	LinesVersion *int64 `json:"lines_version,omitempty"`
+
 	// MarketingDiscountApplied True when the cart's discount is the reward for the marketing
 	// consent tick (it won over any typed code, which is then not
 	// applied: `promo_applied` is false).
@@ -17491,10 +17679,16 @@ type PublicFeedCheckoutQuoteResponse struct {
 	// discount in `pricing` is above zero. A code that fits the cart but
 	// changes nothing (free tickets) answers false.
 	PromoApplied bool `json:"promo_applied"`
+
+	// Shop The combined total and product availability when the buyer selected products.
+	Shop *PublicCheckoutShopPricing `json:"shop,omitempty"`
 }
 
 // PublicFeedCheckoutStartRequest defines model for PublicFeedCheckoutStartRequest.
 type PublicFeedCheckoutStartRequest struct {
+	// AgeConfirmed Whether the buyer confirmed that they meet the shop's minimum age.
+	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
+
 	// Attribution The sales link and utm labels that brought the buyer (spec 43),
 	// optional. The server cleans it and, when `ref` is the code of a
 	// sales link of this organization, attributes the order to that
@@ -17639,6 +17833,9 @@ type PublicFeedCheckoutStartRequest struct {
 	// SessionId UUID of the event session to check out.
 	SessionId openapi_types.UUID `json:"session_id"`
 
+	// ShopItems Optional products to hold with entry tickets for the same session.
+	ShopItems *[]PublicCheckoutShopItem `json:"shop_items,omitempty"`
+
 	// TierId Deprecated: use ga_items instead.
 	TierId *openapi_types.UUID `json:"tier_id,omitempty"`
 
@@ -17730,8 +17927,11 @@ type PublicFeedCheckoutStartResponse struct {
 	// returned `checkout_token`.
 	//
 	// An empty string also when the payment is embedded (`payment` is
-	// set, spec 65): the buyer pays on this page and does not leave it.
+	// set, spec 65) or the combined cart is awaiting payment setup.
 	RedirectUrl string `json:"redirect_url"`
+
+	// Shop The combined total, product availability and version when the buyer selected products.
+	Shop *PublicCheckoutStartShopPricing `json:"shop,omitempty"`
 }
 
 // PublicFeedRemovedEvent An event that left a public feed token's list (spec 62 §6.1, item P-6).
@@ -22095,6 +22295,81 @@ type SessionExternalSaleInput struct {
 	Url string `json:"url"`
 }
 
+// SessionHandoverChange Result of marking or unmarking a pickup target.
+type SessionHandoverChange struct {
+	// Changed True when the pickup mark changed.
+	Changed bool `json:"changed"`
+}
+
+// SessionHandoverEntry A product line or product ticket for pickup.
+type SessionHandoverEntry struct {
+	// BuyerEmail Buyer e-mail when recorded.
+	BuyerEmail string `json:"buyer_email"`
+
+	// BuyerName Buyer name when recorded.
+	BuyerName string `json:"buyer_name"`
+
+	// BuyerPhone Buyer phone when recorded and visible.
+	BuyerPhone *string `json:"buyer_phone"`
+
+	// FulfillmentStep Current pickup step.
+	FulfillmentStep string `json:"fulfillment_step"`
+
+	// HandedAt Time of collection when recorded.
+	HandedAt *time.Time `json:"handed_at"`
+
+	// HandedBy ID of the user who recorded collection when available.
+	HandedBy *openapi_types.UUID `json:"handed_by"`
+
+	// HandedByName Name of the user who recorded collection when available.
+	HandedByName *string `json:"handed_by_name"`
+
+	// HandedOver Whether the product has been collected.
+	HandedOver bool `json:"handed_over"`
+
+	// LineId ID of the product line or product ticket.
+	LineId openapi_types.UUID `json:"line_id"`
+
+	// OrderNumber Order number when the product has an order.
+	OrderNumber *int64 `json:"order_number"`
+
+	// ProductName Name of the product or ticket category.
+	ProductName string `json:"product_name"`
+
+	// Quantity Number of units in this row.
+	Quantity int32 `json:"quantity"`
+
+	// Source Where the product comes from.
+	Source SessionHandoverEntrySource `json:"source"`
+
+	// TargetId ID used to mark or unmark the pickup.
+	TargetId openapi_types.UUID `json:"target_id"`
+
+	// VariantName Product variant when present.
+	VariantName string `json:"variant_name"`
+}
+
+// SessionHandoverEntrySource Where the product comes from.
+type SessionHandoverEntrySource string
+
+// SessionHandoverList One page of the session pickup list.
+type SessionHandoverList struct {
+	// Items Products in this pickup list page.
+	Items []SessionHandoverEntry `json:"items"`
+}
+
+// SessionHandoverSearch Search criteria for the session pickup list.
+type SessionHandoverSearch struct {
+	// Query Buyer name, buyer e-mail or order number.
+	Query *string `json:"query,omitempty"`
+}
+
+// SessionHandoverUnmark Reason to remove an existing pickup mark.
+type SessionHandoverUnmark struct {
+	// Reason Reason recorded in the journal.
+	Reason string `json:"reason"`
+}
+
 // SessionItem A single dated session (time slot) of an event at a venue. Since
 // Wave 4 (AB-36/AB-38) the session — not the event — owns the venue,
 // the seating bind and the currency, matching the Bil24 ActionEvent
@@ -22932,7 +23207,7 @@ type ShopCheckoutResponse struct {
 	// Currency ISO 4217 code.
 	Currency string `json:"currency"`
 
-	// DeliveryKind `shipping` when the order holds a physical product, `none` for digital products and services only.
+	// DeliveryKind `shipping` for delivery of physical products, `pickup` at a ticket session, or `none` for digital products and services only.
 	DeliveryKind string `json:"delivery_kind"`
 
 	// Discount What a personal code took off the goods, minor units; 0 without a code. The total is subtotal - discount + shipping_fee.
@@ -22947,13 +23222,13 @@ type ShopCheckoutResponse struct {
 	// OrderToken The buyer's handle on the order (for GET /v1/public/shop/checkout/{order_token}).
 	OrderToken string `json:"order_token"`
 
-	// PaymentUrl Provider-hosted payment page; empty for an order that cost nothing.
+	// PaymentUrl The provider-hosted page when the buyer can pay.
 	PaymentUrl string `json:"payment_url"`
 
 	// ShippingFee Delivery fee, minor units.
 	ShippingFee int64 `json:"shipping_fee"`
 
-	// Status `pending`, or `paid` for an order that cost nothing.
+	// Status Public payment status at the time the checkout answers.
 	Status string `json:"status"`
 
 	// Subtotal Sum of the lines, minor units.
@@ -23034,13 +23309,13 @@ type ShopFulfillmentRequest struct {
 	// Note A free remark for the history, up to 2000 characters.
 	Note *string `json:"note,omitempty"`
 
-	// Reason Why the delivery failed, required with `failed` (up to 500 characters).
+	// Reason Why the courier delivery failed, required with `failed` (up to 500 characters). A pickup failure always records `no_show`.
 	Reason *string `json:"reason,omitempty"`
 
-	// Step `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). The current step again changes nothing.
+	// Step For shipping, `packed`, `handed_over`, `delivered` or `failed`. From `waiting`: `packed`, `handed_over` or `failed`; from `packed`: `handed_over` or `failed`; from `handed_over`: `delivered` or `failed`; from `failed`: `handed_over` (another try). For pickup, `handed_over` or `failed` from `waiting`, and `handed_over` from `failed`. Pickup ends at `handed_over`. Repeating the current step is a no-op, except for updating courier tracking.
 	Step string `json:"step"`
 
-	// Tracking The shipment number of `handed_over`, up to 2000 characters; absent or null keeps the stored one. `handed_over` again with another number only stores it.
+	// Tracking The shipment number of `handed_over`, up to 2000 characters. For shipping, absent or null keeps the stored number, and repeating `handed_over` can update it. Pickup ignores tracking.
 	Tracking *string `json:"tracking"`
 }
 
@@ -23079,6 +23354,9 @@ type ShopImageAddRequest struct {
 
 // ShopOrder A shop order. total = subtotal - discount + shipping_fee.
 type ShopOrder struct {
+	// AllowedFulfillmentSteps Next steps for a pickup order. An empty list means no step is available. Additional checks such as a refund hold still apply when setting a step. Only pickup orders include this field.
+	AllowedFulfillmentSteps *[]string `json:"allowed_fulfillment_steps,omitempty"`
+
 	// Buyer Who paid.
 	Buyer ShopBuyer `json:"buyer"`
 
@@ -23115,7 +23393,7 @@ type ShopOrder struct {
 	// ExternalRef Order number in the system the order was imported from.
 	ExternalRef *string `json:"external_ref"`
 
-	// FulfillmentStep The delivery step, apart from the money status (spec 61 section 7b): `waiting` (paid, waits for packing), `packed`, `handed_over` (shipped: `shipped_at`, `tracking_note`), `delivered` or `failed` (not delivered; it may be handed over again). Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`.
+	// FulfillmentStep The delivery or pickup step, apart from the money status. For shipping, `waiting`, `packed`, `handed_over`, `delivered` or `failed`. For pickup, `waiting`, `handed_over` or `failed`. Null for an order that is not paid yet or has nothing to ship (`delivery_kind` `none`). A refund does not change it. Set it with `POST .../shop/orders/{order_id}/fulfillment`.
 	FulfillmentStep *string `json:"fulfillment_step"`
 
 	// Id The order.
@@ -23802,7 +24080,7 @@ type ShopResendEmailResponse struct {
 
 // ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock`.
 type ShopResolveRequest struct {
-	// Action `fulfil`: the goods are there again; the stock is checked once more and the order is paid like any other (taken off the shelf, `v1.shop.order.paid`, the buyer's "received" letter), ready to ship. `refund_and_cancel`: the goods will not come; the whole payment goes back through the refund engine and the order ends `refunded` as soon as the provider confirms it (it stays `manual_review` while the refund is pending, and stays there for another try if the refund fails).
+	// Action `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success.
 	Action string `json:"action"`
 }
 
@@ -28920,6 +29198,36 @@ type GetSessionMACSExportParamsDownload string
 // GetSessionMACSExportParamsTickets defines parameters for GetSessionMACSExport.
 type GetSessionMACSExportParamsTickets string
 
+// ListSessionHandoversParams defines parameters for ListSessionHandovers.
+type ListSessionHandoversParams struct {
+	// Limit Maximum rows in the result.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of rows to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// ExportSessionHandoversXlsxParams defines parameters for ExportSessionHandoversXlsx.
+type ExportSessionHandoversXlsxParams struct {
+	// Query Search by buyer name, buyer e-mail or order number.
+	Query *string `form:"query,omitempty" json:"query,omitempty"`
+}
+
+// SearchSessionHandoversParams defines parameters for SearchSessionHandovers.
+type SearchSessionHandoversParams struct {
+	// Limit Maximum rows in the result.
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset Number of rows to skip.
+	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// MarkSessionHandoverParamsSource defines parameters for MarkSessionHandover.
+type MarkSessionHandoverParamsSource string
+
+// UnmarkSessionHandoverParamsSource defines parameters for UnmarkSessionHandover.
+type UnmarkSessionHandoverParamsSource string
+
 // DeleteTicketTierParams defines parameters for DeleteTicketTier.
 type DeleteTicketTierParams struct {
 	// EmptyOnly Require the category to have no places and no incoming or outgoing category chain link.
@@ -29511,6 +29819,30 @@ type ListShopSalesParams struct {
 // ListShopSalesParamsStatus defines parameters for ListShopSales.
 type ListShopSalesParamsStatus string
 
+// GetShopSalesCsvParams defines parameters for GetShopSalesCsv.
+type GetShopSalesCsvParams struct {
+	// EventId Restrict the export to orders picked up at sessions of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+
+	// FulfillmentStep Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed.
+	FulfillmentStep *string `form:"fulfillment_step,omitempty" json:"fulfillment_step,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetShopSalesXlsxParams defines parameters for GetShopSalesXlsx.
+type GetShopSalesXlsxParams struct {
+	// EventId Restrict the export to orders picked up at sessions of this event.
+	EventId *openapi_types.UUID `form:"event_id,omitempty" json:"event_id,omitempty"`
+
+	// FulfillmentStep Restrict the export to this fulfillment step: waiting, packed, handed_over, delivered or failed.
+	FulfillmentStep *string `form:"fulfillment_step,omitempty" json:"fulfillment_step,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdSummaryParams defines parameters for GetV1OrganizationsOrgIdSummary.
 type GetV1OrganizationsOrgIdSummaryParams struct {
 	// From First day included, `YYYY-MM-DD` (UTC), or an RFC 3339 time. Sessions starting earlier are left out.
@@ -29746,6 +30078,18 @@ type ListPublicMyTicketsOrdersParams struct {
 	Page *int `form:"page,omitempty" json:"page,omitempty"`
 
 	// Authorization `Bearer <session token>` from the exchange.
+	Authorization string `json:"Authorization"`
+}
+
+// GetPublicMyTicketsTopUpParams defines parameters for GetPublicMyTicketsTopUp.
+type GetPublicMyTicketsTopUpParams struct {
+	// Authorization My Tickets bearer token from the session exchange.
+	Authorization string `json:"Authorization"`
+}
+
+// CreatePublicMyTicketsTopUpParams defines parameters for CreatePublicMyTicketsTopUp.
+type CreatePublicMyTicketsTopUpParams struct {
+	// Authorization My Tickets bearer token from the session exchange.
 	Authorization string `json:"Authorization"`
 }
 
@@ -30450,6 +30794,12 @@ type BindSessionSeatingJSONRequestBody = BindSessionSeatingRequest
 // PatchSessionSeatsJSONRequestBody defines body for PatchSessionSeats for application/json ContentType.
 type PatchSessionSeatsJSONRequestBody = PatchSessionSeatsRequest
 
+// SearchSessionHandoversJSONRequestBody defines body for SearchSessionHandovers for application/json ContentType.
+type SearchSessionHandoversJSONRequestBody = SessionHandoverSearch
+
+// UnmarkSessionHandoverJSONRequestBody defines body for UnmarkSessionHandover for application/json ContentType.
+type UnmarkSessionHandoverJSONRequestBody = SessionHandoverUnmark
+
 // InitInventoryJSONRequestBody defines body for InitInventory for application/json ContentType.
 type InitInventoryJSONRequestBody = InitInventoryRequest
 
@@ -30753,6 +31103,9 @@ type UpdatePublicCheckoutTrackingConsentJSONRequestBody = TrackingConsent
 // SubscribePublicCheckoutMarketingJSONRequestBody defines body for SubscribePublicCheckoutMarketing for application/json ContentType.
 type SubscribePublicCheckoutMarketingJSONRequestBody = CheckoutMarketingRequest
 
+// ReplacePublicCheckoutShopItemsJSONRequestBody defines body for ReplacePublicCheckoutShopItems for application/json ContentType.
+type ReplacePublicCheckoutShopItemsJSONRequestBody = PublicCheckoutShopItemsRequest
+
 // QuotePublicFeedCheckoutJSONRequestBody defines body for QuotePublicFeedCheckout for application/json ContentType.
 type QuotePublicFeedCheckoutJSONRequestBody = PublicFeedCheckoutQuoteRequest
 
@@ -30785,6 +31138,9 @@ type PostPublicFunnelJSONRequestBody = SalesFunnelRequest
 
 // RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody defines body for RequestPublicMyTicketsLinkAllOrganizers for application/json ContentType.
 type RequestPublicMyTicketsLinkAllOrganizersJSONRequestBody = MyTicketsGeneralLinkRequest
+
+// CreatePublicMyTicketsTopUpJSONRequestBody defines body for CreatePublicMyTicketsTopUp for application/json ContentType.
+type CreatePublicMyTicketsTopUpJSONRequestBody = MyTicketsTopUpRequest
 
 // ExchangePublicMyTicketsLinkJSONRequestBody defines body for ExchangePublicMyTicketsLink for application/json ContentType.
 type ExchangePublicMyTicketsLinkJSONRequestBody = MyTicketsExchangeRequest

@@ -6348,6 +6348,27 @@ other = "🚚 Sin envío"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Recogida"
 
+["bot.sh.shortage_help"]
+other = "<b>¿Qué hay aquí?</b> El comprador ya pagó, pero faltaban productos. Si vuelves a tener existencias, confirma la entrega. Si no, devuelve solo el importe de los productos. Las entradas seguirán siendo válidas."
+
+["bot.sh.shortage_refund"]
+other = "Reembolsar los productos"
+
+["bot.sh.shortage_fulfil"]
+other = "Pagado, listo para recoger"
+
+["bot.sh.pickup_collect"]
+other = "Marcar como recogido"
+
+["bot.sh.pickup_collected"]
+other = "El comprador recogió el pedido."
+
+["bot.sh.pickup_missed"]
+other = "El comprador no recogió el pedido."
+
+["bot.sh.pickup_letter"]
+other = "Correo de pedido recogido"
+
 ["bot.sh.delivery_hidden"]
 other = "🚚 La dirección de envío solo se muestra en el chat privado con el bot."
 
@@ -8178,6 +8199,72 @@ other = "Las categorías de una fecha han cambiado. Elige el acceso otra vez."
 
 ["bot.scan.err_invalid"]
 other = "El servidor no aceptó este límite de acceso. Puede que el plano de la sala haya cambiado. Elige el acceso otra vez."
+
+["bot.handover.title"]
+other = "Entrega de productos"
+
+["bot.handover.search"]
+other = "Buscar"
+
+["bot.handover.clear"]
+other = "Borrar búsqueda"
+
+["bot.handover.help"]
+other = "Aquí ves los pedidos de la tienda y los productos que se recogen con una entrada en esta sesión. Busca por nombre, correo o número de pedido. Una marca se aplica a todos los productos de un pedido. Indica el motivo para quitar una marca."
+
+["bot.handover.search_prompt"]
+other = "Escribe un nombre, correo o número de pedido. Por ejemplo, 1024."
+
+["bot.handover.search_invalid"]
+other = "Escribe hasta 200 caracteres. Por ejemplo, 1024."
+
+["bot.handover.reason_prompt"]
+other = "Indica por qué quitas la marca. Por ejemplo, la marqué por error."
+
+["bot.handover.order_reason_prompt"]
+other = "La marca se quitará de todo el pedido. Indica el motivo. Por ejemplo, la marqué por error."
+
+["bot.handover.reason_invalid"]
+other = "Indica un motivo de 1 a 500 caracteres. Por ejemplo, la marqué por error."
+
+["bot.handover.results"]
+other = "Resultados para «{{.Query}}»"
+
+["bot.handover.empty"]
+other = "No hay productos para entregar en esta sesión."
+
+["bot.handover.no_results"]
+other = "Sin resultados. Prueba otra búsqueda."
+
+["bot.handover.order"]
+other = "Pedido n.º {{.Num}}"
+
+["bot.handover.pending"]
+other = "Pendiente de recogida"
+
+["bot.handover.handed"]
+other = "Entregado"
+
+["bot.handover.mark"]
+other = "Marcar producto como entregado"
+
+["bot.handover.mark_order"]
+other = "Marcar pedido como entregado"
+
+["bot.handover.unmark"]
+other = "Quitar marca del producto"
+
+["bot.handover.unmark_order"]
+other = "Quitar marca del pedido"
+
+["bot.handover.retry"]
+other = "Reintentar"
+
+["bot.handover.load_failed"]
+other = "No se pudo cargar la lista. Pulsa «Reintentar»."
+
+["bot.handover.save_failed"]
+other = "No se pudo confirmar el cambio. Comprueba la marca actual antes de volver a intentarlo."
 
 ["bot.hp.i.gs.controllers"]
 other = "Abre los pases del personal de la puerta para este evento."

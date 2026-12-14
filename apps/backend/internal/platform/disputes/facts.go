@@ -14,17 +14,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Facts is the evidence of one order.
+// Facts is the evidence of a disputed payment and its orders.
 type Facts struct {
-	Org     OrgFacts
-	Order   *OrderFacts
-	Payment *PaymentFacts
-	Session *SessionFacts
-	Items   []ItemFacts
-	Tickets []TicketFacts
-	Letters []LetterFacts
-	Opens   []OpenFacts
-	Access  []AccessFacts
+	Org        OrgFacts
+	Order      *OrderFacts
+	ShopOrders []ShopOrderFacts
+	Payment    *PaymentFacts
+	Session    *SessionFacts
+	Items      []ItemFacts
+	Tickets    []TicketFacts
+	Letters    []LetterFacts
+	Opens      []OpenFacts
+	Access     []AccessFacts
 	// AccessLogKnown: the ticket access log exists in this database
 	// (ticket_access_events, PR #352); false means "not recorded", never "none".
 	AccessLogKnown bool
@@ -181,8 +182,7 @@ type ChargeInfo struct {
 	ThreeDSecure, CardBrand, Last4, StatementDescriptor string
 }
 
-// CollectFacts reads the evidence of a dispute's order. A dispute without
-// an order (should not happen) yields the seller only.
+// CollectFacts reads the evidence of a disputed payment and its orders.
 func CollectFacts(ctx context.Context, q querier, d Dispute) (Facts, error) {
 	var f Facts
 	if err := q.QueryRow(ctx, `SELECT name, COALESCE(legal_name,''), COALESCE(tax_id,''), COALESCE(registration_number,''),
@@ -211,6 +211,9 @@ func CollectFacts(ctx context.Context, q querier, d Dispute) (Facts, error) {
 			return f, err
 		}
 		f.Payment.Receipt = rc
+		if err := collectShopOrders(ctx, q, d, &f); err != nil {
+			return f, err
+		}
 	}
 	if d.OrderID == nil {
 		return f, nil
@@ -376,7 +379,8 @@ func CollectFacts(ctx context.Context, q querier, d Dispute) (Facts, error) {
 	if err := collectRows(ctx, q, `SELECT r.amount, r.currency, r.state, COALESCE(r.succeeded_at, r.created_at),
 			COALESCE(t.system_ticket_id::text,''), COALESCE(r.provider_refund_id,'')
 		FROM refunds r LEFT JOIN tickets t ON t.id = r.ticket_id
-		WHERE r.org_id = $1 AND (r.order_id = $2 OR ($3::uuid IS NOT NULL AND r.payment_intent_id = $3))
+		WHERE r.org_id = $1
+		  AND (r.payment_intent_id = $3 OR ($3::uuid IS NULL AND r.order_id = $2))
 		  AND r.state NOT IN ('rejected')
 		ORDER BY r.created_at`, []any{d.OrgID, o.ID, d.PaymentIntentID}, func(r pgx.Rows) error {
 		var rf RefundFacts

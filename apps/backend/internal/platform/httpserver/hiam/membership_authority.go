@@ -36,6 +36,7 @@ import (
 // Everything else in memberships_role_check is put there by the platform.
 var ownerManagedMembershipRoles = map[string]bool{
 	"org_admin": true,
+	"handover":  true,
 	"organizer": true,
 	"agent":     true,
 }
@@ -50,7 +51,7 @@ var globalOnlyRoles = map[string]bool{
 
 // OwnerManagedMembershipRoles exposes the allow-list for tests.
 func OwnerManagedMembershipRoles() []string {
-	return []string{"agent", "org_admin", "organizer"}
+	return []string{"agent", "handover", "org_admin", "organizer"}
 }
 
 // membershipCaller is who is calling a membership route.

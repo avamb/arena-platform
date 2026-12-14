@@ -62,10 +62,13 @@ type Scheduler interface {
 }
 
 // PGScheduler queues the next run in worker_jobs.
-type PGScheduler struct{ db gen.DBTX }
+type PGScheduler struct {
+	db      gen.DBTX
+	jobType string
+}
 
 // NewPGScheduler builds the scheduler over a pool.
-func NewPGScheduler(db gen.DBTX) *PGScheduler { return &PGScheduler{db: db} }
+func NewPGScheduler(db gen.DBTX) *PGScheduler { return &PGScheduler{db: db, jobType: JobType} }
 
 // ScheduleNext queues one pending run at at, unless one is already pending:
 // the handler schedules the next run BEFORE it works, so a retry of a failed
@@ -73,7 +76,7 @@ func NewPGScheduler(db gen.DBTX) *PGScheduler { return &PGScheduler{db: db} }
 func (p *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
 	if _, err := p.db.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
 		SELECT $1, '{}', 3, 'pending', $2
-		WHERE NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1 AND status = 'pending')`, JobType, at); err != nil {
+		WHERE NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1 AND status = 'pending')`, p.jobType, at); err != nil {
 		return fmt.Errorf("shop: schedule next sweep: %w", err)
 	}
 	return nil
@@ -82,16 +85,20 @@ func (p *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
 // ScheduleInitialJob queues the first run when none is pending or claimed, so
 // the self-scheduling chain starts once per deployment.
 func ScheduleInitialJob(ctx context.Context, db gen.DBTX) error {
+	return scheduleInitialJob(ctx, db, JobType)
+}
+
+func scheduleInitialJob(ctx context.Context, db gen.DBTX, jobType string) error {
 	var n int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM worker_jobs
-		WHERE job_type = $1 AND status IN ('pending', 'claimed')`, JobType).Scan(&n); err != nil {
+		WHERE job_type = $1 AND status IN ('pending', 'claimed')`, jobType).Scan(&n); err != nil {
 		return fmt.Errorf("shop: check initial sweep job: %w", err)
 	}
 	if n > 0 {
 		return nil
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())`, JobType); err != nil {
+		VALUES ($1, '{}', 3, 'pending', now())`, jobType); err != nil {
 		return fmt.Errorf("shop: enqueue initial sweep job: %w", err)
 	}
 	return nil

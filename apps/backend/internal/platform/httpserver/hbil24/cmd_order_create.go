@@ -57,6 +57,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/customers"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // orderUnit is one purchasable unit of the reconciled cart, already priced.
@@ -787,7 +788,7 @@ func (h *Handler) orderPersist(
 		Attribution:       ga.json(),
 	}
 
-	order, err := h.orderWriteAggregate(ctx, txq, in, customerID, cc, res, ga)
+	order, expiredCheckoutID, err := h.orderWriteAggregate(ctx, txq, in, customerID, cc, res, ga)
 	if err != nil {
 		if errors.Is(err, errOpenOrderExists) {
 			// Money-safety fix: the transaction rolls back on this return
@@ -821,6 +822,10 @@ func (h *Handler) orderPersist(
 			h.orderInternal(w, req, "set checkout session attribution failed", err)
 			return
 		}
+	}
+	if err := shop.CloseLinkedShopOrderTx(ctx, txq, expiredCheckoutID, shop.StatusExpired); err != nil {
+		h.orderInternal(w, req, "close linked shop order failed", err)
+		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		h.orderInternal(w, req, "commit order tx failed", err)
@@ -900,7 +905,8 @@ func (h *Handler) orderWriteAggregate(
 	cc cartCtx,
 	res gen.ReservationRow,
 	ga gatewayAttribution,
-) (gen.OrderRow, error) {
+) (gen.OrderRow, uuid.UUID, error) {
+	var expiredCheckoutID uuid.UUID
 	existing, ferr := ordering.FindOpenOrder(ctx, txq, customerID, cc.sessionID)
 	switch {
 	case ferr == nil && existing.ReservationID == res.ID:
@@ -908,7 +914,7 @@ func (h *Handler) orderWriteAggregate(
 		// WooCommerce payment, edited the basket, came back) — always
 		// update in place, unaffected by the live-hold check below.
 		if (existing.Source == ordering.SourceComplimentary) != (in.Source == ordering.SourceComplimentary) {
-			return gen.OrderRow{}, errOrderKindChanged
+			return gen.OrderRow{}, uuid.Nil, errOrderKindChanged
 		}
 		// A different attribution is not a kind change: the newer touch
 		// wins and the order's earlier one is kept as "first" (spec 43
@@ -917,17 +923,17 @@ func (h *Handler) orderWriteAggregate(
 		out, err := ordering.UpdateOrderFromCheckout(ctx, txq, ordering.UpdateInput{
 			OrderID: existing.ID, OrgID: existing.OrgID, CreateInput: in,
 		})
-		return out.Order, err
+		return out.Order, uuid.Nil, err
 	case ferr == nil:
 		live, err := orderOldHoldIsLive(ctx, txq, existing.ReservationID)
 		if err != nil {
-			return gen.OrderRow{}, err
+			return gen.OrderRow{}, uuid.Nil, err
 		}
 		if live {
 			// Somebody else's (or this same buyer's, under a different
 			// gateway session) reservation is still genuinely held. Refuse
 			// rather than steal it — see errOpenOrderExists.
-			return gen.OrderRow{}, errOpenOrderExists
+			return gen.OrderRow{}, uuid.Nil, errOpenOrderExists
 		}
 		// The open order's hold is really gone (not draft/active, or its
 		// TTL already passed): it expired and the buyer re-reserved, or a
@@ -936,15 +942,16 @@ func (h *Handler) orderWriteAggregate(
 		if _, err := ordering.Expire(ctx, txq, ordering.ExpireInput{
 			OrderID: existing.ID, OrgID: existing.OrgID, Actor: in.Actor,
 		}); err != nil {
-			return gen.OrderRow{}, err
+			return gen.OrderRow{}, uuid.Nil, err
 		}
+		expiredCheckoutID = existing.CheckoutSessionID
 	case errors.Is(ferr, ordering.ErrNoOpenOrder):
 	default:
-		return gen.OrderRow{}, ferr
+		return gen.OrderRow{}, uuid.Nil, ferr
 	}
 
 	out, err := ordering.CreateOrderFromCheckout(ctx, txq, in)
-	return out.Order, err
+	return out.Order, expiredCheckoutID, err
 }
 
 // orderOldHoldIsLive reports whether an EXISTING open order's reservation

@@ -14,7 +14,10 @@ package shop
 //	waiting -> handed_over (packing is not a required step)
 //	failed -> handed_over (another try)
 //
-// handed_over is what "ship" always was: status shipped, shipped_at, the
+// Pickup can move from waiting to handed_over or failed, and from failed
+// to handed_over. Handed-over pickup orders have no further step.
+//
+// For shipping, handed_over sets status shipped, shipped_at, the
 // tracking note and the buyer's "shipped" letter, once. delivered queues the
 // "delivered" letter, also once per order. A refunded, cancelled or expired
 // order is refused ("do not ship"), and so is an order not paid yet. An order
@@ -25,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -68,6 +72,9 @@ const (
 	ReasonRefused      = "refused"
 )
 
+// ReasonNoShow is the fixed reason for a missed pickup.
+const ReasonNoShow = "no_show"
+
 var fulfillmentSteps = map[string]bool{
 	StepWaiting: true, StepPacked: true, StepHandedOver: true, StepDelivered: true, StepFailed: true,
 }
@@ -89,20 +96,23 @@ var fulfillmentNext = map[string][]string{
 	StepDelivered:  nil,
 }
 
-// NextSteps lists the steps that may follow from (nil for delivered or an
-// unknown step). The delivery card's buttons are these.
-func NextSteps(from string) []string {
-	return append([]string(nil), fulfillmentNext[from]...)
+var pickupFulfillmentNext = map[string][]string{
+	StepWaiting: {StepHandedOver, StepFailed},
+	StepFailed:  {StepHandedOver},
+}
+
+// NextSteps lists the steps that may follow from. Callers that omit the
+// delivery kind use the courier transitions.
+func NextSteps(from string, deliveryKind ...string) []string {
+	if len(deliveryKind) > 0 && deliveryKind[0] == DeliveryPickup {
+		return slices.Clone(pickupFulfillmentNext[from])
+	}
+	return slices.Clone(fulfillmentNext[from])
 }
 
 // CanMove reports whether a person may move an order from one step to another.
-func CanMove(from, to string) bool {
-	for _, s := range fulfillmentNext[from] {
-		if s == to {
-			return true
-		}
-	}
-	return false
+func CanMove(from, to string, deliveryKind ...string) bool {
+	return slices.Contains(NextSteps(from, deliveryKind...), to)
 }
 
 // CurrentStep is the delivery step of an order as a person reads it: the
@@ -169,10 +179,14 @@ func errFulfillmentClosed(o gen.ShopOrderRow) *Error {
 	return e
 }
 
-func errFulfillmentMove(from, to string) *Error {
+func errFulfillmentMove(from, to, deliveryKind string) *Error {
 	e := newErr(http.StatusConflict, "shop.fulfillment_invalid_step",
 		"the order is at step "+from+" and cannot move to "+to)
-	e.Details = map[string]any{"fulfillment_step": from, "requested_step": to, "allowed": NextSteps(from)}
+	allowed := NextSteps(from, deliveryKind)
+	if deliveryKind == DeliveryPickup && allowed == nil {
+		allowed = []string{}
+	}
+	e.Details = map[string]any{"fulfillment_step": from, "requested_step": to, "allowed": allowed}
 	return e
 }
 
@@ -204,9 +218,6 @@ func validateStepInput(step string, in *StepInput) error {
 	if !textOK(in.Note, MaxNoteLen) {
 		return invalid("shop.text_too_long", "note is limited to 2000 characters")
 	}
-	if step == StepFailed && in.Reason == "" {
-		return newErr(http.StatusBadRequest, "shop.fulfillment_reason_required", "say why the order was not delivered")
-	}
 	return nil
 }
 
@@ -214,7 +225,7 @@ func validateStepInput(step string, in *StepInput) error {
 // order's row lock. Every surface goes through it (the event center, the bot,
 // the delivery group). It writes the step, a shop_order_events row and the
 // outbox event v1.shop.order.fulfillment_changed in tx, and for handed_over
-// and delivered queues the buyer's letter (once per order).
+// and delivered queues the buyer's letter for courier orders (once per order).
 func (s *Service) SetFulfillmentStep(ctx context.Context, tx pgx.Tx, orgID, orderID uuid.UUID, step string, in StepInput) (StepResult, error) {
 	if err := validateStepInput(step, &in); err != nil {
 		return StepResult{}, err
@@ -226,6 +237,14 @@ func (s *Service) SetFulfillmentStep(ctx context.Context, tx pgx.Tx, orgID, orde
 	}
 	if err != nil {
 		return StepResult{}, err
+	}
+	if o.DeliveryKind == DeliveryPickup {
+		in.Reason = ""
+		if step == StepFailed {
+			in.Reason = ReasonNoShow
+		}
+	} else if step == StepFailed && in.Reason == "" {
+		return StepResult{}, newErr(http.StatusBadRequest, "shop.fulfillment_reason_required", "say why the order was not delivered")
 	}
 	if o.Source == OrderSourceShopify {
 		return StepResult{}, ErrOrderHistoric
@@ -256,7 +275,7 @@ func (s *Service) SetFulfillmentStep(ctx context.Context, tx pgx.Tx, orgID, orde
 
 	if step == from {
 		// A repeated press. Only a new shipment number of handed_over is news.
-		if step != StepHandedOver || in.Tracking == nil || *in.Tracking == o.TrackingNote {
+		if o.DeliveryKind == DeliveryPickup || step != StepHandedOver || in.Tracking == nil || *in.Tracking == o.TrackingNote {
 			return res, nil
 		}
 		out, err := q.SetShopOrderTracking(ctx, o.ID, *in.Tracking)
@@ -265,8 +284,8 @@ func (s *Service) SetFulfillmentStep(ctx context.Context, tx pgx.Tx, orgID, orde
 		}
 		return s.recordStep(ctx, tx, q, out, from, step, in)
 	}
-	if !CanMove(from, step) {
-		return StepResult{}, errFulfillmentMove(from, step)
+	if !CanMove(from, step, o.DeliveryKind) {
+		return StepResult{}, errFulfillmentMove(from, step, o.DeliveryKind)
 	}
 
 	switch step {
@@ -302,7 +321,7 @@ func (s *Service) recordStep(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 		f := from
 		ev.FromStep = &f
 	}
-	if step == StepHandedOver {
+	if step == StepHandedOver && o.DeliveryKind != DeliveryPickup {
 		ev.Tracking = o.TrackingNote
 	}
 	row, err := q.InsertShopOrderEvent(ctx, ev)
@@ -322,13 +341,17 @@ func (s *Service) recordStep(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 	return StepResult{Order: o, Changed: true, Previous: from, Event: &row}, nil
 }
 
-// handOverTx is "ship": the status, shipped_at, the tracking note, the
-// v1.shop.order.shipped event and the "shipped" letter, all of it only the
-// first time. A parcel handed over again after a failed try keeps its
-// shipped_at and sends no second letter; only a new number is stored.
+// handOverTx sets shipped status and shipped_at on the first handover. For a
+// courier order it also stores tracking, emits the shipment event and queues
+// the letter. A courier retry can update tracking.
 func (s *Service) handOverTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o gen.ShopOrderRow, tracking *string) (gen.ShopOrderRow, error) {
+	pickup := o.DeliveryKind == DeliveryPickup
+	if pickup {
+		empty := ""
+		tracking = &empty
+	}
 	if o.ShippedAt != nil {
-		if tracking == nil || *tracking == o.TrackingNote {
+		if pickup || tracking == nil || *tracking == o.TrackingNote {
 			return o, nil
 		}
 		return q.SetShopOrderTracking(ctx, o.ID, *tracking)
@@ -367,10 +390,12 @@ func (s *Service) handOverTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 	if err != nil {
 		return gen.ShopOrderRow{}, err
 	}
-	if err := s.appendEvent(ctx, tx, EventOrderShipped, out, map[string]any{"tracking_note": out.TrackingNote}); err != nil {
-		return gen.ShopOrderRow{}, err
+	if !pickup {
+		if err := s.appendEvent(ctx, tx, EventOrderShipped, out, map[string]any{"tracking_note": out.TrackingNote}); err != nil {
+			return gen.ShopOrderRow{}, err
+		}
+		s.enqueueOrderEmailTx(ctx, tx, EmailShipped, out)
 	}
-	s.enqueueOrderEmailTx(ctx, tx, EmailShipped, out)
 	if o.RefundedMinor > 0 {
 		// Part of the order was refunded before it was handed over: the
 		// shipment must not erase that. The status follows the money again

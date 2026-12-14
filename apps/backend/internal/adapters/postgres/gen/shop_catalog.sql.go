@@ -523,9 +523,12 @@ type ShopVariantRow struct {
 // ShopHeldSQL is the quantity of variant v.id that pending orders hold. Every
 // availability decision goes through it so the checkout and the catalog can
 // never disagree.
+const shopOrderHoldsStock = `((o.origin = 'ticket_cart' AND o.status IN ('pending_payment', 'manual_review'))
+    OR (o.origin <> 'ticket_cart' AND o.status = 'pending_payment' AND o.expires_at > now()))`
+
 const ShopHeldSQL = `COALESCE((SELECT sum(oi.qty) FROM shop_order_items oi
                  JOIN shop_orders o ON o.id = oi.order_id
-                 WHERE oi.variant_id = v.id AND o.status = 'pending_payment' AND o.expires_at > now()), 0)::int`
+                 WHERE oi.variant_id = v.id AND ` + shopOrderHoldsStock + `), 0)::int`
 
 const shopVariantColumns = `v.id, v.product_id, v.title, v.sku, v.price_minor, v.compare_at_minor, v.stock,
        v.track_stock, v.position, v.option1, v.option2, v.option3, v.created_at, v.updated_at, ` + ShopHeldSQL
@@ -691,6 +694,11 @@ func (q *Queries) LockShopVariantsForCheckout(ctx context.Context, orgID uuid.UU
 	if _, err := q.db.Exec(ctx, lockShopVariantRows, ids, orgID); err != nil {
 		return nil, err
 	}
+	return q.ReadShopVariantsForCheckout(ctx, orgID, ids)
+}
+
+// ReadShopVariantsForCheckout reads live variants and their held quantities.
+func (q *Queries) ReadShopVariantsForCheckout(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]ShopCheckoutVariantRow, error) {
 	rows, err := q.db.Query(ctx, readShopVariantsForCheckout, ids, orgID)
 	if err != nil {
 		return nil, err

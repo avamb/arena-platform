@@ -366,6 +366,8 @@ type orderJSON struct {
 	TrackingNote  string      `json:"tracking_note"`
 	// FulfillmentStep is the delivery step (nil: unpaid or nothing to ship).
 	FulfillmentStep *string `json:"fulfillment_step"`
+	// AllowedFulfillmentSteps lists the next steps for a pickup order.
+	AllowedFulfillmentSteps *[]string `json:"allowed_fulfillment_steps,omitempty"`
 	// Events is the history of the delivery steps, only in the answers about
 	// one order (the list leaves it out).
 	Events *[]orderEventJSON `json:"events,omitempty"`
@@ -402,6 +404,17 @@ func toOrderJSON(v shop.OrderView) orderJSON {
 	}
 	if v.Events != nil {
 		out.Events = toOrderEventsJSON(v.Events)
+	}
+	if o.DeliveryKind == shop.DeliveryPickup {
+		steps := []string{}
+		if o.Source != shop.OrderSourceShopify && !shop.OrderClosed(o) && o.Status != shop.StatusPendingPayment {
+			if o.Status == shop.StatusManualReview {
+				steps = append(steps, shop.StepHandedOver)
+			} else {
+				steps = append(steps, shop.NextSteps(shop.CurrentStep(o), o.DeliveryKind)...)
+			}
+		}
+		out.AllowedFulfillmentSteps = &steps
 	}
 	out.RefundHold = v.RefundHold
 	if v.Payment != nil {

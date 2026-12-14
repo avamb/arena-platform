@@ -429,6 +429,11 @@ func TestShopOffers_PublicFeedBlock(t *testing.T) {
 		t.Fatalf("no offers yet, block %v", b)
 	}
 	e.replace(fmt.Sprintf(`[{"product_id":%q,"max_per_order":4}]`, e.product))
+	e.exec(`UPDATE sales_channels SET provider = 'stripe' WHERE id = $1`, e.channelA)
+	if b := e.feedBlock(); b != nil {
+		t.Fatalf("stripe channel offers products: %v", b)
+	}
+	e.exec(`UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, e.channelA)
 
 	b := e.feedBlock()
 	if b == nil {
@@ -505,6 +510,8 @@ func TestShopOffers_PublicFeedBlock(t *testing.T) {
 func TestShopOffersUseStorefrontSalePrice(t *testing.T) {
 	e := newShopOffersEnv(t)
 	e.replace(fmt.Sprintf(`[{"product_id":%q}]`, e.product))
+	// The feed offers goods only on a channel that can sell a combined cart.
+	e.exec(`UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, e.channelA)
 	now := shopSaleNow(t, e.shopFixture)
 	percent := createShopSale(t, e.shopFixture, now.Add(-time.Hour), now.Add(time.Hour), "offers-percent",
 		`"discount_kind":"percent","percent":15,"scope":"all"`)

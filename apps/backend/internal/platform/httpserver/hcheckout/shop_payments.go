@@ -6,26 +6,193 @@
 // no checkout_session_id: shop_orders.payment_intent_id points at it
 // instead. processPaymentWebhook advances the intent exactly as for tickets
 // and then, for an intent without a checkout session, asks the shop to
-// follow on the same transaction. The interface keeps this package free of
-// a shop import (and the shop free of an HTTP one).
+// follow on the same transaction. A ticket cart instead settles its shop
+// order after the ticket decision.
 package hcheckout
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
-// ShopPayments is what the webhook needs from the shop: both calls run on the
-// webhook's transaction and report handled=false for a payment that is not a
-// shop payment. *shop.Service implements it.
+// ShopPayments performs shop settlement on the webhook transaction.
 type ShopPayments interface {
 	FulfillPaidOrderTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID, meta map[string]any) (handled bool, err error)
 	MarkPaymentFailedTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID) (handled bool, err error)
 	MarkPaymentReviewTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID, meta map[string]any) (handled bool, err error)
+	FulfillLinkedOrderTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID, outcome shop.LinkedTicketOutcome, meta map[string]any) error
+}
+
+type ticketOutcome int
+
+const (
+	ticketsUnchanged ticketOutcome = iota
+	ticketsCompleted
+	ticketsReacquired
+	ticketsManualReview
+	ticketsSecondPayment
+	ticketsFailed
+	ticketsLateNoProviderRefund
+)
+
+// hasLinkedShopPayment includes carts with free products: their shop_amount
+// is zero, but they still have stock to settle. Removed pickup rows have no items.
+func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (bool, error) {
+	if pi.CheckoutSessionID == nil {
+		return false, nil
+	}
+	if pi.ShopAmount > 0 {
+		return true, nil
+	}
+	if h.shopPayments == nil || (pi.State != "succeeded" && pi.State != "manual_review") {
+		return false, nil
+	}
+	var exists bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM shop_orders o
+			JOIN shop_order_items i ON i.order_id = o.id
+			WHERE o.checkout_session_id = $1 AND o.org_id = $2 AND o.origin = 'ticket_cart'
+		)`, *pi.CheckoutSessionID, pi.OrgID).Scan(&exists)
+	return exists, err
+}
+
+// applyLinkedShopTx runs after all ticket writes so that shop order and stock
+// locks are acquired last. Its caller rolls back the full webhook on error.
+func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, outcome ticketOutcome, late lateSettlement) error {
+	switch outcome {
+	case ticketsCompleted, ticketsReacquired:
+		if h.shopPayments == nil {
+			return errors.New("shop settlement is unavailable")
+		}
+		// Linked fulfilment binds the winning intent before touching stock.
+		meta := map[string]any{
+			"payment_intent_id":   pi.ID.String(),
+			"provider_payment_id": derefStr(pi.ProviderPaymentID),
+		}
+		err := h.shopPayments.FulfillLinkedOrderTx(ctx, tx, pi.ID, shop.LinkedTicketsCompleted, meta)
+		if outcome != ticketsReacquired || !errors.Is(err, shop.ErrLinkedOrderClosed) {
+			return err
+		}
+		// Expiry can release the products before the webhook retakes the
+		// places. Restore the product hold, then let fulfilment check stock.
+		if err := shop.ParkLinkedTx(ctx, tx, *pi.CheckoutSessionID, latepayment.OutcomeReacquired); err != nil {
+			return err
+		}
+		return h.shopPayments.FulfillLinkedOrderTx(ctx, tx, pi.ID, shop.LinkedTicketsCompleted, meta)
+	case ticketsManualReview, ticketsLateNoProviderRefund:
+		// The ordinary review transition leaves already closed checkouts
+		// alone. A linked review must also mark those whose stock is parked.
+		if _, err := tx.Exec(ctx, `
+			UPDATE checkout_sessions SET state = 'manual_review', updated_at = now()
+			WHERE id = $1 AND state IN ('abandoned', 'expired')`, *pi.CheckoutSessionID); err != nil {
+			return fmt.Errorf("park closed linked checkout: %w", err)
+		}
+		reason := derefStr(pi.FailureCode)
+		if outcome == ticketsLateNoProviderRefund {
+			reason = late.reason
+		}
+		if err := shop.ParkLinkedTx(ctx, tx, *pi.CheckoutSessionID, reason); err != nil {
+			return err
+		}
+		if outcome == ticketsLateNoProviderRefund {
+			// A prior webhook may have parked the product order under a
+			// different reason. ParkLinkedTx leaves such rows alone.
+			if _, err := tx.Exec(ctx, `
+				UPDATE shop_orders
+				SET metadata = metadata || jsonb_build_object('linked_review_reason', $3::text), updated_at = now()
+				WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'
+				  AND status = 'manual_review' AND review_reason = $4
+				  AND metadata->>'linked_review_reason' IS DISTINCT FROM $3::text`,
+				*pi.CheckoutSessionID, pi.OrgID, reason, shop.ReviewPaymentUnconfirmed); err != nil {
+				return fmt.Errorf("record late linked shop review reason: %w", err)
+			}
+		}
+		return nil
+	case ticketsUnchanged, ticketsSecondPayment, ticketsFailed:
+		return nil
+	default:
+		return fmt.Errorf("unknown ticket payment outcome %d", outcome)
+	}
+}
+
+// refundLateLinkedOrderTx completes the refund after the ticket decision.
+// The caller rolls back both parts together before parking the purchase.
+func refundLateLinkedOrderTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, lateCase string) error {
+	// A cart edit can leave a cancelled zero-total order without lines.
+	rows, err := tx.Query(ctx, `
+		SELECT o.id, o.total, o.currency, o.status, o.review_reason
+		FROM shop_orders o
+		WHERE o.checkout_session_id = $1 AND o.org_id = $2 AND o.origin = 'ticket_cart'
+		  AND (o.status <> 'cancelled' OR o.total <> 0 OR EXISTS (
+		      SELECT 1 FROM shop_order_items i WHERE i.order_id = o.id))
+		ORDER BY o.id FOR UPDATE OF o`, *pi.CheckoutSessionID, pi.OrgID)
+	if err != nil {
+		return fmt.Errorf("lock late linked shop order: %w", err)
+	}
+	order, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[struct {
+		ID           uuid.UUID
+		Total        int64
+		Currency     string
+		Status       string
+		ReviewReason *string
+	}])
+	if err != nil {
+		return fmt.Errorf("late payment: expected one linked shop order: %w", err)
+	}
+	// The ticket refund uses TicketAmount. Matching the remainder makes the
+	// total of the refund rows equal to the amount captured by the provider.
+	if order.Total != pi.ShopAmount || !sameCurrency(order.Currency, pi.Currency) {
+		return fmt.Errorf("late payment: linked shop total or currency disagrees with payment: %w", errLateAmountMismatch)
+	}
+	holdsStock := order.Status == shop.StatusPendingPayment ||
+		(order.Status == shop.StatusManualReview && derefStr(order.ReviewReason) == shop.ReviewPaymentUnconfirmed)
+	if !holdsStock && order.Status != shop.StatusExpired && order.Status != shop.StatusCancelled {
+		return fmt.Errorf("late payment: linked shop order in status %s cannot be cancelled", order.Status)
+	}
+	if order.Total > 0 {
+		key := lateRefundKey(pi.ID) + ":shop:" + order.ID.String()
+		if _, err := insertLateRefundPart(ctx, tx, pi, nil, &order.ID, order.Total, lateCase, key); err != nil {
+			return err
+		}
+	}
+	return closeLateShopOrderTx(ctx, gen.New(tx), order.ID, pi.OrgID, order.Status, holdsStock)
+}
+
+func closeLateShopOrderTx(ctx context.Context, q *gen.Queries, orderID, orgID uuid.UUID, status string, holdsStock bool) error {
+	if status == shop.StatusCancelled {
+		return nil
+	}
+	if holdsStock {
+		if err := q.LockShopOrderVariants(ctx, orderID); err != nil {
+			return fmt.Errorf("lock late linked shop order variants: %w", err)
+		}
+		if err := q.JournalShopOrderHold(ctx, orderID, orgID, shop.MoveRelease); err != nil {
+			return fmt.Errorf("release late linked shop order hold: %w", err)
+		}
+	}
+	if _, err := q.SetShopOrderStatus(ctx, orderID, shop.StatusCancelled, nil, nil); err != nil {
+		return fmt.Errorf("cancel late linked shop order: %w", err)
+	}
+	return nil
+}
+
+func parkUncompletedLinkedPaymentTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, pi gen.PaymentIntentRow) (gen.PaymentIntentRow, error) {
+	code := "checkout_not_completed"
+	message := "the checkout could not be completed after payment"
+	updated, err := q.UpdatePaymentIntentState(ctx, pi.ID, "manual_review", nil, nil, &code, &message, nil, nil)
+	if err != nil {
+		return updated, err
+	}
+	return updated, parkPaidCheckoutForReviewTx(ctx, tx, *pi.CheckoutSessionID, code)
 }
 
 // WithShopPayments wires the shop. Without it a payment intent without a
@@ -78,8 +245,8 @@ func (h *Handler) transitionShopPayment(ctx context.Context, id uuid.UUID, curre
 		return gen.PaymentIntentRow{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	updated, err := h.paymentIntentQueries.WithTx(tx).UpdatePaymentIntentState(ctx,
-		id, req.State,
+	updated, err := h.paymentIntentQueries.WithTx(tx).UpdatePaymentIntentStateGuarded(ctx,
+		id, current.State, req.State,
 		req.ScaRedirectURL, req.ClientSecret,
 		req.FailureCode, req.FailureMessage,
 		req.ProviderPaymentID,

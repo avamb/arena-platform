@@ -108,6 +108,15 @@ describe("the text for an address that does not exist (E-01)", () => {
     }
   });
 
+  it("explains the goods decision only for a paid pickup shortage", async () => {
+    const o = order({ status: "manual_review", delivery_kind: "pickup", review_reason: "late_payment_no_stock" });
+    const html = await renderInRouter(<ShopOrderCard order={o} orgId="org1" />, "ru");
+    expect(html).toContain("Что здесь?");
+    expect(html).toContain("только за товар");
+    o.review_reason = "payment_unconfirmed";
+    expect(await renderInRouter(<ShopOrderCard order={o} orgId="org1" />, "ru")).not.toContain("только за товар");
+  });
+
   it("names the reason an order waits for a check, in three languages (task: review_reason)", async () => {
     const o = order({ status: "manual_review", review_reason: "late_payment_no_stock" });
     expect(await renderInRouter(<ShopOrderCard order={o} orgId="org1" />, "en")).toContain("Cause: Paid, we examine the stock");

@@ -302,7 +302,7 @@ func (s *Service) findPayment(ctx context.Context, orgID uuid.UUID, provider, re
 	var p paymentRef
 	err := s.db.QueryRow(ctx, `SELECT pi.id, o.id, pi.amount, pi.currency
 		FROM payment_intents pi
-		LEFT JOIN orders o ON o.checkout_session_id = pi.checkout_session_id
+		LEFT JOIN orders o ON o.checkout_session_id = pi.checkout_session_id AND o.org_id = pi.org_id
 		WHERE pi.org_id = $1 AND pi.provider = $2
 		  AND (pi.provider_charge_ref = $3 OR pi.provider_payment_id = $3)
 		ORDER BY pi.created_at DESC LIMIT 1`, orgID, provider, ref).Scan(&p.id, &p.orderID, &p.amount, &p.currency)
@@ -502,11 +502,16 @@ func (s *Service) CreateManual(ctx context.Context, orgID uuid.UUID, in ManualIn
 		currency string
 		cfgID    *uuid.UUID
 	)
-	err := s.db.QueryRow(ctx, `SELECT pi.id, COALESCE(pi.provider, ''), o.total, o.currency
+	err := s.db.QueryRow(ctx, `SELECT pi.id, COALESCE(pi.provider, ''),
+			CASE WHEN pi.shared THEN pi.amount ELSE o.total END, o.currency
 		FROM orders o
-		LEFT JOIN LATERAL (SELECT id, provider FROM payment_intents
-		                   WHERE checkout_session_id = o.checkout_session_id AND org_id = o.org_id
-		                   ORDER BY created_at DESC LIMIT 1) pi ON true
+		LEFT JOIN LATERAL (
+			SELECT pi.id, pi.provider, pi.amount,
+				EXISTS (SELECT 1 FROM shop_orders so WHERE `+sharedShopOrder+` AND so.paid_at IS NOT NULL) AS shared
+			FROM payment_intents pi
+			WHERE pi.checkout_session_id = o.checkout_session_id AND pi.org_id = o.org_id
+			ORDER BY shared DESC, pi.created_at DESC LIMIT 1
+		) pi ON true
 		WHERE o.id = $1 AND o.org_id = $2`, in.OrderID, orgID).Scan(&piID, &provider, &total, &currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Dispute{}, &ErrInvalid{Code: "dispute.order_not_found", Message: "the order is not one of this organization's"}

@@ -51,6 +51,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
@@ -315,7 +316,12 @@ func checkoutItems(name string, amount int64, lines []payments.HostedCheckoutLin
 	}
 	out := make([]any, 0, len(lines))
 	for _, l := range lines {
-		out = append(out, item(strings.TrimSpace(l.Name), l.Amount))
+		label := strings.TrimSpace(l.Name)
+		if l.Quantity > 0 {
+			suffix := fmt.Sprintf(" × %d", l.Quantity)
+			label = truncateRunes(label, maxItemNameRunes-utf8.RuneCountInString(suffix)) + suffix
+		}
+		out = append(out, item(label, l.Amount))
 	}
 	return out
 }

@@ -30,7 +30,7 @@
     {{with .SeatNumber}}<tr><td><strong>Paikka</strong></td><td>{{.}}</td></tr>{{end}}
   </table>
   <p style="margin:0 0 12px 0;">Liitteenä on uusi lippu-PDF päivitetyillä tiedoilla. Lippunne viivakoodi ei ole muuttunut — sekä vanha että uusi PDF kelpaavat sisäänkäynnillä.</p>
-  {{with .Change.MessageHTML}}<div style="margin:16px 0;padding:12px 16px;border-left:3px solid {{$.Accent}};background:#f8f9fa">
+  {{template "change_goods_html" .}}{{with .Change.MessageHTML}}<div style="margin:16px 0;padding:12px 16px;border-left:3px solid {{$.Accent}};background:#f8f9fa">
     <p style="margin:0 0 6px;font-size:13px;color:#555"><strong>Viesti järjestäjältä:</strong></p>
     <div style="margin:0;font-size:14px;line-height:1.6;">{{.}}</div>
   </div>{{end}}
@@ -85,7 +85,7 @@ Tapahtuma: {{.EventName}}
 {{end}}{{with .SeatNumber}}Paikka: {{.}}
 {{end}}
 Liitteenä on uusi lippu-PDF päivitetyillä tiedoilla. Lippunne viivakoodi ei ole muuttunut — sekä vanha että uusi PDF kelpaavat sisäänkäynnillä.
-{{with .Change.Message}}
+{{template "change_goods_text" .}}{{with .Change.Message}}
 Viesti järjestäjältä:
 {{.}}
 {{end}}

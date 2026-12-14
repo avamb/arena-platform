@@ -43,6 +43,9 @@ func (s *Service) FulfillPaidOrderTx(ctx context.Context, tx pgx.Tx, paymentInte
 	if err != nil {
 		return true, fmt.Errorf("shop: load order of payment %s: %w", paymentIntentID, err)
 	}
+	if o.Origin == linkedOrderOrigin {
+		return false, nil
+	}
 	switch o.Status {
 	case StatusPaid, StatusShipped, StatusRefunded, StatusPartiallyRefunded:
 		return true, nil
@@ -118,6 +121,11 @@ func (s *Service) parkForReviewTx(ctx context.Context, tx pgx.Tx, q *gen.Queries
 	if err != nil {
 		return fmt.Errorf("shop: park order for review: %w", err)
 	}
+	if o.Origin == linkedOrderOrigin {
+		// In linked manual review the hold remains in place. Queue the
+		// organizer notification separately from the shop's sales chats.
+		return enqueueLinkedStockReview(ctx, tx, parked, short)
+	}
 	if o.Status == StatusPendingPayment {
 		if err := q.JournalShopOrderHold(ctx, o.ID, o.OrgID, MoveRelease); err != nil {
 			return fmt.Errorf("shop: journal release: %w", err)
@@ -147,6 +155,9 @@ func (s *Service) markPaidTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 		return gen.ShopOrderRow{}, err
 	}
 	extra := map[string]any{"subtotal": paid.Subtotal, "shipping_fee": paid.ShippingFee}
+	if paid.Origin == linkedOrderOrigin {
+		extra["origin"] = paid.Origin
+	}
 	if o.Status == StatusManualReview {
 		// review_reason is cleared by the status change above, so the fact that
 		// the order was parked travels in the event: the sales chat already got
@@ -156,7 +167,9 @@ func (s *Service) markPaidTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 	if err := s.appendEvent(ctx, tx, EventOrderPaid, paid, extra); err != nil {
 		return gen.ShopOrderRow{}, err
 	}
-	s.enqueueOrderEmailTx(ctx, tx, EmailReceived, paid)
+	if paid.Origin != linkedOrderOrigin {
+		s.enqueueOrderEmailTx(ctx, tx, EmailReceived, paid)
+	}
 	s.recordReferralTx(ctx, tx, paid)
 	return paid, nil
 }

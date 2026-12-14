@@ -37,6 +37,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/holdpolicy"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
 
@@ -101,8 +102,17 @@ func (h *Handler) HandlePublicCheckoutHostedFallback(w http.ResponseWriter, r *h
 		h.writeHostedFallbackUnavailable(w, r)
 		return
 	}
+	ticketPart, shopPart, err := hcheckout.PayableTotal(ctx, h.checkoutQueries.DB(), cs)
+	if err != nil {
+		h.logger.Error("public_checkout_hosted: payable total lookup failed", "checkout_session_id", cs.ID, "error", err)
+		h.writeHostedFallbackUnavailable(w, r)
+		return
+	}
+	amount := ticketPart + shopPart
 	now := time.Now().UTC()
-	if !fallbackPayable(pc, now) {
+	payableContext := pc
+	payableContext.Total = &amount
+	if !fallbackPayable(payableContext, now) {
 		h.writeNotPayable(w, r, h.currentPublicStatus(ctx, cs))
 		return
 	}
@@ -158,6 +168,18 @@ func (h *Handler) HandlePublicCheckoutHostedFallback(w http.ResponseWriter, r *h
 			payUntil = pc.HoldExpiresAt
 		}
 	}
+	if why := hcheckout.IntentAmountMismatch(*open, ticketPart, shopPart); why != "" {
+		// The open payment was started for another amount than the cart now
+		// owes. A retry cannot fix that, so this is a 409 and not the 503 of a
+		// provider failure (the widget retries a 503, and starts the order
+		// again on this 409). Nothing is expired and no page is opened.
+		h.logger.Warn("public_checkout_hosted: payment amount mismatch", "checkout_session_id", cs.ID, "reason", why)
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			ErrCodeHostedFallbackUnavailable,
+			"The payment page cannot be switched any more. Pay in the form on this page, or start the order again.", r,
+		))
+		return
+	}
 	if open.HostedCheckoutURL != nil && *open.HostedCheckoutURL != "" {
 		// Already on a hosted page (a repeated call): the same page again.
 		h.writeHostedFallbackAnswer(w, checkoutToken, *open.HostedCheckoutURL, payUntil)
@@ -166,6 +188,15 @@ func (h *Handler) HandlePublicCheckoutHostedFallback(w http.ResponseWriter, r *h
 	if !isEmbeddedIntent(*open) {
 		h.writeNotPayable(w, r, publicStatusPending)
 		return
+	}
+	var lines []payments.HostedCheckoutLine
+	if shopPart > 0 {
+		lines, err = loadHostedLines(ctx, h.checkoutQueries, cs, ticketPart, shopPart)
+		if err != nil || len(lines) == 0 {
+			h.logger.Error("public_checkout_hosted: product lines lookup failed", "checkout_session_id", cs.ID, "error", err)
+			h.writeHostedFallbackUnavailable(w, r)
+			return
+		}
 	}
 	if holdID != uuid.Nil && holdTooLateForPage(pc.HoldExpiresAt, now) {
 		// No new page for a hold about to end; the embedded session stays.
@@ -234,7 +265,8 @@ func (h *Handler) HandlePublicCheckoutHostedFallback(w http.ResponseWriter, r *h
 		CheckoutSessionID: cs.ID,
 		CheckoutToken:     checkoutToken,
 		OrderID:           &orderID,
-		Amount:            derefInt64(pc.Total),
+		Amount:            amount,
+		Lines:             lines,
 		Currency:          derefOr(pc.Currency),
 		ProductName:       productName,
 		BuyerEmail:        derefOr(pc.BuyerEmail),
@@ -258,7 +290,7 @@ func (h *Handler) HandlePublicCheckoutHostedFallback(w http.ResponseWriter, r *h
 		return
 	}
 
-	err = h.recordHostedFallback(pctx, pc, holdID, open.ID, result, newPageExpiry)
+	err = h.recordHostedFallback(pctx, payableContext, shopPart, lines, holdID, open.ID, result, newPageExpiry)
 	if errors.Is(err, errHoldClosedForPage) {
 		// hold.close_payment claimed the hold while the page was created:
 		// the page is never handed out and is closed now.
@@ -321,11 +353,11 @@ func fallbackPayable(pc gen.CheckoutPaymentContextRow, now time.Time) bool {
 // embedded one superseded, in one transaction. A retry after a lost answer
 // finds the same page (same idempotency key) already recorded and reuses it.
 // pageExpiresAt, when set, is the page_expires_at of the new page (a hold of
-// the click, spec 67 section 3.2), written in the same row. holdID, when
-// set, is the hold of the click: its row is locked first and checked again,
-// and errHoldClosedForPage reports a hold closed or claimed meanwhile.
-func (h *Handler) recordHostedFallback(ctx context.Context, pc gen.CheckoutPaymentContextRow, holdID, supersededID uuid.UUID, result *HostedCheckoutResult, pageExpiresAt time.Time) error {
-	_, err := h.recordPageAttempt(ctx, pageAttempt{
+// the click, spec 67 section 3.2), written in the same row. The reservation
+// is locked after the old attempt and checkout. When holdID is set, the
+// checkout must still point to that hold of the click.
+func (h *Handler) recordHostedFallback(ctx context.Context, pc gen.CheckoutPaymentContextRow, shopPart int64, lines []payments.HostedCheckoutLine, holdID, supersededID uuid.UUID, result *HostedCheckoutResult, pageExpiresAt time.Time) error {
+	_, err := h.recordCartPageAttempt(ctx, pageAttempt{
 		holdReservationID: holdID,
 		checkoutSessionID: pc.CheckoutSessionID,
 		orgID:             pc.OrgID,
@@ -337,7 +369,7 @@ func (h *Handler) recordHostedFallback(ctx context.Context, pc gen.CheckoutPayme
 		pageExpiresAt:     pageExpiresAt,
 		supersededID:      supersededID,
 		reuseExisting:     true,
-	})
+	}, shopPart, lines)
 	return err
 }
 

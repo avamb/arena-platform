@@ -651,14 +651,13 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 			return Refund{}, err
 		}
 	}
-	// A ticket-less (order-level) refund the provider took for LESS than
-	// the payment cannot be attributed to tickets by arena: flag every
-	// active ticket of the order for review (AB-49 policy, the same as an
-	// inbound partial refund). Written with the outcome, atomically.
+	// An order-level refund below the ticket allocation needs attribution:
+	// flag the active tickets for review in the same transaction (AB-49).
+	// A product refund is already attributed by its shop order.
 	// A refund of the ticket-cancel route names its ticket (fourth review,
 	// H-1), even when the route could not link it.
-	if updated.Accepted() && updated.TicketID == nil && !updated.fromTicketCancel() &&
-		updated.Amount < pay.Amount && pay.CheckoutSessionID != nil {
+	if updated.Accepted() && updated.TicketID == nil && updated.ShopOrderID == nil && !updated.fromTicketCancel() &&
+		updated.Amount < pay.TicketAmount() && pay.CheckoutSessionID != nil {
 		attributed, err := ticketsLinkedTo(ctx, tx, updated.ID)
 		if err != nil {
 			return Refund{}, err

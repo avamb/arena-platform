@@ -19,7 +19,7 @@ INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state, page_expires_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created', $7)
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -48,7 +48,7 @@ INSERT INTO payment_intents (
     state, hosted_checkout_url, page_expires_at
 )
 VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8)
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at`
@@ -99,8 +99,7 @@ ORDER  BY id
 FOR UPDATE`
 
 // LockCheckoutSessionsOfReservation locks every checkout of a reservation,
-// in id order: the second lock of a change of an existing hold, after the
-// reservations row.
+// in id order.
 func (q *Queries) LockCheckoutSessionsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]LockedCheckoutOfHold, error) {
 	rows, err := q.db.Query(ctx, lockCheckoutSessionsOfReservation, reservationID)
 	if err != nil {
@@ -127,27 +126,36 @@ ORDER  BY id
 FOR UPDATE`
 
 // LockPendingOrdersOfReservation locks the orders of a reservation that wait
-// for payment, in id order: the third lock, after the checkouts.
+// for payment, in id order, after the checkouts.
 func (q *Queries) LockPendingOrdersOfReservation(ctx context.Context, reservationID uuid.UUID) ([]uuid.UUID, error) {
-	return q.lockIDs(ctx, lockPendingOrdersOfReservation, reservationID)
+	return q.queryIDs(ctx, lockPendingOrdersOfReservation, reservationID)
 }
 
-const lockOpenAttemptsOfReservation = `-- name: LockOpenAttemptsOfReservation :many
+const attemptsOfReservation = `
 SELECT pi.id
 FROM   payment_intents pi
 JOIN   checkout_sessions cs ON cs.id = pi.checkout_session_id
-WHERE  cs.reservation_id = $1
-  AND  pi.state IN ('created', 'requires_action')
+WHERE  cs.reservation_id = $1`
+
+const lockPaymentAttemptsOfReservation = `-- name: LockPaymentAttemptsOfReservation :many` + attemptsOfReservation + `
 ORDER  BY pi.id
 FOR UPDATE OF pi`
 
-// LockOpenAttemptsOfReservation locks every open payment attempt of a
-// reservation's checkouts, in id order: the fourth lock, after the orders.
-func (q *Queries) LockOpenAttemptsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]uuid.UUID, error) {
-	return q.lockIDs(ctx, lockOpenAttemptsOfReservation, reservationID)
+// LockPaymentAttemptsOfReservation locks payment attempts in id order
+// before the checkouts and hold, including attempts that may settle late.
+func (q *Queries) LockPaymentAttemptsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]uuid.UUID, error) {
+	return q.queryIDs(ctx, lockPaymentAttemptsOfReservation, reservationID)
 }
 
-func (q *Queries) lockIDs(ctx context.Context, sql string, arg uuid.UUID) ([]uuid.UUID, error) {
+const listOpenAttemptIDsOfReservation = `-- name: ListOpenAttemptIDsOfReservation :many` + attemptsOfReservation + `
+  AND  pi.state IN ('created', 'requires_action')`
+
+// ListOpenAttemptIDsOfReservation reads open attempts without taking row locks.
+func (q *Queries) ListOpenAttemptIDsOfReservation(ctx context.Context, reservationID uuid.UUID) ([]uuid.UUID, error) {
+	return q.queryIDs(ctx, listOpenAttemptIDsOfReservation, reservationID)
+}
+
+func (q *Queries) queryIDs(ctx context.Context, sql string, arg uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, sql, arg)
 	if err != nil {
 		return nil, err

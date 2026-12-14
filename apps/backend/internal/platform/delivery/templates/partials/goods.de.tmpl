@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>Artikel zur Abholung bei der Veranstaltung</strong><br>
+    Artikelbestellung Nr. {{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    Gesamtbetrag für Artikel — {{.Order.Total}}<br>
+    Abholort — {{with .Location}}{{.}}{{else}}an der Ausgabestelle{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+Artikel zur Abholung bei der Veranstaltung
+Artikelbestellung Nr. {{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}Gesamtbetrag für Artikel — {{.Order.Total}}
+Abholort — {{with .Location}}{{.}}{{else}}an der Ausgabestelle{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>Wenn Sie Artikel zur Abholung bei der Veranstaltung bestellt haben, können Sie diese am neuen Termin abholen.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}Wenn Sie Artikel zur Abholung bei der Veranstaltung bestellt haben, können Sie diese am neuen Termin abholen.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>Tickets — {{.LatePayment.TicketTotal}}. Artikel — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}Tickets — {{.LatePayment.TicketTotal}}. Artikel — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

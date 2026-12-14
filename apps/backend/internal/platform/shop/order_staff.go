@@ -138,10 +138,14 @@ func (s *Service) ResendEmail(ctx context.Context, orgID, id uuid.UUID, kind str
 			return newErr(http.StatusConflict, "shop.order_email_unavailable",
 				"the buyer is written to once the order is paid; this one is "+o.Status)
 		}
-		if kind == EmailShipped && (o.DeliveryKind == DeliveryNone || o.ShippedAt == nil) {
+		if kind == EmailShipped && (o.DeliveryKind == DeliveryNone || o.DeliveryKind == DeliveryPickup || o.ShippedAt == nil) {
 			return newErr(http.StatusConflict, "shop.order_email_unavailable", "the shipping letter exists only for an order that was shipped")
 		}
-		if kind == EmailDelivered {
+		if kind == EmailDelivered && o.DeliveryKind == DeliveryPickup {
+			if o.ShippedAt == nil {
+				return newErr(http.StatusConflict, "shop.order_email_unavailable", "the pickup letter exists only after the buyer has collected the order")
+			}
+		} else if kind == EmailDelivered {
 			had, err := q.ShopOrderHadStep(ctx, o.ID, StepDelivered)
 			if err != nil {
 				return err

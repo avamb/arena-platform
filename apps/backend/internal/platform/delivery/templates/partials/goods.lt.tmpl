@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>Renginyje atsiimamos prekės</strong><br>
+    Prekių užsakymas Nr. {{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    Bendra prekių suma — {{.Order.Total}}<br>
+    Atsiėmimo vieta — {{with .Location}}{{.}}{{else}}prekių išdavimo punkte{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+Renginyje atsiimamos prekės
+Prekių užsakymas Nr. {{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}Bendra prekių suma — {{.Order.Total}}
+Atsiėmimo vieta — {{with .Location}}{{.}}{{else}}prekių išdavimo punkte{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>Jei užsakėte prekių, kurias ketinote atsiimti renginyje, galėsite jas atsiimti naują renginio dieną.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}Jei užsakėte prekių, kurias ketinote atsiimti renginyje, galėsite jas atsiimti naują renginio dieną.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>Bilietai — {{.LatePayment.TicketTotal}}. Prekės — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}Bilietai — {{.LatePayment.TicketTotal}}. Prekės — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

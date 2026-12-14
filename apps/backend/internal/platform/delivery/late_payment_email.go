@@ -95,6 +95,14 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 				Total:          formatMoney(lp.Amount, lp.Currency),
 			},
 		}
+		pi, err := q.GetPaymentIntentByID(ctx, piID)
+		if err != nil {
+			return err
+		}
+		if pi.ShopAmount > 0 {
+			data.LatePayment.TicketTotal = formatMoney(pi.TicketAmount(), pi.Currency)
+			data.LatePayment.GoodsTotal = formatMoney(pi.ShopAmount, pi.Currency)
+		}
 		if lp.OrderNumber != nil {
 			data.LatePayment.OrderNumber = strconv.FormatInt(*lp.OrderNumber, 10)
 		}

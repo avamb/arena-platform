@@ -358,6 +358,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
 
   // M-03: no delivery (a file, a service): nothing to ship and no parcel for a courier.
   const noDelivery = order.delivery_kind === "none";
+  const pickup = order.delivery_kind === "pickup";
   const offered = offeredSteps(order, canManage);
   // "Handed to courier" is the old "Mark shipped": from waiting, packed or not delivered it hands the parcel over,
   // from handed over it only changes the tracking number.
@@ -374,10 +375,16 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
   return (
     <section aria-labelledby="shop-order-actions" data-testid="shop-order-actions">
       <h2 id="shop-order-actions" className="visually-hidden">
-        {t("shop.act.ship")}
+        {t(pickup ? "shop.act.pickup.collect" : "shop.act.ship")}
       </h2>
       <div className="actions">
-        {showShip && (
+        {pickup && offered.includes("handed_over") && (
+          <button type="button" className="btn btn-primary" disabled={shipHeld || busy}
+            onClick={() => void runStep({ step: "handed_over" }, "shop.act.pickup.collected")} data-testid="shop-order-collect">
+            {t("shop.act.pickup.collect")}
+          </button>
+        )}
+        {!pickup && showShip && (
           <button
             type="button"
             className="btn btn-primary"
@@ -402,13 +409,18 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
           <button
             type="button"
             className="btn"
+            disabled={pickup && busy}
             onClick={() => {
+              if (pickup) {
+                void runStep({ step: "failed" }, "shop.act.pickup.missed");
+                return;
+              }
               setFailProblem(null);
               setPanel(panel === "failed" ? null : "failed");
             }}
             data-testid="shop-order-failed"
           >
-            {t("shop.act.failed")}
+            {t(pickup ? "shop.act.pickup.missed" : "shop.act.failed")}
           </button>
         )}
         {canRefundShopOrder(order, canManage && canRefund) && (
@@ -437,7 +449,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
             </button>
           </>
         )}
-        {!noDelivery && (
+        {!noDelivery && !pickup && (
           <button type="button" className="btn" onClick={() => void onCourier()} data-testid="shop-order-courier">
             {t("shop.act.courier")}
           </button>
@@ -474,7 +486,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
           <div className="actions">
             {letters.map((k) => (
               <button key={k} type="button" className="btn btn-primary" disabled={busy} onClick={() => void sendLetter(k)} data-testid={`shop-resend-${k}`}>
-                {t(`shop.act.resend.${k}` as MessageKey)}
+                {t(pickup && k === "delivered" ? "shop.act.pickup.letter" : (`shop.act.resend.${k}` as MessageKey))}
               </button>
             ))}
             <button type="button" className="btn" onClick={() => setPanel(null)} data-testid="shop-resend-close">
@@ -484,7 +496,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
         </div>
       )}
 
-      {panel === "ship" && (
+      {!pickup && panel === "ship" && (
         <form onSubmit={(e) => void onShip(e)} noValidate data-testid="shop-ship-form">
           <h3>{t("shop.act.ship.title")}</h3>
           <TextAreaField
@@ -504,7 +516,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
         </form>
       )}
 
-      {panel === "failed" && (
+      {!pickup && panel === "failed" && (
         <form onSubmit={(e) => void onFailed(e)} noValidate data-testid="shop-failed-form">
           <h3>{t("shop.act.failed.title")}</h3>
           <SelectField
@@ -606,7 +618,7 @@ export function ShopOrderActions({ orgId, order, canManage, canRefund, country }
           </ul>
         </div>
       )}
-      {courier !== null && !courier.copied && (
+      {!pickup && courier !== null && !courier.copied && (
         <pre className="mono" tabIndex={0} data-testid="shop-courier-text">
           {courier.text}
         </pre>

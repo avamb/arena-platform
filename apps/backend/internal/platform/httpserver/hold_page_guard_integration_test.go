@@ -156,6 +156,100 @@ func claimForClose(ctx context.Context, pool *pgxpool.Pool, id uuid.UUID) (time.
 	return mark, err == nil, err
 }
 
+func TestHoldPaymentPathsLockIntentBeforeCheckout(t *testing.T) {
+	pool := integrationPool(t)
+	for _, path := range []string{"release", "fallback_without_products"} {
+		t.Run(path, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			f := newSeatHoldFixture(t, ctx, pool, "hpl")
+			defer f.cleanup()
+			srv := holdLockOrderServer(t, pool, newStubStripe(t).baseURL())
+			code, out, body := postHoldStart(t, srv, f, map[string]any{
+				"capabilities": []string{"stripe_elements"},
+				"buyer":        map[string]any{"email": f.buyerMail, "name": "Hold Buyer", "phone": f.buyerPhone},
+			})
+			if code != http.StatusCreated || out["payment"] == nil {
+				t.Fatalf("embedded start = %d %s", code, body)
+			}
+			token := out["checkout_token"].(string)
+			csID := out["checkout_session"].(map[string]any)["id"].(string)
+			pi := intentsOf(t, ctx, pool, csID)[0]
+			var mark time.Time
+			if path == "release" {
+				var ok bool
+				var err error
+				mark, ok, err = claimForClose(ctx, pool, f.reservationID)
+				if err != nil || !ok {
+					t.Fatalf("claim for close: ok=%v, error %v", ok, err)
+				}
+			}
+
+			// Hold the intent as a webhook would. Observe the first wait
+			// before checking that the checkout and hold are still available.
+			blocker, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			defer func() {
+				_ = blocker.Rollback(context.Background())
+				wg.Wait()
+			}()
+			if _, err := gen.New(blocker).GetPaymentIntentByIDForUpdate(ctx, pi.ID); err != nil {
+				t.Fatal(err)
+			}
+			var released bool
+			var releaseErr error
+			wg.Go(func() {
+				if path == "release" {
+					released, releaseErr = holdclose.NewPGStore(pool).Release(ctx, f.reservationID, mark, []uuid.UUID{pi.ID})
+					return
+				}
+				code, out = postHostedFallback(t, srv, token)
+			})
+			pid := int64(blocker.Conn().PgConn().PID())
+			waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				var waiting bool
+				if err := pool.QueryRow(waitCtx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+					WHERE wait_event_type = 'Lock' AND query ILIKE '%payment_intents%'
+					  AND $1::integer = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+					t.Fatalf("wait for %s to lock the intent: %v", path, err)
+				}
+				if waiting {
+					break
+				}
+				select {
+				case <-waitCtx.Done():
+					t.Fatalf("%s did not wait for the intent", path)
+				case <-tick.C:
+				}
+			}
+			if _, err := blocker.Exec(ctx, `SELECT id FROM checkout_sessions WHERE id = $1 FOR UPDATE NOWAIT`, csID); err != nil {
+				t.Fatalf("%s locked the checkout before the intent: %v", path, err)
+			}
+			if _, err := blocker.Exec(ctx, `SELECT id FROM reservations WHERE id = $1 FOR UPDATE NOWAIT`, f.reservationID); err != nil {
+				t.Fatalf("%s locked the hold before the intent: %v", path, err)
+			}
+			if err := blocker.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+			if path == "release" {
+				if releaseErr != nil || !released {
+					t.Fatalf("release: released=%v, error %v", released, releaseErr)
+				}
+			} else if code != http.StatusOK {
+				t.Fatalf("fallback = %d %v; want 200", code, out)
+			}
+		})
+	}
+}
+
 func TestHoldLockOrder_PayingExtendReleaseConcurrent(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()

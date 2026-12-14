@@ -66,6 +66,12 @@ func (q *Queries) LockHoldCheckout(ctx context.Context, id uuid.UUID) (HoldCheck
 	return scanHoldCheckoutRow(q.db.QueryRow(ctx, lockHoldCheckout, id))
 }
 
+// LockHoldAfterCheckout fails fast if a hold-first operation is in progress.
+// Waiting here could deadlock against extension or cancellation of a token hold.
+func (q *Queries) LockHoldAfterCheckout(ctx context.Context, id uuid.UUID) (HoldCheckoutRow, error) {
+	return scanHoldCheckoutRow(q.db.QueryRow(ctx, lockHoldCheckout+` NOWAIT`, id))
+}
+
 const findOpenCheckoutOfHold = `-- name: FindOpenCheckoutOfHold :one
 SELECT cs.id, cs.checkout_token
 FROM   checkout_sessions cs

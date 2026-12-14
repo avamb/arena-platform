@@ -23,6 +23,8 @@ import (
 type HostedCheckoutLine struct {
 	Name   string
 	Amount int64
+	// Quantity, when set, is printed in the label. Amount is the whole line.
+	Quantity int32
 }
 
 // LinesMatch reports whether lines can replace a single line of amount:
@@ -33,7 +35,7 @@ func LinesMatch(lines []HostedCheckoutLine, amount int64) bool {
 	}
 	var sum int64
 	for _, l := range lines {
-		if l.Amount <= 0 || strings.TrimSpace(l.Name) == "" {
+		if l.Amount <= 0 || l.Amount > amount-sum || l.Quantity < 0 || strings.TrimSpace(l.Name) == "" {
 			return false
 		}
 		sum += l.Amount

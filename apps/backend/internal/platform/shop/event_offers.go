@@ -398,7 +398,7 @@ type FeedOffersBlock struct {
 // FeedOffers reads, on q (the feed's pool, no locks), the offers an event
 // may show its buyers on a sales channel. ok is false when the step is not
 // available at all: the storefront is closed, the shop module is not
-// connected today, the channel is a merchant-of-record channel, or the shop's
+// connected today, the channel cannot sell a combined cart, or the shop's
 // currency is not the event's. Products that are not active and physical
 // and variants without stock are left out.
 func FeedOffers(ctx context.Context, q *gen.Queries, orgID, eventID, channelID uuid.UUID, now time.Time) (FeedOffersBlock, bool, error) {
@@ -414,11 +414,11 @@ func FeedOffers(ctx context.Context, q *gen.Queries, orgID, eventID, channelID u
 	if err != nil || mode != orgmodules.ModeFull {
 		return FeedOffersBlock{}, false, err
 	}
-	payMode, err := q.GetSalesChannelPaymentMode(ctx, channelID)
+	channel, err := q.GetSalesChannelByIDAnyKind(ctx, channelID, orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return FeedOffersBlock{}, false, nil
 	}
-	if err != nil || payMode == "merchant_of_record" {
+	if err != nil || CheckLinkedShopChannel(channel) != nil {
 		return FeedOffersBlock{}, false, err
 	}
 	sessionCurrencies, err := q.ListEventSaleCurrencies(ctx, eventID)

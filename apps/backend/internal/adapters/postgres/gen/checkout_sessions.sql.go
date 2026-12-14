@@ -223,6 +223,11 @@ func (q *Queries) GetCheckoutSessionByID(ctx context.Context, id uuid.UUID) (Che
 	return scanCheckoutSessionRow(row)
 }
 
+// LockCheckoutSessionForPayment takes the checkout lock after payment intents.
+func (q *Queries) LockCheckoutSessionForPayment(ctx context.Context, id uuid.UUID) (CheckoutSessionRow, error) {
+	return scanCheckoutSessionRow(q.db.QueryRow(ctx, getCheckoutSessionByID+` FOR UPDATE`, id))
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // ConfirmCheckoutSession — created → pricing_confirmed
 // ─────────────────────────────────────────────────────────────────────────────

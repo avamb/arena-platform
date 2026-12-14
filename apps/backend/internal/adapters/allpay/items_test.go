@@ -2,7 +2,9 @@ package allpay
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
@@ -67,5 +69,21 @@ func TestCheckoutItems_LinesThatDoNotAddUpAreIgnored(t *testing.T) {
 		if len(got) != 1 || got[0]["price"] != "250" || got[0]["name"] != "Order 7" {
 			t.Errorf("lines %+v: got %+v want one 250 line", lines, got)
 		}
+	}
+}
+
+func TestHostedLinesPreserveQuantityInLongProductName(t *testing.T) {
+	lines := []payments.HostedCheckoutLine{
+		{Name: "Tickets", Amount: 1000},
+		{Name: strings.Repeat("紙", maxItemNameRunes), Amount: 700, Quantity: 2},
+	}
+	items := itemFields(t, checkoutItems("Order", 1700, lines, VATFull))
+	if len(items) != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+	product := items[1]
+	if !strings.HasSuffix(product["name"], " × 2") || utf8.RuneCountInString(product["name"]) != maxItemNameRunes ||
+		product["price"] != "7" || product["qty"] != "1" || product["vat"] != items[0]["vat"] {
+		t.Fatalf("product = %+v", product)
 	}
 }

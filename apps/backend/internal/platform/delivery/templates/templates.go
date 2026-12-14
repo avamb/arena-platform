@@ -516,6 +516,7 @@ type SaleNoticeData struct {
 
 // LatePaymentData is the content of the late-payment letter.
 type LatePaymentData struct {
+	TicketTotal, GoodsTotal string
 	// BuyerCancelled: the buyer cancelled the order before the payment
 	// came; otherwise it came after the order had closed.
 	BuyerCancelled bool
@@ -601,9 +602,16 @@ type RefundData struct {
 	SomeTicketsCancelled bool
 }
 
-// TicketLine is one ticket of a multi-ticket e-mail. Every field is a
-// ready-to-print string; empty ones are omitted by the templates.
+// EventPickup describes the goods collected at the ticket's session.
+type EventPickup struct {
+	Order    *ShopOrderData
+	Location string
+}
+
+// TicketLine is one ticket of a multi-ticket e-mail. Only the ticket
+// that claimed the letter carries the shared pickup order.
 type TicketLine struct {
+	Pickup *EventPickup
 	// Number is the buyer-facing ticket number (never a UUID).
 	Number string
 	// Tier is the category name; may be empty.
@@ -906,7 +914,7 @@ func New() (*Renderer, error) {
 	return &Renderer{html: htmlByKey, text: textByKey, known: known}, nil
 }
 
-// partialBody returns the contact partial of a "<kind>.<locale>" key.
+// partialBody includes the same localized blocks in rendering and versioning.
 func partialBody(key string) (string, bool) {
 	dot := strings.LastIndexByte(key, '.')
 	if dot < 0 {
@@ -915,6 +923,17 @@ func partialBody(key string) (string, bool) {
 	b, err := partialFS.ReadFile("partials/contact." + key[dot+1:] + ".tmpl")
 	if err != nil {
 		return "", false
+	}
+	switch key[:dot] {
+	case TemplateKindTicket, TemplateKindChange, TemplateKindLatePayment:
+		goods, err := partialFS.ReadFile("partials/goods." + key[dot+1:] + ".tmpl")
+		if err != nil {
+			goods, err = partialFS.ReadFile("partials/goods.en.tmpl")
+			if err != nil {
+				return "", false
+			}
+		}
+		b = append(b, goods...)
 	}
 	return string(b), true
 }

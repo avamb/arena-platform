@@ -78,8 +78,8 @@ SET    state               = $2,
        -- provider_charge_ref — the pi_… behind a hosted checkout session,
        -- learned from the webhook (migration 0103). First non-NULL wins.
        provider_charge_ref = COALESCE(provider_charge_ref, $8)
-WHERE  id = $1
-RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
+WHERE  id = $1 AND ($9::text IS NULL OR state = $9)
+RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
           created_at, updated_at;

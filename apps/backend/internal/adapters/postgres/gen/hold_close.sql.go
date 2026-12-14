@@ -60,6 +60,14 @@ WHERE  r.state IN ('draft', 'active')
                                        WHERE  pi.checkout_session_id = cs.id
                                          AND  pi.state = 'succeeded'))))
        )
+  AND NOT EXISTS (
+          SELECT 1 FROM checkout_sessions cs
+          JOIN shop_orders s ON s.checkout_session_id = cs.id
+          JOIN payment_intents pi ON pi.checkout_session_id = cs.id
+          WHERE cs.reservation_id = r.id AND s.origin = 'ticket_cart'
+            AND s.status = 'pending_payment'
+            AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')
+      )
 ORDER BY r.expires_at ASC
 LIMIT  $1
 FOR UPDATE OF r SKIP LOCKED`

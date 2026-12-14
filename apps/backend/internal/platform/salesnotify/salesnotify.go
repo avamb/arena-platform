@@ -172,6 +172,7 @@ var ErrNotFound = errors.New("salesnotify: not found")
 type Store interface {
 	Subscriptions(ctx context.Context) ([]Subscription, error)
 	SaleByOrder(ctx context.Context, orderID string) (Sale, error)
+	TicketCart(ctx context.Context, orgID, orderID string) (ShopOrder, error)
 	// ShopOrder reads one merchandise shop order of the organization.
 	ShopOrder(ctx context.Context, orgID, orderID string) (ShopOrder, error)
 	// ShopMode says how much of the shop the organization has today (full,
@@ -345,6 +346,13 @@ func (d *Dispatcher) compose(ctx context.Context, ev outbox.Event) (key string, 
 		sale, err := d.store.SaleByOrder(ctx, id)
 		if err != nil {
 			return "", 0, "", "", err
+		}
+		cart, err := d.store.TicketCart(ctx, sale.OrgID, id)
+		if err != nil {
+			// Keep the ticket announcement even if the shop lookup fails.
+			d.logger.Warn("sales.notify: ticket cart", "order_id", id, "error", err.Error())
+		} else {
+			sale.Cart = cart
 		}
 		return "paid:" + id, TriggerOrderPaid, d.withFooter(FormatSale(sale)), sale.OrgID, nil
 	case EventRefundBlockedScanned:

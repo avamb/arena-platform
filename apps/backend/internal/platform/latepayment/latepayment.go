@@ -39,6 +39,10 @@ const (
 	OutcomeOperatorReview = "operator_review"
 )
 
+// ReasonProviderRefundUnavailable is shared by the late payment and its
+// linked product order when the provider cannot refund it.
+const ReasonProviderRefundUnavailable = "provider_refund_unavailable"
+
 // JobTypeEmail is the worker job that tells the buyer what happened to a
 // late payment. Payload: {"payment_intent_id": "<uuid>"}.
 const JobTypeEmail = "checkout.late_payment_email"

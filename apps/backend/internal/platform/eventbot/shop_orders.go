@@ -363,6 +363,9 @@ func (b *Bot) shopCardText(loc string, o openapi.ShopOrder, tz string, private b
 		case o.ReviewReason != nil && *o.ReviewReason == shReviewUnconfirmed:
 			key = "bot.sh.card_review_unconfirmed"
 		}
+		if shopPickupShortage(o) {
+			key = "bot.sh.shortage_help"
+		}
 		sb.WriteString("\n\n" + b.texts.T(loc, key, nil))
 	}
 
@@ -486,7 +489,7 @@ func shopCanShip(o openapi.ShopOrder) bool {
 // shopCanEditTracking: an order handed to the courier can still get its number
 // changed (until it is delivered; repeating the step only stores the number).
 func shopCanEditTracking(o openapi.ShopOrder) bool {
-	if !shopHasDelivery(o) || shopStep(o) != stepHandedOver {
+	if !shopHasDelivery(o) || o.DeliveryKind == shDeliveryPickup || shopStep(o) != stepHandedOver {
 		return false
 	}
 	return o.Status == shStatusShipped || (o.Status == shStatusPartRefund && o.ShippedAt != nil)
@@ -518,6 +521,10 @@ func shopCanResolve(o openapi.ShopOrder) bool {
 	return o.Status == shStatusManual && o.ReviewReason != nil && *o.ReviewReason == shReviewLate
 }
 
+func shopPickupShortage(o openapi.ShopOrder) bool {
+	return shopCanResolve(o) && o.DeliveryKind == "pickup"
+}
+
 // shopLetters are the buyer letters that exist for the order (the same rule
 // as the web event center): the confirmation of a paid order, the shipping
 // letter of a shipped one, the refund letter once money went back.
@@ -531,12 +538,17 @@ func shopLetters(o openapi.ShopOrder) []string {
 		return nil
 	}
 	out := []string{"received"}
-	if shopHasDelivery(o) && o.ShippedAt != nil {
-		out = append(out, "shipped")
-	}
-	// The "delivered" letter exists only for an order that reached that step.
-	if shopHasDelivery(o) && shopStep(o) == stepDelivered {
-		out = append(out, "delivered")
+	if o.DeliveryKind == shDeliveryPickup {
+		if o.ShippedAt != nil {
+			out = append(out, "delivered")
+		}
+	} else if shopHasDelivery(o) {
+		if o.ShippedAt != nil {
+			out = append(out, "shipped")
+		}
+		if shopStep(o) == stepDelivered {
+			out = append(out, "delivered")
+		}
 	}
 	if o.Status == shStatusPartRefund || o.Status == shStatusRefunded || o.RefundedMinor > 0 {
 		out = append(out, "refunded")
@@ -577,14 +589,16 @@ func (b *Bot) shopCardKeyboard(loc string, o openapi.ShopOrder) *models.InlineKe
 	oid := o.Id.String()
 	var rows [][]models.InlineKeyboardButton
 	switch {
-	case shopCanShip(o):
+	case o.DeliveryKind == shDeliveryPickup && shopCanShip(o) && !shopPickupShortage(o):
+		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.pickup_collect", nil), "sh:ps:h:"+oid)})
+	case shopCanShip(o) && !shopPickupShortage(o):
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.ship_btn", nil), "sh:sh:"+oid)})
 	case shopCanEditTracking(o):
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.track_btn", nil), "sh:sh:"+oid)})
 	}
 	rows = append(rows, b.shopStepRows(loc, o)...)
 	var row []models.InlineKeyboardButton
-	if shopHasDelivery(o) {
+	if shopHasDelivery(o) && o.DeliveryKind != shDeliveryPickup {
 		row = append(row, btn(b.texts.T(loc, "bot.sh.courier_btn", nil), "sh:cr:"+oid))
 	}
 	row = append(row, btn(b.texts.T(loc, "bot.sh.note_btn", nil), "sh:nt:"+oid))
@@ -594,10 +608,14 @@ func (b *Bot) shopCardKeyboard(loc string, o openapi.ShopOrder) *models.InlineKe
 	} else if len(letters) > 1 {
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.resend_btn", nil), "sh:rm:"+oid)})
 	}
-	if shopCanRefund(o) {
+	if shopCanRefund(o) && !shopPickupShortage(o) {
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.refund_btn", nil), "sh:f:s:"+oid)})
 	}
-	if shopCanResolve(o) {
+	if shopPickupShortage(o) {
+		rows = append(rows,
+			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.shortage_refund", nil), "sh:rv:r:"+oid)},
+			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.shortage_fulfil", nil), "sh:rv:f:"+oid)})
+	} else if shopCanResolve(o) {
 		rows = append(rows,
 			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.fulfil_btn", nil), "sh:rv:f:"+oid)},
 			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.refund_cancel_btn", nil), "sh:rv:r:"+oid)})

@@ -7,8 +7,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -173,26 +177,59 @@ func RunExpireSweepWithGrace(ctx context.Context, q SweepStore, now time.Time, g
 			return expired, err
 		}
 
-		row, err := q.ExpireOrderIfStillPending(ctx, c.ID)
+		err := expireSweepOrder(ctx, q, c.ID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				// Lost the race with a webhook (or another worker): the
 				// order already moved on. Not an error.
-				logger.Debug("order expire sweep: order no longer pending", "order_id", c.ID)
+				logger.Debug("order expire sweep: order no longer eligible", "order_id", c.ID)
 				continue
 			}
 			return expired, fmt.Errorf("ordering: expire order %s: %w", c.ID, err)
 		}
 
-		if _, err := q.InsertOrderEvent(ctx, row.ID, EventHoldExpired, ActorSystem, marshalPayload(map[string]any{
-			"job":        ExpireSweepJobType,
-			"expires_at": row.ExpiresAt,
-		})); err != nil {
-			return expired, fmt.Errorf("ordering: insert hold_expired event for %s: %w", row.ID, err)
-		}
 		expired++
 	}
 	return expired, nil
+}
+
+func expireSweepOrder(ctx context.Context, store SweepStore, id uuid.UUID) error {
+	write := func(q SweepStore) (gen.OrderRow, error) {
+		row, err := q.ExpireOrderIfStillPending(ctx, id)
+		if err != nil {
+			return row, err
+		}
+		_, err = q.InsertOrderEvent(ctx, row.ID, EventHoldExpired, ActorSystem, marshalPayload(map[string]any{
+			"job": ExpireSweepJobType, "expires_at": row.ExpiresAt,
+		}))
+		return row, err
+	}
+	q, ok := store.(*gen.Queries)
+	if !ok {
+		_, err := write(store)
+		return err
+	}
+	db, ok := q.DB().(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		return errors.New("ordering: order expiry requires a transaction starter")
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		txq := q.WithTx(tx)
+		row, err := write(txq)
+		if err != nil {
+			return err
+		}
+		protected, err := shop.LinkedCheckoutPaymentOwnsStock(ctx, txq, row.CheckoutSessionID)
+		if err != nil {
+			return err
+		}
+		if protected {
+			return pgx.ErrNoRows // roll back expiry and its event together
+		}
+		return shop.CloseLinkedShopOrderTx(ctx, txq, row.CheckoutSessionID, shop.StatusExpired)
+	})
 }
 
 // ScheduleInitialExpireSweepJob enqueues the first sweep at arena-worker

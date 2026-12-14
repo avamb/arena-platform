@@ -103,12 +103,17 @@ export function offeredSteps(o: StepOrder, canManage: boolean): readonly Fulfill
   if (!canManage || o.delivery_kind === "none" || closed(o.status)) return [];
   if (o.status === "manual_review") return o.shipped_at !== null && o.shipped_at !== undefined && o.shipped_at !== "" ? [] : ["handed_over"];
   const step = orderStep(o);
+  if (o.delivery_kind === "pickup") {
+    if (step === "waiting") return ["handed_over", "failed"];
+    if (step === "failed") return ["handed_over"];
+    return [];
+  }
   return step === null ? [] : nextSteps(step);
 }
 
 /** A handed-over order can still get its tracking number changed (repeating the step only stores the number). */
 export function canEditHandOver(o: StepOrder, canManage: boolean): boolean {
-  if (!canManage || o.delivery_kind === "none" || closed(o.status)) return false;
+  if (!canManage || o.delivery_kind === "none" || o.delivery_kind === "pickup" || closed(o.status)) return false;
   return orderStep(o) === "handed_over";
 }
 

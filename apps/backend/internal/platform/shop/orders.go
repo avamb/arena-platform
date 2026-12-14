@@ -180,8 +180,8 @@ func (s *Service) ListOrdersPage(ctx context.Context, orgID uuid.UUID, f OrderFi
 // Ship marks a paid order shipped: the delivery step handed_over
 // (SetFulfillmentStep), which writes v1.shop.order.shipped and the buyer's
 // letter the first time. Shipping an order that is shipped already, and at
-// handed_over, delivered or failed, only replaces its tracking note under the
-// order's row lock: no step moves (a delivered order stays delivered, a
+// handed_over, delivered or failed, only replaces a courier order's tracking
+// note under the order's row lock: no step moves (a delivered order stays delivered, a
 // failed one stays failed), no history row, no outbox event and no letter. A
 // new try of a failed delivery is an explicit handed_over step
 // (ApplyFulfillmentStep), not a note edit. Shipping an order parked in
@@ -216,7 +216,7 @@ func (s *Service) Ship(ctx context.Context, orgID, id uuid.UUID, trackingNote st
 		}
 		if trackingOnly(o) {
 			out = o
-			if o.TrackingNote != trackingNote {
+			if o.DeliveryKind != DeliveryPickup && o.TrackingNote != trackingNote {
 				out, err = q.SetShopOrderTracking(ctx, o.ID, trackingNote)
 			}
 			return err
@@ -232,7 +232,7 @@ func (s *Service) Ship(ctx context.Context, orgID, id uuid.UUID, trackingNote st
 }
 
 // trackingOnly: the order was handed over already and sits at a step after
-// that, so Ship edits the note and nothing else. A closed order (refunded,
+// that, so Ship can only edit a courier order's note. A closed order (refunded,
 // cancelled, expired) goes through the step machine, which refuses it.
 func trackingOnly(o gen.ShopOrderRow) bool {
 	if o.ShippedAt == nil || o.DeliveryKind == DeliveryNone || OrderClosed(o) {
@@ -250,7 +250,9 @@ func trackingOnly(o gen.ShopOrderRow) bool {
 // commit the provider's hosted page is closed where the provider can do it,
 // so a buyer who still has it open cannot pay for goods that went back on
 // sale; a payment that slips through anyway is a late payment
-// (FulfillPaidOrderTx).
+// (FulfillPaidOrderTx). An order of a ticket cart (origin ticket_cart) is
+// refused with 409 shop.order_linked_to_tickets: its hold ends with the
+// tickets' checkout.
 func (s *Service) Cancel(ctx context.Context, orgID, id uuid.UUID) (OrderView, error) {
 	var (
 		out  gen.ShopOrderRow
@@ -263,6 +265,12 @@ func (s *Service) Cancel(ctx context.Context, orgID, id uuid.UUID) (OrderView, e
 		}
 		if err != nil {
 			return err
+		}
+		if o.Origin == "ticket_cart" {
+			// Spec 71 section 6.5: the goods of a ticket cart are held and released
+			// only together with the tickets' checkout, never on their own.
+			return newErr(http.StatusConflict, "shop.order_linked_to_tickets",
+				"this order belongs to a ticket purchase; its goods are released only together with the tickets")
 		}
 		if o.Status != StatusPendingPayment {
 			return newErr(http.StatusConflict, "shop.order_not_cancellable",
@@ -307,6 +315,7 @@ func (s *Service) expirePage(ctx context.Context, orgID, orderID uuid.UUID, pi *
 
 // RefundInput is one refund of a shop order. Amount nil refunds what is left.
 type RefundInput struct {
+	shortage    bool // set only by resolveRefund for a ticket cart
 	OrgID       uuid.UUID
 	OrderID     uuid.UUID
 	Amount      *int64
@@ -341,6 +350,11 @@ const MaxIdempotencyKeyLen = 255
 // (opened or shipped goods); the operator corrects it in the variant list.
 func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, error) {
 	key := strings.TrimSpace(in.IdempotencyKey)
+	if suffix, reserved := strings.CutPrefix(key, "shortage:"); reserved && !in.shortage {
+		if id, err := uuid.Parse(suffix); err == nil && id.String() == suffix {
+			return RefundResult{}, errKeyReused()
+		}
+	}
 	if key == "" || len(key) > MaxIdempotencyKeyLen {
 		return RefundResult{}, newErr(http.StatusBadRequest, "shop.idempotency_key_required",
 			"an Idempotency-Key header of 1 to 255 characters is required")
@@ -373,6 +387,11 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 			if err := refunds.LockPayment(ctx, tx, *peek.PaymentIntentID); err != nil {
 				return err
 			}
+			// The refund insert takes a key-share lock through its payment FK.
+			// Take it before the shop order, in the same order as settlement.
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM payment_intents WHERE id = $1 FOR KEY SHARE`, *peek.PaymentIntentID); err != nil {
+				return err
+			}
 		}
 		o, err := q.GetShopOrderForUpdate(ctx, in.OrderID, in.OrgID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -383,6 +402,15 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		}
 		if !sameUUID(o.PaymentIntentID, peek.PaymentIntentID) {
 			return newErr(http.StatusConflict, "shop.order_changed", "the order changed while the refund was being prepared; try again")
+		}
+		// Release the shared key only after a definitive refusal. The order
+		// lock serializes retries and rollback restores the old key.
+		if in.shortage {
+			if _, err := tx.Exec(ctx, `UPDATE refunds SET idempotency_key = NULL
+				WHERE org_id = $1 AND shop_order_id = $2 AND idempotency_key = $3 AND state = 'failed'`,
+				in.OrgID, o.ID, key); err != nil {
+				return err
+			}
 		}
 		// A repeated call finds its refund before any other check: the
 		// first call may have used up what was left of the order.
@@ -396,6 +424,11 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 			}
 			refundID, amount, replayed = prior.ID, prior.Amount, true
 			return nil
+		}
+		// Only a replay can follow a completed decision. Check under the
+		// same lock as fulfil, after looking up the shared refund key.
+		if in.shortage && !reviewReasonIs(o, ReviewLatePaymentNoStock) {
+			return notInReview(o)
 		}
 		if o.Source == OrderSourceShopify {
 			return ErrOrderHistoric
@@ -497,6 +530,22 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 // RefundBalance reads the remaining balance under the order's row lock and
 // the payment's refund lock. The amount is in the payment's minor units.
 func RefundBalance(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow, paymentID uuid.UUID, paymentAmount int64) (int64, error) {
+	if o.Origin == "ticket_cart" {
+		totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
+		if err != nil {
+			return 0, err
+		}
+		paymentLive, err := q.SumNonFailedRefundsByIntent(ctx, paymentID)
+		if err != nil {
+			return 0, err
+		}
+		orderTotal := o.Total
+		if deliveryWithheld(o) {
+			orderTotal -= o.ShippingFee
+		}
+		return shopRefundBalance(orderTotal, totals.Live, paymentAmount, paymentLive), nil
+	}
+
 	_, live, liveGoods, err := q.SumShopPaymentRefunds(ctx, paymentID)
 	if err != nil {
 		return 0, err
@@ -520,6 +569,10 @@ func deliveryWithheld(o gen.ShopOrderRow) bool {
 func errKeyReused() *Error {
 	return newErr(http.StatusConflict, "shop.idempotency_key_reused",
 		"this Idempotency-Key was already used for a different refund request")
+}
+
+func shopRefundBalance(orderTotal, orderLive, paymentTotal, paymentLive int64) int64 {
+	return max(min(orderTotal-orderLive, paymentTotal-paymentLive), 0)
 }
 
 // SyncRefunds folds the order's succeeded refunds into it (see
@@ -566,16 +619,12 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	if o.PaymentIntentID == nil {
 		return o, nil
 	}
-	accepted, _, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
+	totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
 	if err != nil {
 		return o, err
 	}
-	accepted = min(accepted, o.Total)
-	cashback, err := q.SumShopPaymentCashback(ctx, *o.PaymentIntentID)
-	if err != nil {
-		return o, err
-	}
-	status := refundStatus(o, accepted, cashback)
+	accepted := min(totals.Accepted, o.Total)
+	status := refundStatus(o, accepted, totals.Cashback)
 	if (status == StatusPartiallyRefunded || status == StatusManualReview) &&
 		deliveryWithheld(o) && accepted > 0 && accepted >= o.Total-o.ShippingFee {
 		// A shipped order refunded down to its delivery fee has given back
@@ -649,24 +698,19 @@ func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string
 	if o.PaymentIntentID == nil {
 		return "", nil
 	}
-	pending, succeeded, err := q.CountShopPaymentOpenRefunds(ctx, *o.PaymentIntentID)
+	totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
 	if err != nil {
 		return "", err
 	}
-	if pending > 0 {
+	if totals.Pending > 0 {
 		return RefundHoldInProgress, nil
 	}
-	if succeeded > 0 && o.ShippedAt == nil && o.ShippingFee > 0 && o.Status != StatusRefunded {
-		// Read settled refunds directly, even before the order projection catches up.
-		accepted, _, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
-		if err != nil {
-			return "", err
-		}
-		if accepted > o.Total-o.ShippingFee {
-			return RefundHoldShipping, nil
-		}
+	// Read settled refunds directly, even before the order projection catches up.
+	if totals.Accepted > 0 && o.ShippedAt == nil && o.ShippingFee > 0 &&
+		o.Status != StatusRefunded && totals.Accepted > o.Total-o.ShippingFee {
+		return RefundHoldShipping, nil
 	}
-	if o.Status == StatusManualReview && succeeded > 0 {
+	if o.Status == StatusManualReview && totals.Accepted > 0 {
 		return RefundHoldPartialRefund, nil
 	}
 	return "", nil

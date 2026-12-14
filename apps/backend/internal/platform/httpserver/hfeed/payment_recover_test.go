@@ -16,6 +16,7 @@ import (
 )
 
 type fakeRecoverStore struct {
+	*gen.Queries
 	rows       []gen.StalledHostedPaymentAttemptRow
 	asked      []string
 	before     time.Time
@@ -34,6 +35,10 @@ func (s *fakeRecoverStore) SetPaymentIntentHostedURL(_ context.Context, id uuid.
 	}
 	s.storedURLs[id] = url
 	return true, nil
+}
+
+func (s *fakeRecoverStore) WithOpenHostedAttempt(_ context.Context, row gen.StalledHostedPaymentAttemptRow, use func(recoverAttemptQueries, openHostedAttempt) error) error {
+	return use(s, openHostedAttempt{holdExpiresAt: row.HoldExpiresAt})
 }
 
 type fakeRecoverProvider struct {

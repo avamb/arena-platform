@@ -123,6 +123,11 @@ func (h *shopEmail) handle(ctx context.Context, payload []byte) error {
 	if err != nil {
 		return fmt.Errorf("delivery: read shop order %s: %w", orderID, err)
 	}
+	// A resend queued before pickup had its own letter still carries "shipped".
+	if p.Resend && p.Kind == shop.EmailShipped && o.DeliveryKind == shop.DeliveryPickup {
+		p.Kind = shop.EmailDelivered
+		kind = templates.TemplateKindShopOrderDelivered
+	}
 	if reason := shopEmailSkipReason(o, p.Kind); reason != "" {
 		h.logger.Info("delivery: shop e-mail not sent", slog.String("order_id", orderID.String()), slog.String("reason", reason))
 		return nil
@@ -219,6 +224,9 @@ func shopEmailSkipReason(o gen.ShopOrderRow, kind string) string {
 	}
 	if kind == shop.EmailShipped && o.ShippedAt == nil {
 		return "the order is not shipped"
+	}
+	if kind == shop.EmailDelivered && o.DeliveryKind == shop.DeliveryPickup && o.ShippedAt == nil {
+		return "the order has not been collected"
 	}
 	return ""
 }

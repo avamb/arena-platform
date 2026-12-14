@@ -288,6 +288,12 @@ WHERE  o.status = 'pending_payment'
              AND  pi.state = 'succeeded'
        )
   AND  NOT EXISTS (
+           SELECT 1 FROM shop_orders s
+           JOIN payment_intents pi ON pi.checkout_session_id = s.checkout_session_id
+           WHERE s.checkout_session_id = o.checkout_session_id AND s.origin = 'ticket_cart'
+             AND s.status = 'pending_payment' AND pi.state IN ('processing', 'manual_review')
+       )
+  AND  NOT EXISTS (
            SELECT 1 FROM reservations r
            WHERE  r.id = o.reservation_id
              AND  r.paying_until IS NOT NULL

@@ -22,7 +22,7 @@
     {{else}}<tr><td style="padding:7px 0;border-bottom:1px solid #eceff1;color:#22333D;">č. {{.TicketID}}{{with .TierName}} · {{.}}{{end}}{{with .SeatSector}} · Sektor {{.}}{{end}}{{with .SeatRow}} · Řada {{.}}{{end}}{{with .SeatNumber}} · Místo {{.}}{{end}}</td></tr>
     {{end}}</table>
   </td></tr>
-  {{with .Payment}}<tr><td style="padding:8px 32px;">
+  {{template "ticket_goods_html" .}}{{with .Payment}}<tr><td style="padding:8px 32px;">
     <div style="font-size:12px;color:#93a0a8;text-transform:uppercase;letter-spacing:0.04em;padding-bottom:4px;">Platba</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5;border-collapse:collapse;">
       <tr><td style="padding:4px 0;color:#46555f;">Objednávka</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">č. {{.OrderNumber}}</td></tr>
@@ -81,7 +81,7 @@ Místa a platba se nezměnily.{{with .OrderNumber}} Číslo objednávky: {{.}}.{
 {{range .Tickets}}- č. {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{with .Price}} · {{.}}{{end}}{{with .DownloadURL}}
   Stáhnout PDF: {{.}}{{end}}
 {{else}}- č. {{.TicketID}}{{with .TierName}} · {{.}}{{end}}{{with .SeatSector}} · Sektor {{.}}{{end}}{{with .SeatRow}} · Řada {{.}}{{end}}{{with .SeatNumber}} · Místo {{.}}{{end}}
-{{end}}{{with .Payment}}
+{{end}}{{template "ticket_goods_text" .}}{{with .Payment}}
 Platba:
 - Objednávka: č. {{.OrderNumber}}
 {{with .PaidAt}}- Zaplaceno: {{.}}

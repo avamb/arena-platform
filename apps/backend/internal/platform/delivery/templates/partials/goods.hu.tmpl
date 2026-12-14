@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>A rendezvényen átvehető termékek</strong><br>
+    A termékrendelés száma: {{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    A termékek összértéke — {{.Order.Total}}<br>
+    Az átvétel helye — {{with .Location}}{{.}}{{else}}az átvevőpultnál{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+A rendezvényen átvehető termékek
+A termékrendelés száma: {{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}A termékek összértéke — {{.Order.Total}}
+Az átvétel helye — {{with .Location}}{{.}}{{else}}az átvevőpultnál{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>Ha a rendezvényen történő átvétellel rendelt termékeket, az új időpontban veheti át őket.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}Ha a rendezvényen történő átvétellel rendelt termékeket, az új időpontban veheti át őket.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>Jegyek — {{.LatePayment.TicketTotal}}. Termékek — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}Jegyek — {{.LatePayment.TicketTotal}}. Termékek — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

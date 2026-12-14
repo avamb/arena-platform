@@ -36,6 +36,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/mytickets"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // WithMyTickets wires the "my tickets" service and the salt of the stored
@@ -273,6 +274,21 @@ func (h *Handler) myTicketsSession(w http.ResponseWriter, r *http.Request) (myti
 	return sess, true
 }
 
+// WithMyTicketsOrder supplies the authenticated buyer and the requested
+// order ID to a handler. The handler still scopes the order to this buyer.
+func (h *Handler) WithMyTicketsOrder(next func(http.ResponseWriter, *http.Request, mytickets.Session, uuid.UUID)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := h.myTicketsSession(w, r)
+		if !ok {
+			return
+		}
+		orderID, ok := httputil.UUIDPathParam(w, r, "order_id")
+		if ok {
+			next(w, r, sess, orderID)
+		}
+	}
+}
+
 // HandleMyTicketsLogout revokes the session ("log out").
 func (h *Handler) HandleMyTicketsLogout(w http.ResponseWriter, r *http.Request) {
 	sess, ok := h.myTicketsSession(w, r)
@@ -310,9 +326,10 @@ type myTicketsOrderResponse struct {
 	PaidAt    string `json:"paid_at,omitempty"`
 	CreatedAt string `json:"created_at"`
 	// SessionCancelled is true when the session's date was cancelled.
-	SessionCancelled bool                      `json:"session_cancelled"`
-	Event            checkoutStatusEvent       `json:"event"`
-	Tickets          []myTicketsTicketResponse `json:"tickets"`
+	SessionCancelled   bool                      `json:"session_cancelled"`
+	ShopTopUpAvailable bool                      `json:"shop_topup_available,omitempty"`
+	Event              checkoutStatusEvent       `json:"event"`
+	Tickets            []myTicketsTicketResponse `json:"tickets"`
 }
 
 // HandleMyTicketsOrders lists the session's orders, 20 a page.
@@ -341,15 +358,29 @@ func (h *Handler) HandleMyTicketsOrders(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out := make([]myTicketsOrderResponse, 0, len(orders))
+	var topUps map[uuid.UUID]bool
+	if h.checkoutQueries != nil {
+		ids := make([]uuid.UUID, 0, len(orders))
+		for _, order := range orders {
+			if order.Status == "paid" || order.Status == "partially_refunded" {
+				ids = append(ids, order.ID)
+			}
+		}
+		topUps, err = shop.TopUpAvailability(r.Context(), h.checkoutQueries, sess.OrgID, ids)
+		if err != nil {
+			h.logger.Warn("my_tickets: product availability lookup failed", "error", err)
+		}
+	}
 	for _, o := range orders {
 		item := myTicketsOrderResponse{
-			OrderID:          o.ID.String(),
-			OrderNumber:      o.OrderNumber,
-			Status:           publicOrderStatus(publicStatusPaid, o.Status),
-			Total:            o.Total,
-			Currency:         o.Currency,
-			CreatedAt:        o.CreatedAt.UTC().Format(time.RFC3339),
-			SessionCancelled: o.SessionStatus == "cancelled",
+			OrderID:            o.ID.String(),
+			OrderNumber:        o.OrderNumber,
+			Status:             publicOrderStatus(publicStatusPaid, o.Status),
+			Total:              o.Total,
+			Currency:           o.Currency,
+			CreatedAt:          o.CreatedAt.UTC().Format(time.RFC3339),
+			SessionCancelled:   o.SessionStatus == "cancelled",
+			ShopTopUpAvailable: topUps[o.ID],
 			Event: checkoutStatusEvent{
 				EventID:   o.EventID.String(),
 				SessionID: o.SessionID.String(),

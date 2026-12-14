@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}Maksunne palautetaan{{else}}Maksunne saapui tilauksen sulkeutumisen jälkeen{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Peruitte tilauksen {{.LatePayment.OrderNumber}} tapahtumaan {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, mutta maksu {{.LatePayment.Total}} saapui silti meille.{{else}}Maksunne {{.LatePayment.Total}} tilauksesta {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) saapui meille tilauksen sulkeutumisen jälkeen, eikä lippuja voitu enää pitää varattuina teille.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Peruitte tilauksen {{.LatePayment.OrderNumber}} tapahtumaan {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, mutta maksu {{.LatePayment.Total}} saapui silti meille.{{else}}Maksunne {{.LatePayment.Total}} tilauksesta {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) saapui meille tilauksen sulkeutumisen jälkeen, eikä lippuja voitu enää pitää varattuina teille.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}Palautamme koko summan käyttämällenne maksutavalle. Pankki tarvitsee yleensä 5–10 arkipäivää, ennen kuin palautus näkyy.{{else}}Järjestäjä palauttaa teille koko summan ja ottaa teihin yhteyttä asian tiimoilta.{{end}}</p>
   <p style="margin:0 0 12px 0;">Tästä tilauksesta ei myönnetty lippuja.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}Maksunne palautetaan{{else}}Maksunne saapui tilauksen sulkeutumisen jälkeen{{end}}
 
-{{if .LatePayment.BuyerCancelled}}Peruitte tilauksen {{.LatePayment.OrderNumber}} tapahtumaan {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, mutta maksu {{.LatePayment.Total}} saapui silti meille.{{else}}Maksunne {{.LatePayment.Total}} tilauksesta {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) saapui meille tilauksen sulkeutumisen jälkeen, eikä lippuja voitu enää pitää varattuina teille.{{end}}
+{{if .LatePayment.BuyerCancelled}}Peruitte tilauksen {{.LatePayment.OrderNumber}} tapahtumaan {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, mutta maksu {{.LatePayment.Total}} saapui silti meille.{{else}}Maksunne {{.LatePayment.Total}} tilauksesta {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) saapui meille tilauksen sulkeutumisen jälkeen, eikä lippuja voitu enää pitää varattuina teille.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}Palautamme koko summan käyttämällenne maksutavalle. Pankki tarvitsee yleensä 5–10 arkipäivää, ennen kuin palautus näkyy.{{else}}Järjestäjä palauttaa teille koko summan ja ottaa teihin yhteyttä asian tiimoilta.{{end}}
 Tästä tilauksesta ei myönnetty lippuja.
 {{with .LatePayment.Venue}}{{.}}

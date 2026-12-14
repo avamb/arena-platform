@@ -71,6 +71,13 @@ func applyCancelOrderFixture(ctx context.Context, tx pgx.Tx) error {
 		ON CONFLICT (id) DO NOTHING`, cancelChannelID, orgID); err != nil {
 		return err
 	}
+	// The holds below are active, so the ledger must count them: cancelling an
+	// order releases its place and fails when the ledger has none held.
+	if err := run("ledger", `
+		UPDATE inventory_ledger SET capacity_held = GREATEST(capacity_held, $2)
+		WHERE session_id = $1 AND tier_id IS NULL`, sessionID, len(cancelOrderSpecs())); err != nil {
+		return err
+	}
 	for i, o := range cancelOrderSpecs() {
 		// Ids of the hold rows follow the order's index, so a rerun finds them again.
 		res := fmt.Sprintf("fe0000e2-0000-7000-8000-0000000001%02d", i)

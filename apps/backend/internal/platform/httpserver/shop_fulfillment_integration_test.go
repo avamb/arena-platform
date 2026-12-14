@@ -95,6 +95,96 @@ func (e *deliveryEnv) step(orderID uuid.UUID, body string, hdr map[string]string
 	return e.doHdr(http.MethodPost, e.orgPath(e.orgA, "/orders/"+orderID.String()+"/fulfillment"), e.ownerA, body, hdr)
 }
 
+func TestShopFulfillment_PickupThroughTheOrgAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		noShow bool
+	}{
+		{name: "direct"},
+		{name: "after_no_show", noShow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newDeliveryEnv(t)
+			_, variant := e.openShop(4500, 10)
+			o := e.paidOrder(variant, 1)
+			e.exec(`UPDATE shop_orders SET delivery_kind = 'pickup' WHERE id = $1`, o.ID)
+
+			base := "/orders/" + o.ID.String()
+			code, body, _ := e.do(http.MethodGet, e.orgPath(e.orgA, base), e.ownerA, "")
+			if code != http.StatusOK || fmt.Sprint(body["allowed_fulfillment_steps"]) != "[handed_over failed]" {
+				t.Fatalf("pickup waiting = %d %v", code, body)
+			}
+			resend := e.orgPath(e.orgA, base+"/resend-email")
+			if code, body, _ = e.do(http.MethodPost, resend, e.ownerA, `{"kind":"delivered"}`); code != http.StatusConflict || shopErrCode(body) != "shop.order_email_unavailable" {
+				t.Fatalf("resend before collection = %d %v", code, body)
+			}
+			code, body = e.step(o.ID, `{"step":"packed"}`, nil)
+			if code != http.StatusConflict || shopErrCode(body) != "shop.fulfillment_invalid_step" {
+				t.Fatalf("pickup packed = %d %v", code, body)
+			}
+
+			wantRows := 1
+			if tc.noShow {
+				wantRows++
+				code, body = e.step(o.ID, `{"step":"failed"}`, nil)
+				if code != http.StatusOK || body["status"] != shop.StatusPaid ||
+					fmt.Sprint(body["allowed_fulfillment_steps"]) != "[handed_over]" {
+					t.Fatalf("pickup failed = %d %v", code, body)
+				}
+				ev := body["events"].([]any)[0].(map[string]any)
+				if ev["reason"] != shop.ReasonNoShow || ev["from_step"] != shop.StepWaiting {
+					t.Fatalf("no-show history = %v", ev)
+				}
+				if code, body = e.step(o.ID, `{"step":"failed","reason":"not_home"}`, nil); code != http.StatusOK || e.eventRows(o.ID) != 1 {
+					t.Fatalf("repeated no-show = %d %v", code, body)
+				}
+			}
+
+			code, body = e.step(o.ID, `{"step":"handed_over","tracking":"unused"}`, nil)
+			if code != http.StatusOK || body["status"] != shop.StatusShipped || body["fulfillment_step"] != shop.StepHandedOver ||
+				body["shipped_at"] == nil || body["tracking_note"] != "" || fmt.Sprint(body["allowed_fulfillment_steps"]) != "[]" {
+				t.Fatalf("pickup handover = %d %v", code, body)
+			}
+			events := body["events"].([]any)
+			handover := events[len(events)-1].(map[string]any)
+			from := shop.StepWaiting
+			if tc.noShow {
+				from = shop.StepFailed
+			}
+			if handover["step"] != shop.StepHandedOver || handover["from_step"] != from || handover["tracking"] != "" {
+				t.Fatalf("pickup handover history = %v", handover)
+			}
+			if code, body = e.step(o.ID, `{"step":"handed_over","tracking":"also unused"}`, nil); code != http.StatusOK || body["tracking_note"] != "" {
+				t.Fatalf("repeated pickup handover = %d %v", code, body)
+			}
+			if code, body, _ = e.do(http.MethodPost, e.orgPath(e.orgA, base+"/ship"), e.ownerA, `{"tracking_note":"also unused"}`); code != http.StatusOK ||
+				body["tracking_note"] != "" || body["fulfillment_step"] != shop.StepHandedOver {
+				t.Fatalf("ship after pickup = %d %v", code, body)
+			}
+			for _, step := range []string{shop.StepDelivered, shop.StepFailed} {
+				code, body = e.step(o.ID, fmt.Sprintf(`{"step":%q}`, step), nil)
+				if code != http.StatusConflict || shopErrCode(body) != "shop.fulfillment_invalid_step" {
+					t.Fatalf("handover -> %s = %d %v", step, code, body)
+				}
+			}
+			if e.eventRows(o.ID) != wantRows || e.outboxCount(shop.EventOrderFulfillmentChanged, o.ID) != wantRows ||
+				e.outboxCount(shop.EventOrderShipped, o.ID) != 0 || e.emailJobs(o.ID, shop.EmailShipped) != 0 {
+				t.Fatal("unexpected pickup history, outbox events or shipment letters")
+			}
+			kind := shop.EmailDelivered
+			if tc.noShow {
+				kind = shop.EmailShipped // Older clients use this value for a handover.
+			}
+			if code, body, _ = e.do(http.MethodPost, resend, e.ownerA, fmt.Sprintf(`{"kind":%q}`, kind)); code != http.StatusAccepted || body["kind"] != shop.EmailDelivered {
+				t.Fatalf("resend after collection = %d %v", code, body)
+			}
+			if e.emailJobs(o.ID, shop.EmailShipped) != 0 || e.emailJobs(o.ID, shop.EmailDelivered) != 0 {
+				t.Fatal("expected no automatic letter, only the resent collection letter")
+			}
+		})
+	}
+}
+
 func TestShopFulfillment_StepsThroughTheOrgAPI(t *testing.T) {
 	e := newDeliveryEnv(t)
 	_, variant := e.openShop(4500, 10)

@@ -65,7 +65,11 @@ type ShopOrderRow struct {
 	// FulfillmentStep is the parcel's progress (migration 0199): waiting,
 	// packed, handed_over, delivered or failed; nil for an unpaid order or one
 	// with nothing to ship.
-	FulfillmentStep *string `json:"fulfillment_step"`
+	FulfillmentStep   *string    `json:"fulfillment_step"`
+	Origin            string     `json:"origin"`
+	CheckoutSessionID *uuid.UUID `json:"checkout_session_id"`
+	TicketOrderID     *uuid.UUID `json:"ticket_order_id"`
+	PickupSessionID   *uuid.UUID `json:"pickup_session_id"`
 }
 
 const shopOrderColumns = `id, org_id, number, order_token, customer_id, status, buyer_name, buyer_email, buyer_phone,
@@ -73,7 +77,8 @@ const shopOrderColumns = `id, org_id, number, order_token, customer_id, status, 
        delivery_note, currency, subtotal, discount, shipping_fee, total, refunded_minor,
        payment_intent_id, provider, buyer_locale, source, external_ref, paid_at, shipped_at,
        cancelled_at, tracking_note, expires_at, metadata, created_at, updated_at,
-       staff_note, staff_note_by, staff_note_at, review_reason, promo_code_id, fulfillment_step`
+       staff_note, staff_note_by, staff_note_at, review_reason, promo_code_id, fulfillment_step,
+       origin, checkout_session_id, ticket_order_id, pickup_session_id`
 
 func scanShopOrderRow(row interface{ Scan(dest ...any) error }) (ShopOrderRow, error) {
 	var o ShopOrderRow
@@ -83,7 +88,8 @@ func scanShopOrderRow(row interface{ Scan(dest ...any) error }) (ShopOrderRow, e
 		&o.Discount, &o.ShippingFee, &o.Total, &o.RefundedMinor, &o.PaymentIntentID, &o.Provider,
 		&o.BuyerLocale, &o.Source, &o.ExternalRef, &o.PaidAt, &o.ShippedAt, &o.CancelledAt,
 		&o.TrackingNote, &o.ExpiresAt, &o.Metadata, &o.CreatedAt, &o.UpdatedAt,
-		&o.StaffNote, &o.StaffNoteBy, &o.StaffNoteAt, &o.ReviewReason, &o.PromoCodeID, &o.FulfillmentStep)
+		&o.StaffNote, &o.StaffNoteBy, &o.StaffNoteAt, &o.ReviewReason, &o.PromoCodeID, &o.FulfillmentStep,
+		&o.Origin, &o.CheckoutSessionID, &o.TicketOrderID, &o.PickupSessionID)
 	return o, err
 }
 
@@ -137,7 +143,10 @@ type InsertShopOrderParams struct {
 	BuyerIPHash *string
 	// PromoCodeID is the personal code the order was bought with; Discount is
 	// what it took off Subtotal.
-	PromoCodeID *uuid.UUID
+	PromoCodeID     *uuid.UUID
+	TicketOrderID   *uuid.UUID
+	PickupSessionID *uuid.UUID
+	Origin          string
 }
 
 const lockShopBuyer = `-- name: LockShopBuyer :exec
@@ -152,7 +161,8 @@ func (q *Queries) LockShopBuyer(ctx context.Context, orgID uuid.UUID, email stri
 
 const countLivePendingShopOrders = `-- name: CountLivePendingShopOrders :one
 SELECT count(*)::int FROM shop_orders
-WHERE  org_id = $1 AND lower(buyer_email) = lower($2) AND status = 'pending_payment' AND expires_at > now()`
+WHERE  org_id = $1 AND lower(buyer_email) = lower($2) AND origin <> 'ticket_cart'
+  AND  status = 'pending_payment' AND expires_at > now()`
 
 // CountLivePendingShopOrders counts a buyer's orders in one shop that still
 // hold goods.
@@ -164,7 +174,8 @@ func (q *Queries) CountLivePendingShopOrders(ctx context.Context, orgID uuid.UUI
 
 const countLivePendingShopOrdersByIP = `-- name: CountLivePendingShopOrdersByIP :one
 SELECT count(*)::int FROM shop_orders
-WHERE  org_id = $1 AND buyer_ip_hash = $2 AND status = 'pending_payment' AND expires_at > now()`
+WHERE  org_id = $1 AND buyer_ip_hash = $2 AND origin <> 'ticket_cart'
+  AND  status = 'pending_payment' AND expires_at > now()`
 
 // CountLivePendingShopOrdersByIP counts the orders of one client key (the
 // salted hash stored as buyer_ip_hash) in one shop that still hold goods.
@@ -230,8 +241,10 @@ const insertShopOrder = `-- name: InsertShopOrder :one
 INSERT INTO shop_orders (org_id, order_token, status, buyer_name, buyer_email, buyer_phone, ship_name,
                          ship_address1, ship_address2, ship_city, ship_postal, ship_country,
                          delivery_kind, delivery_note, currency, subtotal, discount, shipping_fee, total,
-                         buyer_locale, source, external_ref, expires_at, customer_id, buyer_ip_hash, promo_code_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                         buyer_locale, source, external_ref, expires_at, customer_id, buyer_ip_hash, promo_code_id,
+                         ticket_order_id, pickup_session_id, origin)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
+        $27, $28, COALESCE(NULLIF($29, ''), 'shop'))
 RETURNING ` + shopOrderColumns
 
 // InsertShopOrder creates an order; its number comes from
@@ -249,7 +262,8 @@ func (q *Queries) InsertShopOrder(ctx context.Context, p InsertShopOrderParams) 
 	return scanShopOrderRow(q.db.QueryRow(ctx, insertShopOrder, p.OrgID, p.OrderToken, p.Status, p.BuyerName,
 		p.BuyerEmail, p.BuyerPhone, p.ShipName, p.ShipAddress1, p.ShipAddress2, p.ShipCity, p.ShipPostal,
 		p.ShipCountry, p.DeliveryKind, p.DeliveryNote, p.Currency, p.Subtotal, p.Discount, p.ShippingFee,
-		p.Total, p.BuyerLocale, p.Source, p.ExternalRef, p.ExpiresAt, p.CustomerID, p.BuyerIPHash, p.PromoCodeID))
+		p.Total, p.BuyerLocale, p.Source, p.ExternalRef, p.ExpiresAt, p.CustomerID, p.BuyerIPHash, p.PromoCodeID,
+		p.TicketOrderID, p.PickupSessionID, p.Origin))
 }
 
 // ShopOrderItemRow is one line of an order.
@@ -508,9 +522,9 @@ func (q *Queries) LockShopOrdersVariants(ctx context.Context, orderIDs []uuid.UU
 const shopOrderShortages = `-- name: ShopOrderShortages :many
 SELECT l.variant_id, l.qty, v.stock,
        COALESCE((SELECT sum(ooi.qty) FROM shop_order_items ooi
-                 JOIN shop_orders oo ON oo.id = ooi.order_id
-                 WHERE ooi.variant_id = v.id AND oo.id <> $1
-                   AND oo.status = 'pending_payment' AND oo.expires_at > now()), 0)::int
+                 JOIN shop_orders o ON o.id = ooi.order_id
+                 WHERE ooi.variant_id = v.id AND o.id <> $1
+                   AND ` + shopOrderHoldsStock + `), 0)::int
 FROM   (SELECT oi.variant_id, sum(oi.qty)::int AS qty
         FROM   shop_order_items oi
         WHERE  oi.order_id = $1 AND oi.variant_id IS NOT NULL
@@ -553,8 +567,8 @@ func (q *Queries) ShopOrderShortages(ctx context.Context, orderID uuid.UUID) ([]
 }
 
 const shopOrderHoldLive = `-- name: ShopOrderHoldLive :one
-SELECT status = 'pending_payment' AND expires_at IS NOT NULL AND expires_at > now()
-FROM   shop_orders WHERE id = $1`
+SELECT COALESCE(` + shopOrderHoldsStock + `, false)
+FROM   shop_orders o WHERE o.id = $1`
 
 // ShopOrderHoldLive says, on the transaction's own clock (the clock
 // ShopHeldSQL uses), whether the order still holds its goods.
@@ -608,7 +622,7 @@ const expireShopOrders = `-- name: ExpireShopOrders :many
 WITH due AS (
     SELECT o.id
     FROM   shop_orders o
-    WHERE  o.status = 'pending_payment' AND o.expires_at <= now()
+    WHERE  o.origin <> 'ticket_cart' AND o.status = 'pending_payment' AND o.expires_at <= now()
       AND  NOT EXISTS (SELECT 1 FROM payment_intents pi
                        WHERE pi.id = o.payment_intent_id AND pi.state IN ('processing', 'succeeded', 'manual_review'))
     ORDER  BY o.expires_at

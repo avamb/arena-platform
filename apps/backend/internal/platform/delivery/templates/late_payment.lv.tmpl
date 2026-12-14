@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}Jūsu maksājums tiek atmaksāts{{else}}Jūsu maksājums ienāca pēc pasūtījuma slēgšanas{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Jūs atcēlāt pasūtījumu {{.LatePayment.OrderNumber}} uz {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, taču maksājums {{.LatePayment.Total}} apmērā tomēr mūs sasniedza.{{else}}Jūsu maksājums {{.LatePayment.Total}} apmērā par pasūtījumu {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) mūs sasniedza pēc pasūtījuma slēgšanas, un biļetes jums vairs nevarēja paturēt.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Jūs atcēlāt pasūtījumu {{.LatePayment.OrderNumber}} uz {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, taču maksājums {{.LatePayment.Total}} apmērā tomēr mūs sasniedza.{{else}}Jūsu maksājums {{.LatePayment.Total}} apmērā par pasūtījumu {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) mūs sasniedza pēc pasūtījuma slēgšanas, un biļetes jums vairs nevarēja paturēt.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}Mēs atmaksājam visu summu uz maksājuma veidu, ko izmantojāt. Bankai parasti vajag 5–10 darba dienas, lai atmaksa būtu redzama.{{else}}Organizators atmaksās jums visu summu un sazināsies ar jums par to.{{end}}</p>
   <p style="margin:0 0 12px 0;">Šim pasūtījumam biļetes netika izsniegtas.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}Jūsu maksājums tiek atmaksāts{{else}}Jūsu maksājums ienāca pēc pasūtījuma slēgšanas{{end}}
 
-{{if .LatePayment.BuyerCancelled}}Jūs atcēlāt pasūtījumu {{.LatePayment.OrderNumber}} uz {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, taču maksājums {{.LatePayment.Total}} apmērā tomēr mūs sasniedza.{{else}}Jūsu maksājums {{.LatePayment.Total}} apmērā par pasūtījumu {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) mūs sasniedza pēc pasūtījuma slēgšanas, un biļetes jums vairs nevarēja paturēt.{{end}}
+{{if .LatePayment.BuyerCancelled}}Jūs atcēlāt pasūtījumu {{.LatePayment.OrderNumber}} uz {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, taču maksājums {{.LatePayment.Total}} apmērā tomēr mūs sasniedza.{{else}}Jūsu maksājums {{.LatePayment.Total}} apmērā par pasūtījumu {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) mūs sasniedza pēc pasūtījuma slēgšanas, un biļetes jums vairs nevarēja paturēt.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}Mēs atmaksājam visu summu uz maksājuma veidu, ko izmantojāt. Bankai parasti vajag 5–10 darba dienas, lai atmaksa būtu redzama.{{else}}Organizators atmaksās jums visu summu un sazināsies ar jums par to.{{end}}
 Šim pasūtījumam biļetes netika izsniegtas.
 {{with .LatePayment.Venue}}{{.}}

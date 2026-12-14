@@ -1,6 +1,10 @@
 package httpserver
 
-import "github.com/go-chi/chi/v5"
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
 
 // mountFeedTokenRoutes mounts agent feed token management + the public
 // feed read endpoint (feature #122).
@@ -311,6 +315,9 @@ func (s *Server) mountPublicFeedRoutes(r chi.Router) {
 	// are optional (handler self-gates for the paid-tickets section).
 	if s.checkoutQueries != nil && s.reservationQueries != nil {
 		r.Get("/public/checkout/{checkout_token}", s.handlePublicCheckoutStatus)
+		r.Put("/public/checkout/{checkout_token}/shop-items", func(w http.ResponseWriter, r *http.Request) {
+			s.feedHandler().HandlePublicCheckoutShopItems(w, r)
+		})
 		// Hold-expiry recovery endpoint — WID-0c (feature #320).
 		r.Post("/public/checkout/{checkout_token}/recover", s.handlePublicCheckoutRecover)
 		// The buyer cancels an unpaid order and its places go back (П-2).

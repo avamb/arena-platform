@@ -34,6 +34,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/holdpolicy"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ReservationProcessor handles background TTL expiration of reservations.
@@ -183,33 +184,35 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 
 	q := gen.New(tx)
 
-	// Re-acquire the row inside this per-item transaction to check whether the
-	// state is still eligible for expiry. The SKIP LOCKED lock from the poll
-	// transaction was released when that transaction committed; a concurrent
-	// HandleCancelReservation or ReleaseHold may have already transitioned the
-	// reservation to 'cancelled' in the meantime. (feature #365)
-	//
-	// The row is LOCKED, not only read (GetReservationByID used to be enough
-	// for the state check): every other hold mutation takes the reservation
-	// row before the sessions row that releaseReservationSeatsTx bumps, and
-	// this sweep taking them the other way round could deadlock against a
-	// conversion of the same seated hold.
-	current, err := q.LockReservationForUpdate(ctx, r.ID)
+	// The poll transaction released its reservation lock. Recheck under
+	// the per-item lock, taking the checkouts first when expiry cascades.
+	var state string
+	var expiresAt time.Time
+	var checkouts []gen.LockedCheckoutOfHold
+	if p.checkoutQueries != nil {
+		var hold gen.HoldCheckoutRow
+		hold, checkouts, err = LockHoldForExpiryTx(ctx, q, r.ID)
+		state, expiresAt = hold.State, hold.ExpiresAt
+	} else {
+		var hold gen.ReservationRow
+		hold, err = q.LockReservationForUpdate(ctx, r.ID)
+		state, expiresAt = hold.State, hold.ExpiresAt
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// Reservation deleted mid-flight — treat as already processed.
-			_ = tx.Commit(ctx)
+		// NOWAIT can abort this transaction. Roll back on return and let
+		// the next poll retry if the competing writer leaves the hold active.
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, ErrHoldExpiryContended) {
 			return nil
 		}
 		return fmt.Errorf("expire: re-fetch reservation: %w", err)
 	}
-	if current.State != "draft" && current.State != "active" {
+	if state != "draft" && state != "active" {
 		// Already cancelled, converted, or expired by a concurrent transition.
 		// Nothing to release — exit cleanly without touching capacity.
 		p.logger.Info("reservation_processor: reservation already transitioned, skipping",
 			slog.String("reservation_id", r.ID.String()),
 			slog.String("session_id", r.SessionID.String()),
-			slog.String("state", current.State),
+			slog.String("state", state),
 		)
 		_ = tx.Commit(ctx)
 		return nil
@@ -217,10 +220,10 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 	// Re-check the deadline under the row lock (spec 67 section 5.2): a
 	// conversion into an order or an extension between the poll and this
 	// lock has already moved expires_at forward.
-	if !current.ExpiresAt.Before(p.now()) {
+	if !expiresAt.Before(p.now()) {
 		p.logger.Info("reservation_processor: reservation deadline moved, skipping",
 			slog.String("reservation_id", r.ID.String()),
-			slog.Time("expires_at", current.ExpiresAt),
+			slog.Time("expires_at", expiresAt),
 		)
 		_ = tx.Commit(ctx)
 		return nil
@@ -228,21 +231,22 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 
 	// Expire the hold's checkouts in THIS transaction, before any place is
 	// released (task 20): a checkout left pricing_confirmed on freed places
-	// could later be completed by a payment. Lock order as in holdclose:
-	// reservations, checkout_sessions, then sessions/seats/ledger. A failure
-	// rolls everything back and the next pass retries. checkoutQueries only
-	// switches the cascade on; the statements run on this transaction.
+	// could later be completed by a payment. The checkout and hold are
+	// already locked. Session inventory and shop rows come after them.
 	if p.checkoutQueries != nil {
-		checkouts, err := q.LockCheckoutSessionsOfReservation(ctx, r.ID)
-		if err != nil {
-			return fmt.Errorf("expire: lock checkout sessions: %w", err)
-		}
 		// A completed checkout, or one parked for an operator with a payment
 		// in flight, owns these places: they are left to the conversion
 		// (the same idea as holdclose's paymentOwnsHold).
 		owner, err := checkoutOwnsHold(ctx, tx, r.ID, checkouts)
 		if err != nil {
 			return err
+		}
+		shopPayment, err := shop.LinkedHoldPaymentOwnsStock(ctx, q, r.ID)
+		if err != nil {
+			return fmt.Errorf("expire: linked checkout payment lookup: %w", err)
+		}
+		if shopPayment {
+			return tx.Commit(ctx)
 		}
 		if owner != "" {
 			p.logger.Info("reservation_processor: a checkout owns the hold, left to the conversion",
@@ -284,17 +288,17 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		)
 	}
 
-	// Guarded state transition: only wins when state still matches current.State.
+	// Guarded state transition: only wins when state still matches the locked read.
 	// If a concurrent cancel committed between our re-read and this UPDATE,
 	// pgx.ErrNoRows is returned and we must NOT release capacity. (feature #365)
-	if _, err := q.UpdateReservationStateGuarded(ctx, r.ID, current.State, "expired"); err != nil {
+	if _, err := q.UpdateReservationStateGuarded(ctx, r.ID, state, "expired"); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Lost the race — a concurrent cancel or convert already transitioned
 			// this reservation. Skip capacity release to avoid double-release.
 			p.logger.Info("reservation_processor: guarded transition lost race, skipping capacity release",
 				slog.String("reservation_id", r.ID.String()),
 				slog.String("session_id", r.SessionID.String()),
-				slog.String("expected_state", current.State),
+				slog.String("expected_state", state),
 			)
 			_ = tx.Commit(ctx)
 			return nil
@@ -316,6 +320,9 @@ func (p *ReservationProcessor) expireReservation(ctx context.Context, r gen.Rese
 		)
 	}
 
+	if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, q, r.ID, shop.StatusExpired); err != nil {
+		return fmt.Errorf("expire: release linked products: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit expire tx: %w", err)
 	}

@@ -6524,6 +6524,27 @@ other = "🚚 No delivery"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Pickup"
 
+["bot.sh.shortage_help"]
+other = "<b>What’s here?</b> The buyer paid, but there was not enough stock. If you have restocked, confirm pickup. Otherwise, refund only the products. Tickets remain valid."
+
+["bot.sh.shortage_refund"]
+other = "Refund the goods"
+
+["bot.sh.shortage_fulfil"]
+other = "Paid, ready for pickup"
+
+["bot.sh.pickup_collect"]
+other = "Mark as collected"
+
+["bot.sh.pickup_collected"]
+other = "The buyer collected the order."
+
+["bot.sh.pickup_missed"]
+other = "The buyer did not collect the order."
+
+["bot.sh.pickup_letter"]
+other = "“Order collected” e-mail"
+
 ["bot.sh.delivery_hidden"]
 other = "🚚 The bot shows the delivery address in the private chat only."
 
@@ -8346,6 +8367,72 @@ other = "The categories of a date changed. Choose the entrance again."
 
 ["bot.scan.err_invalid"]
 other = "The server did not accept this entrance limit. The hall plan can be different now. Choose the entrance again."
+
+["bot.handover.title"]
+other = "Product pickup"
+
+["bot.handover.search"]
+other = "Search"
+
+["bot.handover.clear"]
+other = "Clear search"
+
+["bot.handover.help"]
+other = "This list shows shop orders and product tickets for this session. Search by name, email or order number. For a shop order, one mark covers all its products. Enter a reason to remove a mark."
+
+["bot.handover.search_prompt"]
+other = "Enter a name, email or order number. For example, 1024."
+
+["bot.handover.search_invalid"]
+other = "Enter up to 200 characters. For example, 1024."
+
+["bot.handover.reason_prompt"]
+other = "Why are you removing this mark? For example, marked by mistake."
+
+["bot.handover.order_reason_prompt"]
+other = "This removes the mark for the whole order. Enter a reason. For example, marked by mistake."
+
+["bot.handover.reason_invalid"]
+other = "Enter a reason of 1 to 500 characters. For example, marked by mistake."
+
+["bot.handover.results"]
+other = "Results for «{{.Query}}»"
+
+["bot.handover.empty"]
+other = "There are no products to hand over for this session."
+
+["bot.handover.no_results"]
+other = "No results. Try a different search."
+
+["bot.handover.order"]
+other = "Order No. {{.Num}}"
+
+["bot.handover.pending"]
+other = "Awaiting pickup"
+
+["bot.handover.handed"]
+other = "Collected"
+
+["bot.handover.mark"]
+other = "Mark product as collected"
+
+["bot.handover.mark_order"]
+other = "Mark order as collected"
+
+["bot.handover.unmark"]
+other = "Remove product mark"
+
+["bot.handover.unmark_order"]
+other = "Remove order mark"
+
+["bot.handover.retry"]
+other = "Retry"
+
+["bot.handover.load_failed"]
+other = "Could not load the list. Tap «Retry»."
+
+["bot.handover.save_failed"]
+other = "Could not confirm the change. Check the current mark before trying again."
 
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."

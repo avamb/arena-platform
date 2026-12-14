@@ -131,26 +131,30 @@ func (q *Queries) UnmarkLatePaymentNotified(ctx context.Context, paymentIntentID
 // UnsettledHostedPaymentRow is one hosted payment with a page that has not
 // been confirmed either way.
 type UnsettledHostedPaymentRow struct {
-	PaymentIntentID   uuid.UUID
-	OrgID             uuid.UUID
-	Provider          string
-	ProviderPaymentID string
-	CheckoutSessionID uuid.UUID
+	PaymentIntentID     uuid.UUID
+	OrgID               uuid.UUID
+	Provider            string
+	ProviderPaymentID   string
+	CheckoutSessionID   uuid.UUID
+	AllPayPageExpiresAt *time.Time
 }
 
 const listUnsettledHostedPayments = `-- name: ListUnsettledHostedPayments :many
-SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, cs.id
+SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, cs.id,
+       CASE WHEN pi.provider = 'allpay' AND pi.shop_amount > 0 THEN pi.page_expires_at END AS allpay_page_expires_at
   FROM payment_intents pi
   JOIN checkout_sessions cs ON cs.id = pi.checkout_session_id
   JOIN reservations r      ON r.id = cs.reservation_id
  WHERE pi.provider = $1
    AND pi.state IN ('created', 'requires_action', 'processing', 'authorized')
-   AND pi.hosted_checkout_url IS NOT NULL
    AND pi.provider_payment_id IS NOT NULL
    AND pi.created_at < $2
    AND (pi.provider_checked_at IS NULL OR pi.provider_checked_at < $3)
-   AND cs.state IN ('pricing_confirmed', 'payment_started', 'expired', 'abandoned')
-   AND r.expires_at > $4
+   AND ((pi.hosted_checkout_url IS NOT NULL AND r.expires_at > $4
+         AND cs.state IN ('pricing_confirmed', 'payment_started', 'expired', 'abandoned'))
+        OR (pi.provider = 'allpay' AND pi.shop_amount > 0 AND pi.page_expires_at <= $4
+            AND EXISTS (SELECT 1 FROM shop_orders s WHERE s.checkout_session_id = cs.id
+                        AND s.origin = 'ticket_cart' AND s.status = 'pending_payment')))
  ORDER BY pi.provider_checked_at NULLS FIRST, pi.created_at
  LIMIT $5`
 
@@ -158,8 +162,8 @@ SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, cs.id
 // page was handed out and that no notification settled: older than
 // createdBefore, not asked about since checkedBefore, whose hold ended after
 // holdEndedAfter (the job looks until the end of the window plus a margin).
-// An expired or abandoned checkout stays on the list: a payment that still
-// lands there is a late payment the webhook state machine settles.
+// Expired AllPay pages of mixed carts stay eligible until the attempt is
+// resolved, including when arena did not receive the URL.
 func (q *Queries) ListUnsettledHostedPayments(ctx context.Context, provider string, createdBefore, checkedBefore, holdEndedAfter time.Time, limit int32) ([]UnsettledHostedPaymentRow, error) {
 	rows, err := q.db.Query(ctx, listUnsettledHostedPayments, provider, createdBefore, checkedBefore, holdEndedAfter, limit)
 	if err != nil {
@@ -169,12 +173,25 @@ func (q *Queries) ListUnsettledHostedPayments(ctx context.Context, provider stri
 	var out []UnsettledHostedPaymentRow
 	for rows.Next() {
 		var r UnsettledHostedPaymentRow
-		if err := rows.Scan(&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.CheckoutSessionID); err != nil {
+		if err := rows.Scan(&r.PaymentIntentID, &r.OrgID, &r.Provider, &r.ProviderPaymentID, &r.CheckoutSessionID, &r.AllPayPageExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+const markAllPayAttemptExpiredUnpaid = `-- name: MarkAllPayAttemptExpiredUnpaid :execrows
+UPDATE payment_intents
+   SET state = 'failed', failed_at = now(), updated_at = now(),
+       failure_code = 'hosted_page_expired_unpaid'
+ WHERE id = $1 AND provider = 'allpay' AND shop_amount > 0
+   AND state IN ('created', 'requires_action') AND page_expires_at = $2;`
+
+// MarkAllPayAttemptExpiredUnpaid is called after an unpaid read-back and only for the inspected deadline.
+func (q *Queries) MarkAllPayAttemptExpiredUnpaid(ctx context.Context, id uuid.UUID, pageExpiry *time.Time) (bool, error) {
+	tag, err := q.db.Exec(ctx, markAllPayAttemptExpiredUnpaid, id, pageExpiry)
+	return tag.RowsAffected() == 1, err
 }
 
 const markPaymentIntentProviderChecked = `-- name: MarkPaymentIntentProviderChecked :exec

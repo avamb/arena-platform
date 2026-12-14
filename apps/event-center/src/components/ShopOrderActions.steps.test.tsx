@@ -260,3 +260,30 @@ describe("the repeat e-mail offers the delivered letter", () => {
     expect(get(handed, "shop-resend-shipped")).not.toBeNull();
   });
 });
+
+describe("pickup orders", () => {
+  const collected = order({ delivery_kind: "pickup", fulfillment_step: "handed_over", status: "shipped", shipped_at: "2026-11-01T10:00:00Z" });
+
+  it("offers pickup actions and records collection without a tracking form", async () => {
+    vi.mocked(setShopOrderFulfillment).mockResolvedValue(collected);
+    const el = await mount(order({ delivery_kind: "pickup" }));
+    expect(buttons(el)).toEqual(["failed"]);
+    expect(get(el, "shop-order-courier")).toBeNull();
+    await press(el, "shop-order-collect");
+    expect(setShopOrderFulfillment).toHaveBeenCalledWith(ORG, ID, { step: "handed_over" });
+    expect(get(el, "shop-ship-form")).toBeNull();
+    expect(note(el)).toBe("The buyer collected the order.");
+  });
+
+  it("offers the collection letter and no courier buttons after pickup", async () => {
+    vi.mocked(resendShopOrderEmail).mockResolvedValue({ queued: true, kind: "delivered" });
+    const el = await mount(collected);
+    expect(buttons(el)).toEqual([]);
+    expect(get(el, "shop-order-courier")).toBeNull();
+    await press(el, "shop-order-resend");
+    expect(get(el, "shop-resend-shipped")).toBeNull();
+    expect(get(el, "shop-resend-delivered")?.textContent).toBe("“Order collected” e-mail");
+    await press(el, "shop-resend-delivered");
+    expect(resendShopOrderEmail).toHaveBeenCalledWith(ORG, ID, "delivered");
+  });
+});

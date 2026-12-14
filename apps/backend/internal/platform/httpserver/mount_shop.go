@@ -180,6 +180,15 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	r.Get("/public/shop/{org_slug}/pages/{slug}", h.HandlePublicPage)
 	r.Get("/public/shop/{org_slug}/sales/{page_slug}", h.HandlePublicSale)
 	r.Post("/public/shop/{org_slug}/checkout", h.HandlePublicCheckout)
+	const topUp = "/public/my-tickets/orders/{order_id}/shop-topup"
+	r.Get(topUp, func(w http.ResponseWriter, r *http.Request) {
+		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCatalog)(w, r)
+	})
+	r.Post(topUp, func(w http.ResponseWriter, r *http.Request) {
+		th := s.shopHandler()
+		th.ShareCheckoutLimit(h)
+		s.feedHandler().WithMyTicketsOrder(th.HandleTicketTopUpCheckout)(w, r)
+	})
 
 	if !s.authEnabled() {
 		return
@@ -192,6 +201,8 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Get(base+"/products/{product_id}", s.orgGated(s.shopFull(h.HandleGetProduct)))
 		pr.Get(base+"/pages", s.orgGated(s.shopFull(h.HandleListPages)))
 		pr.Get(base+"/sales", s.orgGated(s.shopFull(h.HandleListSales)))
+		pr.Get(base+"/sales.csv", s.orgGated(s.shopOrders(s.handleShopSalesExport(false))))
+		pr.Get(base+"/sales.xlsx", s.orgGated(s.shopOrders(s.handleShopSalesExport(true))))
 		pr.Get(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.HandleGetSale)))
 		pr.Get(base+"/sales/{sale_id}/preview", s.orgGated(s.shopFull(h.HandleSalePreview)))
 		pr.Get(base+"/orders", s.orgGated(s.shopOrders(h.HandleListOrders)))

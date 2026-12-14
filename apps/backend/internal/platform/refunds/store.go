@@ -18,6 +18,7 @@ type Refund struct {
 	OrgID            uuid.UUID
 	PaymentIntentID  uuid.UUID
 	OrderID          *uuid.UUID
+	ShopOrderID      *uuid.UUID
 	TicketID         *uuid.UUID
 	BatchID          *uuid.UUID
 	Amount           int64
@@ -72,7 +73,7 @@ func (r Refund) fromTicketCancel() bool {
 
 const refundColumns = `id, org_id, payment_intent_id, order_id, ticket_id, batch_id, amount, currency, reason, requested_by,
        state, settlement, provider, provider_refund_id, provider_status, failure_code, failure_reason,
-       cancel_ticket, provider_attempts, provider_attempted_at, created_at, updated_at, cancelled_ticket_id, origin`
+       cancel_ticket, provider_attempts, provider_attempted_at, created_at, updated_at, cancelled_ticket_id, origin, shop_order_id`
 
 func scanRefund(row pgx.Row) (Refund, error) {
 	return scanRefundWith(row)
@@ -85,7 +86,7 @@ func scanRefundWith(row pgx.Row, extra ...any) (Refund, error) {
 	var pi *uuid.UUID
 	dest := append(extra, &r.ID, &r.OrgID, &pi, &r.OrderID, &r.TicketID, &r.BatchID, &r.Amount, &r.Currency, &r.Reason, &r.RequestedBy,
 		&r.State, &r.Settlement, &r.Provider, &r.ProviderRefundID, &r.ProviderStatus, &r.FailureCode, &r.FailureReason,
-		&r.CancelTicket, &r.ProviderAttempts, &r.ProviderAttemptedAt, &r.CreatedAt, &r.UpdatedAt, &r.CancelledTicketID, &r.Origin)
+		&r.CancelTicket, &r.ProviderAttempts, &r.ProviderAttemptedAt, &r.CreatedAt, &r.UpdatedAt, &r.CancelledTicketID, &r.Origin, &r.ShopOrderID)
 	err := row.Scan(dest...)
 	if pi != nil {
 		r.PaymentIntentID = *pi
@@ -115,6 +116,7 @@ type Payment struct {
 	ProviderPaymentID *string
 	ProviderChargeRef *string
 	Amount            int64
+	ShopAmount        int64
 	Currency          string
 	State             string
 	// OtherRefunded and OtherUncertain are filled by claim only, under the
@@ -130,12 +132,15 @@ type Payment struct {
 	RefundFirstAttemptAt time.Time
 }
 
-const paymentColumns = `id, org_id, checkout_session_id, provider, provider_payment_id, provider_charge_ref, amount, currency, state`
+// TicketAmount is the part of the payment allocated to tickets.
+func (p Payment) TicketAmount() int64 { return p.Amount - p.ShopAmount }
+
+const paymentColumns = `id, org_id, checkout_session_id, provider, provider_payment_id, provider_charge_ref, amount, shop_amount, currency, state`
 
 func scanPayment(row pgx.Row) (Payment, error) {
 	var p Payment
 	err := row.Scan(&p.ID, &p.OrgID, &p.CheckoutSessionID, &p.Provider, &p.ProviderPaymentID, &p.ProviderChargeRef,
-		&p.Amount, &p.Currency, &p.State)
+		&p.Amount, &p.ShopAmount, &p.Currency, &p.State)
 	return p, err
 }
 

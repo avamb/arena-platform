@@ -6,14 +6,25 @@
   import { promoPayBlocked } from '../lib/promoController.js';
   import { sheetQuote, type MarketingQuoteState } from '../lib/marketingQuote.js';
   import { getPromoStrings } from '../lib/promoI18n.js';
+  import type { getShopStepStrings } from '../lib/shopStepI18n.js';
+  import type { ShopCartLine } from '../shopStep/types.js';
   import type { CartState } from '../lib/cart.js';
   import BuyerForm from './BuyerForm.svelte';
-  import type { BuyerDraft, BuyerFieldConfig, BuyerFormValues } from '../lib/checkout.js';
+  import type { BuyerDraft, BuyerFieldConfig, BuyerFormValues, CheckoutShopItemsResponse } from '../lib/checkout.js';
   import type { SessionConsent } from '../lib/consent.js';
   import type { SessionMarketingOptIn } from '../lib/marketing.js';
 
   interface Props {
     cart: CartState;
+    covered?: boolean;
+    shopLines?: ShopCartLine[];
+    /** The shop step's words; null until its lazy chunk is there. */
+    shopStrings?: ReturnType<typeof getShopStepStrings> | null;
+    shopPricing?: (CheckoutShopItemsResponse['pricing'] & { discount?: number }) | null;
+    shopPricingPending?: boolean;
+    shopLocked?: boolean;
+    shopError?: string | null;
+    onEditShop?: () => void;
     /**
      * checkout="one-step": no separate cart screen. The cart lines, the promo
      * block, the money rows and the buyer form with the pay button are shown
@@ -110,6 +121,7 @@
     onApplyPromo, onRemovePromo, onContinue,
     conflictKeys, onContinueWithoutConflicts,
     onClose, onRemoveLine, onCheckout, onEmailChange, buyerDraft = null,
+    covered = false, shopStrings: shop = null, shopLines = [], shopPricing = null, shopPricingPending = false, shopLocked = false, shopError = null, onEditShop,
   }: Props = $props();
 
   const t = $derived(getCheckoutI18n(locale));
@@ -126,12 +138,21 @@
   const pricedBy = $derived(
     marketingQuote ? sheetQuote(promoQuote, marketingQuote, marketingTicked, cartKey, promoCode) : promoQuote,
   );
-  const amounts = $derived(sheetAmounts({ subtotal: total.amount, fee: localFee, currency: total.currency }, pricedBy, cartKey));
+  const ticketAmounts = $derived(sheetAmounts({ subtotal: total.amount, fee: localFee, currency: total.currency }, pricedBy, cartKey));
+  const amounts = $derived(shopPricing ? {
+    subtotal: shopPricing.subtotal ?? ticketAmounts.subtotal,
+    discount: shopPricing.discount ?? ticketAmounts.discount,
+    fee: shopPricing.platform_fee ?? ticketAmounts.fee,
+    total: shopPricing.total,
+    currency: shopPricing.currency,
+    discounted: shopPricing.discount !== undefined || ticketAmounts.discounted,
+  } : ticketAmounts);
   const fee = $derived(amounts.fee);
   const payTotal = $derived(amounts.total);
   // The pay button waits for the quote of THIS cart; with no code applied it
   // never waits, so a failed or slow quote cannot hold the purchase.
   const payBlocked = $derived(
+    shopPricingPending || shopLocked ||
     promoPayBlocked({ code: promoCode, quote: promoQuote, busy: promoBusy, error: null, note: null }, cartKey),
   );
   let promoInput = $state('');
@@ -162,7 +183,7 @@
   // obligation to pay, so it names the amount and says "pay" ("Pay €50")
   // instead of the neutral "Continue to payment". A free order has nothing to
   // pay, so it keeps the generic label (undefined -> BuyerForm default).
-  const payLabel = $derived(payButtonLabel(payTotal, amounts.currency, locale));
+  const payLabel = $derived(shopPricingPending ? undefined : payButtonLabel(payTotal, amounts.currency, locale));
 
   let showBuyerForm = $state(false);
   let secondsLeft = $state(0);
@@ -237,6 +258,9 @@
 </script>
 
 {#snippet buyerBlock()}
+  {#if showBuyerForm}
+    {@render shopStatus()}
+  {/if}
   {#if promoNote && !oneStep}
     <p class="promo-note" role="status">{promoNote}</p>
   {/if}
@@ -252,7 +276,7 @@
   <BuyerForm
     {buyerFields}
     {locale}
-    {submitting}
+    submitting={submitting || shopPricingPending || shopLocked}
     submitText={payLabel}
     withdrawalNotice={shouldShowWithdrawalNotice(showWithdrawalNotice, payTotal)}
     {consent}
@@ -266,10 +290,21 @@
   />
 {/snippet}
 
-<!-- Sheet overlay -->
-<div class="sheet-overlay" role="presentation" onclick={onClose}></div>
+{#snippet shopStatus()}
+  {#if shopError}
+    <p class="submit-error" role="alert">{shopError}</p>
+  {:else if shopPricingPending}
+    <p role="status">{shop?.pricing}</p>
+  {/if}
+  {#if onEditShop && !shopLocked && (shopLines.length || shopError)}
+    <button type="button" class="promo-link" onclick={onEditShop} disabled={submitting}>{shop?.edit}</button>
+  {/if}
+{/snippet}
 
-<div class="sheet" class:kb-open={kbOpen} bind:this={sheetEl} role="dialog" aria-modal="true" aria-label="Your cart">
+<!-- Sheet overlay -->
+<div class="sheet-overlay" hidden={covered} role="presentation" onclick={onClose}></div>
+
+<div class="sheet" class:kb-open={kbOpen} hidden={covered} bind:this={sheetEl} role="dialog" aria-modal="true" aria-label="Your cart">
   <div class="sheet-header">
     <button class="back-btn" onclick={showBuyerForm ? handleBackToCart : onClose} aria-label={showBuyerForm ? t.cart_back : t.cart_title}>
       {#if showBuyerForm}← {t.cart_back}{:else}✕{/if}
@@ -305,7 +340,17 @@
               </div>
             </li>
           {/each}
+          {#each shopLines as line (line.variantId)}
+            <li class="line-item">
+              <div class="line-info">
+                <span class="line-name">{line.title}</span>
+                <span class="line-qty">× {line.qty}</span>
+              </div>
+              <span class="line-price">{interpolate(shop?.unitPrice ?? '{price}', { price: formatAmount(line.unitPrice, amounts.currency) })}</span>
+            </li>
+          {/each}
         </ul>
+        {@render shopStatus()}
 
         {#if onApplyPromo && (promoAvailable || promoCode) && (total.amount > 0 || promoCode)}
           <div class="promo">
@@ -365,10 +410,12 @@
               <span class="fee-value">{formatAmount(fee, amounts.currency)}</span>
             </div>
           {/if}
-          <div class="total-row">
-            <span class="total-label">{t.cart_total_label}</span>
-            <span class="total-value">{formatAmount(payTotal, amounts.currency)}</span>
-          </div>
+          {#if !shopPricingPending}
+            <div class="total-row">
+              <span class="total-label">{t.cart_total_label}</span>
+              <span class="total-value">{formatAmount(payTotal, amounts.currency)}</span>
+            </div>
+          {/if}
         {/if}
 
         {#if oneStep}
@@ -390,6 +437,10 @@
 </div>
 
 <style>
+  .sheet[hidden], .sheet-overlay[hidden] {
+    display: none;
+  }
+
   .sheet-overlay {
     position: fixed;
     inset: 0;

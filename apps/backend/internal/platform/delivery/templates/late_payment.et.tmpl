@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}Teie makse tagastatakse{{else}}Teie makse jõudis kohale pärast tellimuse sulgemist{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Te tühistasite tellimuse {{.LatePayment.OrderNumber}} üritusele {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, kuid makse summas {{.LatePayment.Total}} jõudis meieni siiski.{{else}}Teie makse summas {{.LatePayment.Total}} tellimuse {{.LatePayment.OrderNumber}} eest ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) jõudis meieni pärast tellimuse sulgemist ning pileteid ei olnud enam võimalik teile hoida.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Te tühistasite tellimuse {{.LatePayment.OrderNumber}} üritusele {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, kuid makse summas {{.LatePayment.Total}} jõudis meieni siiski.{{else}}Teie makse summas {{.LatePayment.Total}} tellimuse {{.LatePayment.OrderNumber}} eest ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) jõudis meieni pärast tellimuse sulgemist ning pileteid ei olnud enam võimalik teile hoida.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}Tagastame kogu summa maksevahendile, millega maksite. Pangal kulub selle kuvamiseks tavaliselt 5–10 tööpäeva.{{else}}Korraldaja tagastab teile kogu summa ja võtab selles küsimuses teiega ühendust.{{end}}</p>
   <p style="margin:0 0 12px 0;">Sellele tellimusele ei väljastatud ühtegi piletit.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}Teie makse tagastatakse{{else}}Teie makse jõudis kohale pärast tellimuse sulgemist{{end}}
 
-{{if .LatePayment.BuyerCancelled}}Te tühistasite tellimuse {{.LatePayment.OrderNumber}} üritusele {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, kuid makse summas {{.LatePayment.Total}} jõudis meieni siiski.{{else}}Teie makse summas {{.LatePayment.Total}} tellimuse {{.LatePayment.OrderNumber}} eest ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) jõudis meieni pärast tellimuse sulgemist ning pileteid ei olnud enam võimalik teile hoida.{{end}}
+{{if .LatePayment.BuyerCancelled}}Te tühistasite tellimuse {{.LatePayment.OrderNumber}} üritusele {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, kuid makse summas {{.LatePayment.Total}} jõudis meieni siiski.{{else}}Teie makse summas {{.LatePayment.Total}} tellimuse {{.LatePayment.OrderNumber}} eest ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) jõudis meieni pärast tellimuse sulgemist ning pileteid ei olnud enam võimalik teile hoida.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}Tagastame kogu summa maksevahendile, millega maksite. Pangal kulub selle kuvamiseks tavaliselt 5–10 tööpäeva.{{else}}Korraldaja tagastab teile kogu summa ja võtab selles küsimuses teiega ühendust.{{end}}
 Sellele tellimusele ei väljastatud ühtegi piletit.
 {{with .LatePayment.Venue}}{{.}}

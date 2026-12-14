@@ -110,6 +110,7 @@ var flatRouteFamilies = []flatFamily{
 	// ── anonymous buyer and widget flows ────────────────────────────────────
 	// /v1/public/*  (flatPublic): feed token or checkout token in the URL
 	{"GET", "/v1/public/checkout/{checkout_token}", flatPublic, "feed token or checkout token in the URL"},
+	{"PUT", "/v1/public/checkout/{checkout_token}/shop-items", flatPublic, "checkout token in the URL; changes products of only that checkout"},
 	{"GET", "/v1/public/checkout/{checkout_token}/tickets/{ticket_id}/pdf", flatPublic, "feed token or checkout token in the URL"},
 	{"GET", "/v1/public/feeds/{feed_token}/events", flatPublic, "feed token or checkout token in the URL"},
 	{"GET", "/v1/public/feeds/{feed_token}/events/{event_id}", flatPublic, "feed token or checkout token in the URL"},
@@ -166,6 +167,8 @@ var flatRouteFamilies = []flatFamily{
 	{"POST", "/v1/public/my-tickets/session", flatPublic, "one-time token from the my-tickets letter, exchanged once"},
 	{"DELETE", "/v1/public/my-tickets/session", flatPublic, "bearer session token, scoped to one organization and one address"},
 	{"GET", "/v1/public/my-tickets/orders", flatPublic, "bearer session token, lists only the session's organization and address"},
+	{"GET", "/v1/public/my-tickets/orders/{order_id}/shop-topup", flatPublic, "my-tickets bearer token and order ownership checked by ReadTopUpOrder"},
+	{"POST", "/v1/public/my-tickets/orders/{order_id}/shop-topup", flatPublic, "my-tickets bearer token and order ownership checked inside the checkout transaction"},
 	{"GET", "/v1/public/my-tickets/orders/{order_id}/tickets/{ticket_id}/pdf", flatPublic, "bearer session token, ownership checked on organization, address, order and ticket (OwnsTicket)"},
 	{"GET", "/v1/public/checkout/{checkout_token}/resume", flatPublic, "checkout token in the URL, redirect only (spec 51-1)"},
 	{"GET", "/v1/public/marketing/confirm", flatPublic, "one-time token from the marketing confirmation letter, reads its organization name"},

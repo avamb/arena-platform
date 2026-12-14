@@ -269,20 +269,22 @@ func testHandler(db *fakeDB) *Handler {
 	return New(gen.New(db), nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-// failingPool is a TxStarter whose BeginTx always fails. HandleCancel treats
-// any hcheckout.ReleaseHold failure that is not ErrHoldNotFound or
-// *NotReleasableError as merely log-worthy — it never aborts the 200
-// response — so a pool that can't even start a transaction is a valid,
-// minimal stand-in for "hold release didn't happen" in a happy-path cancel
-// test.
-type failingPool struct{}
+type missingHoldPool struct{}
 
-func (failingPool) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) {
-	return nil, errors.New("failingPool: BeginTx always fails")
+func (missingHoldPool) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) {
+	return missingHoldTx{}, nil
 }
 
+type missingHoldTx struct{ pgx.Tx }
+
+func (missingHoldTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	return &fakeRow{err: pgx.ErrNoRows}
+}
+
+func (missingHoldTx) Rollback(context.Context) error { return nil }
+
 func testCancelHandler(db *fakeDB) *Handler {
-	return New(gen.New(db), failingPool{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return New(gen.New(db), missingHoldPool{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func chiRequest(method, target string, params map[string]string) *http.Request {

@@ -12,6 +12,8 @@
  *  • Types for start/status/recovery API shapes.
  */
 
+import type { components } from '../../../backend/openapi/clients/ts/index.js';
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // ─── Conflict types (WID-R2) ──────────────────────────────────────────────────
@@ -170,6 +172,13 @@ export interface PublicGAItem {
   quantity: number;
 }
 
+/** Shop item attached to a ticket checkout (spec 71 §6.1). */
+export interface PublicShopItem {
+  session_id: string;
+  variant_id: string;
+  qty: number;
+}
+
 /** Payload sent to POST /v1/public/feeds/{token}/checkout/start. */
 export interface CheckoutStartPayload {
   session_id: string;
@@ -181,6 +190,8 @@ export interface CheckoutStartPayload {
    */
   hold_token?: string;
   ga_items?: PublicGAItem[];
+  shop_items?: PublicShopItem[];
+  age_confirmed?: boolean;
   buyer?: {
     email: string;
     name?: string | null;
@@ -284,6 +295,16 @@ export interface CheckoutBuyerResponse {
   payment_expires_at?: string;
 }
 
+/** Body and answer of PUT /v1/public/checkout/{token}/shop-items (spec 71 §6.1). */
+export interface CheckoutShopItemsPayload {
+  shop_items: PublicShopItem[];
+  age_confirmed: boolean;
+  lines_version: number;
+}
+
+export type CheckoutShopPricing = components['schemas']['PublicCheckoutShopPricing'];
+export type CheckoutShopItemsResponse = components['schemas']['PublicCheckoutShopItemsResponse'];
+
 /**
  * The block that lets the widget pay on its own page (spec 65 §3.4). Held in
  * memory only: `client_secret` is never logged, never put in storage and never
@@ -303,7 +324,11 @@ export interface PaymentBlock {
 export interface CheckoutQuotePayload {
   session_id: string;
   seats?: string[];
+  hold_token?: string;
+  checkout_token?: string;
   ga_items?: PublicGAItem[];
+  shop_items?: PublicShopItem[];
+  age_confirmed?: boolean;
   promo_code?: string;
   /** The mailing tick (spec 51-1); ticked, it may earn the organizer's reward code. */
   marketing_consent?: import('./marketing.js').MarketingConsentPayload;
@@ -327,6 +352,9 @@ export interface CheckoutQuotePayload {
  * them as they are and does no price arithmetic on them.
  */
 export interface CheckoutQuoteResponse {
+  checkout_token?: string;
+  lines_version?: number;
+  shop?: CheckoutShopPricing;
   pricing: {
     subtotal: number;
     discount: number;
@@ -342,6 +370,7 @@ export interface CheckoutQuoteResponse {
 
 /** Response from POST /v1/public/feeds/{token}/checkout/start. */
 export interface CheckoutStartResponse {
+  shop?: components['schemas']['PublicCheckoutStartShopPricing'];
   checkout_session: Record<string, unknown>;
   /**
    * Absolute URL of the hosted payment page to send the buyer to.

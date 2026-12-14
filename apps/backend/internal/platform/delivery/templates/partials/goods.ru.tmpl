@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>Товар к получению на мероприятии</strong><br>
+    Заказ товара №{{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    Сумма за товар — {{.Order.Total}}<br>
+    Где получить — {{with .Location}}{{.}}{{else}}у стойки выдачи{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+Товар к получению на мероприятии
+Заказ товара №{{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}Сумма за товар — {{.Order.Total}}
+Где получить — {{with .Location}}{{.}}{{else}}у стойки выдачи{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>Если вы заказали товар к мероприятию, забрать его можно будет в новую дату.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}Если вы заказали товар к мероприятию, забрать его можно будет в новую дату.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>Билеты — {{.LatePayment.TicketTotal}}. Товар — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}Билеты — {{.LatePayment.TicketTotal}}. Товар — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}אנחנו מחזירים את התשלום שלכם{{else}}התשלום הגיע אחרי שההזמנה נסגרה{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}ביטלתם את הזמנה {{.LatePayment.OrderNumber}} עבור {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, אבל התשלום בסך {{.LatePayment.Total}} בכל זאת הגיע אלינו.{{else}}התשלום שלכם בסך {{.LatePayment.Total}} עבור הזמנה {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) הגיע אלינו אחרי שההזמנה נסגרה, ולא ניתן היה לשמור עבורכם את הכרטיסים.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}ביטלתם את הזמנה {{.LatePayment.OrderNumber}} עבור {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, אבל התשלום בסך {{.LatePayment.Total}} בכל זאת הגיע אלינו.{{else}}התשלום שלכם בסך {{.LatePayment.Total}} עבור הזמנה {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) הגיע אלינו אחרי שההזמנה נסגרה, ולא ניתן היה לשמור עבורכם את הכרטיסים.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}אנחנו מחזירים את מלוא הסכום לאמצעי התשלום שבו שילמתם. בדרך כלל לבנק לוקח 5–10 ימי עסקים להציג את ההחזר.{{else}}המארגן יחזיר לכם את מלוא הסכום וייצור איתכם קשר.{{end}}</p>
   <p style="margin:0 0 12px 0;">לא הונפקו כרטיסים עבור הזמנה זו.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}אנחנו מחזירים את התשלום שלכם{{else}}התשלום הגיע אחרי שההזמנה נסגרה{{end}}
 
-{{if .LatePayment.BuyerCancelled}}ביטלתם את הזמנה {{.LatePayment.OrderNumber}} עבור {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, אבל התשלום בסך {{.LatePayment.Total}} בכל זאת הגיע אלינו.{{else}}התשלום שלכם בסך {{.LatePayment.Total}} עבור הזמנה {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) הגיע אלינו אחרי שההזמנה נסגרה, ולא ניתן היה לשמור עבורכם את הכרטיסים.{{end}}
+{{if .LatePayment.BuyerCancelled}}ביטלתם את הזמנה {{.LatePayment.OrderNumber}} עבור {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, אבל התשלום בסך {{.LatePayment.Total}} בכל זאת הגיע אלינו.{{else}}התשלום שלכם בסך {{.LatePayment.Total}} עבור הזמנה {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) הגיע אלינו אחרי שההזמנה נסגרה, ולא ניתן היה לשמור עבורכם את הכרטיסים.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}אנחנו מחזירים את מלוא הסכום לאמצעי התשלום שבו שילמתם. בדרך כלל לבנק לוקח 5–10 ימי עסקים להציג את ההחזר.{{else}}המארגן יחזיר לכם את מלוא הסכום וייצור איתכם קשר.{{end}}
 לא הונפקו כרטיסים עבור הזמנה זו.
 {{with .LatePayment.Venue}}{{.}}

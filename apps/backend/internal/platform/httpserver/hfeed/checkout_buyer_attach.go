@@ -38,6 +38,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailaddr"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ErrCodeBuyerAlreadySet refuses an attach that names another e-mail than
@@ -135,7 +136,17 @@ func (h *Handler) HandlePublicCheckoutBuyer(w http.ResponseWriter, r *http.Reque
 	// hold's own expires_at, without the grace (spec 67 section 3.3).
 	hw, _ := h.checkoutHoldWindow(ctx, h.checkoutQueries, cs.ID)
 	grace := hw.grace(h.paymentGrace)
-	if now := time.Now().UTC(); !fallbackPayable(pc, now) || !paymentWindowOpen(pc.HoldExpiresAt, grace, now) || hw.row.ClosingStartedAt != nil {
+	payableContext := pc
+	if pc.Total != nil && *pc.Total == 0 {
+		shopTotal, err := pendingShopTotal(ctx, h.checkoutQueries, cs)
+		if err != nil {
+			h.logger.Error("public_checkout_buyer: linked products lookup failed", "error", err)
+			h.writeAttachUnavailable(w, r)
+			return
+		}
+		payableContext.Total = &shopTotal
+	}
+	if now := time.Now().UTC(); !fallbackPayable(payableContext, now) || !paymentWindowOpen(pc.HoldExpiresAt, grace, now) || hw.row.ClosingStartedAt != nil {
 		// The hold alone is not enough: the Stripe session dies at hold expiry
 		// minus the grace (payment_expires_at), so a buyer attached after it
 		// could never pay.
@@ -203,8 +214,8 @@ func (h *Handler) HandlePublicCheckoutBuyer(w http.ResponseWriter, r *http.Reque
 	// free one is never refused, a tick sent with it is recorded.
 	// An unknown total counts as paid: the tick is asked rather than skipped.
 	orderTotal := int64(1)
-	if pc.Total != nil {
-		orderTotal = *pc.Total
+	if payableContext.Total != nil {
+		orderTotal = *payableContext.Total
 	}
 	if consentRequired && consentMissing(orderTotal, req.Consent) {
 		writeConsentRequired(w, r)
@@ -331,6 +342,15 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 	if state != "pricing_confirmed" || ord.Status != ordering.StatusPendingPayment {
 		return attachNotPayable, "", nil
 	}
+	if cs.Total != nil && *cs.Total == 0 {
+		shopTotal, err := pendingShopTotal(ctx, txq, cs)
+		if err != nil {
+			return 0, "", err
+		}
+		if shopTotal <= 0 {
+			return attachNotPayable, "", nil
+		}
+	}
 	if ord.BuyerEmail != nil && strings.TrimSpace(*ord.BuyerEmail) != "" {
 		return attachAlreadySet, *ord.BuyerEmail, nil
 	}
@@ -341,21 +361,21 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 		OrgID:          ord.OrgID,
 		SalesChannelID: ord.ChannelID,
 	}
-	customerID, err := h.resolvePublicCustomer(ctx, tx, txq, checkCtx, cs, buyer)
-	if err != nil {
-		return 0, "", err
-	}
+	customerID, supersededCheckout := h.resolvePublicCustomer(ctx, tx, checkCtx, cs, buyer)
 	// The buyer is written without the customer link: two attaches with the
 	// same e-mail on the same session can both pass the supersede step, which
 	// reads committed rows only, and the second customer_id write then hits
 	// orders_one_pending_per_customer_session_uq (23505). The link sits in its
 	// own SAVEPOINT; when it fails, the order keeps customer_id NULL and the
 	// buyer can still pay.
-	changed, err := txq.AttachOrderBuyer(ctx, ord.ID, buyer.Email, buyer.Name, buyer.Phone, nil)
+	attached, err := tx.Exec(ctx, `
+		UPDATE orders SET buyer_email = $2, buyer_name = COALESCE($3, buyer_name),
+			buyer_phone = COALESCE($4, buyer_phone), updated_at = now()
+		WHERE id = $1 AND buyer_email IS NULL`, ord.ID, buyer.Email, buyer.Name, buyer.Phone)
 	if err != nil {
 		return 0, "", err
 	}
-	if !changed {
+	if attached.RowsAffected() == 0 {
 		return attachNotPayable, "", nil
 	}
 	if customerID != nil {
@@ -365,7 +385,7 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 		})
 	}
 	if buyer.Locale != "" {
-		if err := txq.SetCheckoutBuyerLocale(ctx, cs.ID, buyer.Locale); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE checkout_sessions SET buyer_locale = $2 WHERE id = $1`, cs.ID, buyer.Locale); err != nil {
 			return 0, "", err
 		}
 	}
@@ -377,6 +397,22 @@ func (h *Handler) attachBuyerTx(r *http.Request, cs gen.CheckoutSessionRow, buye
 	// The moment the order got its buyer: the unpaid-order reminder counts
 	// from it, not from the prepare (cartreminder.SweepOrgs).
 	if _, err := txq.InsertOrderEvent(ctx, ord.ID, ordering.EventBuyerAttached, ordering.ActorSystem, json.RawMessage(`{}`)); err != nil {
+		return 0, "", err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE shop_orders AS s
+		SET buyer_email = COALESCE(o.buyer_email, ''),
+		    buyer_name = COALESCE(o.buyer_name, ''),
+		    buyer_phone = COALESCE(o.buyer_phone, ''),
+		    buyer_locale = c.buyer_locale,
+		    customer_id = o.customer_id, ticket_order_id = o.id, updated_at = now()
+		FROM orders AS o
+		JOIN checkout_sessions AS c ON c.id = o.checkout_session_id AND c.org_id = o.org_id
+		WHERE o.id = $1 AND s.checkout_session_id = c.id AND s.org_id = c.org_id
+		  AND s.origin = 'ticket_cart' AND s.status = 'pending_payment'`, ord.ID); err != nil {
+		return 0, "", err
+	}
+	if err := shop.CloseLinkedShopOrderTx(ctx, txq, supersededCheckout, shop.StatusCancelled); err != nil {
 		return 0, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {

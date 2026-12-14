@@ -42,6 +42,7 @@ import (
 	inventorydomain "github.com/abhteam/arena_new/apps/backend/internal/domain/inventory"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -817,6 +818,13 @@ func (h *Handler) HandleCancelReservation(w http.ResponseWriter, r *http.Request
 		// already marked cancelled. Log and continue.
 	}
 
+	if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, resQ, id, shop.StatusCancelled); err != nil {
+		h.logger.Error("reservation: close linked shop orders failed", slog.Any("error", err))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"reservation.cancel_failed", "failed to cancel reservation", r,
+		))
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 			"reservation.commit_failed", "failed to commit transaction", r,

@@ -145,6 +145,18 @@ export interface PageStrings {
   myTicketsDownloading: string;
   myTicketsPdfNotReady: string;
   myTicketsPdfError: string;
+  myTicketsTopUp: string;
+  myTicketsTopUpPay: string;
+  myTicketsTopUpClose: string;
+  myTicketsTopUpCheck: string;
+  myTicketsTopUpAge: string;
+  myTicketsTopUpTotal: string;
+  myTicketsTopUpLimit: string;
+  myTicketsTopUpChanged: string;
+  myTicketsTopUpUnavailable: string;
+  myTicketsTopUpPending: string;
+  myTicketsTopUpUnpaid: string;
+  myTicketsTopUpPaid: string;
   myTicketsRefunded: string;
   myTicketsCancelled: string;
   myTicketsNotValid: string;
@@ -267,6 +279,18 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsDownloading: "Downloading…",
     myTicketsPdfNotReady: "The PDF is not ready yet. Try again in a minute.",
     myTicketsPdfError: "We could not download the PDF. Try again.",
+    myTicketsTopUp: 'Buy products for this session',
+    myTicketsTopUpPay: 'Go to payment',
+    myTicketsTopUpClose: 'Close',
+    myTicketsTopUpCheck: 'Check payment status',
+    myTicketsTopUpAge: 'I am {n} or older.',
+    myTicketsTopUpTotal: 'Total {amount}',
+    myTicketsTopUpLimit: 'You can buy up to {n} units of this product.',
+    myTicketsTopUpChanged: 'Price or stock changed. Open the product list again.',
+    myTicketsTopUpUnavailable: 'Products are no longer available for this order.',
+    myTicketsTopUpPending: 'The product order is waiting for payment.',
+    myTicketsTopUpUnpaid: 'The product order was not paid.',
+    myTicketsTopUpPaid: 'Payment received. Collect your products at the session on your ticket.',
     myTicketsRefunded: "Refunded",
     myTicketsCancelled: "Cancelled",
     myTicketsNotValid: "Not valid",
@@ -384,6 +408,18 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsDownloading: "Скачиваем…",
     myTicketsPdfNotReady: "PDF ещё не готов. Попробуйте через минуту.",
     myTicketsPdfError: "Не удалось скачать PDF. Попробуйте ещё раз.",
+    myTicketsTopUp: 'Докупить товар',
+    myTicketsTopUpPay: 'Перейти к оплате',
+    myTicketsTopUpClose: 'Закрыть',
+    myTicketsTopUpCheck: 'Проверить оплату',
+    myTicketsTopUpAge: 'Мне {n} лет или больше.',
+    myTicketsTopUpTotal: 'Итого {amount}',
+    myTicketsTopUpLimit: 'Можно купить до {n} единиц этого товара.',
+    myTicketsTopUpChanged: 'Цена или остаток изменились. Откройте список товаров ещё раз.',
+    myTicketsTopUpUnavailable: 'Товары для этого заказа больше недоступны.',
+    myTicketsTopUpPending: 'Заказ товаров ожидает оплаты.',
+    myTicketsTopUpUnpaid: 'Заказ товаров не оплачен.',
+    myTicketsTopUpPaid: 'Оплата получена. Заберите товары на сеансе, указанном в билете.',
     myTicketsRefunded: "Возвращён",
     myTicketsCancelled: "Отменён",
     myTicketsNotValid: "Недействителен",
@@ -501,6 +537,18 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsDownloading: "Stahování…",
     myTicketsPdfNotReady: "PDF ještě není připraveno. Zkuste to za minutu.",
     myTicketsPdfError: "PDF se nepodařilo stáhnout. Zkuste to znovu.",
+    myTicketsTopUp: 'Dokoupit zboží',
+    myTicketsTopUpPay: 'Přejít k platbě',
+    myTicketsTopUpClose: 'Zavřít',
+    myTicketsTopUpCheck: 'Zkontrolovat platbu',
+    myTicketsTopUpAge: 'Je mi {n} let nebo více.',
+    myTicketsTopUpTotal: 'Celkem {amount}',
+    myTicketsTopUpLimit: 'Můžete koupit nejvýše {n} kusů tohoto produktu.',
+    myTicketsTopUpChanged: 'Cena nebo dostupnost se změnila. Otevřete seznam zboží znovu.',
+    myTicketsTopUpUnavailable: 'Zboží už pro tuto objednávku není dostupné.',
+    myTicketsTopUpPending: 'Objednávka zboží čeká na zaplacení.',
+    myTicketsTopUpUnpaid: 'Objednávka zboží nebyla zaplacena.',
+    myTicketsTopUpPaid: 'Platbu jsme přijali. Zboží si vyzvedněte na termínu uvedeném na vstupence.',
     myTicketsRefunded: "Vráceno",
     myTicketsCancelled: "Zrušeno",
     myTicketsNotValid: "Neplatná",
@@ -618,6 +666,18 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsDownloading: "מוריד…",
     myTicketsPdfNotReady: "קובץ ה-PDF עדיין לא מוכן. נסו שוב בעוד דקה.",
     myTicketsPdfError: "לא הצלחנו להוריד את קובץ ה-PDF. נסו שוב.",
+    myTicketsTopUp: 'קניית מוצרים נוספים',
+    myTicketsTopUpPay: 'מעבר לתשלום',
+    myTicketsTopUpClose: 'סגירה',
+    myTicketsTopUpCheck: 'בדיקת מצב התשלום',
+    myTicketsTopUpAge: 'גילי {n} ומעלה.',
+    myTicketsTopUpTotal: 'סה״כ {amount}',
+    myTicketsTopUpLimit: 'אפשר לקנות עד {n} יחידות ממוצר זה.',
+    myTicketsTopUpChanged: 'המחיר או המלאי השתנו. פתחו שוב את רשימת המוצרים.',
+    myTicketsTopUpUnavailable: 'המוצרים כבר לא זמינים להזמנה זו.',
+    myTicketsTopUpPending: 'הזמנת המוצרים ממתינה לתשלום.',
+    myTicketsTopUpUnpaid: 'הזמנת המוצרים לא שולמה.',
+    myTicketsTopUpPaid: 'התשלום התקבל. אספו את המוצרים במועד המצוין בכרטיס.',
     myTicketsRefunded: "הוחזר",
     myTicketsCancelled: "בוטל",
     myTicketsNotValid: "לא תקף",
@@ -735,6 +795,18 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsDownloading: "Descargando…",
     myTicketsPdfNotReady: "El PDF aún no está listo. Inténtalo dentro de un minuto.",
     myTicketsPdfError: "No pudimos descargar el PDF. Inténtalo de nuevo.",
+    myTicketsTopUp: 'Comprar productos adicionales',
+    myTicketsTopUpPay: 'Ir al pago',
+    myTicketsTopUpClose: 'Cerrar',
+    myTicketsTopUpCheck: 'Consultar el estado del pago',
+    myTicketsTopUpAge: 'Tengo {n} años o más.',
+    myTicketsTopUpTotal: 'Total {amount}',
+    myTicketsTopUpLimit: 'Puedes comprar hasta {n} unidades de este producto.',
+    myTicketsTopUpChanged: 'El precio o las existencias han cambiado. Vuelve a abrir la lista de productos.',
+    myTicketsTopUpUnavailable: 'Los productos ya no están disponibles para este pedido.',
+    myTicketsTopUpPending: 'El pedido de productos está pendiente de pago.',
+    myTicketsTopUpUnpaid: 'El pedido de productos no se ha pagado.',
+    myTicketsTopUpPaid: 'Pago recibido. Recoge los productos en la sesión que figura en tu entrada.',
     myTicketsRefunded: "Reembolsada",
     myTicketsCancelled: "Anulada",
     myTicketsNotValid: "No válida",

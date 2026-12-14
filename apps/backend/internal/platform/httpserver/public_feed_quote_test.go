@@ -77,6 +77,19 @@ func TestPublicQuote_MalformedRequestsAreRefusedBeforeTheDatabase(t *testing.T) 
 	}
 }
 
+func TestCheckoutQuoteShopItemsRequireTicketForPickupSession(t *testing.T) {
+	srv := buildQuoteServer(t, 1000, 1000)
+	w := postQuote(srv, "any-token", `{
+		"session_id":"11111111-1111-4111-8111-111111111111",
+		"ga_items":[{"tier_id":"22222222-2222-4222-8222-222222222222","quantity":1}],
+		"shop_items":[{"session_id":"33333333-3333-4333-8333-333333333333",
+			"variant_id":"44444444-4444-4444-8444-444444444444","qty":1}]
+	}`)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "checkout.shop_items_without_ticket") {
+		t.Fatalf("got %d %s, want 422 checkout.shop_items_without_ticket", w.Code, w.Body)
+	}
+}
+
 // The quote shares the feed token's site-wide bucket and the per-IP one with
 // every other public feed route, so it is no cheaper a way to hammer the
 // platform — or to guess promo codes — than checkout/start.

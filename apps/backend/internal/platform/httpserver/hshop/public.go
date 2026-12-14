@@ -253,6 +253,10 @@ type checkoutBody struct {
 	ExpectedSubtotalMinor *int64 `json:"expected_subtotal_minor"`
 }
 
+func checkoutShopKey(slug string) string {
+	return strings.ToLower(strings.TrimSpace(slug))
+}
+
 // HandlePublicCheckout serves POST /v1/public/shop/{org_slug}/checkout.
 //
 // Order of operations (the ticket widget's, hfeed/payment_start.go): the
@@ -272,7 +276,7 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Counted only once the body is a valid request, per shop and address.
-	if h.checkoutLimited(w, r, strings.ToLower(strings.TrimSpace(chi.URLParam(r, "org_slug")))) {
+	if h.checkoutLimited(w, r, checkoutShopKey(chi.URLParam(r, "org_slug"))) {
 		return
 	}
 	// The anti-robot test comes before anything that holds stock or reads the
@@ -316,30 +320,48 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "checkout", err)
 		return
 	}
+	h.startPlacedPayment(w, r, sf, channelID, returnBase, b.Locale, placed)
+}
+
+func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf shop.Storefront, channelID uuid.UUID, returnBase, locale string, placed shop.PlacedOrder) {
+	ctx := r.Context()
 	o := placed.Order
 	if placed.Paid {
 		httputil.WriteJSON(w, http.StatusCreated, checkoutAnswer(o, ""))
 		return
 	}
 
-	res, err := h.o.Payments.StartHostedCheckout(ctx, hfeed.HostedCheckoutRequest{
+	req := hfeed.HostedCheckoutRequest{
 		OrgID:         o.OrgID,
 		ChannelID:     channelID,
 		ShopOrderID:   &o.ID,
 		CheckoutToken: o.OrderToken,
 		Amount:        o.Total,
 		Currency:      o.Currency,
-		ProductName:   paymentDescription(h.o.Bundle, b.Locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number)),
-		Lines:         receiptLines(h.o.Bundle, b.Locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number), o.Total, o.ShippingFee),
+		ProductName:   paymentDescription(h.o.Bundle, locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number)),
+		Lines:         receiptLines(h.o.Bundle, locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number), o.Total, o.ShippingFee),
 		BuyerEmail:    o.BuyerEmail,
 		BuyerName:     o.BuyerName,
 		BuyerPhone:    o.BuyerPhone,
 		ReturnURL:     returnBase,
 		ExpiresAtUnix: o.ExpiresAt.Add(-h.o.Grace).Unix(),
-		BuyerLocale:   strings.TrimSpace(b.Locale),
-	})
+		BuyerLocale:   strings.TrimSpace(locale),
+	}
+	var recorded gen.PaymentIntentRow
+	if o.Origin == "ticket_topup" {
+		req.RecordAttempt = func(ctx context.Context, attempt hfeed.PaymentAttempt) error {
+			pi, err := h.o.Service.RecordTopUpPayment(ctx, o, attempt.Provider, attempt.ProviderPaymentID)
+			if err == nil {
+				recorded = pi
+			}
+			return err
+		}
+	}
+	res, err := h.o.Payments.StartHostedCheckout(ctx, req)
 	if err != nil {
-		h.abandon(r, o.ID, o.OrgID, err)
+		if recorded.ID == uuid.Nil {
+			h.abandon(r, o.ID, o.OrgID, err)
+		}
 		if pse, typed := hfeed.AsPaymentStartError(err); typed {
 			writeErr(w, r, pse.Status, pse.Code, pse.Message)
 			return
@@ -350,13 +372,19 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 			"The payment service could not start this payment. Try again in a minute.")
 		return
 	}
-	if _, err := h.o.Service.AttachPayment(ctx, o, shop.HostedPayment{
-		Provider: res.Provider, ProviderPaymentID: res.SessionID, URL: res.RedirectURL,
-	}); err != nil {
-		// Without the payment intent a webhook could not find this payment:
-		// better to lose the cart now than the payment later.
-		h.abandon(r, o.ID, o.OrgID, err)
-		h.o.Logger.Error("shop checkout: recording the payment intent failed; refusing to redirect",
+	if recorded.ID != uuid.Nil {
+		o, res.RedirectURL, err = h.o.Service.FinishTopUpPayment(ctx, o, recorded.ID, res.RedirectURL)
+	} else {
+		_, err = h.o.Service.AttachPayment(ctx, o, shop.HostedPayment{
+			Provider: res.Provider, ProviderPaymentID: res.SessionID, URL: res.RedirectURL,
+		})
+	}
+	if err != nil {
+		if recorded.ID == uuid.Nil {
+			// A webhook cannot find this payment without its intent.
+			h.abandon(r, o.ID, o.OrgID, err)
+		}
+		h.o.Logger.Error("shop checkout: recording the payment page failed",
 			slog.String("order_id", o.ID.String()), slog.String("error", err.Error()))
 		writeErr(w, r, http.StatusServiceUnavailable, hfeed.ErrCodePaymentStartFailed,
 			"We could not start the payment. Try again in a minute.")

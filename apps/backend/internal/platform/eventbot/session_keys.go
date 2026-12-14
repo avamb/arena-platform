@@ -102,4 +102,28 @@ var sessionKeys = []string{
 
 func init() {
 	MessageKeys = append(MessageKeys, sessionKeys...)
+	MessageKeys = append(MessageKeys,
+		"bot.handover.title",
+		"bot.handover.search",
+		"bot.handover.clear",
+		"bot.handover.help",
+		"bot.handover.search_prompt",
+		"bot.handover.search_invalid",
+		"bot.handover.reason_prompt",
+		"bot.handover.order_reason_prompt",
+		"bot.handover.reason_invalid",
+		"bot.handover.results",
+		"bot.handover.empty",
+		"bot.handover.no_results",
+		"bot.handover.order",
+		"bot.handover.pending",
+		"bot.handover.handed",
+		"bot.handover.mark",
+		"bot.handover.mark_order",
+		"bot.handover.unmark",
+		"bot.handover.unmark_order",
+		"bot.handover.retry",
+		"bot.handover.load_failed",
+		"bot.handover.save_failed",
+	)
 }

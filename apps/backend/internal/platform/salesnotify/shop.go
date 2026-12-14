@@ -69,6 +69,9 @@ type ShopOrder struct {
 	// case ISO 3166-1 alpha-2, "" when unset). Only the order card's courier
 	// text reads it: a parcel inside that country does not print it.
 	ShopCountry string
+	PickupEvent string
+	PickupStart time.Time
+	PickupZone  string
 }
 
 // shopMoney is an amount in the message's language: "450,00 ₪" in ru.
@@ -402,8 +405,7 @@ func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
 		saleKey, saleText = "shop_review:"+id+":"+reason, FormatShopOrderReview(order)
 	case EventShopOrderPaid:
 		trigger = TriggerShopOrderPaid
-		saleKey, saleText = "shop_sale_paid:"+id, FormatShopSale(order)
-		fullKey, fullText = "shop_paid:"+id, FormatShopOrderPaid(order)
+		saleKey, fullKey = "shop_sale_paid:"+id, "shop_paid:"+id
 	default:
 		trigger = TriggerShopOrderRefunded
 		// The amount "refunded so far" is part of the key: two refunds of one
@@ -431,6 +433,32 @@ func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
 		return
 	}
 	sale, delivery := RouteShop(subs, orgID, trigger, order.Order.DeliveryKind != "none")
+	if trigger == TriggerShopOrderPaid {
+		if order.Order.Origin == "ticket_cart" || payloadString(ev.Payload, "origin", "") == "ticket_cart" {
+			sale = nil
+			if order.Order.DeliveryKind != "pickup" || order.Order.PickupSessionID == nil {
+				return
+			}
+			// A chat subscribed to both gets the tagged ticket message.
+			ticketChats := make(map[string]bool)
+			for _, sub := range Route(subs, orgID, TriggerOrderPaid) {
+				ticketChats[sub.ChatID] = true
+			}
+			onlyDelivery := delivery[:0]
+			for _, sub := range delivery {
+				if !ticketChats[sub.ChatID] {
+					onlyDelivery = append(onlyDelivery, sub)
+				}
+			}
+			delivery = onlyDelivery
+		}
+		if order.Order.DeliveryKind == "pickup" && order.Order.PickupSessionID != nil {
+			if !shop.OrderClosed(order.Order) && shop.CurrentStep(order.Order) == shop.StepWaiting {
+				d.announce(ctx, delivery, "shop_pickup:"+id, formatEventPickup(order))
+			}
+			delivery = nil
+		}
+	}
 	if trigger == TriggerShopOrderPaid && payloadBool(ev.Payload, "after_review") {
 		// The order was parked and a person settled it in favour of sending
 		// (review_reason is already cleared, so the event says so): the sales
@@ -441,7 +469,16 @@ func (d *Dispatcher) handleShop(ctx context.Context, ev outbox.Event) {
 	// None of the shop messages carries the events-bot footer: the chats are
 	// a courier's and a sales desk's, and "create your events from Telegram"
 	// is noise there. Ticket sales keep it (compose).
-	if trigger != TriggerShopOrderPaid || !d.announceCards(ctx, delivery, fullKey, orgID, id) {
+	if trigger == TriggerShopOrderPaid {
+		if len(sale) > 0 {
+			d.announce(ctx, sale, saleKey, FormatShopSale(order))
+		}
+		if len(delivery) > 0 && !d.announceCards(ctx, delivery, fullKey, orgID, id) {
+			d.announce(ctx, delivery, fullKey, FormatShopOrderPaid(order))
+		}
+		return
+	}
+	if len(delivery) > 0 {
 		d.announce(ctx, delivery, fullKey, fullText)
 	}
 	d.announce(ctx, sale, saleKey, saleText)
@@ -494,7 +531,53 @@ func (s *PGStore) ShopOrder(ctx context.Context, orgID, orderID string) (ShopOrd
 	if err := s.pool.QueryRow(ctx, `SELECT name, COALESCE(default_locale, '') FROM organizations WHERE id = $1`, org).Scan(&name, &locale); err != nil {
 		return ShopOrder{}, err
 	}
-	return ShopOrder{OrgName: name, Locale: locale, Order: row, Items: items}, nil
+	so := ShopOrder{OrgName: name, Locale: locale, Order: row, Items: items}
+	if row.PickupSessionID != nil {
+		err = s.pool.QueryRow(ctx, `
+			SELECT e.name, s.start_at, COALESCE(v.timezone, '')
+			FROM sessions s JOIN events e ON e.id = s.event_id
+			LEFT JOIN venues v ON v.id = s.venue_id
+			WHERE s.id = $1 AND e.org_id = $2`, *row.PickupSessionID, org).
+			Scan(&so.PickupEvent, &so.PickupStart, &so.PickupZone)
+	}
+	return so, err
+}
+
+// TicketCart reads the goods paid with this ticket order, excluding later top-ups.
+func (s *PGStore) TicketCart(ctx context.Context, orgID, orderID string) (ShopOrder, error) {
+	var id uuid.UUID
+	var cart ShopOrder
+	err := s.pool.QueryRow(ctx, `
+		SELECT so.id, so.number, so.pickup_session_id, COALESCE(org.default_locale, '')
+		FROM orders o JOIN organizations org ON org.id = o.org_id
+		JOIN shop_orders so ON so.checkout_session_id = o.checkout_session_id
+			AND so.pickup_session_id = o.session_id AND so.org_id = o.org_id
+		WHERE o.id = $1 AND o.org_id = $2 AND so.ticket_order_id = o.id
+		  AND so.origin = 'ticket_cart' AND so.paid_at IS NOT NULL`, orderID, orgID).
+		Scan(&id, &cart.Order.Number, &cart.Order.PickupSessionID, &cart.Locale)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ShopOrder{}, nil
+	}
+	if err != nil {
+		return ShopOrder{}, err
+	}
+	cart.Items, err = gen.New(s.pool).ListShopOrderItems(ctx, []uuid.UUID{id})
+	return cart, err
+}
+
+func pickupHeading(s ShopOrder) string {
+	// Tapping the tag lists just this session's pickups in the group.
+	return "<b>К выдаче на мероприятии</b> #pickup_" + strings.ReplaceAll(s.Order.PickupSessionID.String(), "-", "")
+}
+
+func formatEventPickup(s ShopOrder) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s — %s\n", pickupHeading(s), esc(s.OrgName))
+	writeEvent(&b, s.PickupEvent, s.PickupStart, s.PickupZone, "")
+	writeShopHeader(&b, s.Locale, s.Order)
+	writeShopBuyer(&b, s.Order)
+	b.WriteString(strings.Join(shopItemLines(s.Locale, s.Items, utf8.RuneCountInString(b.String())), "\n"))
+	return b.String()
 }
 
 // ShopMode implements Store: the shop mode of the organization today.

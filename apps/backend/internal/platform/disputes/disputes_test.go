@@ -174,6 +174,39 @@ func TestBuildPackage_BigOrderShrinksToBudget(t *testing.T) {
 	}
 }
 
+func TestBuildPackage_DescribesBothOrdersInAllPayResponse(t *testing.T) {
+	f := sampleFacts(1)
+	f.Payment.Provider = "allpay"
+	f.Payment.Amount = 6900
+	collected := f.Session.StartAt
+	f.ShopOrders = []ShopOrderFacts{{
+		Number: 1000124, Status: "shipped", Currency: "EUR", Total: 1000,
+		PickupAt: collected, PickupTimezone: f.Session.Timezone, HandedOverAt: &collected,
+		Fulfillment: "handed_over", Lines: []ShopLineFacts{{Product: "Poster", Variant: "Large", Quantity: 2, Total: 1000}},
+	}}
+	d := Dispute{Provider: "allpay", Channel: ChannelEmail, AmountMinor: 6900, Currency: "EUR"}
+	b, err := BuildPackage(d, f, "ru", EmailBudget, "disputes@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Order 1000123", "product order 1000124", "products were collected"} {
+		if b.EmailDraft == nil || !strings.Contains(b.EmailDraft.Body, want) {
+			t.Errorf("e-mail evidence missing %q", want)
+		}
+	}
+	if desc := b.Fields["product_description"]; !strings.Contains(desc, "Poster / Large") || !strings.Contains(desc, "Hamlet") {
+		t.Errorf("the evidence should describe both purchases: %q", desc)
+	}
+	var receipt, full bool
+	for _, file := range b.Files {
+		receipt = receipt || (file.Kind == FileReceipt && bytes.HasPrefix(file.Content, []byte("%PDF-")))
+		full = full || (file.Kind == FileFull && bytes.HasPrefix(file.Content, []byte("%PDF-")))
+	}
+	if !receipt || !full {
+		t.Errorf("evidence PDFs: receipt=%t full=%t", receipt, full)
+	}
+}
+
 func TestBuildPackage_GapsAreNamed(t *testing.T) {
 	f := sampleFacts(1)
 	f.Consent = nil

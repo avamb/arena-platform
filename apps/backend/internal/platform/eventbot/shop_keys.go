@@ -47,6 +47,8 @@ var shopKeys = []string{
 	"bot.sh.reason_other", "bot.sh.packed_btn", "bot.sh.delivered_btn", "bot.sh.failed_btn", "bot.sh.failed_ask",
 	"bot.sh.reason_text_ask", "bot.sh.step_done", "bot.sh.err_closed", "bot.sh.err_unpaid", "bot.sh.err_in_review",
 	"bot.sh.err_reason_long",
+	"bot.sh.shortage_help", "bot.sh.shortage_refund", "bot.sh.shortage_fulfil",
+	"bot.sh.pickup_collect", "bot.sh.pickup_collected", "bot.sh.pickup_missed", "bot.sh.pickup_letter",
 }
 
 func init() {

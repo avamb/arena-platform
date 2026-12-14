@@ -132,6 +132,31 @@ func shopTestOrder(status string) openapi.ShopOrder {
 	return o
 }
 
+func TestShopOrderShortageButtons(t *testing.T) {
+	o := shopTestOrder(shStatusManual)
+	o.DeliveryKind = "pickup"
+	b := ecTestBot(t)
+	for _, loc := range SupportedLocales {
+		want := map[string]string{
+			b.texts.T(loc, "bot.sh.shortage_refund", nil): "sh:rv:r:",
+			b.texts.T(loc, "bot.sh.shortage_fulfil", nil): "sh:rv:f:",
+		}
+		for _, row := range b.shopCardKeyboard(loc, o).InlineKeyboard {
+			for _, button := range row {
+				if strings.HasPrefix(button.CallbackData, "sh:f:s:") {
+					t.Fatalf("%s: unexpected partial refund", loc)
+				}
+				if prefix, ok := want[button.Text]; ok && button.CallbackData == prefix+o.Id.String() {
+					delete(want, button.Text)
+				}
+			}
+		}
+		if len(want) != 0 {
+			t.Fatalf("%s: missing shortage actions %v", loc, want)
+		}
+	}
+}
+
 func shopCardButtons(t *testing.T, b *Bot, o openapi.ShopOrder) []string {
 	t.Helper()
 	var out []string

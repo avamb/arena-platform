@@ -17,17 +17,16 @@
 //	                             never a partial delivery
 //	after_window                 full refund
 //
-// A refund is a refunds row in provider_pending (settlement provider, no
-// ticket, idempotency key late_payment:<intent>), which refund.sweep sends to
-// the provider within minutes through the refund engine. A provider arena
+// Each part of a mixed cart gets its own provider_pending refund. The
+// ticket refund keeps the late_payment:<intent> key. refund.sweep sends
+// these refunds to the provider through the refund engine. A provider arena
 // cannot refund through parks the order in manual_review instead (outcome
 // operator_review) — and in every case a late_payments row records what
 // happened and the buyer gets a letter (latepayment.JobTypeEmail).
 //
-// Every write here sits behind a SAVEPOINT: the payment intent's succeeded
-// state, written earlier in the same transaction, must survive whatever
-// fails here. A re-acquisition that loses a seat rolls back to its savepoint
-// and falls through to the refund.
+// Both refund inserts share a SAVEPOINT so neither part survives alone.
+// A re-acquisition that loses a seat
+// rolls back to its savepoint and falls through to the refund.
 package hcheckout
 
 import (
@@ -82,6 +81,7 @@ type lateSettlement struct {
 	completed bool
 	lateCase  string
 	outcome   string
+	reason    string
 }
 
 // settleLatePaymentTx handles a succeeded payment whose checkout csID could
@@ -93,6 +93,7 @@ func (h *Handler) settleLatePaymentTx(
 	pi gen.PaymentIntentRow,
 	cur gen.CheckoutSessionRow,
 	paidAt *time.Time,
+	linkedShop bool,
 ) (lateSettlement, error) {
 	var ord *gen.OrderRow
 	if o, err := txq.GetOrderByCheckoutSession(ctx, cur.ID); err == nil {
@@ -147,6 +148,9 @@ func (h *Handler) settleLatePaymentTx(
 		if refunds.RouteFor(registryModules{}, pi.Provider, source) == refunds.RouteArenaProvider {
 			err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 				id, ierr := insertLateRefund(ctx, sp, pi, orderID, lateCase)
+				if ierr == nil && linkedShop {
+					ierr = refundLateLinkedOrderTx(ctx, sp, pi, lateCase)
+				}
 				refundID = id
 				return ierr
 			})
@@ -154,22 +158,35 @@ func (h *Handler) settleLatePaymentTx(
 				out.outcome = latepayment.OutcomeRefundRequested
 			} else {
 				refundID = nil
+				if linkedShop {
+					reason = "late_refund_failed"
+				}
 				h.logger.Error("late payment: the refund could not be recorded; parked for the operator",
 					slog.String("payment_intent_id", pi.ID.String()), slog.String("error", err.Error()))
 			}
 		}
 		if out.outcome == "" {
 			out.outcome = latepayment.OutcomeOperatorReview
+			if linkedShop && reason == "" {
+				reason = latepayment.ReasonProviderRefundUnavailable
+			}
 			if err := h.parkCheckoutForManualReview(ctx, tx, cur.ID); err != nil {
+				if linkedShop {
+					return lateSettlement{}, err
+				}
 				h.logger.Error("late payment: park for manual_review failed; payment state kept",
 					slog.String("checkout_session_id", cur.ID.String()), slog.String("error", err.Error()))
 			}
 		}
 	}
 
+	out.reason = reason
 	if err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 		return recordLatePayment(ctx, sp, pi, cur, ord, out, reason, refundID)
 	}); err != nil {
+		if linkedShop && !out.completed {
+			return lateSettlement{}, err
+		}
 		h.logger.Error("late payment: recording it failed; the buyer letter is not queued",
 			slog.String("payment_intent_id", pi.ID.String()), slog.String("error", err.Error()))
 	}
@@ -208,8 +225,8 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if cs.Subtotal == nil || cs.Total == nil || cs.Currency == nil {
 		return errors.New("late payment: the checkout has no price snapshot")
 	}
-	if *cs.Total != pi.Amount {
-		return errLateAmountMismatch
+	if err := validateLatePaymentTicketAmount(*cs.Total, pi); err != nil {
+		return err
 	}
 	orig, err := q.GetReservationByID(ctx, cs.ReservationID)
 	if err != nil {
@@ -349,11 +366,21 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if err != nil {
 		return fmt.Errorf("re-price order: %w", err)
 	}
-	if updated.Order.Total != pi.Amount || !sameCurrency(updated.Order.Currency, pi.Currency) {
+	if err := validateLatePaymentTicketAmount(updated.Order.Total, pi); err != nil {
+		return err
+	}
+	if !sameCurrency(updated.Order.Currency, pi.Currency) {
 		return errLateAmountMismatch
 	}
 	if _, err := q.CompleteCheckoutSession(ctx, cs.ID, pi.ID.String(), pi.Provider); err != nil {
 		return fmt.Errorf("complete checkout: %w", err)
+	}
+	return nil
+}
+
+func validateLatePaymentTicketAmount(amount int64, pi gen.PaymentIntentRow) error {
+	if amount != pi.TicketAmount() {
+		return errLateAmountMismatch
 	}
 	return nil
 }
@@ -369,25 +396,40 @@ func sameCurrency(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-// lateRefundKey is the refund's idempotency key: one late refund per payment.
+// lateRefundKey is the ticket refund's idempotency key.
 func lateRefundKey(paymentIntentID uuid.UUID) string {
 	return "late_payment:" + paymentIntentID.String()
 }
 
-// insertLateRefund records the full refund of pi in provider_pending, once.
+// insertLateRefund records the ticket portion in provider_pending, once.
 func insertLateRefund(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, orderID *uuid.UUID, lateCase string) (*uuid.UUID, error) {
+	amount := pi.TicketAmount()
+	if amount < 0 || pi.ShopAmount < 0 {
+		return nil, errLateAmountMismatch
+	}
+	if amount == 0 {
+		return nil, nil
+	}
+	return insertLateRefundPart(ctx, tx, pi, orderID, nil, amount, lateCase, lateRefundKey(pi.ID))
+}
+
+func insertLateRefundPart(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, orderID, shopOrderID *uuid.UUID, amount int64, lateCase, key string) (*uuid.UUID, error) {
 	reason := "Late payment: " + lateCase
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `
-		INSERT INTO refunds (payment_intent_id, org_id, order_id, amount, currency, reason,
+		INSERT INTO refunds (payment_intent_id, org_id, order_id, shop_order_id, amount, currency, reason,
 		                     state, approved_at, settlement, provider, origin, cancel_ticket, idempotency_key)
-		VALUES ($1, $2, $3, $4, $5, $6, 'provider_pending', now(), 'provider', $7, 'arena', false, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'provider_pending', now(), 'provider', $8, 'arena', false, $9)
 		ON CONFLICT (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 		RETURNING id`,
-		pi.ID, pi.OrgID, orderID, pi.Amount, pi.Currency, reason, pi.Provider, lateRefundKey(pi.ID)).Scan(&id)
+		pi.ID, pi.OrgID, orderID, shopOrderID, amount, pi.Currency, reason, pi.Provider, key).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `SELECT id FROM refunds WHERE org_id = $1 AND idempotency_key = $2`,
-			pi.OrgID, lateRefundKey(pi.ID)).Scan(&id)
+		err = tx.QueryRow(ctx, `
+			SELECT id FROM refunds
+			WHERE org_id = $1 AND idempotency_key = $2 AND payment_intent_id = $3
+			  AND order_id IS NOT DISTINCT FROM $4 AND shop_order_id IS NOT DISTINCT FROM $5
+			  AND amount = $6 AND currency = $7 AND provider = $8 AND settlement = 'provider'`,
+			pi.OrgID, key, pi.ID, orderID, shopOrderID, amount, pi.Currency, pi.Provider).Scan(&id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("insert late refund: %w", err)
