@@ -8381,5 +8381,71 @@ other = "Категорії дати змінилися. Виберіть вхі
 ["bot.scan.err_invalid"]
 other = "Сервер не прийняв це обмеження входу. Можливо, схема залу змінилася. Виберіть вхід ще раз."
 
+["bot.handover.title"]
+other = "Видача товарів"
+
+["bot.handover.search"]
+other = "Знайти"
+
+["bot.handover.clear"]
+other = "Скинути пошук"
+
+["bot.handover.help"]
+other = "Тут є замовлення магазину та товари за квитками на цей сеанс. Шукайте за ім’ям, поштою або номером замовлення. Одна позначка діє на всі товари замовлення магазину. Щоб зняти позначку, вкажіть причину."
+
+["bot.handover.search_prompt"]
+other = "Введіть ім’я, пошту або номер замовлення. Наприклад, 1024."
+
+["bot.handover.search_invalid"]
+other = "Введіть до 200 символів. Наприклад, 1024."
+
+["bot.handover.reason_prompt"]
+other = "Вкажіть причину зняття позначки. Наприклад, позначили помилково."
+
+["bot.handover.order_reason_prompt"]
+other = "Позначку буде знято з усього замовлення. Вкажіть причину. Наприклад, позначили помилково."
+
+["bot.handover.reason_invalid"]
+other = "Вкажіть причину довжиною від 1 до 500 символів. Наприклад, позначили помилково."
+
+["bot.handover.results"]
+other = "Результати за запитом «{{.Query}}»"
+
+["bot.handover.empty"]
+other = "На цей сеанс немає товарів до видачі."
+
+["bot.handover.no_results"]
+other = "Нічого не знайдено. Спробуйте інший запит."
+
+["bot.handover.order"]
+other = "Замовлення № {{.Num}}"
+
+["bot.handover.pending"]
+other = "До видачі"
+
+["bot.handover.handed"]
+other = "Видано"
+
+["bot.handover.mark"]
+other = "Позначити видачу товару"
+
+["bot.handover.mark_order"]
+other = "Позначити видачу замовлення"
+
+["bot.handover.unmark"]
+other = "Зняти позначку з товару"
+
+["bot.handover.unmark_order"]
+other = "Зняти позначку із замовлення"
+
+["bot.handover.retry"]
+other = "Повторити"
+
+["bot.handover.load_failed"]
+other = "Не вдалося завантажити список. Натисніть «Повторити»."
+
+["bot.handover.save_failed"]
+other = "Не вдалося підтвердити зміну. Перевірте поточну позначку перед повтором."
+
 ["bot.hp.i.gs.controllers"]
 other = "Відкриває перепустки контролерів на вході для цього заходу."

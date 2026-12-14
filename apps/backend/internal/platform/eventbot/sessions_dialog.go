@@ -115,6 +115,7 @@ type sessionDialog struct {
 	// SalesCheck: the latest state change must reach WordPress sites, so the
 	// card offers to ask whether it did.
 	SalesCheck bool
+	Handover   *handoverDialog
 	// dropped is set by drop(); a dropped dialog is not written back.
 	dropped bool
 }
@@ -182,7 +183,7 @@ func (s *sessionDialogs) get(ctx context.Context, id int64) (d *sessionDialog, o
 // sesWaitsForText: the steps whose answer is a typed text.
 func sesWaitsForText(step string) bool {
 	switch step {
-	case sesStepDate, sesStepTime, sesStepMsg, sesStepEmail, sesStepPhone, sesStepType, sesStepSalesEnd, sesStepDoors:
+	case sesStepDate, sesStepTime, sesStepMsg, sesStepEmail, sesStepPhone, sesStepType, sesStepSalesEnd, sesStepDoors, sesStepHandoverSearch, sesStepHandoverReason:
 		return true
 	}
 	return false
@@ -365,7 +366,7 @@ func (b *Bot) sesReply(ctx context.Context, chatID int64, msgID *int, dlg *sessi
 }
 
 // sesShow renders the screen of the dialog's current step.
-func (b *Bot) sesShow(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, _ *models.User, dlg *sessionDialog, note string) {
+func (b *Bot) sesShow(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, from *models.User, dlg *sessionDialog, note string) {
 	loc := id.Locale()
 	prefix := ""
 	if note != "" {
@@ -375,7 +376,7 @@ func (b *Bot) sesShow(ctx context.Context, chatID int64, msgID *int, id *Identit
 	case sesStepList:
 		b.sesShowList(ctx, chatID, msgID, loc, dlg, prefix)
 	case sesStepCard:
-		b.sesShowCard(ctx, chatID, msgID, jwt, loc, dlg, prefix)
+		b.sesShowCard(ctx, chatID, msgID, jwt, loc, dlg, prefix, from != nil && chatID == from.ID)
 	case sesStepDate:
 		b.sesShowDate(ctx, chatID, msgID, loc, dlg, prefix)
 	case sesStepTime:
@@ -394,7 +395,7 @@ func (b *Bot) sesShow(ctx context.Context, chatID int64, msgID *int, id *Identit
 	case sesStepDoors:
 		b.sesShowDoors(ctx, chatID, msgID, loc, dlg, prefix)
 	case sesStepSalesState:
-		b.sesShowSalesState(ctx, chatID, msgID, jwt, loc, dlg, prefix)
+		b.sesShowSalesState(ctx, chatID, msgID, jwt, loc, dlg, prefix, from != nil && chatID == from.ID)
 	case sesStepEmail:
 		name := ""
 		if dlg.Impact != nil {
@@ -448,7 +449,7 @@ func (b *Bot) sesShowList(ctx context.Context, chatID int64, msgID *int, loc str
 	b.sesReply(ctx, chatID, msgID, dlg, text, rows)
 }
 
-func (b *Bot) sesShowCard(ctx context.Context, chatID int64, msgID *int, jwt, loc string, dlg *sessionDialog, prefix string) {
+func (b *Bot) sesShowCard(ctx context.Context, chatID int64, msgID *int, jwt, loc string, dlg *sessionDialog, prefix string, private bool) {
 	if dlg.Cur < 0 || dlg.Cur >= len(dlg.Items) {
 		dlg.Step = sesStepList
 		b.sesShowList(ctx, chatID, msgID, loc, dlg, prefix)
@@ -466,6 +467,9 @@ func (b *Bot) sesShowCard(ctx context.Context, chatID int64, msgID *int, jwt, lo
 			// Who has not come in yet (M2).
 			rows = append(rows, []Button{b.sesBtn(loc, "bot.ses.not_entered_btn", "ne:1", nil)})
 		}
+	}
+	if private && b.arena.canListHandovers(ctx, jwt, dlg.OrgID) {
+		rows = append(rows, []Button{b.sesBtn(loc, "bot.handover.title", "h:open", nil)})
 	}
 	if !it.cancelled() {
 		text += "\n" + b.sesSaleTimesLine(loc, it)
@@ -797,6 +801,7 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 		b.showHome(ctx, chatID, &msgID, from, "")
 	case data == "card":
 		dlg.Step, dlg.Mode, dlg.Impact = sesStepCard, "", nil
+		dlg.Handover = nil
 		dlg.MessageSet = false
 		b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, "")
 	case strings.HasPrefix(data, "o:"):
@@ -805,8 +810,13 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 			return
 		}
 		dlg.Cur, dlg.Step, dlg.Mode, dlg.Impact, dlg.MessageSet = n, sesStepCard, "", nil, false
+		dlg.Handover = nil
 		dlg.SalesTo, dlg.SalesCheck = "", false
 		b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, "")
+	case strings.HasPrefix(data, "h:"):
+		if chatID == from.ID && dlg.Cur >= 0 && dlg.Cur < len(dlg.Items) {
+			b.handoverCallback(ctx, chatID, &msgID, id, jwt, dlg, strings.TrimPrefix(data, "h:"))
+		}
 	case data == "or":
 		if dlg.Cur < 0 || dlg.Cur >= len(dlg.Items) || !canViewSales(id) {
 			return
@@ -1152,6 +1162,9 @@ func (b *Bot) sessionsText(ctx context.Context, chatID int64, from *models.User,
 	if !sesWaitsForText(dlg.Step) {
 		return false
 	}
+	if (dlg.Step == sesStepHandoverSearch || dlg.Step == sesStepHandoverReason) && chatID != from.ID {
+		return false
+	}
 	defer b.sessions.save(ctx, from.ID, dlg)
 	ctx = b.sessions.saveBeforeReply(ctx, from.ID, dlg)
 	id, jwt, err := b.resolveIdentity(ctx, from.ID)
@@ -1167,6 +1180,8 @@ func (b *Bot) sessionsText(ctx context.Context, chatID int64, from *models.User,
 	}
 	text = strings.TrimSpace(text)
 	switch dlg.Step {
+	case sesStepHandoverSearch, sesStepHandoverReason:
+		b.handoverText(ctx, chatID, msgID, id, jwt, dlg, text)
 	case sesStepType:
 		if !b.sesIsCancelWord(loc, text) {
 			b.sesShow(ctx, chatID, msgID, id, jwt, from, dlg, b.sesT(loc, "bot.ses.type_wrong", map[string]any{"Word": b.sesCancelWord(loc)}))

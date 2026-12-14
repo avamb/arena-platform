@@ -106,10 +106,10 @@ func (b *Bot) sesSalesStateRow(loc string, it sesItem) []Button {
 }
 
 // sesShowSalesState is the confirm screen of the switch to dlg.SalesTo.
-func (b *Bot) sesShowSalesState(ctx context.Context, chatID int64, msgID *int, jwt, loc string, dlg *sessionDialog, prefix string) {
+func (b *Bot) sesShowSalesState(ctx context.Context, chatID int64, msgID *int, jwt, loc string, dlg *sessionDialog, prefix string, private bool) {
 	if !b.sesCurOpen(dlg) || dlg.SalesTo == "" {
 		dlg.Step = sesStepCard
-		b.sesShowCard(ctx, chatID, msgID, jwt, loc, dlg, prefix)
+		b.sesShowCard(ctx, chatID, msgID, jwt, loc, dlg, prefix, private)
 		return
 	}
 	it := dlg.Items[dlg.Cur]

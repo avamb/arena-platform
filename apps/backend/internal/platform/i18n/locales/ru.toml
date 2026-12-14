@@ -8369,5 +8369,71 @@ other = "Категории даты изменились. Выберите вх
 ["bot.scan.err_invalid"]
 other = "Сервер не принял это ограничение входа. Возможно, схема зала изменилась. Выберите вход ещё раз."
 
+["bot.handover.title"]
+other = "Выдача товаров"
+
+["bot.handover.search"]
+other = "Найти"
+
+["bot.handover.clear"]
+other = "Сбросить поиск"
+
+["bot.handover.help"]
+other = "Здесь собраны заказы магазина и товары по билетам на этот сеанс. Ищите по имени, почте или номеру заказа. Одна отметка действует на все товары заказа магазина. Чтобы снять отметку, укажите причину."
+
+["bot.handover.search_prompt"]
+other = "Введите имя, почту или номер заказа. Например, 1024."
+
+["bot.handover.search_invalid"]
+other = "Введите до 200 символов. Например, 1024."
+
+["bot.handover.reason_prompt"]
+other = "Укажите причину снятия отметки. Например, отметили по ошибке."
+
+["bot.handover.order_reason_prompt"]
+other = "Отметка снимется со всего заказа. Укажите причину. Например, отметили по ошибке."
+
+["bot.handover.reason_invalid"]
+other = "Укажите причину длиной от 1 до 500 символов. Например, отметили по ошибке."
+
+["bot.handover.results"]
+other = "Результаты по запросу «{{.Query}}»"
+
+["bot.handover.empty"]
+other = "На этот сеанс нет товаров к выдаче."
+
+["bot.handover.no_results"]
+other = "Ничего не нашли. Попробуйте другой запрос."
+
+["bot.handover.order"]
+other = "Заказ № {{.Num}}"
+
+["bot.handover.pending"]
+other = "К выдаче"
+
+["bot.handover.handed"]
+other = "Выдано"
+
+["bot.handover.mark"]
+other = "Отметить выдачу товара"
+
+["bot.handover.mark_order"]
+other = "Отметить выдачу заказа"
+
+["bot.handover.unmark"]
+other = "Снять отметку с товара"
+
+["bot.handover.unmark_order"]
+other = "Снять отметку с заказа"
+
+["bot.handover.retry"]
+other = "Повторить"
+
+["bot.handover.load_failed"]
+other = "Не удалось загрузить список. Нажмите «Повторить»."
+
+["bot.handover.save_failed"]
+other = "Не удалось подтвердить изменение. Проверьте текущую отметку перед повтором."
+
 ["bot.hp.i.gs.controllers"]
 other = "Открывает пропуска контролёров на входе для этого мероприятия."
