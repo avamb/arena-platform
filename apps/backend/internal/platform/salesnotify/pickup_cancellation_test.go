@@ -12,7 +12,7 @@ import (
 )
 
 func TestPickupCancellationGoesToOrganizer(t *testing.T) {
-	org, session := uuid.New(), uuid.New()
+	org, event, session := uuid.New(), uuid.New(), uuid.New()
 	store := newFakeStore(
 		Subscription{ID: "operator", ChatID: "-100", OnEventChanges: true},
 		Subscription{ID: "organizer", ChatID: "-200", OrgID: org.String()},
@@ -22,7 +22,7 @@ func TestPickupCancellationGoesToOrganizer(t *testing.T) {
 	sender := &fakeSender{}
 	d := NewDispatcher(store, sender, nil)
 	body, err := json.Marshal(sessionchange.PickupCancellationPayload{
-		SessionID: session, OrgID: org, EventName: "Arts & Crafts", Unclaimed: 2,
+		SessionID: session, OrgID: org, EventID: event, EventName: "Arts & Crafts", Unclaimed: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestPickupCancellationGoesToOrganizer(t *testing.T) {
 		t.Fatalf("messages = %+v", sender.sent)
 	}
 	for _, want := range []string{"Arts &amp; Crafts", "Product orders awaiting pickup: <b>2</b>",
-		"https://events.example.test" + handoverListURL(session)} {
+		"https://events.example.test/o/" + org.String() + "/events/" + event.String() + "/sessions/" + session.String() + "/handovers"} {
 		if !strings.Contains(sender.sent[0].text, want) {
 			t.Errorf("message missing %q: %s", want, sender.sent[0].text)
 		}

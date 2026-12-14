@@ -54,6 +54,7 @@ var validMembershipRoles = map[string]bool{
 	// 0115 widened memberships_role_check to allow it as a membership role).
 	"org_admin":                   true,
 	"agent":                       true,
+	"handover":                    true,
 	"platform_operator":           true,
 	"external_ticketing_operator": true,
 	"platform_superadmin":         true,
@@ -142,7 +143,7 @@ func (h *Handler) HandleGrantMembership(w http.ResponseWriter, r *http.Request) 
 	if !validMembershipRoles[req.Role] {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"membership.invalid_role",
-			"role must be one of: organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin",
+			"select a supported membership role",
 			r,
 			map[string]any{"field": "role", "allowed": MembershipRoleList()},
 		))
@@ -290,7 +291,7 @@ func (h *Handler) HandleRevokeMembership(w http.ResponseWriter, r *http.Request)
 	if !validMembershipRoles[req.Role] {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"membership.invalid_role",
-			"role must be one of: organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin",
+			"select a supported membership role",
 			r,
 			map[string]any{"field": "role", "allowed": MembershipRoleList()},
 		))
@@ -381,6 +382,7 @@ func MembershipRoleList() []string {
 	return []string{
 		"agent",
 		"external_ticketing_operator",
+		"handover",
 		"network_operator",
 		"org_admin",
 		"organizer",

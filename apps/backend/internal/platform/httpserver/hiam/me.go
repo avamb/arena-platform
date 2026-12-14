@@ -365,7 +365,7 @@ func (h *Handler) writeMeJWTOnly(w http.ResponseWriter, _ *http.Request, actor a
 func jwtRolesMakeStaff(roles []string) bool {
 	for _, r := range roles {
 		switch r {
-		case "", "org_admin", "organizer", "agent":
+		case "", "org_admin", "organizer", "agent", "handover":
 		default:
 			return true
 		}

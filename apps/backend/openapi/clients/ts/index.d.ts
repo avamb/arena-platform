@@ -5902,6 +5902,86 @@ export interface paths {
         patch: operations["patchSessionSeatsCategory"];
         trace?: never;
     };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List products for pickup
+         * @description Returns paid pickup order lines and active product tickets. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        get: operations["listSessionHandovers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search products for pickup
+         * @description Searches buyer name, buyer e-mail or order number. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        post: operations["searchSessionHandovers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark products as collected
+         * @description Marks a pickup order or an active product ticket as collected. A repeated mark makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        put: operations["markSessionHandover"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a pickup mark
+         * @description Removes an existing mark and records the reason. A repeated removal makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+         */
+        post: operations["unmarkSessionHandover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers": {
         parameters: {
             query?: never;
@@ -16955,6 +17035,80 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A product line or product ticket for pickup. */
+        SessionHandoverEntry: {
+            /**
+             * @description Where the product comes from.
+             * @enum {string}
+             */
+            source: "shop_order" | "goods_ticket";
+            /**
+             * Format: uuid
+             * @description ID used to mark or unmark the pickup.
+             */
+            target_id: string;
+            /**
+             * Format: uuid
+             * @description ID of the product line or product ticket.
+             */
+            line_id: string;
+            /** @description Buyer name when recorded. */
+            buyer_name: string;
+            /** @description Buyer e-mail when recorded. */
+            buyer_email: string;
+            /** @description Buyer phone when recorded and visible. */
+            buyer_phone: string | null;
+            /**
+             * Format: int64
+             * @description Order number when the product has an order.
+             */
+            order_number: number | null;
+            /** @description Name of the product or ticket category. */
+            product_name: string;
+            /** @description Product variant when present. */
+            variant_name: string;
+            /**
+             * Format: int32
+             * @description Number of units in this row.
+             */
+            quantity: number;
+            /** @description Current pickup step. */
+            fulfillment_step: string;
+            /** @description Whether the product has been collected. */
+            handed_over: boolean;
+            /**
+             * Format: date-time
+             * @description Time of collection when recorded.
+             */
+            handed_at: string | null;
+            /**
+             * Format: uuid
+             * @description ID of the user who recorded collection when available.
+             */
+            handed_by: string | null;
+            /** @description Name of the user who recorded collection when available. */
+            handed_by_name: string | null;
+        };
+        /** @description One page of the session pickup list. */
+        SessionHandoverList: {
+            /** @description Products in this pickup list page. */
+            items: components["schemas"]["SessionHandoverEntry"][];
+        };
+        /** @description Search criteria for the session pickup list. */
+        SessionHandoverSearch: {
+            /** @description Buyer name, buyer e-mail or order number. */
+            query?: string;
+        };
+        /** @description Reason to remove an existing pickup mark. */
+        SessionHandoverUnmark: {
+            /** @description Reason recorded in the journal. */
+            reason: string;
+        };
+        /** @description Result of marking or unmarking a pickup target. */
+        SessionHandoverChange: {
+            /** @description True when the pickup mark changed. */
+            changed: boolean;
+        };
         /** @description A private message shown to a controller. */
         ScannerControllerMessage: {
             /** @description The message, or null to remove it. */
@@ -19315,11 +19469,11 @@ export interface components {
              */
             org_id: string;
             /**
-             * @description Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+             * @description Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
             /**
              * @description Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
              * @example active
@@ -19425,11 +19579,11 @@ export interface components {
              */
             last_name?: string;
             /**
-             * @description Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+             * @description Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description Request body for PATCH /v1/admin/organizations/{org_id}/members/{membership_id}
@@ -19437,11 +19591,11 @@ export interface components {
          */
         AdminChangeMemberRoleRequest: {
             /**
-             * @description New role to assign to the membership. org_admin is the organization owner.
+             * @description New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
              * @example agent
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description An organization's theme (migration 0203, spec 62 §12.1). Every key is
@@ -31607,7 +31761,7 @@ export interface components {
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "handover";
         };
         /**
          * @description Request body for
@@ -31621,7 +31775,7 @@ export interface components {
              * @example organizer
              * @enum {string}
              */
-            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin";
+            role: "organizer" | "agent" | "platform_operator" | "external_ticketing_operator" | "platform_superadmin" | "network_operator" | "org_admin" | "handover";
         };
         /**
          * @description A single inventory_ledger row. Tracks real-time capacity state for a
@@ -66038,6 +66192,392 @@ export interface operations {
                 };
             };
             /** @description Database pool or seating queries unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listSessionHandovers: {
+        parameters: {
+            query?: {
+                /** @description Maximum rows in the result. */
+                limit?: number;
+                /** @description Number of rows to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pickup list page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverList"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    searchSessionHandovers: {
+        parameters: {
+            query?: {
+                /** @description Maximum rows in the result. */
+                limit?: number;
+                /** @description Number of rows to skip. */
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionHandoverSearch"];
+            };
+        };
+        responses: {
+            /** @description Pickup list page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverList"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    markSessionHandover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+                /** @description Source of the pickup target. */
+                source: "shop_order" | "goods_ticket";
+                /** @description The target ID from the pickup list. */
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pickup mark state updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverChange"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Order state conflicts with the requested action. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pickup step could not be applied. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unmarkSessionHandover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization ID. */
+                org_id: string;
+                /** @description Event ID. */
+                event_id: string;
+                /** @description Pickup session ID. */
+                session_id: string;
+                /** @description Source of the pickup target. */
+                source: "shop_order" | "goods_ticket";
+                /** @description The target ID from the pickup list. */
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionHandoverUnmark"];
+            };
+        };
+        responses: {
+            /** @description Pickup mark state updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionHandoverChange"];
+                };
+            };
+            /** @description Invalid parameter or body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup permission or organization access denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session or pickup target not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Order state conflicts with the requested action. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The pickup step could not be applied. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup request failed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pickup service unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

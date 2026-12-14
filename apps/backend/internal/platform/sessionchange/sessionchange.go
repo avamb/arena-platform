@@ -566,7 +566,7 @@ func Apply(ctx context.Context, tx DB, in Input) (Result, error) {
 	}
 	cancelled := Has(kinds, KindCancelled)
 	if cancelled && pickupTotal > 0 {
-		p := PickupCancellationPayload{SessionID: sess.ID, OrgID: sess.OrgID, Unclaimed: unclaimed}
+		p := PickupCancellationPayload{SessionID: sess.ID, OrgID: sess.OrgID, EventID: sess.EventID, Unclaimed: unclaimed}
 		if err := tx.QueryRow(ctx, `SELECT name FROM events WHERE id = $1 AND org_id = $2`, sess.EventID, sess.OrgID).Scan(&p.EventName); err != nil {
 			return Result{}, fmt.Errorf("sessionchange: event name for pickup cancellation: %w", err)
 		}

@@ -11,9 +11,12 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 )
 
-// handoverListURL is the provisional Event Center path until stage 7.2a.
-func handoverListURL(sessionID uuid.UUID) string {
-	return "/sessions/" + sessionID.String() + "/handover"
+func handoverListURL(orgID, eventID, sessionID uuid.UUID) string {
+	path := "/o/" + orgID.String() + "/events"
+	if eventID == uuid.Nil {
+		return path
+	}
+	return path + "/" + eventID.String() + "/sessions/" + sessionID.String() + "/handovers"
 }
 
 // PickupCancellationHandler sends the message only to the organizer's chats.
@@ -30,8 +33,12 @@ func (d *Dispatcher) PickupCancellationHandler(eventCenterURL string) func(conte
 		if p.SessionID == uuid.Nil || p.OrgID == uuid.Nil {
 			return fmt.Errorf("sales.notify: pickup cancellation needs a session and organization")
 		}
-		text := fmt.Sprintf("<b>Session cancelled</b>\n%s\nProduct orders awaiting pickup: <b>%d</b>\n<a href=\"%s\">Open the pickup list</a>",
-			esc(p.EventName), p.Unclaimed, esc(base+handoverListURL(p.SessionID)))
+		label := "Open the pickup list"
+		if p.EventID == uuid.Nil {
+			label = "Open organization events"
+		}
+		text := fmt.Sprintf("<b>Session cancelled</b>\n%s\nProduct orders awaiting pickup: <b>%d</b>\n<a href=\"%s\">%s</a>",
+			esc(p.EventName), p.Unclaimed, esc(base+handoverListURL(p.OrgID, p.EventID, p.SessionID)), label)
 		chats, delivered, err := d.AnnounceToOrg(ctx, p.OrgID.String(), text)
 		if err != nil {
 			return err

@@ -14,6 +14,7 @@ const JobTypePickupCancellation = "session.pickup_cancelled"
 type PickupCancellationPayload struct {
 	SessionID uuid.UUID `json:"session_id"`
 	OrgID     uuid.UUID `json:"org_id"`
+	EventID   uuid.UUID `json:"event_id"`
 	EventName string    `json:"event_name"`
 	Unclaimed int       `json:"unclaimed"`
 }

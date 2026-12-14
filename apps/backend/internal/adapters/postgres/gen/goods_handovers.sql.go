@@ -1,4 +1,4 @@
-// Hand-maintained typed query wrapper; follows sqlc output conventions.
+// Hand-maintained typed query wrapper following the sqlc conventions.
 // source: goods_handovers.sql
 
 package gen
@@ -18,13 +18,8 @@ type GoodsHandoverRow struct {
 	Via      string     `json:"via"`
 }
 
-const markGoodsHandedOver = `-- name: MarkGoodsHandedOver :exec
-INSERT INTO goods_handovers (ticket_id, org_id, handed_by, via)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (ticket_id) DO NOTHING`
-
 func (q *Queries) MarkGoodsHandedOver(ctx context.Context, ticketID, orgID uuid.UUID, handedBy *uuid.UUID, via string) error {
-	_, err := q.db.Exec(ctx, markGoodsHandedOver, ticketID, orgID, handedBy, via)
+	_, err := q.MarkGoodsHandover(ctx, ticketID, orgID, handedBy, via)
 	return err
 }
 
@@ -61,4 +56,38 @@ func (q *Queries) ListGoodsHandoversBySession(ctx context.Context, sessionID uui
 		result = append(result, row)
 	}
 	return result, rows.Err()
+}
+
+const lockHandoverTicket = `-- name: LockHandoverTicket :one
+SELECT t.id
+FROM tickets t
+JOIN ticket_tiers tt ON tt.id = t.tier_id AND tt.session_id = t.session_id
+JOIN sessions s ON s.id = t.session_id
+JOIN events e ON e.id = s.event_id
+WHERE e.org_id = $1 AND e.id = $2 AND s.id = $3 AND t.id = $4
+  AND s.deleted_at IS NULL AND e.deleted_at IS NULL
+  AND t.status = 'active' AND NOT tt.admits
+FOR UPDATE OF t`
+
+func (q *Queries) LockHandoverTicket(ctx context.Context, orgID, eventID, sessionID, ticketID uuid.UUID) error {
+	var id uuid.UUID
+	return q.db.QueryRow(ctx, lockHandoverTicket, orgID, eventID, sessionID, ticketID).Scan(&id)
+}
+
+const markGoodsHandedOver = `-- name: MarkGoodsHandedOver :execrows
+INSERT INTO goods_handovers (ticket_id, org_id, handed_by, via)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (ticket_id) DO NOTHING`
+
+func (q *Queries) MarkGoodsHandover(ctx context.Context, ticketID, orgID uuid.UUID, actorID *uuid.UUID, via string) (int64, error) {
+	tag, err := q.db.Exec(ctx, markGoodsHandedOver, ticketID, orgID, actorID, via)
+	return tag.RowsAffected(), err
+}
+
+const unmarkGoodsHandover = `-- name: UnmarkGoodsHandover :execrows
+DELETE FROM goods_handovers WHERE ticket_id = $1 AND org_id = $2`
+
+func (q *Queries) UnmarkGoodsHandover(ctx context.Context, ticketID, orgID uuid.UUID) (int64, error) {
+	tag, err := q.db.Exec(ctx, unmarkGoodsHandover, ticketID, orgID)
+	return tag.RowsAffected(), err
 }

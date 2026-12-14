@@ -497,6 +497,12 @@ var orgIsolationAuditedSafe = map[string]string{
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/change-impact":         "events (requireEventInOrg on the session's event)",
 	"GET /v1/organizations/{org_id}/events/{event_id}/sessions/{id}/macs-export": "macs_export.go checks the session against event AND organization",
 
+	// TestSessionHandovers exercises the session scope and scoped mutation targets.
+	"GET /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers":                              "handoverlist sessionScopeSQL",
+	"POST /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search":                      "handoverlist sessionScopeSQL",
+	"PUT /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}":         "handoverlist lockShopOrderSQL and LockHandoverTicket",
+	"POST /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark": "handoverlist lockShopOrderSQL and LockHandoverTicket",
+
 	// hmaterials.ExtrasHandler (task 1-2b): every handler starts with scope(),
 	// which loads the event and answers 404 event.not_found unless its
 	// organization is the path organization; the child rows (link, photo) are

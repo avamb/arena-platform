@@ -102,6 +102,106 @@ components:
         example: "4bf92f3577b34da6a3ce929d0e0e4736"
 
   schemas:
+    SessionHandoverEntry:
+      type: object
+      description: A product line or product ticket for pickup.
+      required: [source, target_id, line_id, buyer_name, buyer_email, buyer_phone, order_number, product_name, variant_name, quantity, fulfillment_step, handed_over, handed_at, handed_by, handed_by_name]
+      properties:
+        source:
+          type: string
+          description: Where the product comes from.
+          enum: [shop_order, goods_ticket]
+        target_id:
+          type: string
+          description: ID used to mark or unmark the pickup.
+          format: uuid
+        line_id:
+          type: string
+          description: ID of the product line or product ticket.
+          format: uuid
+        buyer_name:
+          type: string
+          description: Buyer name when recorded.
+        buyer_email:
+          type: string
+          description: Buyer e-mail when recorded.
+        buyer_phone:
+          type: [string, "null"]
+          description: Buyer phone when recorded and visible.
+        order_number:
+          type: [integer, "null"]
+          description: Order number when the product has an order.
+          format: int64
+        product_name:
+          type: string
+          description: Name of the product or ticket category.
+        variant_name:
+          type: string
+          description: Product variant when present.
+        quantity:
+          type: integer
+          description: Number of units in this row.
+          format: int32
+        fulfillment_step:
+          type: string
+          description: Current pickup step.
+        handed_over:
+          type: boolean
+          description: Whether the product has been collected.
+        handed_at:
+          type: [string, "null"]
+          description: Time of collection when recorded.
+          format: date-time
+        handed_by:
+          type: [string, "null"]
+          description: ID of the user who recorded collection when available.
+          format: uuid
+        handed_by_name:
+          type: [string, "null"]
+          description: Name of the user who recorded collection when available.
+
+    SessionHandoverList:
+      type: object
+      description: One page of the session pickup list.
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Products in this pickup list page.
+          items:
+            $ref: "#/components/schemas/SessionHandoverEntry"
+
+    SessionHandoverSearch:
+      type: object
+      description: Search criteria for the session pickup list.
+      additionalProperties: false
+      properties:
+        query:
+          type: string
+          maxLength: 200
+          description: Buyer name, buyer e-mail or order number.
+
+    SessionHandoverUnmark:
+      type: object
+      description: Reason to remove an existing pickup mark.
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Reason recorded in the journal.
+
+    SessionHandoverChange:
+      type: object
+      description: Result of marking or unmarking a pickup target.
+      required: [changed]
+      properties:
+        changed:
+          type: boolean
+          description: True when the pickup mark changed.
+
     ScannerControllerMessage:
       type: object
       description: A private message shown to a controller.
@@ -2922,7 +3022,7 @@ components:
           example: "01929d0e-0e47-7000-8000-000000000001"
         role:
           type: string
-          description: Named role bound to (user_id, org_id). One of organizer, agent, platform_operator, external_ticketing_operator, platform_superadmin, network_operator, org_admin (the organization owner).
+          description: Named role bound to (user_id, org_id). The org_admin role identifies the owner and handover grants access to the pickup list.
           example: "organizer"
           enum:
             - organizer
@@ -2932,6 +3032,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
         status:
           type: string
           description: Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
@@ -3046,7 +3147,7 @@ components:
           example: "Petrova"
         role:
           type: string
-          description: Role to grant. Must satisfy the memberships_role_check CHECK constraint. org_admin is the organization owner.
+          description: Role to grant. The org_admin role identifies the owner and handover grants access to the pickup list.
           enum:
             - organizer
             - agent
@@ -3055,6 +3156,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           example: "organizer"
 
     AdminChangeMemberRoleRequest:
@@ -3067,7 +3169,7 @@ components:
       properties:
         role:
           type: string
-          description: New role to assign to the membership. org_admin is the organization owner.
+          description: New role to assign to the membership. The org_admin role identifies the owner and handover grants access to the pickup list.
           enum:
             - organizer
             - agent
@@ -3076,6 +3178,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           example: "agent"
 
     OrganizationBranding:
@@ -17525,6 +17628,7 @@ components:
             - external_ticketing_operator
             - platform_superadmin
             - network_operator
+            - handover
           description: Named role to grant, scoped to the organization in the path.
           example: "organizer"
 
@@ -17547,6 +17651,7 @@ components:
             - platform_superadmin
             - network_operator
             - org_admin
+            - handover
           description: The specific role binding to revoke. org_admin is the organization owner; the last active owner cannot be revoked (409 `membership.last_owner`).
           example: "organizer"
 
@@ -53578,6 +53683,396 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: Database pool or seating queries unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers:
+    get:
+      operationId: listSessionHandovers
+      summary: List products for pickup
+      description: Returns paid pickup order lines and active product tickets. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: Maximum rows in the result.
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          description: Number of rows to skip.
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      responses:
+        "200":
+          description: Pickup list page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverList"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/search:
+    post:
+      operationId: searchSessionHandovers
+      summary: Search products for pickup
+      description: Searches buyer name, buyer e-mail or order number. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          description: Maximum rows in the result.
+          schema:
+            type: integer
+            default: 100
+            minimum: 1
+            maximum: 500
+        - name: offset
+          in: query
+          description: Number of rows to skip.
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionHandoverSearch"
+      responses:
+        "200":
+          description: Pickup list page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverList"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}:
+    put:
+      operationId: markSessionHandover
+      summary: Mark products as collected
+      description: Marks a pickup order or an active product ticket as collected. A repeated mark makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: source
+          in: path
+          required: true
+          description: Source of the pickup target.
+          schema:
+            type: string
+            enum: [shop_order, goods_ticket]
+        - name: target_id
+          in: path
+          required: true
+          description: The target ID from the pickup list.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Pickup mark state updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverChange"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Order state conflicts with the requested action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: The pickup step could not be applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/handovers/{source}/{target_id}/unmark:
+    post:
+      operationId: unmarkSessionHandover
+      summary: Remove a pickup mark
+      description: Removes an existing mark and records the reason. A repeated removal makes no change. Requires the shop.handover permission granted to shop editors and the handover role in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization ID.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Event ID.
+          schema:
+            type: string
+            format: uuid
+        - name: session_id
+          in: path
+          required: true
+          description: Pickup session ID.
+          schema:
+            type: string
+            format: uuid
+        - name: source
+          in: path
+          required: true
+          description: Source of the pickup target.
+          schema:
+            type: string
+            enum: [shop_order, goods_ticket]
+        - name: target_id
+          in: path
+          required: true
+          description: The target ID from the pickup list.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionHandoverUnmark"
+      responses:
+        "200":
+          description: Pickup mark state updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionHandoverChange"
+        "400":
+          description: Invalid parameter or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Pickup permission or organization access denied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session or pickup target not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: Order state conflicts with the requested action.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: The pickup step could not be applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Pickup request failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Pickup service unavailable.
           content:
             application/json:
               schema:
