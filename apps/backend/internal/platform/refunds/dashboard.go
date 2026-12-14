@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 )
@@ -300,25 +301,38 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			amount = left
 		}
 		var shopOrderID *uuid.UUID
+		var goods int64
 		shared := pay.CheckoutSessionID != nil && pay.ShopAmount > 0
 		if shared && !out.Capped {
-			// Only the confirmed amount can identify a part of the cart.
-			// Equal parts leave the target ambiguous.
-			switch {
-			case amount == pay.TicketAmount() && amount != pay.ShopAmount:
-				out.Full = true
-			case amount == pay.ShopAmount && amount != pay.TicketAmount():
+			if amount == pay.ShopAmount || amount == pay.Amount {
 				err := tx.QueryRow(ctx, `SELECT id FROM shop_orders
 					WHERE payment_intent_id = $1 AND org_id = $2 AND checkout_session_id = $3
 					  AND origin = 'ticket_cart' AND total = $4 AND currency = $5
-					FOR UPDATE`, pay.ID, orgID, *pay.CheckoutSessionID, amount, pay.Currency).Scan(&shopOrderID)
+					FOR UPDATE`, pay.ID, orgID, *pay.CheckoutSessionID, pay.ShopAmount, pay.Currency).Scan(&shopOrderID)
 				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 					return err
 				}
-				if shopOrderID != nil {
-					orderID = nil
-				}
 			}
+			live := pay.ShopAmount
+			if shopOrderID != nil {
+				totals, err := gen.New(tx).SumShopOrderPaymentRefunds(ctx, *shopOrderID)
+				if err != nil {
+					return err
+				}
+				live = totals.Live
+			}
+			amount, goods, out.Full = dashboardAllocation(pay, amount, live)
+			if goods == 0 {
+				shopOrderID = nil
+			} else if amount == 0 {
+				orderID = nil
+				amount, goods = goods, 0
+			}
+		}
+		// The ticket row owns the provider id and gates both inserts on replay.
+		var splitShopID *uuid.UUID
+		if goods > 0 {
+			splitShopID, shopOrderID = shopOrderID, nil
 		}
 		// An alert is owed when the row is capped, when the recorded refunds
 		// cover only part of the ticket allocation (tickets go under review
@@ -336,6 +350,20 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		}
 		if err != nil {
 			return err
+		}
+		if splitShopID != nil {
+			part, err := scanRefund(tx.QueryRow(ctx, `
+				INSERT INTO refunds (payment_intent_id, org_id, shop_order_id, amount, currency, reason, requested_by,
+					state, settlement, provider, provider_status, origin, cancel_ticket, succeeded_at, settled_at)
+				SELECT payment_intent_id, org_id, $2, $3, currency, 'shop part of refund ' || id::text, requested_by,
+					state, settlement, provider, provider_status, origin, cancel_ticket, succeeded_at, settled_at
+				FROM refunds WHERE id = $1 RETURNING `+refundColumns, r.ID, *splitShopID, goods))
+			if err != nil {
+				return err
+			}
+			if err := e.ProjectOrderTx(ctx, tx, part, pay); err != nil {
+				return err
+			}
 		}
 		out.LegacyParked = legacy
 		out.Created, out.Refund = true, r
@@ -367,6 +395,9 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		meta := map[string]any{"provider": provider, "amount": r.Amount, "provider_amount": confirmed.AmountMinor,
 			"currency": r.Currency, "order_id": uuidString(r.OrderID), "shop_order_id": uuidString(r.ShopOrderID),
 			"full": out.Full, "capped": out.Capped}
+		if splitShopID != nil {
+			meta["shop_order_id"], meta["shop_amount"] = splitShopID.String(), goods
+		}
 		if len(legacy) > 0 {
 			ids := make([]string, 0, len(legacy))
 			for _, id := range legacy {
@@ -391,6 +422,18 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		return nil
 	})
 	return out, err
+}
+
+func dashboardAllocation(pay Payment, amount, live int64) (tickets, goods int64, full bool) {
+	switch {
+	case amount == pay.Amount && live == 0:
+		return pay.TicketAmount(), pay.ShopAmount, true
+	case amount == pay.TicketAmount() && amount != pay.ShopAmount:
+		return amount, 0, true
+	case amount == pay.ShopAmount && amount != pay.TicketAmount() && live == 0:
+		return 0, amount, false
+	}
+	return amount, 0, false
 }
 
 // projectPaymentTx runs Options.ProjectPayment on tx for a payment without a

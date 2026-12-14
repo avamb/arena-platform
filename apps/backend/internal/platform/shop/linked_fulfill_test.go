@@ -78,6 +78,16 @@ func TestLinkedShortageDecisions(t *testing.T) {
 		t.Fatalf("second refund: %+v %v", second.Refund, err)
 	}
 	f.checkCount(1, `SELECT count(*) FROM refunds WHERE shop_order_id=$1 AND idempotency_key=$2 AND amount=2000`, id, "shortage:"+id.String())
+	f.exec(`UPDATE refunds SET state='failed' WHERE id=$1`, first.Refund.ID)
+	retry, err := svc.Resolve(f.ctx, in)
+	if err != nil || retry.Replayed || retry.Refund == nil || retry.Refund.ID == first.Refund.ID {
+		t.Fatalf("new attempt: %+v %v", retry, err)
+	}
+	first = retry
+	second, err = svc.Resolve(f.ctx, in)
+	if err != nil || !second.Replayed || second.Refund == nil || second.Refund.ID != first.Refund.ID {
+		t.Fatalf("replayed attempt: %+v %v", second, err)
+	}
 	f.exec(`UPDATE refunds SET state='succeeded', succeeded_at=now() WHERE id=$1`, first.Refund.ID)
 	for range 2 {
 		result, err := svc.Resolve(f.ctx, in)

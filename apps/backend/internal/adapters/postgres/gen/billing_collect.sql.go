@@ -108,9 +108,14 @@ SELECT 'ticket_refunded'::text AS kind,
        NULL::boolean AS seated,
        r.currency::text AS currency, NULL::bigint AS unit_price, NULL::bigint AS discount, NULL::bigint AS charge,
        v.country::text AS venue_country,
-       jsonb_build_object('refund_amount_minor', r.amount, 'cancel_ticket', r.cancel_ticket,
+       jsonb_build_object('refund_amount_minor',
+                          CASE WHEN r.origin = 'provider_dashboard' AND pi.shop_amount > 0
+                                    AND pi.checkout_session_id IS NOT NULL
+                               THEN LEAST(r.amount, pi.amount - pi.shop_amount)
+                               ELSE r.amount END, 'cancel_ticket', r.cancel_ticket,
                           'settlement', r.settlement) AS attributes
 FROM   refunds r
+LEFT   JOIN payment_intents pi ON pi.id = r.payment_intent_id
 LEFT   JOIN orders o ON o.id = r.order_id
 LEFT   JOIN tickets t ON t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
 LEFT   JOIN sessions ts ON ts.id = t.session_id

@@ -23,10 +23,12 @@ func TestSharedDashboardRefundAllocatesAnExactPart(t *testing.T) {
 		wantShop            bool
 		wantTicketCancelled bool
 		wantReview          bool
+		// One refund of the whole charge splits into the tickets and the goods.
+		alsoGoods bool
 	}{
 		{name: "shop", shopAmount: 1000, refundAmount: 1000, wantShop: true},
 		{name: "tickets", shopAmount: 1000, refundAmount: 5000, wantTicketCancelled: true},
-		{name: "both parts", shopAmount: 1000, refundAmount: 6000, wantReview: true},
+		{name: "both parts", shopAmount: 1000, refundAmount: 6000, wantTicketCancelled: true, alsoGoods: true},
 		{name: "equal parts", shopAmount: 5000, refundAmount: 5000, wantReview: true},
 		{name: "capped to an exact part", shopAmount: 1000, refundAmount: 6000, priorAmount: 1000, wantReview: true},
 	}
@@ -104,7 +106,7 @@ func TestSharedDashboardRefundAllocatesAnExactPart(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantShopStatus, wantRefunded := "paid", 0
-			if tt.wantShop {
+			if tt.wantShop || tt.alsoGoods {
 				wantShopStatus, wantRefunded = "refunded", tt.shopAmount
 			}
 			if shopStatus != wantShopStatus || refunded != wantRefunded {
@@ -113,7 +115,7 @@ func TestSharedDashboardRefundAllocatesAnExactPart(t *testing.T) {
 			var shopEvents int
 			err = e.f.pool.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE event_type = $1 AND aggregate_id = $2`,
 				shop.EventOrderRefunded, shopID.String()).Scan(&shopEvents)
-			if err != nil || tt.wantShop && shopEvents != 1 || !tt.wantShop && shopEvents != 0 {
+			if err != nil || (tt.wantShop || tt.alsoGoods) && shopEvents != 1 || !tt.wantShop && !tt.alsoGoods && shopEvents != 0 {
 				t.Fatalf("shop refund events = %d, want one only for an allocated shop refund, error = %v", shopEvents, err)
 			}
 			err = e.f.pool.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, e.f.order).Scan(&ticketStatus)

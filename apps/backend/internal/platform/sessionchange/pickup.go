@@ -27,13 +27,14 @@ type PickupOrder struct {
 
 // pickupOrders loads the orders an organizer may still need to handle.
 // shipped_at also covers older rows and orders that later moved to "failed".
-func pickupOrders(ctx context.Context, db DB, sess Session) (map[uuid.UUID][]PickupOrder, int, int, error) {
+func pickupOrders(ctx context.Context, db DB, sess Session, cancelled bool) (map[uuid.UUID][]PickupOrder, int, int, error) {
 	rows, err := db.Query(ctx, `SELECT so.id, so.number, so.ticket_order_id,
 			so.shipped_at IS NULL AND COALESCE(so.fulfillment_step, '') NOT IN ('handed_over', 'delivered')
 		FROM shop_orders so
 		WHERE so.org_id = $1 AND so.pickup_session_id = $2 AND so.delivery_kind = 'pickup'
-			AND so.status IN ('paid', 'shipped', 'partially_refunded')
-		ORDER BY so.number`, sess.OrgID, sess.ID)
+			AND (so.status IN ('paid', 'shipped', 'partially_refunded')
+				OR ($3 AND so.status = 'manual_review' AND so.review_reason = 'late_payment_no_stock'))
+		ORDER BY so.number`, sess.OrgID, sess.ID, cancelled)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("sessionchange: pickup orders: %w", err)
 	}

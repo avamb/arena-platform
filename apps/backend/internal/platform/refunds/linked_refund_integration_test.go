@@ -17,6 +17,51 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
+func TestLinkedDashboardAllocation(t *testing.T) {
+	for name, amount := range map[string]int64{"whole": 6000, "parts": 1000} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFixture(t, testPool(t), "pay03fake")
+			f.cleanProviderEvents(t)
+			id := addShopPartOf(t, f, 1000)
+			t.Cleanup(func() {
+				f.exec(t, `DELETE FROM outbox_events WHERE aggregate_id = $1`, id.String())
+			})
+			f.exec(t, `UPDATE shop_orders SET origin='ticket_cart', checkout_session_id=$2,
+				pickup_session_id=$3, delivery_kind='pickup' WHERE id=$1`, id, f.cs, f.session)
+			m := &fakeModule{lookup: payments.RefundResult{Status: payments.RefundSucceeded, AmountMinor: amount, Currency: "eur"}}
+			e := f.engineWith(m, true, func(o *refunds.Options) {
+				o.ProjectPayment = shop.New(f.pool, nil).ProjectPaymentTx
+			})
+			ev := payments.NormalizedEvent{ProviderRefundID: uuid.NewString(), ProviderChargeRef: f.paymentRef(t), RefundStatus: payments.RefundSucceeded}
+			res, err := e.RecordDashboardRefund(ctx, f.org, "pay03fake", ev, nil)
+			if err != nil || !res.Created || res.Full != (amount == 6000) || res.Refund.Amount != min(amount, 5000) {
+				t.Fatalf("first: %+v %v", res, err)
+			}
+			order, err := gen.New(f.pool).GetShopOrder(ctx, id, f.org)
+			if err != nil || order.Status != shop.StatusRefunded || order.RefundedMinor != 1000 {
+				t.Fatalf("shop: %s %d %v", order.Status, order.RefundedMinor, err)
+			}
+			if replay, err := e.RecordDashboardRefund(ctx, f.org, "pay03fake", ev, nil); err != nil || replay.Created {
+				t.Fatalf("replay: %+v %v", replay, err)
+			}
+			if amount == 1000 {
+				ev.ProviderRefundID = uuid.NewString()
+				next, err := e.RecordDashboardRefund(ctx, f.org, "pay03fake", ev, nil)
+				if err != nil || !next.Created || next.Refund.ShopOrderID != nil || next.Full || next.Refund.FailureCode == nil || *next.Refund.FailureCode != refunds.DashboardPartial {
+					t.Fatalf("next: %+v %v", next, err)
+				}
+			}
+			var total, goods int64
+			err = f.pool.QueryRow(ctx, `SELECT sum(amount),sum(amount) FILTER (WHERE shop_order_id=$2)
+				FROM refunds WHERE payment_intent_id=$1`, f.payment, id).Scan(&total, &goods)
+			if err != nil || total != min(amount, 5000)+1000 || goods != 1000 {
+				t.Fatalf("total=%d goods=%d %v", total, goods, err)
+			}
+		})
+	}
+}
+
 func TestLinkedRefundSweepRepairsShopProjection(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t, testPool(t), "pay03fake")

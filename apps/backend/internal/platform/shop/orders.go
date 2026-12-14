@@ -403,6 +403,15 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		if !sameUUID(o.PaymentIntentID, peek.PaymentIntentID) {
 			return newErr(http.StatusConflict, "shop.order_changed", "the order changed while the refund was being prepared; try again")
 		}
+		// Release the shared key only after a definitive refusal. The order
+		// lock serializes retries and rollback restores the old key.
+		if in.shortage {
+			if _, err := tx.Exec(ctx, `UPDATE refunds SET idempotency_key = NULL
+				WHERE org_id = $1 AND shop_order_id = $2 AND idempotency_key = $3 AND state = 'failed'`,
+				in.OrgID, o.ID, key); err != nil {
+				return err
+			}
+		}
 		// A repeated call finds its refund before any other check: the
 		// first call may have used up what was left of the order.
 		prior, perr := q.GetShopRefundByKey(ctx, in.OrgID, key)

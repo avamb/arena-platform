@@ -277,6 +277,11 @@ func pass(t *testing.T, c *collect.Collector) int {
 }
 
 func TestBillingTicketSoldSharedCart(t *testing.T) {
+	t.Run("parts", func(t *testing.T) { checkSharedCart(t, false) })
+	t.Run("whole", func(t *testing.T) { checkSharedCart(t, true) })
+}
+
+func checkSharedCart(t *testing.T, whole bool) {
 	f := newFixture(t, "CZ")
 	at := time.Now().UTC().Add(-time.Hour)
 	pi := gen.PaymentIntentRow{ID: uuid.New(), Amount: 3500, ShopAmount: 2000}
@@ -289,10 +294,15 @@ func TestBillingTicketSoldSharedCart(t *testing.T) {
 		pickup_session_id, currency, subtotal, total, payment_intent_id, paid_at)
 		SELECT $1, org_id, $2, 'paid', 'ticket_cart', 'pickup', checkout_session_id, session_id, currency,
 		$3, $3, $4, paid_at FROM orders WHERE id = $5`, shop, strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", ""), pi.ShopAmount, pi.ID, order)
-	f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, shop_order_id, succeeded_at)
+	if whole {
+		f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, order_id, origin, succeeded_at)
+			VALUES ($1, $2, $3, $4, 'EUR', 'succeeded', $5, 'provider_dashboard', $6)`, refund, f.orgID, pi.ID, pi.Amount, order, at.Add(time.Minute))
+	} else {
+		f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, shop_order_id, succeeded_at)
 		VALUES ($1, $2, $3, $4, 'EUR', 'succeeded', $5, $6)`, uuid.New(), f.orgID, pi.ID, pi.ShopAmount, shop, at.Add(time.Minute))
-	f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, order_id, ticket_id, succeeded_at)
+		f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, order_id, ticket_id, succeeded_at)
 		VALUES ($1, $2, $3, $4, 'EUR', 'succeeded', $5, $6, $7)`, refund, f.orgID, pi.ID, pi.TicketAmount(), order, tickets[0], at.Add(2*time.Minute))
+	}
 	c := collect.New(scopedStore{gen.New(f.pool), f.orgID}, collect.Options{
 		Since: at.Add(-time.Hour), CursorPrefix: f.prefix, BatchSize: 1,
 	})
