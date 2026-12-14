@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/orgmodules"
 )
@@ -224,6 +226,72 @@ func TestDispatcher_ShopPaid_FactToSalesCardToDelivery_RetryIsSilent(t *testing.
 		if !store.claimed[k] {
 			t.Errorf("announcement %q was not claimed", k)
 		}
+	}
+}
+
+func (f *fakeStore) TicketCart(_ context.Context, _, id string) (ShopOrder, error) {
+	return f.sales[id].Cart, nil
+}
+
+func TestSalesNotifyTicketCartAndTopup(t *testing.T) {
+	for _, origin := range []string{"ticket_cart", "ticket_topup"} {
+		t.Run(origin, func(t *testing.T) {
+			store := newFakeStore(append(shopChats(), Subscription{ID: "mixed", OrgID: orgVino, OnOrderPaid: true,
+				ChatID: "-3", Kinds: []string{KindTickets, KindShopDelivery}})...)
+			order := shopSample()
+			session := uuid.New()
+			order.Order.Origin = origin
+			order.Order.PickupSessionID = &session
+			order.Order.DeliveryKind = "pickup"
+			order.PickupEvent = "Quiz & Show"
+			order.Items = []gen.ShopOrderItemRow{{ProductTitle: "Bag <A>", Qty: 2}}
+			store.shopOrds["shop"] = order
+			store.sales["ticket"] = Sale{OrgID: orgVino, Cart: order}
+			snd := &fakeSender{}
+			d := NewDispatcher(store, snd, nil)
+			ctx := context.Background()
+			for range 2 {
+				d.Handle(ctx, shopEvent(EventShopOrderPaid, "shop", nil))
+				if origin == "ticket_cart" {
+					d.Handle(ctx, shopEvent(EventOrderPaid, "ticket", nil))
+				}
+			}
+			sales, pickup := sentTo(snd, "-1"), sentTo(snd, "-2")
+			if mixed := sentTo(snd, "-3"); len(mixed) != 1 || !strings.Contains(mixed[0], "#pickup_") {
+				t.Fatalf("mixed: %v", mixed)
+			}
+			want := "Shop sale"
+			if origin == "ticket_cart" {
+				want = "+ товар: Bag &lt;A&gt; ×2"
+			}
+			if len(sales) != 1 || !strings.Contains(sales[0], want) {
+				t.Fatalf("sales: %v", sales)
+			}
+			if len(pickup) != 1 || strings.Contains(pickup[0], "Courier") || store.claimed["shop_paid:shop"] {
+				t.Fatalf("pickup: %v", pickup)
+			}
+			for _, part := range []string{"К выдаче на мероприятии", "Quiz &amp; Show", "#pickup_" + strings.ReplaceAll(session.String(), "-", ""), "Bag &lt;A&gt; ×2"} {
+				if !strings.Contains(pickup[0], part) {
+					t.Errorf("missing %q in %s", part, pickup[0])
+				}
+			}
+		})
+	}
+}
+
+func TestShopNotifyPickupAlreadyCollected(t *testing.T) {
+	store := newFakeStore(shopChats()...)
+	order := shopSample()
+	session := uuid.New()
+	now := time.Now()
+	order.Order.PickupSessionID = &session
+	order.Order.DeliveryKind = "pickup"
+	order.Order.ShippedAt = &now
+	store.shopOrds["shop"] = order
+	snd := &fakeSender{}
+	NewDispatcher(store, snd, nil).Handle(context.Background(), shopEvent(EventShopOrderPaid, "shop", map[string]any{"origin": "ticket_cart"}))
+	if len(snd.sent) != 0 {
+		t.Fatal("collected order announced for pickup")
 	}
 }
 

@@ -32,6 +32,7 @@ func (s Staff) IsZero() bool { return s.Role == "" && s.Email == "" && s.Label =
 
 // Sale is one paid order, as the notification shows it.
 type Sale struct {
+	Cart        ShopOrder
 	OrgID       string
 	OrgName     string
 	EventName   string
@@ -217,6 +218,15 @@ func FormatSale(s Sale) string {
 	fmt.Fprintf(&b, "💰 Total: <b>%s</b>", esc(money(s.Total, s.Currency)))
 	writeBuyer(&b, s.Buyer)
 	writeStaff(&b, "Issued by", s.IssuedBy)
+	if len(s.Cart.Items) > 0 {
+		if s.Cart.Order.PickupSessionID != nil {
+			fmt.Fprintf(&b, "\n%s · №%d", pickupHeading(s.Cart), s.Cart.Order.Number)
+		}
+		const prefix = "\n+ товар: "
+		used := len([]rune(b.String() + prefix))
+		b.WriteString(prefix)
+		b.WriteString(strings.Join(shopItemLines(s.Cart.Locale, s.Cart.Items, used), ", "))
+	}
 	return b.String()
 }
 
