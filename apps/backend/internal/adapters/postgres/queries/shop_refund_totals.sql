@@ -16,7 +16,11 @@ SELECT
     ), 0)::bigint AS live,
     COALESCE(SUM(r.amount) FILTER (
         WHERE r.state = 'succeeded' AND r.origin = 'referral_cashback' AND o.origin = 'shop'
-    ), 0)::bigint AS cashback
+    ), 0)::bigint AS cashback,
+    COUNT(*) FILTER (
+        WHERE r.state IN ('requested', 'approved', 'provider_pending', 'manual_review')
+          AND r.origin <> 'referral_cashback'
+    ) AS pending
 FROM refunds r
 JOIN shop_orders o ON o.payment_intent_id = r.payment_intent_id
 WHERE o.id = sqlc.arg(shop_order_id)

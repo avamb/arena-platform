@@ -277,13 +277,15 @@ type ShopOrderItemRow struct {
 	ProductKind string `json:"product_kind"`
 	// MediaID is the file a digital line sold when it was bought; nil for
 	// other kinds.
-	MediaID *uuid.UUID `json:"media_id"`
+	MediaID        *uuid.UUID `json:"media_id"`
+	ListPriceMinor *int64     `json:"list_price_minor"`
+	SaleID         *uuid.UUID `json:"sale_id"`
 }
 
 const insertShopOrderItem = `-- name: InsertShopOrderItem :exec
 INSERT INTO shop_order_items (order_id, variant_id, product_title, variant_title, sku, qty,
-                              unit_price_minor, total_minor, ordinal, product_kind, media_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
+                              unit_price_minor, total_minor, ordinal, product_kind, media_id, list_price_minor, sale_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`
 
 // InsertShopOrderItem adds a line to an order (ID is ignored).
 func (q *Queries) InsertShopOrderItem(ctx context.Context, it ShopOrderItemRow) error {
@@ -292,13 +294,13 @@ func (q *Queries) InsertShopOrderItem(ctx context.Context, it ShopOrderItemRow) 
 		kind = "physical"
 	}
 	_, err := q.db.Exec(ctx, insertShopOrderItem, it.OrderID, it.VariantID, it.ProductTitle, it.VariantTitle,
-		it.SKU, it.Qty, it.UnitPriceMinor, it.TotalMinor, it.Ordinal, kind, it.MediaID)
+		it.SKU, it.Qty, it.UnitPriceMinor, it.TotalMinor, it.Ordinal, kind, it.MediaID, it.ListPriceMinor, it.SaleID)
 	return err
 }
 
 const listShopOrderItems = `-- name: ListShopOrderItems :many
 SELECT id, order_id, variant_id, product_title, variant_title, sku, qty, unit_price_minor, total_minor, ordinal,
-       product_kind, media_id
+       product_kind, media_id, list_price_minor, sale_id
 FROM   shop_order_items
 WHERE  order_id = ANY($1::uuid[])
 ORDER  BY order_id, ordinal`
@@ -314,7 +316,7 @@ func (q *Queries) ListShopOrderItems(ctx context.Context, orderIDs []uuid.UUID) 
 	for rows.Next() {
 		var it ShopOrderItemRow
 		if err := rows.Scan(&it.ID, &it.OrderID, &it.VariantID, &it.ProductTitle, &it.VariantTitle, &it.SKU,
-			&it.Qty, &it.UnitPriceMinor, &it.TotalMinor, &it.Ordinal, &it.ProductKind, &it.MediaID); err != nil {
+			&it.Qty, &it.UnitPriceMinor, &it.TotalMinor, &it.Ordinal, &it.ProductKind, &it.MediaID, &it.ListPriceMinor, &it.SaleID); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -649,7 +651,8 @@ func (q *Queries) ExpireShopOrders(ctx context.Context, limit int32) ([][2]uuid.
 
 const sumShopPaymentRefunds = `-- name: SumShopPaymentRefunds :one
 SELECT COALESCE(sum(amount) FILTER (WHERE state = 'succeeded' AND origin <> 'referral_cashback'), 0)::bigint,
-       COALESCE(sum(amount) FILTER (WHERE state NOT IN ('failed', 'rejected')), 0)::bigint
+       COALESCE(sum(amount) FILTER (WHERE state NOT IN ('failed', 'rejected')), 0)::bigint,
+       COALESCE(sum(amount) FILTER (WHERE state NOT IN ('failed', 'rejected') AND origin <> 'referral_cashback'), 0)::bigint
 FROM   refunds
 WHERE  payment_intent_id = $1`
 
@@ -660,9 +663,33 @@ WHERE  payment_intent_id = $1`
 // card but not a refund of the goods: it counts in live (the payment cannot
 // give back more than it took) and never in accepted, so it changes neither the
 // order's status nor its refunded amount.
-func (q *Queries) SumShopPaymentRefunds(ctx context.Context, paymentIntentID uuid.UUID) (accepted, live int64, err error) {
-	err = q.db.QueryRow(ctx, sumShopPaymentRefunds, paymentIntentID).Scan(&accepted, &live)
-	return accepted, live, err
+func (q *Queries) SumShopPaymentRefunds(ctx context.Context, paymentIntentID uuid.UUID) (accepted, live, liveGoods int64, err error) {
+	err = q.db.QueryRow(ctx, sumShopPaymentRefunds, paymentIntentID).Scan(&accepted, &live, &liveGoods)
+	return accepted, live, liveGoods, err
+}
+
+func (q *Queries) ShopOrderHasSale(ctx context.Context, orderID uuid.UUID) (bool, error) {
+	var hasSale bool
+	err := q.db.QueryRow(ctx, `
+        SELECT EXISTS (SELECT 1 FROM shop_order_items WHERE order_id = $1 AND sale_id IS NOT NULL)`,
+		orderID).Scan(&hasSale)
+	return hasSale, err
+}
+
+const countShopPaymentOpenRefunds = `-- name: CountShopPaymentOpenRefunds :one
+SELECT count(*) FILTER (WHERE state IN ('requested', 'approved', 'provider_pending', 'manual_review')),
+       count(*) FILTER (WHERE state = 'succeeded')
+FROM   refunds
+WHERE  payment_intent_id = $1 AND origin <> 'referral_cashback'`
+
+// CountShopPaymentOpenRefunds counts a payment's refunds of the goods (a
+// "Refer a friend" cashback, origin referral_cashback, is left out): pending
+// is every refund not settled yet (requested, approved, provider_pending,
+// manual_review), succeeded every refund that returned its money. Failed and
+// rejected refunds count in neither.
+func (q *Queries) CountShopPaymentOpenRefunds(ctx context.Context, paymentIntentID uuid.UUID) (pending, succeeded int64, err error) {
+	err = q.db.QueryRow(ctx, countShopPaymentOpenRefunds, paymentIntentID).Scan(&pending, &succeeded)
+	return pending, succeeded, err
 }
 
 const sumShopPaymentCashback = `-- name: SumShopPaymentCashback :one

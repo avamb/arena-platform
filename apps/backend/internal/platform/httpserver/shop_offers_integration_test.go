@@ -506,3 +506,45 @@ func TestShopOffers_PublicFeedBlock(t *testing.T) {
 		t.Errorf("module closed, block %v", b)
 	}
 }
+
+func TestShopOffersUseStorefrontSalePrice(t *testing.T) {
+	e := newShopOffersEnv(t)
+	e.replace(fmt.Sprintf(`[{"product_id":%q}]`, e.product))
+	// The feed offers goods only on a channel that can sell a combined cart.
+	e.exec(`UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, e.channelA)
+	now := shopSaleNow(t, e.shopFixture)
+	percent := createShopSale(t, e.shopFixture, now.Add(-time.Hour), now.Add(time.Hour), "offers-percent",
+		`"discount_kind":"percent","percent":15,"scope":"all"`)
+	fixed := createShopSale(t, e.shopFixture, now.Add(-time.Hour), now.Add(time.Hour), "offers-fixed",
+		fmt.Sprintf(`"discount_kind":"fixed_price","scope":"selected","items":[{"product_id":%q,"variant_id":%q,"price_minor":2000}]`, e.product, e.variant))
+	publishShopSale(t, e.shopFixture, percent)
+	publishShopSale(t, e.shopFixture, fixed)
+
+	code, catalog, _ := e.do(http.MethodGet, "/v1/public/shop/"+e.orgASlug, "", "")
+	if code != http.StatusOK {
+		t.Fatalf("catalog: %d %v", code, catalog)
+	}
+	price := func(item map[string]any) any {
+		t.Helper()
+		return item["variants"].([]any)[0].(map[string]any)["price_minor"]
+	}
+	want := price(catalog["products"].([]any)[0].(map[string]any))
+	if want != float64(2000) {
+		t.Fatalf("storefront price = %v, want 2000", want)
+	}
+	t.Run("event feed", func(t *testing.T) {
+		block := e.feedBlock()
+		if got := price(block["items"].([]any)[0].(map[string]any)); got != want {
+			t.Errorf("feed price = %v, storefront price = %v", got, want)
+		}
+	})
+	t.Run("organizer read", func(t *testing.T) {
+		code, offers, _ := e.getOffers(e.ownerA)
+		if code != http.StatusOK {
+			t.Fatalf("offers: %d %v", code, offers)
+		}
+		if got := price(offersOf(offers)[0]); got != want {
+			t.Errorf("organizer price = %v, storefront price = %v", got, want)
+		}
+	})
+}

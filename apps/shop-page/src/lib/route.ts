@@ -21,6 +21,7 @@ export type Route =
   | { kind: 'home' }
   | { kind: 'collection' }
   | { kind: 'product'; slug: string }
+  | { kind: 'sale'; slug: string }
   | { kind: 'cart' }
   | { kind: 'checkout' }
   | { kind: 'checkout_result' }
@@ -79,6 +80,7 @@ export function parseShopPath(pathname: string, search = ''): Route {
   if (seg.length === 2) {
     if (a === 'collections' && b === 'all') return { kind: 'collection' };
     if (a === 'products') return { kind: 'product', slug: b };
+    if (a === 'sale' && !/[/?#\s]/.test(b) && b !== '.' && b !== '..') return { kind: 'sale', slug: b };
     if (a === 'pages') return { kind: 'page', slug: b };
     if (a === 'policies') return { kind: 'policy', slug: b };
     if (a === 'checkout') {

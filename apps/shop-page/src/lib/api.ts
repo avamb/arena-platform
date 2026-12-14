@@ -5,6 +5,7 @@
  *   GET  /v1/public/shop/by-host?host=                  custom domain -> {org_slug}
  *   GET  /v1/public/shop/{org_slug}                     {org, settings, products, pages}
  *   GET  /v1/public/shop/{org_slug}/products/{slug}     {currency, product}
+ *   GET  /v1/public/shop/{org_slug}/sales/{slug}        sale page and selected products
  *   GET  /v1/public/shop/pages/{org_slug}               {pages: [{slug, title, body_html, ...}]}
  *   POST /v1/public/shop/{org_slug}/checkout            201 {order_token, number, status, payment_url, ...}
  *                                                        409 shop.out_of_stock
@@ -61,11 +62,29 @@ export interface ShopImage {
   height?: number;
 }
 
+interface VariantSale {
+  ends_at: string;
+  show_countdown: boolean;
+  badge?: string;
+}
+
+interface SaleAnnouncement {
+  title: string;
+  ends_at: string;
+}
+
+export interface SaleClock {
+  serverMs: number;
+  receivedAt: number;
+  nextPriceChangeMs?: number;
+}
+
 export interface ShopVariant {
   id: string;
   title: string;
   price_minor: number;
   compare_at_minor?: number | null;
+  sale?: VariantSale | null;
   /** True while the variant can be sold (wire: in_stock). */
   available: boolean;
   /** Units still for sale, null = unlimited (wire: available). */
@@ -104,6 +123,8 @@ export interface MenuItem {
 }
 
 export interface ShopData {
+  saleClock?: SaleClock;
+  saleAnnouncement?: SaleAnnouncement | null;
   settings: ShopSettings;
   products: ShopProduct[];
   /** Static pages WITHOUT the policies. */
@@ -120,8 +141,22 @@ export interface ShopPage {
   slug?: string;
 }
 
+export interface ShopSale {
+  title: string;
+  body_html: string;
+  image_url: string | null;
+  status: 'upcoming' | 'active' | 'ended';
+  currency: string;
+  starts_at: string;
+  ends_at: string;
+  show_countdown: boolean;
+  saleClock?: SaleClock;
+  products: ShopProduct[];
+}
+
 export interface CheckoutRequest {
   items: { variant_id: string; qty: number }[];
+  expected_subtotal_minor?: number;
   buyer: { name: string; email: string; phone: string };
   /** Omitted when the cart holds no physical product. */
   ship?: { address1: string; address2?: string; city: string; postal?: string; country: string };
@@ -212,6 +247,7 @@ interface WireVariant {
   title: string;
   price_minor: number;
   compare_at_minor?: number | null;
+  sale?: VariantSale | null;
   available: number | null;
   in_stock: boolean;
   option1?: string | null;
@@ -248,6 +284,9 @@ interface WireSettings {
   white_label?: boolean;
 }
 interface WireCatalog {
+  server_now?: string;
+  next_price_change_at?: string | null;
+  sale_announcement?: SaleAnnouncement | null;
   org?: { slug: string; name: string; shop_domain?: string | null; captcha_site_key?: string | null };
   captcha_site_key?: string | null;
   settings: WireSettings;
@@ -393,6 +432,7 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
       title: v.title,
       price_minor: v.price_minor,
       compare_at_minor: v.compare_at_minor ?? null,
+      ...(v.sale ? { sale: v.sale } : {}),
       available: v.in_stock,
       max: v.available ?? null,
       option1: v.option1 ?? null,
@@ -402,10 +442,19 @@ export function normalizeProduct(p: WireProduct): ShopProduct {
   };
 }
 
-export function normalizeCatalog(c: WireCatalog): ShopData {
+function saleClock(serverNow: string | undefined, nextPriceChangeAt?: string | null, receivedAt = performance.now()): SaleClock | undefined {
+  const serverMs = Date.parse(serverNow ?? '');
+  if (!Number.isFinite(serverMs)) return undefined;
+  const boundary = Date.parse(nextPriceChangeAt ?? '');
+  return { serverMs, receivedAt, nextPriceChangeMs: Number.isFinite(boundary) ? boundary : undefined };
+}
+
+export function normalizeCatalog(c: WireCatalog, receivedAt?: number): ShopData {
   const s = c.settings;
   const links = c.pages ?? [];
   return {
+    saleClock: saleClock(c.server_now, c.next_price_change_at, receivedAt),
+    saleAnnouncement: c.sale_announcement,
     settings: {
       currency: s.currency,
       shipping_fee_minor: s.shipping_fee_minor,
@@ -457,6 +506,13 @@ export async function getProduct(orgSlug: string, slug: string): Promise<ShopPro
   return normalizeProduct(r.product);
 }
 
+export async function getSale(orgSlug: string, slug: string): Promise<ShopSale> {
+  const { products, server_now, next_price_change_at, ...sale } = await request<
+    Omit<ShopSale, 'products' | 'saleClock'> & { products: WireProduct[]; server_now: string; next_price_change_at?: string | null }
+  >(`/v1/public/shop/${seg(orgSlug)}/sales/${seg(slug)}`, { cache: 'no-store' });
+  return { ...sale, products: products.map(normalizeProduct), saleClock: saleClock(server_now, next_price_change_at) };
+}
+
 // One request carries every page of the shop, so keep the answer for the life
 // of the tab (page texts, no signed URLs) and pick a page out of it.
 const pagesMemo = new Map<string, Promise<WirePage[]>>();
@@ -489,7 +545,7 @@ export function resolveHost(host: string): Promise<{ org_slug: string }> {
 interface BootPrefetch {
   host: string;
   slug: Promise<string | null>;
-  catalog: Promise<Response | null>;
+  catalog: Promise<{ response: Response; receivedAt: number } | null>;
 }
 
 export async function takePrefetch(host: string): Promise<{ slug: string; shop: Promise<ShopData> } | null> {
@@ -501,7 +557,9 @@ export async function takePrefetch(host: string): Promise<{ slug: string; shop: 
   if (!slug) return null;
   const shop = p.catalog
     .catch(() => null)
-    .then((res) => (res ? readAnswer<WireCatalog>(res).then(normalizeCatalog) : getShop(slug)));
+    .then((result) => (result
+      ? readAnswer<WireCatalog>(result.response).then((catalog) => normalizeCatalog(catalog, result.receivedAt))
+      : getShop(slug, true)));
   return { slug, shop };
 }
 

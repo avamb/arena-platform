@@ -86,7 +86,7 @@ func FulfillCompletedCheckoutTx(
 	if err != nil {
 		return out, fmt.Errorf("marshal issue-tickets payload: %w", err)
 	}
-	if _, err := tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, jobPayload, 5); err != nil {
+	if _, err := tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, jobPayload, issuejob.MaxAttempts); err != nil {
 		return out, fmt.Errorf("enqueue %s: %w", issuejob.JobType, err)
 	}
 

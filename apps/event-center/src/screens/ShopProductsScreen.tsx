@@ -11,6 +11,9 @@ import { ShopStockCell } from "@/components/ShopStockCell";
 import { ShopProductThumb } from "@/components/ShopProductThumb";
 import { Badge, Empty, ErrorBox, Loading } from "@/components/ui";
 import { fetchShopSettings, listShopProducts } from "@/lib/api/shopApi";
+import { listShopSales, shopSalesKey } from "@/lib/api/shopSalesApi";
+import type { ShopSale } from "@/lib/api/types";
+import { saleDateText, saleZone, variantSale } from "@/lib/shopSales";
 import { formatMoney, formatNumber } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { ScreenHelp } from "@/components/ScreenHelp";
@@ -40,10 +43,12 @@ export interface ShopProductsTableProps {
   canViewMedia?: boolean;
   /** `shop.manage`: the stock can be edited in the row. Without it the stock is only shown. */
   canManage?: boolean;
+  sales?: readonly ShopSale[];
+  zone?: string;
 }
 
 /** The table of products. Pure: it shows what it is given. */
-export function ShopProductsTable({ orgId, products, currency, canViewMedia = false, canManage = false }: ShopProductsTableProps) {
+export function ShopProductsTable({ orgId, products, currency, canViewMedia = false, canManage = false, sales = [], zone = "UTC" }: ShopProductsTableProps) {
   const { t, locale } = useI18n();
   return (
     <div className="table-wrap">
@@ -62,6 +67,10 @@ export function ShopProductsTable({ orgId, products, currency, canViewMedia = fa
           {products.map((p) => {
             const range = priceRange(p);
             const stock = stockSum(p);
+            const offers = p.variants.flatMap((variant) => {
+              const offer = variantSale(p, variant, sales);
+              return offer ? [{ variant, offer }] : [];
+            });
             return (
               <tr key={p.id} data-testid="shop-product-row">
                 <td data-label={t("shop.products.col.title")}>
@@ -87,6 +96,13 @@ export function ShopProductsTable({ orgId, products, currency, canViewMedia = fa
                     : range.min === range.max
                       ? formatMoney(range.min, currency, locale)
                       : t("shop.products.priceRange", { min: formatMoney(range.min, currency, locale), max: formatMoney(range.max, currency, locale) })}
+                  {offers.map(({ variant, offer }) => (
+                    <div key={variant.id} data-testid="shop-product-sale">
+                      {variant.title && <div>{variant.title}</div>}
+                      <Badge tone="ok">{t("shop.sale.until", { date: saleDateText(offer.end, zone, locale) })}</Badge>
+                      <div><del>{formatMoney(variant.price_minor, currency, locale)}</del>{" "}<strong>{formatMoney(offer.price, currency, locale)}</strong></div>
+                    </div>
+                  ))}
                 </td>
                 <td data-label={t("shop.products.col.stock")} className="shop-stock-cell">
                   {canManage && stockEditMode(p) !== "none" ? (
@@ -126,6 +142,7 @@ export function ShopProductsScreen() {
   const status = search.status;
   const products = useQuery({ queryKey: ["shopProducts", orgId, status ?? ""], queryFn: () => listShopProducts(orgId, status), enabled: canRead });
   const settings = useQuery({ queryKey: ["shopSettings", orgId], queryFn: () => fetchShopSettings(orgId), enabled: canRead });
+  const sales = useQuery({ queryKey: shopSalesKey(orgId), queryFn: () => listShopSales(orgId), enabled: canRead, retry: false, refetchInterval: 30_000 });
 
   if (!canRead) return <NoShopAccess />;
   const all = products.data?.products ?? [];
@@ -192,7 +209,8 @@ export function ShopProductsScreen() {
           <p className="muted" role="status" data-testid="shop-products-count">
             {t("shop.products.count", { count: list.length })}
           </p>
-          <ShopProductsTable orgId={orgId} products={list} currency={settings.data.currency} canViewMedia={access.can("media.read")} canManage={access.can("shop.manage")} />
+          <ShopProductsTable orgId={orgId} products={list} currency={settings.data.currency} canViewMedia={access.can("media.read")} canManage={access.can("shop.manage")}
+            sales={sales.data?.items} zone={saleZone(settings.data)} />
         </>
       )}
     </section>

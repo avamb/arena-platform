@@ -37,12 +37,20 @@ package compat_bil24_test
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/issuejob"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -408,6 +416,112 @@ func TestCompatBil24_PaymentWindow_PayInsideWindowPaysAndIssuesTickets(t *testin
 	}
 	sc5AssertOrderPaid(t, st, orderID, "woo_bank_card")
 	sc5AssertTickets(t, st, orderID, 1, "harness-pw-basic@example.test")
+}
+
+func TestCompatBil24_PayOrderIssuanceJobDeliverySettings(t *testing.T) {
+	for _, platformEmail := range []bool{false, true} {
+		t.Run(strconv.FormatBool(platformEmail), func(t *testing.T) {
+			st := setupHarness(t)
+			ctx := context.Background()
+			if _, err := st.Pool.Exec(ctx, `UPDATE sales_channels
+				SET settings = settings || jsonb_build_object('gateway', jsonb_build_object(
+					'enabled', true, 'token_hash', coalesce(settings->'gateway'->'token_hash', settings->'gateway_token_hash'),
+					'platform_email', $2::bool))
+				WHERE display_number = $1`, st.ChannelFID, platformEmail); err != nil {
+				t.Fatal(err)
+			}
+			base := startHarnessServer(t, st)
+			sess, user, _, orderID, _, checkoutID := pwNewOrder(t, base, st, mustActionEventID(t, st, st.AssignedSessID),
+				sc6TierWireID(t, st, st.AssignedTierID), "gateway-job@example.test", sortedSeatLabels(st)[0], uuid.NewString())
+			dropTicketCheck := pwAddCheck(t, st.Pool, "tickets", fmt.Sprintf("checkout_session_id <> '%s'", checkoutID))
+			resp := pwPay(t, base, st, sess, user, strconv.FormatInt(sc5SystemID(t, st, orderID), 10))
+			if code := numberField(t, resp, "resultCode"); code != 0 {
+				t.Fatalf("PAY_ORDER = %v", resp)
+			}
+			var raw []byte
+			if err := st.Pool.QueryRow(ctx, `SELECT j.payload FROM worker_jobs j JOIN orders o
+				ON j.payload->>'checkout_session_id' = o.checkout_session_id::text
+				WHERE o.id = $1 AND j.job_type = 'checkout.issue_tickets'`, orderID).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			dropTicketCheck()
+			q := gen.New(st.Pool)
+			tickets := htickets.New(q, q, nil, nil, q, nil, q, nil, st.Pool, st.Pool, nil,
+				slog.Default(), nil, nil, nil).WithOutboxWriter(outbox.NewPGEventsWriter(st.Pool))
+			runJob := issuejob.NewHandler(issuejob.HandlerOptions{
+				Queries: q,
+				IssueTickets: func(ctx context.Context, cs gen.CheckoutSessionRow, suppress *bool) ([]gen.TicketRow, error) {
+					return tickets.IssueTicketsForCheckoutWithOptions(ctx, cs, htickets.IssuanceOptions{
+						SuppressDelivery: suppress != nil && *suppress,
+					})
+				},
+			})
+			if err := runJob(ctx, raw); err != nil {
+				t.Fatalf("issue tickets: %v", err)
+			}
+			sc5AssertTickets(t, st, orderID, 1, "gateway-job@example.test")
+			want := 0
+			if platformEmail {
+				want = 1
+			}
+			var count int
+			if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM delivery_jobs dj JOIN tickets t
+				ON t.id = dj.ticket_id WHERE t.checkout_session_id = $1`, checkoutID).Scan(&count); err != nil || count != want {
+				t.Fatalf("delivery jobs = %d, want %d, error = %v", count, want, err)
+			}
+		})
+	}
+}
+
+func TestCompatBil24_PayOrderReplayRecoversIssuance(t *testing.T) {
+	st := setupHarness(t)
+	ctx := context.Background()
+	base := startHarnessServer(t, st)
+	sess, user, _, orderID, _, checkoutID := pwNewOrder(t, base, st, mustActionEventID(t, st, st.AssignedSessID),
+		sc6TierWireID(t, st, st.AssignedTierID), "gateway-replay@example.test", sortedSeatLabels(st)[0], uuid.NewString())
+	systemID := strconv.FormatInt(sc5SystemID(t, st, orderID), 10)
+	dropJobCheck := pwAddCheck(t, st.Pool, "worker_jobs", fmt.Sprintf("job_type <> 'checkout.issue_tickets' OR payload->>'checkout_session_id' <> '%s'", checkoutID))
+	dropTicketCheck := pwAddCheck(t, st.Pool, "tickets", fmt.Sprintf("checkout_session_id <> '%s'", checkoutID))
+	if resp := pwPay(t, base, st, sess, user, systemID); numberField(t, resp, "resultCode") != 0 {
+		t.Fatalf("first PAY_ORDER = %v", resp)
+	}
+	sc5AssertOrderPaid(t, st, orderID, "woo_bank_card")
+	var count int
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1`, checkoutID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("initial issuance: %d tickets, %v", count, err)
+	}
+	dropJobCheck()
+	dropTicketCheck()
+	if resp := pwPay(t, base, st, sess, user, systemID); numberField(t, resp, "resultCode") != 0 {
+		t.Fatalf("replayed PAY_ORDER = %v", resp)
+	}
+	sc5AssertTickets(t, st, orderID, 1, "gateway-replay@example.test")
+	sc5AssertNoDeliveryJobs(t, st, orderID)
+	if resp := pwPay(t, base, st, sess, user, systemID); numberField(t, resp, "resultCode") != 0 {
+		t.Fatalf("completed PAY_ORDER replay = %v", resp)
+	}
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs
+		WHERE job_type = 'checkout.issue_tickets' AND payload->>'checkout_session_id' = $1`, checkoutID.String()).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("issuance jobs after replay: %d, %v", count, err)
+	}
+}
+
+// pwAddCheck injects a database write failure scoped to one test checkout.
+func pwAddCheck(t *testing.T, pool *pgxpool.Pool, table, expression string) func() {
+	t.Helper()
+	ctx := context.Background()
+	name := "test_issuance_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	if _, err := pool.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s) NOT VALID", table, name, expression)); err != nil {
+		t.Fatal(err)
+	}
+	drop := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s", table, name)); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(drop)
+	return drop
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -505,6 +505,14 @@ export const PARITY: readonly ParityRow[] = [
   },
   {
     area: "Категории",
+    fn: "Удалить пустую категорию",
+    bot: "—",
+    web: "R4",
+    routes: [`DELETE ${O}/events/{event_id}/sessions/{session_id}/tiers/{id}`],
+    note: "Только категория без мест, продаж и броней и вне цепочки; с подтверждением. Нужно право tier.delete.",
+  },
+  {
+    area: "Категории",
     fn: "Умная цена: пресет роста цены",
     bot: "smart_price.go, `sp:`",
     web: "R4",
@@ -1239,6 +1247,19 @@ export const PARITY: readonly ParityRow[] = [
     web: "R3",
     routes: [`GET ${O}/shop/settings`, `PUT ${O}/shop/settings`, `PUT ${O}/shop/storefront`, `GET ${O}/channels`],
     note: "Валюта, доставка, страна, возраст, объявление, контакт, канал продаж. Домен только для чтения: его задаёт оператор платформы. Список каналов виден тем, у кого есть `channel.read` (владелец). Спека 61: над формой кнопка «Открыть витрину» / «Закрыть витрину» для `shop.manage` (владелец и менеджер). Закрыть можно всегда. Открыть нельзя, пока не сохранены настройки, нет товара в продаже или не подключена проверенная онлайн-оплата: экран перечисляет, чего не хватает (`open_blockers`, при отказе 422 `shop.cannot_open` — `details.blockers`), со ссылкой на товары. Флаг уходит отдельным запросом `PUT .../shop/storefront`, форма настроек его не трогает.",
+  },
+  {
+    area: "Магазин",
+    fn: "Акции: список, черновик, запуск и остановка",
+    bot: "— (только веб)",
+    web: "R3",
+    ready: { twin: "live/shop-sales.spec.ts" },
+    routes: [
+      `GET ${O}/shop/sales`, `POST ${O}/shop/sales`, `PATCH ${O}/shop/sales/{sale_id}`,
+      `POST ${O}/shop/sales/{sale_id}/publish`, `POST ${O}/shop/sales/{sale_id}/stop`,
+      `POST ${O}/shop/sales/{sale_id}/duplicate`, `GET ${O}/shop/sales/{sale_id}/preview`,
+    ],
+    note: "Спека 72, этап А2. Скидка процентом или специальная цена варианта. Даты в часовом поясе магазина. Предпросмотр показывает сохранённый черновик. Остановка требует подтверждения.",
   },
   {
     area: "Реклама",

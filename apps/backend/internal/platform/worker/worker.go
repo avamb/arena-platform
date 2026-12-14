@@ -29,8 +29,9 @@
 // longest job.
 //
 // This implementation is intentionally minimal — it is the foundation
-// scaffold for future business-domain jobs. Backoff policy, batch
-// claiming, and Prometheus metrics are out of scope for this milestone
+// scaffold for future business-domain jobs. The retry delay is flat or
+// doubling up to a cap (Options.RetryBackoffMax, RetryDelay); batch
+// claiming and Prometheus metrics are out of scope for this milestone
 // but the seams (HandlerFunc signature, registry, Queue interface) are
 // already shaped to accommodate them.
 package worker
@@ -368,6 +369,12 @@ type Options struct {
 	// racing against the timer even on a heavily loaded container.
 	RetryBackoff time.Duration
 
+	// RetryBackoffJobType selects the job type whose scheduling uses
+	// RetryBackoffBase and RetryBackoffMax. Its worker loop pause stays short.
+	RetryBackoffJobType string
+	RetryBackoffBase    time.Duration
+	RetryBackoffMax     time.Duration
+
 	// StaleClaimTimeout is how long a row may remain in status='claimed'
 	// before the reaper considers it stranded and resets it to 'pending'.
 	// A worker that crashes or is OOM-killed between ClaimNext and
@@ -389,15 +396,19 @@ type Options struct {
 // Worker polls the worker_jobs table and dispatches claimed rows to the
 // registered handlers.
 type Worker struct {
-	queue              Queue
-	registry           *Registry
-	logger             *slog.Logger
-	instanceID         string
-	pollInterval       time.Duration
-	retryBackoff       time.Duration
-	staleClaimTimeout  time.Duration
-	staleClaimInterval time.Duration
-	shutdownTimeout    time.Duration
+	queue               Queue
+	registry            *Registry
+	logger              *slog.Logger
+	instanceID          string
+	pollInterval        time.Duration
+	retryBackoff        time.Duration
+	retryBackoffJobType string
+	retryBackoffBase    time.Duration
+	retryBackoffMax     time.Duration
+	loopRetryPause      time.Duration
+	staleClaimTimeout   time.Duration
+	staleClaimInterval  time.Duration
+	shutdownTimeout     time.Duration
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -439,13 +450,19 @@ func New(opts Options) (*Worker, error) {
 	// The 50ms floor ensures that even with a tiny pollInterval (e.g. 5ms in
 	// tests) the retried row stays observable for 10 poll cycles before the
 	// worker can re-claim it, eliminating the timer-race on loaded containers.
+	const minRetryBackoff = 50 * time.Millisecond
+	shortPause := pollInterval * 3
+	if shortPause < minRetryBackoff {
+		shortPause = minRetryBackoff
+	}
 	retryBackoff := opts.RetryBackoff
 	if retryBackoff <= 0 {
-		retryBackoff = pollInterval * 3
-		const minRetryBackoff = 50 * time.Millisecond
-		if retryBackoff < minRetryBackoff {
-			retryBackoff = minRetryBackoff
-		}
+		retryBackoff = shortPause
+	}
+
+	retryBackoffBase := opts.RetryBackoffBase
+	if retryBackoffBase <= 0 {
+		retryBackoffBase = retryBackoff
 	}
 
 	shutdownTimeout := opts.ShutdownTimeout
@@ -464,17 +481,21 @@ func New(opts Options) (*Worker, error) {
 	}
 
 	return &Worker{
-		queue:              q,
-		registry:           opts.Registry,
-		logger:             logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
-		instanceID:         instanceID,
-		pollInterval:       pollInterval,
-		retryBackoff:       retryBackoff,
-		staleClaimTimeout:  staleClaimTimeout,
-		staleClaimInterval: staleClaimInterval,
-		shutdownTimeout:    shutdownTimeout,
-		stopCh:             make(chan struct{}),
-		doneCh:             make(chan struct{}),
+		queue:               q,
+		registry:            opts.Registry,
+		logger:              logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
+		instanceID:          instanceID,
+		pollInterval:        pollInterval,
+		retryBackoff:        retryBackoff,
+		retryBackoffJobType: opts.RetryBackoffJobType,
+		retryBackoffBase:    retryBackoffBase,
+		retryBackoffMax:     opts.RetryBackoffMax,
+		loopRetryPause:      shortPause,
+		staleClaimTimeout:   staleClaimTimeout,
+		staleClaimInterval:  staleClaimInterval,
+		shutdownTimeout:     shutdownTimeout,
+		stopCh:              make(chan struct{}),
+		doneCh:              make(chan struct{}),
 	}, nil
 }
 
@@ -615,7 +636,11 @@ func (w *Worker) Run(ctx context.Context) error {
 		// state before the next worker pick-up, and implements a minimal
 		// back-off that prevents a hot spin on a permanently-failing job type.
 		if !succeeded {
-			if !w.waitOrStop(ctx, w.retryBackoff) {
+			pause := w.retryBackoff
+			if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
+				pause = w.loopRetryPause
+			}
+			if !w.waitOrStop(ctx, pause) {
 				return nil
 			}
 		}
@@ -725,7 +750,11 @@ func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr er
 		// re-claimed. This implements the documented at-least-once-with-backoff
 		// contract and gives operators a reliable observation window between
 		// consecutive attempts.
-		scheduledAt := time.Now().Add(w.retryBackoff)
+		delay := w.retryBackoff
+		if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
+			delay = RetryDelay(job.Attempts, w.retryBackoffBase, w.retryBackoffMax)
+		}
+		scheduledAt := time.Now().Add(delay)
 		if err := w.queue.MarkRetry(context.WithoutCancel(ctx), job.ID, errText, scheduledAt); err != nil {
 			w.logger.Error("schedule retry failed",
 				"job_id", job.ID,
@@ -751,6 +780,30 @@ func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr er
 		"max_attempts", job.MaxAttempts,
 		"last_error", errText,
 	)
+}
+
+// RetryDelay is the pause before the next attempt of a job that has just
+// failed its attempts-th attempt: base after the first failure, doubling on
+// every next one, never above max. A max of zero or less means no growth:
+// every retry waits base. attempts below 1 count as 1.
+func RetryDelay(attempts int, base, max time.Duration) time.Duration {
+	if max <= 0 {
+		return base
+	}
+	if base <= 0 || base >= max {
+		if base <= 0 {
+			return 0
+		}
+		return max
+	}
+	d := base
+	for i := 1; i < attempts; i++ {
+		if d >= max/2 {
+			return max
+		}
+		d *= 2
+	}
+	return d
 }
 
 // waitOrStop sleeps for d, but returns early when ctx is cancelled or

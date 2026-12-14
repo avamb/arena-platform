@@ -186,6 +186,7 @@ describe('storefront wiring', () => {
     const post = calls.filter((c) => c.method === 'POST').pop();
     expect((post?.body as { items: unknown }).items).toEqual([{ variant_id: 'a1', qty: 1 }]);
     expect(post?.body).not.toHaveProperty('captcha_token');
+    expect(post?.body).toHaveProperty('expected_subtotal_minor', 3000);
     document.documentElement.lang = 'ru';
   });
 
@@ -268,5 +269,189 @@ describe('storefront wiring', () => {
     expect(document.getElementById('popup')?.hasAttribute('open')).toBe(false);
     spy.mockRestore();
     set.mockRestore();
+  });
+
+  it('shows the changed prices and waits for confirmation before trying checkout again', async () => {
+    localStorage.removeItem('arena_shop_order:einatwinery');
+    await go('/einatwinery/checkout');
+    const posts = () => calls.filter(({ method }) => method === 'POST');
+    const before = posts().length;
+    createReply = { status: 409, body: { error: { code: 'shop.price_changed', details: {
+      subtotal_minor: 2400,
+      items: [{ variant_id: 'b1', price_minor: 2400, regular_price_minor: 3000 }],
+    } } } };
+    submit(fillCheckout());
+    await until(() => main().includes('Подтвердить и оплатить'), 'the revised checkout');
+    expect(main()).toContain('Акция началась.');
+    expect(posts()).toHaveLength(before + 1);
+    expect(posts().at(-1)?.body).toHaveProperty('expected_subtotal_minor', 3000);
+    expect(document.querySelector('#checkout-pay')?.textContent).toContain('74');
+    expect(document.querySelector<HTMLInputElement>('#Checkout-name')?.value).toBe('Anna Levi');
+    expect(localStorage.getItem('arena_shop_order:einatwinery')).toBeNull();
+
+    createReply = { status: 201, body: { order_token: 'tok-repriced', payment_url: '', total: 7400 } };
+    statusBody = { status: 'paid', number: 12, total: 7400, currency: 'ILS', items: [] };
+    submit(document.getElementById('checkout-form') as HTMLFormElement);
+    await until(() => location.pathname.endsWith('/checkout/tok-repriced'), 'the confirmed checkout');
+    expect(posts()).toHaveLength(before + 2);
+    expect(posts().at(-1)?.body).toHaveProperty('expected_subtotal_minor', 2400);
+  });
+
+  it('counts down from the server clock and reloads the catalog at expiry', async () => {
+    const now = Date.parse('2040-12-13T10:00:00Z');
+    let active = true;
+    const catalogReads = () => calls.filter(({ url }) => url.endsWith('/v1/public/shop/einatwinery')).length;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const original = fakeFetch(input, init);
+      if (!String(input).endsWith('/v1/public/shop/einatwinery')) return original;
+      const product = wireProduct('a', 'a1', 3);
+      const variants = product.variants.map((variant) => ({
+        ...variant,
+        price_minor: active ? 2000 : 3000,
+        sale: active ? { ends_at: new Date(now + 3000).toISOString(), show_countdown: true } : null,
+      }));
+      return Promise.resolve(json(200, {
+        ...catalog, server_now: new Date(now + (active ? 0 : 3000)).toISOString(),
+        settings: { ...catalog.settings, announcement_text: 'Доставка по стране' },
+        sale_announcement: active ? { title: 'Праздничная акция', ends_at: new Date(now + 3000).toISOString() } : null,
+        products: [{ ...product, variants }],
+      }));
+    });
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await go('/einatwinery/cart');
+      await go('/einatwinery/products/a');
+      expect(document.querySelector('[data-sale-boundary]')?.textContent).toBe('До конца акции: 00:00:03');
+      expect(document.querySelector('.announcement-bar')?.textContent).toContain('Праздничная акция');
+      const before = catalogReads();
+      active = false;
+      elapsed.mockReturnValue(3000);
+      await until(() => document.querySelector('[data-sale-boundary]') === null, 'the expired sale');
+      expect(catalogReads()).toBe(before + 1);
+      expect(document.querySelector('.announcement-bar')?.textContent).toContain('Доставка по стране');
+      expect(document.querySelector('.price-item--regular')?.textContent).toContain('30');
+    } finally {
+      elapsed.mockRestore();
+      vi.stubGlobal('fetch', fakeFetch);
+    }
+  });
+
+  it('moves a sale page through all three states and refreshes the prices at each boundary', async () => {
+    const now = Date.parse('2040-12-13T10:00:00Z');
+    const start = now + 3000;
+    const end = now + 6000;
+    let server = now;
+    const endpoint = '/v1/public/shop/einatwinery/sales/holiday';
+    const product = wireProduct('a', 'a1', 3);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith(endpoint)) return fakeFetch(input, init);
+      const active = server >= start && server < end;
+      return Promise.resolve(json(200, {
+        title: 'Праздничная акция',
+        body_html: '<p>Товары для праздника</p><script>staleText()</script>',
+        image_url: 'https://shop.example.com/holiday.jpg',
+        status: server < start ? 'upcoming' : active ? 'active' : 'ended',
+        currency: 'ILS',
+        starts_at: new Date(start).toISOString(),
+        ends_at: new Date(end).toISOString(),
+        server_now: new Date(server).toISOString(),
+        show_countdown: true,
+        products: [{
+          ...product,
+          variants: product.variants.map((v) => ({
+            ...v,
+            price_minor: active ? 2000 : 3000,
+            compare_at_minor: active ? 3000 : null,
+            sale: active ? { badge: '−33 %', ends_at: new Date(end).toISOString(), show_countdown: true } : null,
+          })),
+        }],
+      }));
+    });
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await go('/einatwinery/sale/holiday');
+      expect(main()).toContain('Акция начнётся через 00:00:03');
+      expect(main()).toContain('30.00 NIS');
+      expect(main()).toContain('Товары для праздника');
+      expect(main()).not.toContain('staleText');
+      expect(document.querySelector('.shop-sale__image')?.getAttribute('src')).toBe('https://shop.example.com/holiday.jpg');
+      expect(document.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe('noindex');
+      expect(document.getElementById('popup')).not.toBeNull();
+      expect(document.querySelector('header a[href$="/sale/holiday"]')).toBeNull();
+      expect(document.querySelector('#MainContent form[data-variant-id="a1"]')).not.toBeNull();
+
+      server = start;
+      elapsed.mockReturnValue(3000);
+      await until(() => main().includes('До конца акции: 00:00:03'), 'the active sale page');
+      expect(main()).toContain('20.00 NIS');
+      expect(main()).toContain('−33 %');
+      submit(document.querySelector('#MainContent form[data-variant-id="a1"]') as HTMLFormElement);
+      expect(savedCart()).toEqual([{ variant_id: 'a1', qty: 1 }]);
+
+      server = end;
+      elapsed.mockReturnValue(6000);
+      await until(() => main().includes('Акция закончилась.'), 'the ended sale page');
+      expect(main()).toContain('30.00 NIS');
+      expect(main()).not.toContain('20.00 NIS');
+      expect(document.querySelector('.shop-sale a[href="/einatwinery/collections/all"]')).not.toBeNull();
+
+      await go('/einatwinery/sale/unknown');
+      expect(document.querySelector('.template-404')).not.toBeNull();
+    } finally {
+      elapsed.mockRestore();
+      vi.stubGlobal('fetch', fakeFetch);
+    }
+  });
+
+  it('keeps the checkout form and waits for confirmation when the announcement expires', async () => {
+    const now = Date.parse('2040-12-13T10:00:00Z');
+    const end = new Date(now + 3000).toISOString();
+    const product = wireProduct('a', 'a1', 3);
+    let active = true;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/v1/public/shop/einatwinery')) return fakeFetch(input, init);
+      return Promise.resolve(json(200, {
+        ...catalog,
+        settings: { ...catalog.settings, announcement_text: 'Доставка по стране' },
+        server_now: active ? new Date(now).toISOString() : end,
+        sale_announcement: active ? { title: 'Праздничная акция', ends_at: end } : null,
+        products: [{
+          ...product,
+          variants: product.variants.map((v) => ({
+            ...v,
+            price_minor: active ? 2000 : 3000,
+            compare_at_minor: active ? 3000 : null,
+            sale: active ? { ends_at: end, show_countdown: true } : null,
+          })),
+        }],
+      }));
+    });
+    const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await go('/einatwinery/checkout');
+      const form = fillCheckout();
+      active = false;
+      elapsed.mockReturnValue(3000);
+      await until(() => document.querySelector('.announcement-bar')?.textContent?.includes('Доставка по стране') === true, 'the normal announcement');
+      expect(document.getElementById('checkout-form')).toBe(form);
+      expect((form.elements.namedItem('name') as HTMLInputElement).value).toBe('Anna Levi');
+      expect(form.querySelector('#checkout-pay')?.textContent).toContain('70.00 NIS');
+
+      const posts = () => calls.filter(({ method }) => method === 'POST');
+      const before = posts().length;
+      createReply = { status: 409, body: { error: { code: 'shop.price_changed', details: {
+        subtotal_minor: 3000,
+        items: [{ variant_id: 'a1', price_minor: 3000, regular_price_minor: 3000 }],
+      } } } };
+      submit(form);
+      await until(() => main().includes('Подтвердить и оплатить'), 'the revised checkout');
+      expect(main()).toContain('Акция закончилась.');
+      expect(posts()).toHaveLength(before + 1);
+      expect(posts().at(-1)?.body).toHaveProperty('expected_subtotal_minor', 2000);
+      expect(document.querySelector('#checkout-pay')?.textContent).toContain('80.00 NIS');
+    } finally {
+      elapsed.mockRestore();
+      vi.stubGlobal('fetch', fakeFetch);
+    }
   });
 });

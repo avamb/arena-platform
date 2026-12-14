@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -35,6 +36,18 @@ const (
 	ModeHybrid           = "hybrid"
 	ModeGeneralAdmission = "general_admission"
 )
+
+// PlanZoneIndex reads the geometry category index from a zone's GA place key.
+// Category quota keys (ga|t...) have no geometry category.
+func PlanZoneIndex(key string) (int, bool) {
+	rest, ok := strings.CutPrefix(key, "ga|c")
+	if !ok {
+		return 0, false
+	}
+	index, _, _ := strings.Cut(rest, "|")
+	idx, err := strconv.Atoi(index)
+	return idx, err == nil
+}
 
 // Policy says what happens to a geometry category that has no tier.
 type Policy int

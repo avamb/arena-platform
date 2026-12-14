@@ -472,7 +472,9 @@ func TestShopNotify_SalesChatAndDeliveryGroup_PaidAndRefunds(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("ship = %d %v", code, body)
 	}
-	refund(5000)
+	// Shipped: the delivery fee (5000) stays with the shop, so 14000 - 5000
+	// - the 5000 already returned leaves 4000.
+	refund(4000)
 	d.Handle(ctx, f.shopEvent(shop.EventOrderRefunded, o.ID))
 	if len(tg.sent[group]) != 3 || !strings.Contains(tg.sent[group][2], "Already shipped") || strings.Contains(tg.sent[group][2], "Do not ship") {
 		t.Fatalf("delivery group after a refund of a shipped order: %v", tg.sent[group])
@@ -480,7 +482,7 @@ func TestShopNotify_SalesChatAndDeliveryGroup_PaidAndRefunds(t *testing.T) {
 	if len(tg.sent[sales]) != 3 {
 		t.Fatalf("sales chat after the second refund: %v", tg.sent[sales])
 	}
-	for _, k := range []string{"shop_sale_refund:%s:5000", "shop_sale_refund:%s:10000", "shop_refund:%s:5000", "shop_refund:%s:10000"} {
+	for _, k := range []string{"shop_sale_refund:%s:5000", "shop_sale_refund:%s:9000", "shop_refund:%s:5000", "shop_refund:%s:9000"} {
 		if n := f.claimCount(fmt.Sprintf(k, o.ID)); n != 1 {
 			t.Errorf("claims of %s = %d; want 1", k, n)
 		}

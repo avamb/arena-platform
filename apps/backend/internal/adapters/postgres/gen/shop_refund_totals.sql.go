@@ -27,7 +27,11 @@ SELECT
     ), 0)::bigint AS live,
     COALESCE(SUM(r.amount) FILTER (
         WHERE r.state = 'succeeded' AND r.origin = 'referral_cashback' AND o.origin = 'shop'
-    ), 0)::bigint AS cashback
+    ), 0)::bigint AS cashback,
+    COUNT(*) FILTER (
+        WHERE r.state IN ('requested', 'approved', 'provider_pending', 'manual_review')
+          AND r.origin <> 'referral_cashback'
+    ) AS pending
 FROM refunds r
 JOIN shop_orders o ON o.payment_intent_id = r.payment_intent_id
 WHERE o.id = $1
@@ -38,6 +42,7 @@ type SumShopOrderPaymentRefundsRow struct {
 	Accepted int64 `json:"accepted"`
 	Live     int64 `json:"live"`
 	Cashback int64 `json:"cashback"`
+	Pending  int64 `json:"pending"`
 }
 
 // A standalone shop payment also counts legacy unallocated refunds and cashback.
@@ -45,6 +50,6 @@ type SumShopOrderPaymentRefundsRow struct {
 func (q *Queries) SumShopOrderPaymentRefunds(ctx context.Context, shopOrderID uuid.UUID) (SumShopOrderPaymentRefundsRow, error) {
 	row := q.db.QueryRow(ctx, sumShopOrderPaymentRefunds, shopOrderID)
 	var i SumShopOrderPaymentRefundsRow
-	err := row.Scan(&i.Accepted, &i.Live, &i.Cashback)
+	err := row.Scan(&i.Accepted, &i.Live, &i.Cashback, &i.Pending)
 	return i, err
 }

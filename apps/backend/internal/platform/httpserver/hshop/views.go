@@ -26,6 +26,7 @@ type settingsJSON struct {
 	ShopDomain       *string    `json:"shop_domain"`
 	ShopName         *string    `json:"shop_name"`
 	SenderEmail      *string    `json:"sender_email"`
+	Timezone         string     `json:"timezone"`
 	MaxLineQty       int32      `json:"max_line_qty"`
 	Enabled          bool       `json:"enabled"`
 	UpdatedAt        *time.Time `json:"updated_at"`
@@ -65,6 +66,7 @@ func toSettingsJSON(v shop.SettingsView) settingsJSON {
 		AgeGateMinAge: v.AgeGateMinAge, AnnouncementText: v.AnnouncementText, ContactEmail: v.ContactEmail,
 		LogisticsNote: v.LogisticsNote, SalesChannelID: uuidPtrStr(v.SalesChannelID), ShopDomain: v.ShopDomain,
 		ShopName: v.ShopName, SenderEmail: v.SenderEmail,
+		Timezone:   shop.Timezone(v.ShopSettingsRow),
 		MaxLineQty: v.MaxLineQty, Enabled: v.Enabled, OpenBlockers: []string{},
 	}
 	if v.Configured {
@@ -184,15 +186,23 @@ func publicAvailable(shelf *int, maxLineQty int32) *int {
 // publicVariantJSON is a variant as the storefront sees it: no stock counts
 // beyond what a buyer can order, and no article number.
 type publicVariantJSON struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	PriceMinor     int64   `json:"price_minor"`
-	CompareAtMinor *int64  `json:"compare_at_minor"`
-	Available      *int    `json:"available"`
-	InStock        bool    `json:"in_stock"`
-	Option1        *string `json:"option1"`
-	Option2        *string `json:"option2"`
-	Option3        *string `json:"option3"`
+	ID             string                 `json:"id"`
+	Title          string                 `json:"title"`
+	PriceMinor     int64                  `json:"price_minor"`
+	CompareAtMinor *int64                 `json:"compare_at_minor"`
+	Available      *int                   `json:"available"`
+	InStock        bool                   `json:"in_stock"`
+	Option1        *string                `json:"option1"`
+	Option2        *string                `json:"option2"`
+	Option3        *string                `json:"option3"`
+	Sale           *publicVariantSaleJSON `json:"sale"`
+}
+
+type publicVariantSaleJSON struct {
+	SaleID        uuid.UUID `json:"sale_id"`
+	EndsAt        time.Time `json:"ends_at"`
+	ShowCountdown bool      `json:"show_countdown"`
+	Badge         string    `json:"badge"`
 }
 
 // publicProductJSON is a product on the storefront.
@@ -209,21 +219,27 @@ type publicProductJSON struct {
 	Variants      []publicVariantJSON `json:"variants"`
 }
 
-func (h *Handler) toPublicProduct(ctx context.Context, p shop.ProductView, maxLineQty int32) publicProductJSON {
+func (h *Handler) toPublicProduct(ctx context.Context, p shop.ProductView, maxLineQty int32, pricing shop.SalePricing) publicProductJSON {
 	out := publicProductJSON{
 		Slug: p.Slug, Title: p.Title, BodyHTML: p.BodyHTML, ProductType: p.ProductType, Vendor: p.Vendor,
 		Kind: p.Kind, OptionNames: shop.OptionNames(p.ShopProductRow),
 		Images: h.images(ctx, p.Images), Variants: make([]publicVariantJSON, 0, len(p.Variants)),
 	}
 	for i, v := range p.Variants {
-		if i == 0 || v.PriceMinor < out.PriceMinMinor {
-			out.PriceMinMinor = v.PriceMinor
+		price := shop.PriceAt(v, pricing.Sales, pricing.ServerNow)
+		if i == 0 || price.PriceMinor < out.PriceMinMinor {
+			out.PriceMinMinor = price.PriceMinor
 		}
 		shelf := available(v)
-		out.Variants = append(out.Variants, publicVariantJSON{
-			ID: v.ID.String(), Title: v.Title, PriceMinor: v.PriceMinor, CompareAtMinor: v.CompareAtMinor,
+		variant := publicVariantJSON{
+			ID: v.ID.String(), Title: v.Title, PriceMinor: price.PriceMinor, CompareAtMinor: v.CompareAtMinor,
 			Available: publicAvailable(shelf, maxLineQty), InStock: shelf == nil || *shelf > 0, Option1: v.Option1, Option2: v.Option2, Option3: v.Option3,
-		})
+		}
+		if sale := price.Sale; sale != nil {
+			variant.CompareAtMinor = &v.PriceMinor
+			variant.Sale = &publicVariantSaleJSON{SaleID: sale.ID, EndsAt: *sale.EndsAt, ShowCountdown: sale.ShowCountdown, Badge: sale.Badge()}
+		}
+		out.Variants = append(out.Variants, variant)
 	}
 	return out
 }
@@ -352,16 +368,20 @@ type orderJSON struct {
 	FulfillmentStep *string `json:"fulfillment_step"`
 	// Events is the history of the delivery steps, only in the answers about
 	// one order (the list leaves it out).
-	Events      *[]orderEventJSON `json:"events,omitempty"`
-	StaffNote   staffNoteJSON     `json:"staff_note"`
-	Items       []orderItemJSON   `json:"items"`
-	Payment     *paymentJSON      `json:"payment"`
-	ExpiresAt   *time.Time        `json:"expires_at"`
-	PaidAt      *time.Time        `json:"paid_at"`
-	ShippedAt   *time.Time        `json:"shipped_at"`
-	CancelledAt *time.Time        `json:"cancelled_at"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	Events *[]orderEventJSON `json:"events,omitempty"`
+	// RefundHold: why a refund keeps the goods on the shelf (in_progress or
+	// partial_refund; fulfil and ship answer 409). Left out when none does
+	// and in the list.
+	RefundHold  string          `json:"refund_hold,omitempty"`
+	StaffNote   staffNoteJSON   `json:"staff_note"`
+	Items       []orderItemJSON `json:"items"`
+	Payment     *paymentJSON    `json:"payment"`
+	ExpiresAt   *time.Time      `json:"expires_at"`
+	PaidAt      *time.Time      `json:"paid_at"`
+	ShippedAt   *time.Time      `json:"shipped_at"`
+	CancelledAt *time.Time      `json:"cancelled_at"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
 func toOrderJSON(v shop.OrderView) orderJSON {
@@ -383,6 +403,7 @@ func toOrderJSON(v shop.OrderView) orderJSON {
 	if v.Events != nil {
 		out.Events = toOrderEventsJSON(v.Events)
 	}
+	out.RefundHold = v.RefundHold
 	if v.Payment != nil {
 		out.Payment = &paymentJSON{ID: v.Payment.ID.String(), Provider: v.Payment.Provider, State: v.Payment.State,
 			Amount: v.Payment.Amount, Currency: v.Payment.Currency}

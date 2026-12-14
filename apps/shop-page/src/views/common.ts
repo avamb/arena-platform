@@ -72,8 +72,16 @@ export function productAvailable(p: ShopProduct): boolean {
   return p.variants.some((v) => v.available);
 }
 export function compareAtOf(p: ShopProduct): number {
-  const first = p.variants.find((v) => v.available) ?? p.variants[0];
-  return first?.compare_at_minor ?? 0;
+  return lowestPricedVariant(p)?.compare_at_minor ?? 0;
+}
+function lowestPricedVariant(p: ShopProduct): ShopVariant | undefined {
+  const min = priceMin(p);
+  return p.variants.find((v) => v.price_minor === min && v.available) ??
+    p.variants.find((v) => v.price_minor === min);
+}
+function saleLabel(v: ShopVariant | undefined): string {
+  const badge = v?.sale?.badge;
+  return badge && badge !== 'Sale' ? badge : T.onSale;
 }
 export function firstAvailableVariant(p: ShopProduct): ShopVariant {
   return p.variants.find((v) => v.available) ?? p.variants[0];
@@ -98,9 +106,11 @@ export interface PriceOpts {
 }
 
 export function priceBlock(ctx: Ctx, p: ShopProduct, opts: PriceOpts = {}): string {
+  if (p.variants.length === 0) return '';
   const v = opts.variant;
-  const price = v ? v.price_minor : priceMin(p);
-  const compareAt = v ? (v.compare_at_minor ?? 0) : compareAtOf(p);
+  const pricedVariant = v ?? lowestPricedVariant(p);
+  const price = pricedVariant?.price_minor ?? priceMin(p);
+  const compareAt = pricedVariant?.compare_at_minor ?? 0;
   const available = v ? v.available : productAvailable(p);
   const varies = !v && priceVaries(p);
   const moneyPrice = varies ? `${T.fromPrice} ${money(ctx, price)}` : money(ctx, price);
@@ -115,6 +125,8 @@ export function priceBlock(ctx: Ctx, p: ShopProduct, opts: PriceOpts = {}): stri
     .filter(Boolean)
     .join(' ');
   const compareText = compareAt > 0 ? money(ctx, compareAt) : '';
+  const sale = pricedVariant?.sale;
+  const end = Date.parse(sale?.ends_at ?? '');
   return `<div class="${cls}">
   <div class="price__container"><div class="price__regular"><span class="visually-hidden visually-hidden--inline">${T.regularPrice}</span>
         <span class="price-item price-item--regular">
@@ -144,13 +156,15 @@ export function priceBlock(ctx: Ctx, p: ShopProduct, opts: PriceOpts = {}): stri
   </div>${
     opts.showBadges
       ? `<span class="badge price__badge-sale color-accent-2">
-      ${T.onSale}
+      ${esc(saleLabel(pricedVariant))}
     </span>
     <span class="badge price__badge-sold-out color-inverse">
       ${T.soldOut}
     </span>`
       : ''
-  }</div>`;
+  }</div>${sale && Number.isFinite(end)
+    ? `<small data-sale-boundary="${end}"${sale.show_countdown ? ' data-countdown="end"' : ''} hidden></small>`
+    : ''}`;
 }
 
 /** ` srcset=... sizes=...` for a cart / checkout thumbnail drawn `cssWidth` wide, or '' when it cannot be resized. */
@@ -204,6 +218,7 @@ export function productCard(ctx: Ctx, p: ShopProduct, o: CardOpts): string {
   const pid = idToken(p.id);
   const available = productAvailable(p);
   const onSale = available && compareAtOf(p) > priceMin(p);
+  const saleBadge = saleLabel(lowestPricedVariant(p));
   const badge = (idPrefix: string): string =>
     !available
       ? `<span
@@ -214,7 +229,7 @@ export function productCard(ctx: Ctx, p: ShopProduct, o: CardOpts): string {
         ? `<span
                 id="${idPrefix}-${sid}-${pid}"
                 class="badge badge--bottom-left color-accent-2"
-              >${T.onSale}</span>`
+              >${esc(saleBadge)}</span>`
         : '';
   const link = esc(url(ctx, productPath(p)));
   const title = esc(p.title);
@@ -274,7 +289,7 @@ export function productCard(ctx: Ctx, p: ShopProduct, o: CardOpts): string {
           <div class="card-information"><span class="caption-large light"></span>
 ${priceBlock(ctx, p)}
 </div>
-        </div>${o.quickAdd ? quickAdd(ctx, p, sid) : ''}<div class="card__badge bottom left">${badge('Badge')}</div>
+        </div>${o.quickAdd && p.variants.length > 0 ? quickAdd(ctx, p, sid) : ''}<div class="card__badge bottom left">${badge('Badge')}</div>
       </div>
     </div>
   </div>`;

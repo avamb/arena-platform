@@ -46,6 +46,7 @@ type settingsBody struct {
 	// clears it. sender_email is the platform superadmin's alone.
 	ShopName    *string `json:"shop_name"`
 	SenderEmail *string `json:"sender_email"`
+	Timezone    *string `json:"timezone"`
 	// ExpectedUpdatedAt is the updated_at the editor loaded the settings
 	// with; a different stored value answers 409 shop.settings_changed.
 	ExpectedUpdatedAt *string `json:"expected_updated_at"`
@@ -98,6 +99,7 @@ func (h *Handler) HandlePutSettings(w http.ResponseWriter, r *http.Request) {
 		MaxLineQty: b.MaxLineQty, Enabled: b.Enabled, ExpectedUpdatedAt: expected,
 		MayChangeEnabled: true, PaymentReady: paymentReady,
 		ShopName: b.ShopName, SenderEmail: b.SenderEmail, MayChangeSender: auth.HasSuperadminOrgAccess(r.Context()),
+		Timezone: b.Timezone,
 	})
 	if err != nil {
 		h.fail(w, r, "write settings", err)

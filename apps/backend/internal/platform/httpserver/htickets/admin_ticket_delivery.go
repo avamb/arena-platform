@@ -152,6 +152,18 @@ func (h *Handler) HandleAdminResendTicketDelivery(w http.ResponseWriter, r *http
 		return
 	}
 
+	// A cancelled (or transferred) ticket gets no letter and no PDF: a resend
+	// would hand the buyer a code that looks valid. A review_hold is a flag on
+	// an ACTIVE ticket, so a held ticket still passes.
+	if t.Status != "active" {
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			"ticket_delivery.ticket_not_active",
+			"the ticket is not active, so it cannot be re-sent",
+			r,
+		))
+		return
+	}
+
 	// Reset the ticket's delivery_jobs row back to 'pending' with the latest
 	// known recipient email.
 	//

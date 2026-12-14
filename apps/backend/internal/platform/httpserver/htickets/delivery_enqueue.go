@@ -1,10 +1,11 @@
 // delivery_enqueue.go — post-issuance delivery job enqueueing (feature #141, #149).
 //
-// EnqueueDeliveryJobs is called after IssueTicketsForCheckout returns a
-// non-empty ticket slice. It inserts a delivery_jobs row and a worker_jobs
-// row (type "ticket.deliver") for each issued ticket that has not yet been
-// enqueued. The method is best-effort: individual errors are logged and
-// skipped so delivery infrastructure issues never block ticket issuance.
+// IssueTicketsForCheckout queues the letters of the tickets it mints inside
+// its own transaction (enqueueDeliveryJobsTx, task 23): a delivery_jobs row
+// and a worker_jobs row (type "ticket.deliver") per ticket, and a failure
+// rolls the issuance back so the worker's retry issues tickets and letters
+// together. EnqueueDeliveryJobs is the best-effort variant for callers
+// outside the issuance: errors are logged and the ticket skipped.
 //
 // EnqueueComplimentaryDeliveryJobs (feature #149) works the same way but for
 // complimentary (invitation) tickets. It sets Template="invitation" in the
@@ -19,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -42,7 +44,13 @@ type buyerLocaleCache map[uuid.UUID]string
 // as well: the wrong language on an e-mail is a cosmetic miss, refusing to
 // send the ticket is not.
 func (h *Handler) BuyerLocaleFor(ctx context.Context, cache buyerLocaleCache, checkoutSessionID uuid.UUID) string {
-	if h.deliveryJobQueries == nil || checkoutSessionID == uuid.Nil {
+	return h.buyerLocaleWith(ctx, h.deliveryJobQueries, cache, checkoutSessionID)
+}
+
+// buyerLocaleWith is BuyerLocaleFor on the given queries, so the issuance
+// transaction can read through itself instead of a pool-bound connection.
+func (h *Handler) buyerLocaleWith(ctx context.Context, dq *gen.Queries, cache buyerLocaleCache, checkoutSessionID uuid.UUID) string {
+	if dq == nil || checkoutSessionID == uuid.Nil {
 		return ""
 	}
 	if cache != nil {
@@ -51,7 +59,7 @@ func (h *Handler) BuyerLocaleFor(ctx context.Context, cache buyerLocaleCache, ch
 		}
 	}
 	locale := ""
-	cs, err := h.deliveryJobQueries.GetCheckoutSessionByID(ctx, checkoutSessionID)
+	cs, err := dq.GetCheckoutSessionByID(ctx, checkoutSessionID)
 	switch {
 	case err != nil:
 		h.logger.Warn("delivery: buyer locale lookup failed; falling back to the default language",
@@ -94,6 +102,10 @@ func (h *Handler) BuyerLocaleForTicket(ctx context.Context, ticketID uuid.UUID) 
 // EnqueueDeliveryJobs creates one delivery_jobs row and one ticket.deliver
 // worker_jobs row for each ticket in the slice.
 //
+// Best-effort: an error is logged and the ticket skipped. Ticket issuance
+// does NOT use this any more (it queues the letters in its own transaction,
+// enqueueDeliveryJobsTx); this stays for callers outside the issuance.
+//
 // Idempotent per ticket: the delivery_jobs INSERT will be skipped or
 // produce a duplicate row if the caller retries — the idempotency of the
 // delivery pipeline is enforced at the worker handler level
@@ -102,7 +114,29 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 	if h.deliveryJobQueries == nil || h.workerPool == nil {
 		return
 	}
+	_ = h.enqueueDeliveryJobs(ctx, h.deliveryJobQueries, h.workerPool, tickets, false)
+}
 
+// enqueueDeliveryJobsTx queues the letters of freshly issued tickets inside
+// the issuance transaction tx (task 23). Any failure is returned, so the
+// caller rolls the issuance back and the worker's retry issues the tickets
+// again together with their letters: a ticket never exists without its
+// letter, and a retry never queues a second one.
+func (h *Handler) enqueueDeliveryJobsTx(ctx context.Context, tx pgx.Tx, tickets []gen.TicketRow) error {
+	if h.deliveryJobQueries == nil || h.workerPool == nil {
+		return nil
+	}
+	return h.enqueueDeliveryJobs(ctx, h.deliveryJobQueries.WithTx(tx), tx, tickets, true)
+}
+
+// rowQuerier is the QueryRow of a pool or a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// enqueueDeliveryJobs writes the letters through dq and db. strict returns
+// the first error; otherwise errors are logged and the ticket skipped.
+func (h *Handler) enqueueDeliveryJobs(ctx context.Context, dq *gen.Queries, db rowQuerier, tickets []gen.TicketRow, strict bool) error {
 	// Every ticket of one purchase shares its checkout session, so the
 	// buyer-locale lookup happens once per purchase, not once per ticket.
 	localeCache := buyerLocaleCache{}
@@ -115,7 +149,7 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 		// A staff invitation (a complimentary order) goes out with the
 		// invitation template to the address its delivery mode names, or not
 		// at all (spec 46, section 3.4). Every other order is unchanged.
-		route := h.deliveryRouteFor(ctx, orderCache, t.CheckoutSessionID)
+		route := h.deliveryRouteFor(ctx, dq, orderCache, t.CheckoutSessionID)
 		if route.skip {
 			h.logger.Info("delivery: invitation is pdf_only; no letter queued",
 				slog.String("ticket_id", ticketID.String()),
@@ -128,8 +162,11 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 		}
 
 		// Insert delivery_jobs row (recipient_email = ticket.holder_email or nil).
-		dj, err := h.deliveryJobQueries.InsertDeliveryJob(ctx, ticketID, recipient)
+		dj, err := dq.InsertDeliveryJob(ctx, ticketID, recipient)
 		if err != nil {
+			if strict {
+				return fmt.Errorf("delivery: insert delivery_job for ticket %s: %w", ticketID, err)
+			}
 			h.logger.Warn("delivery: insert delivery_job failed",
 				slog.String("ticket_id", ticketID.String()),
 				slog.String("error", err.Error()),
@@ -146,7 +183,7 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 		// started sending it — and the renderer falls back to English.
 		p := delivery.Payload{
 			TicketID: ticketID.String(),
-			Locale:   h.BuyerLocaleFor(ctx, localeCache, t.CheckoutSessionID),
+			Locale:   h.buyerLocaleWith(ctx, dq, localeCache, t.CheckoutSessionID),
 			Template: route.template,
 		}
 		if t.SeatSector != nil {
@@ -163,8 +200,8 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 		// so the delivery worker renders branded emails and PDFs without
 		// re-joining at send time. Best-effort: branding failure must not
 		// block ticket delivery.
-		if h.deliveryJobQueries != nil {
-			if branding, bErr := h.deliveryJobQueries.GetOrgBrandingByTicketID(ctx, ticketID); bErr == nil {
+		if dq != nil {
+			if branding, bErr := dq.GetOrgBrandingByTicketID(ctx, ticketID); bErr == nil {
 				p.OrgName = branding.Name
 				if branding.WebsiteURL != nil {
 					p.OrgWebsiteURL = *branding.WebsiteURL
@@ -216,6 +253,9 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 
 		body, jsonErr := json.Marshal(p)
 		if jsonErr != nil {
+			if strict {
+				return fmt.Errorf("delivery: marshal payload for ticket %s: %w", ticketID, jsonErr)
+			}
 			h.logger.Warn("delivery: marshal payload failed",
 				slog.String("ticket_id", ticketID.String()),
 				slog.String("error", jsonErr.Error()),
@@ -229,9 +269,12 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 			VALUES ($1, $2::jsonb, $3, 'pending', now())
 			RETURNING id::text`
 		var jobID string
-		if qErr := h.workerPool.QueryRow(ctx, insertJobSQL,
+		if qErr := db.QueryRow(ctx, insertJobSQL,
 			delivery.JobType, body, 5,
 		).Scan(&jobID); qErr != nil {
+			if strict {
+				return fmt.Errorf("delivery: enqueue worker_job for ticket %s: %w", ticketID, qErr)
+			}
 			h.logger.Warn("delivery: enqueue worker_job failed",
 				slog.String("ticket_id", ticketID.String()),
 				slog.String("error", qErr.Error()),
@@ -245,6 +288,7 @@ func (h *Handler) EnqueueDeliveryJobs(ctx context.Context, tickets []gen.TicketR
 			slog.String("worker_job_id", jobID),
 		)
 	}
+	return nil
 }
 
 // EnqueueComplimentaryDeliveryJobs creates one delivery_jobs row and one
@@ -338,15 +382,15 @@ type deliveryRoute struct {
 // mode (orders.metadata.invitation.delivery): guest_email -> the guest,
 // my_email -> the issuer, pdf_only -> nobody. A failed lookup degrades to the
 // ordinary ticket letter, as every other best-effort lookup here does.
-func (h *Handler) deliveryRouteFor(ctx context.Context, cache invitationDeliveryCache, checkoutSessionID uuid.UUID) deliveryRoute {
-	if checkoutSessionID == uuid.Nil || h.deliveryJobQueries == nil {
+func (h *Handler) deliveryRouteFor(ctx context.Context, dq *gen.Queries, cache invitationDeliveryCache, checkoutSessionID uuid.UUID) deliveryRoute {
+	if checkoutSessionID == uuid.Nil || dq == nil {
 		return deliveryRoute{}
 	}
 	if r, ok := cache[checkoutSessionID]; ok {
 		return r
 	}
 	var route deliveryRoute
-	info, err := h.deliveryJobQueries.GetInvitationDeliveryByCheckoutSession(ctx, checkoutSessionID)
+	info, err := dq.GetInvitationDeliveryByCheckoutSession(ctx, checkoutSessionID)
 	switch {
 	case err != nil:
 		if !errors.Is(err, pgx.ErrNoRows) {

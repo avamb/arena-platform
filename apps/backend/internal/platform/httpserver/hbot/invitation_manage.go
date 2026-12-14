@@ -141,6 +141,12 @@ func (h *Handler) HandleRevokeInvitation(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(ctx) //nolint:errcheck
 	q := gen.New(tx)
 
+	// Membership removal takes the organization lock before updating invitations.
+	if err := q.LockOrgOwners(ctx, orgID); err != nil {
+		h.invitationFailed(w, r, "revoke: organization lock", err)
+		return
+	}
+
 	inv, err := q.GetBotInvitationInOrgForUpdate(ctx, invID, orgID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -194,7 +200,7 @@ func (h *Handler) HandleRevokeInvitation(w http.ResponseWriter, r *http.Request)
 
 // removeUnusedMembership applies the rules documented at the top of this
 // file to the membership the revoked invitation created. It returns whether
-// the membership was removed and, when not, why.
+// the membership was removed and, when not, why. The caller holds LockOrgOwners.
 func (h *Handler) removeUnusedMembership(ctx context.Context, q *gen.Queries, inv gen.BotInvitationRow) (removed bool, kept string, err error) {
 	if inv.AcceptedAt != nil {
 		return false, KeptAccepted, nil
@@ -228,11 +234,6 @@ func (h *Handler) removeUnusedMembership(ctx context.Context, q *gen.Queries, in
 	}
 	role := MembershipRoleFor(inv.Role)
 	if role == "org_admin" {
-		// The same guard as the members routes (hiam, U-4): the owner lock
-		// first, then the other active owners are counted under it.
-		if err := q.LockOrgOwners(ctx, inv.OrgID); err != nil {
-			return false, "", err
-		}
 		others, err := q.CountOtherActiveOrgAdmins(ctx, inv.OrgID, inv.UserID)
 		if err != nil {
 			return false, "", err

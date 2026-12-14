@@ -107,6 +107,7 @@ type SettingsInput struct {
 	SenderEmail *string
 	// MayChangeSender lets the caller set the sender (a platform superadmin).
 	MayChangeSender bool
+	Timezone        *string
 }
 
 // MaxShopNameLen caps the shop's own name.
@@ -176,6 +177,13 @@ func invalid(code, msg string) *Error { return newErr(http.StatusUnprocessableEn
 
 // validateSettings checks and normalizes the input in place.
 func validateSettings(in *SettingsInput) error {
+	if in.Timezone != nil {
+		zone := strings.TrimSpace(*in.Timezone)
+		if _, err := time.LoadLocation(zone); err != nil || zone == "" || zone == "Local" {
+			return invalid("shop.invalid_timezone", "Choose an IANA time zone such as Europe/Madrid.")
+		}
+		in.Timezone = &zone
+	}
 	in.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
 	if !ValidCurrency(in.Currency) {
 		return invalid("shop.invalid_currency", "currency must be a three-letter ISO code such as EUR or ILS")
@@ -355,13 +363,17 @@ func (s *Service) PutSettings(ctx context.Context, orgID uuid.UUID, in SettingsI
 		if !sameStr(sender, cur.SenderEmail) && !in.MayChangeSender {
 			return errSenderNotAllowed
 		}
+		zone := Timezone(gen.ShopSettingsRow{Timezone: cur.Timezone, CountryISO2: in.CountryISO2})
+		if in.Timezone != nil {
+			zone = *in.Timezone
+		}
 		return q.UpsertShopSettings(ctx, gen.UpsertShopSettingsParams{
 			OrgID: orgID, Currency: in.Currency, ShippingFeeMinor: in.ShippingFeeMinor,
 			ShippingLabel: in.ShippingLabel, CountryISO2: in.CountryISO2, AgeGateMinAge: in.AgeGateMinAge,
 			AnnouncementText: in.AnnouncementText, ContactEmail: in.ContactEmail,
 			LogisticsNote: in.LogisticsNote, SalesChannelID: in.SalesChannelID,
 			Enabled: enabled, MaxLineQty: maxLine,
-			ShopName: keepOrSet(cur.ShopName, in.ShopName), SenderEmail: sender,
+			ShopName: keepOrSet(cur.ShopName, in.ShopName), SenderEmail: sender, Timezone: &zone,
 		})
 	})
 	if err != nil {

@@ -67,7 +67,7 @@ func TestStaticTicketAmountUses(t *testing.T) {
 		{"drive.go", "payUsed+cur.Amount > pay.Amount", "provider acceptance cannot exceed the whole payment"},
 		{"resolve.go", "live <= pay.Amount", "provider reconciliation checks the whole payment total"},
 		{"resolve.go", "live > pay.Amount", "provider reconciliation checks the whole payment total"},
-		{filepath.Join("..", "httpserver", "hcheckout", "refunds.go"), "remaining := pi.Amount - existingSum", "generic refund endpoint retains the whole-payment ceiling"},
+		{filepath.Join("..", "httpserver", "hcheckout", "refunds.go"), "remaining = pi.Amount - existingSum", "generic refund endpoint retains the whole-payment ceiling"},
 		{filepath.Join("..", "httpserver", "hcheckout", "refunds.go"), "totalNonFailed > pi.Amount", "generic approval path retains the whole-payment ceiling"},
 		{filepath.Join("..", "httpserver", "hcheckout", "payment_intents.go"), "Amount:            pi.Amount", "payment-intent API reports the actual whole charge"},
 		{filepath.Join("..", "httpserver", "hcheckout", "payment_intents.go"), "paidAmountMismatch(*route.Event, pi.Amount, pi.Currency)", "provider event must match the whole charge"},

@@ -12,12 +12,13 @@ interface BaseProps {
   /** The reason the value is refused, already translated. */
   error?: string;
   testId?: string;
+  disabled?: boolean;
 }
 
 export interface TextFieldProps extends BaseProps {
   value: string;
   onChange: (value: string) => void;
-  type?: "text" | "email" | "tel";
+  type?: "text" | "email" | "tel" | "search" | "datetime-local";
   /** The keyboard a phone shows: "numeric" for a whole number typed as text (so a typo is judged, not cut). */
   inputMode?: "numeric" | "decimal";
   autoComplete?: string;
@@ -26,7 +27,7 @@ export interface TextFieldProps extends BaseProps {
   onBlur?: () => void;
 }
 
-export function TextField({ label, hint, error, testId, value, onChange, type = "text", inputMode, autoComplete, maxLength, onBlur }: TextFieldProps) {
+export function TextField({ label, hint, error, testId, disabled, value, onChange, type = "text", inputMode, autoComplete, maxLength, onBlur }: TextFieldProps) {
   const id = useId();
   const described = [hint !== undefined ? `${id}-hint` : null, error !== undefined ? `${id}-err` : null].filter(Boolean).join(" ");
   return (
@@ -35,6 +36,7 @@ export function TextField({ label, hint, error, testId, value, onChange, type = 
       <input
         id={id}
         type={type}
+        disabled={disabled}
         inputMode={inputMode}
         value={value}
         autoComplete={autoComplete ?? "off"}
@@ -66,7 +68,7 @@ export interface SelectFieldProps extends BaseProps {
   onBlur?: () => void;
 }
 
-export function SelectField({ label, hint, error, testId, value, onChange, children, onBlur }: SelectFieldProps) {
+export function SelectField({ label, hint, error, testId, disabled, value, onChange, children, onBlur }: SelectFieldProps) {
   const id = useId();
   const described = [hint !== undefined ? `${id}-hint` : null, error !== undefined ? `${id}-err` : null].filter(Boolean).join(" ");
   return (
@@ -75,6 +77,7 @@ export function SelectField({ label, hint, error, testId, value, onChange, child
       <select
         id={id}
         value={value}
+        disabled={disabled}
         aria-invalid={error !== undefined ? true : undefined}
         aria-describedby={described === "" ? undefined : described}
         data-testid={testId}

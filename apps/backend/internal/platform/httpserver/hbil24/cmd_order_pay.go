@@ -173,7 +173,8 @@ func (h *Handler) handleBil24PayOrderWired(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	outcome, cs, err := h.payLocked(ctx, req, order, cartHoldTTL(channel))
+	suppressDelivery := !settings.PlatformEmail
+	outcome, cs, err := h.payLocked(ctx, req, order, cartHoldTTL(channel), suppressDelivery)
 	if err != nil {
 		h.payTransient(w, req, "payment transaction failed", err)
 		return
@@ -181,8 +182,8 @@ func (h *Handler) handleBil24PayOrderWired(w http.ResponseWriter, r *http.Reques
 
 	switch outcome {
 	case payOutcomePaid, payOutcomeAlreadyPaid:
-		if outcome == payOutcomePaid {
-			h.payIssueTickets(ctx, order, cs, settings)
+		if cs.ID != uuid.Nil {
+			h.payIssueTickets(ctx, order, cs, suppressDelivery)
 		}
 		writeBil24JSON(w, http.StatusOK, bil24OK(req.Command, nil))
 	case payOutcomeOrderExpired:
@@ -209,17 +210,13 @@ func (h *Handler) handleBil24PayOrderWired(w http.ResponseWriter, r *http.Reques
 }
 
 // payIssueTickets runs steps 5-6 of spec §7.9: synchronous ticket issuance
-// right after the payment transaction commits. Suppressing arena's own
-// delivery e-mail unless the channel opts in (settings.gateway.platform_email)
-// — the WordPress shop mails its own PDF, and two e-mails per buyer is a
-// support incident, not a feature.
-func (h *Handler) payIssueTickets(ctx context.Context, order gen.OrderRow, cs gen.CheckoutSessionRow, settings GatewaySettings) {
-	issued, ierr := h.payDeps.IssueTickets(ctx, cs, !settings.PlatformEmail)
+// right after the payment transaction commits. It follows the channel's
+// settings.gateway.platform_email choice.
+func (h *Handler) payIssueTickets(ctx context.Context, order gen.OrderRow, cs gen.CheckoutSessionRow, suppressDelivery bool) {
+	issued, ierr := h.payDeps.IssueTickets(ctx, cs, suppressDelivery)
 	if ierr != nil {
-		// The payment is committed and the insurance worker job is queued, so
-		// the honest answer is still 0: the site's GET_TICKETS_BY_ORDER polls
-		// will pick the tickets up once the job runs.
-		h.logger.Error("bil24_compat: PAY_ORDER: synchronous issuance failed, falling back to the worker job",
+		// The payment is committed. A queued job or a replay can finish issuance.
+		h.logger.Error("bil24_compat: PAY_ORDER: synchronous issuance failed",
 			slog.String("order_id", order.ID.String()),
 			slog.String("checkout_session_id", cs.ID.String()),
 			slog.String("error", ierr.Error()),
@@ -307,7 +304,7 @@ const (
 	// be issued. resultCode 0.
 	payOutcomePaid payOutcome = iota
 	// payOutcomeAlreadyPaid — the order was already 'paid' before this call
-	// (idempotent replay); nothing to issue again. resultCode 0.
+	// (idempotent replay). Missing tickets can still be issued. resultCode 0.
 	payOutcomeAlreadyPaid
 	// payOutcomeOrderExpired — the payment window (window+grace from
 	// CREATE_ORDER_EXT) has passed, whether this call is the one that just
@@ -338,6 +335,7 @@ func (h *Handler) payLocked(
 	req bil24Request,
 	order gen.OrderRow,
 	ttl time.Duration,
+	suppressDelivery bool,
 ) (payOutcome, gen.CheckoutSessionRow, error) {
 	tx, err := h.orderDeps.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -372,7 +370,11 @@ func (h *Handler) payLocked(
 
 	switch locked.Status {
 	case ordering.StatusPaid:
-		return payOutcomeAlreadyPaid, gen.CheckoutSessionRow{}, tx.Commit(ctx)
+		cs, err := h.payResumeIssuance(ctx, tx, txq, locked, suppressDelivery)
+		if err != nil {
+			return 0, gen.CheckoutSessionRow{}, err
+		}
+		return payOutcomeAlreadyPaid, cs, tx.Commit(ctx)
 	case ordering.StatusExpired:
 		return payOutcomeOrderExpired, gen.CheckoutSessionRow{}, tx.Commit(ctx)
 	case ordering.StatusCancelled:
@@ -437,7 +439,7 @@ func (h *Handler) payLocked(
 	if res.State == "expired" || res.State == "cancelled" || cs.State == "expired" || cs.State == "abandoned" {
 		err = errPayHoldExpired
 	} else {
-		cs, err = h.payExecuteLocked(ctx, tx, txq, req, locked, cs, ttl, now, actor)
+		cs, err = h.payExecuteLocked(ctx, tx, txq, req, locked, cs, ttl, now, actor, suppressDelivery)
 	}
 	switch {
 	case errors.Is(err, errPayHoldExpired):
@@ -527,6 +529,7 @@ func (h *Handler) payExecuteLocked(
 	ttl time.Duration,
 	now time.Time,
 	actor string,
+	suppressDelivery bool,
 ) (gen.CheckoutSessionRow, error) {
 	// Step 2 — the hold.
 	if err := h.payEnsureHold(ctx, txq, order, actor, ttl, now); err != nil {
@@ -604,7 +607,7 @@ func (h *Handler) payExecuteLocked(
 	// Insurance: even though issuance runs synchronously below, a crash
 	// between COMMIT and that call must not cost the buyer their tickets.
 	h.payBestEffort(ctx, tx, "issuance insurance job", order, func(sp pgx.Tx) error {
-		return payEnqueueIssuance(ctx, sp, completed.ID)
+		return payEnqueueIssuance(ctx, sp, completed.ID, suppressDelivery)
 	})
 
 	return completed, nil
@@ -844,16 +847,71 @@ func payVerifiableIdentities(order gen.OrderRow) map[string]string {
 
 // payEnqueueIssuance queues checkout.issue_tickets inside the payment
 // transaction, mirroring the payment-webhook path in hcheckout.
-func payEnqueueIssuance(ctx context.Context, tx pgx.Tx, checkoutSessionID uuid.UUID) error {
-	payload, err := json.Marshal(issuejob.Payload{CheckoutSessionID: checkoutSessionID.String()})
+func payEnqueueIssuance(ctx context.Context, tx pgx.Tx, checkoutSessionID uuid.UUID, suppressDelivery bool) error {
+	payload, err := json.Marshal(issuejob.Payload{
+		CheckoutSessionID: checkoutSessionID.String(),
+		SuppressDelivery:  &suppressDelivery,
+	})
 	if err != nil {
 		return err
 	}
 	const insertWorkerJobSQL = `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, $2::jsonb, $3, 'pending', now())`
-	_, err = tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, payload, 5)
+		SELECT $1, $2::jsonb, $3, 'pending', now()
+		WHERE NOT EXISTS (
+			SELECT 1 FROM worker_jobs
+			WHERE job_type = $1 AND payload->>'checkout_session_id' = $4
+			  AND status IN ('pending', 'claimed')
+		)`
+	_, err = tx.Exec(ctx, insertWorkerJobSQL, issuejob.JobType, payload, issuejob.MaxAttempts, checkoutSessionID.String())
 	return err
+}
+
+// LegacyIssuanceSuppressDelivery recovers the delivery setting for gateway
+// jobs queued before the choice was included in their payload.
+func LegacyIssuanceSuppressDelivery(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow) (bool, error) {
+	if cs.PaymentProvider == nil || *cs.PaymentProvider != payProviderManual {
+		return false, nil
+	}
+	order, err := q.GetOrderByCheckoutSession(ctx, cs.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	gatewayComplimentary := order.Source == ordering.SourceComplimentary && order.ExternalRef != nil
+	if order.Source != ordering.SourceBil24Gateway && !gatewayComplimentary {
+		return false, nil
+	}
+	channel, err := q.GetSalesChannelByID(ctx, order.ChannelID, order.OrgID)
+	if err != nil {
+		return false, err
+	}
+	return !parseGatewaySettings(channel.Settings).PlatformEmail, nil
+}
+
+// payResumeIssuance runs on the order lock shared by all PAY_ORDER calls.
+func (h *Handler) payResumeIssuance(ctx context.Context, tx pgx.Tx, q *gen.Queries, order gen.OrderRow, suppressDelivery bool) (gen.CheckoutSessionRow, error) {
+	var missing bool
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(NULLIF(
+			(SELECT count(*) FROM reservation_seats WHERE reservation_id = r.id), 0), r.quantity)
+			> (SELECT count(*) FROM tickets WHERE checkout_session_id = $2)
+		FROM reservations r WHERE r.id = $1`, order.ReservationID, order.CheckoutSessionID).Scan(&missing); err != nil {
+		return gen.CheckoutSessionRow{}, fmt.Errorf("check outstanding issuance: %w", err)
+	}
+	if !missing {
+		return gen.CheckoutSessionRow{}, nil
+	}
+	cs, err := q.GetCheckoutSessionByID(ctx, order.CheckoutSessionID)
+	if err != nil {
+		return gen.CheckoutSessionRow{}, fmt.Errorf("load paid checkout: %w", err)
+	}
+	h.payBestEffort(ctx, tx, "issuance insurance job", order, func(sp pgx.Tx) error {
+		return payEnqueueIssuance(ctx, sp, cs.ID, suppressDelivery)
+	})
+	return cs, nil
 }
 
 // payProviderPaymentID is the spec §7.9 step 4 provider reference:

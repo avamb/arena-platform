@@ -151,11 +151,12 @@ func TestDelivery367_Step6_CheckoutShimsNoEnqueueDelivery(t *testing.T) {
 
 func TestDelivery367_Step7_TicketsGoEnqueuesOnlyNewTickets(t *testing.T) {
 	content := findFileByName(t, "tickets.go")
-	// tickets.go must call EnqueueDeliveryJobs with newTickets (not allTickets
-	// or tickets) to avoid re-enqueueing delivery for already-issued tickets on
-	// webhook replay / idempotent re-entry.
-	if !strings.Contains(content, "EnqueueDeliveryJobs(ctx, newTickets)") {
-		t.Error("tickets.go: IssueTicketsForCheckout must call EnqueueDeliveryJobs(ctx, newTickets) — passing all tickets would re-enqueue already-issued ones")
+	// tickets.go must queue letters for newTickets (not allTickets or
+	// tickets) to avoid re-enqueueing delivery for already-issued tickets on
+	// webhook replay / idempotent re-entry. Since task 23 the letters are
+	// queued inside the issuance transaction (enqueueDeliveryJobsTx).
+	if !strings.Contains(content, "enqueueDeliveryJobsTx(ctx, tx, newTickets)") {
+		t.Error("tickets.go: IssueTicketsForCheckout must call enqueueDeliveryJobsTx(ctx, tx, newTickets) — passing all tickets would re-enqueue already-issued ones")
 	}
 }
 

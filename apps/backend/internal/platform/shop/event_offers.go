@@ -183,6 +183,7 @@ type EventOffers struct {
 	Version  string
 	Currency string
 	Offers   []EventOffer
+	Pricing  SalePricing
 }
 
 // shopCurrency is the shop's currency, DefaultCurrency before its settings
@@ -278,6 +279,12 @@ func (s *Service) readEventOffers(ctx context.Context, q *gen.Queries, orgID, ev
 			EventShopOfferRow: r, Product: p.ShopProductRow, Images: p.Images, Variants: p.Variants,
 			Sellable: reason == "", UnsellableReason: reason,
 		})
+	}
+	if len(out.Offers) > 0 {
+		out.Pricing, err = salePricing(ctx, q.DB(), orgID, false)
+		if err != nil {
+			return EventOffers{}, err
+		}
 	}
 	return out, nil
 }
@@ -385,6 +392,7 @@ type FeedOffersBlock struct {
 	Currency      string
 	AgeGateMinAge *int32
 	Offers        []FeedOffer
+	Pricing       SalePricing
 }
 
 // FeedOffers reads, on q (the feed's pool, no locks), the offers an event
@@ -437,6 +445,12 @@ func FeedOffers(ctx context.Context, q *gen.Queries, orgID, eventID, channelID u
 			continue
 		}
 		out.Offers = append(out.Offers, FeedOffer{EventShopOfferRow: r, Product: p.ShopProductRow, Images: p.Images, Variants: vs})
+	}
+	if len(out.Offers) > 0 {
+		out.Pricing, err = salePricing(ctx, q.DB(), orgID, false)
+		if err != nil {
+			return FeedOffersBlock{}, false, err
+		}
 	}
 	return out, len(out.Offers) > 0, nil
 }

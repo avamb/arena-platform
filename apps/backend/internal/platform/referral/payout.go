@@ -66,6 +66,18 @@ func (s *Service) Payout(ctx context.Context, rewardID uuid.UUID) error {
 	if rw.State != StateDue {
 		return nil
 	}
+	// Not yet its time (a wait, or the pause after a failed try): a job that
+	// runs early, such as a fast worker retry, does nothing and spends no
+	// attempt. The sweep (requeueDue) queues the reward when the time comes.
+	if rw.NextAttemptAt != nil {
+		var early bool
+		if err := s.pool.QueryRow(ctx, `SELECT $1::timestamptz > now()`, *rw.NextAttemptAt).Scan(&early); err != nil {
+			return err
+		}
+		if early {
+			return nil
+		}
+	}
 	if rw.ReferrerShopOrderID != nil && rw.FriendShopOrderID != nil {
 		return s.payoutShop(ctx, rw)
 	}

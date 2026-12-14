@@ -91,6 +91,7 @@ export type ApiErrorStem =
   | "tierSoldOut"
   | "tierSeated"
   | "tierBelowUsed"
+  | "tierInUse"
   | "tierSaleWindow"
   | "promoNotApplicable"
   | "promoMinimum"
@@ -219,6 +220,9 @@ export type ApiErrorStem =
   | "shopVariantsInvalid"
   | "shopMediaInvalid"
   | "shopNotShippable"
+  | "shopRefundInProgress"
+  | "shopPartialRefundReview"
+  | "shopShippingRefunded"
   | "shopNotCancellable"
   | "shopNotRefundable"
   | "shopRefundAmount"
@@ -276,7 +280,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "network", "unauthorized", "forbidden", "stepUpRequired", "stepUpWrong", "notFound", "conflict", "invalid",
   "tooMany", "slow", "server", "generic", "sellerSiteOrder", "scannerMessageInvalid", "sessionChangeSite", "contactMissing",
   "changeMessageTooLong", "refundScanned", "refundInProgress", "refundNotRefundable", "refundNotSupported",
-  "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed",
+  "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed", "tierInUse",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
   "promoRateLimited", "promoDuplicate", "eventHasPaidOrders", "invitationTooMany", "invitationRecipient",
   "invitationAlreadyRevoked", "invitationScanned",
@@ -314,7 +318,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   // INV-06b: the CSV upload
   "batchTooBig", "batchCsvBroken", "batchEncoding", "batchEmptyFile", "batchHeader", "batchInvalid", "batchTimeout",
   // The shop (spec 47)
-  "shopStockChanged", "shopDuplicateSlug", "shopVariantsInvalid", "shopMediaInvalid", "shopNotShippable", "shopNotCancellable", "shopNotRefundable", "shopRefundAmount", "shopCurrency", "shopOperatorOnly",
+  "shopStockChanged", "shopDuplicateSlug", "shopVariantsInvalid", "shopMediaInvalid", "shopNotShippable", "shopRefundInProgress", "shopPartialRefundReview", "shopShippingRefunded", "shopNotCancellable", "shopNotRefundable", "shopRefundAmount", "shopCurrency", "shopOperatorOnly",
   "shopNothingToRefund", "shopOutOfStock", "shopOrderChanged", "shopOrderEmailUnavailable", "shopOrderNoBuyerEmail", "shopDuplicateDomain",
   "shopVariantsChanged", "shopSettingsChanged", "shopCurrencyLocked", "shopCurrencyUnsupported",
   // Spec 61: the shop as a paid module, the storefront switch
@@ -363,6 +367,7 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "tier.sold_out": "tierSoldOut",
   "tier.seated_category": "tierSeated",
   "tier.quantity_below_used": "tierBelowUsed",
+  "tier.in_use": "tierInUse",
   "tier.invalid_sale_window": "tierSaleWindow",
   "promo.not_applicable": "promoNotApplicable",
   "promo.minimum_not_reached": "promoMinimum",
@@ -555,6 +560,11 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "shop.order_not_shippable": "shopNotShippable",
   // A manual_review order whose payment is still unsettled (second audit pass, SB-01).
   "shop.payment_unconfirmed": "shopNotShippable",
+  // A refund of the order is not settled yet: the goods stay on the shelf.
+  "shop.refund_in_progress": "shopRefundInProgress",
+  // A parked order of which part of the money already went back: refund the rest or review it.
+  "shop.partial_refund_review": "shopPartialRefundReview",
+  "shop.shipping_refunded": "shopShippingRefunded",
   "shop.order_not_cancellable": "shopNotCancellable",
   "shop.order_not_refundable": "shopNotRefundable",
   "shop.nothing_to_refund": "shopNothingToRefund",

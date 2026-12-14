@@ -24,6 +24,11 @@ type OrderView struct {
 	// Events is the history of the delivery steps, oldest first. Only the
 	// single-order answers read it; a list leaves it nil.
 	Events []gen.ShopOrderEventRow
+	// RefundHold tells why a refund keeps the goods on the shelf
+	// ("" when none does):
+	// fulfil, handed_over and ship then answer 409. Only the single-order
+	// answers read it; a list leaves it "".
+	RefundHold string
 }
 
 func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (OrderView, error) {
@@ -35,7 +40,11 @@ func (s *Service) view(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) 
 	if err != nil {
 		return OrderView{}, err
 	}
-	v := OrderView{ShopOrderRow: o, Items: items, Events: events}
+	hold, err := refundHold(ctx, q, o)
+	if err != nil {
+		return OrderView{}, err
+	}
+	v := OrderView{ShopOrderRow: o, Items: items, Events: events, RefundHold: hold}
 	if o.PaymentIntentID != nil {
 		pi, err := q.GetPaymentIntentByID(ctx, *o.PaymentIntentID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -419,21 +428,16 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		if pi.State != "succeeded" {
 			return newErr(http.StatusConflict, "shop.order_not_refundable", "the payment of this order is "+pi.State+", not succeeded")
 		}
-		totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
+		remaining, err := RefundBalance(ctx, q, o, pi.ID, pi.Amount)
 		if err != nil {
 			return err
 		}
-		paymentLive, err := q.SumNonFailedRefundsByIntent(ctx, pi.ID)
-		if err != nil {
-			return err
-		}
-		remaining := shopRefundBalance(o.Total, totals.Live, pi.Amount, paymentLive)
 		amount, currency = remaining, o.Currency
 		if in.Amount != nil {
 			amount = *in.Amount
 		}
 		if remaining <= 0 {
-			return newErr(http.StatusConflict, "shop.nothing_to_refund", "the whole order has been refunded already")
+			return newErr(http.StatusConflict, "shop.nothing_to_refund", "No refundable amount remains on this order.")
 		}
 		if amount <= 0 || amount > remaining {
 			e := invalid("shop.invalid_refund_amount",
@@ -503,13 +507,52 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 	return RefundResult{Order: view, Refund: r, Replayed: replayed}, nil
 }
 
+// RefundBalance reads the remaining balance under the order's row lock and
+// the payment's refund lock. The amount is in the payment's minor units.
+func RefundBalance(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow, paymentID uuid.UUID, paymentAmount int64) (int64, error) {
+	if o.Origin != "shop" {
+		totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
+		if err != nil {
+			return 0, err
+		}
+		paymentLive, err := q.SumNonFailedRefundsByIntent(ctx, paymentID)
+		if err != nil {
+			return 0, err
+		}
+		orderTotal := o.Total
+		if deliveryWithheld(o) {
+			orderTotal -= o.ShippingFee
+		}
+		return shopRefundBalance(orderTotal, totals.Live, paymentAmount, paymentLive), nil
+	}
+
+	_, live, liveGoods, err := q.SumShopPaymentRefunds(ctx, paymentID)
+	if err != nil {
+		return 0, err
+	}
+	remaining := min(o.Total, paymentAmount) - live
+	if deliveryWithheld(o) {
+		remaining = min(remaining, o.Total-o.ShippingFee-liveGoods)
+	}
+	return max(remaining, 0), nil
+}
+
+// deliveryWithheld reports whether a refund of o keeps its delivery fee back:
+// only when the order was shipped (ShippedAt set) and charged a fee, whatever
+// its lines (a sale line or not). An order never shipped (paid with no stock,
+// cancelled before sending) refunds everything paid, delivery included, and
+// becomes refunded only when its whole total went back.
+func deliveryWithheld(o gen.ShopOrderRow) bool {
+	return o.ShippedAt != nil && o.ShippingFee > 0
+}
+
 func errKeyReused() *Error {
 	return newErr(http.StatusConflict, "shop.idempotency_key_reused",
 		"this Idempotency-Key was already used for a different refund request")
 }
 
 func shopRefundBalance(orderTotal, orderLive, paymentTotal, paymentLive int64) int64 {
-	return min(orderTotal-orderLive, paymentTotal-paymentLive)
+	return max(min(orderTotal-orderLive, paymentTotal-paymentLive), 0)
 }
 
 // SyncRefunds folds the order's succeeded refunds into it (see
@@ -562,6 +605,12 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	}
 	accepted := min(totals.Accepted, o.Total)
 	status := refundStatus(o, accepted, totals.Cashback)
+	if (status == StatusPartiallyRefunded || status == StatusManualReview) &&
+		deliveryWithheld(o) && accepted > 0 && accepted >= o.Total-o.ShippingFee {
+		// A shipped order refunded down to its delivery fee has given back
+		// all it can (see deliveryWithheld).
+		status = StatusRefunded
+	}
 	if accepted == o.RefundedMinor && status == o.Status {
 		return o, nil
 	}
@@ -603,6 +652,83 @@ func requireSucceededPayment(ctx context.Context, q *gen.Queries, o gen.ShopOrde
 	if state != "succeeded" {
 		return newErr(http.StatusConflict, "shop.payment_unconfirmed",
 			"the payment of this order is "+state+", not succeeded; settle the payment before shipping")
+	}
+	return nil
+}
+
+// Why a refund keeps an order's goods on the shelf (OrderView.RefundHold).
+const (
+	// RefundHoldInProgress: a refund of the goods is not settled yet; the
+	// money may still go back (409 shop.refund_in_progress).
+	RefundHoldInProgress = "in_progress"
+	// RefundHoldPartialRefund: the order is parked in manual_review and part
+	// of its money already went back; the operator refunds the rest or
+	// reviews the order (409 shop.partial_refund_review).
+	RefundHoldPartialRefund = "partial_refund"
+	RefundHoldShipping      = "shipping_refunded"
+)
+
+// refundHold tells why a refund of the order keeps its goods on the shelf, ""
+// when none does: RefundHoldInProgress for a refund of the goods that is not
+// settled yet (the money may still go back), RefundHoldPartialRefund for an
+// order parked in manual_review of which part of the money already went back
+// (a succeeded refund). A "Refer a friend" cashback never holds the goods. A
+// paid order can ship after a settled refund up to the goods value (SA-10).
+func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string, error) {
+	if o.PaymentIntentID == nil {
+		return "", nil
+	}
+	totals, err := q.SumShopOrderPaymentRefunds(ctx, o.ID)
+	if err != nil {
+		return "", err
+	}
+	if totals.Pending > 0 {
+		return RefundHoldInProgress, nil
+	}
+	// Read settled refunds directly, even before the order projection catches up.
+	if totals.Accepted > 0 && o.ShippedAt == nil && o.ShippingFee > 0 &&
+		o.Status != StatusRefunded && totals.Accepted > o.Total-o.ShippingFee {
+		return RefundHoldShipping, nil
+	}
+	if o.Status == StatusManualReview && totals.Accepted > 0 {
+		return RefundHoldPartialRefund, nil
+	}
+	return "", nil
+}
+
+// requireNoRefundHold returns 409 while refundHold names a reason. Call it under
+// the order's row lock, after the status checks of the action.
+//
+// Why the row lock is enough although not every refund writer takes it. The
+// shop's own refund (Refund, also behind resolve refund_and_cancel) takes the
+// payment's refund lock and then this row lock, so it is strictly before or
+// after the check. The flat POST /v1/refunds takes the same two locks for a
+// shop order. A refund made in the provider's dashboard
+// (refunds.RecordDashboardRefund) takes only the payment's refund lock. For
+// it: the count runs after this row lock is held and, under READ
+// COMMITTED, sees every refund committed before it started; a refund that
+// commits later is ordered after the goods left, the same as a refund asked
+// for a moment after the hand-over, which arena allows for a shipped order
+// anyway. A dashboard refund is money the provider already returned, which
+// no lock in arena could stop, and it arrives settled. The projection of
+// those refunds onto the order (ProjectPaymentTx) does take this row lock
+// after the payment lock, so the status and refunded_minor never race the
+// hand-over.
+func requireNoRefundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) error {
+	hold, err := refundHold(ctx, q, o)
+	if err != nil {
+		return err
+	}
+	switch hold {
+	case RefundHoldShipping:
+		return newErr(http.StatusConflict, "shop.shipping_refunded",
+			"the refund includes part of the shipping fee. Refund the balance before closing the order")
+	case RefundHoldInProgress:
+		return newErr(http.StatusConflict, "shop.refund_in_progress",
+			"a refund of this order is in progress; the goods stay on the shelf until the provider settles it")
+	case RefundHoldPartialRefund:
+		return newErr(http.StatusConflict, "shop.partial_refund_review",
+			"part of the money of this order already went back to the buyer; refund the rest or review the order before the goods leave")
 	}
 	return nil
 }

@@ -334,12 +334,14 @@ func TestBotE2E_Shop_OwnerWorksTheOrders(t *testing.T) {
 	if key2.Key == "" || key2.Key == key1.Key {
 		t.Fatalf("the second operation must have its own key: %q vs %q", key2.Key, key1.Key)
 	}
-	d.say("refund", "деньги вернулись: 34,50 EUR")
+	// The order was shipped above, so its delivery fee (5,00) stays with the
+	// shop: 45,00 - 5,00 - 10,50 = 29,50 is what is left to return.
+	d.say("refund", "деньги вернулись: 29,50 EUR")
 	keys, amounts = shopRefundRows(t, pool, f.orgID)
-	if len(keys) != 2 || amounts[1] != 3450 || keys[1] != key2.Key {
+	if len(keys) != 2 || amounts[1] != 2950 || keys[1] != key2.Key {
 		t.Fatalf("refund rows = %v %v", keys, amounts)
 	}
-	if status, refunded, _, _ := seed.orderStatus(t, pool, seed.paid); status != "refunded" || refunded != 4500 {
+	if status, refunded, _, _ := seed.orderStatus(t, pool, seed.paid); status != "refunded" || refunded != 4000 {
 		t.Fatalf("after the whole refund: %s, %d", status, refunded)
 	}
 	// nothing is left to refund: the card no longer offers it

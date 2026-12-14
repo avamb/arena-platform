@@ -75,7 +75,8 @@ func buildPublicShopOffers(block shop.FeedOffersBlock, sessions []feedShopSessio
 			if a <= 0 {
 				continue
 			}
-			item.Variants = append(item.Variants, publicShopOfferVariant{ID: v.ID.String(), Title: v.Title, PriceMinor: v.PriceMinor, Available: a})
+			price := shop.PriceAt(v, block.Pricing.Sales, block.Pricing.ServerNow)
+			item.Variants = append(item.Variants, publicShopOfferVariant{ID: v.ID.String(), Title: v.Title, PriceMinor: price.PriceMinor, Available: a})
 		}
 		for _, s := range sessions {
 			until := shop.OfferOrderUntil(s.StartAt, o.CutoffMinutes)

@@ -818,6 +818,84 @@ const (
 	Soon    SetSessionSalesStateRequestState = "soon"
 )
 
+// Defines values for ShopPublicSaleStatus.
+const (
+	ShopPublicSaleStatusActive   ShopPublicSaleStatus = "active"
+	ShopPublicSaleStatusEnded    ShopPublicSaleStatus = "ended"
+	ShopPublicSaleStatusUpcoming ShopPublicSaleStatus = "upcoming"
+)
+
+// Defines values for ShopSaleDiscountKind.
+const (
+	ShopSaleDiscountKindFixedPrice ShopSaleDiscountKind = "fixed_price"
+	ShopSaleDiscountKindPercent    ShopSaleDiscountKind = "percent"
+)
+
+// Defines values for ShopSaleScope.
+const (
+	ShopSaleScopeAll      ShopSaleScope = "all"
+	ShopSaleScopeSelected ShopSaleScope = "selected"
+)
+
+// Defines values for ShopSaleState.
+const (
+	ShopSaleStateDraft     ShopSaleState = "draft"
+	ShopSaleStatePublished ShopSaleState = "published"
+	ShopSaleStateStopped   ShopSaleState = "stopped"
+)
+
+// Defines values for ShopSaleStatus.
+const (
+	ShopSaleStatusActive   ShopSaleStatus = "active"
+	ShopSaleStatusDraft    ShopSaleStatus = "draft"
+	ShopSaleStatusEnded    ShopSaleStatus = "ended"
+	ShopSaleStatusStopped  ShopSaleStatus = "stopped"
+	ShopSaleStatusUpcoming ShopSaleStatus = "upcoming"
+)
+
+// Defines values for ShopSaleCreateDiscountKind.
+const (
+	ShopSaleCreateDiscountKindFixedPrice ShopSaleCreateDiscountKind = "fixed_price"
+	ShopSaleCreateDiscountKindPercent    ShopSaleCreateDiscountKind = "percent"
+)
+
+// Defines values for ShopSaleCreateScope.
+const (
+	ShopSaleCreateScopeAll      ShopSaleCreateScope = "all"
+	ShopSaleCreateScopeSelected ShopSaleCreateScope = "selected"
+)
+
+// Defines values for ShopSaleFieldsDiscountKind.
+const (
+	ShopSaleFieldsDiscountKindFixedPrice ShopSaleFieldsDiscountKind = "fixed_price"
+	ShopSaleFieldsDiscountKindPercent    ShopSaleFieldsDiscountKind = "percent"
+)
+
+// Defines values for ShopSaleFieldsScope.
+const (
+	ShopSaleFieldsScopeAll      ShopSaleFieldsScope = "all"
+	ShopSaleFieldsScopeSelected ShopSaleFieldsScope = "selected"
+)
+
+// Defines values for ShopSalePatchDiscountKind.
+const (
+	ShopSalePatchDiscountKindFixedPrice ShopSalePatchDiscountKind = "fixed_price"
+	ShopSalePatchDiscountKindPercent    ShopSalePatchDiscountKind = "percent"
+)
+
+// Defines values for ShopSalePatchScope.
+const (
+	ShopSalePatchScopeAll      ShopSalePatchScope = "all"
+	ShopSalePatchScopeSelected ShopSalePatchScope = "selected"
+)
+
+// Defines values for ShopSalePreviewLineWarnings.
+const (
+	FixedPriceNotLower ShopSalePreviewLineWarnings = "fixed_price_not_lower"
+	Overlap            ShopSalePreviewLineWarnings = "overlap"
+	ProductInactive    ShopSalePreviewLineWarnings = "product_inactive"
+)
+
 // Defines values for SiteTrackRequestEvent.
 const (
 	CheckoutOpen        SiteTrackRequestEvent = "checkout_open"
@@ -1027,6 +1105,15 @@ const (
 	GetSessionMACSExportParamsTicketsAll     GetSessionMACSExportParamsTickets = "all"
 	GetSessionMACSExportParamsTicketsRevoked GetSessionMACSExportParamsTickets = "revoked"
 	GetSessionMACSExportParamsTicketsValid   GetSessionMACSExportParamsTickets = "valid"
+)
+
+// Defines values for ListShopSalesParamsStatus.
+const (
+	ShopSaleFilterActive   ListShopSalesParamsStatus = "active"
+	ShopSaleFilterDraft    ListShopSalesParamsStatus = "draft"
+	ShopSaleFilterEnded    ListShopSalesParamsStatus = "ended"
+	ShopSaleFilterStopped  ListShopSalesParamsStatus = "stopped"
+	ShopSaleFilterUpcoming ListShopSalesParamsStatus = "upcoming"
 )
 
 // Defines values for ResolveReconciliationExceptionJSONBodyResolution.
@@ -5320,7 +5407,7 @@ type BotShopDeliveryAnswer struct {
 	// OrderNumber The order number.
 	OrderNumber int64 `json:"order_number"`
 
-	// Outcome `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step) or `closed` (refunded or cancelled: do not ship, the card has no buttons).
+	// Outcome `applied` (the step was set), `unchanged` (it already was), `stale` (somebody moved the order on: the card shows the current step), `closed` (refunded or cancelled: do not ship, the card has no buttons) or `refund_hold` (a refund keeps the goods on the shelf: a refund in progress, a refund covering part of shipping, or part of the money of an order waiting for a check already went back; do not ship, nothing changed).
 	Outcome string `json:"outcome"`
 }
 
@@ -13601,7 +13688,7 @@ type OnboardingApproveResponse struct {
 	// OrgSlug Its public slug.
 	OrgSlug string `json:"org_slug"`
 
-	// OwnerCreated True when a new account was created and a set-password e-mail queued.
+	// OwnerCreated True when a set-password e-mail was queued for the owner: a new account was created, or an existing account that was never used (unconfirmed e-mail, no membership, no Telegram link) got a new random password.
 	OwnerCreated bool `json:"owner_created"`
 
 	// OwnerId The owner user.
@@ -22944,6 +23031,9 @@ type ShopCheckoutRequest struct {
 	// DeliveryNote Comment for the delivery, up to 2000 characters.
 	DeliveryNote *string `json:"delivery_note,omitempty"`
 
+	// ExpectedSubtotalMinor Product subtotal the buyer confirmed in minor units, before the friend discount and delivery. A mismatch returns 409 and no order.
+	ExpectedSubtotalMinor *int64 `json:"expected_subtotal_minor,omitempty"`
+
 	// Items The cart, 1-50 lines.
 	Items []ShopCheckoutLine `json:"items"`
 
@@ -23168,6 +23258,9 @@ type ShopOrder struct {
 
 	// Payment The payment, or null when the order has none.
 	Payment *ShopOrderPayment `json:"payment"`
+
+	// RefundHold Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund can ship up to and including the goods value. `shipping_refunded`: before first shipment with a positive shipping fee, succeeded refunds exceed total minus shipping fee. These actions return 409 `shop.shipping_refunded`. Refund the balance. Only the answers about one order carry it; the list leaves it out.
+	RefundHold *string `json:"refund_hold,omitempty"`
 
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
 	RefundedMinor int64 `json:"refunded_minor"`
@@ -23544,6 +23637,9 @@ type ShopProductPatchRequest struct {
 
 // ShopPublicCatalog A storefront's catalog.
 type ShopPublicCatalog struct {
+	// NextPriceChangeAt The next scheduled start or end of a published sale, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
+
 	// Org The organization.
 	Org ShopPublicOrg `json:"org"`
 
@@ -23552,6 +23648,12 @@ type ShopPublicCatalog struct {
 
 	// Products Active products in display order.
 	Products []ShopPublicProduct `json:"products"`
+
+	// SaleAnnouncement Active countdown sale ending first, or null when the normal announcement applies.
+	SaleAnnouncement *ShopPublicSaleAnnouncement `json:"sale_announcement"`
+
+	// ServerNow Server time used to price all products in this catalog.
+	ServerNow *time.Time `json:"server_now,omitempty"`
 
 	// Settings Public settings.
 	Settings ShopPublicSettings `json:"settings"`
@@ -23613,8 +23715,62 @@ type ShopPublicProductResponse struct {
 	// Currency ISO 4217 code of the prices.
 	Currency string `json:"currency"`
 
+	// NextPriceChangeAt The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
+
 	// Product The product.
 	Product ShopPublicProduct `json:"product"`
+
+	// ServerNow Server time used to price this product.
+	ServerNow *time.Time `json:"server_now,omitempty"`
+}
+
+// ShopPublicSale The public sale page, which shows storefront prices.
+type ShopPublicSale struct {
+	// BodyHtml Public page text in sanitized HTML.
+	BodyHtml string `json:"body_html"`
+
+	// Currency ISO 4217 code of the prices.
+	Currency string `json:"currency"`
+
+	// EndsAt Scheduled end of the sale.
+	EndsAt time.Time `json:"ends_at"`
+
+	// ImageUrl Page image address, or null.
+	ImageUrl *string `json:"image_url"`
+
+	// NextPriceChangeAt The next scheduled start or end of a published sale in this storefront, or null if none is scheduled.
+	NextPriceChangeAt *time.Time `json:"next_price_change_at"`
+
+	// Products Active products and variants selected for this sale.
+	Products []ShopPublicProduct `json:"products"`
+
+	// ServerNow Server time used to price the selected variants.
+	ServerNow time.Time `json:"server_now"`
+
+	// ShowCountdown Whether to show the buyer a countdown.
+	ShowCountdown bool `json:"show_countdown"`
+
+	// StartsAt First instant of the sale.
+	StartsAt time.Time `json:"starts_at"`
+
+	// Status Public sale status. A stopped sale appears as ended.
+	Status ShopPublicSaleStatus `json:"status"`
+
+	// Title Public page title.
+	Title string `json:"title"`
+}
+
+// ShopPublicSaleStatus Public sale status. A stopped sale appears as ended.
+type ShopPublicSaleStatus string
+
+// ShopPublicSaleAnnouncement An active sale shown in the storefront announcement bar.
+type ShopPublicSaleAnnouncement struct {
+	// EndsAt First instant after the sale.
+	EndsAt time.Time `json:"ends_at"`
+
+	// Title Public label for the sale. An empty label uses the storefront's default.
+	Title string `json:"title"`
 }
 
 // ShopPublicSettings What the storefront needs of the shop settings.
@@ -23664,7 +23820,7 @@ type ShopPublicVariant struct {
 	// Available How many units a buyer can put in a cart, the real stock capped at the shop's `max_line_qty` (the exact shelf is never shown; an untracked variant reports the cap). Null only when the shop has no line limit and the variant does not track stock. The article number is not published.
 	Available *int `json:"available"`
 
-	// CompareAtMinor Former price, or null.
+	// CompareAtMinor The ordinary price during a sale, or the shop's existing former price outside a sale.
 	CompareAtMinor *int64 `json:"compare_at_minor"`
 
 	// Id The variant (what checkout takes as `variant_id`).
@@ -23682,11 +23838,29 @@ type ShopPublicVariant struct {
 	// Option3 Third option value.
 	Option3 *string `json:"option3"`
 
-	// PriceMinor Price, minor units.
+	// PriceMinor Current price in minor units, including any sale.
 	PriceMinor int64 `json:"price_minor"`
+
+	// Sale The sale that set this price, or null.
+	Sale *ShopPublicVariantSale `json:"sale"`
 
 	// Title Variant title.
 	Title string `json:"title"`
+}
+
+// ShopPublicVariantSale Information about the sale that set the current price of the variant.
+type ShopPublicVariantSale struct {
+	// Badge Short text for the price badge.
+	Badge string `json:"badge"`
+
+	// EndsAt First instant after the sale.
+	EndsAt time.Time `json:"ends_at"`
+
+	// SaleId Sale identifier.
+	SaleId openapi_types.UUID `json:"sale_id"`
+
+	// ShowCountdown Whether to show the buyer a countdown.
+	ShowCountdown bool `json:"show_countdown"`
 }
 
 // ShopRefund A refund of a shop order's payment.
@@ -23770,6 +23944,306 @@ type ShopResolveResponse struct {
 	Replayed bool `json:"replayed"`
 }
 
+// ShopSale defines model for ShopSale.
+type ShopSale struct {
+	// BadgeText Optional short label for the price badge. An empty string uses the default label.
+	BadgeText *string `json:"badge_text,omitempty"`
+
+	// CreatedAt When the sale was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// CreatedBy User who created the sale, when available.
+	CreatedBy *openapi_types.UUID `json:"created_by"`
+
+	// DiscountKind How the sale sets the price.
+	DiscountKind *ShopSaleDiscountKind `json:"discount_kind,omitempty"`
+
+	// EndsAt First instant after the sale. Set it within 90 days of the start. Null in an undated copy.
+	EndsAt *time.Time `json:"ends_at"`
+
+	// Id Sale identifier.
+	Id openapi_types.UUID `json:"id"`
+
+	// Items Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products.
+	Items *[]ShopSaleItem `json:"items,omitempty"`
+
+	// OrgId The organization that owns the sale.
+	OrgId openapi_types.UUID `json:"org_id"`
+
+	// PageBody Public page text in sanitized rich-text HTML.
+	PageBody *string `json:"page_body,omitempty"`
+
+	// PageImageMediaId Shop image from this organization, or null.
+	PageImageMediaId *openapi_types.UUID `json:"page_image_media_id"`
+
+	// PageSlug Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page.
+	PageSlug *string `json:"page_slug"`
+
+	// PageTitle Public page title. An empty string uses the sale name.
+	PageTitle *string `json:"page_title,omitempty"`
+
+	// Percent Percentage to take off. Send null for a fixed-price sale.
+	Percent *int `json:"percent"`
+
+	// Scope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+	Scope *ShopSaleScope `json:"scope,omitempty"`
+
+	// ShowCountdown Whether to show a countdown on the storefront. Enabled by default on a new sale.
+	ShowCountdown *bool `json:"show_countdown,omitempty"`
+
+	// StartsAt First instant of the sale. Null in an undated copy.
+	StartsAt *time.Time `json:"starts_at"`
+
+	// State Stored sale state.
+	State ShopSaleState `json:"state"`
+
+	// Status Sale status at the current database time.
+	Status ShopSaleStatus `json:"status"`
+
+	// StoppedAt When the organizer stopped the sale, or null.
+	StoppedAt *time.Time `json:"stopped_at"`
+
+	// Title Sale name for the organizer.
+	Title *string `json:"title,omitempty"`
+
+	// UpdatedAt When the sale was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// Version Current sale version. A different version returns 409.
+	Version int `json:"version"`
+}
+
+// ShopSaleDiscountKind How the sale sets the price.
+type ShopSaleDiscountKind string
+
+// ShopSaleScope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+type ShopSaleScope string
+
+// ShopSaleState Stored sale state.
+type ShopSaleState string
+
+// ShopSaleStatus Sale status at the current database time.
+type ShopSaleStatus string
+
+// ShopSaleConfirmation Explicit acknowledgement of a sale change that requires confirmation.
+type ShopSaleConfirmation struct {
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+}
+
+// ShopSaleCreate defines model for ShopSaleCreate.
+type ShopSaleCreate struct {
+	// BadgeText Optional short label for the price badge. An empty string uses the default label.
+	BadgeText *string `json:"badge_text,omitempty"`
+
+	// DiscountKind How the sale sets the price.
+	DiscountKind ShopSaleCreateDiscountKind `json:"discount_kind"`
+
+	// EndsAt First instant after the sale. Set it within 90 days of the start.
+	EndsAt time.Time `json:"ends_at"`
+
+	// Items Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products.
+	Items *[]ShopSaleItem `json:"items,omitempty"`
+
+	// PageBody Public page text in sanitized rich-text HTML.
+	PageBody *string `json:"page_body,omitempty"`
+
+	// PageImageMediaId Shop image from this organization, or null.
+	PageImageMediaId *openapi_types.UUID `json:"page_image_media_id"`
+
+	// PageSlug Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page.
+	PageSlug *string `json:"page_slug"`
+
+	// PageTitle Public page title. An empty string uses the sale name.
+	PageTitle *string `json:"page_title,omitempty"`
+
+	// Percent Percentage to take off. Send null for a fixed-price sale.
+	Percent *int `json:"percent"`
+
+	// Scope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+	Scope ShopSaleCreateScope `json:"scope"`
+
+	// ShowCountdown Whether to show a countdown on the storefront. Enabled by default on a new sale.
+	ShowCountdown *bool `json:"show_countdown,omitempty"`
+
+	// StartsAt First instant of the sale.
+	StartsAt time.Time `json:"starts_at"`
+
+	// Title Sale name for the organizer.
+	Title string `json:"title"`
+}
+
+// ShopSaleCreateDiscountKind How the sale sets the price.
+type ShopSaleCreateDiscountKind string
+
+// ShopSaleCreateScope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+type ShopSaleCreateScope string
+
+// ShopSaleFields Fields the organizer can set for a sale.
+type ShopSaleFields struct {
+	// BadgeText Optional short label for the price badge. An empty string uses the default label.
+	BadgeText *string `json:"badge_text,omitempty"`
+
+	// DiscountKind How the sale sets the price.
+	DiscountKind *ShopSaleFieldsDiscountKind `json:"discount_kind,omitempty"`
+
+	// EndsAt First instant after the sale. Set it within 90 days of the start. Null in an undated copy.
+	EndsAt *time.Time `json:"ends_at"`
+
+	// Items Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products.
+	Items *[]ShopSaleItem `json:"items,omitempty"`
+
+	// PageBody Public page text in sanitized rich-text HTML.
+	PageBody *string `json:"page_body,omitempty"`
+
+	// PageImageMediaId Shop image from this organization, or null.
+	PageImageMediaId *openapi_types.UUID `json:"page_image_media_id"`
+
+	// PageSlug Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page.
+	PageSlug *string `json:"page_slug"`
+
+	// PageTitle Public page title. An empty string uses the sale name.
+	PageTitle *string `json:"page_title,omitempty"`
+
+	// Percent Percentage to take off. Send null for a fixed-price sale.
+	Percent *int `json:"percent"`
+
+	// Scope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+	Scope *ShopSaleFieldsScope `json:"scope,omitempty"`
+
+	// ShowCountdown Whether to show a countdown on the storefront. Enabled by default on a new sale.
+	ShowCountdown *bool `json:"show_countdown,omitempty"`
+
+	// StartsAt First instant of the sale. Null in an undated copy.
+	StartsAt *time.Time `json:"starts_at"`
+
+	// Title Sale name for the organizer.
+	Title *string `json:"title,omitempty"`
+}
+
+// ShopSaleFieldsDiscountKind How the sale sets the price.
+type ShopSaleFieldsDiscountKind string
+
+// ShopSaleFieldsScope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+type ShopSaleFieldsScope string
+
+// ShopSaleItem A selected product or priced variant in a sale.
+type ShopSaleItem struct {
+	// PriceMinor Fixed price in minor units. Omit it or send null for a percentage sale.
+	PriceMinor *int64 `json:"price_minor"`
+
+	// ProductId Product in this shop.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// VariantId Variant for a fixed-price sale. Omit it or send null for a percentage sale.
+	VariantId *openapi_types.UUID `json:"variant_id"`
+}
+
+// ShopSalePatch defines model for ShopSalePatch.
+type ShopSalePatch struct {
+	// BadgeText Optional short label for the price badge. An empty string uses the default label.
+	BadgeText *string `json:"badge_text,omitempty"`
+
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+
+	// DiscountKind How the sale sets the price.
+	DiscountKind *ShopSalePatchDiscountKind `json:"discount_kind,omitempty"`
+
+	// EndsAt First instant after the sale. Set it within 90 days of the start. Null in an undated copy.
+	EndsAt *time.Time `json:"ends_at"`
+
+	// Items Selected products for a percentage sale, or selected variants and prices for a fixed-price sale. Empty for all products.
+	Items *[]ShopSaleItem `json:"items,omitempty"`
+
+	// PageBody Public page text in sanitized rich-text HTML.
+	PageBody *string `json:"page_body,omitempty"`
+
+	// PageImageMediaId Shop image from this organization, or null.
+	PageImageMediaId *openapi_types.UUID `json:"page_image_media_id"`
+
+	// PageSlug Public page address normalized to lowercase. It cannot contain spaces, slashes, question marks or hash signs. Null disables the page.
+	PageSlug *string `json:"page_slug"`
+
+	// PageTitle Public page title. An empty string uses the sale name.
+	PageTitle *string `json:"page_title,omitempty"`
+
+	// Percent Percentage to take off. Send null for a fixed-price sale.
+	Percent *int `json:"percent"`
+
+	// Scope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+	Scope *ShopSalePatchScope `json:"scope,omitempty"`
+
+	// ShowCountdown Whether to show a countdown on the storefront. Enabled by default on a new sale.
+	ShowCountdown *bool `json:"show_countdown,omitempty"`
+
+	// StartsAt First instant of the sale. Null in an undated copy.
+	StartsAt *time.Time `json:"starts_at"`
+
+	// Title Sale name for the organizer.
+	Title *string `json:"title,omitempty"`
+
+	// Version Current sale version. A different version returns 409.
+	Version int `json:"version"`
+}
+
+// ShopSalePatchDiscountKind How the sale sets the price.
+type ShopSalePatchDiscountKind string
+
+// ShopSalePatchScope All active products or only the selected products and variants. A fixed-price sale requires a selection.
+type ShopSalePatchScope string
+
+// ShopSalePreview Preview of the selected variants.
+type ShopSalePreview struct {
+	// Items Variant prices and warnings.
+	Items []ShopSalePreviewLine `json:"items"`
+}
+
+// ShopSalePreviewLine Price preview for one selected variant.
+type ShopSalePreviewLine struct {
+	// PriceMinor Price in minor units if this sale applies.
+	PriceMinor int64 `json:"price_minor"`
+
+	// ProductId Product identifier.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// RegularPriceMinor Ordinary price in minor units.
+	RegularPriceMinor int64 `json:"regular_price_minor"`
+
+	// VariantId Variant identifier.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// Warnings Inactive product, fixed price at or above the ordinary price, or another sale covering this variant during the same period.
+	Warnings []ShopSalePreviewLineWarnings `json:"warnings"`
+}
+
+// ShopSalePreviewLineWarnings defines model for ShopSalePreviewLine.Warnings.
+type ShopSalePreviewLineWarnings string
+
+// ShopSalePublish defines model for ShopSalePublish.
+type ShopSalePublish struct {
+	// Confirm Set true to confirm a discount above 50 percent or to extend an active sale, expand its scope, or increase its percentage.
+	Confirm *bool `json:"confirm,omitempty"`
+
+	// Version Current sale version. A different version returns 409.
+	Version int `json:"version"`
+}
+
+// ShopSaleVersion The version the organizer loaded.
+type ShopSaleVersion struct {
+	// Version Current sale version. A different version returns 409.
+	Version int `json:"version"`
+}
+
+// ShopSalesList Shop sales that match the requested status, newest first.
+type ShopSalesList struct {
+	// Items Sales in the list.
+	Items []ShopSale `json:"items"`
+
+	// ServerNow Server time used to compute each status.
+	ServerNow time.Time `json:"server_now"`
+}
+
 // ShopSettings The shop settings of an organization (migration 0172). Money in minor units of `currency`.
 type ShopSettings struct {
 	// AgeGateMinAge Minimum buyer age the storefront asks to confirm, or null for no age gate.
@@ -23843,6 +24317,9 @@ type ShopSettings struct {
 	// ShopName The shop's own name, printed by the storefront and in the header and the From display name of the shop letters; null means the organization's name.
 	ShopName *string `json:"shop_name"`
 
+	// Timezone The IANA time zone for sale scheduling. Before the first save it follows the shop country, with UTC as the fallback.
+	Timezone *string `json:"timezone,omitempty"`
+
 	// UpdatedAt When the settings were last saved; null when never.
 	UpdatedAt *time.Time `json:"updated_at"`
 }
@@ -23896,6 +24373,9 @@ type ShopSettingsUpdateRequest struct {
 
 	// ShopName The shop's own name, up to 100 characters; absent or null keeps it, an empty string clears it (the organization's name again).
 	ShopName *string `json:"shop_name"`
+
+	// Timezone IANA time zone for sale scheduling. Omit it or send null to keep the current time zone.
+	Timezone *string `json:"timezone"`
 }
 
 // ShopShipRequest Shipping details (the body may be empty).
@@ -25369,6 +25849,9 @@ type TicketTierItemPricingMode string
 
 // TicketTierListResponse List-ticket-tiers response envelope.
 type TicketTierListResponse struct {
+	// ChainReadOk Whether the server read the session's category chain links successfully.
+	ChainReadOk *bool `json:"chain_read_ok,omitempty"`
+
 	// Tiers Ticket tiers for the session, ordered by sort_order.
 	Tiers []TicketTierItem `json:"tiers"`
 }
@@ -28560,6 +29043,12 @@ type GetSessionMACSExportParamsDownload string
 // GetSessionMACSExportParamsTickets defines parameters for GetSessionMACSExport.
 type GetSessionMACSExportParamsTickets string
 
+// DeleteTicketTierParams defines parameters for DeleteTicketTier.
+type DeleteTicketTierParams struct {
+	// EmptyOnly Require the category to have no places and no incoming or outgoing category chain link.
+	EmptyOnly *bool `form:"empty_only,omitempty" json:"empty_only,omitempty"`
+}
+
 // ReplaceEventShopOffersParams defines parameters for ReplaceEventShopOffers.
 type ReplaceEventShopOffersParams struct {
 	// IfMatch The `version` (or `ETag`) of the list the editor loaded. Required unless the body carries `version`.
@@ -29135,6 +29624,15 @@ type GetV1OrganizationsOrgIdShopReferralRewardsParams struct {
 	// Cursor The `next_cursor` of the previous page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
+
+// ListShopSalesParams defines parameters for ListShopSales.
+type ListShopSalesParams struct {
+	// Status Filter by the status at the current database time.
+	Status *ListShopSalesParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListShopSalesParamsStatus defines parameters for ListShopSales.
+type ListShopSalesParamsStatus string
 
 // GetV1OrganizationsOrgIdSummaryParams defines parameters for GetV1OrganizationsOrgIdSummary.
 type GetV1OrganizationsOrgIdSummaryParams struct {
@@ -30314,6 +30812,15 @@ type ReplaceShopProductVariantsJSONRequestBody = ShopVariantsReplaceRequest
 
 // PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody defines body for PutV1OrganizationsOrgIdShopReferralProgram for application/json ContentType.
 type PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody = ReferralProgramRequest
+
+// CreateShopSaleJSONRequestBody defines body for CreateShopSale for application/json ContentType.
+type CreateShopSaleJSONRequestBody = ShopSaleCreate
+
+// UpdateShopSaleJSONRequestBody defines body for UpdateShopSale for application/json ContentType.
+type UpdateShopSaleJSONRequestBody = ShopSalePatch
+
+// PublishShopSaleJSONRequestBody defines body for PublishShopSale for application/json ContentType.
+type PublishShopSaleJSONRequestBody = ShopSalePublish
 
 // PutShopSettingsJSONRequestBody defines body for PutShopSettings for application/json ContentType.
 type PutShopSettingsJSONRequestBody = ShopSettingsUpdateRequest
