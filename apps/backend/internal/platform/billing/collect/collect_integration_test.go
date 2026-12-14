@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,6 +144,8 @@ func (f *fixture) cleanup() {
 	exec(`DELETE FROM session_changes WHERE org_id = $1`, f.orgID)
 	exec(`UPDATE tickets SET refund_id = NULL WHERE session_id = $1`, f.sessionID)
 	exec(`DELETE FROM refunds WHERE org_id = $1`, f.orgID)
+	exec(`DELETE FROM shop_orders WHERE org_id = $1`, f.orgID)
+	exec(`DELETE FROM payment_intents WHERE org_id = $1`, f.orgID)
 	exec(`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID)
 	exec(`UPDATE tickets SET order_id = NULL WHERE session_id = $1`, f.sessionID)
 	exec(`DELETE FROM tickets WHERE session_id = $1`, f.sessionID)
@@ -271,6 +274,38 @@ func pass(t *testing.T, c *collect.Collector) int {
 		n += r.Inserted
 	}
 	return n
+}
+
+func TestBillingTicketSoldSharedCart(t *testing.T) {
+	f := newFixture(t, "CZ")
+	at := time.Now().UTC().Add(-time.Hour)
+	pi := gen.PaymentIntentRow{ID: uuid.New(), Amount: 3500, ShopAmount: 2000}
+	order, items, tickets := f.paidOrder("public_feed", "EUR", at, line{1500, false})
+	shop, refund := uuid.New(), uuid.New()
+	f.must(`INSERT INTO payment_intents (id, org_id, checkout_session_id, provider, amount, shop_amount, currency, state)
+		SELECT $1, org_id, checkout_session_id, 'allpay', $2, $3, currency, 'succeeded' FROM orders WHERE id = $4`,
+		pi.ID, pi.Amount, pi.ShopAmount, order)
+	f.must(`INSERT INTO shop_orders (id, org_id, order_token, status, origin, delivery_kind, checkout_session_id,
+		pickup_session_id, currency, subtotal, total, payment_intent_id, paid_at)
+		SELECT $1, org_id, $2, 'paid', 'ticket_cart', 'pickup', checkout_session_id, session_id, currency,
+		$3, $3, $4, paid_at FROM orders WHERE id = $5`, shop, strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", ""), pi.ShopAmount, pi.ID, order)
+	f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, shop_order_id, succeeded_at)
+		VALUES ($1, $2, $3, $4, 'EUR', 'succeeded', $5, $6)`, uuid.New(), f.orgID, pi.ID, pi.ShopAmount, shop, at.Add(time.Minute))
+	f.must(`INSERT INTO refunds (id, org_id, payment_intent_id, amount, currency, state, order_id, ticket_id, succeeded_at)
+		VALUES ($1, $2, $3, $4, 'EUR', 'succeeded', $5, $6, $7)`, refund, f.orgID, pi.ID, pi.TicketAmount(), order, tickets[0], at.Add(2*time.Minute))
+	c := collect.New(scopedStore{gen.New(f.pool), f.orgID}, collect.Options{
+		Since: at.Add(-time.Hour), CursorPrefix: f.prefix, BatchSize: 1,
+	})
+	pass(t, c)
+	if got := f.events("ticket_sold"); len(got) != 1 || got[0].SubjectID != items[0] || got[0].Unit == nil || *got[0].Unit != pi.TicketAmount() {
+		t.Fatalf("ticket sales = %+v", got)
+	}
+	if got := f.events("ticket_refunded"); len(got) != 1 || got[0].SubjectID != refund || got[0].Attrs["refund_amount_minor"] != float64(pi.TicketAmount()) {
+		t.Fatalf("ticket refunds = %+v", got)
+	}
+	if n := pass(t, c); n != 0 {
+		t.Fatalf("second pass inserted %d events", n)
+	}
 }
 
 // A paid order becomes one ticket_sold event per ticket line after ONE pass;

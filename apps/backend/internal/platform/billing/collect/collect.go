@@ -61,6 +61,7 @@ const (
 // Store is the query set the collector needs. *gen.Queries satisfies it; the
 // collector never opens a transaction.
 type Store interface {
+	DB() gen.DBTX
 	billing.AccountQueries
 	billing.TermsQueries
 
@@ -143,6 +144,9 @@ func (c *Collector) sources() []source {
 	s := c.store
 	return []source{
 		{"ticket_sold", func(ctx context.Context, at time.Time, id uuid.UUID, n int32) ([]gen.CollectCandidate, error) {
+			// Ticket lines already split TicketAmount() by item, including
+			// discounts and charges. A linked shop order stays on the same
+			// monthly module tariff as a storefront order.
 			return s.ListCollectOrderItems(ctx, at, id, n, false)
 		}},
 		{"order_complimentary", func(ctx context.Context, at time.Time, id uuid.UUID, n int32) ([]gen.CollectCandidate, error) {
@@ -238,7 +242,19 @@ func (c *Collector) runSource(ctx context.Context, src source, runStart time.Tim
 		if err != nil {
 			return res, fmt.Errorf("read page: %w", err)
 		}
+		var shop map[uuid.UUID]bool
+		if src.name == "ticket_refunded" && len(page) > 0 {
+			shop, err = shopRefunds(ctx, c.store.DB(), page)
+			if err != nil {
+				return res, fmt.Errorf("identify shop refunds: %w", err)
+			}
+		}
 		for _, cand := range page {
+			// Even a full page of shop refunds must advance the cursor.
+			afterAt, afterID = cand.OccurredAt, cand.SubjectID
+			if shop[cand.SubjectID] {
+				continue
+			}
 			inserted, err := c.write(ctx, cand, label, cache)
 			if err != nil {
 				// What earlier pages and rows achieved is kept: the cursor
@@ -254,7 +270,6 @@ func (c *Collector) runSource(ctx context.Context, src source, runStart time.Tim
 			if inserted {
 				res.Inserted++
 			}
-			afterAt, afterID = cand.OccurredAt, cand.SubjectID
 		}
 		if len(page) > 0 {
 			// the page was written completely: remember it
@@ -357,6 +372,29 @@ func (c *Collector) write(ctx context.Context, cand gen.CollectCandidate, source
 
 	_, inserted, err := c.store.InsertBillableEvent(ctx, p)
 	return inserted, err
+}
+
+// A payment can cover both kinds of order. Only the refund's own
+// allocation determines whether it belongs in the ticket journal.
+func shopRefunds(ctx context.Context, db gen.DBTX, page []gen.CollectCandidate) (map[uuid.UUID]bool, error) {
+	ids := make([]uuid.UUID, len(page))
+	for i, row := range page {
+		ids[i] = row.SubjectID
+	}
+	rows, err := db.Query(ctx, `SELECT id FROM refunds WHERE id = ANY($1::uuid[]) AND shop_order_id IS NOT NULL`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	shop := make(map[uuid.UUID]bool)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		shop[id] = true
+	}
+	return shop, rows.Err()
 }
 
 // isTermsDataError tells "this account has no usable conditions at that date"
