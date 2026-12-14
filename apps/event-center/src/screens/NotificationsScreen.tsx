@@ -29,8 +29,8 @@ function Shortages({ orgId, canDecide }: { orgId: string; canDecide: boolean }) 
   if (query.isError) return <ErrorBox error={query.error} onRetry={() => void query.refetch()} />;
   if (!orders.length && !query.hasNextPage && !last) return null;
   return <section>
-    <h2>{locale === "ru" ? "Не хватило товара после оплаты" : t("shop.order.review.reason.late_payment_no_stock")}</h2>
-    {locale === "ru" && <details><summary>Что здесь?</summary>Здесь собраны заказы, по которым нужно решить, сможете ли вы выдать товар. Откройте заказ, чтобы проверить состав.</details>}
+    <h2>{t("shop.shortage.title")}</h2>
+    <details><summary>{t("screenHelp.link")}</summary>{t("shop.shortage.listHelp")}</details>
     {last && <p role="status">{shopOrderNumber(last.number)} · <ShopOrderStatusBadge status={last.status} shippedAt={last.shipped_at} /></p>}
     {orders.map(order => <article key={order.id}>
       <Link to="/o/$orgId/shop/orders/$orderId" params={{ orgId, orderId: order.id }}>

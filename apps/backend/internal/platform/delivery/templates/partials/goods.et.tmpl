@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>Üritusel kättesaadavad tooted</strong><br>
+    Toodete tellimus nr {{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    Toodete kogusumma — {{.Order.Total}}<br>
+    Kättesaamiskoht — {{with .Location}}{{.}}{{else}}väljastuslett{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+Üritusel kättesaadavad tooted
+Toodete tellimus nr {{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}Toodete kogusumma — {{.Order.Total}}
+Kättesaamiskoht — {{with .Location}}{{.}}{{else}}väljastuslett{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>Kui tellisite tooteid, et need üritusel kätte saada, saate need kätte uuel kuupäeval.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}Kui tellisite tooteid, et need üritusel kätte saada, saate need kätte uuel kuupäeval.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>Piletid — {{.LatePayment.TicketTotal}}. Tooted — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}Piletid — {{.LatePayment.TicketTotal}}. Tooted — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

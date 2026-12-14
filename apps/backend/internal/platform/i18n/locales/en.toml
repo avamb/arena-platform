@@ -6524,6 +6524,15 @@ other = "🚚 No delivery"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Pickup"
 
+["bot.sh.shortage_help"]
+other = "<b>What’s here?</b> The buyer paid, but there was not enough stock. If you have restocked, confirm pickup. Otherwise, refund only the products. Tickets remain valid."
+
+["bot.sh.shortage_refund"]
+other = "Refund the goods"
+
+["bot.sh.shortage_fulfil"]
+other = "Paid, ready for pickup"
+
 ["bot.sh.pickup_collect"]
 other = "Mark as collected"
 

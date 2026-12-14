@@ -6348,6 +6348,15 @@ other = "🚚 Sin envío"
 ["bot.sh.delivery_pickup"]
 other = "🚚 Recogida"
 
+["bot.sh.shortage_help"]
+other = "<b>¿Qué hay aquí?</b> El comprador ya pagó, pero faltaban productos. Si vuelves a tener existencias, confirma la entrega. Si no, devuelve solo el importe de los productos. Las entradas seguirán siendo válidas."
+
+["bot.sh.shortage_refund"]
+other = "Reembolsar los productos"
+
+["bot.sh.shortage_fulfil"]
+other = "Pagado, listo para recoger"
+
 ["bot.sh.pickup_collect"]
 other = "Marcar como recogido"
 

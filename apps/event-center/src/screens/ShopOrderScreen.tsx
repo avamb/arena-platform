@@ -84,8 +84,8 @@ export function ShopOrderCard({ order, orgId, actions, note, country }: { order:
               <strong>{t("shop.order.review.reason", { reason: t(`shop.order.review.reason.${reviewReason}` as MessageKey) })}</strong>
             </p>
           )}
-          {isPickupShortage(order) && locale === "ru" ?
-            <details><summary>Что здесь?</summary>Покупатель заплатил, но товара не хватило. Если запас пополнили, подтвердите выдачу. Иначе верните деньги только за товар.</details> :
+          {isPickupShortage(order) ?
+            <details><summary>{t("screenHelp.link")}</summary>{t("shop.shortage.help")}</details> :
             <p>{reviewReason !== null ? t(`shop.order.review.text.${reviewReason}` as MessageKey) : t("shop.order.review.text")}</p>}
         </div>
       )}
@@ -253,12 +253,9 @@ export function ShortageActions({ orgId, order, onResolved }: { orgId: string; o
   const [action, choose] = useState<ShopOrderResolveAction | null>(null);
   const [result, report] = useState("");
   const amount = formatMoney(order.total, order.currency, locale);
-  const [refund, fulfil, explain] = {
-    ru: ["Вернуть деньги за товар", "Оплачено, выдадим", `Покупателю вернётся ${amount} за товар. Билеты останутся действительными. Отменить возврат нельзя.`],
-    en: ["Refund the goods", "Paid, ready for pickup", `Refund ${amount} for the goods only. Tickets remain valid. This cannot be undone.`],
-    es: ["Reembolsar los productos", "Pagado, listo para recoger", `Se devolverán ${amount} solo por los productos. Las entradas seguirán siendo válidas. Esta acción es irreversible.`],
-    uk: ["Повернути гроші за товар", "Оплачено, видамо", `Покупець отримає ${amount} за товар. Квитки залишаться дійсними. Скасувати повернення не можна.`],
-  }[locale];
+  const refund = t("shop.shortage.refund");
+  const fulfil = t("shop.shortage.fulfil");
+  const explain = t("shop.shortage.explain", { amount });
   const confirm = async () => {
     if (!action) return;
     const held = order.id + ":resolve:" + action;

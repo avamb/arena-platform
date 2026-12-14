@@ -136,16 +136,24 @@ func TestShopOrderShortageButtons(t *testing.T) {
 	o := shopTestOrder(shStatusManual)
 	o.DeliveryKind = "pickup"
 	b := ecTestBot(t)
-	want := map[string]string{"Вернуть деньги за товар": "sh:rv:r:", "Оплачено, выдадим": "sh:rv:f:"}
-	for _, row := range b.shopCardKeyboard("ru", o).InlineKeyboard {
-		for _, button := range row {
-			if prefix, ok := want[button.Text]; ok && button.CallbackData == prefix+o.Id.String() {
-				delete(want, button.Text)
+	for _, loc := range SupportedLocales {
+		want := map[string]string{
+			b.texts.T(loc, "bot.sh.shortage_refund", nil): "sh:rv:r:",
+			b.texts.T(loc, "bot.sh.shortage_fulfil", nil): "sh:rv:f:",
+		}
+		for _, row := range b.shopCardKeyboard(loc, o).InlineKeyboard {
+			for _, button := range row {
+				if strings.HasPrefix(button.CallbackData, "sh:f:s:") {
+					t.Fatalf("%s: unexpected partial refund", loc)
+				}
+				if prefix, ok := want[button.Text]; ok && button.CallbackData == prefix+o.Id.String() {
+					delete(want, button.Text)
+				}
 			}
 		}
-	}
-	if len(want) != 0 || hasPrefixIn(shopCardButtons(t, b, o), "sh:f:s:") {
-		t.Fatalf("shortage actions: missing %v or unexpected partial refund", want)
+		if len(want) != 0 {
+			t.Fatalf("%s: missing shortage actions %v", loc, want)
+		}
 	}
 }
 

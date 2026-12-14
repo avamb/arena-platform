@@ -1,0 +1,21 @@
+{{define "ticket_goods_html"}}{{range .Tickets}}{{with .Pickup}}<tr><td style="padding:8px 32px;line-height:1.6;">
+    <strong>מוצרים לאיסוף באירוע</strong><br>
+    הזמנת מוצרים מס׳ {{.Order.OrderNumber}}<br>
+    {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
+    סה״כ לתשלום עבור המוצרים — {{.Order.Total}}<br>
+    מקום האיסוף — {{with .Location}}{{.}}{{else}}בדלפק האיסוף{{end}}
+  </td></tr>{{end}}{{end}}{{end}}
+{{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
+מוצרים לאיסוף באירוע
+הזמנת מוצרים מס׳ {{.Order.OrderNumber}}
+{{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
+{{end}}סה״כ לתשלום עבור המוצרים — {{.Order.Total}}
+מקום האיסוף — {{with .Location}}{{.}}{{else}}בדלפק האיסוף{{end}}
+{{end}}{{end}}{{end}}
+{{define "change_goods_html"}}{{if .Change.Date}}<p>אם הזמנתם מוצרים לאיסוף באירוע, תוכלו לאסוף אותם במועד החדש.</p>{{end}}{{end}}
+{{define "change_goods_text" -}}
+{{if .Change.Date}}אם הזמנתם מוצרים לאיסוף באירוע, תוכלו לאסוף אותם במועד החדש.
+{{end}}{{end}}
+{{define "late_payment_goods_html"}}{{if .LatePayment.GoodsTotal}}<p>כרטיסים — {{.LatePayment.TicketTotal}}. מוצרים — {{.LatePayment.GoodsTotal}}.</p>{{end}}{{end}}
+{{define "late_payment_goods_text"}}
+{{if .LatePayment.GoodsTotal}}כרטיסים — {{.LatePayment.TicketTotal}}. מוצרים — {{.LatePayment.GoodsTotal}}.{{end}}{{end}}

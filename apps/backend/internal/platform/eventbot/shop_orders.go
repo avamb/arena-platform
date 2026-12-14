@@ -363,11 +363,10 @@ func (b *Bot) shopCardText(loc string, o openapi.ShopOrder, tz string, private b
 		case o.ReviewReason != nil && *o.ReviewReason == shReviewUnconfirmed:
 			key = "bot.sh.card_review_unconfirmed"
 		}
-		if shopPickupShortage(o) && loc == "ru" {
-			sb.WriteString("\n\n<b>Что здесь?</b> Покупатель заплатил, но товара не хватило. Если запас пополнили, подтвердите выдачу. Иначе верните деньги только за товар. Билеты останутся у покупателя.")
-		} else {
-			sb.WriteString("\n\n" + b.texts.T(loc, key, nil))
+		if shopPickupShortage(o) {
+			key = "bot.sh.shortage_help"
 		}
+		sb.WriteString("\n\n" + b.texts.T(loc, key, nil))
 	}
 
 	if private {
@@ -612,10 +611,10 @@ func (b *Bot) shopCardKeyboard(loc string, o openapi.ShopOrder) *models.InlineKe
 	if shopCanRefund(o) && !shopPickupShortage(o) {
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.refund_btn", nil), "sh:f:s:"+oid)})
 	}
-	if shopPickupShortage(o) && loc == "ru" {
+	if shopPickupShortage(o) {
 		rows = append(rows,
-			[]models.InlineKeyboardButton{btn("Вернуть деньги за товар", "sh:rv:r:"+oid)},
-			[]models.InlineKeyboardButton{btn("Оплачено, выдадим", "sh:rv:f:"+oid)})
+			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.shortage_refund", nil), "sh:rv:r:"+oid)},
+			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.shortage_fulfil", nil), "sh:rv:f:"+oid)})
 	} else if shopCanResolve(o) {
 		rows = append(rows,
 			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.fulfil_btn", nil), "sh:rv:f:"+oid)},
