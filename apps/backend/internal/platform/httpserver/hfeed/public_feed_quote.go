@@ -218,7 +218,7 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 		return
 	}
 	if req.CheckoutToken != "" {
-		h.quoteEditableShopCart(w, r, checkCtx, req.CheckoutToken)
+		h.quoteEditableShopCart(w, r, checkCtx, req)
 		return
 	}
 	var heldSeats []gen.SessionSeatRow
@@ -418,7 +418,7 @@ func (h *Handler) HandlePublicFeedCheckoutQuote(w http.ResponseWriter, r *http.R
 		PromoApplied:             promoApplied,
 		MarketingDiscountApplied: rewardWon && discount > 0,
 	})
-	h.queueQuoteAddToCart(r, checkCtx.OrgID, sessionID, req, bd)
+	h.queueQuoteAddToCart(r, checkCtx.OrgID, sessionID, req, cartConversionPricing(bd, shopQuote))
 }
 
 func (h *Handler) quoteShopHoldSeats(w http.ResponseWriter, r *http.Request, check gen.PublicCheckoutContextRow, token string) ([]gen.SessionSeatRow, bool) {
@@ -458,7 +458,7 @@ func (h *Handler) quoteShopHoldSeats(w http.ResponseWriter, r *http.Request, che
 	return seats, true
 }
 
-func (h *Handler) quoteEditableShopCart(w http.ResponseWriter, r *http.Request, check gen.PublicCheckoutContextRow, token string) {
+func (h *Handler) quoteEditableShopCart(w http.ResponseWriter, r *http.Request, check gen.PublicCheckoutContextRow, req PublicFeedCheckoutQuoteRequest) {
 	if h.pool == nil {
 		h.refuseShopItems(w, r, errors.New("checkout database unavailable"))
 		return
@@ -471,7 +471,7 @@ func (h *Handler) quoteEditableShopCart(w http.ResponseWriter, r *http.Request, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
-	cs, err := q.GetCheckoutSessionByToken(ctx, token)
+	cs, err := q.GetCheckoutSessionByToken(ctx, req.CheckoutToken)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (cs.OrgID != check.OrgID || cs.ChannelID != check.SalesChannelID)) {
 		writeShopQuoteNotFound(w, r)
 		return
@@ -510,9 +510,15 @@ func (h *Handler) quoteEditableShopCart(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	items.AgeGateMinAge = settings.AgeGateMinAge
+	// Release the read snapshot before tracking uses the pool.
+	if err := tx.Commit(ctx); err != nil {
+		h.refuseShopItems(w, r, err)
+		return
+	}
 	httputil.WriteJSON(w, http.StatusOK, PublicFeedCheckoutQuoteResponse{
 		Pricing: pricing, Shop: &items.checkoutShopPricing, CheckoutToken: cs.CheckoutToken, LinesVersion: &items.LinesVersion,
 	})
+	h.queueQuoteAddToCart(r, check.OrgID, check.SessionID, req, cartConversionPricing(pricing, &items.checkoutShopPricing))
 }
 
 func writeShopQuoteNotFound(w http.ResponseWriter, r *http.Request) {

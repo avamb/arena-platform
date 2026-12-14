@@ -227,6 +227,29 @@ func TestParseCartEvent(t *testing.T) {
 	}
 }
 
+func TestQuoteCartEventWithProducts(t *testing.T) {
+	f := &fakeCartConversions{}
+	h := &Handler{cartConversions: f}
+	r := httptest.NewRequest("POST", "/quote", nil)
+	org, sess := uuid.New(), uuid.New()
+	tickets := quoteBD()
+	tickets.Discount, tickets.PlatformFee, tickets.Total = 500, 150, 5800
+	shop := checkoutShopPricing{TicketTotal: 5800, ShopTotal: 1250, Total: 7050}
+	req := quoteReq(ctxYes, `"mixed"`, "")
+	for _, kind := range []string{`"add_to_cart"`, `"initiate_checkout"`} {
+		req.CartEvent = json.RawMessage(kind)
+		h.queueQuoteAddToCart(r, org, sess, req, cartConversionPricing(tickets, &shop))
+	}
+	if len(f.queued) != 2 || tickets.Total != 5800 {
+		t.Fatalf("queued %d, ticket total %d", len(f.queued), tickets.Total)
+	}
+	for _, ev := range f.queued {
+		if ev.Value != 70.5 || len(ev.Items) != 1 || ev.Items[0].Quantity != 3 || ev.Items[0].Price != 20.5 {
+			t.Fatalf("mixed quote: %+v", ev)
+		}
+	}
+}
+
 func TestQuoteCartEvent_InitiateCheckoutUsesTheCartID(t *testing.T) {
 	f := &fakeCartConversions{}
 	h := &Handler{logger: slog.Default(), cartConversions: f}

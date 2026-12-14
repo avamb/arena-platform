@@ -62,6 +62,19 @@ type OrderData struct {
 	// (normally one). Empty when the lookup found nothing: every field here is
 	// optional context for the pixel, never a reason to fail a send.
 	Sessions []OrderSession
+	Products []OrderProduct
+}
+
+// OrderProduct holds the immutable line amounts in minor units.
+type OrderProduct struct {
+	ID, Title        string
+	Quantity         int
+	UnitPrice, Total int64
+}
+
+func (od *OrderData) addProduct(line OrderProduct) {
+	od.Total += line.Total
+	od.Products = append(od.Products, line)
 }
 
 // OrderSession is what an order bought for one session.
@@ -305,7 +318,30 @@ func (s *PGStore) Order(ctx context.Context, orderID uuid.UUID) (OrderData, erro
 	}
 	_ = json.Unmarshal(raw, &od.Context)
 	od.Sessions = s.orderSessions(ctx, orderID)
-	return od, nil
+	// A paid line affects value, so retry on read errors. Keep the original
+	// amount even when a refund has happened before delivery.
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(i.variant_id, i.id)::text, i.product_title, i.qty,
+		       i.unit_price_minor, i.total_minor
+		  FROM orders o
+		  JOIN shop_orders so ON so.checkout_session_id = o.checkout_session_id
+		       AND so.org_id = o.org_id AND so.origin = 'ticket_cart'
+		       AND (so.ticket_order_id IS NULL OR so.ticket_order_id = o.id)
+		  JOIN shop_order_items i ON i.order_id = so.id
+		 WHERE o.id = $1 AND so.paid_at IS NOT NULL
+		 ORDER BY so.id, i.ordinal`, orderID)
+	if err != nil {
+		return OrderData{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line OrderProduct
+		if err := rows.Scan(&line.ID, &line.Title, &line.Quantity, &line.UnitPrice, &line.Total); err != nil {
+			return OrderData{}, err
+		}
+		od.addProduct(line)
+	}
+	return od, rows.Err()
 }
 
 // orderSessions reads what the order bought, grouped by session. Best effort:

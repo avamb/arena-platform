@@ -29,6 +29,46 @@ func captureBody(t *testing.T, got *map[string]any) *httptest.Server {
 	}))
 }
 
+func TestPurchaseWithProducts(t *testing.T) {
+	for _, provider := range []string{"meta", "ga4"} {
+		t.Run(provider, func(t *testing.T) {
+			var got map[string]any
+			srv := captureBody(t, &got)
+			defer srv.Close()
+			f, d := newFake(provider, true)
+			f.order.Sessions = sampleSessions()
+			f.order.Total = 3500 // ticket total after discount and fees
+			f.order.addProduct(OrderProduct{ID: "v1", Title: "Poster", Quantity: 2, UnitPrice: 525, Total: 1050})
+			f.order.addProduct(OrderProduct{ID: "v2", Title: "Bag", Quantity: 1, UnitPrice: 300, Total: 300})
+			senders := Senders{Meta: MetaSender{BaseURL: srv.URL}, GA4: GA4Sender{BaseURL: srv.URL}}
+			if _, err := RunOnce(context.Background(), f, senders, slog.Default(), time.Now()); err != nil || f.status != "sent" {
+				t.Fatalf("status=%s err=%v", f.status, err)
+			}
+			if provider == "meta" {
+				data := got["data"].([]any)
+				ev := data[0].(map[string]any)
+				cd := ev["custom_data"].(map[string]any)
+				want := []any{
+					map[string]any{"id": "sess-1", "quantity": 2.0, "item_price": 18.9},
+					map[string]any{"id": "v1", "quantity": 2.0, "item_price": 5.25},
+					map[string]any{"id": "v2", "quantity": 1.0, "item_price": 3.0},
+				}
+				if len(data) != 1 || ev["event_id"] != d.OrderID.String() || cd["value"] != 48.5 || cd["num_items"] != 5.0 || !reflect.DeepEqual(cd["contents"], want) {
+					t.Fatalf("Meta purchase: %v", cd)
+				}
+				return
+			}
+			events := got["events"].([]any)
+			p := events[0].(map[string]any)["params"].(map[string]any)
+			items := p["items"].([]any)
+			want := map[string]any{"item_id": "v1", "item_name": "Poster", "quantity": 2.0, "price": 5.25}
+			if len(events) != 1 || p["transaction_id"] != f.order.Number || p["value"] != 48.5 || len(items) != 3 || !reflect.DeepEqual(items[1], want) || items[2].(map[string]any)["item_id"] != "v2" {
+				t.Fatalf("GA4 purchase: %v", p)
+			}
+		})
+	}
+}
+
 func TestMetaPurchase_CarriesEventSessionCityAndContents(t *testing.T) {
 	var got map[string]any
 	srv := captureBody(t, &got)

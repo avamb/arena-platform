@@ -50,17 +50,19 @@ type Purchase struct {
 	Email   string
 	Phone   string
 
-	// Items are the sessions bought (what, where and when); empty when unknown.
+	// Items lists sessions first, then any products bought with them.
 	Items []PurchaseItem
 }
 
-// PurchaseItem is one session of a purchase. Price is a major-unit unit price.
+// PurchaseItem is a session or product. Price is a major-unit unit price.
 // The JSON tags are the stored form inside a SiteEvent payload.
 type PurchaseItem struct {
-	SessionID string    `json:"session_id"`
-	EventID   string    `json:"event_id,omitempty"`
-	EventName string    `json:"event_name,omitempty"`
-	StartAt   time.Time `json:"start_at"` // zero when unknown
+	ProductID    string    `json:"product_id,omitempty"`
+	ProductTitle string    `json:"product_title,omitempty"`
+	SessionID    string    `json:"session_id"`
+	EventID      string    `json:"event_id,omitempty"`
+	EventName    string    `json:"event_name,omitempty"`
+	StartAt      time.Time `json:"start_at"` // zero when unknown
 	// SessionDate is the YYYY-MM-DD of StartAt in the venue's time zone (UTC
 	// fallback); Meta custom_data and GA4 params carry it as session_date.
 	SessionDate string  `json:"session_date,omitempty"`
@@ -71,7 +73,14 @@ type PurchaseItem struct {
 	Price       float64 `json:"price"`
 }
 
-// purchaseItems maps the order's sessions to Purchase items.
+func (it PurchaseItem) contentID() string {
+	if it.ProductID != "" {
+		return it.ProductID
+	}
+	return it.SessionID
+}
+
+// purchaseItems keeps all lines under the ticket order's purchase ID.
 func purchaseItems(od OrderData) []PurchaseItem {
 	var out []PurchaseItem
 	for _, s := range od.Sessions {
@@ -84,6 +93,12 @@ func purchaseItems(od OrderData) []PurchaseItem {
 			Price: money.MajorScale(s.UnitPrice, money.ScaleFor(od.Currency)),
 		})
 	}
+	for _, line := range od.Products {
+		out = append(out, PurchaseItem{
+			ProductID: line.ID, ProductTitle: line.Title, Quantity: line.Quantity,
+			Price: money.MajorScale(line.UnitPrice, money.ScaleFor(od.Currency)),
+		})
+	}
 	return out
 }
 
@@ -91,6 +106,9 @@ func purchaseItems(od OrderData) []PurchaseItem {
 // session_date, spec 68 §3.5); the city is left out when unknown, and it is
 // empty without an event name.
 func (it PurchaseItem) contentName() string {
+	if it.ProductID != "" {
+		return it.ProductTitle
+	}
 	if it.EventName == "" {
 		return ""
 	}
@@ -117,8 +135,8 @@ func addMetaItems(custom map[string]any, items []PurchaseItem) {
 	contents := make([]map[string]any, 0, len(items))
 	num := 0
 	for _, it := range items {
-		ids = append(ids, it.SessionID)
-		contents = append(contents, map[string]any{"id": it.SessionID, "quantity": it.Quantity, "item_price": it.Price})
+		ids = append(ids, it.contentID())
+		contents = append(contents, map[string]any{"id": it.contentID(), "quantity": it.Quantity, "item_price": it.Price})
 		num += it.Quantity
 	}
 	first := items[0]
@@ -144,7 +162,7 @@ func addMetaItems(custom map[string]any, items []PurchaseItem) {
 func ga4Items(items []PurchaseItem) []any {
 	out := make([]any, 0, len(items))
 	for _, it := range items {
-		m := map[string]any{"item_id": it.SessionID, "quantity": it.Quantity, "price": it.Price}
+		m := map[string]any{"item_id": it.contentID(), "quantity": it.Quantity, "price": it.Price}
 		if n := it.contentName(); n != "" {
 			m["item_name"] = n
 		}

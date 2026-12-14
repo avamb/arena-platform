@@ -122,6 +122,15 @@ func parseSeatsConsidered(raw json.RawMessage) int {
 	return int(n)
 }
 
+// cartConversionPricing keeps ticket prices and quantities intact. The quote
+// already includes the ticket discount and fees exactly once.
+func cartConversionPricing(bd hcheckout.PricingBreakdown, shop *checkoutShopPricing) hcheckout.PricingBreakdown {
+	if shop != nil {
+		bd.Total = shop.Total
+	}
+	return bd
+}
+
 // queueCartEvent queues one cart event. cleanedCtx is the cleaned buyer
 // context (conversions.CleanBuyerContext). The caller has already decided
 // that the buyer said yes.
