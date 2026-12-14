@@ -363,7 +363,11 @@ func (b *Bot) shopCardText(loc string, o openapi.ShopOrder, tz string, private b
 		case o.ReviewReason != nil && *o.ReviewReason == shReviewUnconfirmed:
 			key = "bot.sh.card_review_unconfirmed"
 		}
-		sb.WriteString("\n\n" + b.texts.T(loc, key, nil))
+		if shopPickupShortage(o) && loc == "ru" {
+			sb.WriteString("\n\n<b>Что здесь?</b> Покупатель заплатил, но товара не хватило. Если запас пополнили, подтвердите выдачу. Иначе верните деньги только за товар. Билеты останутся у покупателя.")
+		} else {
+			sb.WriteString("\n\n" + b.texts.T(loc, key, nil))
+		}
 	}
 
 	if private {
@@ -518,6 +522,10 @@ func shopCanResolve(o openapi.ShopOrder) bool {
 	return o.Status == shStatusManual && o.ReviewReason != nil && *o.ReviewReason == shReviewLate
 }
 
+func shopPickupShortage(o openapi.ShopOrder) bool {
+	return shopCanResolve(o) && o.DeliveryKind == "pickup"
+}
+
 // shopLetters are the buyer letters that exist for the order (the same rule
 // as the web event center): the confirmation of a paid order, the shipping
 // letter of a shipped one, the refund letter once money went back.
@@ -577,7 +585,7 @@ func (b *Bot) shopCardKeyboard(loc string, o openapi.ShopOrder) *models.InlineKe
 	oid := o.Id.String()
 	var rows [][]models.InlineKeyboardButton
 	switch {
-	case shopCanShip(o):
+	case shopCanShip(o) && !shopPickupShortage(o):
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.ship_btn", nil), "sh:sh:"+oid)})
 	case shopCanEditTracking(o):
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.track_btn", nil), "sh:sh:"+oid)})
@@ -594,10 +602,14 @@ func (b *Bot) shopCardKeyboard(loc string, o openapi.ShopOrder) *models.InlineKe
 	} else if len(letters) > 1 {
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.resend_btn", nil), "sh:rm:"+oid)})
 	}
-	if shopCanRefund(o) {
+	if shopCanRefund(o) && !shopPickupShortage(o) {
 		rows = append(rows, []models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.refund_btn", nil), "sh:f:s:"+oid)})
 	}
-	if shopCanResolve(o) {
+	if shopPickupShortage(o) && loc == "ru" {
+		rows = append(rows,
+			[]models.InlineKeyboardButton{btn("Вернуть деньги за товар", "sh:rv:r:"+oid)},
+			[]models.InlineKeyboardButton{btn("Оплачено, выдадим", "sh:rv:f:"+oid)})
+	} else if shopCanResolve(o) {
 		rows = append(rows,
 			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.fulfil_btn", nil), "sh:rv:f:"+oid)},
 			[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.sh.refund_cancel_btn", nil), "sh:rv:r:"+oid)})

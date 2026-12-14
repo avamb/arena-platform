@@ -412,6 +412,63 @@ func TestSharedCartCancelLocksTicketRowsBeforeShopOrder(t *testing.T) {
 	assertLinkedAvailable(t, q, f, variant, 4)
 }
 
+func TestShopOrderShortageParallelAndSettled(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+	checkout, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	pi, err := gen.New(pool).GetPaymentIntentByProviderID(ctx, checkout.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := linkedShopOrderWithRefundCleanup(t, pool, checkout, pi.ID)
+	shopCartExec(t, pool, `UPDATE payment_intents SET state='succeeded', succeeded_at=now() WHERE id=$1`, pi.ID)
+	shopCartExec(t, pool, `UPDATE shop_orders SET status='manual_review', review_reason='late_payment_no_stock',
+		paid_at=now(), payment_intent_id=$2 WHERE id=$1`, id, pi.ID)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.WithoutCancel(t.Context()), `DELETE FROM worker_jobs WHERE job_type=$1 AND payload->>'order_id'=$2`, shop.JobTypeOrderEmail, id.String()); err != nil {
+			t.Error(err)
+		}
+	})
+	svc := shop.New(pool, nil)
+	resolve := func() (shop.ResolveResult, error) {
+		return svc.Resolve(ctx, shop.ResolveInput{OrgID: f.orgID, OrderID: id, Action: shop.ResolveRefundAndCancel,
+			IdempotencyKey: uuid.NewString(), RequestedBy: uuid.NewString()})
+	}
+	start := make(chan struct{})
+	type answer struct {
+		result shop.ResolveResult
+		err    error
+	}
+	answers := make(chan answer, 2)
+	for range 2 {
+		go func() {
+			<-start
+			r, e := resolve()
+			answers <- answer{r, e}
+		}()
+	}
+	close(start)
+	a, b := <-answers, <-answers
+	if a.err != nil || b.err != nil || a.result.Refund == nil || b.result.Refund == nil ||
+		a.result.Refund.ID != b.result.Refund.ID || a.result.Replayed == b.result.Replayed {
+		t.Fatalf("parallel decisions: %+v %+v, errors %v %v", a.result, b.result, a.err, b.err)
+	}
+	rid := a.result.Refund.ID
+	shopCartExec(t, pool, `UPDATE refunds SET state='succeeded', succeeded_at=now() WHERE id=$1`, rid)
+	for range 2 {
+		r, err := resolve()
+		if err != nil || !r.Replayed || r.Order.Status != shop.StatusRefunded || r.Refund == nil || r.Refund.ID != rid || r.Refund.Amount != r.Order.Total {
+			t.Fatalf("settled decision: %+v, %v", r, err)
+		}
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM refunds WHERE shop_order_id=$1`, id).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("refunds: %d, %v", count, err)
+	}
+}
+
 func TestSharedCartRefundLocksPaymentBeforeShopOrder(t *testing.T) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)

@@ -23,6 +23,12 @@ vi.mock("@/lib/stepUp", async (importOriginal) => ({
   withStepUp: async (_org: string, fn: (headers: Record<string, string>) => Promise<unknown>) => fn({ "X-Step-Up-Token": "t" }),
 }));
 
+vi.mock("@/lib/api/http", async (original) => ({
+  ...(await original<typeof import("@/lib/api/http")>()),
+  call: vi.fn(),
+}));
+import { call } from "@/lib/api/http";
+import { ShortageActions } from "@/screens/ShopOrderScreen";
 import { ShopOrderActions } from "@/components/ShopOrderActions";
 import { StepUpProvider } from "@/components/StepUpDialog";
 import { ApiError } from "@/lib/api/http";
@@ -75,7 +81,7 @@ afterEach(() => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const byId = (el: HTMLElement, id: string) => el.querySelector('[data-testid="' + id + '"]') as HTMLElement;
 
-async function mount(o: ShopOrder, rights: { canManage?: boolean; canRefund?: boolean } = {}): Promise<HTMLElement> {
+async function mount(o: ShopOrder, rights: { canManage?: boolean; canRefund?: boolean } = {}, shortage = false): Promise<HTMLElement> {
   const el = document.createElement("div");
   document.body.appendChild(el);
   const root = createRoot(el);
@@ -85,7 +91,8 @@ async function mount(o: ShopOrder, rights: { canManage?: boolean; canRefund?: bo
       <QueryClientProvider client={new QueryClient()}>
         <I18nProvider locale="en">
           <StepUpProvider>
-            <ShopOrderActions orgId={ORG} order={o} canManage={rights.canManage ?? true} canRefund={rights.canRefund ?? true} country="ES" />
+            {shortage ? <ShortageActions orgId={ORG} order={o} /> :
+              <ShopOrderActions orgId={ORG} order={o} canManage={rights.canManage ?? true} canRefund={rights.canRefund ?? true} country="ES" />}
           </StepUpProvider>
         </I18nProvider>
       </QueryClientProvider>,
@@ -121,6 +128,23 @@ async function confirm(el: HTMLElement, word: string) {
 const heldKeys = () => Object.keys(sessionStorage).filter((k) => k.startsWith("arena.events.shoprefund."));
 
 describe("the decision on an order that waits for a check", () => {
+  it.each([
+    ["refund", "REFUND", "refund_and_cancel", "refunded"],
+    ["fulfil", "PROCESS ORDER", "fulfil", "paid"],
+  ])("confirms a pickup shortage before %s", async (button, word, action, status) => {
+    vi.mocked(call).mockReset().mockResolvedValue({ order: order({ status }), refund: null, replayed: true });
+    const el = await mount(order({ delivery_kind: "pickup" }), {}, true);
+    await press(el, "shop-order-resolve-" + button);
+    expect(call).not.toHaveBeenCalled();
+    await confirm(el, word);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledWith(expect.objectContaining({
+      body: { action }, params: { org_id: ORG, order_id: ID },
+      headers: expect.objectContaining({ "Idempotency-Key": expect.any(String) }),
+    }));
+    expect(byId(el, "confirm-word")).toBeNull();
+  });
+
   it("offers both buttons only for manual_review and only with shop.manage and the refund rights", async () => {
     const review = await mount(order());
     expect(byId(review, "shop-order-resolve-fulfil").textContent).toBe("Complete the order");

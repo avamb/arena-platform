@@ -132,6 +132,23 @@ func shopTestOrder(status string) openapi.ShopOrder {
 	return o
 }
 
+func TestShopOrderShortageButtons(t *testing.T) {
+	o := shopTestOrder(shStatusManual)
+	o.DeliveryKind = "pickup"
+	b := ecTestBot(t)
+	want := map[string]string{"Вернуть деньги за товар": "sh:rv:r:", "Оплачено, выдадим": "sh:rv:f:"}
+	for _, row := range b.shopCardKeyboard("ru", o).InlineKeyboard {
+		for _, button := range row {
+			if prefix, ok := want[button.Text]; ok && button.CallbackData == prefix+o.Id.String() {
+				delete(want, button.Text)
+			}
+		}
+	}
+	if len(want) != 0 || hasPrefixIn(shopCardButtons(t, b, o), "sh:f:s:") {
+		t.Fatalf("shortage actions: missing %v or unexpected partial refund", want)
+	}
+}
+
 func shopCardButtons(t *testing.T, b *Bot, o openapi.ShopOrder) []string {
 	t.Helper()
 	var out []string
