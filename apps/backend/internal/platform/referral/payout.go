@@ -146,6 +146,9 @@ func (s *Service) Payout(ctx context.Context, rewardID uuid.UUID) error {
 		if errors.As(err, &oc) {
 			return s.applyOutcome(ctx, rw.ID, oc)
 		}
+		if oc := disputeOutcome(err); oc != nil {
+			return s.applyOutcome(ctx, rw.ID, oc)
+		}
 		var re *refunds.Error
 		if errors.As(err, &re) {
 			switch re.Code {
@@ -206,6 +209,27 @@ func (s *Service) prepare(rw gen.ReferralRewardRow, referrer gen.ReferralOrderFa
 		}
 		return engineItems(items), nil
 	}
+}
+
+// Reward reasons of a cashback stopped by a dispute of the referrer's payment
+// (refunds/disputed.go).
+const (
+	reasonPaymentDisputed     = "payment_disputed"
+	reasonPaymentDisputedLost = "payment_disputed_lost"
+)
+
+// disputeOutcome maps a dispute refusal of the referrer's payment: an open
+// dispute is waited out (retry later), a lost one ends the reward
+// not_possible. nil for any other error.
+func disputeOutcome(err error) *outcome {
+	ref, ok := refunds.AsDisputeRefusal(err)
+	if !ok {
+		return nil
+	}
+	if ref.Details["reason"] == refunds.DisputeReasonLost {
+		return &outcome{state: StateNotPossible, reason: reasonPaymentDisputedLost}
+	}
+	return &outcome{retry: true, reason: reasonPaymentDisputed}
 }
 
 // friendOrderOutcome is what the friend order's status means for a reward not

@@ -14781,6 +14781,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/disputes/{dispute_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the bank's decision on a dispute
+         * @description A platform superadmin only, with `X-Admin-Reason`. For a dispute that is
+         *     not answered through the provider's API (channel `email` or `manual`):
+         *     the bank's decision read in the provider's letter. The dispute becomes
+         *     `closed` with the outcome, a `note` event is written and the action is
+         *     audited. While a dispute is open, every refund of its payment is refused
+         *     with `refund.payment_disputed`; `won` and `withdrawn` lift that, `lost`
+         *     counts the disputed amount as money already returned to the buyer.
+         */
+        post: operations["postV1OrganizationsOrgIdDisputesDisputeIdOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/disputes/{dispute_id}/deadline": {
         parameters: {
             query?: never;
@@ -21218,7 +21244,7 @@ export interface components {
             ticket_number?: number | null;
             /** @description The place as "sector / row / seat" with the parts that exist, null for a general-admission ticket. */
             seat_label?: string | null;
-            /** @description Why `refundable` is 0 although the ticket is active and has money left: `ticket_scanned` (the ticket was already scanned at the gate; never refunded) or `review_hold` (a refund made outside arena put the order's tickets under review). Null otherwise. */
+            /** @description Why `refundable` is 0 although the ticket is active and has money left: `ticket_scanned` (the ticket was already scanned at the gate; never refunded), `review_hold` (a refund made outside arena put the order's tickets under review) or `payment_disputed` (the payment has an open dispute at the buyer's bank, or a lost dispute already returned what was left). Null otherwise. */
             not_refundable_reason?: string | null;
         };
         /**
@@ -22176,6 +22202,13 @@ export interface components {
             due_by?: string;
             /** @description Address the answer goes to. */
             respond_to?: string;
+        };
+        /** @description The bank's decision on an e-mail or manual dispute, from the provider's letter. */
+        DisputeOutcomeRequest: {
+            /** @description `won`, `withdrawn` or `lost`. */
+            outcome: string;
+            /** @description Where the decision comes from (the provider's letter); at most 2000 characters. */
+            note?: string;
         };
         /** @description The low-value rule in force. */
         DisputeSettings: {
@@ -93353,7 +93386,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Not refundable: `refund.seller_site_order`, `refund.nothing_to_refund`, `refund.ticket_not_refundable` (including a ticket under review), `refund.ticket_scanned` (the ticket was already scanned at the gate, by the scans recorded in arena: refused on every arena surface; the attempt is journaled and `error.details.owners_notice` says whether the owners are told), `refund.amount_exceeds_refundable`, `refund.in_progress` or `refund.idempotency_key_reused`. */
+            /** @description Not refundable: `refund.seller_site_order`, `refund.nothing_to_refund`, `refund.ticket_not_refundable` (including a ticket under review), `refund.ticket_scanned` (the ticket was already scanned at the gate, by the scans recorded in arena: refused on every arena surface; the attempt is journaled and `error.details.owners_notice` says whether the owners are told), `refund.amount_exceeds_refundable`, `refund.payment_disputed` (the payment has a dispute at the buyer's bank: `error.details.reason` is `open` while it is in progress, or `lost` with `error.details.remaining` when a lost dispute already returned the money), `refund.in_progress` or `refund.idempotency_key_reused`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -94182,6 +94215,101 @@ export interface operations {
                 };
             };
             /** @description Disputes are not available on this server (dispute.unavailable), or the payment provider did not answer (dispute.provider_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postV1OrganizationsOrgIdDisputesDisputeIdOutcome: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Human-readable business reason for the change. */
+                "X-Admin-Reason": string;
+            };
+            path: {
+                /** @description UUIDv7 of the organization */
+                org_id: string;
+                /** @description UUIDv7 of the dispute */
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description The dispute's card. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeCard"];
+                };
+            };
+            /** @description The body is not valid (dispute.invalid_request, dispute.invalid_outcome) or X-Admin-Reason is missing (superadmin.missing_reason). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authorization header missing or JWT verification failed. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not a platform superadmin (dispute.superadmin_only). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Dispute not found in this organization (dispute.not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The dispute is answered through the provider's API; its outcome comes from the provider (dispute.wrong_channel). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Disputes are not available on this server (dispute.unavailable). */
             503: {
                 headers: {
                     [name: string]: unknown;

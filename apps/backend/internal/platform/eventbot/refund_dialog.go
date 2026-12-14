@@ -630,6 +630,11 @@ func (b *Bot) startRefund(ctx context.Context, chatID int64, editMsgID *int, fro
 	st := newRefundDialog(id.Current.OrgID, detail.SystemId, opts)
 	st.Scanned = scannedTickets(opts)
 	scanned := scannedTicketsLine(opts)
+	if key := disputedOptionsKey(opts); key != "" && len(st.Tickets) == 0 {
+		// A dispute at the buyer's bank: no refund goes out (refunds/disputed.go).
+		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, key, num), back)
+		return
+	}
 	if len(st.Tickets) == 0 {
 		key := "bot.ref.nothing"
 		if scanned != "" {
@@ -1033,6 +1038,37 @@ func (b *Bot) sendRefund(ctx context.Context, chatID int64, msgID int, tg int64,
 	}
 }
 
+// Refusal and options reason of a payment with a dispute at the buyer's bank.
+const (
+	codeRefundDisputed   = "refund.payment_disputed"
+	reasonRefundDisputed = "payment_disputed"
+	disputedLost         = "lost"
+)
+
+// disputedErrorKey is the text of a refund.payment_disputed refusal: an open
+// dispute, or a lost one that already returned the money.
+func disputedErrorKey(ae *APIError) string {
+	if ae.Reason == disputedLost {
+		return "bot.ref.err_disputed_lost"
+	}
+	return "bot.ref.err_disputed"
+}
+
+// disputedOptionsKey is the text of a refund screen whose tickets are held
+// back by a dispute, "" when none is. An open dispute leaves money on the
+// payment; a lost one took what was left.
+func disputedOptionsKey(opts openapi.OrderRefundOptions) string {
+	for _, t := range opts.Tickets {
+		if t.NotRefundableReason != nil && *t.NotRefundableReason == reasonRefundDisputed {
+			if opts.PaymentLeft > 0 {
+				return "bot.ref.err_disputed"
+			}
+			return "bot.ref.err_disputed_lost"
+		}
+	}
+	return ""
+}
+
 // scannedErrorKey says the owners were told only when the server says so.
 func scannedErrorKey(ae *APIError) string {
 	switch ae.OwnersNotice {
@@ -1055,6 +1091,8 @@ func (b *Bot) refundErrorKey(ae *APIError) string {
 		return "bot.ref.site"
 	case ae.Status == http.StatusConflict && ae.Code == codeRefundScanned:
 		return scannedErrorKey(ae)
+	case ae.Status == http.StatusConflict && ae.Code == codeRefundDisputed:
+		return disputedErrorKey(ae)
 	case ae.Status == http.StatusConflict && ae.Code == codeRefundNotFit:
 		return "bot.ref.err_ticket"
 	case ae.Status == http.StatusConflict:
