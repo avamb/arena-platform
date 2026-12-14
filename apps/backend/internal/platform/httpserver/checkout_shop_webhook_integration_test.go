@@ -4,21 +4,24 @@ package httpserver
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 )
 
 func TestCheckoutShopWebhookSettlesBothOrders(t *testing.T) {
-	for _, amountMismatch := range []bool{false, true} {
-		name := "rollback_and_redelivery"
-		if amountMismatch {
-			name = "amount_mismatch"
-		}
+	for _, name := range []string{"rollback_and_redelivery", "amount_mismatch", "operator_authorized", "operator_succeeded"} {
+		amountMismatch := name != "rollback_and_redelivery"
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			pool := integrationPool(t)
@@ -69,7 +72,26 @@ func TestCheckoutShopWebhookSettlesBothOrders(t *testing.T) {
 			}
 
 			if amountMismatch {
-				post(http.StatusOK)
+				if target, ok := strings.CutPrefix(name, "operator_"); ok {
+					// Commit the webhook between the operator's SELECT and UPDATE.
+					shopCartExec(t, pool, `UPDATE payment_intents SET state='processing' WHERE id=$1`, pi.ID)
+					q := gen.New(pool)
+					h := hcheckout.New(q, q, q, q, q, q, q, q, q, q, pool, slog.Default(), hcheckout.PricingRules{}, "", "", nil, nil, nil)
+					h.WithRowOrgAccess(func(_ http.ResponseWriter, _ *http.Request, id uuid.UUID, write bool, _, _ string) bool {
+						post(http.StatusOK)
+						return id == pi.OrgID && write
+					})
+					r := chi.NewRouter()
+					r.Post("/{id}", h.HandleTransitionPaymentIntent)
+					w := httptest.NewRecorder()
+					req := httptest.NewRequestWithContext(auth.WithActor(ctx, auth.Actor{ID: uuid.NewString()}), http.MethodPost, "/"+pi.ID.String(), strings.NewReader(`{"state":"`+target+`"}`))
+					r.ServeHTTP(w, req)
+					if w.Code != http.StatusConflict {
+						t.Fatalf("operator=%d %s", w.Code, w.Body.String())
+					}
+				} else {
+					post(http.StatusOK)
+				}
 				m := moneyFootprintOf(t, ctx, pool, csID, csID.String())
 				if m.IntentState != "manual_review" || m.FailureCode != "paid_amount_mismatch" ||
 					m.Checkout != "manual_review" || m.Order != "manual_review" || m.IssueJobs != 0 {
@@ -106,7 +128,10 @@ func TestLatePaymentLinkedCartRefunds(t *testing.T) {
 		freeTickets bool
 		sellerRoute bool
 	}{
-		{name: "both_parts_with_rollback"},
+		{name: "both_parts"},
+		{name: "amount_mismatch"},
+		{name: "ticket_insert_error"},
+		{name: "shop_insert_error"},
 		{name: "only_products", freeTickets: true},
 		{name: "no_automatic_refund", sellerRoute: true},
 	} {
@@ -156,20 +181,23 @@ func TestLatePaymentLinkedCartRefunds(t *testing.T) {
 					t.Fatalf("webhook = %d %s, want %d", got, body, want)
 				}
 			}
-			if !tc.freeTickets && !tc.sellerRoute {
+			if tc.name == "amount_mismatch" {
 				shopCartExec(t, pool, `UPDATE shop_orders SET subtotal = 800, total = 800 WHERE id = $1`, shopID)
-				post(http.StatusInternalServerError)
-				var refunds, late int
-				var state, shopState string
-				err := pool.QueryRow(ctx, `SELECT pi.state, o.status,
-				    (SELECT count(*) FROM refunds WHERE payment_intent_id = pi.id),
-				    (SELECT count(*) FROM late_payments WHERE payment_intent_id = pi.id)
-				    FROM payment_intents pi JOIN shop_orders o ON o.id = $2 WHERE pi.id = $1`,
-					pi.ID, shopID).Scan(&state, &shopState, &refunds, &late)
-				if err != nil || state != pi.State || shopState != "pending_payment" || refunds != 0 || late != 0 {
-					t.Fatalf("rollback: intent=%s shop=%s refunds=%d late=%d err=%v", state, shopState, refunds, late, err)
+			}
+			if strings.HasSuffix(tc.name, "insert_error") {
+				// Reject only this fixture's INSERT, including the second part
+				// after the ticket refund was successfully written.
+				name := "test_refund_" + strings.ReplaceAll(pi.ID.String(), "-", "")
+				part := "shop_order_id IS NULL"
+				if tc.name == "ticket_insert_error" {
+					part = "order_id IS NULL"
 				}
-				shopCartExec(t, pool, `UPDATE shop_orders SET subtotal = 700, total = 700 WHERE id = $1`, shopID)
+				shopCartExec(t, pool, `ALTER TABLE refunds ADD CONSTRAINT `+name+` CHECK (payment_intent_id <> '`+pi.ID.String()+`' OR `+part+`) NOT VALID`)
+				t.Cleanup(func() {
+					if _, err := pool.Exec(context.Background(), "ALTER TABLE refunds DROP CONSTRAINT "+name); err != nil {
+						t.Error(err)
+					}
+				})
 			}
 			post(http.StatusOK)
 			post(http.StatusOK)
@@ -201,11 +229,51 @@ func TestLatePaymentLinkedCartRefunds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.sellerRoute {
+			if tc.sellerRoute || tc.name == "amount_mismatch" || strings.HasSuffix(tc.name, "insert_error") {
+				wantReason := "late_refund_failed"
+				if tc.sellerRoute {
+					wantReason = latepayment.ReasonProviderRefundUnavailable
+				}
+				got, err := q.GetPaymentIntentByID(ctx, pi.ID)
+				if err != nil || got.State != "succeeded" {
+					t.Fatalf("capture=%s err=%v", got.State, err)
+				}
 				if shopState != "manual_review" || checkoutState != "manual_review" || outcome != latepayment.OutcomeOperatorReview ||
-					reason != latepayment.ReasonProviderRefundUnavailable || shopReason != reason || releases != 0 || count != 0 {
+					reason != wantReason || shopReason != reason || releases != 0 || count != 0 {
 					t.Fatalf("manual review: shop=%s checkout=%s outcome=%s reason=%s shop reason=%s releases=%d refunds=%d",
 						shopState, checkoutState, outcome, reason, shopReason, releases, count)
+				}
+				if tc.sellerRoute {
+					operator := uuid.New()
+					h := hcheckout.New(q, q, q, q, q, q, q, q, q, q, pool, slog.Default(), hcheckout.PricingRules{}, "", "", nil, nil, nil)
+					h.WithRowOrgAccess(func(_ http.ResponseWriter, _ *http.Request, id uuid.UUID, write bool, _, _ string) bool {
+						return id == pi.OrgID && write
+					})
+					transition := func(want int) {
+						t.Helper()
+						req := httptest.NewRequestWithContext(auth.WithActor(ctx, auth.Actor{ID: operator.String()}), http.MethodPost, "/"+pi.ID.String(), strings.NewReader(`{"state":"succeeded"}`))
+						w := httptest.NewRecorder()
+						r := chi.NewRouter()
+						r.Post("/{id}", h.HandleTransitionPaymentIntent)
+						r.ServeHTTP(w, req)
+						if w.Code != want {
+							t.Fatalf("decision=%d %s", w.Code, w.Body.String())
+						}
+					}
+					transition(http.StatusConflict)
+					shopCartExec(t, pool, `INSERT INTO refunds(payment_intent_id,org_id,order_id,amount,currency,reason,state,settlement,provider,provider_refund_id,origin,succeeded_at,settled_at)
+					 VALUES($1,$2,$3,$4,$5,'dashboard','succeeded','provider',$6,$7,'provider_dashboard',now(),now())`, pi.ID, pi.OrgID, ord.ID, pi.Amount, pi.Currency, pi.Provider, uuid.NewString())
+					transition(http.StatusOK)
+					transition(http.StatusOK)
+					var closed bool
+					err = pool.QueryRow(ctx, `SELECT p.state='succeeded' AND c.state='abandoned' AND s.status='cancelled'
+					AND EXISTS (SELECT 1 FROM orders WHERE checkout_session_id=c.id AND status='cancelled')
+					AND (SELECT count(*) FROM shop_stock_moves WHERE order_id=s.id AND reason='release')=1
+					AND (SELECT count(*) FROM payment_intent_events WHERE payment_intent_id=p.id AND event_type='operator.linked.external_refund' AND event_payload->>'operator_id'=$3)=1
+					FROM payment_intents p JOIN checkout_sessions c ON c.id=p.checkout_session_id JOIN shop_orders s ON s.checkout_session_id=c.id WHERE p.id=$1 AND s.id=$2`, pi.ID, shopID, operator.String()).Scan(&closed)
+					if err != nil || !closed {
+						t.Fatalf("external refund closed=%t err=%v", closed, err)
+					}
 				}
 				return
 			}

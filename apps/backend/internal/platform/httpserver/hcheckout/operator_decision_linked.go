@@ -10,6 +10,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
@@ -19,7 +20,7 @@ var (
 	errLinkedDecisionConflict = errors.New("linked purchase cannot be settled in its current state")
 )
 
-func (h *Handler) transitionLinkedPurchase(ctx context.Context, id uuid.UUID, outcome string) (gen.PaymentIntentRow, bool, error) {
+func (h *Handler) transitionLinkedPurchase(ctx context.Context, id uuid.UUID, expected, outcome string) (gen.PaymentIntentRow, bool, error) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return gen.PaymentIntentRow{}, false, err
@@ -27,7 +28,7 @@ func (h *Handler) transitionLinkedPurchase(ctx context.Context, id uuid.UUID, ou
 	defer tx.Rollback(ctx) //nolint:errcheck
 	actor, _ := auth.ActorFromContext(ctx)
 	operatorID, _ := uuid.Parse(actor.ID)
-	pi, changed, err := h.DecideLinkedPurchaseTx(ctx, tx, id, outcome, operatorID)
+	pi, changed, err := h.decideLinkedPurchaseTx(ctx, tx, id, expected, outcome, operatorID)
 	if err != nil || !changed {
 		return pi, false, err
 	}
@@ -37,6 +38,10 @@ func (h *Handler) transitionLinkedPurchase(ctx context.Context, id uuid.UUID, ou
 // DecideLinkedPurchaseTx settles a reviewed cart on the caller's transaction.
 // The caller must roll back on error. A replay returns changed=false.
 func (h *Handler) DecideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentID uuid.UUID, outcome string, operatorID uuid.UUID) (gen.PaymentIntentRow, bool, error) {
+	return h.decideLinkedPurchaseTx(ctx, tx, intentID, "", outcome, operatorID)
+}
+
+func (h *Handler) decideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentID uuid.UUID, expected, outcome string, operatorID uuid.UUID) (gen.PaymentIntentRow, bool, error) {
 	q := gen.New(tx)
 	pi, err := q.GetPaymentIntentByIDForUpdate(ctx, intentID)
 	if err != nil {
@@ -45,20 +50,32 @@ func (h *Handler) DecideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentI
 	if outcome != "succeeded" && outcome != "failed" {
 		return pi, false, errLinkedDecisionConflict
 	}
+	if expected != "" && pi.State != expected {
+		return pi, false, errLinkedDecisionConflict
+	}
 	if pi.CheckoutSessionID == nil {
 		return pi, false, errNotLinkedPurchase
 	}
 	eventType := "operator.linked." + outcome
+	returned := false
 	if pi.State == outcome {
 		var decided bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intent_events WHERE payment_intent_id=$1 AND event_type=$2)`, pi.ID, eventType).Scan(&decided)
-		if err == nil && !decided {
-			err = errNotLinkedPurchase
+		if err != nil || decided {
+			return pi, false, err
 		}
-		return pi, false, err
-	}
-	if pi.State != "manual_review" {
-		return pi, false, errLinkedDecisionConflict
+		if outcome != "succeeded" {
+			return pi, false, errNotLinkedPurchase
+		}
+		eventType = "operator.linked.external_refund"
+		decided, returned, err = returnedCartStatus(ctx, tx, pi, eventType)
+		if err != nil || decided {
+			return pi, false, err
+		}
+		if !returned {
+			return pi, false, errNotLinkedPurchase
+		}
+		outcome = "failed" // Cancel the cart, preserving the captured payment.
 	}
 	// Free items also reserve stock. Detect them even if the shop service is offline.
 	if pi.ShopAmount == 0 {
@@ -71,7 +88,7 @@ func (h *Handler) DecideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentI
 			return pi, false, errNotLinkedPurchase
 		}
 	}
-	if operatorID == uuid.Nil {
+	if (!returned && pi.State != "manual_review") || operatorID == uuid.Nil {
 		return pi, false, errLinkedDecisionConflict
 	}
 	cs, err := q.LockCheckoutSessionForPayment(ctx, *pi.CheckoutSessionID)
@@ -97,28 +114,49 @@ func (h *Handler) DecideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentI
 		return pi, false, errLinkedDecisionConflict
 	}
 
-	updated, err := q.UpdatePaymentIntentState(ctx, pi.ID, outcome, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		return pi, false, err
+	updated := pi
+	decision := outcome
+	if returned {
+		decision = "external_refund"
+	} else {
+		updated, err = q.UpdatePaymentIntentStateGuarded(ctx, pi.ID, pi.State, outcome, nil, nil, nil, nil, nil, nil)
+		if err != nil {
+			return pi, false, err
+		}
 	}
 	providerID := derefStr(pi.ProviderPaymentID)
 	if providerID == "" {
 		providerID = "operator:" + pi.ID.String()
 	}
-	payload, err := json.Marshal(map[string]string{"operator_id": operatorID.String(), "from": pi.State, "outcome": outcome})
+	payload, err := json.Marshal(map[string]string{"operator_id": operatorID.String(), "from": pi.State, "outcome": decision})
 	if err != nil {
 		return pi, false, err
 	}
-	if _, err = q.InsertPaymentIntentEvent(ctx, pi.ID, providerID, eventType, payload, &outcome); err != nil {
+	if _, err = q.InsertPaymentIntentEvent(ctx, pi.ID, providerID, eventType, payload, &updated.State); err != nil {
 		return pi, false, err
 	}
 
 	if outcome == "failed" {
-		err = cancelReviewedCartTx(ctx, q, cs, hold, ord)
+		err = cancelReviewedCartTx(ctx, q, cs, hold, ord, updated)
 	} else {
 		err = h.completeReviewedCartTx(ctx, tx, q, ord, updated, eventType)
 	}
 	return updated, err == nil, err
+}
+
+// A late capture remains succeeded. Only a recorded full dashboard refund
+// allows an operator to release the cart without issuing tickets.
+func returnedCartStatus(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, event string) (bool, bool, error) {
+	var done, eligible bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM payment_intent_events WHERE payment_intent_id=$1 AND event_type=$2),
+		       EXISTS (SELECT 1 FROM late_payments WHERE payment_intent_id=$1 AND checkout_session_id=$3
+		               AND org_id=$4 AND outcome=$5 AND refund_id IS NULL AND amount=$6 AND currency=$7)
+		       AND (SELECT sum(amount)=$6 AND bool_and((state='succeeded' AND origin='provider_dashboard'
+		              AND currency=$7 AND org_id=$4 AND provider=$8 AND provider_refund_id IS NOT NULL) IS TRUE)
+		            FROM refunds WHERE payment_intent_id=$1 AND state NOT IN ('failed','rejected')) IS TRUE`,
+		pi.ID, event, *pi.CheckoutSessionID, pi.OrgID, latepayment.OutcomeOperatorReview, pi.Amount, pi.Currency, pi.Provider).Scan(&done, &eligible)
+	return done, eligible, err
 }
 
 func canDecideLinked(pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow, ord gen.OrderRow, outcome string) bool {
@@ -158,14 +196,25 @@ func (h *Handler) completeReviewedCartTx(ctx context.Context, tx pgx.Tx, q *gen.
 	return h.applyLinkedShopTx(ctx, tx, pi, ticketsCompleted, lateSettlement{})
 }
 
-func cancelReviewedCartTx(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow, ord gen.OrderRow) error {
+func cancelReviewedCartTx(ctx context.Context, q *gen.Queries, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow, ord gen.OrderRow, pi gen.PaymentIntentRow) error {
+	reason := "operator_payment_failed"
+	if pi.State == "succeeded" {
+		reason = "operator_external_refund"
+		var otherPayment bool
+		if err := q.DB().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents WHERE checkout_session_id=$1 AND id<>$2 AND state<>'failed')`, cs.ID, pi.ID).Scan(&otherPayment); err != nil {
+			return err
+		}
+		if otherPayment {
+			return errLinkedDecisionConflict
+		}
+	}
 	if _, err := q.UpdateOrderStatus(ctx, ord.ID, cs.OrgID, ordering.StatusPendingPayment, nil, nil); err != nil {
 		return err
 	}
 	if _, err := q.AbandonCheckoutSession(ctx, cs.ID); err != nil {
 		return err
 	}
-	if _, err := ordering.Cancel(ctx, q, ordering.CancelInput{OrderID: ord.ID, OrgID: cs.OrgID, Actor: ordering.ActorSystem, Reason: "operator_payment_failed"}); err != nil {
+	if _, err := ordering.Cancel(ctx, q, ordering.CancelInput{OrderID: ord.ID, OrgID: cs.OrgID, Actor: ordering.ActorSystem, Reason: reason}); err != nil {
 		return err
 	}
 	if hold.State == "active" || hold.State == "draft" {
@@ -178,6 +227,13 @@ func cancelReviewedCartTx(ctx context.Context, q *gen.Queries, cs gen.CheckoutSe
 	orders, err := q.ListLinkedShopOrdersForUpdate(ctx, cs.ID, cs.OrgID)
 	if err != nil {
 		return err
+	}
+	if pi.State == "succeeded" {
+		if len(orders) != 1 || orders[0].Status != shop.StatusManualReview || derefStr(orders[0].ReviewReason) != shop.ReviewPaymentUnconfirmed ||
+			orders[0].Total != pi.ShopAmount || !sameCurrency(orders[0].Currency, pi.Currency) {
+			return errLinkedDecisionConflict
+		}
+		return closeLateShopOrderTx(ctx, q, orders[0].ID, pi.OrgID, orders[0].Status, true)
 	}
 	for _, o := range orders {
 		if o.Status == shop.StatusCancelled || o.Status == shop.StatusExpired || o.Status == shop.StatusPendingPayment {

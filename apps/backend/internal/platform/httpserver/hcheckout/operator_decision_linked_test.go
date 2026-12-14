@@ -45,6 +45,7 @@ type decisionReadTx struct {
 	pgx.Tx
 	state    string
 	recorded bool
+	returned bool
 }
 
 type decisionScan func(...any) error
@@ -62,6 +63,9 @@ func (tx decisionReadTx) QueryRow(_ context.Context, sql string, args ...any) pg
 			*dest[8].(*string) = tx.state
 		case strings.Contains(sql, "payment_intent_events") && args[1] == "operator.linked."+tx.state:
 			*dest[0].(*bool) = tx.recorded
+		case strings.Contains(sql, "late_payments") && args[1] == "operator.linked.external_refund":
+			*dest[0].(*bool) = tx.returned
+			*dest[1].(*bool) = false
 		default:
 			return errors.New("unexpected query: " + sql)
 		}
@@ -71,6 +75,10 @@ func (tx decisionReadTx) QueryRow(_ context.Context, sql string, args ...any) pg
 
 func TestDecideLinkedPurchaseReplay(t *testing.T) {
 	h := &Handler{}
+	pi, changed, err := h.DecideLinkedPurchaseTx(t.Context(), decisionReadTx{state: "succeeded", returned: true}, uuid.New(), "succeeded", uuid.New())
+	if err != nil || changed || pi.State != "succeeded" {
+		t.Fatalf("returned replay: changed=%v err=%v", changed, err)
+	}
 	for _, outcome := range []string{"succeeded", "failed"} {
 		id := uuid.New()
 		tx := decisionReadTx{state: outcome, recorded: true}

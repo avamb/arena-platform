@@ -40,7 +40,6 @@ const (
 	ticketsManualReview
 	ticketsSecondPayment
 	ticketsFailed
-	ticketsLateRefundAll
 	ticketsLateNoProviderRefund
 )
 
@@ -118,8 +117,6 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 			}
 		}
 		return nil
-	case ticketsLateRefundAll:
-		return refundLateLinkedOrderTx(ctx, tx, pi, late.lateCase)
 	case ticketsUnchanged, ticketsSecondPayment, ticketsFailed:
 		return nil
 	default:
@@ -128,7 +125,7 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 }
 
 // refundLateLinkedOrderTx completes the refund after the ticket decision.
-// The webhook rolls back both refunds if either amount or any write fails.
+// The caller rolls back both parts together before parking the purchase.
 func refundLateLinkedOrderTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, lateCase string) error {
 	// A cart edit can leave a cancelled zero-total order without lines.
 	rows, err := tx.Query(ctx, `
@@ -163,26 +160,26 @@ func refundLateLinkedOrderTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentInten
 	}
 	if order.Total > 0 {
 		key := lateRefundKey(pi.ID) + ":shop:" + order.ID.String()
-		if err := savepoint(ctx, tx, func(sp pgx.Tx) error {
-			_, err := insertLateRefundPart(ctx, sp, pi, nil, &order.ID, order.Total, lateCase, key)
-			return err
-		}); err != nil {
+		if _, err := insertLateRefundPart(ctx, tx, pi, nil, &order.ID, order.Total, lateCase, key); err != nil {
 			return err
 		}
 	}
-	if order.Status == shop.StatusCancelled {
+	return closeLateShopOrderTx(ctx, gen.New(tx), order.ID, pi.OrgID, order.Status, holdsStock)
+}
+
+func closeLateShopOrderTx(ctx context.Context, q *gen.Queries, orderID, orgID uuid.UUID, status string, holdsStock bool) error {
+	if status == shop.StatusCancelled {
 		return nil
 	}
-	q := gen.New(tx)
 	if holdsStock {
-		if err := q.LockShopOrderVariants(ctx, order.ID); err != nil {
+		if err := q.LockShopOrderVariants(ctx, orderID); err != nil {
 			return fmt.Errorf("lock late linked shop order variants: %w", err)
 		}
-		if err := q.JournalShopOrderHold(ctx, order.ID, pi.OrgID, shop.MoveRelease); err != nil {
+		if err := q.JournalShopOrderHold(ctx, orderID, orgID, shop.MoveRelease); err != nil {
 			return fmt.Errorf("release late linked shop order hold: %w", err)
 		}
 	}
-	if _, err := q.SetShopOrderStatus(ctx, order.ID, shop.StatusCancelled, nil, nil); err != nil {
+	if _, err := q.SetShopOrderStatus(ctx, orderID, shop.StatusCancelled, nil, nil); err != nil {
 		return fmt.Errorf("cancel late linked shop order: %w", err)
 	}
 	return nil
@@ -248,8 +245,8 @@ func (h *Handler) transitionShopPayment(ctx context.Context, id uuid.UUID, curre
 		return gen.PaymentIntentRow{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	updated, err := h.paymentIntentQueries.WithTx(tx).UpdatePaymentIntentState(ctx,
-		id, req.State,
+	updated, err := h.paymentIntentQueries.WithTx(tx).UpdatePaymentIntentStateGuarded(ctx,
+		id, current.State, req.State,
 		req.ScaRedirectURL, req.ClientSecret,
 		req.FailureCode, req.FailureMessage,
 		req.ProviderPaymentID,

@@ -24,8 +24,8 @@
 // operator_review) — and in every case a late_payments row records what
 // happened and the buyer gets a letter (latepayment.JobTypeEmail).
 //
-// Each refund insert has its own SAVEPOINT. A mixed cart settles both
-// parts on the webhook transaction. A re-acquisition that loses a seat
+// Both refund inserts share a SAVEPOINT so neither part survives alone.
+// A re-acquisition that loses a seat
 // rolls back to its savepoint and falls through to the refund.
 package hcheckout
 
@@ -148,15 +148,19 @@ func (h *Handler) settleLatePaymentTx(
 		if refunds.RouteFor(registryModules{}, pi.Provider, source) == refunds.RouteArenaProvider {
 			err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 				id, ierr := insertLateRefund(ctx, sp, pi, orderID, lateCase)
+				if ierr == nil && linkedShop {
+					ierr = refundLateLinkedOrderTx(ctx, sp, pi, lateCase)
+				}
 				refundID = id
 				return ierr
 			})
 			if err == nil {
 				out.outcome = latepayment.OutcomeRefundRequested
-			} else if linkedShop {
-				return lateSettlement{}, err
 			} else {
 				refundID = nil
+				if linkedShop {
+					reason = "late_refund_failed"
+				}
 				h.logger.Error("late payment: the refund could not be recorded; parked for the operator",
 					slog.String("payment_intent_id", pi.ID.String()), slog.String("error", err.Error()))
 			}

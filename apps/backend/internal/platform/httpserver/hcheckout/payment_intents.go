@@ -618,9 +618,8 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if current.CheckoutSessionID != nil && (req.State == "succeeded" || req.State == "failed") &&
-		(current.State == "manual_review" || current.State == req.State) {
-		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, req.State)
+	if current.CheckoutSessionID != nil && (req.State == "succeeded" || req.State == "failed") {
+		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, current.State, req.State)
 		switch {
 		case errors.Is(decisionErr, errNotLinkedPurchase) && updated.State == current.State:
 			// Keep the ordinary transition and terminal guard below.
@@ -632,7 +631,7 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("payment_intent.transition_failed", "failed to transition payment intent", r))
 			return
 		default:
-			if changed {
+			if changed && current.State == "manual_review" {
 				h.queueReceiptArchiveAfterTransition(ctx, "manual_review", updated)
 			}
 			httputil.WriteJSON(w, http.StatusOK, map[string]any{"payment_intent": paymentIntentFromRow(updated)})
@@ -688,8 +687,8 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	if h.shopPayments != nil && current.CheckoutSessionID == nil {
 		updated, err = h.transitionShopPayment(ctx, id, current, req)
 	} else {
-		updated, err = h.paymentIntentQueries.UpdatePaymentIntentState(ctx,
-			id, req.State,
+		updated, err = h.paymentIntentQueries.UpdatePaymentIntentStateGuarded(ctx,
+			id, current.State, req.State,
 			req.ScaRedirectURL, req.ClientSecret,
 			req.FailureCode, req.FailureMessage,
 			req.ProviderPaymentID,
@@ -698,7 +697,7 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("payment_intent.not_found", "payment intent not found", r))
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "payment state changed, reload before deciding", r))
 			return
 		}
 		h.logger.Error("payment_intent: transition failed",
@@ -1825,8 +1824,6 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					switch late.outcome {
 					case latepayment.OutcomeReacquired:
 						outcome = ticketsReacquired
-					case latepayment.OutcomeRefundRequested:
-						outcome = ticketsLateRefundAll
 					case latepayment.OutcomeOperatorReview:
 						outcome = ticketsLateNoProviderRefund
 					}

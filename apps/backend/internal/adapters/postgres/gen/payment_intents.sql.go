@@ -322,7 +322,7 @@ SET    state               = $2,
        failure_message     = CASE WHEN $2 IN ('failed', 'manual_review') THEN COALESCE($6, failure_message) ELSE failure_message END,
        provider_payment_id = COALESCE(provider_payment_id, $7),
        provider_charge_ref = COALESCE(provider_charge_ref, $8)
-WHERE  id = $1
+WHERE  id = $1 AND ($9::text IS NULL OR state = $9)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
@@ -354,9 +354,18 @@ func (q *Queries) UpdatePaymentIntentState(
 ) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, updatePaymentIntentState,
 		id, newState, scaRedirectURL, clientSecret, failureCode, failureMessage,
-		providerPaymentID, providerChargeRef,
+		providerPaymentID, providerChargeRef, nil,
 	)
 	return scanPaymentIntentRow(row)
+}
+
+// UpdatePaymentIntentStateGuarded returns pgx.ErrNoRows if the state changed
+// since the operator's transition was validated.
+func (q *Queries) UpdatePaymentIntentStateGuarded(ctx context.Context, id uuid.UUID, expected, target string,
+	scaRedirectURL, clientSecret, failureCode, failureMessage, providerPaymentID, providerChargeRef *string,
+) (PaymentIntentRow, error) {
+	return scanPaymentIntentRow(q.db.QueryRow(ctx, updatePaymentIntentState, id, target,
+		scaRedirectURL, clientSecret, failureCode, failureMessage, providerPaymentID, providerChargeRef, expected))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
