@@ -153,7 +153,7 @@ func (h *Handler) HandleStep(w http.ResponseWriter, r *http.Request) {
 			case "shop.fulfillment_invalid_step", "shop.fulfillment_order_unpaid", "shop.fulfillment_order_in_review", "shop.order_not_shippable":
 				h.answer(w, r, orgID, orderID, OutcomeStale)
 				return
-			case "shop.refund_in_progress", "shop.partial_refund_review":
+			case "shop.refund_in_progress", "shop.partial_refund_review", "shop.shipping_refunded":
 				h.answer(w, r, orgID, orderID, OutcomeRefundHold)
 				return
 			}

@@ -25,7 +25,7 @@ type OrderView struct {
 	// single-order answers read it; a list leaves it nil.
 	Events []gen.ShopOrderEventRow
 	// RefundHold tells why a refund keeps the goods on the shelf
-	// (RefundHoldInProgress, RefundHoldPartialRefund; "" when none does):
+	// ("" when none does):
 	// fulfil, handed_over and ship then answer 409. Only the single-order
 	// answers read it; a list leaves it "".
 	RefundHold string
@@ -636,6 +636,7 @@ const (
 	// of its money already went back; the operator refunds the rest or
 	// reviews the order (409 shop.partial_refund_review).
 	RefundHoldPartialRefund = "partial_refund"
+	RefundHoldShipping      = "shipping_refunded"
 )
 
 // refundHold tells why a refund of the order keeps its goods on the shelf, ""
@@ -643,7 +644,7 @@ const (
 // settled yet (the money may still go back), RefundHoldPartialRefund for an
 // order parked in manual_review of which part of the money already went back
 // (a succeeded refund). A "Refer a friend" cashback never holds the goods. A
-// paid order whose partial refund has SUCCEEDED still ships (SA-10).
+// paid order can ship after a settled refund up to the goods value (SA-10).
 func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string, error) {
 	if o.PaymentIntentID == nil {
 		return "", nil
@@ -652,17 +653,26 @@ func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case pending > 0:
+	if pending > 0 {
 		return RefundHoldInProgress, nil
-	case o.Status == StatusManualReview && succeeded > 0:
+	}
+	if succeeded > 0 && o.ShippedAt == nil && o.ShippingFee > 0 && o.Status != StatusRefunded {
+		// Read settled refunds directly, even before the order projection catches up.
+		accepted, _, _, err := q.SumShopPaymentRefunds(ctx, *o.PaymentIntentID)
+		if err != nil {
+			return "", err
+		}
+		if accepted > o.Total-o.ShippingFee {
+			return RefundHoldShipping, nil
+		}
+	}
+	if o.Status == StatusManualReview && succeeded > 0 {
 		return RefundHoldPartialRefund, nil
 	}
 	return "", nil
 }
 
-// requireNoRefundHold refuses while refundHold names a reason: 409
-// shop.refund_in_progress, or 409 shop.partial_refund_review. Call it under
+// requireNoRefundHold returns 409 while refundHold names a reason. Call it under
 // the order's row lock, after the status checks of the action.
 //
 // Why the row lock is enough although not every refund writer takes it. The
@@ -686,6 +696,9 @@ func requireNoRefundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow
 		return err
 	}
 	switch hold {
+	case RefundHoldShipping:
+		return newErr(http.StatusConflict, "shop.shipping_refunded",
+			"the refund includes part of the shipping fee. Refund the balance before closing the order")
 	case RefundHoldInProgress:
 		return newErr(http.StatusConflict, "shop.refund_in_progress",
 			"a refund of this order is in progress; the goods stay on the shelf until the provider settles it")

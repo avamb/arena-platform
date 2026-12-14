@@ -15,6 +15,7 @@ func TestShopRefundHold_RefusalsHaveTheirOwnTexts(t *testing.T) {
 	b := ecTestBot(t)
 	cases := map[string]string{
 		"shop.refund_in_progress":    "bot.sh.err_refund_in_progress",
+		"shop.shipping_refunded":     "bot.sh.err_shipping_refunded",
 		"shop.partial_refund_review": "bot.sh.err_partial_refund_review",
 	}
 	for code, want := range cases {
