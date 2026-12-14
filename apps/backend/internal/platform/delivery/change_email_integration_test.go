@@ -129,15 +129,15 @@ func TestSessionChangeKeepsPickupOrders(t *testing.T) {
 	f.mustExec(ctx, t, `INSERT INTO shop_orders
 			(id, org_id, order_token, status, delivery_kind, currency, subtotal, total, origin,
 			 checkout_session_id, ticket_order_id, pickup_session_id, paid_at, shipped_at, fulfillment_step)
-		SELECT $1, org_id, replace($1::uuid::text, '-', '') || repeat('0', 32), 'paid', 'pickup',
+		SELECT $1::uuid, org_id, replace($1::uuid::text, '-', '') || repeat('0', 32), 'paid', 'pickup',
 			'EUR', 2000, 2000, 'ticket_cart', checkout_session_id, id, session_id, now(), NULL, 'waiting'
 		FROM orders WHERE id = $2
 		UNION ALL
-		SELECT $3, org_id, replace($3::uuid::text, '-', '') || repeat('0', 32), 'partially_refunded', 'pickup',
+		SELECT $3::uuid, org_id, replace($3::uuid::text, '-', '') || repeat('0', 32), 'partially_refunded', 'pickup',
 			'EUR', 2000, 2000, 'ticket_topup', NULL, id, session_id, now(), now(), 'handed_over'
 		FROM orders WHERE id = $2
 		UNION ALL
-		SELECT $4, org_id, replace($4::uuid::text, '-', '') || repeat('0', 32), 'pending_payment', 'pickup',
+		SELECT $4::uuid, org_id, replace($4::uuid::text, '-', '') || repeat('0', 32), 'pending_payment', 'pickup',
 			'EUR', 2000, 2000, 'ticket_topup', NULL, id, session_id, NULL, NULL, NULL
 		FROM orders WHERE id = $2`, waiting, f.OrderID, handedOver, unpaid)
 	snapshot := func() string {
