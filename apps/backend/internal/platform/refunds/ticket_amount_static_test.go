@@ -17,7 +17,7 @@ func TestStaticTicketAmountUses(t *testing.T) {
 		{"options.go", "pay.Amount-taken"},
 		{"dashboard.go", "total >= pay.Amount"},
 		{"dashboard.go", "left := pay.TicketAmount()"},
-		{"create.go", "batchTotal != pay.TicketAmount()"},
+		{"create.go", "batchTotal != pay.Amount"},
 	}
 	for _, tc := range forbidden {
 		data, err := os.ReadFile(tc.file)
@@ -56,8 +56,9 @@ func TestStaticTicketAmountUses(t *testing.T) {
 	exceptions := []struct {
 		file, text, reason string
 	}{
-		{"create.go", "already+batchTotal > pay.Amount", "aggregate refund ceiling covers tickets and shop goods"},
-		{"create.go", "batchTotal != pay.Amount", "a whole-only provider refunds the whole charge, tickets and shop goods together"},
+		{"create.go", "pay.Amount-paymentTaken", "aggregate refund ceiling covers tickets and products"},
+		{"create.go", "pay.TicketAmount()-ticketTaken", "a ticket batch uses the remaining ticket allocation"},
+		{"create.go", "pay.ShopAmount != 0 || paymentTaken != 0 || batchTotal != pay.TicketAmount()", "a whole-only provider requires an untouched charge for tickets alone"},
 		{"dashboard.go", "left := pay.Amount - taken", "a dashboard refund spends the whole payment's provider budget"},
 		{"dashboard.go", "AND shop_order_id IS NULL", "ticket refunds alone decide a full ticket refund"},
 		{"options.go", "SUM(amount) FILTER (WHERE shop_order_id IS NULL)", "shop refunds spend the shop part, not the tickets' budget"},

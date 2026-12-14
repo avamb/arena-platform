@@ -84,6 +84,68 @@ func TestShopPart_OptionsPaymentLeftIgnoresShopRefund(t *testing.T) {
 	}
 }
 
+func TestShopPart_BatchCannotSpendTheProductAllocation(t *testing.T) {
+	f := newFixture(t, testPool(t), "pay03fake")
+	addShopPartOf(t, f, 500)
+	ctx := context.Background()
+	f.exec(t, `INSERT INTO refunds (payment_intent_id, org_id, order_id, amount, currency, reason, state, settlement)
+		VALUES ($1, $2, $3, 3000, 'EUR', 'partial payment refund', 'succeeded', 'provider')`, f.payment, f.org, f.order)
+	m := &fakeModule{partial: true}
+	engine := f.engine(m, true)
+	amount := int64(2001) // The ticket allocation has 2000 left. The charge has 2500.
+	_, err := engine.CreateBatch(ctx, f.batch("ticket-allocation", true,
+		refunds.Item{TicketID: f.tickets[0], Amount: &amount}))
+	if refusalCode(err) != refunds.CodeAmountExceeds {
+		t.Fatalf("batch above the ticket allocation = %v; want %s", err, refunds.CodeAmountExceeds)
+	}
+	if m.callCount() != 0 {
+		t.Fatalf("provider called %d times; want 0", m.callCount())
+	}
+}
+
+func TestShopPart_ReviewHoldCountsOnlyTheUnattributedRefund(t *testing.T) {
+	f := newFixture(t, testPool(t), "pay03fake")
+	shopOrderID := addShopPartOf(t, f, 500)
+	ctx := context.Background()
+	engine := f.engine(&fakeModule{partial: true}, true)
+	id := shopRefund(t, f, shopOrderID, 500, "provider_pending")
+	check := func(wantHeld int, wantAmount int64) {
+		t.Helper()
+		var held int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND review_hold`, f.cs).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		amount, _, err := refunds.UnattributedForTicket(ctx, tx, f.tickets[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held != wantHeld || amount != wantAmount {
+			t.Fatalf("held tickets = %d, unattributed amount = %d; want %d/%d", held, amount, wantHeld, wantAmount)
+		}
+	}
+	if got, err := engine.Drive(ctx, id); err != nil || got.State != refunds.StateSucceeded {
+		t.Fatalf("drive product refund = %s, %v; want succeeded", got.State, err)
+	}
+	check(0, 0)
+
+	var partialID uuid.UUID
+	if err := f.pool.QueryRow(ctx, `INSERT INTO refunds
+		(payment_intent_id, org_id, order_id, amount, currency, reason, state, approved_at, settlement, provider)
+		VALUES ($1, $2, $3, 1000, 'EUR', 'partial payment refund', 'provider_pending', now(), 'provider', 'pay03fake')
+		RETURNING id`, f.payment, f.org, f.order).Scan(&partialID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := engine.Drive(ctx, partialID); err != nil || got.State != refunds.StateSucceeded {
+		t.Fatalf("drive partial ticket refund = %s, %v; want succeeded", got.State, err)
+	}
+	check(len(f.tickets), 1000)
+}
+
 // Defect 2b: a dashboard refund of the tickets' money after a shop refund is
 // within the payment's budget and is not capped.
 func TestShopPart_DashboardRefundNotCappedByShopRefund(t *testing.T) {

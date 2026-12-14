@@ -496,19 +496,24 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		batchTotal += amount
 	}
 
-	var already int64
-	if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint FROM refunds
+	var paymentTaken, shopTaken int64
+	if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount), 0) + `+externalOnPaymentSQL("$1")+`)::bigint,
+		COALESCE(SUM(amount) FILTER (WHERE shop_order_id IS NOT NULL), 0)::bigint FROM refunds
 		WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected')
-		  AND `+countsAgainstBudgetSQL, pay.ID).Scan(&already); err != nil {
+		  AND `+countsAgainstBudgetSQL, pay.ID).Scan(&paymentTaken, &shopTaken); err != nil {
 		return nil, err
 	}
-	if already+batchTotal > pay.Amount {
+	// Match Options: product refunds spend the charge but leave the ticket
+	// allocation available. The charge still caps the sum of all refunds.
+	ticketTaken := paymentTaken - shopTaken
+	remaining := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
+	if batchTotal > remaining {
 		return nil, refusal(http.StatusConflict, CodeAmountExceeds, "the refunds would exceed the payment",
-			map[string]any{"requested": batchTotal, "remaining": pay.Amount - already})
+			map[string]any{"requested": batchTotal, "remaining": remaining})
 	}
-	// A whole-only provider refunds the whole PAYMENT (tickets and shop goods
-	// together), so a ticket batch qualifies only when it is that whole charge.
-	if !partialOK && (already != 0 || batchTotal != pay.Amount) {
+	// A whole-only provider can take a full ticket batch when the charge
+	// paid only for tickets and there have been no earlier refunds.
+	if !partialOK && (pay.ShopAmount != 0 || paymentTaken != 0 || batchTotal != pay.TicketAmount()) {
 		return nil, refusal(http.StatusUnprocessableEntity, CodePartialNotSupported,
 			"this payment provider can only refund the whole payment at once", nil)
 	}

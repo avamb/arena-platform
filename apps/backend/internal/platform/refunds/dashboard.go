@@ -300,10 +300,9 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 			out.Capped = true
 			amount = left
 		}
-		// An alert is owed when the row is capped, when it is smaller than
-		// the payment (tickets go under review hold) or when a parked
-		// refund without a provider may be the same money. failure_code says which,
-		// so the alert says what actually happened.
+		// An alert is owed when the row is capped, when the recorded refunds
+		// cover only part of the ticket allocation (tickets go under review
+		// hold), or when a parked refund may be the same money.
 		r, err := scanRefund(tx.QueryRow(ctx, `
 			INSERT INTO refunds (payment_intent_id, org_id, order_id, amount, currency, reason, requested_by,
 			                     state, settlement, provider, provider_refund_id, provider_status, origin,

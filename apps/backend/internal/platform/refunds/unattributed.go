@@ -15,8 +15,8 @@ const unattributedLiveSQL = `r.state NOT IN ('failed', 'rejected')
 		     AND NOT (r.state = 'manual_review' AND COALESCE(r.failure_code, '') IN ('` + failureReversedAfterSuccess + `', '` + failureFailedAfterAcceptance + `'))`
 
 // UnattributedForTicket is the money already returned on the payment the
-// ticket was sold with by live refunds that name no ticket (a partial refund
-// made in the provider dashboard, a flat refund of the payment). It is what a
+// ticket was sold with by live refunds that name neither a ticket nor a shop
+// order (a partial dashboard refund or a flat refund of the payment). It is what a
 // review hold was put there for: lifting the hold without deciding which
 // ticket it covers lets the ticket be refunded in full on top of it.
 func UnattributedForTicket(ctx context.Context, q pgx.Tx, ticketID uuid.UUID) (int64, string, error) {
