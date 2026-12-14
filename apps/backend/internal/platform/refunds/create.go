@@ -502,6 +502,15 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		  AND `+countsAgainstBudgetSQL, pay.ID).Scan(&already); err != nil {
 		return nil, err
 	}
+	// A dispute at the buyer's bank (disputed.go): an open one refuses every
+	// refund, a lost one already returned its amount.
+	hold, err := DisputeHoldOf(ctx, tx, pay.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ref := DisputeRefusal(hold, already, batchTotal, pay.Amount); ref != nil {
+		return nil, ref
+	}
 	if already+batchTotal > pay.Amount {
 		return nil, refusal(http.StatusConflict, CodeAmountExceeds, "the refunds would exceed the payment",
 			map[string]any{"requested": batchTotal, "remaining": pay.Amount - already})

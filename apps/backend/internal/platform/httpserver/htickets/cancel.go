@@ -372,6 +372,15 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 		}
 	}
 
+	// refund_mode=manual: the organizer returns the money outside arena. A
+	// dispute at the buyer's bank refuses it like any other refund
+	// (refunds/disputed.go); refund_mode=none moves no money and passes.
+	if p.RefundMode == RefundModeManual {
+		if derr := refunds.CheckTicketDisputesTx(ctx, tx, p.TicketID, 0); derr != nil {
+			return CancelTicketOutcome{}, nil, disputeCancelError(derr)
+		}
+	}
+
 	out, cerr := h.CancelTicketInTx(ctx, tx, p)
 	if cerr != nil {
 		return CancelTicketOutcome{}, nil, cerr
@@ -382,7 +391,10 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 		requestedBy := "ticket.cancel:" + out.Ticket.ID.String()
 		refund, updated, rerr := h.recordAutomaticRefundTx(ctx, tx, intent, out.Ticket.ID, amount, p.Reason, requestedBy)
 		var overTicket *automaticRefundOverTicketError
+		_, disputed := refunds.AsDisputeRefusal(rerr)
 		switch {
+		case disputed:
+			return CancelTicketOutcome{}, nil, disputeCancelError(rerr)
 		case errors.As(rerr, &overTicket):
 			return CancelTicketOutcome{}, nil, &CancelTicketError{Status: http.StatusUnprocessableEntity,
 				Code:    "ticket.refund_amount_exceeds_ticket",
@@ -421,6 +433,17 @@ func (h *Handler) cancelWithRefundTx(ctx context.Context, p CancelTicketParams, 
 	return out, summary, nil
 }
 
+// disputeCancelError maps the result of a refunds dispute check to the
+// cancel route's error: the refusal as it is (409 refund.payment_disputed),
+// a database error as a 500. Nothing is cancelled either way.
+func disputeCancelError(err error) *CancelTicketError {
+	if ref, ok := refunds.AsDisputeRefusal(err); ok {
+		return &CancelTicketError{Status: ref.Status, Code: ref.Code, Message: ref.Message, Details: ref.Details}
+	}
+	return &CancelTicketError{Status: http.StatusInternalServerError, Code: "ticket.refund_check_failed",
+		Message: "failed to check the payment's disputes", Err: err}
+}
+
 // recordAutomaticRefundTx books the requested refund on the caller's
 // transaction, which must already hold the payment's refund lock
 // (refunds.LockPayment): the same budget check every other refund writer
@@ -454,6 +477,10 @@ func (h *Handler) recordAutomaticRefundTx(ctx context.Context, tx pgx.Tx, intent
 	}
 	if priced && amount > left {
 		return gen.RefundRow{}, gen.TicketRow{}, &automaticRefundOverTicketError{Left: max(left, 0)}
+	}
+	// A dispute at the buyer's bank refuses the refund (refunds/disputed.go).
+	if err := refunds.CheckDisputesTx(ctx, tx, intent.ID, amount); err != nil {
+		return gen.RefundRow{}, gen.TicketRow{}, err
 	}
 	row, err := q.InsertRefund(ctx, intent.ID, intent.OrgID, amount, intent.Currency, &reason, &requestedBy)
 	if err != nil {

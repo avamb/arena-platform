@@ -6,6 +6,7 @@ import type { MessageKey } from "@/lib/i18n/en";
 import {
   canOfferRefund,
   clearPendingRefund,
+  disputedTickets,
   emptyRefundDraft,
   loadPendingRefund,
   pendingRefundKey,
@@ -82,6 +83,15 @@ describe("the server's route decides the first screen", () => {
     expect(refundEntry(done)).toBe("nothing");
     const scanned = options({ tickets: [ticket("a", 1, { refundable: 0, not_refundable_reason: "ticket_scanned" })] });
     expect(refundEntry(scanned)).toBe("scanned_all");
+  });
+  it("says the payment is disputed: open while money is left, lost when the bank took what was left", () => {
+    const open = options({ tickets: [ticket("a", 1, { refundable: 0, not_refundable_reason: "payment_disputed" })] });
+    expect(refundEntry(open)).toBe("disputed");
+    expect(disputedTickets(open).map((x) => x.ticket_id)).toEqual(["a"]);
+    const lost = options({ payment_left: 0, tickets: [ticket("a", 1, { refundable: 0, not_refundable_reason: "payment_disputed" })] });
+    expect(refundEntry(lost)).toBe("disputed_lost");
+    expect(t("refund.disputed")).toContain("dispute");
+    expect(t("refund.disputedLost")).toContain("bank");
   });
   it("lists only refundable tickets, and the scanned ones apart", () => {
     const o = options({ tickets: [ticket("a", 1), ticket("b", 2, { in_progress: true }), ticket("c", 3, { refundable: 0, not_refundable_reason: "ticket_scanned" })] });

@@ -8,6 +8,7 @@ package refunds
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,7 +19,20 @@ import (
 // MarkApprovedTx moves a requested refund to provider_pending as an engine
 // refund of provider, inside the caller's transaction (which must hold
 // LockPayment). The caller commits and then calls Drive.
+//
+// A payment with a dispute (disputed.go) refuses the approval with a
+// *Error of CodePaymentDisputed; the requested row is already counted in
+// the live refunds.
 func MarkApprovedTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID, provider string) (Refund, error) {
+	var pay *uuid.UUID
+	if err := tx.QueryRow(ctx, `SELECT payment_intent_id FROM refunds WHERE id = $1`, refundID).Scan(&pay); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Refund{}, err
+	}
+	if pay != nil {
+		if err := CheckDisputesTx(ctx, tx, *pay, 0); err != nil {
+			return Refund{}, err
+		}
+	}
 	return scanRefund(tx.QueryRow(ctx, `
 		UPDATE refunds
 		SET    state = 'provider_pending', approved_at = COALESCE(approved_at, now()),

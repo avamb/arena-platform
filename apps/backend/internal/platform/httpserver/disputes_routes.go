@@ -48,6 +48,8 @@ func (s *Server) mountDisputeRoutes(r chi.Router) {
 		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/deadline", s.handleSetDisputeDeadline)
 		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/sent-by-organizer", s.handleDisputeSentByOrganizer)
 		pr.Put("/organizations/{org_id}/dispute-settings", s.handlePutDisputeSettings)
+		// Platform superadmin only (checked in the handler).
+		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/outcome", s.handleSetDisputeOutcome)
 	})
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "dispute.respond", "disputes")
