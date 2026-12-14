@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}Ihre Zahlung wird erstattet{{else}}Ihre Zahlung kam nach dem Abschluss der Bestellung an{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Sie haben die Bestellung {{.LatePayment.OrderNumber}} für {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}} storniert, die Zahlung von {{.LatePayment.Total}} ist trotzdem bei uns eingegangen.{{else}}Ihre Zahlung von {{.LatePayment.Total}} für die Bestellung {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) ist erst nach dem Abschluss der Bestellung bei uns eingegangen, die Tickets konnten nicht mehr für Sie reserviert bleiben.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Sie haben die Bestellung {{.LatePayment.OrderNumber}} für {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}} storniert, die Zahlung von {{.LatePayment.Total}} ist trotzdem bei uns eingegangen.{{else}}Ihre Zahlung von {{.LatePayment.Total}} für die Bestellung {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) ist erst nach dem Abschluss der Bestellung bei uns eingegangen, die Tickets konnten nicht mehr für Sie reserviert bleiben.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}Wir erstatten den vollen Betrag auf das Zahlungsmittel, mit dem Sie bezahlt haben. Ihre Bank braucht dafür meist 5–10 Werktage.{{else}}Der Veranstalter erstattet Ihnen den vollen Betrag und meldet sich bei Ihnen.{{end}}</p>
   <p style="margin:0 0 12px 0;">Für diese Bestellung wurden keine Tickets ausgestellt.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}Ihre Zahlung wird erstattet{{else}}Ihre Zahlung kam nach dem Abschluss der Bestellung an{{end}}
 
-{{if .LatePayment.BuyerCancelled}}Sie haben die Bestellung {{.LatePayment.OrderNumber}} für {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}} storniert, die Zahlung von {{.LatePayment.Total}} ist trotzdem bei uns eingegangen.{{else}}Ihre Zahlung von {{.LatePayment.Total}} für die Bestellung {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) ist erst nach dem Abschluss der Bestellung bei uns eingegangen, die Tickets konnten nicht mehr für Sie reserviert bleiben.{{end}}
+{{if .LatePayment.BuyerCancelled}}Sie haben die Bestellung {{.LatePayment.OrderNumber}} für {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}} storniert, die Zahlung von {{.LatePayment.Total}} ist trotzdem bei uns eingegangen.{{else}}Ihre Zahlung von {{.LatePayment.Total}} für die Bestellung {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) ist erst nach dem Abschluss der Bestellung bei uns eingegangen, die Tickets konnten nicht mehr für Sie reserviert bleiben.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}Wir erstatten den vollen Betrag auf das Zahlungsmittel, mit dem Sie bezahlt haben. Ihre Bank braucht dafür meist 5–10 Werktage.{{else}}Der Veranstalter erstattet Ihnen den vollen Betrag und meldet sich bei Ihnen.{{end}}
 Für diese Bestellung wurden keine Tickets ausgestellt.
 {{with .LatePayment.Venue}}{{.}}

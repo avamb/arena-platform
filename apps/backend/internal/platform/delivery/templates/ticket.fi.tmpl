@@ -22,7 +22,7 @@
     {{else}}<tr><td style="padding:7px 0;border-bottom:1px solid #eceff1;color:#22333D;">Nro {{.TicketID}}{{with .TierName}} · {{.}}{{end}}{{with .SeatSector}} · Sektori {{.}}{{end}}{{with .SeatRow}} · Rivi {{.}}{{end}}{{with .SeatNumber}} · Paikka {{.}}{{end}}</td></tr>
     {{end}}</table>
   </td></tr>
-  {{with .Payment}}<tr><td style="padding:8px 32px;">
+  {{template "ticket_goods_html" .}}{{with .Payment}}<tr><td style="padding:8px 32px;">
     <div style="font-size:12px;color:#93a0a8;text-transform:uppercase;letter-spacing:0.04em;padding-bottom:4px;">Maksu</div>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;line-height:1.5;border-collapse:collapse;">
       <tr><td style="padding:4px 0;color:#46555f;">Tilaus</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">Nro {{.OrderNumber}}</td></tr>
@@ -81,7 +81,7 @@ Paikkanne ja maksunne eivät ole muuttuneet.{{with .OrderNumber}} Tilausnumero: 
 {{range .Tickets}}- Nro {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{with .Price}} · {{.}}{{end}}{{with .DownloadURL}}
   Lataa PDF: {{.}}{{end}}
 {{else}}- Nro {{.TicketID}}{{with .TierName}} · {{.}}{{end}}{{with .SeatSector}} · Sektori {{.}}{{end}}{{with .SeatRow}} · Rivi {{.}}{{end}}{{with .SeatNumber}} · Paikka {{.}}{{end}}
-{{end}}{{with .Payment}}
+{{end}}{{template "ticket_goods_text" .}}{{with .Payment}}
 Maksu:
 - Tilaus: Nro {{.OrderNumber}}
 {{with .PaidAt}}- Maksupäivä: {{.}}

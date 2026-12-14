@@ -10,7 +10,7 @@
   <tr><td style="background:{{.Accent}};height:3px;font-size:1px;">&nbsp;</td></tr>
   <tr><td style="padding:24px 32px 8px 32px;color:#46555f;font-size:14px;line-height:1.6;">
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">{{if .LatePayment.Refunding}}Te devolvemos el pago{{else}}Tu pago llegó después de cerrarse el pedido{{end}}</h1>
-  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Cancelaste el pedido {{.LatePayment.OrderNumber}} de {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, pero el pago de {{.LatePayment.Total}} nos llegó de todos modos.{{else}}Tu pago de {{.LatePayment.Total}} del pedido {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) nos llegó después de cerrarse el pedido, y ya no pudimos guardarte las entradas.{{end}}</p>
+  <p style="margin:0 0 12px 0;">{{if .LatePayment.BuyerCancelled}}Cancelaste el pedido {{.LatePayment.OrderNumber}} de {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, pero el pago de {{.LatePayment.Total}} nos llegó de todos modos.{{else}}Tu pago de {{.LatePayment.Total}} del pedido {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) nos llegó después de cerrarse el pedido, y ya no pudimos guardarte las entradas.{{end}}</p>{{template "late_payment_goods_html" .}}
   <p style="margin:0 0 12px 0;">{{if .LatePayment.Refunding}}Te devolvemos el importe completo al mismo medio de pago que usaste. Tu banco suele tardar entre 5 y 10 días hábiles en mostrarlo.{{else}}El organizador te devolverá el importe completo y se pondrá en contacto contigo.{{end}}</p>
   <p style="margin:0 0 12px 0;">No se emitieron entradas para este pedido.</p>
   {{with .LatePayment.Venue}}<p style="margin:0 0 12px 0;">{{.}}</p>{{end}}
@@ -25,7 +25,7 @@
 
 {{if .LatePayment.Refunding}}Te devolvemos el pago{{else}}Tu pago llegó después de cerrarse el pedido{{end}}
 
-{{if .LatePayment.BuyerCancelled}}Cancelaste el pedido {{.LatePayment.OrderNumber}} de {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, pero el pago de {{.LatePayment.Total}} nos llegó de todos modos.{{else}}Tu pago de {{.LatePayment.Total}} del pedido {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) nos llegó después de cerrarse el pedido, y ya no pudimos guardarte las entradas.{{end}}
+{{if .LatePayment.BuyerCancelled}}Cancelaste el pedido {{.LatePayment.OrderNumber}} de {{.EventName}}{{with .LatePayment.When}} ({{.}}){{end}}, pero el pago de {{.LatePayment.Total}} nos llegó de todos modos.{{else}}Tu pago de {{.LatePayment.Total}} del pedido {{.LatePayment.OrderNumber}} ({{.EventName}}{{with .LatePayment.When}}, {{.}}{{end}}) nos llegó después de cerrarse el pedido, y ya no pudimos guardarte las entradas.{{end}}{{template "late_payment_goods_text" .}}
 {{if .LatePayment.Refunding}}Te devolvemos el importe completo al mismo medio de pago que usaste. Tu banco suele tardar entre 5 y 10 días hábiles en mostrarlo.{{else}}El organizador te devolverá el importe completo y se pondrá en contacto contigo.{{end}}
 No se emitieron entradas para este pedido.
 {{with .LatePayment.Venue}}{{.}}

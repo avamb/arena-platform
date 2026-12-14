@@ -67,6 +67,7 @@ func withdrawalNoticeFor(
 
 // letterMember is one ticket of the e-mail being built.
 type letterMember struct {
+	pickup   *templates.EventPickup
 	ticketID uuid.UUID
 	jobID    uuid.UUID
 	p        Payload
@@ -271,6 +272,13 @@ func prepareLetterTicket(
 		}
 	}
 	p := &m.p
+	if own && p.Template != TemplateInvitation && opts.DeliveryJobQueries != nil && m.jobID != uuid.Nil {
+		pickup, err := loadEventPickup(ctx, opts.DeliveryJobQueries, m.jobID)
+		if err != nil {
+			return fmt.Errorf("delivery: load event pickup: %w", err)
+		}
+		m.pickup = pickup
+	}
 
 	// EAN-13 (feature #503): best effort, never fatal.
 	if p.EAN13 == "" && opts.CredentialQueries != nil {
@@ -320,6 +328,7 @@ func ticketLines(members []*letterMember, locale string, withPrice bool) []templ
 	lines := make([]templates.TicketLine, 0, len(members))
 	for _, m := range members {
 		l := templates.TicketLine{
+			Pickup: m.pickup,
 			Number: m.number,
 			Tier:   m.p.TierName,
 			Seat:   templates.FormatSeat(locale, m.p.SeatSector, m.p.SeatRow, m.p.SeatNumber),
