@@ -560,14 +560,32 @@ func Apply(ctx context.Context, tx DB, in Input) (Result, error) {
 	}
 
 	res := Result{ChangeID: changeID, Kinds: kinds, Orders: len(orders), Tickets: tickets}
+	pickups, pickupTotal, unclaimed, err := pickupOrders(ctx, tx, sess)
+	if err != nil {
+		return Result{}, err
+	}
+	cancelled := Has(kinds, KindCancelled)
+	if cancelled && pickupTotal > 0 {
+		p := PickupCancellationPayload{SessionID: sess.ID, OrgID: sess.OrgID, Unclaimed: unclaimed}
+		if err := tx.QueryRow(ctx, `SELECT name FROM events WHERE id = $1 AND org_id = $2`, sess.EventID, sess.OrgID).Scan(&p.EventName); err != nil {
+			return Result{}, fmt.Errorf("sessionchange: event name for pickup cancellation: %w", err)
+		}
+		if _, err := worker.EnqueueInTx(ctx, tx, JobTypePickupCancellation, p, 6); err != nil {
+			return Result{}, fmt.Errorf("sessionchange: enqueue pickup cancellation: %w", err)
+		}
+	}
 	for _, o := range orders {
 		if _, err := tx.Exec(ctx, insertNoticeSQL, changeID, o.OrderID, RouteArena); err != nil {
 			return Result{}, fmt.Errorf("sessionchange: notice row: %w", err)
 		}
-		if _, err := worker.EnqueueInTx(ctx, tx, JobTypeChangeEmail, ChangeEmailPayload{
+		payload := ChangeEmailPayload{
 			ChangeID: changeID.String(),
 			OrderID:  o.OrderID.String(),
-		}, changeEmailMaxAttempts); err != nil {
+		}
+		if !cancelled {
+			payload.PickupOrders = pickups[o.OrderID]
+		}
+		if _, err := worker.EnqueueInTx(ctx, tx, JobTypeChangeEmail, payload, changeEmailMaxAttempts); err != nil {
 			return Result{}, fmt.Errorf("sessionchange: enqueue letter: %w", err)
 		}
 		res.Queued++
@@ -579,6 +597,9 @@ func Apply(ctx context.Context, tx DB, in Input) (Result, error) {
 type ChangeEmailPayload struct {
 	ChangeID string `json:"change_id"`
 	OrderID  string `json:"order_id"`
+	// PickupOrders are the outstanding product orders for a move. The new
+	// pickup time and venue are the journal record's New state.
+	PickupOrders []PickupOrder `json:"pickup_orders,omitempty"`
 }
 
 // NoticeFor builds the Notice for a request: the organizer's plain text plus

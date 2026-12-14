@@ -261,6 +261,7 @@ func writeSeller(r *report, f Facts) {
 func writeOrder(r *report, f Facts) {
 	if f.Order == nil {
 		r.gap(r.lbl.get("gap_no_order"))
+		writeShopOrders(r, f)
 		return
 	}
 	o := f.Order
@@ -316,6 +317,7 @@ func writeOrder(r *report, f Facts) {
 		}
 		r.kv(rows)
 	}
+	writeShopOrders(r, f)
 	if len(f.Items) > 0 && r.heading(r.lbl.get("sec_items")) {
 		rows := make([][]string, 0, len(f.Items))
 		for _, it := range f.Items {
@@ -578,7 +580,18 @@ func textFields(d Dispute, f Facts) map[string]string {
 	if f.Session != nil {
 		out["service_date"] = localDate(f.Session.StartAt, f.Session.Timezone)
 	}
-	out["product_description"] = productDescription(f)
+	description := productDescription(f)
+	for _, so := range f.ShopOrders {
+		lines := make([]string, 0, len(so.Lines))
+		for _, line := range so.Lines {
+			lines = append(lines, fmt.Sprintf("%d × %s", line.Quantity, strings.Join(nonEmpty(line.Product, line.Variant), " / ")))
+		}
+		description += fmt.Sprintf(" Product order %d for pickup, total %s.", so.Number, money(so.Total, so.Currency))
+		if len(lines) > 0 {
+			description += " Products: " + strings.Join(lines, ", ") + "."
+		}
+	}
+	out["product_description"] = clip(description, maxFieldRunes)
 	if log := accessActivityLog(f); log != "" {
 		out["access_activity_log"] = clip(log, maxFieldRunes)
 	}
@@ -716,6 +729,12 @@ func caseSummary(d Dispute, f Facts) string {
 			fmt.Fprintf(&b, " on %s UTC", f.Order.PaidAt.UTC().Format("2006-01-02 15:04")) // allow:timeformat
 		}
 		b.WriteString(".")
+	}
+	for _, so := range f.ShopOrders {
+		fmt.Fprintf(&b, " The same payment includes product order %d of %s.", so.Number, money(so.Total, so.Currency))
+		if so.HandedOverAt != nil {
+			fmt.Fprintf(&b, " The products were collected on %s UTC.", so.HandedOverAt.UTC().Format("2006-01-02 15:04")) // allow:timeformat
+		}
 	}
 	if f.Payment != nil && f.Payment.Receipt != nil && f.Payment.Receipt.Number != "" {
 		fmt.Fprintf(&b, " The payment provider issued its receipt No. %s for this payment.", f.Payment.Receipt.Number)

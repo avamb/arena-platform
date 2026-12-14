@@ -102,7 +102,12 @@ func (s *Service) List(ctx context.Context, orgID uuid.UUID, f ListFilter) ([]Di
 	}
 	states := groupStates(f.Group)
 	args := []any{orgID, states, f.OrderID}
-	where := `org_id = $1 AND ($2::text[] IS NULL OR state = ANY($2)) AND ($3::uuid IS NULL OR order_id = $3)`
+	where := `org_id = $1 AND ($2::text[] IS NULL OR state = ANY($2))
+		AND ($3::uuid IS NULL OR order_id = $3 OR EXISTS (
+			SELECT 1 FROM payment_intents pi JOIN shop_orders so ON ` + sharedShopOrder + `
+			WHERE pi.id = payment_disputes.payment_intent_id AND pi.org_id = payment_disputes.org_id
+				AND so.id = $3
+		))`
 	var total int
 	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM payment_disputes WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err

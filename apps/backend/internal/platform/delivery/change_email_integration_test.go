@@ -116,6 +116,84 @@ func (f *scFixture) saveFormat(ctx context.Context, t *testing.T, update string,
 
 const scMoveWeek = `UPDATE sessions SET start_at = start_at + interval '7 days', end_at = end_at + interval '7 days' WHERE id = $1`
 
+func TestSessionChangeKeepsPickupOrders(t *testing.T) {
+	ctx := context.Background()
+	f, cleanup := newSCFixture(ctx, t, true)
+	defer cleanup()
+	waiting, handedOver, unpaid := uuid.New(), uuid.New(), uuid.New()
+	defer func() {
+		_, _ = f.pool.Exec(ctx, `DELETE FROM worker_jobs WHERE job_type = $1 AND payload->>'session_id' = $2`,
+			sessionchange.JobTypePickupCancellation, f.SessionID.String())
+		_, _ = f.pool.Exec(ctx, `DELETE FROM shop_orders WHERE id IN ($1, $2, $3)`, waiting, handedOver, unpaid)
+	}()
+	f.mustExec(ctx, t, `INSERT INTO shop_orders
+			(id, org_id, order_token, status, delivery_kind, currency, subtotal, total, origin,
+			 checkout_session_id, ticket_order_id, pickup_session_id, paid_at, shipped_at, fulfillment_step)
+		SELECT $1, org_id, replace($1::uuid::text, '-', '') || repeat('0', 32), 'paid', 'pickup',
+			'EUR', 2000, 2000, 'ticket_cart', checkout_session_id, id, session_id, now(), NULL, 'waiting'
+		FROM orders WHERE id = $2
+		UNION ALL
+		SELECT $3, org_id, replace($3::uuid::text, '-', '') || repeat('0', 32), 'partially_refunded', 'pickup',
+			'EUR', 2000, 2000, 'ticket_topup', NULL, id, session_id, now(), now(), 'handed_over'
+		FROM orders WHERE id = $2
+		UNION ALL
+		SELECT $4, org_id, replace($4::uuid::text, '-', '') || repeat('0', 32), 'pending_payment', 'pickup',
+			'EUR', 2000, 2000, 'ticket_topup', NULL, id, session_id, NULL, NULL, NULL
+		FROM orders WHERE id = $2`, waiting, f.OrderID, handedOver, unpaid)
+	snapshot := func() string {
+		t.Helper()
+		var rows string
+		if err := f.pool.QueryRow(ctx, `SELECT jsonb_agg(to_jsonb(so) ORDER BY id)::text FROM shop_orders so
+			WHERE id IN ($1, $2, $3)`, waiting, handedOver, unpaid).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := snapshot()
+	move, err := f.save(ctx, t, scMoveWeek, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := sessionchange.LoadChange(ctx, f.pool, move.ChangeID)
+	if err != nil || !rec.New.StartAt.Equal(rec.Old.StartAt.AddDate(0, 0, 7)) {
+		t.Fatalf("pickup date should follow the moved session: %+v, %v", rec, err)
+	}
+	var body []byte
+	if err := f.pool.QueryRow(ctx, `SELECT payload FROM worker_jobs
+		WHERE job_type = $1 AND payload->>'change_id' = $2`, sessionchange.JobTypeChangeEmail, move.ChangeID.String()).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	var letter sessionchange.ChangeEmailPayload
+	if err := json.Unmarshal(body, &letter); err != nil || len(letter.PickupOrders) != 1 || letter.PickupOrders[0].ID != waiting {
+		t.Fatalf("move letter pickup orders = %+v, %v", letter.PickupOrders, err)
+	}
+	if got := snapshot(); got != before {
+		t.Fatal("moving the session changed a product order")
+	}
+	if _, err := f.save(ctx, t, `UPDATE sessions SET status = 'cancelled' WHERE id = $1`, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.save(ctx, t, `UPDATE sessions SET status = 'cancelled' WHERE id = $1`, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var jobs int
+	var unclaimed string
+	if err := f.pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(payload->>'unclaimed'), '') FROM worker_jobs
+		WHERE job_type = $1 AND payload->>'session_id' = $2`, sessionchange.JobTypePickupCancellation, f.SessionID.String()).Scan(&jobs, &unclaimed); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 || unclaimed != "1" {
+		t.Fatalf("organizer jobs = %d, unclaimed = %s", jobs, unclaimed)
+	}
+	if got := snapshot(); got != before {
+		t.Fatal("cancelling the session changed a product order")
+	}
+	var refunds int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM refunds WHERE shop_order_id IN ($1, $2, $3)`, waiting, handedOver, unpaid).Scan(&refunds); err != nil || refunds != 0 {
+		t.Fatalf("product refunds = %d, %v", refunds, err)
+	}
+}
+
 func (f *scFixture) runJob(ctx context.Context, t *testing.T, changeID uuid.UUID) (raw string, err error) {
 	t.Helper()
 	return f.runJobWithForm(ctx, t, changeID, false)
