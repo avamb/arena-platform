@@ -1293,7 +1293,7 @@ export function parityRoutes(): string[] {
 }
 
 function cell(text: string): string {
-  return text.replace(/\|/g, "\\|");
+  return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
 /** Renders the matrix as the Markdown table of the spec. */
