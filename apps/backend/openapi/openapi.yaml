@@ -19694,6 +19694,9 @@ components:
         session_cancelled:
           type: boolean
           description: True when the session's date was cancelled.
+        shop_topup_available:
+          type: boolean
+          description: Whether the order offers products for pickup at its session.
         event:
           description: What the order is for.
           allOf:
@@ -19703,6 +19706,74 @@ components:
           description: The order's tickets.
           items:
             $ref: "#/components/schemas/MyTicketsTicket"
+    MyTicketsTopUpOffer:
+      type: object
+      description: One product variant available for pickup at the ticket session.
+      required: [product_id, variant_id, product_title, variant_title, price_minor, max_qty, max_per_product]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+          description: The product ID shared by its variants.
+        variant_id:
+          type: string
+          format: uuid
+          description: The product variant to send in the selection.
+        product_title:
+          type: string
+          description: The product name.
+        variant_title:
+          type: string
+          description: The variant name.
+        price_minor:
+          type: integer
+          format: int64
+          description: Current unit price in the smallest currency unit.
+        max_qty:
+          type: integer
+          description: Quantity available for this variant in the order.
+        max_per_product:
+          type: integer
+          description: Maximum total quantity across the variants of this product.
+    MyTicketsTopUpCatalog:
+      type: object
+      description: Products available for the ticket order.
+      required: [currency, offers]
+      properties:
+        currency:
+          type: string
+          description: ISO 4217 currency code.
+        age_gate_min_age:
+          type: integer
+          description: Minimum age when the buyer must confirm their age.
+        offers:
+          type: array
+          description: Available product variants.
+          items:
+            $ref: "#/components/schemas/MyTicketsTopUpOffer"
+    MyTicketsTopUpRequest:
+      type: object
+      description: Product selection for the ticket order.
+      required: [items, expected_subtotal_minor]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Selected product variants and quantities.
+          items:
+            $ref: "#/components/schemas/ShopCheckoutLine"
+        expected_subtotal_minor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Product subtotal the buyer confirmed in the smallest currency unit.
+        age_confirmed:
+          type: boolean
+          description: Whether the buyer confirmed the minimum age.
+        return_url:
+          type: string
+          description: My Tickets page to return to after hosted payment.
     MyTicketsOrdersPage:
       type: object
       description: One page of the session's orders.
@@ -34552,7 +34623,7 @@ components:
       properties:
         delivery_kind:
           type: string
-          description: "`shipping` when the order holds a physical product, `none` for digital products and services only."
+          description: "`shipping` for delivery of physical products, `pickup` at a ticket session, or `none` for digital products and services only."
         order_token:
           type: string
           description: The buyer's handle on the order (for GET /v1/public/shop/checkout/{order_token}).
@@ -34562,10 +34633,10 @@ components:
           description: Order number.
         status:
           type: string
-          description: "`pending`, or `paid` for an order that cost nothing."
+          description: Public payment status at the time the checkout answers.
         payment_url:
           type: string
-          description: Provider-hosted payment page; empty for an order that cost nothing.
+          description: The provider-hosted page when the buyer can pay.
         currency:
           type: string
           description: ISO 4217 code.
@@ -66994,6 +67065,142 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/my-tickets/orders/{order_id}/shop-topup:
+    parameters:
+      - name: Authorization
+        in: header
+        required: true
+        description: My Tickets bearer token from the session exchange.
+        schema:
+          type: string
+      - name: order_id
+        in: path
+        required: true
+        description: Ticket order ID from My Tickets.
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getPublicMyTicketsTopUp
+      summary: List products available for a ticket order
+      description: Returns product variants for pickup at the ticket order's session.
+      tags: [v1, public]
+      responses:
+        "200":
+          description: Available products.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyTicketsTopUpCatalog"
+        "400":
+          description: "Invalid order identifier or request body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "The My Tickets session is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The order was not found for this session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Products are unavailable or the selection fails the shop rules."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "The shop could not complete the request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A required service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: createPublicMyTicketsTopUp
+      summary: Buy products for a ticket order
+      description: Places a separate shop order for pickup at the ticket order's session.
+      tags: [v1, public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyTicketsTopUpRequest"
+      responses:
+        "201":
+          description: Shop order with a hosted payment URL when payment is due.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopCheckoutResponse"
+        "400":
+          description: "Invalid order identifier or request body."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "The My Tickets session is invalid."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The order was not found for this session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "A shop limit was reached or price or stock changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Products are unavailable or the selection fails the shop rules."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "The shop could not complete the request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A required service is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
   /v1/public/my-tickets/orders/{order_id}/tickets/{ticket_id}/pdf:
     get:
       operationId: getPublicMyTicketsPdf

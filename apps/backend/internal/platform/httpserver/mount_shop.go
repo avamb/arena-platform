@@ -180,6 +180,13 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	r.Get("/public/shop/{org_slug}/pages/{slug}", h.HandlePublicPage)
 	r.Get("/public/shop/{org_slug}/sales/{page_slug}", h.HandlePublicSale)
 	r.Post("/public/shop/{org_slug}/checkout", h.HandlePublicCheckout)
+	const topUp = "/public/my-tickets/orders/{order_id}/shop-topup"
+	r.Get(topUp, func(w http.ResponseWriter, r *http.Request) {
+		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCatalog)(w, r)
+	})
+	r.Post(topUp, func(w http.ResponseWriter, r *http.Request) {
+		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCheckout)(w, r)
+	})
 
 	if !s.authEnabled() {
 		return

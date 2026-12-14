@@ -10065,6 +10065,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/my-tickets/orders/{order_id}/shop-topup": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List products available for a ticket order
+         * @description Returns product variants for pickup at the ticket order's session.
+         */
+        get: operations["getPublicMyTicketsTopUp"];
+        put?: never;
+        /**
+         * Buy products for a ticket order
+         * @description Places a separate shop order for pickup at the ticket order's session.
+         */
+        post: operations["createPublicMyTicketsTopUp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/my-tickets/orders/{order_id}/tickets/{ticket_id}/pdf": {
         parameters: {
             query?: never;
@@ -33511,10 +33541,61 @@ export interface components {
             created_at: string;
             /** @description True when the session's date was cancelled. */
             session_cancelled: boolean;
+            /** @description Whether the order offers products for pickup at its session. */
+            shop_topup_available?: boolean;
             /** @description What the order is for. */
             event: components["schemas"]["CheckoutStatusEvent"];
             /** @description The order's tickets. */
             tickets: components["schemas"]["MyTicketsTicket"][];
+        };
+        /** @description One product variant available for pickup at the ticket session. */
+        MyTicketsTopUpOffer: {
+            /**
+             * Format: uuid
+             * @description The product ID shared by its variants.
+             */
+            product_id: string;
+            /**
+             * Format: uuid
+             * @description The product variant to send in the selection.
+             */
+            variant_id: string;
+            /** @description The product name. */
+            product_title: string;
+            /** @description The variant name. */
+            variant_title: string;
+            /**
+             * Format: int64
+             * @description Current unit price in the smallest currency unit.
+             */
+            price_minor: number;
+            /** @description Quantity available for this variant in the order. */
+            max_qty: number;
+            /** @description Maximum total quantity across the variants of this product. */
+            max_per_product: number;
+        };
+        /** @description Products available for the ticket order. */
+        MyTicketsTopUpCatalog: {
+            /** @description ISO 4217 currency code. */
+            currency: string;
+            /** @description Minimum age when the buyer must confirm their age. */
+            age_gate_min_age?: number;
+            /** @description Available product variants. */
+            offers: components["schemas"]["MyTicketsTopUpOffer"][];
+        };
+        /** @description Product selection for the ticket order. */
+        MyTicketsTopUpRequest: {
+            /** @description Selected product variants and quantities. */
+            items: components["schemas"]["ShopCheckoutLine"][];
+            /**
+             * Format: int64
+             * @description Product subtotal the buyer confirmed in the smallest currency unit.
+             */
+            expected_subtotal_minor: number;
+            /** @description Whether the buyer confirmed the minimum age. */
+            age_confirmed?: boolean;
+            /** @description My Tickets page to return to after hosted payment. */
+            return_url?: string;
         };
         /** @description One page of the session's orders. */
         MyTicketsOrdersPage: {
@@ -45674,7 +45755,7 @@ export interface components {
         };
         /** @description A placed order and where to pay it. */
         ShopCheckoutResponse: {
-            /** @description `shipping` when the order holds a physical product, `none` for digital products and services only. */
+            /** @description `shipping` for delivery of physical products, `pickup` at a ticket session, or `none` for digital products and services only. */
             delivery_kind: string;
             /** @description The buyer's handle on the order (for GET /v1/public/shop/checkout/{order_token}). */
             order_token: string;
@@ -45683,9 +45764,9 @@ export interface components {
              * @description Order number.
              */
             number: number;
-            /** @description `pending`, or `paid` for an order that cost nothing. */
+            /** @description Public payment status at the time the checkout answers. */
             status: string;
-            /** @description Provider-hosted payment page; empty for an order that cost nothing. */
+            /** @description The provider-hosted page when the buyer can pay. */
             payment_url: string;
             /** @description ISO 4217 code. */
             currency: string;
@@ -78991,6 +79072,197 @@ export interface operations {
                 };
             };
             /** @description `dependency.database_unavailable` - the service is not wired; `my_tickets.failed` - a transient failure, retry. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicMyTicketsTopUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available products. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTicketsTopUpCatalog"];
+                };
+            };
+            /** @description Invalid order identifier or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The My Tickets session is invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order was not found for this session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Products are unavailable or the selection fails the shop rules. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The shop could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required service is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createPublicMyTicketsTopUp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description My Tickets bearer token from the session exchange. */
+                Authorization: string;
+            };
+            path: {
+                /** @description Ticket order ID from My Tickets. */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyTicketsTopUpRequest"];
+            };
+        };
+        responses: {
+            /** @description Shop order with a hosted payment URL when payment is due. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCheckoutResponse"];
+                };
+            };
+            /** @description Invalid order identifier or request body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The My Tickets session is invalid. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The order was not found for this session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A shop limit was reached or price or stock changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Products are unavailable or the selection fails the shop rules. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The shop could not complete the request. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A required service is unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

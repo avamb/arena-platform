@@ -9,7 +9,7 @@ import { contactFallbackURL, openContactFromHash, renderContactFooter } from './
 import { initTracking } from './lib/tracking.ts';
 import { initConversion, trackTicketsClick } from './lib/conversion.ts';
 import { trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay } from './lib/track.ts';
-import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken } from './lib/my-tickets.ts';
+import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken, takeTopUpReturnToken } from './lib/my-tickets.ts';
 import { t } from './lib/i18n.ts';
 import { LANG_STORAGE_KEY } from './lib/lang-switcher.ts';
 
@@ -60,8 +60,9 @@ async function main(): Promise<void> {
     // Before any request: the one-time token leaves the address bar at once.
     const store = safeSessionStorage();
     const linkToken = takeLinkToken(orgSlug, window.location.href, store, window.history);
+    const topUpReturnToken = takeTopUpReturnToken(window.location.href, window.history);
     setNoIndex();
-    const base = { apiBase: API_BASE, orgSlug, linkToken, store, origin: window.location.origin };
+    const base = { apiBase: API_BASE, orgSlug, linkToken, topUpReturnToken, store, origin: window.location.origin };
     if (orgSlug === null) {
       applyDocumentChrome(locale, { title: t(locale).myTicketsTitle });
       mountMyTickets(mainEl, { ...base, locale });

@@ -568,6 +568,25 @@ arena-tickets {
   margin-block-start: 16px;
 }
 
+.asa-mytickets__topup form {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-block-start: 12px;
+}
+
+.asa-mytickets__topup-line,
+.asa-mytickets__topup-age {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.asa-mytickets__topup-line input {
+  width: 5rem;
+}
+
 .asa-cookie {
   position: fixed;
   inset-inline: 0;

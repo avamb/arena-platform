@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -74,7 +75,8 @@ type CheckoutInput struct {
 	// order and caps the live unpaid orders per address (MaxPendingPerClient).
 	ClientKeyHash string
 	// Now is the clock (tests); zero means time.Now().
-	Now time.Time
+	Now   time.Time
+	topUp *ticketTopUp
 }
 
 // MaxPendingPerBuyer is how many orders one buyer e-mail may have waiting
@@ -139,14 +141,14 @@ func normalizeCheckout(in *CheckoutInput) error {
 			return invalid("shop.invalid_items", "at most 99 of one variant per order")
 		}
 	}
-	in.Items = in.Items[:0]
+	in.Items = make([]CheckoutItem, 0, len(order))
 	for _, id := range order {
 		in.Items = append(in.Items, CheckoutItem{VariantID: id, Qty: merged[id]})
 	}
 
 	b := &in.Buyer
 	b.Name, b.Email, b.Phone = strings.TrimSpace(b.Name), strings.TrimSpace(b.Email), strings.TrimSpace(b.Phone)
-	if b.Name == "" || !textOK(b.Name, MaxShortTextLen) {
+	if (b.Name == "" && in.topUp == nil) || !textOK(b.Name, MaxShortTextLen) {
 		return invalid("shop.invalid_buyer", "buyer.name is required and limited to 200 characters")
 	}
 	if !ValidEmail(b.Email) {
@@ -263,8 +265,10 @@ func (s *Service) PlaceOrder(ctx context.Context, in CheckoutInput) (PlacedOrder
 	if err := s.ready(); err != nil {
 		return PlacedOrder{}, err
 	}
-	if err := normalizeCheckout(&in); err != nil {
-		return PlacedOrder{}, err
+	if in.topUp == nil {
+		if err := normalizeCheckout(&in); err != nil {
+			return PlacedOrder{}, err
+		}
 	}
 	now := in.Now
 	if now.IsZero() {
@@ -293,6 +297,20 @@ func (s *Service) PlaceOrder(ctx context.Context, in CheckoutInput) (PlacedOrder
 func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, in CheckoutInput, token string, now time.Time, out *PlacedOrder) error {
 	var placed PlacedOrder
 	err := func() error {
+		var ticketOrderID, pickupSessionID *uuid.UUID
+		origin := ""
+		if in.topUp != nil {
+			order, err := lockTopUpOrder(ctx, q, *in.topUp)
+			if err != nil {
+				return err
+			}
+			ticketOrderID, pickupSessionID, origin = &order.ID, &order.SessionID, "ticket_topup"
+			in.Buyer = Buyer{Name: order.Name, Email: order.Email, Phone: order.Phone}
+			in.Locale = order.Locale
+			if err := normalizeCheckout(&in); err != nil {
+				return err
+			}
+		}
 		settings, err := q.GetShopSettings(ctx, in.OrgID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrShopNotFound
@@ -359,6 +377,11 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		if err != nil {
 			return err
 		}
+		if ticketOrderID != nil {
+			if err := checkTopUpItems(ctx, q, in.OrgID, *ticketOrderID, ids, in.Items); err != nil {
+				return err
+			}
+		}
 		pricing, err := salePricing(ctx, tx, in.OrgID, false)
 		if err != nil {
 			return err
@@ -387,6 +410,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			vid := v.ID
 			price := PriceAt(v.ShopVariantRow, pricing.Sales, pricing.ServerNow)
 			prices = append(prices, checkoutPrice{VariantID: vid, PriceMinor: price.PriceMinor, RegularPriceMinor: v.PriceMinor})
+			if price.PriceMinor > (math.MaxInt64-subtotal)/int64(it.Qty) {
+				return invalid("shop.invalid_items", "The cart total is too large.")
+			}
 			total := price.PriceMinor * int64(it.Qty)
 			subtotal += total
 			kind := v.ProductKind
@@ -426,7 +452,10 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		// Only physical goods travel: a cart of digital goods and services
 		// takes no address and pays no shipping.
 		shippingFee, deliveryKind := settings.ShippingFeeMinor, "shipping"
-		if needsShipping {
+		if ticketOrderID != nil {
+			shippingFee, deliveryKind = 0, "pickup"
+			in.Ship = Address{}
+		} else if needsShipping {
 			if err := requireShipping(in.Ship); err != nil {
 				return err
 			}
@@ -445,6 +474,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 				return promoRefusal(refusal)
 			}
 			discount, promoID = promo.Discount, &promo.PromoCodeID
+		}
+		if shippingFee > math.MaxInt64-(subtotal-discount) {
+			return invalid("shop.invalid_items", "The cart total is too large.")
 		}
 		total := subtotal - discount + shippingFee
 		if total > 0 && in.PaymentReady != nil {
@@ -469,7 +501,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			DeliveryKind: deliveryKind, DeliveryNote: in.DeliveryNote, Currency: settings.Currency,
 			Subtotal: subtotal, Discount: discount, ShippingFee: shippingFee, Total: total,
 			BuyerLocale: locale, ExpiresAt: &expires, CustomerID: customerID, BuyerIPHash: ipHash,
-			PromoCodeID: promoID,
+			PromoCodeID: promoID, Origin: origin, TicketOrderID: ticketOrderID, PickupSessionID: pickupSessionID,
 		})
 		if err != nil {
 			return err

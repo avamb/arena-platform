@@ -143,7 +143,10 @@ type InsertShopOrderParams struct {
 	BuyerIPHash *string
 	// PromoCodeID is the personal code the order was bought with; Discount is
 	// what it took off Subtotal.
-	PromoCodeID *uuid.UUID
+	PromoCodeID     *uuid.UUID
+	TicketOrderID   *uuid.UUID
+	PickupSessionID *uuid.UUID
+	Origin          string
 }
 
 const lockShopBuyer = `-- name: LockShopBuyer :exec
@@ -238,8 +241,10 @@ const insertShopOrder = `-- name: InsertShopOrder :one
 INSERT INTO shop_orders (org_id, order_token, status, buyer_name, buyer_email, buyer_phone, ship_name,
                          ship_address1, ship_address2, ship_city, ship_postal, ship_country,
                          delivery_kind, delivery_note, currency, subtotal, discount, shipping_fee, total,
-                         buyer_locale, source, external_ref, expires_at, customer_id, buyer_ip_hash, promo_code_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                         buyer_locale, source, external_ref, expires_at, customer_id, buyer_ip_hash, promo_code_id,
+                         ticket_order_id, pickup_session_id, origin)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
+        $27, $28, COALESCE(NULLIF($29, ''), 'shop'))
 RETURNING ` + shopOrderColumns
 
 // InsertShopOrder creates an order; its number comes from
@@ -257,7 +262,8 @@ func (q *Queries) InsertShopOrder(ctx context.Context, p InsertShopOrderParams) 
 	return scanShopOrderRow(q.db.QueryRow(ctx, insertShopOrder, p.OrgID, p.OrderToken, p.Status, p.BuyerName,
 		p.BuyerEmail, p.BuyerPhone, p.ShipName, p.ShipAddress1, p.ShipAddress2, p.ShipCity, p.ShipPostal,
 		p.ShipCountry, p.DeliveryKind, p.DeliveryNote, p.Currency, p.Subtotal, p.Discount, p.ShippingFee,
-		p.Total, p.BuyerLocale, p.Source, p.ExternalRef, p.ExpiresAt, p.CustomerID, p.BuyerIPHash, p.PromoCodeID))
+		p.Total, p.BuyerLocale, p.Source, p.ExternalRef, p.ExpiresAt, p.CustomerID, p.BuyerIPHash, p.PromoCodeID,
+		p.TicketOrderID, p.PickupSessionID, p.Origin))
 }
 
 // ShopOrderItemRow is one line of an order.

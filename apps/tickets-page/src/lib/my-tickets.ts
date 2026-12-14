@@ -36,6 +36,7 @@ export interface MyTicketsOrder {
   order_number: number;
   status: string;
   session_cancelled: boolean;
+  shop_topup_available?: boolean;
   event: { name: string; start_at: string; timezone?: string | null; venue_name?: string | null };
   tickets: MyTicketsTicket[];
 }
@@ -43,6 +44,36 @@ export interface MyTicketsOrder {
 interface OrdersAnswer {
   orders: MyTicketsOrder[];
   pagination: { page: number; total_pages: number };
+}
+
+interface TopUpOffer {
+  product_id: string;
+  variant_id: string;
+  product_title: string;
+  variant_title: string;
+  price_minor: number;
+  max_qty: number;
+  max_per_product: number;
+}
+
+interface TopUpCatalog {
+  currency: string;
+  age_gate_min_age?: number;
+  offers: TopUpOffer[];
+}
+
+interface TopUpPayment {
+  status: string;
+  payment_url?: string;
+}
+
+export function takeTopUpReturnToken(href: string, history: Pick<History, 'replaceState'>): string | null {
+  const url = new URL(href);
+  const token = url.searchParams.get('checkout_token');
+  if (!token) return null;
+  url.searchParams.delete('checkout_token');
+  safe(() => history.replaceState(null, '', url.pathname + url.search + url.hash), undefined);
+  return /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
 const linkKey = (orgSlug: string | null) => `arena.mytickets.link:${(orgSlug ?? '').toLowerCase()}`;
@@ -156,6 +187,7 @@ export interface MyTicketsOptions {
   locale: PageLocale;
   /** The token takeLinkToken returned. */
   linkToken: string | null;
+  topUpReturnToken?: string | null;
   store: Storage | null;
   /** The page's origin, for page_url. */
   origin: string;
@@ -180,6 +212,7 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
   const base = opts.apiBase.replace(/\/$/, '');
   let linkToken = opts.linkToken;
   let session = readSession(opts.orgSlug, opts.store);
+  let topUpReturnToken = opts.topUpReturnToken;
   /** Bumped on every screen change, so a late answer is dropped. */
   let generation = 0;
 
@@ -428,6 +461,12 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
       'asa-contact-btn asa-mytickets__logout',
     );
     body.replaceChildren(list, status, more, logout);
+    if (topUpReturnToken) {
+      const payment = statusLine(s.myTicketsLoading);
+      body.prepend(payment);
+      void showTopUpPayment(payment, topUpReturnToken, mine);
+      topUpReturnToken = null;
+    }
 
     async function load(): Promise<void> {
       if (!session) return;
@@ -505,7 +544,185 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
       tickets.appendChild(item);
     });
     block.appendChild(tickets);
+    if (order.shop_topup_available) {
+      const products = el('div', 'asa-mytickets__topup');
+      const add = button(s.myTicketsTopUp, () => {
+        add.disabled = true;
+        void openTopUp(order, products, add);
+      });
+      block.append(add, products);
+    }
     return block;
+  }
+
+  async function showTopUpPayment(status: HTMLElement, token: string, mine: number): Promise<void> {
+    try {
+      const res = await api(`/v1/public/shop/checkout/${encodeURIComponent(token)}`);
+      if (!res.ok) throw new Error('Order status unavailable');
+      const payment = (await res.json()) as TopUpPayment;
+      if (mine !== generation) return;
+      status.textContent = topUpPaymentText(payment);
+      if (payment.status === 'pending') {
+        if (payment.payment_url) {
+          const resume = el('a', 'asa-button', s.myTicketsTopUpPay);
+          resume.href = payment.payment_url;
+          resume.rel = 'noreferrer';
+          status.append(' ', resume);
+        }
+        status.append(' ', button(s.myTicketsTopUpCheck, () => void showTopUpPayment(status, token, mine)));
+      }
+    } catch {
+      if (mine === generation) {
+        status.replaceChildren(s.myTicketsError, ' ', button(s.myTicketsTopUpCheck, () => void showTopUpPayment(status, token, mine)));
+      }
+    }
+  }
+
+  function topUpPaymentText(payment: TopUpPayment): string {
+    switch (payment.status) {
+      case 'paid':
+        return s.myTicketsTopUpPaid;
+      case 'pending':
+        return s.myTicketsTopUpPending;
+      default:
+        return s.myTicketsTopUpUnpaid;
+    }
+  }
+
+  async function openTopUp(order: MyTicketsOrder, panel: HTMLElement, opener: HTMLButtonElement): Promise<void> {
+    if (!session) return;
+    const mine = generation;
+    const token = session.session_token;
+    const path = `/v1/public/my-tickets/orders/${encodeURIComponent(order.order_id)}/shop-topup`;
+    const status = statusLine(s.myTicketsLoading);
+    panel.replaceChildren(status);
+    try {
+      const res = await api(path, {}, token);
+      if (mine !== generation) return;
+      if (res.status === 401) return sessionEnded();
+      if (!res.ok) {
+        status.textContent = res.status === 422 ? s.myTicketsTopUpUnavailable : failureText(res.status);
+        return;
+      }
+      const catalog = (await res.json()) as TopUpCatalog;
+      if (mine !== generation) return;
+      const money = new Intl.NumberFormat(intlLocale(opts.locale), { style: 'currency', currency: catalog.currency });
+      const format = (minor: number) => money.format(minor / 100);
+      const form = el('form');
+      const total = el('p');
+      const fields = catalog.offers.map((offer) => {
+        const label = el('label', 'asa-mytickets__topup-line');
+        const name = el('span', '', [offer.product_title, offer.variant_title].filter(Boolean).join(' · '));
+        name.dir = 'auto';
+        const qty = el('input');
+        qty.type = 'number';
+        qty.min = '0';
+        qty.max = String(offer.max_qty);
+        qty.value = '0';
+        label.append(name, el('span', '', format(offer.price_minor)), qty);
+        form.append(label);
+        return { offer, qty };
+      });
+      const age = el('input');
+      age.type = 'checkbox';
+      if (catalog.age_gate_min_age) {
+        age.required = true;
+        const label = el('label', 'asa-mytickets__topup-age');
+        label.append(age, s.myTicketsTopUpAge.replace('{n}', String(catalog.age_gate_min_age)));
+        form.append(label);
+      }
+      const submit = button(s.myTicketsTopUpPay);
+      const close = button(s.myTicketsTopUpClose, () => {
+        panel.replaceChildren();
+        opener.disabled = false;
+        opener.focus();
+      }, 'asa-contact-btn');
+      form.append(total, submit, close);
+      panel.replaceChildren(form, status);
+      status.textContent = '';
+      let paying = false;
+
+      function selection() {
+        return fields.map(({ offer, qty }) => ({ offer, qty: Number(qty.value) })).filter(({ qty }) => qty > 0);
+      }
+
+      function updateTotal(): void {
+        const selected = selection();
+        const subtotal = selected.reduce((sum, { offer, qty }) => sum + offer.price_minor * qty, 0);
+        total.textContent = s.myTicketsTopUpTotal.replace('{amount}', format(subtotal));
+        submit.disabled = paying || selected.length === 0;
+      }
+
+      form.addEventListener('input', updateTotal);
+      updateTotal();
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (paying) return;
+        const selected = selection();
+        const byProduct = new Map<string, number>();
+        let subtotal = 0;
+        for (const { offer, qty } of selected) {
+          const quantity = (byProduct.get(offer.product_id) ?? 0) + qty;
+          if (quantity > offer.max_per_product) {
+            status.textContent = s.myTicketsTopUpLimit.replace('{n}', String(offer.max_per_product));
+            return;
+          }
+          byProduct.set(offer.product_id, quantity);
+          subtotal += offer.price_minor * qty;
+        }
+        if (!selected.length || !Number.isSafeInteger(subtotal)) return;
+        paying = true;
+        close.disabled = true;
+        status.textContent = s.myTicketsLoading;
+        updateTotal();
+        void (async () => {
+          try {
+            const response = await api(path, {
+              method: 'POST',
+              body: JSON.stringify({
+                items: selected.map(({ offer, qty }) => ({ variant_id: offer.variant_id, qty })),
+                age_confirmed: age.checked,
+                expected_subtotal_minor: subtotal,
+                return_url: opts.origin + window.location.pathname,
+              }),
+            }, token);
+            if (mine !== generation) return;
+            if (response.status === 401) return sessionEnded();
+            if (response.ok) {
+              const payment = (await response.json()) as TopUpPayment;
+              if (mine !== generation) return;
+              if (payment.payment_url) {
+                window.location.assign(payment.payment_url);
+                return;
+              }
+              panel.replaceChildren(status);
+              status.textContent = topUpPaymentText(payment);
+              opener.disabled = false;
+              return;
+            }
+            const code = await errorCode(response);
+            if (code === 'shop.price_changed' || code === 'shop.out_of_stock') {
+              panel.replaceChildren(status);
+              status.textContent = s.myTicketsTopUpChanged;
+              opener.disabled = false;
+              return;
+            }
+            status.textContent = code === 'shop.topup_pending' || code === 'shop.too_many_pending'
+              ? s.myTicketsTopUpPending
+              : code === 'shop.topup_unavailable' ? s.myTicketsTopUpUnavailable : failureText(response.status);
+          } catch {
+            status.textContent = s.myTicketsError;
+          }
+          paying = false;
+          close.disabled = false;
+          updateTotal();
+        })();
+      });
+    } catch {
+      status.textContent = s.myTicketsError;
+    } finally {
+      if (panel.childElementCount === 1) opener.disabled = false;
+    }
   }
 
   async function downloadPDF(
