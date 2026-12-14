@@ -29,6 +29,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 const (
@@ -410,9 +411,14 @@ func (h *Handler) HandleCancel(w http.ResponseWriter, r *http.Request) {
 		var notReleasable *hcheckout.NotReleasableError
 		if !errors.As(relErr, &notReleasable) && !errors.Is(relErr, hcheckout.ErrHoldNotFound) {
 			h.logger.Error("horders: release hold failed", slog.Any("error", relErr), slog.String("order_id", orderID.String()))
-			httputil.WriteJSON(w, http.StatusInternalServerError,
-				httputil.ErrorEnvelope("orders.internal", "order cancelled but hold release failed, retry cancellation", r))
-			return
+			// The order is cancelled either way. Only goods of a shared cart left
+			// open make this a failure the caller has to retry.
+			open, openErr := shop.HoldHasOpenLinkedShopOrder(r.Context(), h.queries, updated.ReservationID)
+			if openErr != nil || open {
+				httputil.WriteJSON(w, http.StatusInternalServerError,
+					httputil.ErrorEnvelope("orders.internal", "order cancelled but hold release failed, retry cancellation", r))
+				return
+			}
 		}
 	}
 

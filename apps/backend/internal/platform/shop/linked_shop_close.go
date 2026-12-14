@@ -139,3 +139,16 @@ func appendLinkedReleaseVariants(ctx context.Context, q *gen.Queries, orders []l
 	}
 	return variantIDs, nil
 }
+
+// HoldHasOpenLinkedShopOrder reports whether goods bought together with the
+// hold still wait for payment, so a failed release of the hold must be retried.
+func HoldHasOpenLinkedShopOrder(ctx context.Context, q *gen.Queries, reservationID uuid.UUID) (bool, error) {
+	var open bool
+	err := q.DB().QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM shop_orders o
+			JOIN checkout_sessions cs ON cs.id = o.checkout_session_id
+			WHERE cs.reservation_id = $1
+			  AND o.origin = 'ticket_cart' AND o.status = 'pending_payment')`, reservationID).Scan(&open)
+	return open, err
+}
