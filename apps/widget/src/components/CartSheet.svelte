@@ -6,7 +6,7 @@
   import { promoPayBlocked } from '../lib/promoController.js';
   import { sheetQuote, type MarketingQuoteState } from '../lib/marketingQuote.js';
   import { getPromoStrings } from '../lib/promoI18n.js';
-  import { getShopStepStrings } from '../lib/shopStepI18n.js';
+  import type { getShopStepStrings } from '../lib/shopStepI18n.js';
   import type { ShopCartLine } from '../shopStep/types.js';
   import type { CartState } from '../lib/cart.js';
   import BuyerForm from './BuyerForm.svelte';
@@ -18,6 +18,8 @@
     cart: CartState;
     covered?: boolean;
     shopLines?: ShopCartLine[];
+    /** The shop step's words; null until its lazy chunk is there. */
+    shopStrings?: ReturnType<typeof getShopStepStrings> | null;
     shopPricing?: (CheckoutShopItemsResponse['pricing'] & { discount?: number }) | null;
     shopPricingPending?: boolean;
     shopLocked?: boolean;
@@ -119,12 +121,11 @@
     onApplyPromo, onRemovePromo, onContinue,
     conflictKeys, onContinueWithoutConflicts,
     onClose, onRemoveLine, onCheckout, onEmailChange, buyerDraft = null,
-    covered = false, shopLines = [], shopPricing = null, shopPricingPending = false, shopLocked = false, shopError = null, onEditShop,
+    covered = false, shopStrings: shop = null, shopLines = [], shopPricing = null, shopPricingPending = false, shopLocked = false, shopError = null, onEditShop,
   }: Props = $props();
 
   const t = $derived(getCheckoutI18n(locale));
   const p = $derived(getPromoStrings(locale));
-  const shop = $derived(getShopStepStrings(locale));
   const count = $derived(cartItemCount(cart.lines));
   const total = $derived(cartTotal(cart.lines));
   const localFee = $derived(cartServiceFee(total.amount, serviceFeePercent));
@@ -293,10 +294,10 @@
   {#if shopError}
     <p class="submit-error" role="alert">{shopError}</p>
   {:else if shopPricingPending}
-    <p role="status">{shop.pricing}</p>
+    <p role="status">{shop?.pricing}</p>
   {/if}
   {#if onEditShop && !shopLocked && (shopLines.length || shopError)}
-    <button type="button" class="promo-link" onclick={onEditShop} disabled={submitting}>{shop.edit}</button>
+    <button type="button" class="promo-link" onclick={onEditShop} disabled={submitting}>{shop?.edit}</button>
   {/if}
 {/snippet}
 
@@ -345,7 +346,7 @@
                 <span class="line-name">{line.title}</span>
                 <span class="line-qty">× {line.qty}</span>
               </div>
-              <span class="line-price">{interpolate(shop.unitPrice, { price: formatAmount(line.unitPrice, amounts.currency) })}</span>
+              <span class="line-price">{interpolate(shop?.unitPrice ?? '{price}', { price: formatAmount(line.unitPrice, amounts.currency) })}</span>
             </li>
           {/each}
         </ul>

@@ -65,15 +65,15 @@ func TestLinkedShopSelectionRules(t *testing.T) {
 		maxProduct int32
 		maxLine    int
 		cutoff     int32
-		items      []ShopItem
+		items      []LinkedItem
 		wantCode   string
 	}{
-		{"combined duplicates", ProductActive, 6, 4, 30, []ShopItem{{VariantID: first, Qty: 2}, {VariantID: first, Qty: 2}}, ""},
-		{"quantity across variants", ProductActive, 3, 4, 30, []ShopItem{{VariantID: first, Qty: 2}, {VariantID: second, Qty: 2}}, "shop.invalid_items"},
-		{"line quantity", ProductActive, 6, 3, 30, []ShopItem{{VariantID: first, Qty: 4}}, "shop.invalid_items"},
-		{"inactive", "draft", 6, 4, 30, []ShopItem{{VariantID: first, Qty: 4}}, "shop.invalid_item"},
-		{"cutoff", ProductActive, 6, 4, 60, []ShopItem{{VariantID: first, Qty: 4}}, "checkout.shop_items_closed"},
-		{"unoffered", ProductActive, 6, 4, 30, []ShopItem{{VariantID: unoffered, Qty: 4}}, "shop.invalid_item"},
+		{"combined duplicates", ProductActive, 6, 4, 30, []LinkedItem{{VariantID: first, Qty: 2}, {VariantID: first, Qty: 2}}, ""},
+		{"quantity across variants", ProductActive, 3, 4, 30, []LinkedItem{{VariantID: first, Qty: 2}, {VariantID: second, Qty: 2}}, "shop.invalid_items"},
+		{"line quantity", ProductActive, 6, 3, 30, []LinkedItem{{VariantID: first, Qty: 4}}, "shop.invalid_items"},
+		{"inactive", "draft", 6, 4, 30, []LinkedItem{{VariantID: first, Qty: 4}}, "shop.invalid_item"},
+		{"cutoff", ProductActive, 6, 4, 60, []LinkedItem{{VariantID: first, Qty: 4}}, "checkout.shop_items_closed"},
+		{"unoffered", ProductActive, 6, 4, 30, []LinkedItem{{VariantID: unoffered, Qty: 4}}, "shop.invalid_item"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sel := &linkedSelection{items: tt.items}

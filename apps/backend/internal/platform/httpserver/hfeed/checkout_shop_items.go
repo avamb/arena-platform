@@ -60,7 +60,7 @@ type checkoutShopItemsResponse struct {
 }
 
 type checkoutStartShopCart struct {
-	items          []shop.ShopItem
+	items          []shop.LinkedItem
 	ageConfirmed   bool
 	total          int64
 	directHoldTx   pgx.Tx
@@ -172,7 +172,7 @@ func lockMixedStartPromos(ctx context.Context, q *gen.Queries, typed, reward *ge
 
 func (h *Handler) checkStartCart(ctx context.Context, w http.ResponseWriter, r *http.Request, q *gen.Queries,
 	check gen.PublicCheckoutContextRow, req PublicFeedCheckoutStartRequest, pricing hcheckout.PricingBreakdown,
-	ticketLines []hcheckout.PricingLineInput, items []shop.ShopItem, preflight paymentPreflight,
+	ticketLines []hcheckout.PricingLineInput, items []shop.LinkedItem, preflight paymentPreflight,
 ) (*checkoutStartShopCart, bool) {
 	var cart *checkoutStartShopCart
 	if len(items) != 0 {
@@ -203,8 +203,8 @@ func (h *Handler) checkStartCart(ctx context.Context, w http.ResponseWriter, r *
 	return cart, h.applyPaymentPreflight(ctx, w, r, check, pricing.Total, preflight)
 }
 
-func parseShopItems(input []publicShopItem, onlySession uuid.UUID) ([]shop.ShopItem, error) {
-	var items []shop.ShopItem
+func parseShopItems(input []publicShopItem, onlySession uuid.UUID) ([]shop.LinkedItem, error) {
+	var items []shop.LinkedItem
 	for _, line := range input {
 		session, err := uuid.Parse(line.SessionID)
 		if err != nil || session == uuid.Nil {
@@ -217,7 +217,7 @@ func parseShopItems(input []publicShopItem, onlySession uuid.UUID) ([]shop.ShopI
 		if err != nil || variant == uuid.Nil || line.Qty < 1 || line.Qty > shop.MaxOfferMaxPerOrder {
 			return nil, shopCartError("shop.invalid_items", "Choose a valid product and quantity.")
 		}
-		items = append(items, shop.ShopItem{SessionID: session, VariantID: variant, Qty: line.Qty})
+		items = append(items, shop.LinkedItem{SessionID: session, VariantID: variant, Qty: line.Qty})
 	}
 	return items, nil
 }
@@ -268,7 +268,7 @@ func shopPricing(ticketTotal, shopTotal int64, currency string, stock []checkout
 // quoteShopItems reads the selection without holding stock. The linked-order
 // functions revalidate and reserve stock under locks when the buyer writes.
 func quoteShopItems(ctx context.Context, q *gen.Queries, check gen.PublicCheckoutContextRow, pricing hcheckout.PricingBreakdown,
-	ticketLines []hcheckout.PricingLineInput, items []shop.ShopItem, ageConfirmed bool,
+	ticketLines []hcheckout.PricingLineInput, items []shop.LinkedItem, ageConfirmed bool,
 ) (checkoutShopPricing, error) {
 	if err := checkShopEntryTicket(ctx, q, ticketLines); err != nil {
 		return checkoutShopPricing{}, err
@@ -393,7 +393,7 @@ func readShopStock(ctx context.Context, q *gen.Queries, productIDs []uuid.UUID) 
 	return byVariant, nil
 }
 
-func priceQuotedShopItems(pricing hcheckout.PricingBreakdown, start, now time.Time, maxQty int32, items []shop.ShopItem,
+func priceQuotedShopItems(pricing hcheckout.PricingBreakdown, start, now time.Time, maxQty int32, items []shop.LinkedItem,
 	offers map[uuid.UUID]gen.EventShopOfferRow, variants map[uuid.UUID]gen.ShopVariantRow,
 ) (checkoutShopPricing, error) {
 	var subtotals int64
@@ -483,7 +483,7 @@ func (h *Handler) HandlePublicCheckoutShopItems(w http.ResponseWriter, r *http.R
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
-func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRow, items []shop.ShopItem, ageConfirmed bool, version int64) (checkoutShopItemsResponse, error) {
+func (h *Handler) replaceShopItems(ctx context.Context, cs gen.CheckoutSessionRow, items []shop.LinkedItem, ageConfirmed bool, version int64) (checkoutShopItemsResponse, error) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return checkoutShopItemsResponse{}, err

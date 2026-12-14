@@ -19,7 +19,7 @@ func TestLinkedShopCancel_RefusesTicketCartOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Begin: %v", err)
 	}
-	order, err := UpsertLinkedShopOrderTx(ctx, tx, e.checkout, e.session, []ShopItem{e.item(2)}, true)
+	order, err := UpsertLinkedShopOrderTx(ctx, tx, e.checkout, e.session, []LinkedItem{e.item(2)}, true)
 	if err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("UpsertLinkedShopOrderTx: %v", err)

@@ -17,15 +17,15 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
-// ShopItem is a requested variant and quantity. A replacement can specify
+// LinkedItem is a requested variant and quantity. A replacement can specify
 // the pickup session for each line. A zero SessionID uses the booked session.
-type ShopItem struct {
+type LinkedItem struct {
 	SessionID uuid.UUID
 	VariantID uuid.UUID
 	Qty       int
 }
 
-type ShopOrder = gen.ShopOrderRow
+type LinkedOrder = gen.ShopOrderRow
 
 // A cart edit can leave a cancelled row with no items for the removed
 // pickup session. Lock it in id order with the rest, then omit it from payment.
@@ -58,13 +58,13 @@ func lockLinkedOrdersWithItems(ctx context.Context, q *gen.Queries, checkoutID, 
 
 // UpsertLinkedShopOrderTx changes the order for one pickup session. A nil
 // order and nil error mean there was nothing to create or cancel.
-func UpsertLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, sessionID uuid.UUID, items []ShopItem, ageConfirmed bool) (*ShopOrder, error) {
+func UpsertLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, sessionID uuid.UUID, items []LinkedItem, ageConfirmed bool) (*LinkedOrder, error) {
 	return UpsertReplacingLinkedShopOrderTx(ctx, tx, checkout, sessionID, items, ageConfirmed, uuid.Nil)
 }
 
 // UpsertReplacingLinkedShopOrderTx releases the previous checkout and holds
 // the new selection under a single set of variant locks.
-func UpsertReplacingLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, sessionID uuid.UUID, items []ShopItem, ageConfirmed bool, previousCheckout uuid.UUID) (*ShopOrder, error) {
+func UpsertReplacingLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, sessionID uuid.UUID, items []LinkedItem, ageConfirmed bool, previousCheckout uuid.UUID) (*LinkedOrder, error) {
 	if sessionID == uuid.Nil {
 		return nil, invalid("checkout.shop_items_without_ticket", "An entry ticket for the pickup session is required.")
 	}
@@ -74,7 +74,7 @@ func UpsertReplacingLinkedShopOrderTx(ctx context.Context, tx pgx.Tx, checkout g
 // ReplaceLinkedShopItemsTx replaces the whole checkout's selection. The
 // first version is 0. Successful changes increment it under the checkout
 // lock, including removal of the last product.
-func ReplaceLinkedShopItemsTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, items []ShopItem, ageConfirmed bool, linesVersion int64) error {
+func ReplaceLinkedShopItemsTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, items []LinkedItem, ageConfirmed bool, linesVersion int64) error {
 	_, err := changeLinkedShopOrders(ctx, tx, checkoutID, uuid.Nil, items, ageConfirmed, &linesVersion, uuid.Nil)
 	return err
 }
@@ -82,17 +82,17 @@ func ReplaceLinkedShopItemsTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UU
 type linkedSelection struct {
 	sessionID uuid.UUID
 	order     gen.ShopOrderRow
-	items     []ShopItem
+	items     []LinkedItem
 	session   gen.LinkedShopSessionRow
 	offers    []gen.EventShopOfferRow
 	lines     []gen.ShopOrderItemRow
 	total     int64
 }
 
-func changeLinkedShopOrders(ctx context.Context, tx pgx.Tx, checkoutID, onlySession uuid.UUID, items []ShopItem, ageConfirmed bool, seen *int64, previousCheckout uuid.UUID) (*ShopOrder, error) {
+func changeLinkedShopOrders(ctx context.Context, tx pgx.Tx, checkoutID, onlySession uuid.UUID, items []LinkedItem, ageConfirmed bool, seen *int64, previousCheckout uuid.UUID) (*LinkedOrder, error) {
 	// Roll back the shop change and release its locks on any refusal. The
 	// caller can still finish the ticket transaction with its original hold.
-	var order *ShopOrder
+	var order *LinkedOrder
 	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 		var err error
 		order, err = changeLinkedShopOrdersTx(ctx, gen.New(sp), checkoutID, onlySession, items, ageConfirmed, seen, previousCheckout)
@@ -104,9 +104,9 @@ func changeLinkedShopOrders(ctx context.Context, tx pgx.Tx, checkoutID, onlySess
 	return order, nil
 }
 
-func changeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutID, onlySession uuid.UUID, items []ShopItem,
+func changeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutID, onlySession uuid.UUID, items []LinkedItem,
 	ageConfirmed bool, seen *int64, previousCheckout uuid.UUID,
-) (*ShopOrder, error) {
+) (*LinkedOrder, error) {
 	checkout, err := q.LockLinkedShopCheckout(ctx, checkoutID)
 	if err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func changeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutID, o
 	if err := writeLinkedShopReleases(ctx, q, replaced, StatusCancelled); err != nil {
 		return nil, err
 	}
-	var result *ShopOrder
+	var result *LinkedOrder
 	for _, sel := range ordered {
 		order, err := writeLinkedSelection(ctx, q, checkout, ticketOrder, sel, settings.Currency, version)
 		if err != nil {
@@ -246,7 +246,7 @@ func orderedLinkedSelections(selections map[uuid.UUID]*linkedSelection) []*linke
 	return ordered
 }
 
-func groupLinkedShopItems(items []ShopItem, onlySession, defaultSession uuid.UUID) (map[uuid.UUID]*linkedSelection, error) {
+func groupLinkedShopItems(items []LinkedItem, onlySession, defaultSession uuid.UUID) (map[uuid.UUID]*linkedSelection, error) {
 	out := make(map[uuid.UUID]*linkedSelection)
 	for _, item := range items {
 		sessionID := item.SessionID
@@ -428,7 +428,7 @@ func priceLinkedSelection(sel *linkedSelection, start, now time.Time, offers []g
 
 func writeLinkedSelection(ctx context.Context, q *gen.Queries, checkout gen.CheckoutSessionRow, ticketOrder gen.OrderRow,
 	sel *linkedSelection, currency string, version int64,
-) (*ShopOrder, error) {
+) (*LinkedOrder, error) {
 	order := sel.order
 	if len(sel.lines) == 0 && order.Status != StatusPendingPayment {
 		return nil, nil

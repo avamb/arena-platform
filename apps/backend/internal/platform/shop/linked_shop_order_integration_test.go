@@ -21,15 +21,15 @@ import (
 // Tests of the stage 2.2 interface of spec 71 (sections 6.2, 6.3 and the
 // "Склад и бронь" and "Прочее" lists of section 14):
 //
-//	UpsertLinkedShopOrderTx(ctx, tx, checkout, sessionID, items []ShopItem, ageConfirmed bool) (*ShopOrder, error)
+//	UpsertLinkedShopOrderTx(ctx, tx, checkout, sessionID, items []LinkedItem, ageConfirmed bool) (*LinkedOrder, error)
 //	ReplaceLinkedShopItemsTx(ctx, tx, checkoutID, items, ageConfirmed, linesVersion) error
 //
 // Assumed shapes, to be adjusted in one place if stage 2.2 differs:
-// ShopItem{VariantID uuid.UUID; Qty int}, ShopOrder has an ID uuid.UUID,
+// LinkedItem{VariantID uuid.UUID; Qty int}, LinkedOrder has an ID uuid.UUID,
 // ReplaceLinkedShopItemsTx returns only an error (see replaceItems below).
 
 // upsert is the one place that calls UpsertLinkedShopOrderTx.
-func (e *linkedShopEnv) upsert(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, items []ShopItem, age bool) (uuid.UUID, error) {
+func (e *linkedShopEnv) upsert(ctx context.Context, tx pgx.Tx, checkout gen.CheckoutSessionRow, items []LinkedItem, age bool) (uuid.UUID, error) {
 	o, err := UpsertLinkedShopOrderTx(ctx, tx, checkout, e.session, items, age)
 	if err != nil {
 		return uuid.Nil, err
@@ -38,7 +38,7 @@ func (e *linkedShopEnv) upsert(ctx context.Context, tx pgx.Tx, checkout gen.Chec
 }
 
 // replaceItems is the one place that calls ReplaceLinkedShopItemsTx.
-func (e *linkedShopEnv) replaceItems(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, items []ShopItem, age bool) error {
+func (e *linkedShopEnv) replaceItems(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, items []LinkedItem, age bool) error {
 	return ReplaceLinkedShopItemsTx(ctx, tx, checkoutID, items, age, linkedShopVersionSeen)
 }
 
@@ -86,7 +86,7 @@ func wantShortage(t *testing.T, err error, variantID uuid.UUID, requested, avail
 func TestLinkedShopOrder_ItemsWithoutTicket_422(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{addonOnlyBuy: true})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "checkout.shop_items_without_ticket")
 	if _, found := e.orderIn(tx, e.checkout.ID); found {
 		t.Fatal("a linked order was written for a cart without an entry ticket")
@@ -102,7 +102,7 @@ func TestLinkedShopOrder_TicketForDifferentSession_422(t *testing.T) {
 	ctx := context.Background()
 	item := e.item(1)
 	item.SessionID = otherSession
-	err := e.replaceItems(ctx, tx, e.checkout.ID, []ShopItem{item}, true)
+	err := e.replaceItems(ctx, tx, e.checkout.ID, []LinkedItem{item}, true)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "checkout.shop_items_without_ticket")
 	if _, found := e.orderInSession(tx, e.checkout.ID, otherSession); found {
 		t.Fatal("a linked order was written for a pickup session without an entry ticket")
@@ -112,7 +112,7 @@ func TestLinkedShopOrder_TicketForDifferentSession_422(t *testing.T) {
 	}
 
 	item.SessionID = e.session
-	if err := e.replaceItems(ctx, tx, e.checkout.ID, []ShopItem{item}, true); err != nil {
+	if err := e.replaceItems(ctx, tx, e.checkout.ID, []LinkedItem{item}, true); err != nil {
 		t.Fatalf("same product with pickup at the ticketed session: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ func TestLinkedShopOrder_OrdersForDifferentSessionsStaySeparate(t *testing.T) {
 	ctx := context.Background()
 	otherItem := e.item(2)
 	otherItem.SessionID = otherSession
-	if err := e.replaceItems(ctx, tx, e.checkout.ID, []ShopItem{otherItem, e.item(1)}, true); err != nil {
+	if err := e.replaceItems(ctx, tx, e.checkout.ID, []LinkedItem{otherItem, e.item(1)}, true); err != nil {
 		t.Fatal(err)
 	}
 	first, foundFirst := e.orderIn(tx, e.checkout.ID)
@@ -135,7 +135,7 @@ func TestLinkedShopOrder_OrdersForDifferentSessionsStaySeparate(t *testing.T) {
 		first.Total != e.price || second.Total != 2*e.price {
 		t.Fatalf("expected separate pending orders with totals %d and %d, got %+v and %+v", e.price, 2*e.price, first, second)
 	}
-	id, err := e.upsert(ctx, tx, e.checkout, []ShopItem{e.item(3)}, true)
+	id, err := e.upsert(ctx, tx, e.checkout, []LinkedItem{e.item(3)}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestLinkedShopOrder_OrdersForDifferentSessionsStaySeparate(t *testing.T) {
 func TestLinkedShopOrder_MerchantOfRecord_422(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{paymentMode: "merchant_of_record"})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "checkout.shop_items_not_allowed")
 	if _, found := e.orderIn(tx, e.checkout.ID); found {
 		t.Fatal("a linked order was written on a merchant_of_record channel")
@@ -171,7 +171,7 @@ func TestLinkedShopOrder_MerchantOfRecord_422(t *testing.T) {
 func TestLinkedShopOrder_ProviderNotAllPay_422(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{provider: "stripe"})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true)
 	se := wantRefusal(t, err, http.StatusUnprocessableEntity, "")
 	if se.Code == "" {
 		t.Fatal("the provider refusal has no code")
@@ -186,14 +186,14 @@ func TestLinkedShopOrder_AgeGate(t *testing.T) {
 	age := 18
 	e := newLinkedShopEnv(t, linkedShopOpts{ageGate: &age})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, false)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, false)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "shop.age_confirmation_required")
 	if _, found := e.orderIn(tx, e.checkout.ID); found {
 		t.Fatal("an order was written without the age confirmation")
 	}
 
 	tx2 := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx2, e.checkout, []ShopItem{e.item(1)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx2, e.checkout, []LinkedItem{e.item(1)}, true); err != nil {
 		t.Fatalf("with age_confirmed: %v", err)
 	}
 	if _, found := e.orderIn(tx2, e.checkout.ID); !found {
@@ -205,13 +205,13 @@ func TestLinkedShopOrder_AgeGate(t *testing.T) {
 func TestLinkedShopOrder_QtyAboveOfferMaxPerOrder_422(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{maxPerOrder: 2})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(3)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(3)}, true)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "")
 	if _, found := e.orderIn(tx, e.checkout.ID); found {
 		t.Fatal("an order was written above max_per_order")
 	}
 	tx2 := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx2, e.checkout, []ShopItem{e.item(2)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx2, e.checkout, []LinkedItem{e.item(2)}, true); err != nil {
 		t.Fatalf("qty == max_per_order: %v", err)
 	}
 }
@@ -220,13 +220,13 @@ func TestLinkedShopOrder_QtyAboveOfferMaxPerOrder_422(t *testing.T) {
 func TestLinkedShopOrder_QtyAboveShopMaxLineQty_422(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{maxLineQty: 3, maxPerOrder: 10})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(4)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(4)}, true)
 	wantRefusal(t, err, http.StatusUnprocessableEntity, "")
 	if _, found := e.orderIn(tx, e.checkout.ID); found {
 		t.Fatal("an order was written above max_line_qty")
 	}
 	tx2 := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx2, e.checkout, []ShopItem{e.item(3)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx2, e.checkout, []LinkedItem{e.item(3)}, true); err != nil {
 		t.Fatalf("qty == max_line_qty: %v", err)
 	}
 }
@@ -243,7 +243,7 @@ func TestLinkedShopOrder_UnavailableShop(t *testing.T) {
 			e := newLinkedShopEnv(t, linkedShopOpts{})
 			e.exec(tt.sql, e.org)
 			tx := e.beginTx()
-			_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true)
+			_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true)
 			wantRefusal(t, err, http.StatusNotFound, "shop.not_found")
 			if _, found := e.orderIn(tx, e.checkout.ID); found {
 				t.Fatal("a linked order was written for an unavailable shop")
@@ -255,15 +255,15 @@ func TestLinkedShopOrder_UnavailableShop(t *testing.T) {
 func TestLinkedShopOrder_RejectsStaleVersionAndKeepsExistingHold(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{stock: 2})
 	tx := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true); err != nil {
 		t.Fatal(err)
 	}
-	err := e.replaceItems(context.Background(), tx, e.checkout.ID, []ShopItem{e.item(3)}, true)
+	err := e.replaceItems(context.Background(), tx, e.checkout.ID, []LinkedItem{e.item(3)}, true)
 	wantShortage(t, err, e.variant, 3, 2)
 	if n := e.held(tx); n != 1 {
 		t.Fatalf("held = %d after the refused replacement, want 1", n)
 	}
-	if err := e.replaceItems(context.Background(), tx, e.checkout.ID, []ShopItem{e.item(2)}, true); err != nil {
+	if err := e.replaceItems(context.Background(), tx, e.checkout.ID, []LinkedItem{e.item(2)}, true); err != nil {
 		t.Fatal(err)
 	}
 	wantRefusal(t, e.replaceItems(context.Background(), tx, e.checkout.ID, nil, true), http.StatusConflict, "checkout.shop_items_changed")
@@ -300,7 +300,7 @@ func TestLinkedShopOrder_CopiesPreparedBuyer(t *testing.T) {
 			if tt.buyerBeforeShopOrder {
 				attachBuyer()
 			}
-			id, err := e.upsert(ctx, tx, e.checkout, []ShopItem{e.item(1)}, true)
+			id, err := e.upsert(ctx, tx, e.checkout, []LinkedItem{e.item(1)}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -325,7 +325,7 @@ func TestLinkedShopOrder_CopiesPreparedBuyer(t *testing.T) {
 func TestLinkedShopOrder_OutOfStock409_KeepsTicketBooking(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{stock: 1})
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(2)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(2)}, true)
 	wantShortage(t, err, e.variant, 2, 1)
 	// The same transaction is still usable and the booking is untouched.
 	state, quantity := e.reservation(tx, e.res)
@@ -348,7 +348,7 @@ func TestLinkedShopOrder_OutOfStock409_KeepsTicketBooking(t *testing.T) {
 func TestLinkedShopOrder_CreatesTicketCartOrder(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{})
 	tx := e.beginTx()
-	id, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(2)}, true)
+	id, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(2)}, true)
 	if err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestLinkedShopOrder_CreatesTicketCartOrder(t *testing.T) {
 func TestLinkedShopOrder_ExpiresAtIsNull(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{})
 	tx := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	o, found := e.orderIn(tx, e.checkout.ID)
@@ -388,7 +388,7 @@ func TestLinkedShopOrder_ExpiresAtIsNull(t *testing.T) {
 func TestLinkedShopOrder_JournalsMoveReserve(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{})
 	tx := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(2)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(2)}, true); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	o, _ := e.orderIn(tx, e.checkout.ID)
@@ -405,10 +405,10 @@ func TestLinkedShopOrder_JournalsMoveReserve(t *testing.T) {
 func TestLinkedShopOrder_ReplaceWritesReleaseAndNewReserve(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{})
 	tx := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(3)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(3)}, true); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	if err := e.replaceItems(context.Background(), tx, e.checkout.ID, []ShopItem{e.item(1)}, true); err != nil {
+	if err := e.replaceItems(context.Background(), tx, e.checkout.ID, []LinkedItem{e.item(1)}, true); err != nil {
 		t.Fatalf("Replace: %v", err)
 	}
 	o, found := e.orderIn(tx, e.checkout.ID)
@@ -438,7 +438,7 @@ func TestLinkedShopOrder_ReplaceWritesReleaseAndNewReserve(t *testing.T) {
 func TestLinkedShopOrder_EmptyReplacementCancels(t *testing.T) {
 	e := newLinkedShopEnv(t, linkedShopOpts{})
 	tx := e.beginTx()
-	if _, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(2)}, true); err != nil {
+	if _, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(2)}, true); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
 	if err := e.replaceItems(context.Background(), tx, e.checkout.ID, nil, true); err != nil {
@@ -558,14 +558,14 @@ func TestLinkedShopOrder_LastUnitTwoCarts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	firstTx := e.beginTx()
-	if _, err := e.upsert(ctx, firstTx, e.checkout, []ShopItem{e.item(1)}, true); err != nil {
+	if _, err := e.upsert(ctx, firstTx, e.checkout, []LinkedItem{e.item(1)}, true); err != nil {
 		t.Fatal(err)
 	}
 
 	// Force the second checkout to read availability after waiting for the
 	// first. A read performed in the locking statement can see a stale hold.
 	secondPID, result := e.startShopChange(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := e.upsert(ctx, tx, second, []ShopItem{e.item(1)}, true)
+		_, err := e.upsert(ctx, tx, second, []LinkedItem{e.item(1)}, true)
 		return err
 	})
 	e.waitForShopBlock(ctx, secondPID, int32(firstTx.Conn().PgConn().PID()), result)
@@ -600,15 +600,15 @@ func TestLinkedShopOrder_ReplaceLocksOrdersBeforeVariantsInIDOrder(t *testing.T)
 	if low.String() > high.String() {
 		low, high = high, low
 	}
-	lowItem, highItem := ShopItem{VariantID: low, Qty: 1}, ShopItem{VariantID: high, Qty: 1}
+	lowItem, highItem := LinkedItem{VariantID: low, Qty: 1}, LinkedItem{VariantID: high, Qty: 1}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	setup := e.beginTx()
-	firstID, err := e.upsert(ctx, setup, e.checkout, []ShopItem{highItem}, true)
+	firstID, err := e.upsert(ctx, setup, e.checkout, []LinkedItem{highItem}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondID, err := e.upsert(ctx, setup, second, []ShopItem{lowItem}, true)
+	secondID, err := e.upsert(ctx, setup, second, []LinkedItem{lowItem}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +625,7 @@ func TestLinkedShopOrder_ReplaceLocksOrdersBeforeVariantsInIDOrder(t *testing.T)
 		t.Fatal(err)
 	}
 	firstPID, firstResult := e.startShopChange(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return e.replaceItems(ctx, tx, e.checkout.ID, []ShopItem{highItem, lowItem}, true)
+		return e.replaceItems(ctx, tx, e.checkout.ID, []LinkedItem{highItem, lowItem}, true)
 	})
 	e.waitForShopBlock(ctx, firstPID, int32(orderBlocker.Conn().PgConn().PID()), firstResult)
 
@@ -648,7 +648,7 @@ func TestLinkedShopOrder_ReplaceLocksOrdersBeforeVariantsInIDOrder(t *testing.T)
 	// request orders are reversed. The second must wait for the first on the
 	// lower variant, before it can reach the externally locked higher one.
 	secondPID, secondResult := e.startShopChange(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return e.replaceItems(ctx, tx, second.ID, []ShopItem{lowItem, highItem}, true)
+		return e.replaceItems(ctx, tx, second.ID, []LinkedItem{lowItem, highItem}, true)
 	})
 	e.waitForShopBlock(ctx, secondPID, firstPID, secondResult)
 	if err := blocker.Commit(ctx); err != nil {
@@ -735,7 +735,7 @@ func TestLinkedShopOrder_LastUnitInManualReviewStaysHeld(t *testing.T) {
 	e.insertOrder("ticket_cart", "manual_review", 1, nil, &other.ID, "mr@example.test")
 
 	tx := e.beginTx()
-	_, err := e.upsert(context.Background(), tx, e.checkout, []ShopItem{e.item(1)}, true)
+	_, err := e.upsert(context.Background(), tx, e.checkout, []LinkedItem{e.item(1)}, true)
 	wantShortage(t, err, e.variant, 1, 0)
 	if state, quantity := e.reservation(tx, e.res); state != "active" || quantity != 2 {
 		t.Fatalf("ticket booking = %s x%d, want active x2", state, quantity)

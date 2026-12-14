@@ -235,8 +235,8 @@ func (e *linkedShopEnv) cleanup() {
 }
 
 // item is one cart line of the fixture's product.
-func (e *linkedShopEnv) item(qty int) ShopItem {
-	return ShopItem{VariantID: e.variant, Qty: qty}
+func (e *linkedShopEnv) item(qty int) LinkedItem {
+	return LinkedItem{VariantID: e.variant, Qty: qty}
 }
 
 // beginTx opens a transaction that is rolled back when the test ends.
