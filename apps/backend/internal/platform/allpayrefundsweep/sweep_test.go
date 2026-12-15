@@ -81,7 +81,7 @@ type modules struct {
 	builds   int
 }
 
-func (m *modules) Build(_ context.Context, _ uuid.UUID, provider string) (payments.Module, error) {
+func (m *modules) Build(_ context.Context, _ uuid.UUID, _ string) (payments.Module, error) {
 	m.builds++
 	if m.buildErr != nil {
 		return nil, m.buildErr
@@ -138,8 +138,8 @@ func (e *engine) KnownProviderRefunds(_ context.Context, id uuid.UUID, notSent [
 	return b, nil
 }
 
-func (e *engine) RecordDashboardRefundGuarded(ctx context.Context, _ uuid.UUID, provider string, ev payments.NormalizedEvent,
-	opts refunds.DashboardRecordOptions, apply refunds.DashboardApply) (refunds.DashboardRefund, error) {
+func (e *engine) RecordDashboardRefundGuarded(_ context.Context, _ uuid.UUID, provider string, ev payments.NormalizedEvent,
+	opts refunds.DashboardRecordOptions, _ refunds.DashboardApply) (refunds.DashboardRefund, error) {
 	e.events = append(e.events, ev)
 	if opts.Guard == nil || len(opts.NotSentCodes) == 0 {
 		return refunds.DashboardRefund{}, errors.New("the sweep must record under a guard with the not-sent codes")
