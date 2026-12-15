@@ -97,15 +97,24 @@ func (s *Service) enqueueOrderEmailTx(ctx context.Context, tx pgx.Tx, kind strin
 	}
 }
 
-// LatestSucceededRefundID is the id of the newest succeeded refund of the
-// payment (by the time it succeeded), uuid.Nil when there is none.
+// RefundOrderScope restricts a shared payment to its goods. Standalone
+// payments can have provider refunds without a shop_order_id.
+func RefundOrderScope(o gen.ShopOrderRow) *uuid.UUID {
+	if o.Origin == linkedOrderOrigin {
+		return &o.ID
+	}
+	return nil
+}
+
+// LatestSucceededRefundID returns uuid.Nil if the order has no successful refund.
 func LatestSucceededRefundID(ctx context.Context, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}, paymentIntentID uuid.UUID) (uuid.UUID, error) {
+}, o gen.ShopOrderRow) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := db.QueryRow(ctx, `SELECT id FROM refunds
 		WHERE payment_intent_id = $1 AND state = 'succeeded' AND origin <> 'referral_cashback'
-		ORDER BY updated_at DESC, id DESC LIMIT 1`, paymentIntentID).Scan(&id)
+		  AND ($2::uuid IS NULL OR shop_order_id = $2)
+		ORDER BY updated_at DESC, id DESC LIMIT 1`, o.PaymentIntentID, RefundOrderScope(o)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil
 	}
@@ -142,7 +151,7 @@ func (s *Service) enqueueRefundEmailTx(ctx context.Context, tx pgx.Tx, o gen.Sho
 }
 
 func (s *Service) queueRefundEmail(ctx context.Context, sp pgx.Tx, o gen.ShopOrderRow) error {
-	refundID, err := LatestSucceededRefundID(ctx, sp, *o.PaymentIntentID)
+	refundID, err := LatestSucceededRefundID(ctx, sp, o)
 	if err != nil || refundID == uuid.Nil {
 		return err
 	}

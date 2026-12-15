@@ -83,6 +83,7 @@ type DeliveryPaymentSummary struct {
 	PlatformFee     int64
 	Total           int64
 	PaymentProvider *string
+	HasPaidGoods    bool
 	// TicketCount is how many tickets the checkout issued, whatever their
 	// status. The payment block is printed only when the e-mail carries all of
 	// them, so a resend of one ticket never shows the whole order's money.
@@ -93,6 +94,9 @@ const getDeliveryPaymentSummaryByTicketID = `-- name: GetDeliveryPaymentSummaryB
 SELECT o.system_id, o.status, o.source, o.paid_at,
        COALESCE(cs.currency, ''), COALESCE(cs.subtotal, 0), COALESCE(cs.discount, 0),
        COALESCE(cs.platform_fee, 0), COALESCE(cs.total, 0), cs.payment_provider,
+       EXISTS (SELECT 1 FROM shop_orders so
+               WHERE so.checkout_session_id = cs.id AND so.origin = 'ticket_cart'
+                 AND so.paid_at IS NOT NULL AND so.total > 0),
        (SELECT count(*) FROM tickets x WHERE x.checkout_session_id = t.checkout_session_id)
 FROM   tickets t
 JOIN   checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -119,6 +123,7 @@ func (q *Queries) GetDeliveryPaymentSummaryByTicketID(
 		&r.PlatformFee,
 		&r.Total,
 		&r.PaymentProvider,
+		&r.HasPaidGoods,
 		&r.TicketCount,
 	)
 	return r, err

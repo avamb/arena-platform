@@ -275,6 +275,49 @@ func TestSessionChangeHTTP_ImpactContactMoveAndCancel(t *testing.T) {
 	}
 }
 
+func TestSessionChangeHTTP_CancelLeavesPaidPickupForManualRefund(t *testing.T) {
+	f := newSCHTTPFixture(t)
+	shopCartExec(t, f.pool, `UPDATE organizations SET contact_email='organizer@example.com' WHERE id=$1`, f.orgID)
+	payment, pickup := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		for _, sql := range []string{
+			`DELETE FROM refunds WHERE payment_intent_id=$1`,
+			`DELETE FROM shop_orders WHERE payment_intent_id=$1`,
+			`DELETE FROM payment_intents WHERE id=$1`,
+		} {
+			if _, err := f.pool.Exec(context.Background(), sql, payment); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	shopCartExec(t, f.pool, `INSERT INTO payment_intents
+		(id, org_id, checkout_session_id, provider, provider_payment_id, amount, shop_amount, currency, state)
+		SELECT $1, org_id, checkout_session_id, 'allpay', $2, total+700, 700, currency, 'succeeded'
+		FROM orders WHERE id=$3`, payment, uuid.NewString(), f.orderID)
+	token := strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
+	shopCartExec(t, f.pool, `INSERT INTO shop_orders
+		(id, org_id, order_token, status, currency, subtotal, total, payment_intent_id, paid_at,
+		origin, checkout_session_id, pickup_session_id, delivery_kind)
+		SELECT $1, org_id, $2, 'paid', currency, 700, 700, $3, now(),
+		'ticket_cart', checkout_session_id, session_id, 'pickup' FROM orders WHERE id=$4`, pickup, token, payment, f.orderID)
+
+	path := fmt.Sprintf("/v1/organizations/%s/events/%s/sessions/%s", f.orgID, f.eventID, f.sessionID)
+	status, body := f.do(http.MethodPatch, path, `{"status":"cancelled","notice":{"message":"Cancelled, sorry."}}`)
+	if status != http.StatusOK {
+		t.Fatalf("cancel = %d %v", status, body)
+	}
+	var session, order string
+	var refunded, requests int
+	err := f.pool.QueryRow(t.Context(), `SELECT s.status, o.status, o.refunded_minor,
+		(SELECT count(*) FROM refunds WHERE shop_order_id=o.id OR payment_intent_id=$2)
+		FROM shop_orders o JOIN sessions s ON s.id=o.pickup_session_id
+		WHERE o.id=$1 AND o.payment_intent_id=$2 AND s.id=$3`, pickup, payment, f.sessionID).
+		Scan(&session, &order, &refunded, &requests)
+	if err != nil || session != "cancelled" || order != "paid" || refunded != 0 || requests != 0 {
+		t.Fatalf("session=%s pickup=%s refunded=%d requests=%d err=%v", session, order, refunded, requests, err)
+	}
+}
+
 func TestSessionChangeHTTP_SiteSoldOrderBlocksTheMove(t *testing.T) {
 	f := newSCHTTPFixture(t)
 	base := "/v1/organizations/" + f.orgID.String()

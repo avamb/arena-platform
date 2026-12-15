@@ -160,7 +160,7 @@ func (s *Service) ResendEmail(ctx context.Context, orgID, id uuid.UUID, kind str
 			// succeeded. An order with none has nothing to write about.
 			var refundID uuid.UUID
 			if o.PaymentIntentID != nil {
-				if refundID, err = LatestSucceededRefundID(ctx, tx, *o.PaymentIntentID); err != nil {
+				if refundID, err = LatestSucceededRefundID(ctx, tx, o); err != nil {
 					return err
 				}
 			}

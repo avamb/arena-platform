@@ -230,13 +230,10 @@ func LoadOrder(ctx context.Context, db interface {
 	err := db.QueryRow(ctx, `
 		SELECT o.id, o.org_id, o.session_id, o.checkout_session_id, o.system_id, o.status,
 		       COALESCE(o.buyer_email, ''), COALESCE(cs.buyer_locale, ''), o.expires_at, o.created_at,
-		       o.total, o.currency,
+		       COALESCE(pay.amount, o.total), o.currency,
 		       (SELECT count(*) FROM order_items i WHERE i.order_id = o.id),
 		       COALESCE(cs.checkout_token, ''), COALESCE(cs.return_url, ''),
-		       COALESCE((SELECT pi.hosted_checkout_url FROM payment_intents pi
-		                 WHERE pi.checkout_session_id = cs.id AND pi.state NOT IN ('succeeded', 'failed')
-		                   AND COALESCE(pi.hosted_checkout_url, '') <> ''
-		                 ORDER BY pi.created_at DESC LIMIT 1), ''),
+		       COALESCE(pay.hosted_checkout_url, ''),
 		       EXISTS (SELECT 1 FROM orders n
 		               WHERE n.session_id = o.session_id AND n.id <> o.id
 		                 AND GREATEST(n.created_at,
@@ -250,6 +247,12 @@ func LoadOrder(ctx context.Context, db interface {
 		       COALESCE((SELECT g.cart_reminder_enabled FROM org_growth_settings g WHERE g.org_id = o.org_id), true)
 		FROM   orders o
 		JOIN   checkout_sessions cs ON cs.id = o.checkout_session_id
+		LEFT JOIN LATERAL (
+		    SELECT pi.amount, pi.hosted_checkout_url FROM payment_intents pi
+		    WHERE pi.checkout_session_id = cs.id AND pi.state NOT IN ('succeeded', 'failed')
+		      AND COALESCE(pi.hosted_checkout_url, '') <> ''
+		    ORDER BY pi.created_at DESC, pi.id DESC LIMIT 1
+		) pay ON true
 		WHERE  o.id = $1`, orderID, ordering.EventBuyerAttached).Scan(
 		&o.ID, &o.OrgID, &o.SessionID, &o.CheckoutID, &o.SystemID, &o.Status,
 		&o.BuyerEmail, &o.Locale, &o.ExpiresAt, &o.CreatedAt, &o.Total, &o.Currency, &o.Tickets,
