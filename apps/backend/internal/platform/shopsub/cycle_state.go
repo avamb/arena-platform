@@ -231,6 +231,15 @@ func NextChargeAt(after time.Time, anchorDay, hour int, loc *time.Location) time
 	return ChargeAtFor(pm.AddDate(0, 3, 0), anchorDay, hour, loc)
 }
 
+// NextCycleChargeAt is the charge of the cycle after the one of
+// lastPeriodMonth: the anchor day of the following month at the plan's hour.
+// This, not NextChargeAt(now), is how the next cycle is scheduled: the first
+// cycle is charged at once, possibly before that day's anchor hour, and the
+// next anchor time after it would fall in the same month.
+func NextCycleChargeAt(lastPeriodMonth time.Time, anchorDay, hour int, loc *time.Location) time.Time {
+	return ChargeAtFor(lastPeriodMonth.AddDate(0, 1, 0), anchorDay, hour, loc)
+}
+
 // AnchorDayOf is the anchor day of a subscription started at t: the local
 // day of the month, at most 28 so every month has it.
 func AnchorDayOf(t time.Time, loc *time.Location) int {

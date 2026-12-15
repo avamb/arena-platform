@@ -4,6 +4,7 @@ package shopsub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -477,17 +478,15 @@ func TestShopSub_JournalAppendOnly(t *testing.T) {
 	ctx := context.Background()
 	res := e.start(e.email(), []ItemChoice{{e.a, 3}})
 	events, err := gen.New(e.pool).ListShopSubscriptionEvents(ctx, res.Subscription.ID)
-	if err != nil || len(events) < 2 || events[0].Kind != EventCreated {
-		t.Fatalf("journal after start: %v %+v", err, events)
+	if err != nil || len(events) < 2 || events[0].Kind != EventCreated || events[1].Kind != EventCycleCreated ||
+		events[0].Seq >= events[1].Seq || !events[0].At.Equal(events[1].At) {
+		t.Fatalf("journal after start, in write order (created, then cycle_created, one transaction): %v %+v", err, events)
 	}
 	if _, err := e.pool.Exec(ctx, `UPDATE shop_subscription_events SET kind = 'forged' WHERE id = $1`, events[0].ID); err == nil {
 		t.Fatal("UPDATE of the journal was accepted")
 	}
 	if _, err := e.pool.Exec(ctx, `DELETE FROM shop_subscription_events WHERE id = $1`, events[0].ID); err == nil {
 		t.Fatal("DELETE of the journal was accepted")
-	}
-	if _, err := e.pool.Exec(ctx, `TRUNCATE shop_subscription_events`); err == nil {
-		t.Fatal("TRUNCATE of the journal was accepted")
 	}
 	after, err := gen.New(e.pool).ListShopSubscriptionEvents(ctx, res.Subscription.ID)
 	if err != nil || len(after) != len(events) || after[0].Kind != EventCreated {
@@ -798,17 +797,24 @@ func TestShopSub_TransitionJournalAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// data is jsonb: compare decoded values, never the text Postgres prints.
 	var sawCancel, sawKept bool
 	for _, ev := range events {
 		if ev.Kind != EventStatusChanged {
 			continue
 		}
-		data := string(ev.Data)
-		sawCancel = sawCancel || (ev.Channel == CancelBuyerPage && strings.Contains(data, `"to":"cancelled"`))
-		sawKept = sawKept || strings.Contains(data, `"previous_cancel_channel":"buyer_page"`)
+		var data map[string]any
+		if err := json.Unmarshal(ev.Data, &data); err != nil {
+			t.Fatalf("journal data: %v", err)
+		}
+		sawCancel = sawCancel || (ev.Channel == CancelBuyerPage && data["to"] == StatusCancelled)
+		sawKept = sawKept || data["previous_cancel_channel"] == CancelBuyerPage
 	}
 	if !sawCancel || !sawKept {
-		t.Fatalf("journal lacks the cancel or the cleared values: %d events", len(events))
+		for _, ev := range events {
+			t.Logf("event %d %s channel=%q data=%s", ev.Seq, ev.Kind, ev.Channel, ev.Data)
+		}
+		t.Fatalf("journal lacks the cancel (%v) or the cleared values (%v): %d events", sawCancel, sawKept, len(events))
 	}
 	err = e.inTx(func(tx pgx.Tx) error {
 		_, err := TransitionTx(ctx, tx, active, StatusChange{To: StatusPastDue, Actor: Actor{Type: ActorSystem}})

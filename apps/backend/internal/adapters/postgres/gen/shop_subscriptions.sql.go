@@ -793,7 +793,9 @@ func (q *Queries) ListShopSubscriptionSkips(ctx context.Context, subscriptionID 
 
 // ShopSubscriptionEventRow is one shop_subscription_events row.
 type ShopSubscriptionEventRow struct {
-	ID             uuid.UUID       `json:"id"`
+	ID uuid.UUID `json:"id"`
+	// Seq orders the journal; entries of one transaction share At.
+	Seq            int64           `json:"seq"`
 	SubscriptionID uuid.UUID       `json:"subscription_id"`
 	At             time.Time       `json:"at"`
 	Kind           string          `json:"kind"`
@@ -806,7 +808,7 @@ type ShopSubscriptionEventRow struct {
 const insertShopSubscriptionEvent = `-- name: InsertShopSubscriptionEvent :one
 INSERT INTO shop_subscription_events (subscription_id, kind, actor_type, actor_id, channel, data)
 VALUES ($1, $2, $3, $4, $5, COALESCE($6::jsonb, '{}'::jsonb))
-RETURNING id, subscription_id, at, kind, actor_type, actor_id, channel, data`
+RETURNING id, seq, subscription_id, at, kind, actor_type, actor_id, channel, data`
 
 // InsertShopSubscriptionEvent appends one journal entry (ID and At are set by
 // the database).
@@ -814,18 +816,18 @@ func (q *Queries) InsertShopSubscriptionEvent(ctx context.Context, e ShopSubscri
 	var r ShopSubscriptionEventRow
 	err := q.db.QueryRow(ctx, insertShopSubscriptionEvent, e.SubscriptionID, e.Kind, e.ActorType, e.ActorID,
 		e.Channel, nullIfEmptyJSON(e.Data)).
-		Scan(&r.ID, &r.SubscriptionID, &r.At, &r.Kind, &r.ActorType, &r.ActorID, &r.Channel, &r.Data)
+		Scan(&r.ID, &r.Seq, &r.SubscriptionID, &r.At, &r.Kind, &r.ActorType, &r.ActorID, &r.Channel, &r.Data)
 	return r, err
 }
 
 const listShopSubscriptionEvents = `-- name: ListShopSubscriptionEvents :many
-SELECT id, subscription_id, at, kind, actor_type, actor_id, channel, data
+SELECT id, seq, subscription_id, at, kind, actor_type, actor_id, channel, data
 FROM   shop_subscription_events
 WHERE  subscription_id = $1
-ORDER  BY at, id`
+ORDER  BY seq`
 
-// ListShopSubscriptionEvents lists the journal of a subscription, oldest
-// first.
+// ListShopSubscriptionEvents lists the journal of a subscription in the
+// order it was written (seq, not at: one transaction's entries share at).
 func (q *Queries) ListShopSubscriptionEvents(ctx context.Context, subscriptionID uuid.UUID) ([]ShopSubscriptionEventRow, error) {
 	rows, err := q.db.Query(ctx, listShopSubscriptionEvents, subscriptionID)
 	if err != nil {
@@ -835,7 +837,7 @@ func (q *Queries) ListShopSubscriptionEvents(ctx context.Context, subscriptionID
 	var out []ShopSubscriptionEventRow
 	for rows.Next() {
 		var r ShopSubscriptionEventRow
-		if err := rows.Scan(&r.ID, &r.SubscriptionID, &r.At, &r.Kind, &r.ActorType, &r.ActorID, &r.Channel, &r.Data); err != nil {
+		if err := rows.Scan(&r.ID, &r.Seq, &r.SubscriptionID, &r.At, &r.Kind, &r.ActorType, &r.ActorID, &r.Channel, &r.Data); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

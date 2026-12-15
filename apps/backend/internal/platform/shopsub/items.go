@@ -120,25 +120,42 @@ func FromCycleNo(now time.Time, loc *time.Location, noticeDays int, candidates [
 }
 
 // versionCandidates are the existing cycles plus the next two not yet
-// created, with projected charge times, for FromCycleNo.
+// created, with projected charge times, for FromCycleNo. The next cycles are
+// projected month by month from the LAST cycle's period month (one cycle per
+// month), never as "the next anchor time after now": a subscription started
+// on its anchor day before the charge hour would otherwise get a second
+// charge in its first month.
 func versionCandidates(sub gen.ShopSubscriptionRow, cycles []gen.ShopSubscriptionCycleRow, plan gen.ShopSubscriptionPlanRow,
 	loc *time.Location, now time.Time) []CycleRef {
 	refs := cycleRefs(cycles)
-	after := now
-	if sub.NextChargeAt != nil && sub.NextChargeAt.After(after) {
-		after = sub.NextChargeAt.Add(-time.Second)
+	anchor, hour := int(sub.AnchorDay), int(plan.ChargeHourLocal)
+	var next time.Time
+	if last, ok := lastPeriodMonth(cycles); ok {
+		next = NextCycleChargeAt(last, anchor, hour, loc)
+	} else {
+		next = NextChargeAt(now, anchor, hour, loc)
 	}
-	for _, c := range cycles {
-		if c.ChargeAt.After(after) {
-			after = c.ChargeAt
-		}
-	}
-	next := NextChargeAt(after, int(sub.AnchorDay), int(plan.ChargeHourLocal), loc)
 	refs = append(refs,
 		CycleRef{No: sub.CycleSeq + 1, ChargeAt: next, State: CycleScheduled},
-		CycleRef{No: sub.CycleSeq + 2, ChargeAt: NextChargeAt(next, int(sub.AnchorDay), int(plan.ChargeHourLocal), loc), State: CycleScheduled},
+		CycleRef{No: sub.CycleSeq + 2, ChargeAt: NextCycleChargeAt(PeriodMonthOf(next, loc), anchor, hour, loc), State: CycleScheduled},
 	)
 	return refs
+}
+
+// lastPeriodMonth is the latest period month among the cycles that still
+// count (a cancelled cycle's month may be taken again).
+func lastPeriodMonth(cycles []gen.ShopSubscriptionCycleRow) (time.Time, bool) {
+	var last time.Time
+	ok := false
+	for _, c := range cycles {
+		if c.State == CycleCancelled {
+			continue
+		}
+		if !ok || c.PeriodMonth.After(last) {
+			last, ok = c.PeriodMonth, true
+		}
+	}
+	return last, ok
 }
 
 // SaveItemsInput is a change of the box.

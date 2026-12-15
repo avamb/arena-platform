@@ -11,6 +11,11 @@
 // connection. Migrations may only READ it (current_setting). Comments are
 // ignored. To allow a new place on purpose, extend purgeAllowedWriters and
 // say why in the commit.
+//
+// The journal has no TRUNCATE trigger (the test harness pgtest.TruncateAll
+// empties every table, as for every other append-only table of the repo), so
+// this test also refuses a TRUNCATE naming shop_subscription_events in any
+// file but a _test.go.
 package staticanalysis
 
 import (
@@ -36,7 +41,8 @@ const purgeGuardSelf = "tests/staticanalysis/shop_subscription_purge_guard_test.
 var (
 	purgeLocalSet = regexp.MustCompile(`(?i)(SET\s+LOCAL\s+` + regexp.QuoteMeta(purgeToken) + `\b|set_config\(\s*'` +
 		regexp.QuoteMeta(purgeToken) + `'\s*,[^,]*,\s*true\s*\))`)
-	purgeRead = regexp.MustCompile(`current_setting\(\s*'` + regexp.QuoteMeta(purgeToken) + `'`)
+	journalTruncate = regexp.MustCompile(`(?i)\bTRUNCATE\b.*\bshop_subscription_events\b`)
+	purgeRead       = regexp.MustCompile(`current_setting\(\s*'` + regexp.QuoteMeta(purgeToken) + `'`)
 )
 
 // purgeViolations returns "file:line" of every line that touches the hatch
@@ -50,6 +56,10 @@ func purgeViolations(files map[string]string) []string {
 		isSQL := strings.HasSuffix(rel, ".sql")
 		isTest := strings.HasSuffix(rel, "_test.go")
 		for i, line := range strings.Split(content, "\n") {
+			if !isTest && journalTruncate.MatchString(line) {
+				out = append(out, rel+":"+strconv.Itoa(i+1))
+				continue
+			}
 			if !strings.Contains(line, purgeToken) {
 				continue
 			}
@@ -85,6 +95,8 @@ func TestShopSubscriptionPurgeGuard_ProvedOnFixtures(t *testing.T) {
 		"internal/migrations/sql/0247_x.sql":                         "-- " + purgeToken + "\n IF current_setting(" + q + ", true) = x THEN\n",
 		"internal/migrations/sql/0999_backdoor.sql":                  "SET " + purgeToken + " = 'x';\n",
 		"internal/adapters/postgres/queries/purge.sql":               "SELECT current_setting(" + q + ", true);\n",
+		"internal/platform/shopsub/wipe.go":                          "tx.Exec(ctx, `TRUNCATE shop_subscription_events`)\n",
+		"internal/platform/shopsub/wipe_test.go":                     "tx.Exec(ctx, `TRUNCATE shop_subscription_events`)\n",
 		"tests/staticanalysis/shop_subscription_purge_guard_test.go": "SET " + purgeToken + "\n",
 	}
 	got := purgeViolations(files)
@@ -95,6 +107,7 @@ func TestShopSubscriptionPurgeGuard_ProvedOnFixtures(t *testing.T) {
 		"internal/platform/shopsub/notlocal_test.go:1",
 		"internal/platform/shopsub/other.go:1",
 		"internal/platform/shopsub/session_test.go:1",
+		"internal/platform/shopsub/wipe.go:1",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("violations\n got: %v\nwant: %v", got, want)
@@ -132,7 +145,7 @@ func TestShopSubscriptionPurgeGuard_Repository(t *testing.T) {
 			if rel == "internal/platform/shopsub/erasure.go" {
 				sawErasure = strings.Contains(string(raw), purgeToken)
 			}
-			if strings.Contains(string(raw), purgeToken) {
+			if strings.Contains(string(raw), purgeToken) || strings.Contains(string(raw), "shop_subscription_events") {
 				files[rel] = string(raw)
 			}
 			return nil

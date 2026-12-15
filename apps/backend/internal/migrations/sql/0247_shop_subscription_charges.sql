@@ -10,11 +10,17 @@
 -- (§3.8) compares it with the subscription's current one.
 --
 -- shop_subscription_events is the journal: INSERT only. A trigger refuses
--- every UPDATE and TRUNCATE, and every DELETE except the rows of the ONE
+-- every UPDATE, and every DELETE except the rows of the ONE
 -- subscription the transaction named in shop_subscription.purge (set LOCAL,
 -- by shopsub.PurgeJournalTx only: erasure of a subscription's personal data
 -- and the clean-up of integration-test fixtures; a static test keeps every
 -- other file from setting it). data never carries the card token.
+-- TRUNCATE is not trapped by a trigger, like every other append-only table
+-- of the repository (billing, legal renderings): the test harness
+-- (pgtest.TruncateAll) empties every table between tests, and no application
+-- path truncates; a static test forbids naming this table in a TRUNCATE.
+-- seq orders the entries: every entry of one transaction shares at = now(),
+-- so at alone cannot tell which came first.
 --
 -- No permission is seeded.
 
@@ -61,6 +67,7 @@ ALTER TABLE shop_subscription_cycles
 
 CREATE TABLE shop_subscription_events (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    seq             bigint GENERATED ALWAYS AS IDENTITY,
     subscription_id uuid NOT NULL REFERENCES shop_subscriptions(id),
     at              timestamptz NOT NULL DEFAULT now(),
     kind            text NOT NULL CHECK (length(kind) BETWEEN 1 AND 64),
@@ -70,7 +77,7 @@ CREATE TABLE shop_subscription_events (
     data            jsonb NOT NULL DEFAULT '{}'::jsonb
 );
 
-CREATE INDEX shop_subscription_events_sub_idx ON shop_subscription_events (subscription_id, at);
+CREATE INDEX shop_subscription_events_sub_idx ON shop_subscription_events (subscription_id, seq);
 
 -- +goose StatementBegin
 CREATE FUNCTION shop_subscription_events_append_only() RETURNS trigger
@@ -91,14 +98,9 @@ CREATE TRIGGER shop_subscription_events_append_only
     BEFORE UPDATE OR DELETE ON shop_subscription_events
     FOR EACH ROW EXECUTE FUNCTION shop_subscription_events_append_only();
 
-CREATE TRIGGER shop_subscription_events_no_truncate
-    BEFORE TRUNCATE ON shop_subscription_events
-    FOR EACH STATEMENT EXECUTE FUNCTION shop_subscription_events_append_only();
-
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 
-DROP TRIGGER shop_subscription_events_no_truncate ON shop_subscription_events;
 DROP TRIGGER shop_subscription_events_append_only ON shop_subscription_events;
 DROP FUNCTION shop_subscription_events_append_only();
 DROP TABLE shop_subscription_events;

@@ -235,3 +235,35 @@ func TestJournal_RefusesToken(t *testing.T) {
 		t.Fatal("false positive")
 	}
 }
+
+// TestVersionCandidates_NoSecondChargeInTheFirstMonth reproduces CI run of
+// PR 565: a subscription started at 00:59 local on its anchor day (charge
+// hour 10:00) has cycle 1 charged at once; the next cycle is the NEXT
+// month's anchor day, never 10:00 the same day.
+func TestVersionCandidates_NoSecondChargeInTheFirstMonth(t *testing.T) {
+	jer, _ := LoadLocation("Asia/Jerusalem")
+	start := time.Date(2026, 12, 16, 0, 59, 0, 0, jer)
+	p := plan()
+	sub := gen.ShopSubscriptionRow{AnchorDay: int16(AnchorDayOf(start, jer)), CycleSeq: 1}
+	cycles := []gen.ShopSubscriptionCycleRow{{CycleNo: 1, PeriodMonth: PeriodMonthOf(start, jer), ChargeAt: start, State: CycleScheduled}}
+	refs := versionCandidates(sub, cycles, p, jer, start)
+	if len(refs) != 3 {
+		t.Fatalf("refs = %+v", refs)
+	}
+	want2 := time.Date(2027, 1, 16, 10, 0, 0, 0, jer)
+	want3 := time.Date(2027, 2, 16, 10, 0, 0, 0, jer)
+	if !refs[1].ChargeAt.Equal(want2) || !refs[2].ChargeAt.Equal(want3) {
+		t.Fatalf("projected cycles 2 and 3 at %v and %v, want %v and %v", refs[1].ChargeAt.In(jer), refs[2].ChargeAt.In(jer), want2, want3)
+	}
+	// So a box change made right after subscribing starts with cycle 2.
+	if got := FromCycleNo(start, jer, int(p.SkipNoticeDays), refs); got != 2 {
+		t.Fatalf("FromCycleNo = %d, want 2", got)
+	}
+	// A cancelled cycle's month does not count as the last month.
+	cycles = append(cycles, gen.ShopSubscriptionCycleRow{CycleNo: 2, PeriodMonth: PeriodMonthOf(want3, jer), ChargeAt: want3, State: CycleCancelled})
+	sub.CycleSeq = 2
+	refs = versionCandidates(sub, cycles, p, jer, start)
+	if !refs[2].ChargeAt.Equal(want2) {
+		t.Fatalf("after a cancelled cycle the next is still %v, got %v", want2, refs[2].ChargeAt.In(jer))
+	}
+}
