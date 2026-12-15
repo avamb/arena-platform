@@ -373,6 +373,7 @@ FROM (
       AND  pr.state      = 'succeeded'
       AND  pr.shop_order_id IS NULL
       AND  pr.settlement = 'provider'
+      AND  pr.shop_order_id IS NULL
       AND  pr.origin     <> 'referral_cashback'
     UNION
     SELECT er.id, er.amount, er.currency
@@ -383,6 +384,7 @@ FROM (
       AND  er.state      = 'succeeded'
       AND  er.shop_order_id IS NULL
       AND  er.settlement = 'external'
+      AND  er.shop_order_id IS NULL
 ) r`
 
 // AggregateRefundsForEvent computes succeeded refunds for an event.

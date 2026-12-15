@@ -218,6 +218,7 @@ LEFT JOIN LATERAL (
     WHERE  r.state = 'succeeded'
       AND  r.shop_order_id IS NULL
       AND  r.origin <> 'referral_cashback'
+      AND  r.shop_order_id IS NULL
       AND  (r.id = t.refund_id OR r.ticket_id = t.id)
     ORDER  BY r.succeeded_at DESC NULLS LAST, r.id
     LIMIT  1
