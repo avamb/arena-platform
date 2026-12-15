@@ -1,0 +1,39 @@
+{{define "subject"}}Platba za předplatné přijata{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="cs" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Platba za předplatné přijata</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Platba za předplatné přijata</h1>
+<p>Objednávka — {{.Shop.OrderNumber}}</p>
+{{range .Shop.Items}}<p>{{.Title}} × {{.Qty}} — {{.LineTotal}}</p>
+{{end}}
+<p>Celkem — {{.Shop.Total}}</p>
+{{range .Shop.Address}}<p>{{.}}</p>
+{{end}}
+{{if .Shop.StatusURL}}<p><a href="{{.Shop.StatusURL}}">Zobrazit účtenku</a></p>{{else if .Change.Message}}<p>Účtenku vám pošle pořadatel.</p>{{else}}<p>Čekáme na účtenku.</p>{{end}}
+<hr>
+<p>Číslo předplatného — <bdi>{{.HumanCode}}</bdi></p>
+<p><a href="{{.Marketing.WithdrawURL}}">Zrušit předplatné</a></p>
+<p>Pořadatel — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Platba za předplatné přijata
+
+Objednávka — {{.Shop.OrderNumber}}
+{{range .Shop.Items}}{{.Title}} × {{.Qty}} — {{.LineTotal}}
+{{end}}
+Celkem — {{.Shop.Total}}
+{{range .Shop.Address}}{{.}}
+{{end}}
+{{if .Shop.StatusURL}}Zobrazit účtenku — {{.Shop.StatusURL}}{{else if .Change.Message}}Účtenku vám pošle pořadatel.{{else}}Čekáme na účtenku.{{end}}
+
+Číslo předplatného — {{.HumanCode}}
+Zrušit předplatné — {{.Marketing.WithdrawURL}}
+Pořadatel — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}
