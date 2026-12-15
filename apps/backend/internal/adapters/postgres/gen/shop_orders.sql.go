@@ -618,6 +618,56 @@ func (q *Queries) JournalShopOrderHold(ctx context.Context, orderID, orgID uuid.
 	return err
 }
 
+const restockRefundedShopOrder = `-- name: RestockRefundedShopOrder :many
+WITH sold AS (
+    SELECT m.variant_id, (-sum(m.delta))::int AS qty
+    FROM   shop_stock_moves m
+    JOIN   shop_variants v ON v.id = m.variant_id
+    WHERE  m.order_id = $1 AND m.org_id = $2 AND m.reason = 'sale' AND v.track_stock
+    GROUP  BY m.variant_id
+    HAVING -sum(m.delta) > 0
+), journaled AS (
+    INSERT INTO shop_stock_moves (org_id, variant_id, order_id, delta, reason)
+    SELECT $2, variant_id, $1, qty, 'refund' FROM sold
+    ON CONFLICT (order_id, variant_id) WHERE reason = 'refund' DO NOTHING
+    RETURNING variant_id, delta
+)
+UPDATE shop_variants v SET stock = v.stock + j.delta, updated_at = now()
+FROM   journaled j
+WHERE  v.id = j.variant_id
+RETURNING v.id, j.delta`
+
+// ShopRestockMove is one variant a refunded order put back on the shelf.
+type ShopRestockMove struct {
+	VariantID uuid.UUID `json:"variant_id"`
+	Qty       int32     `json:"qty"`
+}
+
+// RestockRefundedShopOrder puts back on the shelf what the order's sale took
+// off it (its 'sale' moves, variants that still track stock) and journals
+// each variant as a 'refund' move. The partial unique index
+// shop_stock_moves_refund_once_uq (migration 0245) allows one refund move
+// per order and variant; stock moves only for the rows the INSERT won, so a
+// second call returns nothing and changes nothing. An order that never took
+// stock (manual_review, imported) has no sale moves and restocks nothing.
+// Call LockShopOrderVariants first, like every other stock writer.
+func (q *Queries) RestockRefundedShopOrder(ctx context.Context, orderID, orgID uuid.UUID) ([]ShopRestockMove, error) {
+	rows, err := q.db.Query(ctx, restockRefundedShopOrder, orderID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShopRestockMove
+	for rows.Next() {
+		var m ShopRestockMove
+		if err := rows.Scan(&m.VariantID, &m.Qty); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 const expireShopOrders = `-- name: ExpireShopOrders :many
 WITH due AS (
     SELECT o.id
