@@ -397,18 +397,19 @@ func buildPaymentData(s gen.DeliveryPaymentSummary, tz string, ticketsInLetter i
 }
 
 // addGoodsToPayment adds the shop order bought with the tickets to the
-// "Payment" block: the "Goods" row and a total of tickets plus goods. It does
-// nothing without a block, without a pickup order, for a goods total that is
-// not positive or for another currency (two currencies are never added).
-func addGoodsToPayment(d *templates.PaymentData, s gen.DeliveryPaymentSummary, pickup *templates.EventPickup) {
-	if d == nil || pickup == nil || pickup.TotalMinor <= 0 {
-		return
-	}
-	if !strings.EqualFold(strings.TrimSpace(pickup.Currency), strings.TrimSpace(s.Currency)) {
-		return
+// "Payment" block. When charged goods cannot be shown (e.g. late payment
+// awaiting stock review), omit the block to avoid a ticket-only paid total.
+func addGoodsToPayment(d *templates.PaymentData, s gen.DeliveryPaymentSummary, pickup *templates.EventPickup) *templates.PaymentData {
+	if d == nil || pickup == nil || pickup.TotalMinor <= 0 ||
+		!strings.EqualFold(strings.TrimSpace(pickup.Currency), strings.TrimSpace(s.Currency)) {
+		if s.HasPaidGoods {
+			return nil
+		}
+		return d
 	}
 	d.Goods = formatMoney(pickup.TotalMinor, s.Currency)
 	d.Total = formatMoney(s.Total+pickup.TotalMinor, s.Currency)
+	return d
 }
 
 // ticketLinesFor is the ticket list of the letter: every ticket for a ticket

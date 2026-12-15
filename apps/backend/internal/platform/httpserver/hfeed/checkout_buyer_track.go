@@ -116,15 +116,18 @@ func (h *Handler) queueStoredCheckoutEvent(ctx context.Context, csID uuid.UUID, 
 		h.logAttachTrackSkip(err, csID, kind)
 		return
 	}
-	var total int64
-	if pc.Total != nil {
-		total = *pc.Total
+	tickets, products, err := hcheckout.PayableTotal(rctx, db, gen.CheckoutSessionRow{
+		ID: csID, OrgID: pc.OrgID, Total: pc.Total,
+	})
+	if err != nil {
+		h.logAttachTrackSkip(err, csID, kind)
+		return
 	}
 	currency := ""
 	if pc.Currency != nil {
 		currency = *pc.Currency
 	}
-	bd := breakdownFromItems(total, currency, groups)
+	bd := breakdownFromItems(tickets+products, currency, groups)
 	h.queueCartEvent(ctx, pc.OrgID, kind, eventID, sessionID, bd, buyerCtx, 0)
 }
 

@@ -645,7 +645,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			switch {
 			case sErr == nil:
 				payment = buildPaymentData(summary, p.SessionTZ, len(members))
-				addGoodsToPayment(payment, summary, own.pickup)
+				payment = addGoodsToPayment(payment, summary, own.pickup)
 				complimentaryOrder = summary.OrderSource != nil && *summary.OrderSource == "complimentary"
 			case !errors.Is(sErr, pgx.ErrNoRows):
 				logger.Warn("delivery: payment summary lookup failed; sending without the payment block",

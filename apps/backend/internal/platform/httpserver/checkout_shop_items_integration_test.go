@@ -42,6 +42,7 @@ func installCheckoutShopFixture(t *testing.T, pool *pgxpool.Pool, f *hostedOrgFi
 	connectShopModuleForTest(t, pool, f.orgID)
 	t.Cleanup(func() {
 		for _, sql := range []string{
+			`DELETE FROM outbox_events WHERE aggregate_id IN (SELECT id::text FROM shop_orders WHERE org_id = $1)`,
 			`DELETE FROM shop_stock_moves WHERE org_id = $1`,
 			`DELETE FROM shop_orders WHERE org_id = $1`,
 			`DELETE FROM event_shop_offers WHERE org_id = $1`,
@@ -429,6 +430,41 @@ func TestCheckoutShopItemsStartWithProducts(t *testing.T) {
 	}
 }
 
+func TestCheckoutShopItemsAfterQuote(t *testing.T) {
+	for _, tc := range []struct {
+		name, update, code string
+		status             int
+	}{
+		{"cutoff", `UPDATE sessions SET start_at=now()+interval '3 hours', end_at=now()+interval '5 hours' WHERE event_id=$1`, "checkout.shop_items_closed", http.StatusUnprocessableEntity},
+		{"sold out", `UPDATE shop_variants SET stock=0 WHERE product_id IN (SELECT product_id FROM event_shop_offers WHERE event_id=$1)`, "shop.out_of_stock", http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := integrationPool(t)
+			f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+			body := f.gaCart(1, "", "")
+			body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 1)}
+			body["age_confirmed"] = true
+			status, raw := f.quote(t, srv, body)
+			if status != http.StatusOK {
+				t.Fatalf("quote = %d %s", status, raw)
+			}
+			shopCartExec(t, pool, tc.update, f.eventID)
+			body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+			body["consent"] = map[string]any{"accepted": true}
+			status, raw = f.postJSON(t, srv, f.feedToken, "/checkout/start", body)
+			requireShopCartError(t, status, raw, tc.status, tc.code)
+			var writes int
+			err := pool.QueryRow(t.Context(), `SELECT
+				(SELECT count(*) FROM payment_intents WHERE org_id=$1) +
+				(SELECT count(*) FROM shop_orders WHERE org_id=$1) +
+				(SELECT count(*) FROM reservations WHERE session_id=$2 AND state IN ('draft','active'))`, f.orgID, f.sessionID).Scan(&writes)
+			if err != nil || writes != 0 {
+				t.Fatalf("intents, shop orders and active holds = %d, err = %v", writes, err)
+			}
+		})
+	}
+}
+
 func TestPayableTotalDirectAllPayStart(t *testing.T) {
 	for _, mode := range []string{"discount and fee", "free ticket", "fully discounted ticket"} {
 		t.Run(mode, func(t *testing.T) {
@@ -475,8 +511,9 @@ func TestPayableTotalDirectAllPayStart(t *testing.T) {
 			}
 			wantNames := []string{"Event product × 2"}
 			if mode == "discount and fee" {
-				if cs.PlatformFee == nil || *cs.PlatformFee <= 0 || cs.Discount == nil || *cs.Discount <= 0 {
-					t.Fatalf("expected a ticket fee and discount: %+v", cs)
+				// 25% off 2500, then 10% of 1875 truncated to minor units.
+				if cs.PlatformFee == nil || *cs.PlatformFee != 187 || cs.Discount == nil || *cs.Discount != 625 || tickets != 2062 {
+					t.Fatalf("want discount 625, fee 187 and tickets 2062, got %+v", cs)
 				}
 				wantNames = append([]string{"Tickets", "Service fee"}, wantNames...)
 			} else if tickets != 0 || cs.State == "completed" {
@@ -506,6 +543,23 @@ func TestPayableTotalDirectAllPayStart(t *testing.T) {
 			}
 			if err := json.Unmarshal([]byte(publicJSON), &public); err != nil || public.Total != pi.Amount || public.PaymentExpiresAt == nil {
 				t.Fatalf("public payment total or window is missing: %s", publicJSON)
+			}
+			provider.markPaid(t, cs.ID.String())
+			webhook := f.webhook(t, cs.ID.String(), 1, pi.Amount, f.apiKey)
+			if code, reply := postAllPayWebhook(t, srv, f.configWebhookPath(), webhook); code != http.StatusOK {
+				t.Fatalf("webhook = %d %s", code, reply)
+			}
+			m := moneyFootprintOf(t, t.Context(), pool, cs.ID, cs.ID.String())
+			if m.IntentState != "succeeded" || m.Checkout != "completed" || m.Order != "paid" || m.IssueJobs != 1 {
+				t.Fatalf("ticket settlement = %+v", m)
+			}
+			var paid int
+			err = pool.QueryRow(t.Context(), `SELECT count(*) FROM shop_orders o
+				JOIN shop_order_items i ON i.order_id=o.id JOIN shop_variants v ON v.id=i.variant_id
+				WHERE o.checkout_session_id=$1 AND o.payment_intent_id=$2 AND o.status='paid'
+				AND o.total=1400 AND v.id=$3 AND v.stock=2`, cs.ID, pi.ID, variant).Scan(&paid)
+			if err != nil || paid != 1 {
+				t.Fatalf("paid shop orders with two units deducted = %d, err = %v", paid, err)
 			}
 		})
 	}

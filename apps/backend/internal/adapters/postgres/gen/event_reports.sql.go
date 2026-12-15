@@ -371,6 +371,7 @@ FROM (
     JOIN   sessions s ON t.session_id          = s.id
     WHERE  s.event_id    = $1
       AND  pr.state      = 'succeeded'
+      AND  pr.shop_order_id IS NULL
       AND  pr.settlement = 'provider'
       AND  pr.origin     <> 'referral_cashback'
     UNION
@@ -380,6 +381,7 @@ FROM (
     JOIN   sessions s ON t.session_id = s.id
     WHERE  s.event_id    = $1
       AND  er.state      = 'succeeded'
+      AND  er.shop_order_id IS NULL
       AND  er.settlement = 'external'
 ) r`
 
@@ -412,6 +414,7 @@ JOIN   orders   o ON o.id = COALESCE(r.order_id, (SELECT t.order_id FROM tickets
 JOIN   sessions s ON s.id = o.session_id
 WHERE  s.event_id = $1
   AND  r.state    = 'succeeded'
+  AND  r.shop_order_id IS NULL
   AND  r.origin   = 'referral_cashback'`
 
 // AggregateReferralCashbackForEvent computes the succeeded "Refer a friend"

@@ -58,7 +58,19 @@ LIMIT  $1;
 -- name: GetDeliveryPaymentSummaryByTicketID :one
 -- GetDeliveryPaymentSummaryByTicketID reads the order number, paid-at and the
 -- money of the purchase ticket $1 was issued for (the ticket e-mail's payment
--- block). See gen/delivery_group.sql.go for the statement.
+-- block). Paid goods can still be awaiting manual review.
+SELECT o.system_id, o.status, o.source, o.paid_at,
+       COALESCE(cs.currency, ''), COALESCE(cs.subtotal, 0), COALESCE(cs.discount, 0),
+       COALESCE(cs.platform_fee, 0), COALESCE(cs.total, 0), cs.payment_provider,
+       EXISTS (SELECT 1 FROM shop_orders so
+               WHERE so.checkout_session_id = cs.id AND so.origin = 'ticket_cart'
+                 AND so.paid_at IS NOT NULL AND so.total > 0),
+       (SELECT count(*) FROM tickets x WHERE x.checkout_session_id = t.checkout_session_id)
+FROM   tickets t
+JOIN   checkout_sessions cs ON cs.id = t.checkout_session_id
+LEFT JOIN orders o ON o.checkout_session_id = cs.id
+WHERE  t.id = $1
+LIMIT  1;
 
 -- name: GetTicketSellerCountries :one
 -- GetTicketSellerCountries reads the legal-address country and the plain

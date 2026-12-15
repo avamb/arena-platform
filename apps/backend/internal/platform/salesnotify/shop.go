@@ -548,13 +548,13 @@ func (s *PGStore) TicketCart(ctx context.Context, orgID, orderID string) (ShopOr
 	var id uuid.UUID
 	var cart ShopOrder
 	err := s.pool.QueryRow(ctx, `
-		SELECT so.id, so.number, so.pickup_session_id, COALESCE(org.default_locale, '')
+		SELECT so.id, so.number, so.pickup_session_id, so.total, COALESCE(org.default_locale, '')
 		FROM orders o JOIN organizations org ON org.id = o.org_id
 		JOIN shop_orders so ON so.checkout_session_id = o.checkout_session_id
 			AND so.pickup_session_id = o.session_id AND so.org_id = o.org_id
 		WHERE o.id = $1 AND o.org_id = $2 AND so.ticket_order_id = o.id
 		  AND so.origin = 'ticket_cart' AND so.paid_at IS NOT NULL`, orderID, orgID).
-		Scan(&id, &cart.Order.Number, &cart.Order.PickupSessionID, &cart.Locale)
+		Scan(&id, &cart.Order.Number, &cart.Order.PickupSessionID, &cart.Order.Total, &cart.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ShopOrder{}, nil
 	}

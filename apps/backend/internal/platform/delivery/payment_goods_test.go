@@ -23,6 +23,14 @@ func goodsPaymentSummary() gen.DeliveryPaymentSummary {
 	}
 }
 
+func TestPaymentBlockChargedGoodsWithoutPickup(t *testing.T) {
+	s := goodsPaymentSummary()
+	s.HasPaidGoods = true
+	if got := addGoodsToPayment(buildPaymentData(s, "UTC", 1), s, nil); got != nil {
+		t.Fatalf("unexpected payment block: %+v", got)
+	}
+}
+
 // A ticket of 5.00 and goods of 200.00 bought together: the Payment block
 // prints a Goods row and a total of 205.00 in the HTML and the text part of
 // every language; without goods the row is absent and the total stays 5.00.

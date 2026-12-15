@@ -42,7 +42,8 @@ LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
 CROSS JOIN LATERAL (
     SELECT (t.complimentary_issuance_id IS NOT NULL OR o.source = 'complimentary') AS comp,
            (t.refund_id IS NOT NULL OR t.refund_price IS NOT NULL
-            OR EXISTS (SELECT 1 FROM refunds r WHERE r.ticket_id = t.id AND r.state = 'succeeded')) AS refunded
+            OR EXISTS (SELECT 1 FROM refunds r WHERE r.ticket_id = t.id
+                       AND r.state = 'succeeded' AND r.shop_order_id IS NULL)) AS refunded
 ) f
 WHERE  t.session_id = ANY($1::uuid[])
   AND  (o.id IS NULL OR (NOT o.is_test AND o.status IN ('paid', 'partially_refunded', 'refunded')))
@@ -113,6 +114,7 @@ LEFT JOIN LATERAL (
                     CASE WHEN r.settlement = 'external' THEN NULLIF(r.reason, '') END) AS ref
     FROM   refunds r
     WHERE  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
       AND  r.origin <> 'referral_cashback'
       AND  (r.id = t.refund_id OR r.ticket_id = t.id)
     ORDER  BY r.succeeded_at DESC NULLS LAST, r.id
