@@ -2191,6 +2191,9 @@ other = "• {{.Name}}{{.Closed}} — {{.Price}} — {{.Sold}}/{{.Places}} — {
 ["bot.ec.tier_closed"]
 other = " (закрита)"
 
+["bot.ec.session_sales"]
+other = "{{.When}} — {{.Sold}} з {{.Total}}, {{.Paid}}"
+
 ["bot.ec.all_dates"]
 other = "<b>Усі сеанси ({{.N}})</b>"
 

@@ -8,6 +8,7 @@ package eventbot
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -18,9 +19,10 @@ import (
 
 // summaryView is what the screen draws, whichever summary it came from.
 type summaryView struct {
-	Title   string // event name
-	Scope   string // the date and venue, or "all dates (N)"
-	Figures salesFigures
+	Title        string // event name
+	Scope        string // the date and venue, or "all dates (N)"
+	Figures      salesFigures
+	SessionSales string
 	// Back is the callback the "Back" button returns to.
 	Back string
 	// Buttons are the export buttons of the screen.
@@ -32,6 +34,9 @@ func (b *Bot) summaryText(loc string, v summaryView) string {
 	f := v.Figures
 	var sb strings.Builder
 	sb.WriteString(b.texts.T(loc, "bot.ec.sum_title", map[string]any{"Name": Esc(v.Title), "Scope": v.Scope}))
+	if v.SessionSales != "" {
+		sb.WriteString("\n" + v.SessionSales)
+	}
 	sb.WriteString("\n\n")
 	sb.WriteString(b.texts.T(loc, "bot.ec.sum_tickets", map[string]any{
 		"Active": f.Tickets.Active, "Cancelled": f.Tickets.Cancelled, "Used": f.Tickets.Used, "Transferred": f.Tickets.Transferred,
@@ -107,15 +112,55 @@ func (b *Bot) showEventSummary(ctx context.Context, chatID int64, editMsgID *int
 		return
 	}
 	v := summaryView{
-		Title:   sum.Event.Name,
-		Scope:   b.texts.T(loc, "bot.ec.scope_all", map[string]any{"N": len(sum.Sessions)}),
-		Figures: figuresFromEvent(sum),
-		Back:    back,
+		Title:        sum.Event.Name,
+		Scope:        b.texts.T(loc, "bot.ec.scope_all", map[string]any{"N": len(sum.Sessions)}),
+		Figures:      figuresFromEvent(sum),
+		SessionSales: b.sessionSales(ctx, id, jwt, loc, sum.Sessions),
+		Back:         back,
 		Buttons: [][]models.InlineKeyboardButton{{
 			{Text: b.texts.T(loc, "bot.ec.csv_btn", nil), CallbackData: "ec:ce:" + eventID.String()},
 		}},
 	}
 	b.reply(ctx, chatID, editMsgID, b.summaryText(loc, v), b.summaryKeyboard(loc, v))
+}
+
+// sessionSales follows the event's date order. If a date cannot be refreshed,
+// retain its figures from the same event snapshot as the expanded dates list.
+func (b *Bot) sessionSales(ctx context.Context, id *Identity, jwt, loc string, sessions []openapi.EventSummarySession) string {
+	const limit = 10
+	if !canViewSales(id) || len(sessions) < 2 {
+		return ""
+	}
+	var lines []string
+	for _, s := range sessions[:min(limit, len(sessions))] {
+		places, money := sumPlaces(s.Places.Ga, s.Places.Seats), s.Money
+		sum, err := b.arena.SessionSummary(ctx, jwt, id.Current.OrgID, s.Id)
+		if err != nil {
+			b.logger.Warn("eventbot: session summary failed", slog.String("session_id", s.Id.String()), slog.String("error", err.Error()))
+		} else {
+			f := figuresFromSession(sum)
+			places, money = f.Places, f.Money
+		}
+		when := shortWhen(s)
+		if s.Status == "cancelled" {
+			when += " (" + b.texts.T(loc, "bot.session_cancelled", nil) + ")"
+		}
+		var amounts []string
+		for _, m := range money {
+			amounts = append(amounts, Esc(FormatMoney(m.Paid, m.Currency, loc)))
+		}
+		paid := strings.Join(amounts, ", ")
+		if paid == "" {
+			paid = "0"
+		}
+		lines = append(lines, b.texts.T(loc, "bot.ec.session_sales", map[string]any{
+			"When": Esc(when), "Sold": places.Sold, "Total": places.Total, "Paid": paid,
+		}))
+	}
+	if len(sessions) > limit {
+		lines = append(lines, b.texts.T(loc, "bot.ec.more", map[string]any{"N": len(sessions) - limit}))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // showSessionSummary is the summary of one date. back is the callback of the

@@ -2,7 +2,10 @@ package eventbot
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-telegram/bot/models"
@@ -67,12 +70,48 @@ func assertCallbacksFit(t *testing.T, label string, rows [][]models.InlineKeyboa
 	}
 }
 
+func TestSessionSales(t *testing.T) {
+	b := ecTestBot(t)
+	sessions := ecEventSummary(t, 2).Sessions
+	sessions[1].Status = "cancelled"
+	id := &Identity{Current: &Membership{OrgID: uuid.New(), Role: "scanner"}}
+	if got := b.sessionSales(t.Context(), id, "", "ru", sessions); got != "" {
+		t.Fatalf("unexpected sales: %q", got)
+	}
+	id.Current.Role = membershipRoleOwner
+	if got := b.sessionSales(t.Context(), id, "", "ru", sessions[:1]); got != "" {
+		t.Fatalf("single date: %q", got)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, sessions[1].Id.String()) {
+			_, _ = w.Write([]byte(`{"places":{"ga":{"total":14}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"places":{"ga":{"sold":8,"total":12},"seats":{"sold":2,"total":2}},"money":[{"currency":"EUR","paid":45000}]}`))
+	}))
+	defer server.Close()
+	b.arena = NewArenaClient(server.URL, "", server.Client())
+	want := "10.01 20:00 — 10 из 14, 450 EUR\n11.01 20:00 (отменён) — 0 из 14, 0"
+	if got := b.sessionSales(t.Context(), id, "", "ru", sessions); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	calls.Store(0)
+	many := append(sessions, ecEventSummary(t, 10).Sessions...)
+	got := b.sessionSales(t.Context(), id, "", "ru", many)
+	if calls.Load() != 10 || strings.Count(got, "\n") != 10 || !strings.HasSuffix(got, "…и ещё 2") {
+		t.Errorf("calls=%d, lines=%q", calls.Load(), got)
+	}
+}
+
 func TestEventCard_Figures_En(t *testing.T) {
 	t.Parallel()
 	b := ecTestBot(t)
 	eventID := uuid.New()
 	var sb strings.Builder
-	rows := b.writeCardFigures(&sb, "en", eventID, ecEventSummary(t, 2), false)
+	rows := b.writeCardFigures(&sb, "en", eventID, ecEventSummary(t, 2), false, "")
 	text := sb.String()
 	for _, want := range []string{
 		"All dates (2)", "Next date: 10.01.2099 20:00",
@@ -105,7 +144,7 @@ func TestEventCard_ExpandedListsEveryDate(t *testing.T) {
 	b := ecTestBot(t)
 	eventID := uuid.New()
 	var sb strings.Builder
-	rows := b.writeCardFigures(&sb, "en", eventID, ecEventSummary(t, 2), true)
+	rows := b.writeCardFigures(&sb, "en", eventID, ecEventSummary(t, 2), true, "")
 	text := sb.String()
 	if strings.Count(text, "Hall &lt;1&gt;") != 2 || !strings.Contains(text, "10.01.2099 20:00") || !strings.Contains(text, "11.01.2099 20:00") {
 		t.Errorf("expanded card must list both dates in the venue zone:\n%s", text)
@@ -122,7 +161,7 @@ func TestEventCard_SingleDateNamesTheDateAndHasNoToggle(t *testing.T) {
 	t.Parallel()
 	b := ecTestBot(t)
 	var sb strings.Builder
-	rows := b.writeCardFigures(&sb, "en", uuid.New(), ecEventSummary(t, 1), false)
+	rows := b.writeCardFigures(&sb, "en", uuid.New(), ecEventSummary(t, 1), false, "")
 	text := sb.String()
 	if !strings.Contains(text, "<b>10.01.2099 20:00</b> Hall &lt;1&gt;") || strings.Contains(text, "All dates") {
 		t.Errorf("single-date card:\n%s", text)
@@ -136,7 +175,7 @@ func TestEventCard_NoSessions(t *testing.T) {
 	t.Parallel()
 	b := ecTestBot(t)
 	var sb strings.Builder
-	rows := b.writeCardFigures(&sb, "en", uuid.New(), ecEventSummary(t, 0), false)
+	rows := b.writeCardFigures(&sb, "en", uuid.New(), ecEventSummary(t, 0), false, "")
 	if !strings.Contains(sb.String(), "This event has no dates.") || len(rows) != 0 {
 		t.Errorf("no-sessions card: %q rows=%d", sb.String(), len(rows))
 	}
@@ -199,7 +238,7 @@ func TestEventCenterScreens_RenderOnEveryLanguage(t *testing.T) {
 	for _, loc := range SupportedLocales {
 		sum := ecEventSummary(t, 2)
 		var card strings.Builder
-		b.writeCardFigures(&card, loc, uuid.New(), sum, true)
+		b.writeCardFigures(&card, loc, uuid.New(), sum, true, "")
 		screens := map[string]string{
 			"card":      card.String(),
 			"summary":   b.summaryText(loc, summaryView{Title: "N", Scope: "S", Figures: figuresFromEvent(sum)}),

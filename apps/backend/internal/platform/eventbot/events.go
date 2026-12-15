@@ -95,6 +95,14 @@ func (b *Bot) statusText(locale string, status string) string {
 // summary is unavailable it still names the date so the card is never empty.
 func (b *Bot) sessionLine(ctx context.Context, jwt, loc string, orgID uuid.UUID, s openapi.SessionItem) string {
 	summary, err := b.arena.SessionSummary(ctx, jwt, orgID, s.Id)
+	if err != nil {
+		b.logger.Warn("eventbot: session summary failed", slog.String("session_id", s.Id.String()), slog.String("error", err.Error()))
+		return b.renderSessionLine(loc, s, nil)
+	}
+	return b.renderSessionLine(loc, s, &summary)
+}
+
+func (b *Bot) renderSessionLine(loc string, s openapi.SessionItem, summary *openapi.SessionSummary) string {
 	partner := ""
 	if s.SalesMode == "external" && s.External != nil {
 		// A partner box office sells this date: the card names it instead of
@@ -103,8 +111,7 @@ func (b *Bot) sessionLine(ctx context.Context, jwt, loc string, orgID uuid.UUID,
 			"Name": Esc(s.External.SellerName), "Url": Esc(s.External.Url),
 		})
 	}
-	if err != nil {
-		b.logger.Warn("eventbot: session summary failed", slog.String("session_id", s.Id.String()), slog.String("error", err.Error()))
+	if summary == nil {
 		when := FormatWhen(s.StartAt, "")
 		if string(s.Status) == "cancelled" {
 			when += " (" + b.texts.T(loc, "bot.session_cancelled", nil) + ")"
@@ -129,7 +136,7 @@ func (b *Bot) sessionLine(ctx context.Context, jwt, loc string, orgID uuid.UUID,
 	if partner != "" {
 		return "<b>" + Esc(when) + "</b> " + venue + "\n" + partner
 	}
-	places := SummaryPlaces(summary)
+	places := SummaryPlaces(*summary)
 	// Once a ticket has been cancelled or refunded "sold 2" is not the whole
 	// story: say how many were issued, how many came back and how many are
 	// still valid.
@@ -149,7 +156,7 @@ func (b *Bot) sessionLine(ctx context.Context, jwt, loc string, orgID uuid.UUID,
 		"Total":     places.Total,
 		"Available": places.Available,
 		"Held":      places.Held,
-		"Money":     b.moneyText(loc, summary),
+		"Money":     b.moneyText(loc, *summary),
 	})
 }
 
