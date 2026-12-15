@@ -1,7 +1,7 @@
 package eventbot
 
 // event_card.go — the card of one event (EC-03, spec 35 §5.4). Its numbers
-// come from ONE call, GET .../events/{id}/summary: places, money by currency
+// come from event and session summaries: places, money by currency
 // with refunds and net, the door count, invitations, promo codes and the
 // category table. An event with several dates shows the totals of the whole
 // event first and keeps its dates in a list the person expands; a single-date
@@ -127,9 +127,10 @@ func (b *Bot) showEventCard(ctx context.Context, chatID int64, editMsgID *int, f
 	sb.WriteString(head)
 	var dateRows [][]models.InlineKeyboardButton
 	if sum == nil {
-		b.writePlainDates(ctx, &sb, jwt, loc, orgID, eventID)
+		b.writePlainDates(ctx, &sb, jwt, loc, orgID, eventID, canViewSales(id))
 	} else {
-		dateRows = b.writeCardFigures(&sb, loc, eventID, *sum, expanded)
+		lines := b.sessionSales(ctx, id, jwt, loc, sum.Sessions)
+		dateRows = b.writeCardFigures(&sb, loc, eventID, *sum, expanded, lines)
 	}
 	// Five buttons: the link, and the groups Sales, Edit, Promotion, More
 	// (event_card_groups.go). The dates of an expanded card come after them.
@@ -145,7 +146,7 @@ func (b *Bot) showEventCard(ctx context.Context, chatID int64, editMsgID *int, f
 
 // writePlainDates is the card without figures: the dates, one summary call
 // each when the person may read them (sessionLine tolerates a refusal).
-func (b *Bot) writePlainDates(ctx context.Context, sb *strings.Builder, jwt, loc string, orgID, eventID uuid.UUID) {
+func (b *Bot) writePlainDates(ctx context.Context, sb *strings.Builder, jwt, loc string, orgID, eventID uuid.UUID, sales bool) {
 	sessions, err := b.arena.ListSessions(ctx, jwt, orgID, eventID)
 	if err != nil {
 		b.logger.Warn("eventbot: sessions list failed", slog.String("event_id", eventID.String()), slog.String("error", err.Error()))
@@ -161,13 +162,17 @@ func (b *Bot) writePlainDates(ctx context.Context, sb *strings.Builder, jwt, loc
 			break
 		}
 		sb.WriteString("\n\n")
-		sb.WriteString(b.sessionLine(ctx, jwt, loc, orgID, s))
+		if sales {
+			sb.WriteString(b.sessionLine(ctx, jwt, loc, orgID, s))
+		} else {
+			sb.WriteString(b.renderSessionLine(loc, s, nil))
+		}
 	}
 }
 
 // writeCardFigures writes the figures part of the card and returns the
 // per-date rows of an expanded card (none otherwise).
-func (b *Bot) writeCardFigures(sb *strings.Builder, loc string, eventID uuid.UUID, sum openapi.EventSummary, expanded bool) [][]models.InlineKeyboardButton {
+func (b *Bot) writeCardFigures(sb *strings.Builder, loc string, eventID uuid.UUID, sum openapi.EventSummary, expanded bool, lines string) [][]models.InlineKeyboardButton {
 	sessions := sum.Sessions
 	multi := len(sessions) > 1
 	sb.WriteString("\n\n")
@@ -176,6 +181,9 @@ func (b *Bot) writeCardFigures(sb *strings.Builder, loc string, eventID uuid.UUI
 		sb.WriteString(b.texts.T(loc, "bot.event_no_sessions", nil))
 	case multi:
 		sb.WriteString(b.texts.T(loc, "bot.ec.all_dates", map[string]any{"N": len(sessions)}))
+		if lines != "" {
+			sb.WriteString("\n" + lines)
+		}
 		if next, ok := nextSession(sessions, time.Now()); ok {
 			sb.WriteString("\n" + b.texts.T(loc, "bot.ec.next_line", map[string]any{"When": Esc(b.sessionWhen(loc, next))}))
 		}

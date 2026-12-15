@@ -39,12 +39,13 @@ const (
 
 // ecBotSeed is what the e2e put into the organization.
 type ecBotSeed struct {
-	suffix       string
-	richEvent    uuid.UUID // two dates, a paid order, an invitation, a promo code
-	richFuture   uuid.UUID // its future session
-	richPast     uuid.UUID
-	archiveEvent uuid.UUID
-	byName       map[string]uuid.UUID
+	suffix                 string
+	richEvent              uuid.UUID // two dates, a paid order, an invitation, a promo code
+	richFuture             uuid.UUID // its future session
+	richPast               uuid.UUID
+	futureStart, pastStart time.Time
+	archiveEvent           uuid.UUID
+	byName                 map[string]uuid.UUID
 }
 
 // seedECBotOrg fills the organization: eight running events (the rich one,
@@ -93,6 +94,7 @@ func seedECBotOrg(t *testing.T, pool *pgxpool.Pool, orgID uuid.UUID) *ecBotSeed 
 	day := 24 * time.Hour
 	base := time.Now().UTC().Add(30 * day).Truncate(time.Hour)
 	past := time.Now().UTC().Add(-30 * day).Truncate(time.Hour)
+	s.futureStart, s.pastStart = base, past
 
 	// places inserts the five GA places of a category (post-0101 shape).
 	places := func(sessionID, tierID uuid.UUID, status string) {
@@ -364,6 +366,18 @@ func ecScreens(t *testing.T, pool *pgxpool.Pool, s *ecBotSeed, d ecDriver, notif
 
 	// Summaries: the event and one date.
 	sum := d.press("ec:es:"+s.richEvent.String(), "Сводка: ECBot Swan Lake")
+	prague, err := time.LoadLocation("Europe/Prague")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		s.futureStart.In(prague).Format("02.01 15:04") + " — 3 из 5, 47 EUR",
+		s.pastStart.In(prague).Format("02.01 15:04") + " — 0 из 5, 0",
+	} {
+		if !strings.Contains(card, line) || !strings.Contains(sum, line) {
+			t.Errorf("missing session sales %q in card or summary:\n%s\n%s", line, card, sum)
+		}
+	}
 	for _, w := range []string{"Билеты: действуют 3", "вошли 1", "Заказы: оплачено 2", "Нетто: <b>47 EUR</b>", "скидки 30 EUR"} {
 		if !strings.Contains(sum, w) {
 			t.Errorf("event summary lacks %q:\n%s", w, sum)
