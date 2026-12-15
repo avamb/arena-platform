@@ -547,6 +547,16 @@ arena-tickets {
   color: var(--asa-text-secondary);
 }
 
+.asa-mytickets__goods {
+  margin-block-start: 12px;
+}
+
+.asa-mytickets__goods ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .asa-mytickets__tickets {
   margin: 12px 0 0;
   padding: 0;

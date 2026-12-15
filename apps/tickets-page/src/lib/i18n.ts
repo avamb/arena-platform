@@ -157,6 +157,14 @@ export interface PageStrings {
   myTicketsTopUpPending: string;
   myTicketsTopUpUnpaid: string;
   myTicketsTopUpPaid: string;
+  myTicketsGoods: string;
+  myTicketsGoodsPaid: string;
+  myTicketsGoodsReady: string;
+  myTicketsGoodsCollected: string;
+  myTicketsGoodsPartRefunded: string;
+  myTicketsGoodsReview: string;
+  myTicketsGoodsPickup: string;
+  myTicketsGoodsAtSession: string;
   myTicketsRefunded: string;
   myTicketsCancelled: string;
   myTicketsNotValid: string;
@@ -291,6 +299,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsTopUpPending: 'The product order is waiting for payment.',
     myTicketsTopUpUnpaid: 'The product order was not paid.',
     myTicketsTopUpPaid: 'Payment received. Collect your products at the session on your ticket.',
+    myTicketsGoods: 'Products',
+    myTicketsGoodsPaid: 'Paid',
+    myTicketsGoodsReady: 'Ready for pickup',
+    myTicketsGoodsCollected: 'Collected',
+    myTicketsGoodsPartRefunded: 'Partly refunded',
+    myTicketsGoodsReview: 'The organizer is checking this order',
+    myTicketsGoodsPickup: 'Pickup: {place}',
+    myTicketsGoodsAtSession: 'Collect at the session on your ticket',
     myTicketsRefunded: "Refunded",
     myTicketsCancelled: "Cancelled",
     myTicketsNotValid: "Not valid",
@@ -420,6 +436,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsTopUpPending: 'Заказ товаров ожидает оплаты.',
     myTicketsTopUpUnpaid: 'Заказ товаров не оплачен.',
     myTicketsTopUpPaid: 'Оплата получена. Заберите товары на сеансе, указанном в билете.',
+    myTicketsGoods: 'Товары',
+    myTicketsGoodsPaid: 'Оплачено',
+    myTicketsGoodsReady: 'Готово к выдаче',
+    myTicketsGoodsCollected: 'Получено',
+    myTicketsGoodsPartRefunded: 'Частичный возврат',
+    myTicketsGoodsReview: 'Организатор проверяет этот заказ',
+    myTicketsGoodsPickup: 'Где получить: {place}',
+    myTicketsGoodsAtSession: 'Заберите на сеансе, указанном в билете',
     myTicketsRefunded: "Возвращён",
     myTicketsCancelled: "Отменён",
     myTicketsNotValid: "Недействителен",
@@ -549,6 +573,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsTopUpPending: 'Objednávka zboží čeká na zaplacení.',
     myTicketsTopUpUnpaid: 'Objednávka zboží nebyla zaplacena.',
     myTicketsTopUpPaid: 'Platbu jsme přijali. Zboží si vyzvedněte na termínu uvedeném na vstupence.',
+    myTicketsGoods: 'Zboží',
+    myTicketsGoodsPaid: 'Zaplaceno',
+    myTicketsGoodsReady: 'Připraveno k vyzvednutí',
+    myTicketsGoodsCollected: 'Vyzvednuto',
+    myTicketsGoodsPartRefunded: 'Částečně vráceno',
+    myTicketsGoodsReview: 'Organizátor tuto objednávku kontroluje',
+    myTicketsGoodsPickup: 'Místo vyzvednutí: {place}',
+    myTicketsGoodsAtSession: 'Vyzvedněte na termínu uvedeném na vstupence',
     myTicketsRefunded: "Vráceno",
     myTicketsCancelled: "Zrušeno",
     myTicketsNotValid: "Neplatná",
@@ -678,6 +710,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsTopUpPending: 'הזמנת המוצרים ממתינה לתשלום.',
     myTicketsTopUpUnpaid: 'הזמנת המוצרים לא שולמה.',
     myTicketsTopUpPaid: 'התשלום התקבל. אספו את המוצרים במועד המצוין בכרטיס.',
+    myTicketsGoods: 'מוצרים',
+    myTicketsGoodsPaid: 'שולם',
+    myTicketsGoodsReady: 'מוכן לאיסוף',
+    myTicketsGoodsCollected: 'נאסף',
+    myTicketsGoodsPartRefunded: 'הוחזר חלקית',
+    myTicketsGoodsReview: 'המארגן בודק את ההזמנה',
+    myTicketsGoodsPickup: 'איסוף: {place}',
+    myTicketsGoodsAtSession: 'איסוף במועד המצוין בכרטיס',
     myTicketsRefunded: "הוחזר",
     myTicketsCancelled: "בוטל",
     myTicketsNotValid: "לא תקף",
@@ -807,6 +847,14 @@ const STRINGS: Record<PageLocale, PageStrings> = {
     myTicketsTopUpPending: 'El pedido de productos está pendiente de pago.',
     myTicketsTopUpUnpaid: 'El pedido de productos no se ha pagado.',
     myTicketsTopUpPaid: 'Pago recibido. Recoge los productos en la sesión que figura en tu entrada.',
+    myTicketsGoods: 'Productos',
+    myTicketsGoodsPaid: 'Pagado',
+    myTicketsGoodsReady: 'Listo para recoger',
+    myTicketsGoodsCollected: 'Recogido',
+    myTicketsGoodsPartRefunded: 'Reembolsado en parte',
+    myTicketsGoodsReview: 'El organizador está revisando este pedido',
+    myTicketsGoodsPickup: 'Recogida: {place}',
+    myTicketsGoodsAtSession: 'Recógelos en la sesión que figura en tu entrada',
     myTicketsRefunded: "Reembolsada",
     myTicketsCancelled: "Anulada",
     myTicketsNotValid: "No válida",

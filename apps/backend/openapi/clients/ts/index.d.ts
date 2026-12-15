@@ -33547,6 +33547,36 @@ export interface components {
             event: components["schemas"]["CheckoutStatusEvent"];
             /** @description The order's tickets. */
             tickets: components["schemas"]["MyTicketsTicket"][];
+            /** @description Paid product orders bought for these tickets; absent when there are none. */
+            goods?: components["schemas"]["MyTicketsGoodsOrder"][];
+        };
+        /** @description One paid product order of a ticket order, collected at the session. */
+        MyTicketsGoodsOrder: {
+            /** @description `paid`, `ready`, `collected`, `partially_refunded`, `refunded`, `cancelled` or `review`. */
+            status: string;
+            /**
+             * Format: int64
+             * @description Product order total in the smallest currency unit.
+             */
+            total: number;
+            /** @description ISO 4217 currency code. */
+            currency: string;
+            /** @description The organizer's pickup place; absent means the session on the ticket. */
+            pickup_location?: string;
+            /** @description The bought products. */
+            items: components["schemas"]["MyTicketsGoodsItem"][];
+        };
+        /** @description One product line. */
+        MyTicketsGoodsItem: {
+            /** @description Product name, with the variant in brackets when the product has real variants. */
+            title: string;
+            /** @description Quantity bought. */
+            qty: number;
+            /**
+             * Format: int64
+             * @description Line total in the smallest currency unit.
+             */
+            total: number;
         };
         /** @description One product variant available for pickup at the ticket session. */
         MyTicketsTopUpOffer: {

@@ -31,6 +31,23 @@ func TestPaymentBlockChargedGoodsWithoutPickup(t *testing.T) {
 	}
 }
 
+func TestPaymentBlock_FreeTicketsPaidGoods(t *testing.T) {
+	s := goodsPaymentSummary()
+	s.Subtotal, s.Total = 0, 0
+	if got := buildPaymentData(s, "UTC", 1); got != nil {
+		t.Fatalf("free order without goods: %+v", got)
+	}
+	s.HasPaidGoods = true
+	pickup := &templates.EventPickup{TotalMinor: 20000, Currency: "ILS"}
+	pay := addGoodsToPayment(buildPaymentData(s, "UTC", 1), s, pickup)
+	if pay == nil || pay.Goods != "200.00 ILS" || pay.Total != "200.00 ILS" {
+		t.Fatalf("payment = %+v", pay)
+	}
+	if got := addGoodsToPayment(buildPaymentData(s, "UTC", 1), s, nil); got != nil {
+		t.Fatalf("goods not listable: %+v", got)
+	}
+}
+
 // A ticket of 5.00 and goods of 200.00 bought together: the Payment block
 // prints a Goods row and a total of 205.00 in the HTML and the text part of
 // every language; without goods the row is absent and the total stays 5.00.

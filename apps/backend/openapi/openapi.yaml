@@ -19706,6 +19706,49 @@ components:
           description: The order's tickets.
           items:
             $ref: "#/components/schemas/MyTicketsTicket"
+        goods:
+          type: array
+          description: Paid product orders bought for these tickets; absent when there are none.
+          items:
+            $ref: "#/components/schemas/MyTicketsGoodsOrder"
+    MyTicketsGoodsOrder:
+      type: object
+      description: One paid product order of a ticket order, collected at the session.
+      required: [status, total, currency, items]
+      properties:
+        status:
+          type: string
+          description: "`paid`, `ready`, `collected`, `partially_refunded`, `refunded`, `cancelled` or `review`."
+        total:
+          type: integer
+          format: int64
+          description: Product order total in the smallest currency unit.
+        currency:
+          type: string
+          description: ISO 4217 currency code.
+        pickup_location:
+          type: string
+          description: The organizer's pickup place; absent means the session on the ticket.
+        items:
+          type: array
+          description: The bought products.
+          items:
+            $ref: "#/components/schemas/MyTicketsGoodsItem"
+    MyTicketsGoodsItem:
+      type: object
+      description: One product line.
+      required: [title, qty, total]
+      properties:
+        title:
+          type: string
+          description: Product name, with the variant in brackets when the product has real variants.
+        qty:
+          type: integer
+          description: Quantity bought.
+        total:
+          type: integer
+          format: int64
+          description: Line total in the smallest currency unit.
     MyTicketsTopUpOffer:
       type: object
       description: One product variant available for pickup at the ticket session.
