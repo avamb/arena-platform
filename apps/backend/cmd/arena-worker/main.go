@@ -316,6 +316,7 @@ func run() error {
 	registerContactFormHandler(registry, pool.Pool, cfg, salesNotifier, opsNotifier, logger)
 	registerOnboardingHandlers(registry, pool.Pool, cfg, opsNotifier, logger)
 	registerRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
+	registerAllPayRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerReferralHandlers(registry, pool.Pool, cfg, metrics, salesNotifier, logger)
 	registerDisputeHandlers(registry, pool.Pool, cfg, salesNotifier, opsNotifier, buildEmailSender(cfg, logger), logger)
 	registerPaymentDomainsHandlers(registry, pool.Pool, cfg, logger)
@@ -374,6 +375,7 @@ func run() error {
 		logger.Info("reservation expire sweep job scheduled at startup")
 	}
 	scheduleRefundSweep(rootCtx, pool.Pool, logger)
+	scheduleAllPayRefundSweep(rootCtx, pool.Pool, logger)
 	schedulePaymentRecover(rootCtx, pool.Pool, logger)
 	scheduleHoldClose(rootCtx, pool.Pool, logger)
 	scheduleAnalyticsJobs(rootCtx, pool.Pool, logger)

@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -41,6 +43,8 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 		// payment arrived: money returned that was never counted as sold.
 		lateOrderID, latePIID, lateRefID = uuid.New(), uuid.New(), uuid.New()
 		lateResvID, lateCSID             = uuid.New(), uuid.New()
+		shopID, shopRefundID, sharedPIID = uuid.New(), uuid.New(), uuid.New()
+		linkID                           = uuid.New()
 	)
 
 	cleanup := func() {
@@ -50,6 +54,9 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 			arg uuid.UUID
 		}{
 			{`UPDATE tickets SET refund_id = NULL WHERE id = $1`, tktID},
+			{`DELETE FROM refunds WHERE id = $1`, shopRefundID},
+			{`DELETE FROM shop_orders WHERE id = $1`, shopID},
+			{`DELETE FROM payment_intents WHERE id = $1`, sharedPIID},
 			{`DELETE FROM refunds WHERE id = $1`, refID},
 			{`DELETE FROM refunds WHERE id = $1`, lateRefID},
 			{`DELETE FROM payment_intents WHERE id = $1`, latePIID},
@@ -59,6 +66,7 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 			{`DELETE FROM order_items WHERE id = $1`, itemID},
 			{`DELETE FROM tickets WHERE id = $1`, tktID},
 			{`DELETE FROM orders WHERE id = $1`, orderID},
+			{`DELETE FROM sales_links WHERE id = $1`, linkID},
 			{`DELETE FROM session_seats WHERE session_id = $1`, sessID},
 			{`DELETE FROM checkout_sessions WHERE id = $1`, csID},
 			{`DELETE FROM reservations WHERE id = $1`, resvID},
@@ -116,6 +124,18 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 	      VALUES ($1, $2, 1, 'ticket', $3, $4, 50000, 1000, 2000, 51000)`, itemID, orderID, tierID, tktID)
 	exec(`INSERT INTO refunds (id, org_id, amount, currency, state, settlement, order_id, ticket_id, succeeded_at)
 	      VALUES ($1, $2, 51000, 'CZK', 'succeeded', 'external', $3, $4, now())`, refID, orgID, orderID, tktID)
+	exec(`INSERT INTO sales_links (id, org_id, code, target_kind, event_id, label)
+	      VALUES ($1, $2, $3, 'event', $4, 'Summary link')`,
+		linkID, orgID, strings.NewReplacer("0", "2", "1", "3").Replace(nonce[:7]), evtID)
+	exec(`UPDATE orders SET sales_link_id = $1 WHERE id = $2`, linkID, orderID)
+	exec(`INSERT INTO payment_intents (id, org_id, checkout_session_id, provider, amount, shop_amount, currency, state)
+	      VALUES ($1, $2, $3, 'stripe', 58000, 7000, 'CZK', 'succeeded')`, sharedPIID, orgID, csID)
+	exec(`INSERT INTO shop_orders (id, org_id, order_token, status, delivery_kind, currency, subtotal, total, origin,
+	                              checkout_session_id, ticket_order_id, pickup_session_id, payment_intent_id, paid_at)
+	      VALUES ($1, $2, replace($1::uuid::text, '-', '') || repeat('0', 32), 'refunded', 'pickup', 'CZK',
+	              7000, 7000, 'ticket_cart', $3, $4, $5, $6, now())`, shopID, orgID, csID, orderID, sessID, sharedPIID)
+	exec(`INSERT INTO refunds (id, org_id, amount, currency, state, settlement, payment_intent_id, shop_order_id, succeeded_at)
+	      VALUES ($1, $2, 7000, 'CZK', 'succeeded', 'provider', $3, $4, now())`, shopRefundID, orgID, sharedPIID, shopID)
 	exec(`INSERT INTO reservations (id, org_id, channel_id, session_id, quantity, state, expires_at)
 	      VALUES ($1, $2, $3, $4, 1, 'expired', now() - interval '1 hour')`, lateResvID, orgID, chanID, sessID)
 	exec(`INSERT INTO checkout_sessions (id, org_id, channel_id, reservation_id, state)
@@ -226,5 +246,40 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 	if len(refunds) != 1 || refunds[0].Settlement != "external" || refunds[0].State != "succeeded" ||
 		refunds[0].Refunds != 1 || refunds[0].Amount != 51000 {
 		t.Errorf("refunds: %+v", refunds)
+	}
+	sources, err := q.ListSessionSummarySources(ctx, sessID, orgID)
+	if err != nil || len(sources) != 1 || sources[0].Orders != 1 || sources[0].Amount != 0 {
+		t.Errorf("session sources = %+v, %v, want one order netting zero", sources, err)
+	}
+	linkTotals, err := q.SalesLinkOrdersAggregate(ctx, linkID, orgID)
+	if err != nil || len(linkTotals) != 1 || linkTotals[0].RevenueMinor != 0 {
+		t.Errorf("sales link totals = %+v, %v, want zero net revenue", linkTotals, err)
+	}
+	now := time.Now().UTC()
+	window := gen.FunnelWindow{EventID: evtID, OrgID: orgID, From: now.AddDate(0, 0, -1), To: now.AddDate(0, 0, 1), Zone: "UTC", SessionID: &sessID}
+	funnel, err := q.ListFunnelServerRows(ctx, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paid, net int64
+	for _, row := range funnel {
+		paid += row.Paid
+		net += row.Revenue
+	}
+	if paid != 1 || net != 0 {
+		t.Errorf("funnel paid = %d, net = %d, want 1 and 0", paid, net)
+	}
+	exec(`UPDATE sales_channels SET settings = '{"gateway_token_hash":"fixture"}' WHERE id = $1`, chanID)
+	gateway, err := q.ListFunnelGatewayOrders(ctx, window)
+	if err != nil || len(gateway) != 1 || gateway[0].Paid != 1 || gateway[0].Revenue != 0 {
+		t.Errorf("gateway funnel = %+v, %v, want one order netting zero", gateway, err)
+	}
+	report, err := q.AggregateRefundsForEvent(ctx, evtID)
+	if err != nil || report.Quantity != 1 || report.NetAmount != 51000 {
+		t.Errorf("event refunds = %+v, %v, want one ticket refund of 51000", report, err)
+	}
+	tickets, err := q.ListAccountingTickets(ctx, []uuid.UUID{sessID}, 0, 10)
+	if err != nil || len(tickets) != 1 || tickets[0].RefundAmount == nil || *tickets[0].RefundAmount != 51000 {
+		t.Errorf("accounting tickets = %+v, %v, want one ticket with its 51000 refund", tickets, err)
 	}
 }

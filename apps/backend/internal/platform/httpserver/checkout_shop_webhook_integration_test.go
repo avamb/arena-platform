@@ -17,6 +17,8 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
 )
 
 func TestCheckoutShopWebhookSettlesBothOrders(t *testing.T) {
@@ -118,6 +120,29 @@ func TestCheckoutShopWebhookSettlesBothOrders(t *testing.T) {
 				t.Fatalf("redelivery left %+v", m)
 			}
 			checkShop("paid", 3, true)
+
+			// The production notification loader reads both parts of the paid cart.
+			order := orderOf(t, ctx, pool, csID.String())
+			store := salesnotify.NewPGStore(pool)
+			sale, err := store.SaleByOrder(ctx, order.ID.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sale.Cart, err = store.TicketCart(ctx, sale.OrgID, order.ID.String())
+			if err != nil || len(sale.Cart.Items) != 1 || sale.Cart.Order.Total != 700 {
+				t.Fatalf("sale products = %+v, %v", sale.Cart, err)
+			}
+			message := salesnotify.FormatSale(sale)
+			for _, part := range []string{
+				"Tickets: " + opsalert.FormatMinorUnits(pi.Amount-pi.ShopAmount, pi.Currency),
+				"Products: " + opsalert.FormatMinorUnits(pi.ShopAmount, pi.Currency),
+				"Total: <b>" + opsalert.FormatMinorUnits(pi.Amount, pi.Currency) + "</b>",
+				"+ товар: Event product",
+			} {
+				if !strings.Contains(message, part) {
+					t.Errorf("sale notification missing %q in %s", part, message)
+				}
+			}
 		})
 	}
 }

@@ -156,6 +156,7 @@ refunded AS (
     WHERE  r.state  = 'succeeded'
       AND  r.shop_order_id IS NULL
       AND  r.org_id = $2
+      AND  r.shop_order_id IS NULL
     GROUP  BY r.currency
 ),
 lines AS (

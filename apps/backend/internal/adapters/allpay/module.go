@@ -9,7 +9,10 @@
 // redirect. Refunds, full and partial (PAY-14b): AllPay's refund method has
 // no idempotency key and returns no refund id, so the module reads the
 // order back before every call and refuses to send when AllPay's refunded
-// total does not match what arena knows (refund.go, spec 39 §8).
+// total does not match what arena knows (refund.go, spec 39 §8). AllPay
+// sends no refund callback either: a refund made in the AllPay dashboard is
+// found by an hourly sweep that compares the order's refunded total with
+// arena's (dashboard_refund.go, internal/platform/allpayrefundsweep).
 package allpay
 
 import (
@@ -120,6 +123,10 @@ func ProviderDescriptor() payments.Descriptor {
 			// PAY-14b: the refund is answered synchronously (refund.go).
 			Refund:        true,
 			PartialRefund: true,
+			// Only the ids of refunds made in the AllPay dashboard
+			// (DashboardRefundID) can be read back, from the order's
+			// refunded total (dashboard_refund.go); AllPay has no refund ids.
+			RefundLookup: true,
 			// ILS, USD or EUR only: an account without USD/EUR permission
 			// would silently charge ILS, so the adapter refuses anything
 			// else (adapter.go) and the shop settings refuse it up front.

@@ -201,6 +201,59 @@ func TestCheckoutShopItemsQuoteStartAndPreparedBuyer(t *testing.T) {
 	requireShopCartError(t, status, raw, http.StatusUnprocessableEntity, "checkout.shop_items_without_ticket")
 }
 
+func TestPreparedSharedCartConversionValue(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
+	shopCartExec(t, pool, `INSERT INTO org_conversion_settings
+		(org_id, meta_pixel_id, meta_capi_token, ga4_measurement_id, ga4_api_secret)
+		VALUES ($1, '1352226752766944', 'test-meta', 'G-TEST123', 'test-ga4')`, f.orgID)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM conversion_deliveries WHERE org_id = $1`, f.orgID); err != nil {
+			t.Error(err)
+		}
+	})
+	body := f.gaCart(2, "", "")
+	body["prepare"] = true
+	body["capabilities"] = []string{"stripe_elements"}
+	body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 1)}
+	body["age_confirmed"] = true
+	body["buyer_context"] = map[string]any{
+		"tracking_consent": true, "tracking_consent_text_version": "v1",
+		"fbp": "fb.1.1.2", "ga_client_id": "111.222",
+	}
+	w := callCheckoutShopItems(t, srv, http.MethodPost, "/v1/public/feeds/"+f.feedToken+"/checkout/start", body)
+	var started shopItemsEditReply
+	if err := json.Unmarshal(w.Body.Bytes(), &started); err != nil || w.Code != http.StatusCreated ||
+		started.CheckoutToken == "" || started.Shop.ShopTotal != 700 {
+		t.Fatalf("prepare = %d %s", w.Code, w.Body)
+	}
+	buyer := map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	if status, reply := attachBuyer(t, srv, started.CheckoutToken, buyer, nil); status != http.StatusOK {
+		t.Fatalf("attach buyer = %d %v", status, reply)
+	}
+	for range 2 {
+		w := callCheckoutShopItems(t, srv, http.MethodPost, "/v1/public/checkout/"+started.CheckoutToken+"/payment-info", nil)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("payment-info = %d %s", w.Code, w.Body)
+		}
+	}
+	want := float64(started.Shop.TicketTotal+700) / 100
+	for _, provider := range []string{"meta", "ga4"} {
+		for _, kind := range []string{"accept_terms", "add_payment_info"} {
+			var count int
+			var value float64
+			var currency string
+			err := pool.QueryRow(t.Context(), `
+				SELECT count(*)::int, COALESCE(max((payload->>'value')::float8), 0), COALESCE(max(payload->>'currency'), '')
+				FROM conversion_deliveries WHERE org_id = $1 AND provider = $2 AND kind = $3`, f.orgID, provider, kind).
+				Scan(&count, &value, &currency)
+			if err != nil || count != 1 || value != want || currency != "ILS" {
+				t.Errorf("%s %s: got %d × %v %s (%v), want 1 × %v ILS", provider, kind, count, value, currency, err, want)
+			}
+		}
+	}
+}
+
 func TestCheckoutShopItemsTourAndConflicts(t *testing.T) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)

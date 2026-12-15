@@ -145,6 +145,7 @@ LEFT JOIN orders          tro ON tro.id = rt.order_id
 LEFT JOIN payment_intents pi ON pi.id = r.payment_intent_id
 LEFT JOIN orders          po ON po.checkout_session_id = pi.checkout_session_id
 WHERE  COALESCE(ro.session_id, rt.session_id, po.session_id) = ANY($1::uuid[])
+  AND  r.shop_order_id IS NULL
   AND  COALESCE(ro.status, tro.status, po.status) IN ('paid', 'partially_refunded', 'refunded')
   AND  r.shop_order_id IS NULL
   AND  NOT COALESCE(ro.is_test, tro.is_test, po.is_test, false)
@@ -265,6 +266,7 @@ refunded AS (
     WHERE  r.state  = 'succeeded'
       AND  r.shop_order_id IS NULL
       AND  r.org_id = $2
+      AND  r.shop_order_id IS NULL
     GROUP  BY p.id, r.currency
 ),
 lines AS (

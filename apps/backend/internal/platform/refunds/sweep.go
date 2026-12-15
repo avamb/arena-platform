@@ -51,6 +51,7 @@ import (
 	"log/slog"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -674,6 +675,10 @@ func alertText(r Refund, ticketStatus string) string {
 		}
 		if code == failureLateOverBudget && deref(r.ProviderStatus) != string(payments.RefundSucceeded) {
 			text += " The provider accepted it as pending and has not confirmed it yet; arena does not read it back: check in the provider dashboard whether it completed."
+		}
+		if i := strings.Index(deref(r.FailureReason), DashboardBehindNote); i >= 0 {
+			// The AllPay sweep recorded a dashboard refund behind this unsent one.
+			text += " " + esc(deref(r.FailureReason)[i:])
 		}
 		switch code {
 		case failureBudgetTaken, failureBudgetAfterUnanswered, failureLateOverBudget:
