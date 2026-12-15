@@ -30,6 +30,7 @@
       {{with .Subtotal}}<tr><td style="padding:4px 0;color:#46555f;">Bilety</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       {{with .Discount}}<tr><td style="padding:4px 0;color:#46555f;">Rabat</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">−{{.}}</td></tr>{{end}}
       {{with .ServiceFee}}<tr><td style="padding:4px 0;color:#46555f;">Opłata serwisowa</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
+      {{with .Goods}}<tr><td style="padding:4px 0;color:#46555f;">Towary</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       <tr><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;">Razem zapłacono</td><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;white-space:nowrap;text-align:right;">{{.Total}}</td></tr>
     </table>
   </td></tr>{{end}}
@@ -88,6 +89,7 @@ Płatność:
 {{end}}{{with .Subtotal}}- Bilety: {{.}}
 {{end}}{{with .Discount}}- Rabat: −{{.}}
 {{end}}{{with .ServiceFee}}- Opłata serwisowa: {{.}}
+{{end}}{{with .Goods}}- Towary: {{.}}
 {{end}}- Razem zapłacono: {{.Total}}
 {{end}}
 {{with .EventNote.Plain}}O wydarzeniu:

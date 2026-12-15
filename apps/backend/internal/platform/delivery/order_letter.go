@@ -396,6 +396,21 @@ func buildPaymentData(s gen.DeliveryPaymentSummary, tz string, ticketsInLetter i
 	return d
 }
 
+// addGoodsToPayment adds the shop order bought with the tickets to the
+// "Payment" block: the "Goods" row and a total of tickets plus goods. It does
+// nothing without a block, without a pickup order, for a goods total that is
+// not positive or for another currency (two currencies are never added).
+func addGoodsToPayment(d *templates.PaymentData, s gen.DeliveryPaymentSummary, pickup *templates.EventPickup) {
+	if d == nil || pickup == nil || pickup.TotalMinor <= 0 {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(pickup.Currency), strings.TrimSpace(s.Currency)) {
+		return
+	}
+	d.Goods = formatMoney(pickup.TotalMinor, s.Currency)
+	d.Total = formatMoney(s.Total+pickup.TotalMinor, s.Currency)
+}
+
 // ticketLinesFor is the ticket list of the letter: every ticket for a ticket
 // e-mail, and for an invitation letter that carries several (a single one is
 // described in the template's own words). An invitation never prints a price.
