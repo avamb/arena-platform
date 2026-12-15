@@ -161,11 +161,13 @@ func (q *Queries) LockShopBuyer(ctx context.Context, orgID uuid.UUID, email stri
 
 const countLivePendingShopOrders = `-- name: CountLivePendingShopOrders :one
 SELECT count(*)::int FROM shop_orders
-WHERE  org_id = $1 AND lower(buyer_email) = lower($2) AND origin <> 'ticket_cart'
+WHERE  org_id = $1 AND lower(buyer_email) = lower($2) AND origin NOT IN ('ticket_cart', 'subscription')
   AND  status = 'pending_payment' AND expires_at > now()`
 
 // CountLivePendingShopOrders counts a buyer's orders in one shop that still
-// hold goods.
+// hold goods. Orders of a subscription cycle (origin subscription) never count:
+// the buyer did not place them, so they must not block the buyer's own
+// checkout (spec 73 §2, S1).
 func (q *Queries) CountLivePendingShopOrders(ctx context.Context, orgID uuid.UUID, email string) (int, error) {
 	var n int
 	err := q.db.QueryRow(ctx, countLivePendingShopOrders, orgID, email).Scan(&n)
@@ -174,11 +176,12 @@ func (q *Queries) CountLivePendingShopOrders(ctx context.Context, orgID uuid.UUI
 
 const countLivePendingShopOrdersByIP = `-- name: CountLivePendingShopOrdersByIP :one
 SELECT count(*)::int FROM shop_orders
-WHERE  org_id = $1 AND buyer_ip_hash = $2 AND origin <> 'ticket_cart'
+WHERE  org_id = $1 AND buyer_ip_hash = $2 AND origin NOT IN ('ticket_cart', 'subscription')
   AND  status = 'pending_payment' AND expires_at > now()`
 
 // CountLivePendingShopOrdersByIP counts the orders of one client key (the
-// salted hash stored as buyer_ip_hash) in one shop that still hold goods.
+// salted hash stored as buyer_ip_hash) in one shop that still hold goods;
+// subscription orders never count.
 func (q *Queries) CountLivePendingShopOrdersByIP(ctx context.Context, orgID uuid.UUID, ipHash string) (int, error) {
 	var n int
 	err := q.db.QueryRow(ctx, countLivePendingShopOrdersByIP, orgID, ipHash).Scan(&n)
