@@ -54,6 +54,10 @@ type DashboardRefund struct {
 	// the sweep alerts the operator, and the delivery is acknowledged so the
 	// provider stops retrying.
 	Unconfirmed bool
+	// Skipped: the guard of RecordDashboardRefundGuarded refused under the
+	// payment lock (arena's books changed since the event was computed).
+	// Nothing was written; the next sweep computes the event again.
+	Skipped bool
 }
 
 // failure_code of a dashboard refund row: why an operator is alerted.
@@ -94,7 +98,35 @@ type DashboardApply func(ctx context.Context, tx pgx.Tx, res DashboardRefund) er
 // failed refund writes nothing; the provider sends another event when it
 // settles.
 func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, provider string, ev payments.NormalizedEvent, apply DashboardApply) (DashboardRefund, error) {
+	return e.RecordDashboardRefundGuarded(ctx, orgID, provider, ev, DashboardRecordOptions{}, apply)
+}
+
+// DashboardGuard runs inside RecordDashboardRefundGuarded's transaction,
+// under the payment's lock, after a replay was ruled out and before anything
+// is written. false skips the event: nothing is written (DashboardRefund.Skipped).
+type DashboardGuard func(ctx context.Context, tx pgx.Tx, pay Payment) (bool, error)
+
+// DashboardRecordOptions are the extras of RecordDashboardRefundGuarded.
+type DashboardRecordOptions struct {
+	// Guard re-reads arena's books under the payment lock (see
+	// ExpectKnownRefunds); nil records unconditionally.
+	Guard DashboardGuard
+	// NotSentCodes are failure codes with which the provider's module refused
+	// a refund BEFORE sending anything (AllPay: allpay.NotSentRefundCodes). An
+	// arena refund parked with one of them after a single attempt moved no
+	// money: it does not count against the budget of this dashboard refund,
+	// and its review note says a dashboard refund was recorded behind it.
+	NotSentCodes []string
+}
+
+// RecordDashboardRefundGuarded is RecordDashboardRefund with options. A caller
+// that derived the event from arena's own books (a provider without refund
+// events, whose sweep compares the provider's refunded total with arena's)
+// passes a guard that re-reads those books under the payment lock, so a refund
+// arena recorded meanwhile is never counted a second time.
+func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UUID, provider string, ev payments.NormalizedEvent, opts DashboardRecordOptions, apply DashboardApply) (DashboardRefund, error) {
 	var out DashboardRefund
+	guard := opts.Guard
 	chargeRef := strings.TrimSpace(ev.ProviderChargeRef)
 	refundID := strings.TrimSpace(ev.ProviderRefundID)
 	if provider == "" || refundID == "" || ev.RefundStatus != payments.RefundSucceeded {
@@ -250,16 +282,22 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		// either: this dashboard refund may well be that money, so it is not
 		// counted, and the operator is told to resolve the parked one. Only
 		// refunds that reached the provider count (reachedProviderSQL).
-		var (
-			taken  int64
-			legacy []uuid.UUID
-		)
-		if err := tx.QueryRow(ctx, `SELECT (COALESCE(SUM(amount) FILTER (WHERE NOT (`+legacyParkedSQL+`) AND `+reachedProviderSQL+`), 0)
-			       + `+externalOnPaymentSQL("$1")+`)::bigint,
-			       COALESCE(array_agg(id) FILTER (WHERE `+legacyParkedSQL+`), '{}')
-			FROM refunds WHERE payment_intent_id = $1 AND state NOT IN ('failed', 'rejected') AND `+countsAgainstBudgetSQL,
-			pay.ID).Scan(&taken, &legacy); err != nil {
+		taken, legacy, err := dashboardTakenTx(ctx, tx, pay.ID, opts.NotSentCodes)
+		if err != nil {
 			return err
+		}
+		if guard != nil {
+			// The caller computed the event from arena's books (the AllPay
+			// sweep): it is recorded only if they still read the same under
+			// this lock, or the same money could be counted twice.
+			proceed, err := guard(ctx, tx, pay)
+			if err != nil {
+				return err
+			}
+			if !proceed {
+				out.Found, out.Skipped = false, true
+				return nil
+			}
 		}
 		var orderID *uuid.UUID
 		if pay.CheckoutSessionID != nil {
@@ -367,6 +405,9 @@ func (e *Engine) RecordDashboardRefund(ctx context.Context, orgID uuid.UUID, pro
 		}
 		out.LegacyParked = legacy
 		out.Created, out.Refund = true, r
+		if len(opts.NotSentCodes) > 0 {
+			e.noteDashboardBehindNotSent(ctx, tx, pay.ID, r, opts.NotSentCodes)
+		}
 		if !shared {
 			// Keep cumulative settlement for a payment with one part.
 			var total int64

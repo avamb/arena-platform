@@ -180,6 +180,18 @@ func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 	}
 }
 
+// DashboardApply is dashboardApply for a caller outside the webhook route:
+// arena-worker's AllPay dashboard-refund sweep, which finds refunds AllPay
+// never announces and must apply exactly the policy a provider's refund event
+// gets. Every call starts from a fresh outcome. The Handler needs the
+// refund, ticket and inventory queries and the refund engine.
+func (h *Handler) DashboardApply() refunds.DashboardApply {
+	return func(ctx context.Context, tx pgx.Tx, res refunds.DashboardRefund) error {
+		var out dashboardOutcome
+		return h.dashboardApply(&out)(ctx, tx, res)
+	}
+}
+
 // appendDashboardRefundEvents writes the events of a full dashboard refund
 // to the outbox INSIDE the transaction that cancelled the tickets: the scanner
 // event for the refund and one v1.ticket.refunded per cancelled ticket. A
