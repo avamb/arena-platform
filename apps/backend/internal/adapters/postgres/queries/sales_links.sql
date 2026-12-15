@@ -154,6 +154,7 @@ refunded AS (
                 ORDER  BY po.created_at, po.id
                 LIMIT  1))
     WHERE  r.state  = 'succeeded'
+      AND  r.shop_order_id IS NULL
       AND  r.org_id = $2
     GROUP  BY r.currency
 ),

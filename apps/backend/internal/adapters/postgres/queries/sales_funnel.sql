@@ -151,6 +151,7 @@ WITH x AS (
               ) cand
         JOIN   refunds r ON r.id = cand.id
         WHERE  r.state = 'succeeded'
+          AND  r.shop_order_id IS NULL
     ) rf ON true
     WHERE  o.event_id = $1 AND o.org_id = $2
       AND  o.source <> 'complimentary'
@@ -248,6 +249,7 @@ LEFT JOIN LATERAL (
           ) cand
     JOIN   refunds r ON r.id = cand.id
     WHERE  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
 ) rf ON true
 WHERE  o.event_id = $1 AND o.org_id = $2
   AND  o.source <> 'complimentary'

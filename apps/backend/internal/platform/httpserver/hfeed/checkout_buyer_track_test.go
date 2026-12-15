@@ -17,6 +17,7 @@ import (
 
 // trackFakeDB answers the three reads of queueStoredCheckoutEvent.
 type trackFakeDB struct {
+	shopTotal  int64
 	granted    *bool
 	buyerCtx   []byte
 	sessionID  uuid.UUID
@@ -60,6 +61,11 @@ func (d *trackFakeDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, er
 func (d *trackFakeDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	d.readsTotal++
 	switch {
+	case strings.Contains(sql, "FROM shop_orders"):
+		return trackRow{func(dest ...any) error {
+			*dest[0].(*int64) = d.shopTotal
+			return nil
+		}}
 	case strings.Contains(sql, "tracking_consent_granted"):
 		return trackRow{func(dest ...any) error {
 			*dest[0].(**bool) = d.granted
@@ -102,6 +108,7 @@ func TestQueueStoredCheckoutEvent(t *testing.T) {
 		want int
 	}{
 		{"consent and context", &trackFakeDB{granted: boolPtr(true), buyerCtx: cleaned, groups: groups}, 1},
+		{"with products", &trackFakeDB{granted: boolPtr(true), buyerCtx: cleaned, groups: groups, shopTotal: 700}, 1},
 		{"consent refused", &trackFakeDB{granted: boolPtr(false), buyerCtx: cleaned, groups: groups}, 0},
 		{"no stored answer", &trackFakeDB{granted: nil, buyerCtx: cleaned, groups: groups}, 0},
 		{"no buyer context row", &trackFakeDB{granted: boolPtr(true), noContext: true, groups: groups}, 0},
@@ -120,7 +127,7 @@ func TestQueueStoredCheckoutEvent(t *testing.T) {
 			continue
 		}
 		ev := f.queued[0]
-		if ev.Kind != conversions.KindAcceptTerms || ev.EventID != "terms:"+cs.String() || ev.Value != 41 ||
+		if ev.Kind != conversions.KindAcceptTerms || ev.EventID != "terms:"+cs.String() || ev.Value != 41+float64(c.db.shopTotal)/100 ||
 			ev.Context.ClientIP != "203.0.113.5" {
 			t.Fatalf("%s: event %+v", c.name, ev)
 		}

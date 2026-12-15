@@ -246,7 +246,7 @@ func TestSalesNotifyTicketCartAndTopup(t *testing.T) {
 			order.PickupEvent = "Quiz & Show"
 			order.Items = []gen.ShopOrderItemRow{{ProductTitle: "Bag <A>", Qty: 2}}
 			store.shopOrds["shop"] = order
-			store.sales["ticket"] = Sale{OrgID: orgVino, Cart: order}
+			store.sales["ticket"] = Sale{OrgID: orgVino, Cart: order, Total: 5000, Currency: "EUR"}
 			snd := &fakeSender{}
 			d := NewDispatcher(store, snd, nil)
 			ctx := context.Background()
@@ -263,6 +263,11 @@ func TestSalesNotifyTicketCartAndTopup(t *testing.T) {
 			want := "Shop sale"
 			if origin == "ticket_cart" {
 				want = "+ товар: Bag &lt;A&gt; ×2"
+				amounts := "Tickets: " + money(5000, "EUR") + "\nProducts: " + money(order.Order.Total, "EUR") +
+					"\n💰 Total: <b>" + money(5000+order.Order.Total, "EUR") + "</b>"
+				if len(sales) != 1 || !strings.Contains(sales[0], amounts) {
+					t.Fatalf("expected %q in %v", amounts, sales)
+				}
 			}
 			if len(sales) != 1 || !strings.Contains(sales[0], want) {
 				t.Fatalf("sales: %v", sales)

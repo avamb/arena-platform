@@ -215,7 +215,12 @@ func FormatSale(s Sale) string {
 	if s.PromoCode != "" {
 		fmt.Fprintf(&b, "🏷 Promo code: <code>%s</code>\n", esc(s.PromoCode))
 	}
-	fmt.Fprintf(&b, "💰 Total: <b>%s</b>", esc(money(s.Total, s.Currency)))
+	total := s.Total
+	if s.Cart.Order.PickupSessionID != nil {
+		fmt.Fprintf(&b, "Tickets: %s\nProducts: %s\n", esc(money(s.Total, s.Currency)), esc(money(s.Cart.Order.Total, s.Currency)))
+		total += s.Cart.Order.Total
+	}
+	fmt.Fprintf(&b, "💰 Total: <b>%s</b>", esc(money(total, s.Currency)))
 	writeBuyer(&b, s.Buyer)
 	writeStaff(&b, "Issued by", s.IssuedBy)
 	if len(s.Cart.Items) > 0 {
