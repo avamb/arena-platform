@@ -107,9 +107,13 @@ func (b *Bot) orderCardText(loc string, d openapi.OrderDetail, meta *orderMeta, 
 	if key := orderStatusKey(d.Status); key != "" {
 		statusWord = b.texts.T(loc, key, nil)
 	}
+	amount := OrderAmountHTML(d.Status, int64(d.Total), d.Currency, loc)
+	if len(orderGoodsOf(d.Goods)) > 0 {
+		amount = b.texts.T(loc, "bot.ord.tickets_amount", map[string]any{"Amount": amount})
+	}
 	sb.WriteString(b.texts.T(loc, "bot.ord.card_head", map[string]any{
 		"Num": d.SystemId, "Chip": OrderChip(d.Status), "Status": statusWord,
-		"Amount": OrderAmountHTML(d.Status, int64(d.Total), d.Currency, loc),
+		"Amount": amount,
 		"When":   Esc(FormatWhen(d.CreatedAt, tz)),
 	}))
 
@@ -133,6 +137,8 @@ func (b *Bot) orderCardText(loc string, d openapi.OrderDetail, meta *orderMeta, 
 	} else if isPaidStatus(d.Status) {
 		sb.WriteString(b.texts.T(loc, "bot.ord.no_tickets", nil))
 	}
+
+	sb.WriteString(b.orderGoodsBlock(loc, d)) // order_goods.go
 
 	channel := b.texts.T(loc, channelKindKey(d.Channel.Kind), nil)
 	if name := strings.TrimSpace(d.Channel.Name); name != "" {

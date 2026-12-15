@@ -6956,6 +6956,77 @@ components:
               description: The order's issued tickets in line order, for the expanded card of the list (EC-V3).
               items:
                 $ref: "#/components/schemas/OrderListTicket"
+            goods:
+              type: array
+              description: |
+                Goods bought with the tickets (spec 71), one entry per linked
+                shop order; empty when there are none. Their money is separate
+                from `total`, which stays the ticket amount.
+              items:
+                $ref: "#/components/schemas/OrderGoods"
+
+    OrderGoods:
+      type: object
+      description: |
+        A shop order bought with the tickets of an order: the goods of a shared
+        cart, or a later top-up. Listed while the cart payment is open or once
+        it was paid.
+      required: [id, number, status, currency, total, refunded_minor, pickup_text, items]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Shop order id.
+        number:
+          type: integer
+          format: int64
+          description: Shop order number.
+        status:
+          type: string
+          description: Shop order status, as on ShopOrder.
+        currency:
+          type: string
+          description: ISO 4217 currency of the shop order.
+        total:
+          type: integer
+          format: int64
+          description: Amount of the goods, minor units.
+        refunded_minor:
+          type: integer
+          format: int64
+          description: Money of the goods already returned, minor units. Never part of a ticket refund.
+        pickup_text:
+          type: string
+          description: The organizer's note on where to collect the goods; empty when there is none.
+        items:
+          type: array
+          description: The goods lines.
+          items:
+            $ref: "#/components/schemas/OrderGoodsItem"
+
+    OrderGoodsItem:
+      type: object
+      description: One goods line of an order, as sold.
+      required: [product_title, variant_title, qty, unit_price, total]
+      properties:
+        product_title:
+          type: string
+          description: Product title at the time of sale.
+        variant_title:
+          type: string
+          description: Variant title at the time of sale; empty when the product has none.
+        qty:
+          type: integer
+          format: int32
+          description: Units.
+        unit_price:
+          type: integer
+          format: int64
+          description: Price of one unit, minor units.
+        total:
+          type: integer
+          format: int64
+          description: unit_price x qty, minor units.
 
     OrderItemSummary:
       type: object
@@ -7504,6 +7575,14 @@ components:
               description: Tickets issued for this order's line items, in line order.
               items:
                 $ref: "#/components/schemas/OrderTicketSummary"
+            goods:
+              type: array
+              description: |
+                Goods bought with the tickets (spec 71), one entry per linked
+                shop order; empty when there are none. Their money is separate
+                from `total`, which stays the ticket amount.
+              items:
+                $ref: "#/components/schemas/OrderGoods"
             events:
               type: array
               description: Audit-trail events recorded against the order.

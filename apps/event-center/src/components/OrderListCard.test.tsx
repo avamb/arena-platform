@@ -82,3 +82,34 @@ describe("the date filters", () => {
     expect(back).toContain("orders-dates-clear");
   });
 });
+
+describe("goods bought with the tickets", () => {
+  const goods = [
+    {
+      id: "s1",
+      number: 77,
+      status: "paid",
+      currency: "EUR",
+      total: 1800,
+      refunded_minor: 900,
+      pickup_text: "Bar by the entrance",
+      items: [{ product_title: "Poster", variant_title: "A2", qty: 2, unit_price: 900, total: 1800 }],
+    },
+  ];
+
+  it("names the order's sum Tickets and adds the goods, their refund and the total payment", async () => {
+    const html = await renderInRouter(<OrderListCard orgId="org1" order={order({ goods })} />);
+    expect(html).toContain("Tickets: ");
+    expect(html).toContain("Poster · A2 × 2");
+    expect(html).toContain("Bar by the entrance");
+    expect(html).toContain("Goods refunded");
+    expect(html).toContain("Total payment");
+    expect(html).toContain("68");
+  });
+
+  it("changes nothing for an order without goods", async () => {
+    const html = await renderInRouter(<OrderListCard orgId="org1" order={order({ goods: [] })} />);
+    expect(html).not.toContain("Tickets: €");
+    expect(html).not.toContain('data-testid="order-goods"');
+  });
+});

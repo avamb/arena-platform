@@ -94,6 +94,9 @@ func OrderRowLabel(o openapi.OrderListItem, loc string) string {
 		parts = append(parts, letterFailedMark)
 	}
 	parts = append(parts, FormatMoney(int64(o.Total), o.Currency, loc))
+	if goods := orderGoodsOf(o.Goods); len(goods) > 0 {
+		parts = append(parts, "🛍 "+FormatMoney(goodsSum(goods), o.Currency, loc))
+	}
 	if o.BuyerName != nil {
 		if name := truncate(*o.BuyerName, 18); name != "" {
 			parts = append(parts, name)

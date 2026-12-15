@@ -8,6 +8,7 @@
 import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui";
 import { BuyerContact } from "@/components/BuyerContact";
+import { OrderGoodsBlock } from "@/components/OrderGoodsBlock";
 import type { OrderListItem, OrderListTicket } from "@/lib/api/types";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
@@ -41,6 +42,8 @@ function TicketLine({ ticket, currency }: { ticket: OrderListTicket; currency: s
 export function OrderListCard({ orgId, order }: { orgId: string; order: OrderListItem }) {
   const { t, locale } = useI18n();
   const tickets = order.tickets ?? [];
+  const goods = order.goods ?? [];
+  const total = formatMoney(order.total, order.currency, locale);
   return (
     <li className="order-card" data-testid="order-row">
       <div className="oc-head">
@@ -52,7 +55,7 @@ export function OrderListCard({ orgId, order }: { orgId: string; order: OrderLis
           {order.letter_failed && <Badge tone="bad">{t("orders.letterFailed")}</Badge>}
           {order.is_test && <Badge tone="wait">{t("orders.testOrder")}</Badge>}
         </span>
-        <strong className="oc-total">{formatMoney(order.total, order.currency, locale)}</strong>
+        <strong className="oc-total">{goods.length > 0 ? `${t("order.subtotal")}: ${total}` : total}</strong>
       </div>
       <p className="oc-event">
         <span>{order.event_name}</span> <span className="muted">{formatDateTime(order.session_start_at, order.session_timezone, locale)}</span>
@@ -65,6 +68,7 @@ export function OrderListCard({ orgId, order }: { orgId: string; order: OrderLis
           ))}
         </ul>
       )}
+      <OrderGoodsBlock goods={goods} ticketTotal={order.total} currency={order.currency} />
       <p className="oc-foot">
         <Link to="/o/$orgId/orders/$orderId" params={{ orgId, orderId: order.id }} className="btn btn-outline" data-testid="order-card-open">
           {t("orders.card.open")}

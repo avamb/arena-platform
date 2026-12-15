@@ -14395,6 +14395,11 @@ type OrderDetail struct {
 	// ExternalRef External reference (e.g. gateway order id) for compat integrations.
 	ExternalRef *string `json:"external_ref"`
 
+	// Goods Goods bought with the tickets (spec 71), one entry per linked
+	// shop order; empty when there are none. Their money is separate
+	// from `total`, which stays the ticket amount.
+	Goods *[]OrderGoods `json:"goods,omitempty"`
+
 	// Id UUIDv7 primary key of the order row.
 	Id openapi_types.UUID `json:"id"`
 
@@ -14505,6 +14510,53 @@ type OrderEventSummary struct {
 
 	// Type Event type (e.g. created, paid, cancelled).
 	Type string `json:"type"`
+}
+
+// OrderGoods A shop order bought with the tickets of an order: the goods of a shared
+// cart, or a later top-up. Listed while the cart payment is open or once
+// it was paid.
+type OrderGoods struct {
+	// Currency ISO 4217 currency of the shop order.
+	Currency string `json:"currency"`
+
+	// Id Shop order id.
+	Id openapi_types.UUID `json:"id"`
+
+	// Items The goods lines.
+	Items []OrderGoodsItem `json:"items"`
+
+	// Number Shop order number.
+	Number int64 `json:"number"`
+
+	// PickupText The organizer's note on where to collect the goods; empty when there is none.
+	PickupText string `json:"pickup_text"`
+
+	// RefundedMinor Money of the goods already returned, minor units. Never part of a ticket refund.
+	RefundedMinor int64 `json:"refunded_minor"`
+
+	// Status Shop order status, as on ShopOrder.
+	Status string `json:"status"`
+
+	// Total Amount of the goods, minor units.
+	Total int64 `json:"total"`
+}
+
+// OrderGoodsItem One goods line of an order, as sold.
+type OrderGoodsItem struct {
+	// ProductTitle Product title at the time of sale.
+	ProductTitle string `json:"product_title"`
+
+	// Qty Units.
+	Qty int32 `json:"qty"`
+
+	// Total unit_price x qty, minor units.
+	Total int64 `json:"total"`
+
+	// UnitPrice Price of one unit, minor units.
+	UnitPrice int64 `json:"unit_price"`
+
+	// VariantTitle Variant title at the time of sale; empty when the product has none.
+	VariantTitle string `json:"variant_title"`
 }
 
 // OrderItemSummary One line item of an order (feature
@@ -14675,6 +14727,11 @@ type OrderListItem struct {
 
 	// ExternalRef External reference (e.g. gateway order id) for compat integrations.
 	ExternalRef *string `json:"external_ref"`
+
+	// Goods Goods bought with the tickets (spec 71), one entry per linked
+	// shop order; empty when there are none. Their money is separate
+	// from `total`, which stays the ticket amount.
+	Goods *[]OrderGoods `json:"goods,omitempty"`
 
 	// Id UUIDv7 primary key of the order row.
 	Id openapi_types.UUID `json:"id"`

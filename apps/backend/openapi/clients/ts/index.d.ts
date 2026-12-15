@@ -22731,6 +22731,69 @@ export interface components {
             delivery_state?: string;
             /** @description The order's issued tickets in line order, for the expanded card of the list (EC-V3). */
             tickets?: components["schemas"]["OrderListTicket"][];
+            /**
+             * @description Goods bought with the tickets (spec 71), one entry per linked
+             *     shop order; empty when there are none. Their money is separate
+             *     from `total`, which stays the ticket amount.
+             */
+            goods?: components["schemas"]["OrderGoods"][];
+        };
+        /**
+         * @description A shop order bought with the tickets of an order: the goods of a shared
+         *     cart, or a later top-up. Listed while the cart payment is open or once
+         *     it was paid.
+         */
+        OrderGoods: {
+            /**
+             * Format: uuid
+             * @description Shop order id.
+             */
+            id: string;
+            /**
+             * Format: int64
+             * @description Shop order number.
+             */
+            number: number;
+            /** @description Shop order status, as on ShopOrder. */
+            status: string;
+            /** @description ISO 4217 currency of the shop order. */
+            currency: string;
+            /**
+             * Format: int64
+             * @description Amount of the goods, minor units.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Money of the goods already returned, minor units. Never part of a ticket refund.
+             */
+            refunded_minor: number;
+            /** @description The organizer's note on where to collect the goods; empty when there is none. */
+            pickup_text: string;
+            /** @description The goods lines. */
+            items: components["schemas"]["OrderGoodsItem"][];
+        };
+        /** @description One goods line of an order, as sold. */
+        OrderGoodsItem: {
+            /** @description Product title at the time of sale. */
+            product_title: string;
+            /** @description Variant title at the time of sale; empty when the product has none. */
+            variant_title: string;
+            /**
+             * Format: int32
+             * @description Units.
+             */
+            qty: number;
+            /**
+             * Format: int64
+             * @description Price of one unit, minor units.
+             */
+            unit_price: number;
+            /**
+             * Format: int64
+             * @description unit_price x qty, minor units.
+             */
+            total: number;
         };
         /** @description One line item of an order (feature */
         OrderItemSummary: {
@@ -23198,6 +23261,12 @@ export interface components {
             items: components["schemas"]["OrderItemSummary"][];
             /** @description Tickets issued for this order's line items, in line order. */
             tickets: components["schemas"]["OrderTicketSummary"][];
+            /**
+             * @description Goods bought with the tickets (spec 71), one entry per linked
+             *     shop order; empty when there are none. Their money is separate
+             *     from `total`, which stays the ticket amount.
+             */
+            goods?: components["schemas"]["OrderGoods"][];
             /** @description Audit-trail events recorded against the order. */
             events: components["schemas"]["OrderEventSummary"][];
             /** @description The ticket e-mail delivery of every issued ticket, in line order. */
