@@ -638,6 +638,12 @@ func (s *Service) syncRefundsTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, 
 	if err != nil {
 		return o, err
 	}
+	// A fully refunded order puts its goods back on the shelf, once
+	// (restock.go); a partial refund or goods already handed over restock
+	// nothing.
+	if err := s.restockRefundedTx(ctx, q, out); err != nil {
+		return o, err
+	}
 	if accepted < o.RefundedMinor {
 		s.logger.Warn("shop: a refund the order counted did not go through; its refunded amount went down",
 			"order_id", o.ID.String(), "was", o.RefundedMinor, "now", accepted, "status", status)
