@@ -30,6 +30,7 @@
       {{with .Subtotal}}<tr><td style="padding:4px 0;color:#46555f;">Piletid</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       {{with .Discount}}<tr><td style="padding:4px 0;color:#46555f;">Allahindlus</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">−{{.}}</td></tr>{{end}}
       {{with .ServiceFee}}<tr><td style="padding:4px 0;color:#46555f;">Teenustasu</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
+      {{with .Goods}}<tr><td style="padding:4px 0;color:#46555f;">Kaubad</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       <tr><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;">Kokku makstud</td><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;white-space:nowrap;text-align:right;">{{.Total}}</td></tr>
     </table>
   </td></tr>{{end}}
@@ -88,6 +89,7 @@ Makse:
 {{end}}{{with .Subtotal}}- Piletid: {{.}}
 {{end}}{{with .Discount}}- Allahindlus: −{{.}}
 {{end}}{{with .ServiceFee}}- Teenustasu: {{.}}
+{{end}}{{with .Goods}}- Kaubad: {{.}}
 {{end}}- Kokku makstud: {{.Total}}
 {{end}}
 {{with .EventNote.Plain}}Ürituse kohta:

@@ -30,6 +30,7 @@
       {{with .Subtotal}}<tr><td style="padding:4px 0;color:#46555f;">Entradas</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       {{with .Discount}}<tr><td style="padding:4px 0;color:#46555f;">Descuento</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">−{{.}}</td></tr>{{end}}
       {{with .ServiceFee}}<tr><td style="padding:4px 0;color:#46555f;">Gastos de gestión</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
+      {{with .Goods}}<tr><td style="padding:4px 0;color:#46555f;">Productos</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       <tr><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;">Total pagado</td><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;white-space:nowrap;text-align:right;">{{.Total}}</td></tr>
     </table>
   </td></tr>{{end}}
@@ -88,6 +89,7 @@ Pago:
 {{end}}{{with .Subtotal}}- Entradas: {{.}}
 {{end}}{{with .Discount}}- Descuento: −{{.}}
 {{end}}{{with .ServiceFee}}- Gastos de gestión: {{.}}
+{{end}}{{with .Goods}}- Productos: {{.}}
 {{end}}- Total pagado: {{.Total}}
 {{end}}
 {{with .EventNote.Plain}}Sobre el evento:

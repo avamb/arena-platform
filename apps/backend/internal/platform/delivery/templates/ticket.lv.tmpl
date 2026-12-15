@@ -30,6 +30,7 @@
       {{with .Subtotal}}<tr><td style="padding:4px 0;color:#46555f;">Biļetes</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       {{with .Discount}}<tr><td style="padding:4px 0;color:#46555f;">Atlaide</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">−{{.}}</td></tr>{{end}}
       {{with .ServiceFee}}<tr><td style="padding:4px 0;color:#46555f;">Pakalpojuma maksa</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
+      {{with .Goods}}<tr><td style="padding:4px 0;color:#46555f;">Preces</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       <tr><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;">Kopā apmaksāts</td><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;white-space:nowrap;text-align:right;">{{.Total}}</td></tr>
     </table>
   </td></tr>{{end}}
@@ -88,6 +89,7 @@ Maksājums:
 {{end}}{{with .Subtotal}}- Biļetes: {{.}}
 {{end}}{{with .Discount}}- Atlaide: −{{.}}
 {{end}}{{with .ServiceFee}}- Pakalpojuma maksa: {{.}}
+{{end}}{{with .Goods}}- Preces: {{.}}
 {{end}}- Kopā apmaksāts: {{.Total}}
 {{end}}
 {{with .EventNote.Plain}}Par pasākumu:

@@ -606,6 +606,11 @@ type RefundData struct {
 type EventPickup struct {
 	Order    *ShopOrderData
 	Location string
+	// TotalMinor and Currency are the shop order's total in minor units and
+	// its ISO currency, so the "Payment" block can add the goods to the
+	// tickets the buyer paid for in the same checkout.
+	TotalMinor int64
+	Currency   string
 }
 
 // TicketLine is one ticket of a multi-ticket e-mail. Only the ticket
@@ -646,6 +651,9 @@ type PaymentData struct {
 	Discount string
 	// ServiceFee is the platform service charge; empty when there was none.
 	ServiceFee string
+	// Goods is the total of the shop order bought with the tickets; empty
+	// when there was none. Total then includes it.
+	Goods string
 	// Total is what the buyer paid.
 	Total string
 }

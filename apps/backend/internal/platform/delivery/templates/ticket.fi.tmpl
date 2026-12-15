@@ -30,6 +30,7 @@
       {{with .Subtotal}}<tr><td style="padding:4px 0;color:#46555f;">Liput</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       {{with .Discount}}<tr><td style="padding:4px 0;color:#46555f;">Alennus</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">−{{.}}</td></tr>{{end}}
       {{with .ServiceFee}}<tr><td style="padding:4px 0;color:#46555f;">Palvelumaksu</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
+      {{with .Goods}}<tr><td style="padding:4px 0;color:#46555f;">Tuotteet</td><td style="padding:4px 0;color:#22333D;white-space:nowrap;text-align:right;">{{.}}</td></tr>{{end}}
       <tr><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;">Maksettu yhteensä</td><td style="padding:8px 0 4px 0;border-top:1px solid #dfe3e6;color:#22333D;font-weight:bold;white-space:nowrap;text-align:right;">{{.Total}}</td></tr>
     </table>
   </td></tr>{{end}}
@@ -88,6 +89,7 @@ Maksu:
 {{end}}{{with .Subtotal}}- Liput: {{.}}
 {{end}}{{with .Discount}}- Alennus: −{{.}}
 {{end}}{{with .ServiceFee}}- Palvelumaksu: {{.}}
+{{end}}{{with .Goods}}- Tuotteet: {{.}}
 {{end}}- Maksettu yhteensä: {{.Total}}
 {{end}}
 {{with .EventNote.Plain}}Tapahtumasta:
