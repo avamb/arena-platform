@@ -772,6 +772,7 @@ The organizer's shop: checkout, stock, orders, letters, courier, Shopify import,
 * The Shopify order import reports a known order that differs in the file as a conflict
 * The storefront cannot answer 404 for a missing product or page handle
 * No goods leave the shelf while a refund of the order is not settled (409 shop.refund_in_progress / shop.partial_refund_review, refund_hold on the order)
+* Shop subscription lock order (spec 73 §5.1): refunds.LockPayment, payment_intents, subscription, cycle, charge, card, order, variants
 * An event's shop offers are one list written whole (0239, If-Match, event.update + shop.read, feed block)
 
 ### [Refer a friend](docs/agents/referral.md)
