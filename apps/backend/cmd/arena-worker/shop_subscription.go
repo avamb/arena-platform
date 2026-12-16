@@ -19,6 +19,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
@@ -78,6 +79,22 @@ func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, 
 		Scheduler:       shopsub.PGSweepScheduler{DB: pool},
 		Logger:          logger,
 	})))
+}
+
+// registerShopSubscriptionEmailHandler registers shop_subscription.email (spec
+// 73 §7, stage S7b): the letters share the sender, templates and media of the
+// other buyer letters; the unpaid-pause message goes to the organization's own
+// sales chats through the sales bot (none without SALES_TELEGRAM_BOT_TOKEN).
+// Without SHOP_SUBSCRIPTION_LINK_KEY the letters link the sign-in page instead
+// of a signed link.
+func registerShopSubscriptionEmailHandler(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, deliveryOpts delivery.HandlerOptions, logger *slog.Logger) {
+	reg.Register(shopsub.JobEmail, delivery.NewShopSubEmailHandler(delivery.ShopSubEmailOptions{
+		HandlerOptions: deliveryOpts,
+		DB:             pool,
+		ShopBaseURL:    cfg.ShopPublicBaseURL,
+		LinkKey:        cfg.ShopSubscriptionLinkKey,
+		SalesChat:      buildSalesNotifier(pool, cfg, logger),
+	}))
 }
 
 // subscriptionLinkStarter builds the payment-page starter of subscription

@@ -212,9 +212,11 @@ func linkPaidTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.Paym
 	if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeSucceeded, Actor: system, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "cycle_no": cycle.CycleNo,
 		"order_id": order.ID.String(), "amount_minor": order.Total, "currency": order.Currency,
+		"next_charge_at": sub.NextChargeAt,
 	}}); err != nil {
 		return err
 	}
+	queuePaidLetterTx(ctx, tx, sub, cycle, charge.ID)
 	if sub.PaymentMode == PaymentToken {
 		// Mandatory follow-up on the same transaction: read the card of this
 		// payment and save it (spec 73 §8.1 step 6).

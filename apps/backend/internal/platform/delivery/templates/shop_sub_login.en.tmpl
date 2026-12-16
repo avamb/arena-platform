@@ -1,0 +1,27 @@
+{{define "subject"}}Sign in to your subscription{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in to your subscription</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Sign in to your subscription</h1>
+<p>Open the link to see and manage your subscription. It works for 30 minutes.</p>
+<p><a href="{{.MyTickets.URL}}" style="display:inline-block;background:{{.Accent}};color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:6px">Open my subscription</a></p>
+<p>If you did not ask for this, ignore this letter.</p>
+<hr>
+<p>Organizer — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Sign in to your subscription
+
+Open the link to see and manage your subscription. It works for 30 minutes.
+Open my subscription — {{.MyTickets.URL}}
+If you did not ask for this, ignore this letter.
+
+Organizer — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}

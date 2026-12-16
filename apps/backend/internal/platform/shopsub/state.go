@@ -305,13 +305,18 @@ func TransitionTx(ctx context.Context, tx pgx.Tx, cur gen.ShopSubscriptionRow, c
 	if next.CancelNoticeAt != nil && next.Status == StatusCancelled {
 		data["cancel_notice_at"] = next.CancelNoticeAt.UTC()
 	}
+	if next.NextChargeAt != nil {
+		data["next_charge_at"] = next.NextChargeAt.UTC()
+	}
 	channel := ""
 	if next.CancelChannel != nil && next.Status == StatusCancelled {
 		channel = *next.CancelChannel
 	}
-	if err := Append(ctx, q, Event{SubscriptionID: cur.ID, Kind: EventStatusChanged, Actor: ch.Actor, Channel: channel, Data: data}); err != nil {
+	eventID, err := appendID(ctx, q, Event{SubscriptionID: cur.ID, Kind: EventStatusChanged, Actor: ch.Actor, Channel: channel, Data: data})
+	if err != nil {
 		return gen.ShopSubscriptionRow{}, err
 	}
+	queueStatusLettersTx(ctx, tx, cur, next, ch.Reason, eventID)
 	return next, nil
 }
 
