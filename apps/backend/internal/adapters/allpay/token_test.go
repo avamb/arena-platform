@@ -28,7 +28,7 @@ const (
 
 func tokenStub(t *testing.T) (*allpaytest.Server, *Adapter) {
 	t.Helper()
-	s := allpaytest.New(t, tokLogin, tokKey)
+	s := allpaytest.New(t, tokLogin, tokKey, docSign)
 	return s, New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s.URL})
 }
 
@@ -220,12 +220,12 @@ func TestToken_Sign(t *testing.T) {
 		"button_title": "pay", "success_url": "https://example.com/success",
 		"webhook_url": "https://example.com/hook/allpay", "backlink_url": "", "login": "pp1008795",
 	}
-	const docKey, docSign = "CB545B50989469F7258C8E043462B30C", "c3c5458724d88837bd60879b5130c860589e42248360b4ca42c2539ebf8a7803"
-	if got := allpaytest.Sign(docKey, doc); got != docSign {
-		t.Fatalf("stub signer = %s; the documentation says %s", got, docSign)
+	const docKey, docWant = "CB545B50989469F7258C8E043462B30C", "c3c5458724d88837bd60879b5130c860589e42248360b4ca42c2539ebf8a7803"
+	if got := docSign(docKey, doc); got != docWant {
+		t.Fatalf("independent (stub) signer = %s; the documentation says %s", got, docWant)
 	}
-	if got := Sign(docKey, doc); got != docSign {
-		t.Fatalf("adapter signer = %s; the documentation says %s", got, docSign)
+	if got := Sign(docKey, doc); got != docWant {
+		t.Fatalf("adapter signer = %s; the documentation says %s", got, docWant)
 	}
 
 	s, a := tokenStub(t)
@@ -282,7 +282,7 @@ func TestToken_Sign(t *testing.T) {
 	}
 
 	// A test config marks the charge as a test payment.
-	s2 := allpaytest.New(t, tokLogin, tokKey)
+	s2 := allpaytest.New(t, tokLogin, tokKey, docSign)
 	ta := New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s2.URL, TestMode: true})
 	if _, err := ta.ChargeToken(t.Context(), chargeReq()); err != nil {
 		t.Fatal(err)
@@ -293,7 +293,7 @@ func TestToken_Sign(t *testing.T) {
 
 	// The existing hosted page stays on api15; HideWallets hides the three
 	// buttons there.
-	s3 := allpaytest.New(t, tokLogin, tokKey)
+	s3 := allpaytest.New(t, tokLogin, tokKey, docSign)
 	pa := New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s3.URL})
 	page := payments.CreateHostedCheckoutRequest{Amount: 18990, Currency: "ILS", ClientReferenceID: "first-1", ProductName: "Box"}
 	if _, err := pa.CreateCheckoutSession(t.Context(), page); err != nil {
@@ -371,7 +371,7 @@ func TestToken_NoTokenInErrorsOrRaw(t *testing.T) {
 	check("request", fmt.Sprintf("%v %+v %#v %s %q %x", req, req, req, req.Token, req.Token, req.Token)+string(b))
 
 	// A Capture Token webhook: the card goes to ev.Card, Raw loses the token.
-	body := allpaytest.SignedWebhook(tokKey, allpaytest.CaptureWebhookFields("cardreq-1", tokCard, 0))
+	body := allpaytest.SignedWebhook(docSign, tokKey, allpaytest.CaptureWebhookFields("cardreq-1", tokCard, 0))
 	ev, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: body})
 	if err != nil {
 		t.Fatalf("VerifyAndParse(capture): %v", err)
@@ -393,7 +393,7 @@ func TestToken_NoTokenInErrorsOrRaw(t *testing.T) {
 	// should it ever carry the token, Raw drops it.
 	f := allpaytest.ChargeWebhookFields(tokRef, "189.9", "ILS", 0, 0)
 	f["allpay_token"] = tokCard
-	ev2, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(tokKey, f)})
+	ev2, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(docSign, tokKey, f)})
 	if err != nil {
 		t.Fatalf("VerifyAndParse(declined charge): %v", err)
 	}
@@ -406,7 +406,7 @@ func TestToken_NoTokenInErrorsOrRaw(t *testing.T) {
 	// not a card.
 	failed := allpaytest.CaptureWebhookFields("cardreq-2", "", 0)
 	failed["status"] = json.Number("0")
-	ev3, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(tokKey, failed)})
+	ev3, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(docSign, tokKey, failed)})
 	if err != nil || ev3.Kind == payments.EventCardSaved {
 		t.Fatalf("failed capture = %+v, %v", ev3, err)
 	}
@@ -653,7 +653,7 @@ func TestToken_StatusV16UnclearMoneyAndReservation(t *testing.T) {
 // A card whose test mode does not fit the config is never saved: neither
 // from the capture webhook nor from gettoken.
 func TestToken_CardModeMustMatchConfig(t *testing.T) {
-	s := allpaytest.New(t, tokLogin, tokKey)
+	s := allpaytest.New(t, tokLogin, tokKey, docSign)
 	live := New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s.URL, LiveMode: true})
 	test := New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s.URL, TestMode: true})
 
@@ -665,7 +665,7 @@ func TestToken_CardModeMustMatchConfig(t *testing.T) {
 		} else {
 			f["test_mode"] = json.Number(testMode)
 		}
-		ev, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(tokKey, f)})
+		ev, err := a.VerifyAndParse(t.Context(), payments.WebhookInput{Body: allpaytest.SignedWebhook(docSign, tokKey, f)})
 		if err != nil {
 			t.Fatalf("VerifyAndParse: %v", err)
 		}

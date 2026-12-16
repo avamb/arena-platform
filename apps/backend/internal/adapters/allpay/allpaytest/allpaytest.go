@@ -5,10 +5,12 @@
 // _test file, so every later stage can import it.
 //
 // The stub answers POST /?show=<method>&mode=<version> with a JSON body,
-// checks the request's `sign` with its OWN implementation of AllPay's
-// signature algorithm (written from the API reference, independent of the
-// adapter's sign.go, so the two check each other) and answers a bad
-// signature with error 3, as AllPay does.
+// checks the request's `sign` with the Signer the test passes to New and
+// answers a bad signature with error 3, as AllPay does. The package holds no
+// signature code of its own: the adapter's tests pass an independent
+// implementation written from the API reference (signer_test.go in package
+// allpay), so the adapter's sign.go and that one check each other. This
+// package must not import package allpay (allpay's own tests import it).
 //
 // Scenarios are queued per method with Enqueue; an empty queue falls back to
 // a default answer (a successful charge, a page URL, a deleted token, a
@@ -23,14 +25,11 @@ package allpaytest
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +59,7 @@ type Request struct {
 	Method, Mode string
 	// Body is the decoded JSON body (numbers as json.Number).
 	Body map[string]any
-	// SignOK reports whether `sign` matched the stub's own signature.
+	// SignOK reports whether `sign` matched the Signer's signature.
 	SignOK bool
 }
 
@@ -81,16 +80,25 @@ type Server struct {
 	// Login and APIKey are the integration the stub accepts.
 	Login, APIKey string
 
+	sign     Signer
 	srv      *httptest.Server
 	mu       sync.Mutex
 	queued   map[string][]Response
 	requests []Request
 }
 
+// Signer computes AllPay's request/webhook signature of params under apiKey
+// (API reference, "Signature Algorithm"). Tests pass their own.
+type Signer func(apiKey string, params map[string]any) string
+
 // New starts a stub for one integration; it is closed when the test ends.
-func New(tb testing.TB, login, apiKey string) *Server {
+// sign is what the stub checks every request's `sign` against.
+func New(tb testing.TB, login, apiKey string, sign Signer) *Server {
 	tb.Helper()
-	s := &Server{Login: login, APIKey: apiKey, queued: map[string][]Response{}}
+	if sign == nil {
+		tb.Fatal("allpaytest.New: a Signer is required")
+	}
+	s := &Server{Login: login, APIKey: apiKey, sign: sign, queued: map[string][]Response{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.srv.URL
 	tb.Cleanup(s.srv.Close)
@@ -135,7 +143,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	req := Request{Method: r.URL.Query().Get("show"), Mode: r.URL.Query().Get("mode"), Body: body}
 	if err == nil {
 		got, _ := body["sign"].(string)
-		req.SignOK = got != "" && got == Sign(s.APIKey, body)
+		req.SignOK = got != "" && got == s.sign(s.APIKey, body)
 	}
 	s.mu.Lock()
 	s.requests = append(s.requests, req)
@@ -377,70 +385,23 @@ func CaptureWebhookFields(orderID, token string, testMode int) map[string]any {
 	}
 }
 
-// SignedWebhook adds `sign` under apiKey and marshals the body.
-func SignedWebhook(apiKey string, fields map[string]any) []byte {
+// SignedWebhook adds `sign` (computed by sign under apiKey) and marshals the
+// body.
+func SignedWebhook(sign Signer, apiKey string, fields map[string]any) []byte {
 	m := make(map[string]any, len(fields)+1)
 	for k, v := range fields {
 		m[k] = v
 	}
-	m["sign"] = Sign(apiKey, m)
+	m["sign"] = sign(apiKey, m)
 	// The fields are JSON-safe values built by the caller; a failure leaves
 	// nil, which no verifier accepts.
 	b, _ := json.Marshal(m)
 	return b
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Signature (API reference, "Signature Algorithm"), written independently
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Sign is AllPay's signature: values of the sorted keys (sign, "" and null
-// left out; arrays and objects flattened, object keys sorted at every level),
-// joined with ":", the API key appended, SHA-256, lowercase hex.
-func Sign(apiKey string, params map[string]any) string {
-	var parts []string
-	for _, k := range sorted(params) {
-		v := params[k]
-		if k == "sign" {
-			continue
-		}
-		switch t := v.(type) {
-		case []any:
-			for _, item := range t {
-				parts = appendItem(parts, item)
-			}
-		case map[string]any:
-			for _, kk := range sorted(t) {
-				parts = appendItem(parts, t[kk])
-			}
-		default:
-			if s, ok := valueText(v); ok {
-				parts = append(parts, s)
-			}
-		}
-	}
-	parts = append(parts, apiKey)
-	sum := sha256.Sum256([]byte(strings.Join(parts, ":")))
-	return hex.EncodeToString(sum[:])
-}
-
-func appendItem(parts []string, item any) []string {
-	if m, ok := item.(map[string]any); ok {
-		for _, k := range sorted(m) {
-			if s, ok := valueText(m[k]); ok {
-				parts = append(parts, s)
-			}
-		}
-		return parts
-	}
-	if s, ok := valueText(item); ok {
-		parts = append(parts, s)
-	}
-	return parts
-}
-
-// valueText: "" and null are skipped; true/false are 1/0; a JSON number in
-// its shortest exact form (100.00 → 100, 100.50 → 100.5).
+// valueText renders a decoded body value as text for Request.Str: "" and
+// null are absent; true/false are 1/0; a JSON number in its shortest exact
+// form (100.00 → 100, 100.50 → 100.5).
 func valueText(v any) (string, bool) {
 	switch t := v.(type) {
 	case nil:
@@ -474,15 +435,6 @@ func valueText(v any) (string, bool) {
 		return "", false
 	}
 	return string(b), true
-}
-
-func sorted(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func decode(raw []byte) (map[string]any, error) {
