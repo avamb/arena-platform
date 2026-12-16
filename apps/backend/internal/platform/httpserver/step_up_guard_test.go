@@ -173,6 +173,11 @@ var stepUpMoneyRoutes = []string{
 	"POST /v1/organizations/{org_id}/shop/orders/{order_id}/cancel",
 	// Resolving a late payment may return the whole payment (SB-04).
 	"POST /v1/organizations/{org_id}/shop/orders/{order_id}/resolve",
+	// Shop subscriptions (spec 73 §9, §14.3): late money refunded or credited,
+	// an unknown charge counted as not taken, a provider refund recorded.
+	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve",
+	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent",
+	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund",
 	// Disputes (spec 51.3): the answer and the acceptance decide the money.
 	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/submit",
 	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/accept",

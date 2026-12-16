@@ -18,6 +18,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -130,6 +133,20 @@ type LateResolution struct {
 // lateRefundKey is the idempotency key of a late payment's refund.
 func lateRefundKey(chargeID uuid.UUID) string { return "sub_late:" + chargeID.String() }
 
+// lateRefundRetryKey is the key of the n-th refund of a late payment (n >= 2),
+// made after the one before it ended without moving money.
+func lateRefundRetryKey(chargeID uuid.UUID, n int) string {
+	return lateRefundKey(chargeID) + ":" + strconv.Itoa(n)
+}
+
+// LateRefundRetryable tells whether a late payment's refund ended without
+// moving any money (the provider refused it, or it was rejected, and it
+// carries no provider refund id), so a new refund may be made: one the
+// provider accepted, or whose outcome is not known, is never made again.
+func LateRefundRetryable(r gen.ShopLateRefundRow) bool {
+	return (r.State == refunds.StateFailed || r.State == "rejected") && r.ProviderRefundID == nil
+}
+
 // ResolveLateCharge applies an operator's decision on a late payment (spec 73
 // §5.5) in ONE transaction, in the lock order of §5.1 starting with the
 // payment's refund lock: the payment intent, the subscription, the cycle, the
@@ -139,15 +156,20 @@ func lateRefundKey(chargeID uuid.UUID) string { return "sub_late:" + chargeID.St
 //     shop.RefundTx records and approves the refund of what is left on the
 //     order on the same transaction; the engine drives it after the commit.
 //     The cycle becomes unpaid unless another attempt paid it. A repeated
-//     press returns the same refund.
-//   - LateCredit: allowed only while the cycle is in review or unpaid, has no
-//     other live attempt and no credited payment, no refund of this payment
-//     was decided, and the subscription was not cancelled before this
-//     attempt was permitted. The order is paid when its goods are there
-//     (shop.PayReviewedSubscriptionOrderTx) and the cycle is paid; when they
-//     are not, nothing is written and only a refund is left.
-//
-// The subscription's status and schedule never change here.
+//     press returns the same refund, unless that refund ended without moving
+//     money (failed or rejected, no provider id): then a new one is made
+//     under the next key of the chain (sub_late:<charge>:<n>).
+//   - LateCredit: allowed only while the cycle is in review, unpaid, or left
+//     scheduled or blocked by the late success, has no other live attempt and
+//     no credited payment, no refund of this payment was decided, and the
+//     subscription was not cancelled before this attempt was permitted. The
+//     order is paid when its goods are there
+//     (shop.PayReviewedSubscriptionOrderTx) and the cycle is paid, with the
+//     paid letter; when they are not, nothing is written and only a refund
+//     is left. Under the outcome rule, and while no other month is being
+//     paid, the subscription becomes active with a next charge date at least
+//     CreditNextChargeLead ahead (CreditSchedule); otherwise its status and
+//     schedule stay.
 func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRequest) (LateResolution, error) {
 	if req.Decision != LateRefund && req.Decision != LateCredit {
 		return LateResolution{}, ErrLateDecision
@@ -197,14 +219,22 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 			return err
 		}
 		key := lateRefundKey(charge.ID)
-		prior, perr := q.GetShopRefundByKey(ctx, ref.OrgID, key)
-		if perr != nil && !isNoRows(perr) {
-			return perr
+		chain, err := q.ListShopLateRefunds(ctx, ref.OrgID, key)
+		if err != nil {
+			return err
 		}
-		refunded := perr == nil
+		refunded := len(chain) > 0
+		retryOf := uuid.Nil
 		if req.Decision == LateRefund && refunded {
-			refundID, res.Replayed = prior.ID, true
-			return nil
+			last := chain[len(chain)-1]
+			if !LateRefundRetryable(last) {
+				refundID, res.Replayed = last.ID, true
+				return nil
+			}
+			// The last refund moved no money and ended: a new one is made
+			// under the next key of the chain (S8a: a failed late refund
+			// otherwise had no way out).
+			key, retryOf = lateRefundRetryKey(charge.ID, len(chain)+1), last.ID
 		}
 		if charge.State != ChargeLateSuccess {
 			e := *ErrNotLateCharge
@@ -254,10 +284,14 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 					return err
 				}
 			}
-			return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: map[string]any{
+			data := map[string]any{
 				"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "decision": LateRefund,
 				"refund_id": r.RefundID.String(), "amount_minor": r.Amount, "currency": r.Currency, "note": req.Reason,
-			}})
+			}
+			if retryOf != uuid.Nil {
+				data["retry_of_refund_id"] = retryOf.String()
+			}
+			return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: data})
 		}
 		paid, order, err := s.o.Shop.PayReviewedSubscriptionOrderTx(ctx, tx, charge.ShopOrderID, ref.OrgID, map[string]any{
 			"subscription_charge_id": charge.ID.String(), "resolved_by": actor.ID,
@@ -268,6 +302,8 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 		if !paid {
 			return ErrCreditOutOfStock
 		}
+		// A scheduled or blocked month (the late success left it there) is
+		// paid straight away; an unpaid one goes through review.
 		if cycle.State == CycleUnpaid {
 			if cycle, err = SetCycleStateTx(ctx, tx, cycle, CycleReview, "", actor); err != nil {
 				return err
@@ -287,9 +323,27 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 			}
 		}
 		res.CyclePaid = true
+		// The month is paid like a settled charge (spec 73 §5.4): the buyer
+		// gets the paid letter, and — only under the outcome rule (§3.8) and
+		// while no other month is still being paid — the subscription is
+		// active with a next charge date never in the past
+		// (creditScheduleTx). Otherwise its status stays.
+		moved := false
+		cycles, err := q.ListShopSubscriptionCycles(ctx, sub.ID)
+		if err != nil {
+			return err
+		}
+		if CreditMovesSubscription(charge, sub, cycle.ID, cycles) {
+			if sub, err = creditScheduleTx(ctx, tx, sub, cycle.ID, s.o.Now()); err != nil {
+				return err
+			}
+			moved = true
+		}
+		queuePaidLetterTx(ctx, tx, sub, cycle, charge.ID)
 		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: map[string]any{
 			"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "decision": LateCredit,
 			"order_id": order.ID.String(), "amount_minor": order.Total, "currency": order.Currency, "note": req.Reason,
+			"subscription_moved": moved, "next_charge_at": sub.NextChargeAt,
 		}})
 	})
 	if err != nil {
@@ -397,6 +451,115 @@ func CreditReadBackRefusal(st payments.TokenPaymentStatus, err error) *Error {
 	return ErrCreditNotPaidAtProvider
 }
 
+// CreditMovesSubscription tells whether a credited late payment moves the
+// subscription like a settled charge (active, next charge date): only under
+// the outcome rule (the attempt belongs to the subscription's current
+// lifecycle and the subscription still waits for payments) and while no
+// OTHER month of it is still being paid (dunning, link_open, charging) — a
+// past_due subscription with another unpaid month stays past_due.
+func CreditMovesSubscription(charge gen.ShopSubscriptionChargeRow, sub gen.ShopSubscriptionRow, creditedCycle uuid.UUID,
+	cycles []gen.ShopSubscriptionCycleRow) bool {
+	if !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
+		return false
+	}
+	for _, c := range cycles {
+		if c.ID == creditedCycle {
+			continue
+		}
+		switch c.State {
+		case CycleDunning, CycleLinkOpen, CycleCharging:
+			return false
+		}
+	}
+	return true
+}
+
+// CreditNextChargeLead is how far ahead of now the next charge after a late
+// credit is set at the earliest: the month's 5-day reminder (spec 73 §7
+// sub_upcoming) must still go out before it.
+const CreditNextChargeLead = UpcomingLead
+
+// CreditSchedule moves the months that are still scheduled but due before
+// floor (they waited behind the month that sat in review) to one charge per
+// month starting at the first anchor time after floor, oldest first, so the
+// months the subscription stood still are never charged in a burst. It
+// returns the new charge time of each moved cycle and the subscription's
+// next charge date, never before floor.
+func CreditSchedule(cycles []gen.ShopSubscriptionCycleRow, creditedCycle uuid.UUID, floor time.Time,
+	anchorDay, hour int, loc *time.Location) (map[uuid.UUID]time.Time, time.Time) {
+	var overdue []gen.ShopSubscriptionCycleRow
+	for _, c := range cycles {
+		if c.ID != creditedCycle && c.State == CycleScheduled && c.ChargeAt.Before(floor) {
+			overdue = append(overdue, c)
+		}
+	}
+	sort.Slice(overdue, func(a, b int) bool { return overdue[a].ChargeAt.Before(overdue[b].ChargeAt) })
+	moved := make(map[uuid.UUID]time.Time, len(overdue))
+	at := NextChargeAt(floor, anchorDay, hour, loc)
+	for _, c := range overdue {
+		moved[c.ID] = at
+		at = NextCycleChargeAt(PeriodMonthOf(at, loc), anchorDay, hour, loc)
+	}
+	after := make([]gen.ShopSubscriptionCycleRow, 0, len(cycles))
+	for _, c := range cycles {
+		if t, ok := moved[c.ID]; ok {
+			c.ChargeAt = t
+		}
+		if c.ID == creditedCycle {
+			c.State = CyclePaid
+		}
+		after = append(after, c)
+	}
+	next := NextChargeFromCycles(after, anchorDay, hour, loc)
+	if next.Before(floor) {
+		next = NextChargeAt(floor, anchorDay, hour, loc)
+	}
+	return moved, next
+}
+
+// creditScheduleTx applies CreditSchedule: the overdue months move (each
+// journaled), the subscription becomes active (a past_due or pending one)
+// with its next charge date.
+func creditScheduleTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, creditedCycle uuid.UUID, now time.Time) (gen.ShopSubscriptionRow, error) {
+	q := gen.New(tx)
+	plan, err := q.GetShopSubscriptionPlan(ctx, sub.PlanID, sub.OrgID)
+	if err != nil {
+		return sub, err
+	}
+	loc, err := LoadLocation(plan.Timezone)
+	if err != nil {
+		return sub, err
+	}
+	cycles, err := q.ListShopSubscriptionCycles(ctx, sub.ID)
+	if err != nil {
+		return sub, err
+	}
+	moved, next := CreditSchedule(cycles, creditedCycle, now.Add(CreditNextChargeLead), int(sub.AnchorDay),
+		int(plan.ChargeHourLocal), loc)
+	for _, c := range cycles {
+		at, ok := moved[c.ID]
+		if !ok {
+			continue
+		}
+		if _, err := q.SetShopSubscriptionCycleChargeAt(ctx, c.ID, at); err != nil {
+			return sub, err
+		}
+		if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventCycleState, Actor: Actor{Type: ActorSystem},
+			Data: map[string]any{"cycle_id": c.ID.String(), "cycle_no": c.CycleNo, "from_charge_at": c.ChargeAt.UTC(),
+				"charge_at": at.UTC(), "reason": "late_credit_reschedule"}}); err != nil {
+			return sub, err
+		}
+	}
+	if sub.Status != StatusActive {
+		return TransitionTx(ctx, tx, sub, StatusChange{To: StatusActive, Actor: Actor{Type: ActorSystem}, NextChargeAt: &next, Now: now})
+	}
+	if _, err := q.SetShopSubscriptionNextChargeAt(ctx, sub.ID, &next); err != nil {
+		return sub, err
+	}
+	sub.NextChargeAt = &next
+	return sub, nil
+}
+
 // CreditRefusal says why a late payment may NOT be counted for its cycle
 // ("" when it may): the cycle must wait in review or unpaid with no payment
 // credited, no refund of this payment may have been decided, and the
@@ -406,7 +569,9 @@ func CreditRefusal(charge gen.ShopSubscriptionChargeRow, cycle gen.ShopSubscript
 	switch {
 	case refunded:
 		return "refund_decided"
-	case cycle.State != CycleReview && cycle.State != CycleUnpaid:
+	case cycle.State != CycleReview && cycle.State != CycleUnpaid && cycle.State != CycleScheduled && cycle.State != CycleBlocked:
+		// scheduled / blocked: a late success leaves a month there when it
+		// cannot go to review (S8a); the money may still pay it.
 		return "cycle_not_in_review"
 	case cycle.CreditedChargeID != nil:
 		return "cycle_already_paid"
