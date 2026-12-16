@@ -3,7 +3,7 @@
     Tuotetilaus nro {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Tuotteet yhteensä — {{.Order.Total}}<br>
-    Noutopaikka — {{with .Location}}{{.}}{{else}}noutopiste{{end}}
+    Noutopaikka — {{with .Location}}{{.}}{{else}}noutopiste{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Tapahtumasta noudettavat tuotteet
@@ -11,7 +11,9 @@ Tuotetilaus nro {{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Tuotteet yhteensä — {{.Order.Total}}
 Noutopaikka — {{with .Location}}{{.}}{{else}}noutopiste{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Jos tilasit tuotteita noudettavaksi tapahtumasta, voit noutaa ne uutena tapahtumapäivänä.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Jos tilasit tuotteita noudettavaksi tapahtumasta, voit noutaa ne uutena tapahtumapäivänä.

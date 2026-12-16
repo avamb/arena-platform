@@ -24,6 +24,7 @@ type settingsJSON struct {
 	LogisticsNote    string     `json:"logistics_note"`
 	SalesChannelID   *string    `json:"sales_channel_id"`
 	ShopDomain       *string    `json:"shop_domain"`
+	OrderLetterText  *string    `json:"order_letter_text"`
 	ShopName         *string    `json:"shop_name"`
 	SenderEmail      *string    `json:"sender_email"`
 	Timezone         string     `json:"timezone"`
@@ -65,7 +66,7 @@ func toSettingsJSON(v shop.SettingsView) settingsJSON {
 		ShippingFeeMinor: v.ShippingFeeMinor, ShippingLabel: v.ShippingLabel, CountryISO2: v.CountryISO2,
 		AgeGateMinAge: v.AgeGateMinAge, AnnouncementText: v.AnnouncementText, ContactEmail: v.ContactEmail,
 		LogisticsNote: v.LogisticsNote, SalesChannelID: uuidPtrStr(v.SalesChannelID), ShopDomain: v.ShopDomain,
-		ShopName: v.ShopName, SenderEmail: v.SenderEmail,
+		ShopName: v.ShopName, SenderEmail: v.SenderEmail, OrderLetterText: v.OrderLetterText,
 		Timezone:   shop.Timezone(v.ShopSettingsRow),
 		MaxLineQty: v.MaxLineQty, Enabled: v.Enabled, OpenBlockers: []string{},
 	}

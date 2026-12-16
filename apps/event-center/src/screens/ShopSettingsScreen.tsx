@@ -62,6 +62,7 @@ const PROBLEM_KEY: Record<SettingsProblem, MessageKey> = {
   announcement: "shop.settings.err.announcement",
   contactEmail: "shop.settings.err.contactEmail",
   logisticsNote: "shop.settings.err.logisticsNote",
+  orderLetterText: "shop.settings.err.orderLetterText",
   maxLineQty: "shop.settings.err.maxLineQty",
   timezone: "shop.sale.zoneError",
 };
@@ -109,7 +110,7 @@ export function ShopSettingsForm(p: ShopSettingsFormProps) {
   const set = (change: Partial<SettingsDraft>) => p.onDraft({ ...draft, ...change });
   const err = (k: SettingsProblem): string | undefined =>
     problems[k] === true
-      ? t(PROBLEM_KEY[k], { max: k === "shopName" ? SHOP_LIMITS.shopName : k === "shippingLabel" ? SHOP_LIMITS.shippingLabel : k === "announcement" ? SHOP_LIMITS.announcement : SHOP_LIMITS.logisticsNote })
+      ? t(PROBLEM_KEY[k], { max: k === "shopName" ? SHOP_LIMITS.shopName : k === "shippingLabel" ? SHOP_LIMITS.shippingLabel : k === "announcement" ? SHOP_LIMITS.announcement : k === "orderLetterText" ? SHOP_LIMITS.orderLetterText : SHOP_LIMITS.logisticsNote })
       : undefined;
   const currency = draft.currency.trim().toUpperCase() || settings.currency;
   const currencyMode = currencyState(p.productCount);
@@ -240,6 +241,15 @@ export function ShopSettingsForm(p: ShopSettingsFormProps) {
           value={draft.contactEmail}
           onChange={(v) => set({ contactEmail: v })}
           testId="shop-settings-email"
+        />
+        <TextAreaField
+          label={t("shop.settings.f.orderLetterText")}
+          hint={t("shop.settings.f.orderLetterTextHint", { max: SHOP_LIMITS.orderLetterText })}
+          error={err("orderLetterText")}
+          value={draft.orderLetterText}
+          rows={5}
+          onChange={(v) => set({ orderLetterText: v })}
+          testId="shop-settings-letter"
         />
         <TextAreaField
           label={t("shop.settings.f.logisticsNote")}

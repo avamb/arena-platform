@@ -3,7 +3,7 @@
     Objednávka zboží č. {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Celkem za zboží — {{.Order.Total}}<br>
-    Místo vyzvednutí — {{with .Location}}{{.}}{{else}}u výdejního pultu{{end}}
+    Místo vyzvednutí — {{with .Location}}{{.}}{{else}}u výdejního pultu{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Zboží k vyzvednutí na akci
@@ -11,7 +11,9 @@ Objednávka zboží č. {{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Celkem za zboží — {{.Order.Total}}
 Místo vyzvednutí — {{with .Location}}{{.}}{{else}}u výdejního pultu{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Pokud jste si objednali zboží k vyzvednutí na akci, můžete si ho vyzvednout v novém termínu.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Pokud jste si objednali zboží k vyzvednutí na akci, můžete si ho vyzvednout v novém termínu.

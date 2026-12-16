@@ -49,6 +49,10 @@ func loadEventPickup(ctx context.Context, q *gen.Queries, jobID uuid.UUID) (*tem
 	if err != nil {
 		return nil, err
 	}
-	return &templates.EventPickup{Order: buildShopOrderData(o, items, ""), Location: location,
+	data := buildShopOrderData(o, items, "")
+	if data.LetterLines, err = shopLetterLines(ctx, q, org); err != nil {
+		return nil, err
+	}
+	return &templates.EventPickup{Order: data, Location: location,
 		TotalMinor: o.Total, Currency: o.Currency}, nil
 }

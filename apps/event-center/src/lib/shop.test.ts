@@ -424,6 +424,7 @@ describe("the settings form", () => {
       logistics_note: "Call first",
       sales_channel_id: null,
       shop_name: "",
+      order_letter_text: "",
       max_line_qty: 24,
     });
     expect(body).not.toHaveProperty("shop_domain");
@@ -437,6 +438,14 @@ describe("the settings form", () => {
     expect(settingsDraft({ ...settings, shop_name: "Einat Winery" }).shopName).toBe("Einat Winery");
     expect(checkSettings({ ...settingsDraft(settings), shopName: "x".repeat(101) })).toEqual({ shopName: true });
     expect(checkSettings({ ...settingsDraft(settings), shopName: "x".repeat(100) })).toEqual({});
+  });
+
+  it("sends the order letter text with its line breaks, and limits it", () => {
+    const draft = settingsDraft({ ...settings, order_letter_text: "One\nTwo" });
+    expect(draft.orderLetterText).toBe("One\nTwo");
+    expect(settingsRequest({ ...draft, orderLetterText: "  One\n\nTwo \n" }).order_letter_text).toBe("One\n\nTwo");
+    expect(checkSettings({ ...draft, orderLetterText: "x".repeat(2001) })).toEqual({ orderLetterText: true });
+    expect(checkSettings({ ...draft, orderLetterText: "x".repeat(2000) })).toEqual({});
   });
 
   it("names what does not fit", () => {

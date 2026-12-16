@@ -47,6 +47,8 @@ type settingsBody struct {
 	ShopName    *string `json:"shop_name"`
 	SenderEmail *string `json:"sender_email"`
 	Timezone    *string `json:"timezone"`
+	// OrderLetterText: absent or null keeps the stored text, "" clears it.
+	OrderLetterText *string `json:"order_letter_text"`
 	// ExpectedUpdatedAt is the updated_at the editor loaded the settings
 	// with; a different stored value answers 409 shop.settings_changed.
 	ExpectedUpdatedAt *string `json:"expected_updated_at"`
@@ -99,7 +101,7 @@ func (h *Handler) HandlePutSettings(w http.ResponseWriter, r *http.Request) {
 		MaxLineQty: b.MaxLineQty, Enabled: b.Enabled, ExpectedUpdatedAt: expected,
 		MayChangeEnabled: true, PaymentReady: paymentReady,
 		ShopName: b.ShopName, SenderEmail: b.SenderEmail, MayChangeSender: auth.HasSuperadminOrgAccess(r.Context()),
-		Timezone: b.Timezone,
+		Timezone: b.Timezone, OrderLetterText: b.OrderLetterText,
 	})
 	if err != nil {
 		h.fail(w, r, "write settings", err)

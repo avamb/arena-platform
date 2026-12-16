@@ -44725,6 +44725,8 @@ export interface components {
             shop_name?: string | null;
             /** @description From address of the shop letters, set by the platform operator once the domain is authenticated with the e-mail provider; null means the organization's verified sender, else the platform address. */
             sender_email?: string | null;
+            /** @description The shop owner's own plain text printed in the order letter (and in the goods block of the ticket letter for goods bought with tickets), line breaks kept; null means nothing extra. */
+            order_letter_text?: string | null;
             /**
              * Format: int32
              * @description How many units of one variant an order may hold (1-99, 24 by default).
@@ -45022,6 +45024,8 @@ export interface components {
             shop_name?: string | null;
             /** @description From address of the shop letters (platform superadmin only, 403 `shop.sender_superadmin_only` otherwise); absent or null keeps it, an empty string clears it. */
             sender_email?: string | null;
+            /** @description The owner's own plain text of the order letter, up to 2000 characters, line breaks kept; absent or null keeps it, an empty string clears it. */
+            order_letter_text?: string | null;
             /** @description IANA time zone for sale scheduling. Omit it or send null to keep the current time zone. */
             timezone?: string | null;
             /**

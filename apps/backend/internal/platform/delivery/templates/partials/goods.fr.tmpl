@@ -3,7 +3,7 @@
     Commande de produits n° {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Total des produits — {{.Order.Total}}<br>
-    Lieu de retrait — {{with .Location}}{{.}}{{else}}au comptoir de retrait{{end}}
+    Lieu de retrait — {{with .Location}}{{.}}{{else}}au comptoir de retrait{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Produits à retirer sur place
@@ -11,7 +11,9 @@ Commande de produits n° {{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Total des produits — {{.Order.Total}}
 Lieu de retrait — {{with .Location}}{{.}}{{else}}au comptoir de retrait{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Si vous avez commandé des produits à retirer lors de l’événement, vous pourrez les récupérer à la nouvelle date.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Si vous avez commandé des produits à retirer lors de l’événement, vous pourrez les récupérer à la nouvelle date.

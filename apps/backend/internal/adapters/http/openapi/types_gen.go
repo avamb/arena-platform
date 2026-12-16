@@ -24871,6 +24871,9 @@ type ShopSettings struct {
 	// it can be opened. Computed also while the storefront is open.
 	OpenBlockers []string `json:"open_blockers"`
 
+	// OrderLetterText The shop owner's own plain text printed in the order letter (and in the goods block of the ticket letter for goods bought with tickets), line breaks kept; null means nothing extra.
+	OrderLetterText *string `json:"order_letter_text"`
+
 	// OrgId The organization.
 	OrgId openapi_types.UUID `json:"org_id"`
 
@@ -24933,6 +24936,9 @@ type ShopSettingsUpdateRequest struct {
 
 	// MaxLineQty How many units of one variant an order may hold, 1-99; absent or null keeps the stored value (24 for a new shop).
 	MaxLineQty *int32 `json:"max_line_qty"`
+
+	// OrderLetterText The owner's own plain text of the order letter, up to 2000 characters, line breaks kept; absent or null keeps it, an empty string clears it.
+	OrderLetterText *string `json:"order_letter_text"`
 
 	// SalesChannelId A sales channel of this organization, or null for the oldest one whose provider can take the payment.
 	SalesChannelId *openapi_types.UUID `json:"sales_channel_id"`

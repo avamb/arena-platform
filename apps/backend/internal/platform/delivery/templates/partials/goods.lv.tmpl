@@ -3,7 +3,7 @@
     Preču pasūtījums Nr. {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Kopā par precēm — {{.Order.Total}}<br>
-    Saņemšanas vieta — {{with .Location}}{{.}}{{else}}preču izsniegšanas punktā{{end}}
+    Saņemšanas vieta — {{with .Location}}{{.}}{{else}}preču izsniegšanas punktā{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Pasākumā saņemamās preces
@@ -11,7 +11,9 @@ Preču pasūtījums Nr. {{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Kopā par precēm — {{.Order.Total}}
 Saņemšanas vieta — {{with .Location}}{{.}}{{else}}preču izsniegšanas punktā{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Ja pasūtījāt preces saņemšanai pasākumā, varēsiet tās saņemt jaunajā pasākuma datumā.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Ja pasūtījāt preces saņemšanai pasākumā, varēsiet tās saņemt jaunajā pasākuma datumā.

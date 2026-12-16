@@ -440,6 +440,23 @@ func buildShopOrderData(o gen.ShopOrderRow, items []gen.ShopOrderItemRow, status
 	return d
 }
 
+// shopLetterLines is the owner's own text of the order letter as lines; nil
+// when the shop has none.
+func shopLetterLines(ctx context.Context, q *gen.Queries, orgID uuid.UUID) ([]string, error) {
+	st, err := q.GetShopSettings(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("delivery: read shop settings: %w", err)
+	}
+	text := ptrStr(st.OrderLetterText)
+	if text == "" {
+		return nil, nil
+	}
+	return strings.Split(text, "\n"), nil
+}
+
 func (h *shopEmail) buildMessage(ctx context.Context, o gen.ShopOrderRow, kind string, refund *shopRefund) (email.Message, error) {
 	items, err := h.q.ListShopOrderItems(ctx, []uuid.UUID{o.ID})
 	if err != nil {
@@ -465,6 +482,11 @@ func (h *shopEmail) buildMessage(ctx context.Context, o gen.ShopOrderRow, kind s
 		Branding:       branding,
 		Shop:           buildShopOrderData(o, items, statusURL(g, h.opts.ShopBaseURL, o.OrderToken)),
 		WhiteLabel:     whiteLabelForOrg(ctx, whiteLabelQueries(h.q), h.logger, o.OrgID),
+	}
+	if kind == templates.TemplateKindShopOrderReceived {
+		if data.Shop.LetterLines, err = shopLetterLines(ctx, h.q, o.OrgID); err != nil {
+			return email.Message{}, err
+		}
 	}
 	if refund != nil {
 		data.Shop.RefundAmount = shop.FormatMinor(refund.Amount, o.Currency)
