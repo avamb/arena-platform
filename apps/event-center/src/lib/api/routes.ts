@@ -410,6 +410,28 @@ export const API = {
   shopOrderResolve: { method: "POST", path: "/v1/organizations/{org_id}/shop/orders/{order_id}/resolve" },
   shopOrderRefund: { method: "POST", path: "/v1/organizations/{org_id}/shop/orders/{order_id}/refund" },
   shopCourierText: { method: "GET", path: "/v1/organizations/{org_id}/shop/orders/{order_id}/courier-text" },
+  // Shop subscriptions (spec 73 section 9): reads need shop.read, writes shop.manage; money routes also the password.
+  shopSubPlans: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscription-plans" },
+  shopSubPlanCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-plans" },
+  shopSubPlan: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscription-plans/{plan_id}" },
+  shopSubPlanPatch: { method: "PATCH", path: "/v1/organizations/{org_id}/shop/subscription-plans/{plan_id}" },
+  shopSubSearch: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/search" },
+  shopSubUpcoming: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscriptions/upcoming" },
+  shopSubCsv: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscriptions.csv" },
+  shopSubXlsx: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscriptions.xlsx" },
+  shopSub: { method: "GET", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}" },
+  shopSubCancel: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cancel" },
+  shopSubPause: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/pause" },
+  shopSubResume: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/resume" },
+  shopSubSkip: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/skip" },
+  shopSubPayLink: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/pay-link" },
+  shopSubRetry: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/retry" },
+  shopSubReplaceItem: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/replace-item" },
+  shopSubItems: { method: "PUT", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/items" },
+  shopSubAddress: { method: "PUT", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/address" },
+  shopSubResolve: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve" },
+  shopSubMarkNotSent: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent" },
+  shopSubAcknowledgeRefund: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund" },
 } as const satisfies Record<string, ApiRoute>;
 
 export type ApiRouteName = keyof typeof API;
