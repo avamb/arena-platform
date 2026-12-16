@@ -1,0 +1,29 @@
+{{define "subject"}}Ihr Zugangscode zum Abo{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="de" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ihr Zugangscode zum Abo</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Ihr Zugangscode zum Abo</h1>
+<p><strong dir="ltr">{{.Change.Message}}</strong></p>
+<p>Der Code gilt 15 Minuten.</p>
+<hr>
+<p>Abonummer — <bdi>{{.HumanCode}}</bdi></p>
+<p><a href="{{.Marketing.WithdrawURL}}">Abo kündigen</a></p>
+<p>Veranstalter — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Ihr Zugangscode zum Abo
+
+{{.Change.Message}}
+Der Code gilt 15 Minuten.
+
+Abonummer — {{.HumanCode}}
+Abo kündigen — {{.Marketing.WithdrawURL}}
+Veranstalter — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}
