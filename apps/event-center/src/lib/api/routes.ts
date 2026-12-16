@@ -385,6 +385,11 @@ export const API = {
   shopSaleStop: { method: "POST", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/stop" },
   shopSaleDuplicate: { method: "POST", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/duplicate" },
   shopSalePreview: { method: "GET", path: "/v1/organizations/{org_id}/shop/sales/{sale_id}/preview" },
+  // One-time promo codes for goods: batches, deactivation, the codes as CSV.
+  shopPromoBatches: { method: "GET", path: "/v1/organizations/{org_id}/shop/promo-batches" },
+  shopPromoBatchCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/promo-batches" },
+  shopPromoBatchDeactivate: { method: "POST", path: "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/deactivate" },
+  shopPromoBatchCsv: { method: "GET", path: "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/codes.csv" },
   shopStorefront: { method: "PUT", path: "/v1/organizations/{org_id}/shop/storefront" },
   eventShopOffers: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },
   eventShopOffersPut: { method: "PUT", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },

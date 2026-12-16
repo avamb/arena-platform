@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCheckoutRequest, resolveLines } from '../lib/cart';
 import { ERR, REF } from '../lib/i18n';
-import { capturePromo, cleanPct, cleanPromo, forgetPromo, referralDiscountMinor, storedPromo } from '../lib/referral';
+import { capturePromo, cleanPct, cleanPromo, forgetPromo, previewDiscountPct, referralDiscountMinor, storedPromo } from '../lib/referral';
 import { checkoutView, EMPTY_FORM, referralBlock } from '../views/checkout';
 import type { Ctx } from '../views/common';
 
@@ -124,16 +124,36 @@ describe('the views', () => {
     expect(promoOf(ctx(true), '')).toBe(true);
     expect(promoOf(ctx(false), 'ANNA-7K2Q')).toBe(true);
   });
+
+  it('one-time promo codes for goods draw the field under the general label', () => {
+    const c = ctx(false);
+    const withCodes = { ...c, shop: { ...c.shop, settings: { ...c.shop.settings, promo_codes_active: true } } } as unknown as Ctx;
+    expect(promoOf(withCodes, '')).toBe(true);
+    expect(promoHTML(withCodes, '')).toContain(REF.promoCodeLabel);
+    expect(promoHTML(ctx(true), '')).toContain(REF.promoLabel);
+  });
+});
+
+describe('previewDiscountPct', () => {
+  it('previews the friend percent only while no one-time codes exist', () => {
+    expect(previewDiscountPct({ referral_active: true, referral_friend_discount_pct: 10 })).toBe(10);
+    expect(previewDiscountPct({ referral_active: true, referral_friend_discount_pct: 10, promo_codes_active: true })).toBe(0);
+    expect(previewDiscountPct({ referral_active: false, referral_friend_discount_pct: 10 })).toBe(0);
+    expect(previewDiscountPct({ promo_codes_active: true })).toBe(0);
+  });
 });
 
 function promoOf(c: Ctx, promo: string): boolean {
+  return promoHTML(c, promo).includes('id="Checkout-promo"');
+}
+
+function promoHTML(c: Ctx, promo: string): string {
   const product = {
     kind: 'physical', slug: 'a', title: 'A', body_html: '', images: [], options: [], related_slugs: [],
     variants: [{ id: 'a1', title: 'Default Title', price_minor: 3000, in_stock: true, available: 3, option1: null, option2: null, option3: null }],
   };
   const withProduct = { ...c, shop: { ...c.shop, products: [product] }, cart: [{ variant_id: 'a1', qty: 1 }] } as unknown as Ctx;
   const ls = resolveLines(withProduct.cart, withProduct.shop.products);
-  const html = checkoutView(withProduct, ls, { values: { ...EMPTY_FORM, promo }, errors: {} });
-  return html.includes('id="Checkout-promo"');
+  return checkoutView(withProduct, ls, { values: { ...EMPTY_FORM, promo }, errors: {} });
 }
 

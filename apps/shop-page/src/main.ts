@@ -59,7 +59,7 @@ import {
 import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/captcha';
 import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
-import { capturePromo, forgetPromo, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
+import { capturePromo, forgetPromo, previewDiscountPct, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
 import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
 import { formatMoney } from './lib/money';
@@ -1129,7 +1129,7 @@ function updateCodeDiscount(code: string): void {
   const lines = resolveLines(s.cart, s.shop.products);
   const settings = s.shop.settings;
   const subtotal = subtotalMinor(lines);
-  const discount = referralDiscountMinor(subtotal, settings.referral_active ? settings.referral_friend_discount_pct ?? 0 : 0, code);
+  const discount = referralDiscountMinor(subtotal, previewDiscountPct(settings), code);
   document.querySelectorAll<HTMLElement>('[data-ref-discount-row], [data-ref-discount-note]').forEach((n) => {
     n.hidden = discount <= 0;
   });

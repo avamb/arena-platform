@@ -23615,7 +23615,7 @@ type ShopCheckoutRequest struct {
 	// Locale Language of the storefront (two letters); the payment page uses it.
 	Locale *string `json:"locale,omitempty"`
 
-	// PromoCode A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code.
+	// PromoCode A friend's personal code of the shop's "Refer a friend" programme, or a one-time promo code of a batch the shop generated (any letter case, spaces and dashes ignored in a one-time code, up to 64 characters). One code per order. The discount is the code's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used` (a one-time code already paid an order) or `promo.in_use` (an order waiting for its payment holds it); too many refused codes from one address answer 429 `promo.too_many_attempts`. Leave it out for no code.
 	PromoCode *string `json:"promo_code,omitempty"`
 
 	// ReturnUrl Storefront page the provider sends the buyer back to (an allowed origin), with `checkout_token`.
@@ -24213,6 +24213,75 @@ type ShopProductPatchRequest struct {
 	Vendor *string `json:"vendor,omitempty"`
 }
 
+// ShopPromoBatch A batch of one-time promo codes for goods with its code counts. A code is reserved while an order waiting for payment holds it, free again when that order expires or is cancelled unpaid, and used once the order is paid. A refund does not give a code back.
+type ShopPromoBatch struct {
+	// CodeCount How many codes the batch holds.
+	CodeCount int32 `json:"code_count"`
+
+	// CreatedAt When the batch was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// DeactivatedAt When the batch was deactivated, or null.
+	DeactivatedAt *time.Time `json:"deactivated_at"`
+
+	// DiscountPct Percent off the goods subtotal.
+	DiscountPct int32 `json:"discount_pct"`
+
+	// EffectiveStatus Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`.
+	EffectiveStatus string `json:"effective_status"`
+
+	// Id Batch identifier.
+	Id openapi_types.UUID `json:"id"`
+
+	// Name Batch name for the organizer.
+	Name string `json:"name"`
+
+	// ReservedCount Codes held by an order that is waiting for its payment.
+	ReservedCount int32 `json:"reserved_count"`
+
+	// Status Stored status, `active` or `deactivated`.
+	Status string `json:"status"`
+
+	// UnusedCount Codes no order holds or used.
+	UnusedCount int32 `json:"unused_count"`
+
+	// UsedCount Codes that paid an order (paid, shipped, refunded or under review).
+	UsedCount int32 `json:"used_count"`
+
+	// ValidFrom First instant the codes apply, or null.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant the codes no longer apply, or null.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopPromoBatchCreate A new batch of one-time promo codes for goods. Each code takes `discount_pct` percent off the goods subtotal of one shop order (never the delivery fee, never tickets) and pays at most one order.
+type ShopPromoBatchCreate struct {
+	// Count How many codes to generate.
+	Count int32 `json:"count"`
+
+	// DiscountPct Percent off the goods subtotal, rounded down in minor units.
+	DiscountPct int32 `json:"discount_pct"`
+
+	// Name Batch name for the organizer, 1 to 200 characters.
+	Name string `json:"name"`
+
+	// ValidFrom First instant the codes apply; null or absent means at once.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant the codes no longer apply; null or absent means no end. It must be in the future and after `valid_from`.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopPromoBatchList The organization's promo code batches, newest first.
+type ShopPromoBatchList struct {
+	// Items Batches in the list.
+	Items []ShopPromoBatch `json:"items"`
+
+	// ServerNow Server time used to compute each effective status and count.
+	ServerNow time.Time `json:"server_now"`
+}
+
 // ShopPublicCatalog A storefront's catalog.
 type ShopPublicCatalog struct {
 	// NextPriceChangeAt The next scheduled start or end of a published sale, or null if none is scheduled.
@@ -24373,6 +24442,9 @@ type ShopPublicSettings struct {
 
 	// MaxLineQty How many units of one variant an order may hold; the quantity picker stops there.
 	MaxLineQty *int32 `json:"max_line_qty,omitempty"`
+
+	// PromoCodesActive True while the shop has a batch of one-time promo codes for goods that applies now and still has a free code; the checkout then offers a promo-code field. The percent is not published because batches differ; the server prices the order. An older server leaves it out, read that as false.
+	PromoCodesActive *bool `json:"promo_codes_active,omitempty"`
 
 	// ReferralActive True while the shop runs a "Refer a friend" programme; the checkout then offers a promo-code field. An older server leaves it out, read that as false.
 	ReferralActive *bool `json:"referral_active,omitempty"`
@@ -31010,6 +31082,12 @@ type ListShopProductsParams struct {
 	Status *string `form:"status,omitempty" json:"status,omitempty"`
 }
 
+// GetShopPromoBatchCodesCsvParams defines parameters for GetShopPromoBatchCodesCsv.
+type GetShopPromoBatchCodesCsvParams struct {
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdShopReferralRewardsParams defines parameters for GetV1OrganizationsOrgIdShopReferralRewards.
 type GetV1OrganizationsOrgIdShopReferralRewardsParams struct {
 	// State Only rewards in this state: due, sent, paid, capped, not_possible, failed or cancelled.
@@ -32473,6 +32551,9 @@ type AddShopProductImageJSONRequestBody = ShopImageAddRequest
 
 // ReplaceShopProductVariantsJSONRequestBody defines body for ReplaceShopProductVariants for application/json ContentType.
 type ReplaceShopProductVariantsJSONRequestBody = ShopVariantsReplaceRequest
+
+// CreateShopPromoBatchJSONRequestBody defines body for CreateShopPromoBatch for application/json ContentType.
+type CreateShopPromoBatchJSONRequestBody = ShopPromoBatchCreate
 
 // PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody defines body for PutV1OrganizationsOrgIdShopReferralProgram for application/json ContentType.
 type PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody = ReferralProgramRequest

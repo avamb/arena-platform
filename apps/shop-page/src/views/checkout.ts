@@ -9,7 +9,7 @@ import type { DownloadLink, OrderStatus } from '../lib/api';
 import { sized } from '../lib/cdn';
 import { esc } from '../lib/html';
 import { itemsLabel, MSG, REF, resumeOrderText, T } from '../lib/i18n';
-import { referralDiscountMinor, type ReferralShare } from '../lib/referral';
+import { previewDiscountPct, referralDiscountMinor, type ReferralShare } from '../lib/referral';
 import type { StatusPhase } from '../lib/poll';
 import { cartSrcset, icon, money, optionPairs, ratioOf, url, type Ctx } from './common';
 
@@ -78,16 +78,19 @@ function noteField(values: CheckoutForm): string {
 }
 
 /**
- * The friend's code field. It is drawn only while the shop runs a "Refer a friend" programme, or when
- * the buyer arrived on a friend's link (the code is then already in it), so a shop without one shows nothing new.
+ * The promo-code field. It is drawn only while the shop runs a "Refer a friend" programme or has one-time
+ * promo codes for goods, or when the buyer arrived on a friend's link (the code is then already in it), so a
+ * shop without codes shows nothing new. With one-time codes the label is the general "Промокод".
  */
 function promoField(ctx: Ctx, st: CheckoutViewState): string {
   const value = st.values.promo ?? '';
-  if (!ctx.shop.settings.referral_active && value === '') return '';
+  const settings = ctx.shop.settings;
+  if (!settings.referral_active && !settings.promo_codes_active && value === '') return '';
+  const label = settings.promo_codes_active ? REF.promoCodeLabel : REF.promoLabel;
   const err = st.errors.promo;
   return `<div class="field shop-checkout__promo${err ? ' field--with-error' : ''}">
-          <input class="field__input" id="Checkout-promo" name="promo" type="text" value="${esc(value)}" maxlength="64" placeholder="${esc(REF.promoPlaceholder)}" autocomplete="off" autocapitalize="characters" spellcheck="false"${err ? ' aria-invalid="true" aria-describedby="Checkout-promo-error"' : ' aria-describedby="Checkout-promo-hint"'}>
-          <label class="field__label" for="Checkout-promo">${esc(REF.promoLabel)}</label>
+          <input class="field__input" id="Checkout-promo" name="promo" type="text" value="${esc(value)}" maxlength="64" placeholder="${esc(label)}" autocomplete="off" autocapitalize="characters" spellcheck="false"${err ? ' aria-invalid="true" aria-describedby="Checkout-promo-error"' : ' aria-describedby="Checkout-promo-hint"'}>
+          <label class="field__label" for="Checkout-promo">${esc(label)}</label>
         </div>${err ? `<small class="form__message" id="Checkout-promo-error"><span class="visually-hidden">Ошибка</span>${icon('error')}${esc(err)}</small>` : `<small class="shop-checkout__hint caption" id="Checkout-promo-hint">${esc(REF.promoHint)}</small>`}`;
 }
 
@@ -219,7 +222,7 @@ export function checkoutView(ctx: Ctx, lines: CartLine[], st: CheckoutViewState)
   }
   const subtotal = subtotalMinor(lines);
   const shipping = shippingMinor(s, lines);
-  const discount = referralDiscountMinor(subtotal, s.referral_active ? s.referral_friend_discount_pct ?? 0 : 0, st.values.promo ?? '');
+  const discount = referralDiscountMinor(subtotal, previewDiscountPct(s), st.values.promo ?? '');
   const total = totalMinor(s, lines);
   const payable = total - discount;
   const minAge = s.age_gate_min_age ?? 0;

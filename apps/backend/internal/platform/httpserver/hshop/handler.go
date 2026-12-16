@@ -37,6 +37,12 @@
 //	GET  /v1/public/shop/{org_slug}/pages/{slug}
 //	GET  /v1/public/shop/{org_slug}/products/{slug}
 //	POST /v1/public/shop/{org_slug}/checkout
+//
+// One-time promo codes for goods (promo_batches.go):
+//
+//	GET|POST  /v1/organizations/{org_id}/shop/promo-batches
+//	POST      /v1/organizations/{org_id}/shop/promo-batches/{batch_id}/deactivate
+//	GET       /v1/organizations/{org_id}/shop/promo-batches/{batch_id}/codes.csv
 package hshop
 
 import (
@@ -149,6 +155,8 @@ type Handler struct {
 	checkout *minuteLimiter
 	// resend allows one "send the buyer's letter again" per order per minute.
 	resend *minuteLimiter
+	// promoFails counts wrong promo codes per shop and client address.
+	promoFails *failLimiter
 	// subs is the subscription core of the buyer's routes (nil: not wired);
 	// links signs and checks their letter links.
 	subs  *shopsub.Service
@@ -166,7 +174,7 @@ func New(o Options) *Handler {
 	if o.Grace < 0 {
 		o.Grace = 0
 	}
-	h := &Handler{o: o, resend: newMinuteLimiter(1)}
+	h := &Handler{o: o, resend: newMinuteLimiter(1), promoFails: newFailLimiter(PromoFailLimit, PromoFailWindow)}
 	switch {
 	case o.CheckoutIPLimit == 0:
 		h.checkout = newMinuteLimiter(DefaultCheckoutIPLimit)
@@ -179,7 +187,9 @@ func New(o Options) *Handler {
 
 // ShareCheckoutLimit makes h count checkouts in from's budget, so a handler
 // built for one request does not start a budget of its own.
-func (h *Handler) ShareCheckoutLimit(from *Handler) { h.checkout = from.checkout }
+func (h *Handler) ShareCheckoutLimit(from *Handler) {
+	h.checkout, h.promoFails = from.checkout, from.promoFails
+}
 
 func writeErr(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
 	httputil.WriteJSON(w, status, httputil.ErrorEnvelope(code, msg, r))
