@@ -171,6 +171,10 @@ type SaveItemsInput struct {
 	Actor           Actor
 	Channel         string
 	Now             time.Time
+	// Consent is the buyer's agreement to a higher monthly amount (spec 73
+	// §8.2); it is recorded in the items_changed entry like the consent of a
+	// subscribe or a resume. nil when the amount did not grow.
+	Consent *Consent
 }
 
 // SaveItemsResult is the version written and the cycle it starts with.
@@ -274,8 +278,15 @@ func SaveItemsTx(ctx context.Context, tx pgx.Tx, in SaveItemsInput) (SaveItemsRe
 	for _, it := range items {
 		positions = append(positions, map[string]any{"variant_id": it.VariantID.String(), "qty": it.Qty, "unit_price_minor": it.UnitPriceMinor})
 	}
+	data := map[string]any{"from_cycle_no": from, "box_size": in.BoxSize, "total_minor": total, "items": positions}
+	if c := in.Consent; c != nil {
+		data["consent_at"] = c.At.UTC()
+		data["consent_terms_version"] = c.TermsVersion
+		data["consent_text_sha256"] = c.TextSHA256
+		data["consent_ip_hash"] = c.IPHash
+	}
 	if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventItemsChanged, Actor: in.Actor, Channel: in.Channel,
-		Data: map[string]any{"from_cycle_no": from, "box_size": in.BoxSize, "total_minor": total, "items": positions}}); err != nil {
+		Data: data}); err != nil {
 		return SaveItemsResult{}, err
 	}
 	return SaveItemsResult{ItemSet: set, Items: items, Total: total, Version: v}, nil

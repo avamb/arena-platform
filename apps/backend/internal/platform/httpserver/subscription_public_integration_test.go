@@ -449,17 +449,23 @@ func TestSubscriptionPublic_LoginAlways202(t *testing.T) {
 	if _, err := shopsub.MintLoginToken(context.Background(), f.pool, loginID, time.Now()); err == nil {
 		t.Fatal("a spent sign-in request was minted again")
 	}
-	// The session may revoke the letter links.
+	// Another organization's subscription is not in the session.
+	if code, _ := f.call(http.MethodGet, myPath+"?subscription_id="+uuid.NewString(), "", bearer(tok)); code != http.StatusNotFound {
+		t.Fatalf("a foreign subscription_id = %d; want 404", code)
+	}
+	// Revoking the links ends the letter links AND every session of the address.
 	old := f.link(sub)
+	other := f.session(email)
 	if code, body := f.call(http.MethodPost, myPath+"/revoke-links", "", bearer(tok)); code != http.StatusOK || body["revoked"] != true {
 		t.Fatalf("revoke-links = %d %v", code, body)
 	}
 	if code, _ := f.call(http.MethodGet, myPath, "", linkHeader(old)); code != http.StatusGone {
 		t.Fatalf("a link after revoke-links = %d; want 410", code)
 	}
-	// Another organization's subscription is not in the session.
-	if code, _ := f.call(http.MethodGet, myPath+"?subscription_id="+uuid.NewString(), "", bearer(tok)); code != http.StatusNotFound {
-		t.Fatalf("a foreign subscription_id = %d; want 404", code)
+	for name, s := range map[string]string{"own": tok, "other": other} {
+		if code, _ := f.call(http.MethodGet, myPath, "", bearer(s)); code != http.StatusUnauthorized {
+			t.Fatalf("%s session after revoke-links = %d; want 401", name, code)
+		}
 	}
 }
 
@@ -468,13 +474,19 @@ func TestSubscriptionPublic_ItemsVersionAfterCutoff(t *testing.T) {
 	email := f.email()
 	sub := f.start(email)
 	tok := f.session(email)
-	total := 3*f.price + subPublicShipping
-	put := func(version int32) (int, map[string]any) {
+	// v2 costs more: the new box raises the monthly amount.
+	f.exec(`UPDATE shop_variants SET price_minor = $2 WHERE id = $1`, f.v2, f.price+1000)
+	total := 3*f.price + 1000 + subPublicShipping
+	put := func(version int32, consent string) (int, map[string]any) {
 		return f.call(http.MethodPut, myPath+"/items", fmt.Sprintf(
-			`{"box_size":3,"items":[{"variant_id":%q,"qty":2},{"variant_id":%q,"qty":1}],"expected_total":%d,"version":%d}`,
-			f.v1, f.v2, total, version), bearer(tok))
+			`{"box_size":3,"items":[{"variant_id":%q,"qty":2},{"variant_id":%q,"qty":1}],"expected_total":%d,"version":%d%s}`,
+			f.v1, f.v2, total, version, consent), bearer(tok))
 	}
-	code, body := put(sub.Version)
+	if code, body := put(sub.Version, ""); code != http.StatusUnprocessableEntity || shopErrCode(body) != "shop_subscription.consent_required" {
+		t.Fatalf("a higher total without consent = %d %v; want 422 consent_required", code, body)
+	}
+	agree := fmt.Sprintf(`,"consent":true,"terms_version":%d`, f.plan.TermsVersion)
+	code, body := put(sub.Version, agree)
 	if code != http.StatusOK {
 		t.Fatalf("PUT items = %d %v", code, body)
 	}
@@ -485,15 +497,17 @@ func TestSubscriptionPublic_ItemsVersionAfterCutoff(t *testing.T) {
 	if cur == nil || next == nil || cur["from_cycle_no"] != float64(1) || next["from_cycle_no"] != float64(2) {
 		t.Fatalf("boxes after the change: current %v, next %v; want from cycle 1 and from cycle 2", cur, next)
 	}
-	if code, body := put(sub.Version); code != http.StatusConflict || shopErrCode(body) != "shop_subscription.version_conflict" {
-		t.Fatalf("PUT with the old version = %d %v; want 409 version_conflict", code, body)
+	// The agreement to the higher amount is in the journal with the change.
+	var terms, textHash string
+	if err := f.pool.QueryRow(context.Background(), `SELECT data->>'consent_terms_version', data->>'consent_text_sha256'
+		FROM shop_subscription_events WHERE subscription_id = $1 AND kind = 'items_changed' ORDER BY seq DESC LIMIT 1`, sub.ID).Scan(&terms, &textHash); err != nil {
+		t.Fatalf("items_changed entry: %v", err)
 	}
-	// A higher total needs the agreement again.
-	code, body = f.call(http.MethodPut, myPath+"/items", fmt.Sprintf(
-		`{"box_size":3,"items":[{"variant_id":%q,"qty":3}],"expected_total":%d,"version":%d}`,
-		f.v1, total+1, int(body["version"].(float64))), bearer(tok))
-	if code == http.StatusOK {
-		t.Fatalf("a higher total without consent was saved: %v", body)
+	if terms != fmt.Sprint(f.plan.TermsVersion) || len(textHash) != 64 {
+		t.Fatalf("consent in the journal: terms %q, text hash %q", terms, textHash)
+	}
+	if code, body := put(sub.Version, agree); code != http.StatusConflict || shopErrCode(body) != "shop_subscription.version_conflict" {
+		t.Fatalf("PUT with the old version = %d %v; want 409 version_conflict", code, body)
 	}
 }
 

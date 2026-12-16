@@ -277,14 +277,19 @@ func subscribeFingerprint(org uuid.UUID, b openapi.PublicShopSubscribeRequest) s
 	return shopsub.RequestFingerprint(parts...)
 }
 
+// anchorDayAt is the day of the month a subscription started at now is
+// charged on (0 when the plan's zone does not load).
+func anchorDayAt(plan gen.ShopSubscriptionPlanRow, now time.Time) int {
+	if loc, err := shopsub.LoadLocation(plan.Timezone); err == nil {
+		return shopsub.AnchorDayOf(now, loc)
+	}
+	return 0
+}
+
 // consentTextSHA256 fingerprints the agreement the buyer gave: the plan's
 // terms (version and text), the monthly amount, the currency and the day of
 // the month the charge runs on (spec 73 §8.1 item 4).
-func consentTextSHA256(plan gen.ShopSubscriptionPlanRow, total int64, now time.Time) string {
-	day := 0
-	if loc, err := shopsub.LoadLocation(plan.Timezone); err == nil {
-		day = shopsub.AnchorDayOf(now, loc)
-	}
+func consentTextSHA256(plan gen.ShopSubscriptionPlanRow, total int64, day int) string {
 	return shopsub.RequestFingerprint("consent", plan.ID.String(), strconv.Itoa(int(plan.TermsVersion)), plan.TermsText,
 		itoa(total), plan.Currency, strconv.Itoa(day))
 }
@@ -376,7 +381,7 @@ func (h *Handler) HandlePublicSubscribe(w http.ResponseWriter, r *http.Request) 
 			Locale: strVal(b.Locale), BoxSize: b.BoxSize, Items: itemChoices(b.Items), Address: addressInput(b.Address),
 			AgeConfirmedMin: ageValue(b.AgeConfirmedMin), PaymentMode: strVal(b.PaymentMode), ExpectedTotal: &total,
 			Consent: shopsub.Consent{At: now, TermsVersion: int32(b.TermsVersion), //nolint:gosec // compared with the plan's int32
-				TextSHA256: consentTextSHA256(plan, total, now), IPHash: h.clientKeyHash(r)},
+				TextSHA256: consentTextSHA256(plan, total, anchorDayAt(plan, now)), IPHash: h.clientKeyHash(r)},
 			Now: now,
 		},
 		ReturnURL: strVal(b.ReturnUrl),
@@ -581,7 +586,11 @@ func (h *Handler) HandlePutMySubscriptionItems(w http.ResponseWriter, r *http.Re
 		h.subFail(w, r, "items", err)
 		return
 	}
-	if b.ExpectedTotal > current {
+	total := b.ExpectedTotal
+	var consent *shopsub.Consent
+	if total > current {
+		// A higher monthly amount is a new agreement: checked here and recorded
+		// with the change (terms version, time, text and address fingerprints).
 		plan, err := h.subs.Plan(ctx, a.sub)
 		if err != nil {
 			h.subFail(w, r, "items", err)
@@ -591,11 +600,12 @@ func (h *Handler) HandlePutMySubscriptionItems(w http.ResponseWriter, r *http.Re
 			h.subFail(w, r, "items", shopsub.ErrConsentRequired)
 			return
 		}
+		consent = &shopsub.Consent{At: h.subs.Now(), TermsVersion: plan.TermsVersion,
+			TextSHA256: consentTextSHA256(plan, total, int(a.sub.AnchorDay)), IPHash: h.clientKeyHash(r)}
 	}
-	total := b.ExpectedTotal
 	if _, err := h.subs.SaveItems(ctx, shopsub.SaveItemsInput{
 		OrgID: a.sub.OrgID, SubscriptionID: a.sub.ID, ExpectedVersion: a.sub.Version, ExpectedTotal: &total,
-		BoxSize: b.BoxSize, Items: itemChoices(b.Items), Actor: buyer, Channel: a.channel(),
+		BoxSize: b.BoxSize, Items: itemChoices(b.Items), Actor: buyer, Channel: a.channel(), Consent: consent,
 	}); err != nil {
 		h.subFail(w, r, "items", err)
 		return
@@ -706,7 +716,7 @@ func (h *Handler) HandleResumeMySubscription(w http.ResponseWriter, r *http.Requ
 	res, err := h.subs.Resume(ctx, shopsub.ResumeRequest{
 		OrgID: a.sub.OrgID, SubscriptionID: a.sub.ID, Actor: buyer,
 		Consent: shopsub.Consent{At: now, TermsVersion: int32(b.TermsVersion), //nolint:gosec // compared with the plan's int32
-			TextSHA256: consentTextSHA256(plan, total, now), IPHash: h.clientKeyHash(r)},
+			TextSHA256: consentTextSHA256(plan, total, anchorDayAt(plan, now)), IPHash: h.clientKeyHash(r)},
 		AgeConfirmedMin: ageValue(b.AgeConfirmedMin), PaymentChoice: b.Payment, ReturnURL: ret,
 	})
 	if err != nil {

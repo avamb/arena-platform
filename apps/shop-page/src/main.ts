@@ -448,12 +448,15 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
       break;
     }
     case 'subscription': {
-      // "My subscription" (spec 73 §8.2): the page loads and acts inside its own container.
+      // "My subscription" (spec 73 §8.2): the page loads and acts inside its own container. The
+      // letter's proof leaves the address bar BEFORE anything is drawn or counted.
+      const secrets = pendingSubscriptionSecrets ?? takeSubscriptionSecrets(s.base);
+      pendingSubscriptionSecrets = null;
       draw(kind, ctx, '<div id="subscription-app"></div>', `${SUB.myTitle} – ${shopName}`);
       const el = document.getElementById('subscription-app');
       if (el) {
         void mountSubscription(el, {
-          org: s.org, base: s.base, locale: pageLocale(), loc: { hash: location.hash, search: location.search },
+          org: s.org, base: s.base, locale: pageLocale(), loc: secrets,
           go: (u) => {
             window.location.href = u;
           },
@@ -493,6 +496,9 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
 
 /** The pixel's view events, once per address: a redraw of the same page sends nothing. */
 function pixelPage(kind: Route['kind'], ctx: Ctx): void {
+  // "My subscription" is a private page reached with a sign-in token or a signed link: it is
+  // never reported, whatever its address shows.
+  if (kind === 'subscription') return;
   if (!trackPageView(location.pathname + location.search)) return;
   const currency = ctx.shop.settings.currency;
   if (kind === 'product' && viewedProduct) {
@@ -519,6 +525,21 @@ function mountCheckoutCaptcha(): void {
   void mountCaptcha(host, key).then((ok) => {
     if (!ok && host.isConnected) host.textContent = MSG.captchaLoad;
   });
+}
+
+/**
+ * The proof a subscription letter carries (the signed link in the fragment, the sign-in token
+ * in `?login=`), taken out of the address bar at once, so no analytics, referrer or history
+ * entry ever sees it. The page receives it from here.
+ */
+let pendingSubscriptionSecrets: { hash: string; search: string } | null = null;
+
+function takeSubscriptionSecrets(base: string): { hash: string; search: string } {
+  const secrets = { hash: location.hash, search: location.search };
+  if (secrets.hash || new URLSearchParams(secrets.search).has('login')) {
+    history.replaceState(history.state, '', buildHref(base, '/subscription'));
+  }
+  return secrets;
 }
 
 function currentRoute(): Route {
@@ -1392,6 +1413,8 @@ async function boot(): Promise<void> {
   document.documentElement.className = document.documentElement.className.replace('no-js', 'js');
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   const loc = locate(location.hostname, location.pathname, location.search);
+  // Before any request, pixel or script: the subscription page's proof leaves the address bar.
+  if (loc.route.kind === 'subscription') pendingSubscriptionSecrets = takeSubscriptionSecrets(loc.base);
   let org = loc.orgSlug;
   // On a custom domain public/boot.js has usually asked for the organization and the catalog already.
   let prefetched: Promise<ShopData> | null = null;

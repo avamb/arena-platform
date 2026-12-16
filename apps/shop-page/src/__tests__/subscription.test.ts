@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getMySubscription, subHeaders, type MySubscription } from '../lib/api';
-import { linkFromHash, mountSubscription, readBoxForm, subscriptionView, takeAccess } from '../views/subscription';
+import { fmtDate, linkFromHash, mountSubscription, readBoxForm, safeReceiptUrl, subscriptionView, takeAccess } from '../views/subscription';
 import { plan } from './subscription_fixture';
 
 const LINK = 's=00000000-0000-4000-8000-0000000000aa&e=1&m=abcdef';
@@ -179,5 +179,43 @@ describe('mountSubscription', () => {
     d.confirm.mockReturnValue(true);
     (el.querySelector('[data-sub-action="cancel"]') as HTMLElement).click();
     await vi.waitFor(() => expect(methods).toContain('POST /cancel'));
+  });
+});
+
+describe('safety of what the page prints', () => {
+  it('links a receipt only over https', () => {
+    expect(safeReceiptUrl('https://receipts.example.test/r/1')).toBe('https://receipts.example.test/r/1');
+    expect(safeReceiptUrl('http://receipts.example.test/r/1')).toBe('');
+    expect(safeReceiptUrl('javascript:alert(1)')).toBe('');
+    expect(safeReceiptUrl('')).toBe('');
+    const c = { ...sub().next_cycle!, id: 'c1', state: 'paid', receipt_status: 'available', receipt_url: 'javascript:alert(1)' };
+    expect(subscriptionView({ phase: 'page', sub: sub({ history: [c] }) })).not.toContain('javascript:');
+  });
+
+  it('writes dates in the page language', () => {
+    expect(fmtDate('2026-04-10T07:00:00Z', 'Asia/Jerusalem', 'ru')).toContain('апреля');
+    expect(fmtDate('2026-04-10T07:00:00Z', 'Asia/Jerusalem', 'en')).toContain('April');
+  });
+});
+
+describe('revoking the links', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+  });
+
+  it('forgets the session and the link of the tab and asks to sign in again', async () => {
+    sessionStorage.setItem('arena_sub_session:shop', 'sess');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url.endsWith('/revoke-links')
+        ? new Response(JSON.stringify({ revoked: true }), { status: 200 })
+        : new Response(JSON.stringify(sub({ full_access: true })), { status: 200 })));
+    document.body.innerHTML = '<div id="app"></div>';
+    const el = document.getElementById('app') as HTMLElement;
+    await mountSubscription(el, { org: 'shop', base: '/shop', locale: 'ru', go: vi.fn(), confirm: vi.fn(() => true), cleanUrl: vi.fn(), loc: { hash: '', search: '' } });
+    (el.querySelector('[data-sub-action="revoke-links"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(el.querySelector('#sub-login-form')).not.toBeNull());
+    expect(sessionStorage.getItem('arena_sub_session:shop')).toBeNull();
   });
 });

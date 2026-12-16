@@ -103,6 +103,11 @@ func (s *Service) RequestCode(ctx context.Context, orgID, subscriptionID uuid.UU
 		return CodeRequest{}, errors.New("shopsub: the subscription service is not wired")
 	}
 	now := s.o.Now().UTC()
+	// Housekeeping: a code is dead 15 minutes after it was asked for; nothing
+	// here is needed after a week (the hourly limit looks back one hour).
+	if _, err := s.o.DB.Exec(ctx, `DELETE FROM shop_subscription_codes WHERE expires_at < $1`, now.Add(-loginKeepRows)); err != nil {
+		return CodeRequest{}, err
+	}
 	var out CodeRequest
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		q := gen.New(tx)

@@ -6,8 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 func TestLinkSigner_RoundTripAndForgery(t *testing.T) {
@@ -85,5 +88,19 @@ func TestAccessLetterPayload_CarriesNoSecret(t *testing.T) {
 	}
 	if EmailKindCode != "sub_code" || EmailKindLogin != "sub_login" || JobEmail != "shop_subscription.email" {
 		t.Fatal("letter kinds or job type changed; the letter job (S7b) reads them")
+	}
+}
+
+func TestReceiptOf_OnlyHTTPS(t *testing.T) {
+	paid := time.Now()
+	for raw, want := range map[string]string{
+		`{"receipt_status":"available","receipt_url":"https://r.example.test/1"}`: "https://r.example.test/1",
+		`{"receipt_status":"available","receipt_url":"http://r.example.test/1"}`:  "",
+		`{"receipt_status":"available","receipt_url":"javascript:alert(1)"}`:      "",
+		`{"receipt_status":"available","receipt_url":"https:///nohost"}`:          "",
+	} {
+		if _, got := receiptOf(gen.ShopOrderRow{Metadata: json.RawMessage(raw), PaidAt: &paid}); got != want {
+			t.Errorf("receiptOf(%s) url = %q; want %q", raw, got, want)
+		}
 	}
 }

@@ -99,14 +99,17 @@ export interface SubscriptionViewState {
   editing?: Editing;
   codeSent?: boolean;
   busy?: boolean;
+  /** The page's language for dates ('ru' when the page names none). */
+  locale?: string;
 }
 
-const fmtDate = (iso: string | null | undefined, tz?: string): string => {
+/** A date in the page's language and the plan's zone. */
+export const fmtDate = (iso: string | null | undefined, tz?: string, locale = 'ru'): string => {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   try {
-    return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', ...(tz ? { timeZone: tz } : {}) }).format(d);
+    return new Intl.DateTimeFormat(locale || 'ru', { day: 'numeric', month: 'long', year: 'numeric', ...(tz ? { timeZone: tz } : {}) }).format(d);
   } catch {
     return d.toISOString().slice(0, 10);
   }
@@ -123,15 +126,26 @@ function boxLines(items: SubBox['items'], currency: string): string {
     .join('')}</ul>`;
 }
 
-function cycleLine(c: SubCycle, sub: MySubscription): string {
+/** A receipt link is shown only for an https address. */
+export function safeReceiptUrl(raw: string | null | undefined): string {
+  try {
+    const u = new URL(raw ?? '');
+    return u.protocol === 'https:' && u.hostname ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function cycleLine(c: SubCycle, sub: MySubscription, locale?: string): string {
   const amount = c.amount_minor != null ? formatMoney(c.amount_minor, sub.currency) : '';
+  const receiptUrl = safeReceiptUrl(c.receipt_url);
   const receipt =
-    c.receipt_status === 'available' && c.receipt_url
-      ? ` · <a href="${esc(c.receipt_url)}" target="_blank" rel="noopener">${esc(SUB.receipt)}</a>`
+    c.receipt_status === 'available' && receiptUrl
+      ? ` · <a href="${esc(receiptUrl)}" target="_blank" rel="noopener noreferrer">${esc(SUB.receipt)}</a>`
       : c.receipt_status === 'pending'
         ? ` · ${esc(SUB.receiptPending)}`
         : '';
-  return `<li class="sub-history__item" data-cycle="${esc(c.id)}">${esc(fmtDate(c.charge_at, sub.plan.timezone))} · ${esc(c.state)}${
+  return `<li class="sub-history__item" data-cycle="${esc(c.id)}">${esc(fmtDate(c.charge_at, sub.plan.timezone, locale))} · ${esc(c.state)}${
     amount ? ` · ${esc(amount)}` : ''
   }${c.fulfillment_step ? ` · ${esc(c.fulfillment_step)}` : ''}${receipt}</li>`;
 }
@@ -245,7 +259,7 @@ export function subscriptionView(st: SubscriptionViewState): string {
   if (st.notice) parts.push(`<p class="form-status" role="status">${esc(st.notice)}</p>`);
   if (next) {
     parts.push(`<section class="sub-next"><h2 class="h4">${esc(SUB.nextCycle)}</h2>
-  <p>${esc(SUB.chargeOn(fmtDate(next.charge_at, tz)))}${next.amount_minor != null ? ` · ${esc(formatMoney(next.amount_minor, sub.currency))}` : ''} · ${esc(next.state)}</p>
+  <p>${esc(SUB.chargeOn(fmtDate(next.charge_at, tz, st.locale)))}${next.amount_minor != null ? ` · ${esc(formatMoney(next.amount_minor, sub.currency))}` : ''} · ${esc(next.state)}</p>
   ${next.items ? boxLines(next.items, sub.currency) : ''}
   ${next.can_skip ? btn('skip', SUB.skip, ` data-cycle="${esc(next.id)}"`) : ''}
   ${next.can_unskip ? btn('unskip', SUB.unskip, ` data-cycle="${esc(next.id)}"`) : ''}
@@ -282,7 +296,7 @@ export function subscriptionView(st: SubscriptionViewState): string {
   if (full && st.editing === 'address') parts.push(addressForm(sub));
   if (full && st.editing === 'resume') parts.push(resumeForm(sub));
   if (sub.history.length) {
-    parts.push(`<section><h2 class="h4">${esc(SUB.history)}</h2><ul class="list-unstyled sub-history">${sub.history.map((c) => cycleLine(c, sub)).join('')}</ul></section>`);
+    parts.push(`<section><h2 class="h4">${esc(SUB.history)}</h2><ul class="list-unstyled sub-history">${sub.history.map((c) => cycleLine(c, sub, st.locale)).join('')}</ul></section>`);
   }
   if (sub.other_subscriptions.length) {
     parts.push(`<section><h2 class="h4">${esc(SUB.other)}</h2><ul class="list-unstyled">${sub.other_subscriptions
@@ -336,7 +350,7 @@ export interface SubscriptionDeps {
 export function mountSubscription(el: HTMLElement, d: SubscriptionDeps): Promise<void> {
   const taken = takeAccess(d.org, d.loc);
   const access: SubAccess = taken.access;
-  const st: SubscriptionViewState = { phase: 'loading' };
+  const st: SubscriptionViewState = { phase: 'loading', locale: d.locale };
   const paint = (): void => {
     el.innerHTML = subscriptionView(st);
   };
@@ -431,15 +445,13 @@ export function mountSubscription(el: HTMLElement, d: SubscriptionDeps): Promise
       case 'revoke-links':
         void run(async () => {
           await revokeSubscriptionLinks(access);
-          if (access.link) {
-            // This tab's own link died with the others.
-            store(LINK_KEY + d.org, null);
-            delete access.link;
-            delete access.code;
-            st.phase = 'login';
-            return;
-          }
-          return getMySubscription(access);
+          // Every letter link and every session of the address died, this tab's own included.
+          store(LINK_KEY + d.org, null);
+          store(SESSION_KEY + d.org, null);
+          delete access.link;
+          delete access.code;
+          delete access.session;
+          st.phase = 'login';
         }, SUB.linksRevoked);
         return;
       case 'open':

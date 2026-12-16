@@ -336,6 +336,18 @@ func (q *Queries) GetShopSubscriptionCardInStateForUpdate(ctx context.Context, s
 	return scanShopSubscriptionCardRow(q.db.QueryRow(ctx, getShopSubscriptionCardInStateForUpdate, subscriptionID, state))
 }
 
+const getShopSubscriptionCardInState = `-- name: GetShopSubscriptionCardInState :one
+SELECT ` + shopSubscriptionCardColumns + `
+FROM   shop_subscription_cards
+WHERE  subscription_id = $1 AND state = $2`
+
+// GetShopSubscriptionCardInState reads the active (or the pending) card of a
+// subscription without a lock (the buyer's page); pgx.ErrNoRows when there is
+// none.
+func (q *Queries) GetShopSubscriptionCardInState(ctx context.Context, subscriptionID uuid.UUID, state string) (ShopSubscriptionCardRow, error) {
+	return scanShopSubscriptionCardRow(q.db.QueryRow(ctx, getShopSubscriptionCardInState, subscriptionID, state))
+}
+
 const shopSubscriptionCardFromSource = `-- name: ShopSubscriptionCardFromSource :one
 SELECT EXISTS (SELECT 1 FROM shop_subscription_cards WHERE subscription_id = $1 AND source_order_ref = $2)`
 

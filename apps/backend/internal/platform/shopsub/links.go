@@ -161,13 +161,20 @@ RETURNING link_epoch`
 const burnShopSubscriptionCodes = `UPDATE shop_subscription_codes SET burned_at = now()
 WHERE subscription_id = $1 AND burned_at IS NULL`
 
-// RevokeLinks switches off every letter link sent so far (link_epoch + 1) and
-// burns the codes asked for through them. It answers the new epoch.
+const revokeShopSubscriptionSessions = `UPDATE shop_subscription_sessions SET revoked_at = now()
+WHERE org_id = $1 AND email_norm = $2 AND revoked_at IS NULL`
+
+// RevokeLinks switches off every letter link sent so far (link_epoch + 1),
+// burns the codes asked for through them and ends every signed-in session of
+// the subscriber's address in this organization (the caller's own included):
+// "someone else has my letters" must leave no way in but a new letter. It
+// answers the new epoch.
 func (s *Service) RevokeLinks(ctx context.Context, orgID, subscriptionID uuid.UUID, actor Actor, channel string) (int32, error) {
 	if s == nil || s.o.DB == nil {
 		return 0, errors.New("shopsub: the subscription service is not wired")
 	}
 	var epoch int32
+	var sessions int64
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		q := gen.New(tx)
 		sub, err := lockSubscription(ctx, q, subscriptionID, orgID)
@@ -180,8 +187,13 @@ func (s *Service) RevokeLinks(ctx context.Context, orgID, subscriptionID uuid.UU
 		if _, err := tx.Exec(ctx, burnShopSubscriptionCodes, sub.ID); err != nil {
 			return err
 		}
+		tag, err := tx.Exec(ctx, revokeShopSubscriptionSessions, sub.OrgID, sub.BuyerEmailNorm)
+		if err != nil {
+			return err
+		}
+		sessions = tag.RowsAffected()
 		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventLinksRevoked, Actor: actor, Channel: channel,
-			Data: map[string]any{"from_epoch": sub.LinkEpoch, "to_epoch": epoch}})
+			Data: map[string]any{"from_epoch": sub.LinkEpoch, "to_epoch": epoch, "sessions_revoked": sessions}})
 	})
 	return epoch, err
 }

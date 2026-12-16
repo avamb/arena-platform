@@ -13,6 +13,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -427,7 +428,7 @@ func (s *Service) LoadBuyerView(ctx context.Context, sub gen.ShopSubscriptionRow
 		return BuyerView{}, err
 	}
 	for _, st := range []string{CardActive, CardPending} {
-		c, err := q.GetShopSubscriptionCardInStateForUpdate(ctx, sub.ID, st)
+		c, err := q.GetShopSubscriptionCardInState(ctx, sub.ID, st)
 		if isNoRows(err) {
 			continue
 		}
@@ -541,6 +542,11 @@ func receiptOf(o gen.ShopOrderRow) (string, string) {
 	}
 	if m.Status == "" && o.PaidAt != nil {
 		m.Status = "pending"
+	}
+	// Only an https address is ever handed to the page: the metadata is the
+	// provider's, and a javascript: or plain-http link must not become a button.
+	if u, err := url.Parse(strings.TrimSpace(m.URL)); err != nil || u.Scheme != "https" || u.Host == "" {
+		m.URL = ""
 	}
 	return m.Status, m.URL
 }

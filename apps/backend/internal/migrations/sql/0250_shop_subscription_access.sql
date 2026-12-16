@@ -16,14 +16,15 @@
 -- address, 4 hours, bearer token stored as SHA-256 only.
 --
 -- Nothing here is a permission; the rows are personal data of the buyer and
--- are erased together with the subscription.
+-- go with their subscription or organization (ON DELETE CASCADE). Expired
+-- rows are swept by the requests themselves after a week.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE shop_subscription_codes (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    subscription_id uuid NOT NULL REFERENCES shop_subscriptions(id),
+    subscription_id uuid NOT NULL REFERENCES shop_subscriptions(id) ON DELETE CASCADE,
     code_sha256     text NULL,
     failed_attempts smallint NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 5),
     created_at      timestamptz NOT NULL DEFAULT now(),
@@ -35,7 +36,7 @@ CREATE INDEX shop_subscription_codes_sub_idx ON shop_subscription_codes (subscri
 
 CREATE TABLE shop_subscription_logins (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id       uuid NOT NULL REFERENCES organizations(id),
+    org_id       uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     email_norm   text NOT NULL,
     locale       text NOT NULL DEFAULT 'en',
     page_url     text NOT NULL DEFAULT '',
@@ -51,7 +52,7 @@ CREATE UNIQUE INDEX shop_subscription_logins_token_uq ON shop_subscription_login
 
 CREATE TABLE shop_subscription_sessions (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id       uuid NOT NULL REFERENCES organizations(id),
+    org_id       uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     email_norm   text NOT NULL,
     token_sha256 text NOT NULL UNIQUE,
     created_at   timestamptz NOT NULL DEFAULT now(),
