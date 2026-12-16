@@ -59,6 +59,8 @@ const (
 	EventTypeNotCharged       = "allpay.payment.not_charged"
 	EventTypeChargeback       = "allpay.chargeback"
 	EventTypeChargebackRevert = "allpay.chargeback_revert"
+	EventTypeCardSaved        = "allpay.card.saved"
+	EventTypeCardModeMismatch = "allpay.card.mode_mismatch"
 	eventTypeOtherPrefix      = "allpay."
 )
 
@@ -66,6 +68,7 @@ const (
 var (
 	_ payments.Module        = (*Adapter)(nil)
 	_ payments.WebhookParser = (*Adapter)(nil)
+	_ payments.TokenCharger  = (*Adapter)(nil)
 )
 
 // ProviderDescriptor is AllPay's static description.
@@ -127,6 +130,10 @@ func ProviderDescriptor() payments.Descriptor {
 			// (DashboardRefundID) can be read back, from the order's
 			// refunded total (dashboard_refund.go); AllPay has no refund ids.
 			RefundLookup: true,
+			// Spec 73 §4.2 (S3): gettoken / getpayment+allpay_token /
+			// capturetoken / deletetoken / cancelpayment / paymentstatus on
+			// api16 (token.go). Nothing in a running path asks for it yet.
+			TokenCharge: true,
 			// ILS, USD or EUR only: an account without USD/EUR permission
 			// would silently charge ILS, so the adapter refuses anything
 			// else (adapter.go) and the shop settings refuse it up front.
@@ -187,7 +194,7 @@ func (a *Adapter) VerifyAndParse(ctx context.Context, in payments.WebhookInput) 
 	if err != nil {
 		return payments.NormalizedEvent{}, err
 	}
-	ev := NormalizeCallback(cb, in.Body)
+	ev := a.refuseCardOfOtherMode(NormalizeCallback(cb, in.Body))
 	if ev.Kind == payments.EventPaymentSucceeded {
 		return a.confirmPaid(ctx, ev)
 	}
@@ -279,6 +286,9 @@ func confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.No
 //   - A webhook that reports no money taken (a saved card, an authorised
 //     reservation) moves nothing; arena asks for neither.
 //   - A chargeback is a dispute (PAY-16); its revert moves nothing.
+//   - A Capture Token webhook (spec 73 §4.4) is EventCardSaved: the card goes
+//     to ev.Card and the token is removed from Raw. No webhook's Raw ever
+//     carries an allpay_token (token.go, stripCardToken).
 func NormalizeCallback(cb *Callback, body []byte) payments.NormalizedEvent {
 	ev := payments.NormalizedEvent{
 		Kind:              payments.EventUnknown,
@@ -287,7 +297,13 @@ func NormalizeCallback(cb *Callback, body []byte) payments.NormalizedEvent {
 		Status:            strconv.Itoa(cb.Status),
 		AmountMinor:       cb.AmountMinor,
 		Currency:          cb.Currency,
-		Raw:               json.RawMessage(body),
+		Raw:               stripCardToken(body),
+	}
+	if card, ok := capturedCard(cb); ok {
+		ev.Kind = payments.EventCardSaved
+		ev.Type = EventTypeCardSaved
+		ev.Card = &card
+		return ev
 	}
 	switch {
 	case cb.Type == TypeChargeback:

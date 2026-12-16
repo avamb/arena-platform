@@ -114,6 +114,12 @@ type CreateHostedCheckoutRequest struct {
 	// server_callback_url). Stripe configures its endpoint once in the
 	// dashboard and ignores this. Empty means "not supplied".
 	CallbackURL string
+	// HideWallets asks the provider to hide the payment methods that cannot
+	// leave a reusable card token behind (AllPay: Bit, Apple Pay, Google Pay;
+	// spec 73 §4.1), so a first subscription payment is always made by card.
+	// A provider without such buttons ignores it. False keeps the page as it
+	// was.
+	HideWallets bool
 }
 
 // CreateHostedCheckoutResponse is returned by

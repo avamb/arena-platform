@@ -115,6 +115,9 @@ type Capabilities struct {
 	// arena about a chargeback by webhook (EventDisputeOpened); the answer
 	// then goes by e-mail (spec 51.3).
 	Disputes bool
+	// TokenCharge: the module can save a card and charge it later without
+	// the buyer (TokenCharger, spec 73 §4.2).
+	TokenCharge bool
 	// MinPageLifetimeSeconds is the shortest life the provider accepts for a
 	// hosted payment page (Stripe refuses a Checkout Session that expires
 	// sooner than 30 minutes). A sales channel's own, shorter payment window
@@ -322,6 +325,10 @@ const (
 	// EventDisputeUpdated: an open dispute changed (status, evidence,
 	// money withdrawn or reinstated, closed, a chargeback reverted).
 	EventDisputeUpdated EventKind = "dispute_updated"
+	// EventCardSaved: the buyer saved a card on a capture page and NO money
+	// moved (spec 73 §4.4). NormalizedEvent.Card carries the card; Raw never
+	// carries the token. The core maps no payment-intent state to it.
+	EventCardSaved EventKind = "card_saved"
 )
 
 // NormalizedEvent is a verified delivery in arena's own vocabulary.
@@ -369,7 +376,11 @@ type NormalizedEvent struct {
 	// merely late (spec 62 П-15). Nil: the provider does not say — a page
 	// that expires with the window cannot be paid after it.
 	PaidAt *time.Time
-	// Raw is the body as received, for the audit trail.
+	// Card is set on EventCardSaved only: the saved card. Its token prints
+	// redacted (CardToken).
+	Card *SavedCard
+	// Raw is the body as received, for the audit trail. A provider removes
+	// any card token from it before it gets here.
 	Raw json.RawMessage
 }
 
