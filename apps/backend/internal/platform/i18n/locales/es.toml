@@ -1884,6 +1884,27 @@ other = "Reembolsado"
 ["bot.ord.st_manual_review"]
 other = "Requiere revisión"
 
+["bot.ord.tickets_amount"]
+other = "Entradas {{.Amount}}"
+
+["bot.ord.goods_head"]
+other = "\n\n🛍 <b>Artículos</b>"
+
+["bot.ord.goods_order"]
+other = "Pedido de la tienda n.º {{.Num}}{{.Status}}"
+
+["bot.ord.goods_line"]
+other = "• {{.Title}} × {{.Qty}} · {{.Amount}}"
+
+["bot.ord.goods_pickup"]
+other = "Recogida: {{.Text}}"
+
+["bot.ord.goods_refunded"]
+other = "Reembolsado por artículos: {{.Amount}}"
+
+["bot.ord.goods_totals"]
+other = "\n\nEntradas: {{.Tickets}}\nArtículos: {{.Goods}}\n<b>Pago total: {{.Total}}</b>"
+
 ["bot.ord.card_head"]
 other = "<b>Pedido №{{.Num}}</b>\n{{.Chip}} {{.Status}} · {{.Amount}} · {{.When}}"
 

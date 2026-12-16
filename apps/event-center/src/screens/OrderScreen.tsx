@@ -5,6 +5,7 @@ import { formatDateTime, formatMoney } from "@/lib/format";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { UNPAID_REASONS, orderNumber } from "@/lib/orders";
 import { BuyerContact } from "@/components/BuyerContact";
+import { OrderGoodsBlock } from "@/components/OrderGoodsBlock";
 import { OrderLetters } from "@/components/OrderLetters";
 import { OrderReferral } from "@/components/OrderReferral";
 import { OrderReissues } from "@/components/OrderReissues";
@@ -39,6 +40,9 @@ export function OrderScreen() {
   // The card carries the event name, the session start and the venue zone itself (0-2).
   const tz = o.venue_timezone;
   const money = (v: number) => formatMoney(v, o.currency, locale);
+  // With goods in the purchase the order's own sum is named "Tickets" (spec 71).
+  const goods = o.goods ?? [];
+  const hasGoods = goods.length > 0;
   const unpaid = (UNPAID_REASONS as readonly string[]).includes(o.unpaid_reason)
     ? t(`unpaid.${o.unpaid_reason}` as MessageKey)
     : null;
@@ -57,7 +61,7 @@ export function OrderScreen() {
             <h1 id="order-title">{t("order.title", { number: orderNumber(o.system_id) })}</h1>
             <OrderStatusBadge status={o.status} />
             {o.is_test && <Badge tone="wait">{t("orders.testOrder")}</Badge>}
-            <strong className="ord-total">{money(o.total)}</strong>
+            <strong className="ord-total">{hasGoods ? `${t("order.subtotal")}: ${money(o.total)}` : money(o.total)}</strong>
           </div>
           {o.event_name !== "" && (
             <p className="ord-event">
@@ -120,8 +124,12 @@ export function OrderScreen() {
         <h2 id="order-payment">{t("order.payment")}</h2>
         <div className="ord-money">
           <dl className="facts-grid compact">
-            <dt>{t("order.subtotal")}</dt>
-            <dd className="num">{money(o.subtotal)}</dd>
+            {(!hasGoods || o.discount > 0 || o.charge > 0) && (
+              <>
+                <dt>{t(hasGoods ? "order.goods.ticketPrice" : "order.subtotal")}</dt>
+                <dd className="num">{money(o.subtotal)}</dd>
+              </>
+            )}
             {o.discount > 0 && (
               <>
                 <dt>{t("order.discount")}</dt>
@@ -134,7 +142,7 @@ export function OrderScreen() {
                 <dd className="num">{money(o.charge)}</dd>
               </>
             )}
-            <dt className="strong">{t("order.total")}</dt>
+            <dt className="strong">{t(hasGoods ? "order.subtotal" : "order.total")}</dt>
             <dd className="num strong">{money(o.total)}</dd>
           </dl>
           <dl className="facts-grid compact">
@@ -158,6 +166,7 @@ export function OrderScreen() {
             )}
           </dl>
         </div>
+        <OrderGoodsBlock goods={goods} ticketTotal={o.total} currency={o.currency} />
       </section>
 
       <OrderReferral orgId={orgId} order={o} />

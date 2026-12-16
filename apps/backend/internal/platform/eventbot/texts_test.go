@@ -42,6 +42,8 @@ func TestEventBot_LocaleBundleHasEveryKey(t *testing.T) {
 		"Prev": "15.12.2026 20:00", "Plan": "P", "Extra": 1,
 		// the orders screens (ord_keys.go)
 		"Tab": "t", "Num": 1000000500, "Chip": "c", "Contacts": "", "Tier": "t", "Seat": "", "Entered": "", "Channel": "ch", "Provider": "stripe", "Msg": "m",
+		// the goods of an order card (order_goods.go)
+		"Qty": 2, "Goods": "1 EUR",
 		// the invitations screens (invite_keys.go)
 		"Order": "№1", "Gate": "2", "Ticket": "№1", "Next": "", "Chars": 1000, "Left": 2, "Sent": 3, "Got": 1, "Guests": "g", "Guest": "g", "Event": "e", "By": "b", "Mail": "ml", "Line": 2, "Done": 1, "Why": "w",
 		// the Materials screens (materials_keys.go)

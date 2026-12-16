@@ -2398,6 +2398,27 @@ other = "Повернено"
 ["bot.ord.st_manual_review"]
 other = "Потребує перевірки"
 
+["bot.ord.tickets_amount"]
+other = "Квитки {{.Amount}}"
+
+["bot.ord.goods_head"]
+other = "\n\n🛍 <b>Товари</b>"
+
+["bot.ord.goods_order"]
+other = "Замовлення магазину №{{.Num}}{{.Status}}"
+
+["bot.ord.goods_line"]
+other = "• {{.Title}} × {{.Qty}} · {{.Amount}}"
+
+["bot.ord.goods_pickup"]
+other = "Отримання: {{.Text}}"
+
+["bot.ord.goods_refunded"]
+other = "Повернено за товари: {{.Amount}}"
+
+["bot.ord.goods_totals"]
+other = "\n\nКвитки: {{.Tickets}}\nТовари: {{.Goods}}\n<b>Усього за покупку: {{.Total}}</b>"
+
 ["bot.ord.card_head"]
 other = "<b>Замовлення №{{.Num}}</b>\n{{.Chip}} {{.Status}} · {{.Amount}} · {{.When}}"
 

@@ -194,7 +194,8 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	}
 	letters := h.listDeliveryStates(r.Context(), ids) // letters.go
 	failedLetters := h.failedLetterOrders(r.Context(), rows)
-	cards := h.listTicketCards(r.Context(), ids) // list_cards.go
+	cards := h.listTicketCards(r.Context(), ids)   // list_cards.go
+	goods := h.orderGoods(r.Context(), orgID, ids) // goods.go
 	out := make([]map[string]any, 0, len(rows))
 	for _, o := range rows {
 		m := orderSummary(o.OrderRow)
@@ -204,6 +205,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 		}
 		m["letter_failed"] = failedLetters[o.ID]
 		m["tickets"] = cards[o.ID]
+		m["goods"] = goods[o.ID]
 		m["event_name"] = o.EventName
 		m["session_start_at"] = o.SessionStartAt.UTC().Format(time.RFC3339)
 		m["session_timezone"] = o.SessionTimezone
@@ -328,6 +330,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	resp["venue_timezone"] = facts.VenueTimezone
 	resp["items"] = items
 	resp["tickets"] = extras.tickets
+	resp["goods"] = h.orderGoods(r.Context(), orgID, []uuid.UUID{orderID})[orderID]
 	resp["events"] = events
 	resp["delivery"] = extras.delivery
 	resp["delivery_state"] = extras.state

@@ -2059,6 +2059,27 @@ other = "Refunded"
 ["bot.ord.st_manual_review"]
 other = "Check necessary"
 
+["bot.ord.tickets_amount"]
+other = "Tickets {{.Amount}}"
+
+["bot.ord.goods_head"]
+other = "\n\n🛍 <b>Goods</b>"
+
+["bot.ord.goods_order"]
+other = "Shop order №{{.Num}}{{.Status}}"
+
+["bot.ord.goods_line"]
+other = "• {{.Title}} × {{.Qty}} · {{.Amount}}"
+
+["bot.ord.goods_pickup"]
+other = "Pickup: {{.Text}}"
+
+["bot.ord.goods_refunded"]
+other = "Goods refunded: {{.Amount}}"
+
+["bot.ord.goods_totals"]
+other = "\n\nTickets: {{.Tickets}}\nGoods: {{.Goods}}\n<b>Total payment: {{.Total}}</b>"
+
 ["bot.ord.card_head"]
 other = "<b>Order №{{.Num}}</b>\n{{.Chip}} {{.Status}} · {{.Amount}} · {{.When}}"
 

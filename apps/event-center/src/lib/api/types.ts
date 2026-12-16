@@ -36,6 +36,7 @@ export type OrgSummaryTotal = S["OrgSummaryTotal"];
 export type OrgSummaryBreakdownItem = S["OrgSummaryBreakdownItem"];
 export type OrderListItem = S["OrderListItem"];
 export type OrderDetail = S["OrderDetail"];
+export type OrderGoods = S["OrderGoods"];
 export type OrderSummary = S["OrderSummary"];
 export type OrderTicketSummary = S["OrderTicketSummary"];
 export type OrderDeliveryEntry = S["OrderDeliveryEntry"];

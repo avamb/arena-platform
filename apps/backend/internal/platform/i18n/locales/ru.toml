@@ -2053,6 +2053,27 @@ other = "Возвращён"
 ["bot.ord.st_manual_review"]
 other = "Требует проверки"
 
+["bot.ord.tickets_amount"]
+other = "Билеты {{.Amount}}"
+
+["bot.ord.goods_head"]
+other = "\n\n🛍 <b>Товары</b>"
+
+["bot.ord.goods_order"]
+other = "Заказ магазина №{{.Num}}{{.Status}}"
+
+["bot.ord.goods_line"]
+other = "• {{.Title}} × {{.Qty}} · {{.Amount}}"
+
+["bot.ord.goods_pickup"]
+other = "Получение: {{.Text}}"
+
+["bot.ord.goods_refunded"]
+other = "Возвращено за товары: {{.Amount}}"
+
+["bot.ord.goods_totals"]
+other = "\n\nБилеты: {{.Tickets}}\nТовары: {{.Goods}}\n<b>Всего по покупке: {{.Total}}</b>"
+
 ["bot.ord.card_head"]
 other = "<b>Заказ №{{.Num}}</b>\n{{.Chip}} {{.Status}} · {{.Amount}} · {{.When}}"
 
