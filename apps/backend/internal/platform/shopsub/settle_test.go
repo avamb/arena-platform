@@ -98,6 +98,11 @@ func TestCreditRefusal(t *testing.T) {
 	if why := CreditRefusal(charge, gen.ShopSubscriptionCycleRow{State: CycleUnpaid}, active, false); why != "" {
 		t.Fatalf("an unpaid cycle may be credited: %s", why)
 	}
+	for _, st := range []string{CycleScheduled, CycleBlocked} {
+		if why := CreditRefusal(charge, gen.ShopSubscriptionCycleRow{State: st}, active, false); why != "" {
+			t.Fatalf("a %s cycle the late success left alone may be credited: %s", st, why)
+		}
+	}
 	if why := CreditRefusal(charge, review, gen.ShopSubscriptionRow{Status: StatusCancelled, CancelNoticeAt: &after}, false); why != "" {
 		t.Fatalf("a charge permitted before the cancellation may be credited: %s", why)
 	}
