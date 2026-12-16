@@ -59,11 +59,14 @@ const (
 	// capMetaLogin: META_OAUTH_REDIRECT_URL (only the api runs the Meta login
 	// and its code exchange; the worker never needs it).
 	capMetaLogin
+	// capShopSubscription: SHOP_CARD_TOKEN_ENC_KEY / SHOP_SUBSCRIPTION_LINK_KEY
+	// (spec 73 §3.3, §8.2; api and worker).
+	capShopSubscription
 )
 
 var roleCapabilities = map[Role][]capability{
-	RoleAPI:     {capJWT, capEdge, capMedia, capPublicURL, capMeta, capMetaLogin},
-	RoleWorker:  {capMail, capOutbox, capMedia, capPublicURL, capVenueGen, capMeta},
+	RoleAPI:     {capJWT, capEdge, capMedia, capPublicURL, capMeta, capMetaLogin, capShopSubscription},
+	RoleWorker:  {capMail, capOutbox, capMedia, capPublicURL, capVenueGen, capMeta, capShopSubscription},
 	RoleBot:     {capJWT, capEventsBot},
 	RoleMigrate: nil,
 }
@@ -159,6 +162,11 @@ var roleSecrets = []roleSecret{
 	// (spec 66 section 4.5).
 	{"META_APP_SECRET", []Role{RoleAPI, RoleWorker}, func(c *Config) string { return c.MetaAppSecret }},
 	{"META_TOKEN_ENC_KEY", []Role{RoleAPI, RoleWorker}, func(c *Config) string { return c.MetaTokenEncKey }},
+	// The shop subscription keys (spec 73 §3.3, §8.2): arena-api saves a card
+	// from a Capture Token webhook and checks links, arena-worker saves the
+	// card of a first payment and signs the links of the letters.
+	{"SHOP_CARD_TOKEN_ENC_KEY", []Role{RoleAPI, RoleWorker}, func(c *Config) string { return c.ShopCardTokenEncKey }},
+	{"SHOP_SUBSCRIPTION_LINK_KEY", []Role{RoleAPI, RoleWorker}, func(c *Config) string { return c.ShopSubscriptionLinkKey }},
 	// Only arena-api hashes the visitor of a seat hold (spec 67 section 6.1).
 	{"HOLD_VISITOR_KEY", []Role{RoleAPI}, func(c *Config) string { return c.HoldVisitorKey }},
 	// Only arena-api answers Meta's webhook verification.

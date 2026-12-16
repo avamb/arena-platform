@@ -17,6 +17,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 // publicSettingsJSON is what the storefront needs of the shop settings.
@@ -331,22 +332,8 @@ func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf 
 		return
 	}
 
-	req := hfeed.HostedCheckoutRequest{
-		OrgID:         o.OrgID,
-		ChannelID:     channelID,
-		ShopOrderID:   &o.ID,
-		CheckoutToken: o.OrderToken,
-		Amount:        o.Total,
-		Currency:      o.Currency,
-		ProductName:   paymentDescription(h.o.Bundle, locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number)),
-		Lines:         receiptLines(h.o.Bundle, locale, receiptSeller(sf.Settings.ShopName, sf.Org.Name), int64(o.Number), o.Total, o.ShippingFee),
-		BuyerEmail:    o.BuyerEmail,
-		BuyerName:     o.BuyerName,
-		BuyerPhone:    o.BuyerPhone,
-		ReturnURL:     returnBase,
-		ExpiresAtUnix: o.ExpiresAt.Add(-h.o.Grace).Unix(),
-		BuyerLocale:   strings.TrimSpace(locale),
-	}
+	req := h.orderPaymentRequest(receiptSeller(sf.Settings.ShopName, sf.Org.Name), channelID, returnBase, locale, o)
+	req.ExpiresAtUnix = o.ExpiresAt.Add(-h.o.Grace).Unix()
 	var recorded gen.PaymentIntentRow
 	if o.Origin == "ticket_topup" {
 		req.RecordAttempt = func(ctx context.Context, attempt hfeed.PaymentAttempt) error {
@@ -393,6 +380,76 @@ func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf 
 	h.o.Logger.Info("shop checkout: hosted payment started",
 		slog.String("order_id", o.ID.String()), slog.Int64("total", o.Total), slog.String("currency", o.Currency))
 	httputil.WriteJSON(w, http.StatusCreated, checkoutAnswer(o, res.RedirectURL))
+}
+
+// orderPaymentRequest is the hosted payment of a shop order: the one request
+// shape the storefront checkout and a subscription's payment link share.
+func (h *Handler) orderPaymentRequest(seller string, channelID uuid.UUID, returnBase, locale string, o gen.ShopOrderRow) hfeed.HostedCheckoutRequest {
+	return hfeed.HostedCheckoutRequest{
+		OrgID:         o.OrgID,
+		ChannelID:     channelID,
+		ShopOrderID:   &o.ID,
+		CheckoutToken: o.OrderToken,
+		Amount:        o.Total,
+		Currency:      o.Currency,
+		ProductName:   paymentDescription(h.o.Bundle, locale, seller, int64(o.Number)),
+		Lines:         receiptLines(h.o.Bundle, locale, seller, int64(o.Number), o.Total, o.ShippingFee),
+		BuyerEmail:    o.BuyerEmail,
+		BuyerName:     o.BuyerName,
+		BuyerPhone:    o.BuyerPhone,
+		ReturnURL:     returnBase,
+		BuyerLocale:   strings.TrimSpace(locale),
+	}
+}
+
+// SubscriptionLinks is the payment-page starter of shop subscriptions
+// (shopsub.LinkStarter, spec 73 §6.1): the page of a cycle's attempt is built
+// exactly like a storefront payment (the same starter, return policy and
+// receipt lines), filed under the attempt's own id, with the card form only,
+// and only on the provider the attempt was recorded for.
+func (h *Handler) SubscriptionLinks() shopsub.LinkStarter { return subscriptionLinks{h: h} }
+
+type subscriptionLinks struct{ h *Handler }
+
+// PrepareLink picks the shop's payment channel with the storefront's own
+// pre-flight (configuration only, no provider call).
+func (l subscriptionLinks) PrepareLink(ctx context.Context, orgID uuid.UUID) (shopsub.LinkChannel, error) {
+	st, err := l.h.o.Service.GetSettings(ctx, orgID)
+	if err != nil {
+		return shopsub.LinkChannel{}, err
+	}
+	id, err := l.h.paymentChannel(ctx, shop.Storefront{Org: gen.OrganizationRow{ID: orgID}, Settings: st})
+	if err != nil {
+		return shopsub.LinkChannel{}, err
+	}
+	return shopsub.LinkChannel{ChannelID: id}, nil
+}
+
+// StartLinkPage asks the provider for the page of one attempt.
+func (l subscriptionLinks) StartLinkPage(ctx context.Context, req shopsub.LinkPageRequest) (shopsub.LinkPage, error) {
+	if l.h.o.Payments == nil {
+		return shopsub.LinkPage{}, shopsub.ErrPaymentPageUnavailable
+	}
+	st, err := l.h.o.Service.GetSettings(ctx, req.OrgID)
+	if err != nil {
+		return shopsub.LinkPage{}, err
+	}
+	returnBase, err := l.h.o.ReturnPolicy.Resolve(req.ReturnURL)
+	if err != nil {
+		return shopsub.LinkPage{}, err
+	}
+	hreq := l.h.orderPaymentRequest(receiptSeller(st.ShopName, req.OrgName), req.ChannelID, returnBase, req.Locale, req.Order)
+	hreq.Reference = req.Reference
+	hreq.HideWallets = true
+	hreq.ExpectProvider = shopsub.CardProvider
+	if !req.ExpiresAt.IsZero() {
+		hreq.ExpiresAtUnix = req.ExpiresAt.Unix()
+	}
+	res, err := l.h.o.Payments.StartHostedCheckout(ctx, hreq)
+	if err != nil {
+		return shopsub.LinkPage{}, err
+	}
+	return shopsub.LinkPage{URL: res.RedirectURL, Provider: res.Provider, Reference: res.SessionID}, nil
 }
 
 // captchaSiteKey is what the catalog publishes: the site key while the

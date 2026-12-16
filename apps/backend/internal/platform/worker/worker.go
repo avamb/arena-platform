@@ -690,7 +690,7 @@ func (w *Worker) execute(ctx context.Context, job *Job) bool {
 	// where a long-running but legitimate handler gets cancelled mid-way
 	// and produces a confusing duplicate-retry pattern.
 	start := time.Now()
-	handlerErr := safeHandler(ctx, handler, job.Payload)
+	handlerErr := safeHandler(withJobAttempt(ctx, job), handler, job.Payload)
 	dur := time.Since(start)
 
 	if handlerErr != nil {
@@ -721,6 +721,37 @@ func (w *Worker) execute(ctx context.Context, job *Job) bool {
 		"duration", dur.String(),
 	)
 	return true
+}
+
+// jobAttemptKey carries the attempt of the running job in its context.
+type jobAttemptKey struct{}
+
+type jobAttempt struct{ attempt, max int }
+
+func withJobAttempt(ctx context.Context, job *Job) context.Context {
+	return ContextWithAttempt(ctx, job.Attempts, job.MaxAttempts)
+}
+
+// ContextWithAttempt is the context a handler gets for attempt (1-based) of
+// maxAttempts; the worker sets it for every run, tests call it directly.
+func ContextWithAttempt(ctx context.Context, attempt, maxAttempts int) context.Context {
+	return context.WithValue(ctx, jobAttemptKey{}, jobAttempt{attempt: attempt, max: maxAttempts})
+}
+
+// AttemptFromContext reports the attempt number (1-based) and max_attempts of
+// the job a handler runs for; ok is false outside a worker run (a direct call
+// in a test).
+func AttemptFromContext(ctx context.Context) (attempt, maxAttempts int, ok bool) {
+	a, ok := ctx.Value(jobAttemptKey{}).(jobAttempt)
+	return a.attempt, a.max, ok
+}
+
+// IsLastAttempt reports whether a failure of this run sends the job to the
+// dead letter: a handler that has a fallback for "the work cannot be done"
+// takes it now instead of failing.
+func IsLastAttempt(ctx context.Context) bool {
+	a, m, ok := AttemptFromContext(ctx)
+	return ok && m > 0 && a >= m
 }
 
 // safeHandler isolates a panicking handler so it cannot bring down the

@@ -21,6 +21,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 // ShopPayments performs shop settlement on the webhook transaction.
@@ -213,6 +214,20 @@ func (h *Handler) WithShopPayments(s ShopPayments) *Handler {
 func (h *Handler) applyShopPayment(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID, updated gen.PaymentIntentRow, req webhookPaymentIntentRequest) (bool, error) {
 	if h.shopPayments == nil || updated.CheckoutSessionID != nil {
 		return false, nil
+	}
+	// The payment of a shop subscription attempt (origin 'subscription') is
+	// decided by the subscription core, never by the shop's own fulfilment
+	// (spec 73 §5.5). It runs on the same transaction, after the intent.
+	// Only the routing unit tests call this without a transaction.
+	if tx != nil {
+		meta := map[string]any{
+			"payment_intent_id":   paymentIntentID.String(),
+			"provider_payment_id": req.ProviderPaymentID,
+			"event_type":          req.EventType,
+		}
+		if handled, err := shopsub.ApplyLinkPaymentTx(ctx, tx, h.shopPayments, updated, req.ConfigID, meta); handled || err != nil {
+			return handled, err
+		}
 	}
 	switch updated.State {
 	case "succeeded":

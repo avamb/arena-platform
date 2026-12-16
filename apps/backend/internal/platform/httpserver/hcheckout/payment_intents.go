@@ -728,6 +728,10 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 // webhookPaymentIntentRequest is the normalized body for POST /v1/payment-intents/webhook.
 // Real deployments should verify provider-specific HMAC/signature before parsing.
 type webhookPaymentIntentRequest struct {
+	// ConfigID is the payment configuration whose route verified the event
+	// (per-config route only; never read from a body). A shop subscription
+	// reads the saved card with it (spec 73 §8.1).
+	ConfigID *uuid.UUID `json:"-"`
 	// ProviderPaymentID identifies the payment intent at the provider side.
 	ProviderPaymentID string `json:"provider_payment_id"`
 	// EventType is the provider event type string
@@ -1277,6 +1281,9 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 // A crash before the commit leaves no idempotency row; provider redelivery
 // processes the event from scratch (step 3 of feature #363 acceptance criteria).
 func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (ApplyResult, error) {
+	if plan.cardSaved {
+		return h.applyCardSavedTx(ctx, tx, plan)
+	}
 	route, req, pi := plan.route, plan.req, plan.pi
 	currentState, targetState := plan.currentState, plan.targetState
 	paidEvent, parkCheckout := plan.paidEvent, plan.parkCheckout
@@ -1432,6 +1439,7 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 	// merchandise shop order (spec 47 section 3). The shop's writes run on
 	// THIS transaction, so the order is paid exactly when the intent is;
 	// a failure answers 500 and the provider redelivers.
+	req.ConfigID = route.ConfigID
 	shopOrderHandled, shopErr := h.applyShopPayment(ctx, tx, pi.ID, updated, req)
 	if shopErr != nil {
 		h.logger.Error("webhook: shop order update failed; rolling back so the provider redelivers",

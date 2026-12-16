@@ -635,6 +635,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// unpaid shop order whose hold passed expires and its goods go back on
 	// sale (spec 47, migration 0172).
 	registerShopSweepHandler(reg, pool, logger)
+	// shop_subscription.capture_card saves the card of a paid first payment of
+	// a shop subscription (spec 73 §8.1, stage S2); it never charges a card.
+	registerShopSubscriptionHandlers(reg, pool, cfg, logger)
 
 	// reservation.expire_sweep releases the inventory (held session_seats /
 	// ga_unit rows plus the inventory_ledger.capacity_held counter) behind a

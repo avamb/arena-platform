@@ -1053,12 +1053,17 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 - **DON'T TOUCH:** билетный путь, `applyLinkedShopTx`, ветки `shop` и `ticket_topup`.
 - **DONE WHEN:**
   - `go.exe test -v ./apps/backend/internal/platform/shopsub/... ./apps/backend/tests/staticanalysis/...` — зелёный, включая `TestNoAllPayTokenOutsideAllowedFiles`;
-  - `GOINT -run 'Subscribe|CaptureCard|PayLink|ShopAllPay|ShopCheckout' ./apps/backend/internal/platform/shopsub/... ./apps/backend/internal/platform/httpserver/...` — `--- PASS` для:
+  - `GOINT -run 'Subscribe|CaptureCard|CaptureWebhook|GetToken|PayLink|ShopAllPay|ShopCheckout' ./apps/backend/internal/platform/shopsub/... ./apps/backend/internal/platform/httpserver/...` — `--- PASS` для:
     - `TestShopSub_SubscribeActivatesAndSavesCard`;
     - `TestShopSub_SubscribeSameKeyReturnsSame`;
     - `TestShopSub_GetTokenFailsLinkMode`;
     - `TestShopSub_PayLinkLostAnswerReusesOrderID`;
     - `TestShopSub_CaptureWebhookBeforeIntentLookup`;
+    - `TestShopSub_CaptureCardLastAttemptSwitchesToLink`;
+    - `TestShopSub_SubscribeManualReviewThenPaid`;
+    - `TestShopSub_SubscribeManualReviewThenFailed`;
+    - `TestShopSub_SubscribeReplayPaidInReview`;
+    - `TestShopSub_SubscribeExpiredLinkNotReturned`;
     - `TestShopAllPay_CheckoutCallbackAndPartialRefund` (без изменений);
   - `LINT` — без замечаний.
 
