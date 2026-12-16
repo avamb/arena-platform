@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -347,6 +348,9 @@ func TestSubscriptionOrg_CreditScheduledOrBlockedMonth(t *testing.T) {
 			if got.Status != shopsub.StatusActive || got.NextChargeAt == nil {
 				t.Fatalf("subscription after credit: %s next %v, want active with a next charge", got.Status, got.NextChargeAt)
 			}
+			if got.NextChargeAt.Before(time.Now().Add(shopsub.CreditNextChargeLead - time.Minute)) {
+				t.Fatalf("next charge %v is closer than the lead %v", got.NextChargeAt, shopsub.CreditNextChargeLead)
+			}
 			var letters int
 			if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1
 			    AND payload->>'subscription_id' = $2 AND payload->>'event_id' = $3
@@ -410,5 +414,28 @@ func TestSubscriptionOrg_ResumeKeepsTheSubscribersConsent(t *testing.T) {
 	}
 	if reason != "called and asked to continue" {
 		t.Fatalf("resumed entry reason %q", reason)
+	}
+}
+
+func TestSubscriptionOrg_CreditKeepsStatusWhileAnotherMonthIsBeingPaid(t *testing.T) {
+	f := newSubPublicFixture(t)
+	sub := f.start("credit-busy-" + uuid.NewString()[:8] + "@example.test")
+	charge := f.lateCharge(sub)
+	// Another month waits for its retry.
+	f.exec(`INSERT INTO shop_subscription_cycles (subscription_id, cycle_no, period_month, charge_at, state)
+	        VALUES ($1, 2, (date_trunc('month', now()) + interval '1 month')::date, now() - interval '1 day', 'dunning')`, sub.ID)
+	before := f.reload(sub.ID)
+	code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscription-charges/"+charge.ID.String()+"/resolve"),
+		f.ownerA, `{"decision":"credit","reason":"the money is ours"}`, 0)
+	if code != http.StatusOK {
+		t.Fatalf("credit: %d %v", code, body)
+	}
+	got := f.reload(sub.ID)
+	if got.Status != before.Status || got.LifecycleNo != before.LifecycleNo {
+		t.Fatalf("status moved to %s with another month in dunning (was %s)", got.Status, before.Status)
+	}
+	cycle, err := f.q.GetShopSubscriptionCycle(context.Background(), charge.CycleID, sub.ID)
+	if err != nil || cycle.State != shopsub.CyclePaid {
+		t.Fatalf("the credited month: %v %v", cycle.State, err)
 	}
 }

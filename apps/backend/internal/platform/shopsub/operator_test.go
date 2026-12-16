@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
@@ -93,10 +95,68 @@ func TestDunningDecision_OperatorRetryBringsTheRetryForward(t *testing.T) {
 }
 
 func TestCreditMovesSubscription(t *testing.T) {
+	credited, other := uuid.New(), uuid.New()
+	charge := gen.ShopSubscriptionChargeRow{LifecycleNo: 2}
+	sub := gen.ShopSubscriptionRow{Status: StatusPastDue, LifecycleNo: 2}
+	quiet := []gen.ShopSubscriptionCycleRow{{ID: credited, State: CycleReview}, {ID: other, State: CycleScheduled}}
+	if !CreditMovesSubscription(charge, sub, credited, quiet) {
+		t.Fatal("a current-lifecycle credit with no other month being paid moves the subscription")
+	}
 	for st, want := range map[string]bool{StatusPendingPayment: true, StatusActive: true, StatusPastDue: true,
 		StatusPaused: false, StatusCancelled: false, StatusEnded: false} {
-		if got := CreditMovesSubscription(st); got != want {
+		s := sub
+		s.Status = st
+		if got := CreditMovesSubscription(charge, s, credited, quiet); got != want {
 			t.Errorf("%s: got %v, want %v", st, got, want)
 		}
+	}
+	old := charge
+	old.LifecycleNo = 1
+	if CreditMovesSubscription(old, sub, credited, quiet) {
+		t.Error("an attempt of an earlier lifecycle must not move the subscription")
+	}
+	for _, st := range []string{CycleDunning, CycleLinkOpen, CycleCharging} {
+		busy := []gen.ShopSubscriptionCycleRow{{ID: credited, State: CycleReview}, {ID: other, State: st}}
+		if CreditMovesSubscription(charge, sub, credited, busy) {
+			t.Errorf("another month in %s: past_due must stay", st)
+		}
+	}
+}
+
+func TestCreditSchedule_NeverInThePastNoBurst(t *testing.T) {
+	loc, _ := LoadLocation("Asia/Jerusalem")
+	now := time.Date(2027, 6, 20, 12, 0, 0, 0, loc)
+	floor := now.Add(CreditNextChargeLead)
+	credited := uuid.New()
+	may, jun := uuid.New(), uuid.New()
+	cycles := []gen.ShopSubscriptionCycleRow{
+		{ID: credited, State: CycleReview, ChargeAt: time.Date(2027, 4, 10, 10, 0, 0, 0, loc)},
+		{ID: jun, State: CycleScheduled, ChargeAt: time.Date(2027, 6, 10, 10, 0, 0, 0, loc)},
+		{ID: may, State: CycleScheduled, ChargeAt: time.Date(2027, 5, 10, 10, 0, 0, 0, loc)},
+	}
+	moved, next := CreditSchedule(cycles, credited, floor, 10, 10, loc)
+	if len(moved) != 2 {
+		t.Fatalf("moved %v, want both overdue months", moved)
+	}
+	if !moved[may].After(floor) || !moved[jun].After(moved[may]) {
+		t.Fatalf("overdue months must start after the floor, oldest first: may %v jun %v", moved[may], moved[jun])
+	}
+	if gap := moved[jun].Sub(moved[may]); gap < 27*24*time.Hour {
+		t.Fatalf("two overdue months a month apart, got %v", gap)
+	}
+	if next.Before(floor) || !next.Equal(moved[may]) {
+		t.Fatalf("next %v, want the first moved month %v (not before %v)", next, moved[may], floor)
+	}
+	// Nothing open: the next anchor time after the floor.
+	_, next = CreditSchedule(cycles[:1], credited, floor, 10, 10, loc)
+	if !next.After(floor) || next.Day() != 10 {
+		t.Fatalf("next without open months: %v", next)
+	}
+	// A month already ahead of the floor keeps its time.
+	ahead := []gen.ShopSubscriptionCycleRow{{ID: credited, State: CycleReview},
+		{ID: jun, State: CycleScheduled, ChargeAt: floor.Add(48 * time.Hour)}}
+	moved, next = CreditSchedule(ahead, credited, floor, 10, 10, loc)
+	if len(moved) != 0 || !next.Equal(ahead[1].ChargeAt) {
+		t.Fatalf("a month ahead must stay: moved %v next %v", moved, next)
 	}
 }
