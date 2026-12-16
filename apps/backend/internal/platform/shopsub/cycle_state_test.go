@@ -33,6 +33,8 @@ var specCycleTable = []CycleTransition{
 	{CycleLinkOpen, CycleCancelled, ""},
 	// S5 review: a resume's "pay now" reopens the month left unpaid.
 	{CycleUnpaid, CycleScheduled, ""},
+	// S8a: late money credited to a month left scheduled or blocked.
+	{CycleScheduled, CyclePaid, ""}, {CycleBlocked, CyclePaid, ""},
 }
 
 func TestCycleTransitions_TableIsComplete(t *testing.T) {

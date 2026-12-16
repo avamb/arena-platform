@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -130,6 +131,20 @@ type LateResolution struct {
 // lateRefundKey is the idempotency key of a late payment's refund.
 func lateRefundKey(chargeID uuid.UUID) string { return "sub_late:" + chargeID.String() }
 
+// lateRefundRetryKey is the key of the n-th refund of a late payment (n >= 2),
+// made after the one before it ended without moving money.
+func lateRefundRetryKey(chargeID uuid.UUID, n int) string {
+	return lateRefundKey(chargeID) + ":" + strconv.Itoa(n)
+}
+
+// LateRefundRetryable tells whether a late payment's refund ended without
+// moving any money (the provider refused it, or it was rejected, and it
+// carries no provider refund id), so a new refund may be made: one the
+// provider accepted, or whose outcome is not known, is never made again.
+func LateRefundRetryable(r gen.ShopLateRefundRow) bool {
+	return (r.State == refunds.StateFailed || r.State == "rejected") && r.ProviderRefundID == nil
+}
+
 // ResolveLateCharge applies an operator's decision on a late payment (spec 73
 // §5.5) in ONE transaction, in the lock order of §5.1 starting with the
 // payment's refund lock: the payment intent, the subscription, the cycle, the
@@ -197,14 +212,22 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 			return err
 		}
 		key := lateRefundKey(charge.ID)
-		prior, perr := q.GetShopRefundByKey(ctx, ref.OrgID, key)
-		if perr != nil && !isNoRows(perr) {
-			return perr
+		chain, err := q.ListShopLateRefunds(ctx, ref.OrgID, key)
+		if err != nil {
+			return err
 		}
-		refunded := perr == nil
+		refunded := len(chain) > 0
+		retryOf := uuid.Nil
 		if req.Decision == LateRefund && refunded {
-			refundID, res.Replayed = prior.ID, true
-			return nil
+			last := chain[len(chain)-1]
+			if !LateRefundRetryable(last) {
+				refundID, res.Replayed = last.ID, true
+				return nil
+			}
+			// The last refund moved no money and ended: a new one is made
+			// under the next key of the chain (S8a: a failed late refund
+			// otherwise had no way out).
+			key, retryOf = lateRefundRetryKey(charge.ID, len(chain)+1), last.ID
 		}
 		if charge.State != ChargeLateSuccess {
 			e := *ErrNotLateCharge
@@ -254,10 +277,14 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 					return err
 				}
 			}
-			return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: map[string]any{
+			data := map[string]any{
 				"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "decision": LateRefund,
 				"refund_id": r.RefundID.String(), "amount_minor": r.Amount, "currency": r.Currency, "note": req.Reason,
-			}})
+			}
+			if retryOf != uuid.Nil {
+				data["retry_of_refund_id"] = retryOf.String()
+			}
+			return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: data})
 		}
 		paid, order, err := s.o.Shop.PayReviewedSubscriptionOrderTx(ctx, tx, charge.ShopOrderID, ref.OrgID, map[string]any{
 			"subscription_charge_id": charge.ID.String(), "resolved_by": actor.ID,
@@ -268,6 +295,8 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 		if !paid {
 			return ErrCreditOutOfStock
 		}
+		// A scheduled or blocked month (the late success left it there) is
+		// paid straight away; an unpaid one goes through review.
 		if cycle.State == CycleUnpaid {
 			if cycle, err = SetCycleStateTx(ctx, tx, cycle, CycleReview, "", actor); err != nil {
 				return err
@@ -406,7 +435,9 @@ func CreditRefusal(charge gen.ShopSubscriptionChargeRow, cycle gen.ShopSubscript
 	switch {
 	case refunded:
 		return "refund_decided"
-	case cycle.State != CycleReview && cycle.State != CycleUnpaid:
+	case cycle.State != CycleReview && cycle.State != CycleUnpaid && cycle.State != CycleScheduled && cycle.State != CycleBlocked:
+		// scheduled / blocked: a late success leaves a month there when it
+		// cannot go to review (S8a); the money may still pay it.
 		return "cycle_not_in_review"
 	case cycle.CreditedChargeID != nil:
 		return "cycle_already_paid"

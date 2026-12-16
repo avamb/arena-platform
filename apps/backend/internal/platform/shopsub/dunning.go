@@ -76,7 +76,11 @@ type DunningFacts struct {
 	// FallbackToActive: the last refusal killed the new (pending) card and
 	// the old active card is still there; the retries go to it.
 	FallbackToActive bool
-	Now              time.Time
+	// OperatorRetryAt is when an operator last asked to retry the month now
+	// (RequestRetry, spec 73 §9); a request newer than the last attempt
+	// brings a same-card retry forward to Now.
+	OperatorRetryAt time.Time
+	Now             time.Time
 }
 
 // DunningStep is the next step of a month: Kind and, for a retry, when.
@@ -178,6 +182,9 @@ func DunningDecision(f DunningFacts) DunningStep {
 		return retry("pending_card_invalid", f.Now)
 	}
 	if RetryableRefusal(*last) {
+		if f.OperatorRetryAt.After(finishedAt(*last)) {
+			return retry("operator_retry", f.Now)
+		}
 		return retry("retryable_refusal", scheduled)
 	}
 	return link("card_refused")
@@ -300,6 +307,11 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 		}
 		facts := DunningFacts{CycleState: cycle.State, ChargeAt: cycle.ChargeAt, PaymentMode: sub.PaymentMode,
 			Attempts: current, RetryDays: plan.RetryDays, Now: now}
+		if at, err := q.LatestShopSubscriptionCycleEventAt(ctx, sub.ID, EventOperatorRetry, cycle.ID); err != nil {
+			return err
+		} else if at != nil {
+			facts.OperatorRetryAt = *at
+		}
 		if blockedNoCard {
 			facts.CycleState = CycleBlocked
 		}

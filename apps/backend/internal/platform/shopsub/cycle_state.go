@@ -109,6 +109,12 @@ var cycleTransitions = []CycleTransition{
 	// (spec 73 §6.4; stage S5 review): the one cycle of the month is charged
 	// again instead of a second one.
 	{From: CycleUnpaid, To: CycleScheduled},
+	// Late money an operator counts for a month that the late success left
+	// where it was (spec 73 §5.5, stage S8a): a month sent back to scheduled
+	// after its attempt was not sent, or a blocked month, never reaches
+	// review, so ResolveLateCharge pays it from there.
+	{From: CycleScheduled, To: CyclePaid},
+	{From: CycleBlocked, To: CyclePaid},
 }
 
 // CycleTransitions returns a copy of the cycle table (tests, documentation).
