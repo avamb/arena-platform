@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -318,8 +319,10 @@ func (w *Sweeper) readBackAndApply(ctx context.Context, ref gen.ShopSubscription
 // applyDecline applies a refusal from the charge's own answer.
 func (w *Sweeper) applyDecline(ctx context.Context, ref gen.ShopSubscriptionChargeRef, mod TokenModule, res payments.TokenChargeResult) error {
 	out := tokenOutcome{ChargeID: ref.ChargeID, Action: res.Action, Detail: res.Detail}
-	if res.ErrorCode != 0 {
-		ec := int32(res.ErrorCode) //nolint:gosec // provider error codes are small
+	// The code is parsed from the provider answer: one outside int32 is not
+	// stored rather than truncated.
+	if res.ErrorCode != 0 && res.ErrorCode >= math.MinInt32 && res.ErrorCode <= math.MaxInt32 {
+		ec := int32(res.ErrorCode) //nolint:gosec // bounded just above
 		out.Decline.ErrorCode = &ec
 	}
 	if res.DeclineCode != "" {
