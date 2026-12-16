@@ -96,7 +96,11 @@ func TestShopSub_CreditReadsBackFirst(t *testing.T) {
 	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
 	ref, cy := c.latePaid()
 	req := ResolveLateChargeRequest{OrgID: c.org, ChargeID: ref.ChargeID, Decision: LateCredit, Actor: Actor{Type: ActorOperator, ID: "op"}}
-	c.stub.Enqueue("paymentstatus", allpaytest.Status(ref.ChargeID.String(), 4, major(c.orderOf(ref.ChargeID).Total), allpaytest.StatusOptions{TestMode: "1"}))
+	// Status 4 (partly refunded) carries the refunded amount; without it the
+	// adapter cannot read the answer and the credit is refused as a failed
+	// read-back (checked below).
+	c.stub.Enqueue("paymentstatus", allpaytest.Status(ref.ChargeID.String(), 4, major(c.orderOf(ref.ChargeID).Total),
+		allpaytest.StatusOptions{TestMode: "1", Refunded: "1.00"}))
 	if _, err := c.svc.ResolveLateCharge(context.Background(), req); !errors.Is(err, ErrCreditRefundedAtProvider) {
 		t.Fatalf("refunded at the provider: %v", err)
 	}

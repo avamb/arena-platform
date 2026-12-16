@@ -106,8 +106,13 @@ func (e *payEnv) cleanupPayments() {
 	ctx := context.Background()
 	orders := `(SELECT id::text FROM shop_orders WHERE org_id = $1)`
 	for _, sql := range []string{
-		`DELETE FROM worker_jobs WHERE payload->>'org_id' = $1::text OR payload->>'order_id' IN ` + orders,
+		// $1 is a uuid everywhere (the orders subquery fixes its type), so
+		// the text comparison casts it explicitly.
+		`DELETE FROM worker_jobs WHERE payload->>'org_id' = CAST($1::uuid AS text) OR payload->>'order_id' IN ` + orders,
 		`DELETE FROM outbox_events WHERE aggregate_id IN ` + orders,
+		// A paid cycle names the attempt that paid it.
+		`UPDATE shop_subscription_cycles SET credited_charge_id = NULL WHERE credited_charge_id IS NOT NULL
+		   AND subscription_id IN (SELECT id FROM shop_subscriptions WHERE org_id = $1)`,
 		`DELETE FROM shop_subscription_charges WHERE cycle_id IN (SELECT c.id FROM shop_subscription_cycles c
 		   JOIN shop_subscriptions s ON s.id = c.subscription_id WHERE s.org_id = $1)`,
 		`DELETE FROM shop_subscription_cards WHERE org_id = $1`,
