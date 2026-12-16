@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -81,7 +82,6 @@ func (s *Service) stop(ctx context.Context, orgID, subscriptionID uuid.UUID, ch 
 		}
 		err = txretry.Do(ctx, txretry.DefaultAttempts, func() error {
 			res = CancelResult{}
-			ch.Now = s.o.Now()
 			return s.inTx(ctx, func(tx pgx.Tx) error {
 				return stopTx(ctx, tx, s, orgID, subscriptionID, pre, ch, &res)
 			})
@@ -111,6 +111,18 @@ func stopTx(ctx context.Context, tx pgx.Tx, s *Service, orgID, subscriptionID uu
 	}
 	sub, err := lockSubscription(ctx, q, subscriptionID, orgID)
 	if err != nil {
+		return err
+	}
+	// The stop is dated by the database clock, read under the subscription's
+	// lock — the clock and the moment a permit's dispatched_at (now() of the
+	// permit's own transaction, which holds the same lock) come from. A permit
+	// committed before this stop is therefore always dated strictly before
+	// the buyer's notice and its payment ships (spec 73 §5.5, О-3). An
+	// application clock read before the lock was both the wrong clock (a
+	// database host a few seconds ahead turned every such payment into a late
+	// one for the operator) and the wrong moment (a stop waiting on the lock
+	// was dated before the permit it lost the race to).
+	if ch.Now, err = databaseNow(ctx, tx); err != nil {
 		return err
 	}
 	next, err := TransitionTx(ctx, tx, sub, ch)
@@ -234,4 +246,14 @@ func withdrawPreparedTx(ctx context.Context, tx pgx.Tx, s *Service, sub gen.Shop
 	}
 	_, err := SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", actor)
 	return err
+}
+
+// databaseNow reads the database clock at this moment of the transaction
+// (clock_timestamp, not the transaction's start).
+func databaseNow(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("shopsub: read the database clock: %w", err)
+	}
+	return now, nil
 }
