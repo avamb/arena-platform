@@ -13151,6 +13151,36 @@ type MyTicketsGeneralLinkRequest struct {
 	TurnstileToken string `json:"turnstile_token"`
 }
 
+// MyTicketsGoodsItem One product line.
+type MyTicketsGoodsItem struct {
+	// Qty Quantity bought.
+	Qty int `json:"qty"`
+
+	// Title Product name, with the variant in brackets when the product has real variants.
+	Title string `json:"title"`
+
+	// Total Line total in the smallest currency unit.
+	Total int64 `json:"total"`
+}
+
+// MyTicketsGoodsOrder One paid product order of a ticket order, collected at the session.
+type MyTicketsGoodsOrder struct {
+	// Currency ISO 4217 currency code.
+	Currency string `json:"currency"`
+
+	// Items The bought products.
+	Items []MyTicketsGoodsItem `json:"items"`
+
+	// PickupLocation The organizer's pickup place; absent means the session on the ticket.
+	PickupLocation *string `json:"pickup_location,omitempty"`
+
+	// Status `paid`, `ready`, `collected`, `partially_refunded`, `refunded`, `cancelled` or `review`.
+	Status string `json:"status"`
+
+	// Total Product order total in the smallest currency unit.
+	Total int64 `json:"total"`
+}
+
 // MyTicketsLinkRequest Body of `POST /v1/public/feeds/{feed_token}/my-tickets/link`.
 type MyTicketsLinkRequest struct {
 	// Email The address that placed the orders.
@@ -13186,6 +13216,9 @@ type MyTicketsOrder struct {
 
 	// Event What the order is for.
 	Event CheckoutStatusEvent `json:"event"`
+
+	// Goods Paid product orders bought for these tickets; absent when there are none.
+	Goods *[]MyTicketsGoodsOrder `json:"goods,omitempty"`
 
 	// OrderId The order.
 	OrderId openapi_types.UUID `json:"order_id"`

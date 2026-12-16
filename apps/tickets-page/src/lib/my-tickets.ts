@@ -31,6 +31,15 @@ export interface MyTicketsTicket {
   tier_name: string | null;
 }
 
+/** A paid product order bought for the tickets. */
+export interface MyTicketsGoods {
+  status: string;
+  total: number;
+  currency: string;
+  pickup_location?: string;
+  items: { title: string; qty: number; total: number }[];
+}
+
 export interface MyTicketsOrder {
   order_id: string;
   order_number: number;
@@ -39,6 +48,7 @@ export interface MyTicketsOrder {
   shop_topup_available?: boolean;
   event: { name: string; start_at: string; timezone?: string | null; venue_name?: string | null };
   tickets: MyTicketsTicket[];
+  goods?: MyTicketsGoods[];
 }
 
 interface OrdersAnswer {
@@ -544,6 +554,7 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
       tickets.appendChild(item);
     });
     block.appendChild(tickets);
+    for (const goods of order.goods ?? []) block.appendChild(goodsBlock(goods));
     if (order.shop_topup_available) {
       const products = el('div', 'asa-mytickets__topup');
       const add = button(s.myTicketsTopUp, () => {
@@ -551,6 +562,40 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
         void openTopUp(order, products, add);
       });
       block.append(add, products);
+    }
+    return block;
+  }
+
+  function goodsBlock(goods: MyTicketsGoods): HTMLElement {
+    const money = new Intl.NumberFormat(intlLocale(opts.locale), { style: 'currency', currency: goods.currency });
+    const format = (minor: number) => money.format(minor / 100);
+    const block = el('div', 'asa-mytickets__goods');
+    block.appendChild(el('h3', '', s.myTicketsGoods));
+    const list = el('ul');
+    for (const item of goods.items) {
+      const name = el('li', '', `${item.title} × ${item.qty} · ${format(item.total)}`);
+      name.setAttribute('dir', 'auto');
+      list.appendChild(name);
+    }
+    const states: Record<string, string> = {
+      paid: s.myTicketsGoodsPaid,
+      ready: s.myTicketsGoodsReady,
+      collected: s.myTicketsGoodsCollected,
+      partially_refunded: s.myTicketsGoodsPartRefunded,
+      refunded: s.myTicketsRefunded,
+      cancelled: s.myTicketsCancelled,
+      review: s.myTicketsGoodsReview,
+    };
+    block.append(list, el('p', '', s.myTicketsTopUpTotal.replace('{amount}', format(goods.total))));
+    const state = states[goods.status];
+    if (state) block.appendChild(el('p', 'asa-mytickets__state', state));
+    // Nothing to collect once the goods are collected or the money is back.
+    if (goods.status === 'paid' || goods.status === 'ready' || goods.status === 'partially_refunded') {
+      const pickup = el('p', '', goods.pickup_location
+        ? s.myTicketsGoodsPickup.replace('{place}', () => goods.pickup_location ?? '')
+        : s.myTicketsGoodsAtSession);
+      pickup.setAttribute('dir', 'auto');
+      block.appendChild(pickup);
     }
     return block;
   }
@@ -612,7 +657,7 @@ export function mountMyTickets(container: HTMLElement, opts: MyTicketsOptions): 
       const total = el('p');
       const fields = catalog.offers.map((offer) => {
         const label = el('label', 'asa-mytickets__topup-line');
-        const name = el('span', '', [offer.product_title, offer.variant_title].filter(Boolean).join(' · '));
+        const name = el('span', '', [offer.product_title, offer.variant_title === 'Default Title' ? '' : offer.variant_title].filter(Boolean).join(' · '));
         name.dir = 'auto';
         const qty = el('input');
         qty.type = 'number';

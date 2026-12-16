@@ -151,6 +151,23 @@ const TemplateKindShopOrderDelivered = "shop_order_delivered"
 // contact. It promises no date: the bank sets the delay.
 const TemplateKindShopOrderRefunded = "shop_order_refunded"
 
+// Subscription letters use the shop_ prefix before the event kind.
+const (
+	TemplateKindShopSubCreated       = "shop_sub_created"
+	TemplateKindShopSubUpcoming      = "shop_sub_upcoming"
+	TemplateKindShopSubPaid          = "shop_sub_paid"
+	TemplateKindShopSubPaymentFailed = "shop_sub_payment_failed"
+	TemplateKindShopSubPayLink       = "shop_sub_pay_link"
+	TemplateKindShopSubCardChanged   = "shop_sub_card_changed"
+	TemplateKindShopSubCardExpiring  = "shop_sub_card_expiring"
+	TemplateKindShopSubPaused        = "shop_sub_paused"
+	TemplateKindShopSubCancelled     = "shop_sub_cancelled"
+	TemplateKindShopSubResumed       = "shop_sub_resumed"
+	TemplateKindShopSubSkipped       = "shop_sub_skipped"
+	TemplateKindShopSubBlocked       = "shop_sub_blocked"
+	TemplateKindShopSubCode          = "shop_sub_code"
+)
+
 // Shop line kinds (shop_products.kind): ShopLine.Kind carries one of them.
 const (
 	ShopKindPhysical = "physical"

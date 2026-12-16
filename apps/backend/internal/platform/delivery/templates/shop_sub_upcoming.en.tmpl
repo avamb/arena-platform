@@ -1,0 +1,39 @@
+{{define "subject"}}Upcoming subscription payment{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Upcoming subscription payment</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Upcoming subscription payment</h1>
+<p>Next payment — {{.Change.NewStart}}</p>
+{{range .Shop.Items}}<p>{{.Title}} × {{.Qty}} — {{.LineTotal}}</p>
+{{end}}
+<p>Total — {{.Shop.Total}}</p>
+<p><a href="{{.SaleNotice.URL}}">Skip this month by {{.CartReminder.HoldUntil}}</a></p>
+<p><a href="{{.Shop.StatusURL}}">Change items</a></p>
+<p><a href="{{.MyTickets.URL}}">Change address</a></p>
+<hr>
+<p>Subscription number — <bdi>{{.HumanCode}}</bdi></p>
+<p><a href="{{.Marketing.WithdrawURL}}">Cancel subscription</a></p>
+<p>Organizer — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Upcoming subscription payment
+
+Next payment — {{.Change.NewStart}}
+{{range .Shop.Items}}{{.Title}} × {{.Qty}} — {{.LineTotal}}
+{{end}}
+Total — {{.Shop.Total}}
+Skip this month by {{.CartReminder.HoldUntil}} — {{.SaleNotice.URL}}
+Change items — {{.Shop.StatusURL}}
+Change address — {{.MyTickets.URL}}
+
+Subscription number — {{.HumanCode}}
+Cancel subscription — {{.Marketing.WithdrawURL}}
+Organizer — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}

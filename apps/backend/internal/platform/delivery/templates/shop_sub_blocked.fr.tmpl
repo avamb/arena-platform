@@ -1,0 +1,29 @@
+{{define "subject"}}Vérifiez votre abonnement{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vérifiez votre abonnement</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Vérifiez votre abonnement</h1>
+<p>{{.Change.Message}}</p>
+<p><a href="{{.Shop.StatusURL}}">Gérer l’abonnement</a></p>
+<hr>
+<p>Numéro d’abonnement — <bdi>{{.HumanCode}}</bdi></p>
+<p><a href="{{.Marketing.WithdrawURL}}">Résilier l’abonnement</a></p>
+<p>Organisateur — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Vérifiez votre abonnement
+
+{{.Change.Message}}
+Gérer l’abonnement — {{.Shop.StatusURL}}
+
+Numéro d’abonnement — {{.HumanCode}}
+Résilier l’abonnement — {{.Marketing.WithdrawURL}}
+Organisateur — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}

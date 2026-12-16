@@ -3,6 +3,7 @@
   import { interpolate } from '../lib/checkout.js';
   import { getShopStepStrings } from '../lib/shopStepI18n.js';
   import { isRtlLocale } from '../utils.js';
+  import { variantLabel } from './shopCart.js';
   import type { ShopOffers } from './types.js';
 
   interface Props {
@@ -60,9 +61,10 @@
         {#if offer.description}<p>{offer.description}</p>{/if}
         {#each offer.variants as variant (variant.id)}
           {@const max = Math.min(offer.max_per_order, stock[variant.id] ?? variant.available)}
-          {@const name = `${offer.title} ${variant.title}`}
+          {@const label = variantLabel(variant.title)}
+          {@const name = [offer.title, label].filter(Boolean).join(' ')}
           <label>
-            <span>{variant.title} · {new Intl.NumberFormat(locale, { style: 'currency', currency: offers.currency }).format(variant.price_minor / 100)}</span>
+            <span>{label || offer.title} · {new Intl.NumberFormat(locale, { style: 'currency', currency: offers.currency }).format(variant.price_minor / 100)}</span>
             <input aria-label={name} type="number" min="0" {max}
               disabled={busy || locked}
               aria-invalid={(quantities[variant.id] ?? 0) > max}

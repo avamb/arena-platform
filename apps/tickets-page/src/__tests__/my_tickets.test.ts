@@ -335,3 +335,26 @@ describe('main.ts on /my-tickets', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('goods bought with the tickets', () => {
+  it('shows items without "Default Title", total, status and pickup place', async () => {
+    saveSession();
+    fetchMock.mockResolvedValueOnce(
+      ordersAnswer(1, 1, [
+        order({
+          goods: [
+            { status: 'paid', total: 1500, currency: 'EUR', pickup_location: 'Desk 2', items: [{ title: 'Badge', qty: 2, total: 1500 }] },
+          ],
+        }),
+      ]),
+    );
+    mount();
+    await vi.waitFor(() => expect(main.querySelector('.asa-mytickets__goods')).not.toBeNull());
+    const text = main.querySelector('.asa-mytickets__goods')!.textContent ?? '';
+    const s = t('ru');
+    expect(text).toContain('Badge × 2');
+    expect(text).toContain(s.myTicketsGoodsPaid);
+    expect(text).toContain(s.myTicketsGoodsPickup.replace('{place}', 'Desk 2'));
+    expect(text).toMatch(/15[,.]00/);
+  });
+});

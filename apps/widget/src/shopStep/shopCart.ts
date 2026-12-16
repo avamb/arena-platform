@@ -11,12 +11,15 @@ export function offersForSession(offers: ShopOffers | null, sessionId: string, n
   return offers && items?.length ? { ...offers, items } : null;
 }
 
+/** The variant's name; empty for the single default variant, which the buyer never sees. */
+export const variantLabel = (title: string): string => (title.trim() === 'Default Title' ? '' : title.trim());
+
 export function shopCartLines(offers: ShopOffers, items: PublicShopItem[]): ShopCartLine[] {
   return offers.items.flatMap((offer) => offer.variants.flatMap((variant) => {
     const item = items.find((item) => item.variant_id === variant.id);
     return item ? [{
       variantId: variant.id,
-      title: [offer.title, variant.title].filter(Boolean).join(' · '),
+      title: [offer.title, variantLabel(variant.title)].filter(Boolean).join(' · '),
       qty: item.qty,
       unitPrice: variant.price_minor,
     }] : [];

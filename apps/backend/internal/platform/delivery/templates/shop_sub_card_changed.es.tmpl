@@ -1,0 +1,27 @@
+{{define "subject"}}Nueva tarjeta guardada{{end}}
+
+{{define "html"}}<!DOCTYPE html>
+<html lang="es" dir="ltr">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nueva tarjeta guardada</title></head>
+<body dir="ltr" style="margin:0;background:#f2f4f5;padding:20px;font:16px/1.5 Arial,sans-serif;color:#22333d">
+<div style="max-width:520px;margin:auto;background:#fff;padding:24px;border-top:4px solid {{.Accent}}">
+<strong>{{.Branding.OrgName}}</strong>
+<h1 style="font-size:22px">Nueva tarjeta guardada</h1>
+<p>Usaremos esta tarjeta para el próximo cobro.</p>
+<hr>
+<p>Número de suscripción — <bdi>{{.HumanCode}}</bdi></p>
+<p><a href="{{.Marketing.WithdrawURL}}">Cancelar mi suscripción al producto</a></p>
+<p>Organizador — <a dir="ltr" href="{{.Contact.Mailto}}">{{.Contact.Email}}</a></p>
+{{if not .WhiteLabel}}<p><a href="https://arenasoldout.com/">ArenaSoldOut.com</a></p>{{end}}
+</div></body></html>{{end}}
+
+{{define "text"}}{{.Branding.OrgName}}
+Nueva tarjeta guardada
+
+Usaremos esta tarjeta para el próximo cobro.
+
+Número de suscripción — {{.HumanCode}}
+Cancelar mi suscripción al producto — {{.Marketing.WithdrawURL}}
+Organizador — {{.Contact.Email}}
+{{if not .WhiteLabel}}ArenaSoldOut.com{{end}}
+{{end}}

@@ -357,7 +357,7 @@ func formatMoney(minor int64, currency string) string {
 
 // buildPaymentData makes the e-mail's "Payment" block from the purchase's
 // money, or returns nil when there is nothing honest to show: no order, a free
-// or complimentary order, an order that is not paid, or a letter that does not
+// order without paid goods, a complimentary order, an order that is not paid, or a letter that does not
 // carry every ticket of the order (a resend of one ticket must not print the
 // whole order's total next to a single seat).
 //
@@ -374,7 +374,9 @@ func buildPaymentData(s gen.DeliveryPaymentSummary, tz string, ticketsInLetter i
 	if s.OrderSource != nil && *s.OrderSource == "complimentary" {
 		return nil
 	}
-	if s.Total <= 0 || int64(ticketsInLetter) != s.TicketCount {
+	// Free tickets with paid goods still get the block: the goods were charged
+	// (addGoodsToPayment drops it when they cannot be shown).
+	if s.Total < 0 || (s.Total == 0 && !s.HasPaidGoods) || int64(ticketsInLetter) != s.TicketCount {
 		return nil
 	}
 	d := &templates.PaymentData{
