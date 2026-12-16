@@ -115,21 +115,26 @@ func LetterKey(p LetterPayload) string {
 const insertLetterJob = `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
 VALUES ($1, $2::jsonb, $3, 'pending', COALESCE($4::timestamptz, now()))`
 
+// insertLetter inserts one letter job on db (no savepoint of its own).
+func insertLetter(ctx context.Context, db gen.DBTX, p LetterPayload, at *time.Time) error {
+	body, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, insertLetterJob, JobEmail, body, emailMaxAttempts, at)
+	return err
+}
+
 // queueLetterTx queues one letter on tx behind a SAVEPOINT; at, when set,
 // delays it. A failure is logged and swallowed.
 func queueLetterTx(ctx context.Context, tx pgx.Tx, p LetterPayload, at *time.Time) {
-	body, err := json.Marshal(p)
-	if err != nil {
-		slog.Default().Error("shop subscription: a letter could not be encoded", slog.String("kind", p.Kind))
-		return
-	}
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		slog.Default().Error("shop subscription: no savepoint for a letter; it is not queued",
 			slog.String("kind", p.Kind), slog.String("subscription_id", p.SubscriptionID), slog.String("error", err.Error()))
 		return
 	}
-	if _, err := sp.Exec(ctx, insertLetterJob, JobEmail, body, emailMaxAttempts, at); err != nil {
+	if err := insertLetter(ctx, sp, p, at); err != nil {
 		_ = sp.Rollback(ctx)
 		slog.Default().Error("shop subscription: a letter could not be queued; nothing else is affected",
 			slog.String("kind", p.Kind), slog.String("subscription_id", p.SubscriptionID), slog.String("error", err.Error()))
@@ -160,13 +165,18 @@ func queueStatusLettersTx(ctx context.Context, tx pgx.Tx, cur, next gen.ShopSubs
 		if reason == "unpaid" {
 			queue(EmailKindUnpaidChat)
 		}
-	case StatusCancelled:
-		queue(EmailKindCancelled)
 	case StatusActive:
 		if cur.Status == StatusPaused || cur.Status == StatusCancelled {
 			queue(EmailKindResumed)
 		}
 	}
+}
+
+// queueCancelledLetterTx queues sub_cancelled on the payments_stopped entry
+// of a cancellation, which says what happened to the payments already
+// started (spec 73 §6.2, §7).
+func queueCancelledLetterTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, eventID uuid.UUID) {
+	queueEventLetterTx(ctx, tx, sub, EmailKindCancelled, eventID)
 }
 
 // queuePaidLetterTx queues the letter of a paid cycle: sub_created for the
@@ -221,7 +231,11 @@ func queueOnceTx(ctx context.Context, tx pgx.Tx, subscriptionID uuid.UUID, p Let
 			Actor: Actor{Type: ActorSystem}, Data: d}); err != nil {
 			return false, err
 		}
-		queueLetterTx(ctx, sp, p, nil)
+		// The job and its marker commit together or not at all: a marker
+		// without a job would silence the letter for good.
+		if err := insertLetter(ctx, sp, p, nil); err != nil {
+			return false, err
+		}
 		return true, nil
 	}()
 	if err != nil {
@@ -418,9 +432,11 @@ const listExpiringCards = `SELECT c.id, c.subscription_id, s.org_id
 FROM   shop_subscription_cards c
 JOIN   shop_subscriptions s ON s.id = c.subscription_id
 WHERE  c.state = 'active' AND s.status IN ('active','past_due')
-  AND  c.card_exp ~ '^(0[1-9]|1[0-2])[0-9]{2}$'
-  AND  make_date(2000 + substr(c.card_exp, 3, 2)::int, substr(c.card_exp, 1, 2)::int, 1) + interval '1 month'
-       BETWEEN now() AND now() + $1::interval
+  AND  (CASE WHEN c.card_exp ~ '^(0[1-9]|1[0-2])[0-9]{2}$'
+             THEN make_date(2000 + substr(c.card_exp, 3, 2)::int, substr(c.card_exp, 1, 2)::int, 1) + interval '1 month'
+        END) BETWEEN now() AND now() + $1::interval
+  AND  NOT EXISTS (SELECT 1 FROM shop_subscription_cards p
+                   WHERE p.subscription_id = c.subscription_id AND p.state = 'pending')
   AND  NOT EXISTS (SELECT 1 FROM shop_subscription_events e
                    WHERE e.subscription_id = c.subscription_id AND e.kind = 'letter_queued'
                      AND e.data->>'key' = 'sub_card_expiring/' || '/' || c.id::text)
@@ -459,6 +475,13 @@ func (w *Sweeper) runCardExpiry(ctx context.Context, st *SweepStats) error {
 			}
 			if card.State != CardActive {
 				return nil
+			}
+			// A new card waits for the next charge: the expiring one is not
+			// the card that will be charged.
+			if _, err := q.GetShopSubscriptionCardInState(ctx, sub.ID, CardPending); err == nil {
+				return nil
+			} else if !isNoRows(err) {
+				return err
 			}
 			if queueOnceTx(ctx, tx, sub.ID, LetterPayload{Kind: EmailKindCardExpiring, SubscriptionID: sub.ID.String(),
 				OrgID: sub.OrgID.String(), EventID: card.ID.String()}, map[string]any{"card_exp": card.CardExp}) {

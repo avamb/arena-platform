@@ -175,6 +175,7 @@ func (f *ssubFixture) journalCount(kind string) int {
 
 func TestShopSubEmail_NoDuplicateOnReplay(t *testing.T) {
 	f := newSSubFixture(t)
+	f.exec(`UPDATE shop_subscriptions SET status = 'paused', pause_reason = 'operator', next_charge_at = NULL WHERE id = $1`, f.sub)
 	p := shopsub.LetterPayload{Kind: shopsub.EmailKindPaused, EventID: uuid.NewString()}
 	var wg sync.WaitGroup
 	errs := make(chan error, 3)
@@ -244,9 +245,9 @@ func TestShopSubEmail_ReminderSkippedWhenLinkClosed(t *testing.T) {
 func TestShopSubEmail_CancelLinkWorks(t *testing.T) {
 	f := newSSubFixture(t)
 	notice := time.Now().Add(-time.Hour).UTC()
-	data, _ := json.Marshal(map[string]any{"from": "active", "to": "cancelled", "cancel_notice_at": notice})
+	data, _ := json.Marshal(map[string]any{"status": "cancelled", "in_flight": 1, "revoking": 0, "unsent": 0, "cancel_notice_at": notice})
 	event := f.id(`INSERT INTO shop_subscription_events (subscription_id, kind, actor_type, data)
-		VALUES ($1, 'status_changed', 'buyer', $2) RETURNING id`, f.sub, data)
+		VALUES ($1, 'payments_stopped', 'buyer', $2) RETURNING id`, f.sub, data)
 	f.run(shopsub.LetterPayload{Kind: shopsub.EmailKindCancelled, EventID: event.String()})
 	if f.sender.count() != 1 {
 		t.Fatalf("sent %d letters; want 1", f.sender.count())
@@ -267,8 +268,8 @@ func TestShopSubEmail_CancelLinkWorks(t *testing.T) {
 	if err != nil || got.ID != f.sub {
 		t.Fatalf("the cancel link opens %v (%v); want the subscription", got.ID, err)
 	}
-	if !strings.Contains(body, "Effective from") {
-		t.Fatalf("no effective time in the letter:\n%s", body)
+	if !strings.Contains(body, "Effective from") || !strings.Contains(body, "still being processed") {
+		t.Fatalf("no effective time or started-payment line in the letter:\n%s", body)
 	}
 }
 
@@ -317,13 +318,23 @@ func TestShopSubEmail_BlockedOncePerCycleAndReason(t *testing.T) {
 
 func TestShopSubEmail_PaymentFailedUsesTheRecordedRetryDate(t *testing.T) {
 	f := newSSubFixture(t)
-	charge := uuid.NewString()
+	cy := f.cycle(2, "dunning")
+	charge := f.attempt(cy, "declined", "expired", time.Now().Add(time.Hour)).String()
 	p := shopsub.LetterPayload{Kind: shopsub.EmailKindPaymentFailed, EventID: charge}
 	retry := time.Date(2027, 4, 9, 7, 0, 0, 0, time.UTC)
 	f.event(shopsub.EventLetterQueued, map[string]any{"key": shopsub.LetterKey(p), "letter": p.Kind, "retry_at": retry})
 	f.run(p)
 	if n := f.sender.count(); n != 1 || !strings.Contains(f.sender.sent[0].TextBody, "Next attempt — 09.04.2027") {
 		t.Fatalf("payment failed letters %d", n)
+	}
+	// Re-checked at send time: a month that left dunning is not announced.
+	cy2 := f.cycle(3, "paid")
+	charge2 := f.attempt(cy2, "declined", "expired", time.Now().Add(time.Hour)).String()
+	p2 := shopsub.LetterPayload{Kind: shopsub.EmailKindPaymentFailed, EventID: charge2}
+	f.event(shopsub.EventLetterQueued, map[string]any{"key": shopsub.LetterKey(p2), "letter": p2.Kind, "retry_at": retry})
+	f.run(p2)
+	if n := f.sender.count(); n != 1 {
+		t.Fatalf("a refusal of a settled month was mailed (%d)", n)
 	}
 }
 
@@ -349,5 +360,26 @@ func TestShopSubEmail_CardChangedSentOncePerEvent(t *testing.T) {
 	f.run(p)
 	if n := f.sender.count(); n != 1 {
 		t.Fatalf("card changed letters %d", n)
+	}
+}
+
+func TestShopSubEmail_PausedAndResumedRecheckedAtSend(t *testing.T) {
+	f := newSSubFixture(t)
+	// The subscription is active again by the time the paused letter runs.
+	f.run(shopsub.LetterPayload{Kind: shopsub.EmailKindPaused, EventID: uuid.NewString()})
+	if n := f.sender.count(); n != 0 {
+		t.Fatalf("a stale paused letter was sent (%d)", n)
+	}
+	next := time.Date(2027, 6, 5, 7, 0, 0, 0, time.UTC)
+	ev := f.event(shopsub.EventStatusChanged, map[string]any{"from": "paused", "to": "active", "next_charge_at": next})
+	f.run(shopsub.LetterPayload{Kind: shopsub.EmailKindResumed, EventID: ev.String()})
+	if n := f.sender.count(); n != 1 || !strings.Contains(f.sender.sent[0].TextBody, "Next payment — 05.06.2027") {
+		t.Fatalf("resumed letter: %d", n)
+	}
+	f.exec(`UPDATE shop_subscriptions SET status = 'paused', pause_reason = 'operator', next_charge_at = NULL WHERE id = $1`, f.sub)
+	ev2 := f.event(shopsub.EventStatusChanged, map[string]any{"from": "paused", "to": "active", "next_charge_at": next})
+	f.run(shopsub.LetterPayload{Kind: shopsub.EmailKindResumed, EventID: ev2.String()})
+	if n := f.sender.count(); n != 1 {
+		t.Fatalf("a resumed letter of a paused subscription was sent (%d)", n)
 	}
 }

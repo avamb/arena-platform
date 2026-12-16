@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">Abonnement résilié</h1>
 <p>Résiliation effective le — {{.Change.NewStart}}</p>
-<p>Si un paiement lancé avant votre demande de résiliation aboutit, nous expédierons la commande.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">Réactiver l’abonnement</a></p>
 <hr>
 <p>Numéro d’abonnement — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 Abonnement résilié
 
 Résiliation effective le — {{.Change.NewStart}}
-Si un paiement lancé avant votre demande de résiliation aboutit, nous expédierons la commande.
+{{with .Change.Message}}{{.}}{{end}}
 Réactiver l’abonnement — {{.Shop.StatusURL}}
 
 Numéro d’abonnement — {{.HumanCode}}

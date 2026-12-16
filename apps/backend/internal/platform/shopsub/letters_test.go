@@ -90,3 +90,13 @@ func TestLastRefusal(t *testing.T) {
 		t.Fatal("no refusal among link and unsent attempts")
 	}
 }
+
+// The MMYY cast runs only for a value of that shape (a WHERE filter alone does
+// not order the evaluation), and a pending card stops the letter.
+func TestCardExpirySQL_GuardsTheCastAndSkipsPendingCards(t *testing.T) {
+	for _, want := range []string{"CASE WHEN c.card_exp ~ '^(0[1-9]|1[0-2])[0-9]{2}$'", "p.state = 'pending'"} {
+		if !strings.Contains(listExpiringCards, want) {
+			t.Errorf("listExpiringCards lacks %q", want)
+		}
+	}
+}

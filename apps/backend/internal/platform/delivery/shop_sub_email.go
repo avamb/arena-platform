@@ -50,9 +50,10 @@ import (
 )
 
 // ShopSubSalesChat posts a message to an organization's own sales chats
-// (salesnotify.Dispatcher.AnnounceToOrg).
+// (salesnotify.Dispatcher.AnnounceShopNotice: the shop sales chats, routed
+// like the other shop notices for the organizer's attention).
 type ShopSubSalesChat interface {
-	AnnounceToOrg(ctx context.Context, orgID, text string) (chats, delivered int, err error)
+	AnnounceShopNotice(ctx context.Context, orgID, text string) (chats, delivered int, err error)
 }
 
 // ShopSubEmailOptions are the dependencies of the shop_subscription.email job.
@@ -200,7 +201,12 @@ func (h *shopSubEmail) handle(ctx context.Context, payload []byte) error {
 	}
 
 	if p.Kind == shopsub.EmailKindUnpaidChat {
-		if err := h.unpaidChat(ctx, sub); err != nil {
+		if sub.Status != shopsub.StatusPaused {
+			h.logger.Info("delivery: unpaid-pause notice not sent", slog.String("subscription_id", subID.String()),
+				slog.String("reason", "the subscription is no longer paused"))
+			return nil
+		}
+		if err := h.unpaidChat(ctx, tx, sub); err != nil {
 			return err
 		}
 	} else {
@@ -296,7 +302,7 @@ func (h *shopSubEmail) buildMessage(ctx context.Context, tx pgx.Tx, sub gen.Shop
 		HumanCode:      strconv.Itoa(int(sub.Number)),
 		Marketing:      templates.MarketingConfirmData{WithdrawURL: page},
 		Contact:        templates.BuyerContact{Email: seller.OrgContactEmail},
-		WhiteLabel:     whiteLabelForOrg(ctx, whiteLabelQueries(gen.New(h.opts.DB)), h.logger, sub.OrgID),
+		WhiteLabel:     whiteLabelForOrg(ctx, whiteLabelQueries(gen.New(tx)), h.logger, sub.OrgID),
 	}
 	if err := h.fill(ctx, tx, &data, sub, plan, loc, page, p); err != nil {
 		return email.Message{}, err
@@ -320,7 +326,11 @@ func (h *shopSubEmail) fill(ctx context.Context, tx pgx.Tx, data *templates.Data
 		if err != nil {
 			return skipLetter("no code request")
 		}
-		code, err := shopsub.MintCode(ctx, tx, codeID, h.opts.Now())
+		// Minted on its own short statement, committed at once: the code row
+		// is not locked while the letter is sent, and a code that leaves in
+		// a letter always works (a failed send just draws new digits on the
+		// retry, which replaces these).
+		code, err := shopsub.MintCode(ctx, h.opts.DB, codeID, h.opts.Now())
 		if errors.Is(err, shopsub.ErrCodeGone) {
 			return skipLetter("the code request expired or burnt")
 		}
@@ -370,15 +380,26 @@ func (h *shopSubEmail) fill(ctx context.Context, tx pgx.Tx, data *templates.Data
 	case shopsub.EmailKindUpcoming:
 		return h.fillUpcoming(ctx, tx, data, sub, plan, loc, page, p)
 	case shopsub.EmailKindPaused:
+		if sub.Status != shopsub.StatusPaused {
+			return skipLetter("the subscription is no longer paused")
+		}
 		data.Shop = &templates.ShopOrderData{StatusURL: page}
 	case shopsub.EmailKindCancelled:
 		data.Shop = &templates.ShopOrderData{StatusURL: page}
-		at, err := cancelEffectiveAt(ctx, tx, sub, p.EventID)
+		ev, err := readSubEvent(ctx, tx, sub, p.EventID)
 		if err != nil {
 			return err
 		}
+		at := ev.At
+		if t := ev.time("cancel_notice_at"); t != nil {
+			at = *t
+		}
 		data.Change.NewStart = shopSubDateTime(at, loc)
+		data.Change.Message = cancelPaymentText(ev, sub.Locale)
 	case shopsub.EmailKindResumed:
+		if sub.Status != shopsub.StatusActive && sub.Status != shopsub.StatusPastDue {
+			return skipLetter("the subscription is no longer running")
+		}
 		ev, err := readSubEvent(ctx, tx, sub, p.EventID)
 		if err != nil {
 			return err
@@ -390,6 +411,9 @@ func (h *shopSubEmail) fill(ctx context.Context, tx pgx.Tx, data *templates.Data
 			data.Change.NewStart = shopSubDate(*sub.NextChargeAt, loc)
 		}
 	case shopsub.EmailKindPaymentFailed:
+		if err := paymentFailedStillDue(ctx, q, sub, p.EventID); err != nil {
+			return err
+		}
 		d, err := shopsub.QueuedLetterData(ctx, tx, sub.ID, shopsub.LetterKey(p))
 		if err != nil {
 			return err
@@ -416,6 +440,11 @@ func (h *shopSubEmail) fill(ctx context.Context, tx pgx.Tx, data *templates.Data
 		}
 		if card.State != shopsub.CardActive {
 			return skipLetter("the card was replaced")
+		}
+		if _, err := q.GetShopSubscriptionCardInState(ctx, sub.ID, shopsub.CardPending); err == nil {
+			return skipLetter("a new card waits for the next charge")
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
 		data.Shop = &templates.ShopOrderData{StatusURL: page}
 	case shopsub.EmailKindSkipped:
@@ -667,31 +696,18 @@ func variantTitle(ctx context.Context, db gen.DBTX, id uuid.UUID) (string, error
 	return shop.ItemLabel(it), err
 }
 
-// cancelEffectiveAt is when a cancellation took effect: the notice time its
-// journal entry recorded, else the entry's own time.
-func cancelEffectiveAt(ctx context.Context, db gen.DBTX, sub gen.ShopSubscriptionRow, eventRef string) (time.Time, error) {
-	ev, err := readSubEvent(ctx, db, sub, eventRef)
-	if err != nil {
-		return time.Time{}, err
-	}
-	if t := ev.time("cancel_notice_at"); t != nil {
-		return *t, nil
-	}
-	return ev.At, nil
-}
-
 // unpaidChat tells the organization's sales chats that a subscription was
 // paused unpaid, in the organization's language like the other shop
 // announcements. A chat that took it counts as sent; when the organization
 // has chats and none took it the job is retried.
-func (h *shopSubEmail) unpaidChat(ctx context.Context, sub gen.ShopSubscriptionRow) error {
+func (h *shopSubEmail) unpaidChat(ctx context.Context, db gen.DBTX, sub gen.ShopSubscriptionRow) error {
 	var orgName, locale string
-	if err := h.opts.DB.QueryRow(ctx, `SELECT name, COALESCE(default_locale, '') FROM organizations WHERE id = $1`, sub.OrgID).
+	if err := db.QueryRow(ctx, `SELECT name, COALESCE(default_locale, '') FROM organizations WHERE id = $1`, sub.OrgID).
 		Scan(&orgName, &locale); err != nil {
 		return err
 	}
-	text := salesnotify.FormatShopSubscriptionUnpaid(locale, orgName, int64(sub.Number), sub.BuyerName, sub.BuyerEmail, sub.BuyerPhone)
-	chats, delivered, err := h.opts.SalesChat.AnnounceToOrg(ctx, sub.OrgID.String(), text)
+	text := salesnotify.FormatShopSubscriptionUnpaid(locale, orgName, int64(sub.Number))
+	chats, delivered, err := h.opts.SalesChat.AnnounceShopNotice(ctx, sub.OrgID.String(), text)
 	if err != nil {
 		return err
 	}
@@ -743,7 +759,7 @@ func (h *shopSubEmail) login(ctx context.Context, p shopsub.LetterPayload) error
 		Branding:       resolveBranding(ctx, h.opts.Media, seller, h.logger).Branding,
 		MyTickets:      templates.MyTicketsLinkData{URL: link},
 		Contact:        templates.BuyerContact{Email: seller.OrgContactEmail},
-		WhiteLabel:     whiteLabelForOrg(ctx, whiteLabelQueries(gen.New(h.opts.DB)), h.logger, minted.OrgID),
+		WhiteLabel:     whiteLabelForOrg(ctx, whiteLabelQueries(gen.New(tx)), h.logger, minted.OrgID),
 	})
 	if err != nil {
 		return fmt.Errorf("delivery: render subscription sign-in letter: %w", err)
@@ -809,6 +825,96 @@ func blockedAdvice(reason, locale string) string {
 	if !ok {
 		texts = blockedAdviceTexts[shopsub.BlockOutOfStock]
 	}
+	if t, ok := texts[shopsub.NormalizeLocale(locale)]; ok {
+		return t
+	}
+	return texts["en"]
+}
+
+// paymentFailedStillDue: a refusal letter is sent only while its month still
+// waits for the retry it announces (the cycle in dunning, the subscription
+// running).
+func paymentFailedStillDue(ctx context.Context, q *gen.Queries, sub gen.ShopSubscriptionRow, chargeRef string) error {
+	if sub.Status != shopsub.StatusActive && sub.Status != shopsub.StatusPastDue {
+		return skipLetter("the subscription is no longer running")
+	}
+	chargeID, err := uuid.Parse(chargeRef)
+	if err != nil {
+		return skipLetter("no attempt")
+	}
+	ref, err := q.GetShopSubscriptionChargeRef(ctx, chargeID, sub.OrgID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ref.SubscriptionID != sub.ID) {
+		return skipLetter("the attempt is not this subscription's")
+	}
+	if err != nil {
+		return err
+	}
+	cycle, err := q.GetShopSubscriptionCycle(ctx, ref.CycleID, sub.ID)
+	if err != nil {
+		return err
+	}
+	if cycle.State != shopsub.CycleDunning {
+		return skipLetter("the month no longer waits for a retry")
+	}
+	return nil
+}
+
+// Cancel letter: what happened to a payment already started (spec 73 §6.2,
+// §7), from the payments_stopped entry of the cancellation.
+const (
+	cancelPayInFlight = "in_flight"
+	cancelPayRevoked  = "revoking"
+	cancelPayNone     = "none"
+)
+
+var cancelPaymentTexts = map[string]map[string]string{
+	cancelPayInFlight: {
+		"en": "A payment started before your cancellation request is still being processed. If it goes through, we’ll ship that order.",
+		"cs": "Platba zahájená před vaší žádostí o zrušení se ještě zpracovává. Pokud proběhne úspěšně, objednávku odešleme.",
+		"de": "Eine vor Ihrer Kündigung eingeleitete Zahlung wird noch bearbeitet. Wenn sie erfolgreich ist, versenden wir die Bestellung.",
+		"es": "Un cobro iniciado antes de tu solicitud de cancelación todavía se está procesando. Si se completa, enviaremos ese pedido.",
+		"fr": "Un paiement lancé avant votre demande de résiliation est encore en cours. S’il aboutit, nous expédierons la commande.",
+		"he": "חיוב שהחל לפני בקשת הביטול עדיין בעיבוד. אם יושלם בהצלחה, נשלח את ההזמנה.",
+		"ru": "Списание, начатое до запроса на отмену, ещё обрабатывается. Если оно пройдёт успешно, мы отправим заказ.",
+	},
+	cancelPayRevoked: {
+		"en": "The open payment link has been closed: no money will be taken through it.",
+		"cs": "Otevřený platební odkaz byl uzavřen: žádné peníze přes něj nebudou strženy.",
+		"de": "Der offene Zahlungslink wurde geschlossen: Darüber wird kein Geld abgebucht.",
+		"es": "El enlace de pago abierto se ha cerrado: no se cobrará nada a través de él.",
+		"fr": "Le lien de paiement ouvert a été fermé : aucun montant ne sera prélevé par ce lien.",
+		"he": "קישור התשלום הפתוח נסגר: לא ייגבה דרכו כסף.",
+		"ru": "Открытая ссылка на оплату закрыта: по ней деньги списаны не будут.",
+	},
+	cancelPayNone: {
+		"en": "No payment was under way: nothing more will be charged.",
+		"cs": "Neprobíhala žádná platba: nic dalšího nebude strženo.",
+		"de": "Es lief keine Zahlung: Es wird nichts mehr abgebucht.",
+		"es": "No había ningún cobro en curso: no se cobrará nada más.",
+		"fr": "Aucun paiement n’était en cours : plus rien ne sera prélevé.",
+		"he": "לא היה חיוב בתהליך: לא ייגבה דבר נוסף.",
+		"ru": "Списаний в процессе не было: больше ничего списано не будет.",
+	},
+}
+
+// cancelPaymentCase reads the payments_stopped counts: an attempt already
+// sent wins (its outcome may still ship an order), then a link closed.
+func cancelPaymentCase(ev subEvent) string {
+	count := func(k string) float64 {
+		n, _ := ev.Data[k].(float64)
+		return n
+	}
+	switch {
+	case count("in_flight") > 0:
+		return cancelPayInFlight
+	case count("revoking") > 0:
+		return cancelPayRevoked
+	}
+	return cancelPayNone
+}
+
+func cancelPaymentText(ev subEvent, locale string) string {
+	texts := cancelPaymentTexts[cancelPaymentCase(ev)]
 	if t, ok := texts[shopsub.NormalizeLocale(locale)]; ok {
 		return t
 	}

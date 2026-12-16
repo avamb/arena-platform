@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">Suscripción cancelada</h1>
 <p>Cancelación efectiva desde — {{.Change.NewStart}}</p>
-<p>Si se completa un cobro iniciado antes de tu solicitud de cancelación, enviaremos ese pedido.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">Reanudar suscripción</a></p>
 <hr>
 <p>Número de suscripción — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 Suscripción cancelada
 
 Cancelación efectiva desde — {{.Change.NewStart}}
-Si se completa un cobro iniciado antes de tu solicitud de cancelación, enviaremos ese pedido.
+{{with .Change.Message}}{{.}}{{end}}
 Reanudar suscripción — {{.Shop.StatusURL}}
 
 Número de suscripción — {{.HumanCode}}

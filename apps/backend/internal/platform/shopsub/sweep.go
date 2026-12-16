@@ -224,12 +224,15 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 		}
 	}
 
-	// 2. The 5-day reminders.
+	// 2. The 5-day reminders and the card-expiry letters. A failure here is
+	// logged and counted: letters never hold the charge steps back.
 	if err := w.runReminders(ctx, &st); err != nil {
-		return st, err
+		st.Failed++
+		w.o.Logger.Error("shop subscription: the reminder step failed", slog.String("error", err.Error()))
 	}
 	if err := w.runCardExpiry(ctx, &st); err != nil {
-		return st, err
+		st.Failed++
+		w.o.Logger.Error("shop subscription: the card-expiry step failed", slog.String("error", err.Error()))
 	}
 
 	// 5a. Payment links that must close free their months' slots first; then

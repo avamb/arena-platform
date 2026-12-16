@@ -107,3 +107,32 @@ func mustRenderer(t *testing.T) *templates.Renderer {
 func templateDataWithLink(link string) templates.Data {
 	return templates.Data{MyTickets: templates.MyTicketsLinkData{URL: link}}
 }
+
+func TestShopSubEmail_CancelLetterSaysWhatHappenedToTheStartedPayment(t *testing.T) {
+	cases := map[string]subEvent{
+		cancelPayInFlight: {Data: map[string]any{"in_flight": float64(1), "revoking": float64(1)}},
+		cancelPayRevoked:  {Data: map[string]any{"in_flight": float64(0), "revoking": float64(1)}},
+		cancelPayNone:     {Data: map[string]any{"unsent": float64(2)}},
+	}
+	for want, ev := range cases {
+		if got := cancelPaymentCase(ev); got != want {
+			t.Errorf("case %v = %s; want %s", ev.Data, got, want)
+		}
+		for _, loc := range shopsub.Locales {
+			if cancelPaymentTexts[want][loc] == "" {
+				t.Errorf("%s has no %s text", want, loc)
+			}
+		}
+	}
+	r := mustRenderer(t)
+	for _, loc := range shopsub.Locales {
+		out, err := r.Render(shopSubTemplateKind(shopsub.EmailKindCancelled), loc, templates.Data{
+			Change: templates.ChangeData{Message: cancelPaymentText(cases[cancelPayRevoked], loc)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.TextBody, cancelPaymentTexts[cancelPayRevoked][loc]) {
+			t.Errorf("%s: the started-payment line is missing", loc)
+		}
+	}
+}
