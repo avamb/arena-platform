@@ -314,6 +314,9 @@ other = "💰 Сплачено: <b>{{.Amount}}</b>"
 ["salesnotify.shop.review_body"]
 other = "Оплата замовлення {{.Number}} надійшла після закінчення броні, товару вже не було в наявності. Перевірте замовлення в івент-центрі."
 
+["salesnotify.shop.review_promo_body"]
+other = "Оплата замовлення {{.Number}} надійшла після закінчення броні, а його одноразовий промокод на той час використало інше замовлення. Вирішіть в івент-центрі: видати за сплаченою ціною або повернути кошти."
+
 ["salesnotify.shop.review_unconfirmed_amount"]
 other = "⏳ Оплату ще не підтверджено: <b>{{.Amount}}</b>"
 
@@ -325,6 +328,9 @@ other = "Ми перевіряємо вашу оплату й напишемо �
 
 ["shop.public.review_late_payment_no_stock"]
 other = "Вашу оплату отримано. Ми перевіряємо наявність товару й напишемо вам."
+
+["shop.public.review_promo_code_taken"]
+other = "Вашу оплату отримано. Промокод цього замовлення тим часом використали в іншому замовленні, тому ми перевіряємо ваше замовлення й напишемо вам."
 
 # --- salesnotify.shop.courier_*: the plain courier text of an order card ---
 ["salesnotify.shop.courier_order"]

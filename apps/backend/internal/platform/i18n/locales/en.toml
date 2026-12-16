@@ -5442,6 +5442,9 @@ other = "💰 Paid: <b>{{.Amount}}</b>"
 ["salesnotify.shop.review_body"]
 other = "Payment for order {{.Number}} arrived after the hold ended, the goods were no longer free. Check the order in the event center."
 
+["salesnotify.shop.review_promo_body"]
+other = "Payment for order {{.Number}} arrived after its hold ended, and its one-time promo code had been used by another order by then. Decide in the event center: fulfil at the price paid, or refund."
+
 ["salesnotify.shop.review_unconfirmed_amount"]
 other = "⏳ Payment not confirmed yet: <b>{{.Amount}}</b>"
 
@@ -5453,6 +5456,9 @@ other = "We are checking your payment and will write to you."
 
 ["shop.public.review_late_payment_no_stock"]
 other = "Your payment arrived. We are checking the availability of your goods and will write to you."
+
+["shop.public.review_promo_code_taken"]
+other = "Your payment arrived. The promo code of this order was used by another order in the meantime, so we are checking your order and will write to you."
 
 # --- salesnotify.shop.courier_*: the plain courier text of an order card ---
 ["salesnotify.shop.courier_order"]

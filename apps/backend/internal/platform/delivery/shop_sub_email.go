@@ -130,6 +130,8 @@ func shopSubTemplateKind(kind string) string {
 		return templates.TemplateKindShopSubSkipped
 	case shopsub.EmailKindBlocked:
 		return templates.TemplateKindShopSubBlocked
+	case shopsub.EmailKindItemReplaced:
+		return templates.TemplateKindShopSubItemReplaced
 	case shopsub.EmailKindCode:
 		return templates.TemplateKindShopSubCode
 	case shopsub.EmailKindLogin:
@@ -480,6 +482,27 @@ func (h *shopSubEmail) fill(ctx context.Context, tx pgx.Tx, data *templates.Data
 			return skipLetter("the blocked month was settled before the letter")
 		}
 		data.Change.Message = blockedAdvice(p.Purpose, sub.Locale)
+		data.Shop = &templates.ShopOrderData{StatusURL: page}
+	case shopsub.EmailKindItemReplaced:
+		ev, err := readSubEvent(ctx, tx, sub, p.EventID)
+		if err != nil {
+			return err
+		}
+		if m := ev.time("period_month"); m != nil {
+			data.Change.NewStart = m.UTC().Format("01.2006") // allow:timeformat
+		}
+		for key, dst := range map[string]*string{"variant_id": &data.Change.OldStart, "replacement_variant_id": &data.Change.Message} {
+			raw, _ := ev.Data[key].(string)
+			id, err := uuid.Parse(raw)
+			if err != nil {
+				return skipLetter("the replacement names no goods")
+			}
+			title, err := variantTitle(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			*dst = title
+		}
 		data.Shop = &templates.ShopOrderData{StatusURL: page}
 	}
 	return nil

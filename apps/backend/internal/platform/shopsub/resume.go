@@ -43,6 +43,11 @@ var (
 		"choose the saved card, a new card or a payment link")
 	ErrResumePayNowBuyerOnly = newErr(http.StatusUnprocessableEntity, "shop_subscription.pay_now_buyer_only",
 		"paying at once is the buyer's own choice on their page")
+	// ErrResumeBuyerMustResume: an operator may resume only on the
+	// subscriber's existing agreement; the terms, the amount or the age rule
+	// changed since, so the subscriber resumes on their own page.
+	ErrResumeBuyerMustResume = newErr(http.StatusConflict, "shop_subscription.buyer_must_resume",
+		"the terms, the monthly amount or the age rule changed since the subscriber agreed; the subscriber must resume on their own page")
 )
 
 // EventResumed is the journal entry of a resume.
@@ -63,6 +68,9 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 	if req.PayNow && req.Actor.Type != ActorBuyer {
 		return ResumeResult{}, ErrResumePayNowBuyerOnly
 	}
+	if req.KeepConsent && req.Actor.Type != ActorOperator {
+		return ResumeResult{}, ErrTransitionRefused
+	}
 	var res ResumeResult
 	var payNowCycle uuid.UUID
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -80,7 +88,23 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 		if err != nil {
 			return err
 		}
-		if err := ResumeRefusal(plan, req); err != nil {
+		if req.KeepConsent {
+			// The subscriber's own agreement stands for the resume only when it
+			// still names the current terms and amount and the age rule did not
+			// rise; nothing of it is rewritten.
+			req.Consent = Consent{At: sub.ConsentAt, TermsVersion: sub.ConsentTermsVersion,
+				TextSHA256: sub.ConsentTextSHA256, IPHash: sub.ConsentIPHash}
+			req.AgeConfirmedMin = sub.AgeConfirmedMin
+			if err := ResumeRefusal(plan, req); err != nil {
+				if errors.Is(err, ErrResumePlanClosed) {
+					return err
+				}
+				return ErrResumeBuyerMustResume
+			}
+			if !req.ConsentMatches {
+				return ErrResumeBuyerMustResume
+			}
+		} else if err := ResumeRefusal(plan, req); err != nil {
 			return err
 		}
 		if err := checkCurrency(ctx, q, sub, plan); err != nil {
@@ -120,6 +144,9 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 			return err
 		}
 		anchor := AnchorDayOf(now, loc)
+		if req.KeepConsent {
+			anchor = int(sub.AnchorDay) // the day the subscriber agreed to
+		}
 		next := NextChargeAt(now, anchor, int(plan.ChargeHourLocal), loc)
 		if req.PayNow {
 			next = now
@@ -129,12 +156,17 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 			return err
 		}
 		ipHash := strings.TrimSpace(req.Consent.IPHash)
-		if sub, err = q.ResumeShopSubscription(ctx, gen.ResumeShopSubscriptionParams{
-			ID: sub.ID, AnchorDay: int16(anchor), PaymentMode: mode, //nolint:gosec // AnchorDayOf is 1..28
-			AgeConfirmedAt: now, AgeConfirmedMin: req.AgeConfirmedMin,
-			ConsentAt: req.Consent.At, ConsentTermsVersion: req.Consent.TermsVersion,
-			ConsentTextSHA256: req.Consent.TextSHA256, ConsentIPHash: ipHash,
-		}); err != nil {
+		if req.KeepConsent {
+			sub, err = q.ResumeShopSubscriptionKeepConsent(ctx, sub.ID, mode)
+		} else {
+			sub, err = q.ResumeShopSubscription(ctx, gen.ResumeShopSubscriptionParams{
+				ID: sub.ID, AnchorDay: int16(anchor), PaymentMode: mode, //nolint:gosec // AnchorDayOf is 1..28
+				AgeConfirmedAt: now, AgeConfirmedMin: req.AgeConfirmedMin,
+				ConsentAt: req.Consent.At, ConsentTermsVersion: req.Consent.TermsVersion,
+				ConsentTextSHA256: req.Consent.TextSHA256, ConsentIPHash: ipHash,
+			})
+		}
+		if err != nil {
 			return err
 		}
 		if req.PayNow {
@@ -145,10 +177,17 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 			payNowCycle = cycle.ID
 		}
 		res.Subscription = sub
-		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventResumed, Actor: actor, Data: map[string]any{
+		data := map[string]any{
 			"payment_choice": req.PaymentChoice, "payment_mode": mode, "pay_now": req.PayNow, "anchor_day": anchor,
 			"consent_terms_version": req.Consent.TermsVersion, "age_confirmed_min": req.AgeConfirmedMin,
-		}})
+		}
+		if req.KeepConsent {
+			data["consent_kept"] = true
+		}
+		if r := strings.TrimSpace(req.Reason); r != "" {
+			data["reason"] = r
+		}
+		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventResumed, Actor: actor, Data: data})
 	})
 	if err != nil {
 		return ResumeResult{}, err

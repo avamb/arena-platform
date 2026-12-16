@@ -24,9 +24,17 @@ export function ShopNav({ orgId }: { orgId: string }) {
       <Link to="/o/$orgId/shop/orders" params={{ orgId }} search={{}} className="tab" activeProps={active} data-testid="shop-nav-orders">
         {t("shop.nav.orders")}
       </Link>
+      <Link to="/o/$orgId/shop/subscriptions" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-subscriptions">
+        {t("sub.nav.tab")}
+      </Link>
       {!ordersOnly && (
         <Link to="/o/$orgId/shop/sales" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-sales">
           {t("shop.sale.title")}
+        </Link>
+      )}
+      {!ordersOnly && (
+        <Link to="/o/$orgId/shop/promo-codes" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-promo">
+          {t("shop.promo.title")}
         </Link>
       )}
       {!ordersOnly && (

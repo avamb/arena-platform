@@ -230,6 +230,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Get(base+"/sales.xlsx", s.orgGated(s.shopOrders(s.handleShopSalesExport(true))))
 		pr.Get(base+"/sales/{sale_id}", s.orgGated(s.shopFull(h.HandleGetSale)))
 		pr.Get(base+"/sales/{sale_id}/preview", s.orgGated(s.shopFull(h.HandleSalePreview)))
+		pr.Get(base+"/promo-batches", s.orgGated(s.shopFull(h.HandleListPromoBatches)))
 		pr.Get(base+"/orders", s.orgGated(s.shopOrders(h.HandleListOrders)))
 		pr.Get(base+"/orders/counts", s.orgGated(s.shopOrders(h.HandleOrderCounts)))
 		// A search is a read whose filters (a buyer's name or e-mail) travel in
@@ -267,6 +268,11 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Post(base+"/sales/{sale_id}/publish", s.orgGated(s.shopFull(h.SaleMutation("publish"))))
 		pr.Post(base+"/sales/{sale_id}/stop", s.orgGated(s.shopFull(h.SaleMutation("stop"))))
 		pr.Post(base+"/sales/{sale_id}/duplicate", s.orgGated(s.shopFull(h.SaleMutation("duplicate"))))
+		// One-time promo codes for goods. The CSV holds the codes themselves,
+		// which are money, so it needs shop.manage like the batch writes.
+		pr.Post(base+"/promo-batches", s.orgGated(s.shopFull(h.HandleCreatePromoBatch)))
+		pr.Post(base+"/promo-batches/{batch_id}/deactivate", s.orgGated(s.shopFull(h.HandleDeactivatePromoBatch)))
+		pr.Get(base+"/promo-batches/{batch_id}/codes.csv", s.orgGated(s.shopFull(h.HandlePromoBatchCSV)))
 		pr.Post(base+"/orders/{order_id}/ship", s.orgGated(s.shopOrders(h.HandleShipOrder)))
 		// The delivery steps (spec 61 section 7b): the same writer as the
 		// delivery group's buttons and the bot.
@@ -291,6 +297,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Use(s.requireWebStepUp)
 		pr.Post(base+"/orders/{order_id}/cancel", s.orgGated(s.shopOrders(h.HandleCancelOrder)))
 		pr.Post(charge+"/mark-not-sent", s.orgGated(s.shopFull(h.HandleMarkSubscriptionChargeNotSent)))
+		pr.Post(charge+"/acknowledge-refund", s.orgGated(s.shopFull(h.HandleAcknowledgeSubscriptionChargeRefund)))
 	})
 	r.Group(func(pr chi.Router) {
 		// A refund writes and approves a refunds row in one step, so it

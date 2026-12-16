@@ -51,6 +51,11 @@ var cancelChannels = map[string]bool{
 // cancellation notice (the time of the phone call), spec 73 §6.2.
 const MaxOperatorNoticeBack = 72 * time.Hour
 
+// noticeClockSkew is how far an operator's notice may run ahead of the
+// record time and still be taken as "now": the notice comes from an
+// application clock, the record from the database clock (cancel.go).
+const noticeClockSkew = 5 * time.Second
+
 // Actor types of a change (shop_subscription_events.actor_type).
 const (
 	ActorBuyer    = "buyer"
@@ -216,6 +221,11 @@ func NextState(cur gen.ShopSubscriptionRow, ch StatusChange) (gen.SetShopSubscri
 		}
 		notice := ch.CancelNoticeAt
 		if notice.IsZero() || ch.CancelChannel == CancelBuyerPage {
+			notice = now
+		}
+		if notice.After(now) && notice.Sub(now) <= noticeClockSkew {
+			// "Now" on the operator's clock, a hair ahead of the database
+			// clock the stop is dated by (cancel.go): it is the record time.
 			notice = now
 		}
 		if notice.After(now) || now.Sub(notice) > MaxOperatorNoticeBack {
@@ -384,6 +394,18 @@ type ResumeRequest struct {
 	PaymentChoice   string
 	// PayNow creates a cycle due at once ("pay now", buyer with a code only).
 	PayNow bool
+	// KeepConsent is an operator's resume on the subscriber's word (spec 73
+	// §9): Consent and AgeConfirmedMin are ignored, the subscriber's stored
+	// agreement, age confirmation and anchor day stay untouched, and the
+	// resume is refused (ErrResumeBuyerMustResume) unless the plan's current
+	// terms version and age rule are still what they agreed to. The caller
+	// checks the amount (ConsentMatches).
+	KeepConsent bool
+	// ConsentMatches: the caller found the stored consent fingerprint equal
+	// to the one of the current terms, amount and day (KeepConsent only).
+	ConsentMatches bool
+	// Reason is the operator's reason, written to the resumed entry.
+	Reason string
 	// ReturnURL is where a new card's page or the payment link sends the
 	// buyer back (already checked by the caller against the allowed
 	// origins); "" uses the starter's default.

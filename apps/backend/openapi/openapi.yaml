@@ -33400,7 +33400,7 @@ components:
           description: "`pending_payment`, `paid`, `shipped`, `cancelled`, `expired`, `refunded`, `partially_refunded` or `manual_review` (parked for a person; `review_reason` says why)."
         review_reason:
           type: [string, "null"]
-          description: "Why a `manual_review` order waits, null otherwise. `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`)."
+          description: "Why a `manual_review` order waits, null otherwise. `promo_code_taken`: the money was taken after the hold ended, and the order's one-time promo code had been held or used by another order by then (`paid_at` is set, nothing was taken off the shelf; settle it with `POST .../resolve`: `fulfil` keeps the discount the buyer paid, `refund_and_cancel` returns the money). `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`)."
         source:
           type: string
           description: "`web` (the storefront) or `shopify` (imported)."
@@ -34047,7 +34047,7 @@ components:
 
     ShopResolveRequest:
       type: object
-      description: The operator's decision on an order parked as `late_payment_no_stock`.
+      description: The operator's decision on an order parked as `late_payment_no_stock` or `promo_code_taken`.
       required: [action]
       properties:
         action:
@@ -34195,6 +34195,9 @@ components:
           type: integer
           format: int32
           description: The programme's discount for a friend, in percent, present only while `referral_active` is true. The checkout page previews the discount a friend's code takes off the goods (that percent of the goods total, delivery excluded, rounded down in minor units); the payment page shows the final amount and the server decides.
+        promo_codes_active:
+          type: boolean
+          description: True while the shop has a batch of one-time promo codes for goods that applies now and still has a free code; the checkout then offers a promo-code field. The percent is not published because batches differ; the server prices the order. An older server leaves it out, read that as false.
         white_label:
           type: boolean
           description: True when the organization has white label today; the storefront then hides its "on the Arena Sold Out platform" footer.
@@ -34463,7 +34466,7 @@ components:
           description: The Cloudflare Turnstile response the widget produced; required while the catalog settings publish a `captcha_site_key` (422 `shop.captcha_required` without it, 422 `shop.captcha_failed` when the test did not pass).
         promo_code:
           type: string
-          description: A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code.
+          description: A friend's personal code of the shop's "Refer a friend" programme, or a one-time promo code of a batch the shop generated (any letter case, spaces and dashes ignored in a one-time code, up to 64 characters). One code per order. The discount is the code's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used` (a one-time code already paid an order) or `promo.in_use` (an order waiting for its payment holds it); too many refused codes from one address answer 429 `promo.too_many_attempts`. Leave it out for no code.
 
     ShopSaleItem:
       type: object
@@ -34658,6 +34661,106 @@ components:
           format: date-time
           description: Server time used to compute each status.
 
+    ShopPromoBatchCreate:
+      type: object
+      description: A new batch of one-time promo codes for goods. Each code takes `discount_pct` percent off the goods subtotal of one shop order (never the delivery fee, never tickets) and pays at most one order.
+      required: [name, discount_pct, count]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          description: Batch name for the organizer, 1 to 200 characters.
+        discount_pct:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+          description: Percent off the goods subtotal, rounded down in minor units.
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 5000
+          description: How many codes to generate.
+        valid_from:
+          type: [string, "null"]
+          format: date-time
+          description: First instant the codes apply; null or absent means at once.
+        valid_until:
+          type: [string, "null"]
+          format: date-time
+          description: First instant the codes no longer apply; null or absent means no end. It must be in the future and after `valid_from`.
+
+    ShopPromoBatch:
+      type: object
+      description: A batch of one-time promo codes for goods with its code counts. A code is reserved while an order waiting for payment holds it, free again when that order expires or is cancelled unpaid, and used once the order is paid. A refund does not give a code back.
+      required: [id, name, discount_pct, code_count, valid_from, valid_until, status, effective_status, used_count, reserved_count, unused_count, created_at, deactivated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Batch identifier.
+        name:
+          type: string
+          description: Batch name for the organizer.
+        discount_pct:
+          type: integer
+          format: int32
+          description: Percent off the goods subtotal.
+        code_count:
+          type: integer
+          format: int32
+          description: How many codes the batch holds.
+        valid_from:
+          type: [string, "null"]
+          format: date-time
+          description: First instant the codes apply, or null.
+        valid_until:
+          type: [string, "null"]
+          format: date-time
+          description: First instant the codes no longer apply, or null.
+        status:
+          type: string
+          description: Stored status, `active` or `deactivated`.
+        effective_status:
+          type: string
+          description: Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`.
+        used_count:
+          type: integer
+          format: int32
+          description: Codes that paid an order (paid, shipped, refunded or under review).
+        reserved_count:
+          type: integer
+          format: int32
+          description: Codes held by an order that is waiting for its payment.
+        unused_count:
+          type: integer
+          format: int32
+          description: Codes no order holds or used.
+        created_at:
+          type: string
+          format: date-time
+          description: When the batch was created.
+        deactivated_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the batch was deactivated, or null.
+
+    ShopPromoBatchList:
+      type: object
+      description: The organization's promo code batches, newest first.
+      required: [items, server_now]
+      properties:
+        items:
+          type: array
+          description: Batches in the list.
+          items:
+            $ref: "#/components/schemas/ShopPromoBatch"
+        server_now:
+          type: string
+          format: date-time
+          description: Server time used to compute each effective status and count.
+
     ShopSalePreviewLine:
       type: object
       description: Price preview for one selected variant.
@@ -34829,10 +34932,10 @@ components:
           description: "`shipping` when the order holds a physical product, `none` for digital products and services only."
         status:
           type: string
-          description: "`pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` it is `paid`."
+          description: "`pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` or `promo_code_taken` it is `paid`."
         review_reason:
           type: [string, "null"]
-          description: "`payment_unconfirmed` (the payment is being checked) or `late_payment_no_stock` (paid, the availability is being checked) while the order waits for a person; null otherwise. Clients word it from this code."
+          description: "`payment_unconfirmed` (the payment is being checked), `late_payment_no_stock` (paid, the availability is being checked) or `promo_code_taken` (paid, but the order's one-time promo code was used by another order meanwhile) while the order waits for a person; null otherwise. Clients word it from this code."
         review_message:
           type: [string, "null"]
           description: A ready sentence for the buyer that goes with `review_reason`, in the language the order was placed in (English when that has no catalog); null when there is no review.
@@ -87897,6 +88000,261 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/promo-batches:
+    get:
+      operationId: listShopPromoBatches
+      summary: List promo code batches for goods
+      description: Lists the organization's batches of one-time promo codes for goods with used, reserved and unused counts. Requires shop.read and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The requested result."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopPromoBatchList"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization or shop module is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: createShopPromoBatch
+      summary: Generate a batch of promo codes for goods
+      description: Generates up to 5000 one-time codes of 12 random characters. A buyer types a code in the shop checkout's `promo_code` field. Requires shop.manage and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopPromoBatchCreate"
+      responses:
+        "201":
+          description: "The created batch."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopPromoBatch"
+        "400":
+          description: "Check the request body (shop.invalid_body)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization or shop module is unavailable."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "Check the batch field named in details.field (shop.promo_batch_invalid), or the organization reached its cap of 20 active batches or 20000 codes in active batches (shop.promo_batch_limit, details.max_batches and details.max_codes); turn an old batch off first."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/promo-batches/{batch_id}/deactivate:
+    post:
+      operationId: deactivateShopPromoBatch
+      summary: Deactivate a promo code batch
+      description: Switches the batch off, so none of its codes applies to a new order. An order that already holds a code keeps its discount. Deactivating twice changes nothing. Requires shop.manage and the connected shop module.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: batch_id
+          in: path
+          required: true
+          description: Promo code batch identifier.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The batch after the change."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopPromoBatch"
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or batch is unavailable (shop.promo_batch_not_found)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/promo-batches/{batch_id}/codes.csv:
+    get:
+      operationId: getShopPromoBatchCodesCsv
+      summary: Download the codes of a promo code batch as CSV
+      description: |
+        One row per code, in code order, with its state (unused, reserved or
+        used), the number of the paid order that used it and when, in the
+        shop's time zone. The file uses the platform CSV rules (UTF-8 with a
+        BOM, `;` separator, spreadsheet-formula protection). Requires
+        `shop.manage`, not only `shop.read`, because the codes are money.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization that owns the shop.
+          schema:
+            type: string
+            format: uuid
+        - name: batch_id
+          in: path
+          required: true
+          description: Promo code batch identifier.
+          schema:
+            type: string
+            format: uuid
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Promo code attachment.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: Promo code rows.
+        "401":
+          description: "Sign in to continue."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "The caller needs access to this organization and the required shop permission."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization, shop module or batch is unavailable (shop.promo_batch_not_found)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (shop.failed)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (dependency.database_unavailable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/organizations/{org_id}/shop/sales.csv:
     get:
       operationId: getShopSalesCsv
@@ -88962,7 +89320,10 @@ paths:
         yet: it answers 409 `shop.order_not_resolvable` and follows its payment instead
         (settle the payment intent as `succeeded` or `failed`). An order that is not in
         `manual_review` answers 409 `shop.order_not_in_review`, except for a repeat of
-        the call that settled it. From the web event center the request needs a fresh
+        the call that settled it. An order parked as `promo_code_taken` (a late payment
+        whose one-time promo code another order took meanwhile) is decided the same way:
+        `fulfil` pays it at the price the buyer paid, discount included, and
+        `refund_and_cancel` returns the money. From the web event center the request needs a fresh
         password confirmation (`X-Step-Up-Token`).
 
         The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
@@ -89722,13 +90083,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
-          description: The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`).
+          description: The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
-          description: Too many requests from this address (`shop.rate_limited`); `Retry-After` says when to try again.
+          description: Too many requests or orders from this address (`shop.rate_limited`), or too many refused promo codes (`promo.too_many_attempts`); `Retry-After` says when to try again.
           content:
             application/json:
               schema:
@@ -91881,7 +92242,7 @@ paths:
     post:
       operationId: "resumeShopSubscription"
       summary: "Resume a subscription"
-      description: "Resumes a paused or cancelled subscription on the subscriber's request.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      description: "Resumes a paused or cancelled subscription on the subscriber's request. The subscriber's stored agreement and age confirmation are kept as they are and never written for them: the resume is allowed only while that agreement names the plan's current terms and the current monthly amount and the age rule did not rise; otherwise the subscriber resumes on their own page. The reason goes to the journal.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []
@@ -91944,7 +92305,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`."
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.resubscribe_required` (the shop's currency changed) and `shop_subscription.buyer_must_resume` (terms, amount or age rule changed since the subscriber agreed)."
           content:
             application/json:
               schema:
@@ -92323,7 +92684,7 @@ paths:
     post:
       operationId: "resolveShopSubscriptionCharge"
       summary: "Refund or credit a late payment"
-      description: "Decides about money that arrived for a closed attempt or after a cancellation.\n\nMoves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record."
+      description: "Decides about money that arrived for a closed attempt or after a cancellation. `credit` also pays a month the late payment left scheduled or blocked. `refund` repeated after a refund that ended without moving money (refused or rejected by the provider) makes a new refund; otherwise it answers the same refund.\n\nMoves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []
@@ -92408,6 +92769,90 @@ paths:
       operationId: "markShopSubscriptionChargeNotSent"
       summary: "Count an unknown charge as not taken"
       description: "Only for an attempt whose provider answer stays `no such order` without being final.\n\nRequires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "charge_id"
+          in: path
+          required: true
+          description: "Payment attempt (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReasonRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund:
+    post:
+      operationId: "acknowledgeShopSubscriptionChargeRefund"
+      summary: "Record a refund made before confirmation"
+      description: "Only for an attempt the provider reports as refunded before arena confirmed it (`refunded_before_confirm`): the operator records that the money is back and the month can be paid again.\n\nRequires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []

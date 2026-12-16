@@ -23615,7 +23615,7 @@ type ShopCheckoutRequest struct {
 	// Locale Language of the storefront (two letters); the payment page uses it.
 	Locale *string `json:"locale,omitempty"`
 
-	// PromoCode A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code.
+	// PromoCode A friend's personal code of the shop's "Refer a friend" programme, or a one-time promo code of a batch the shop generated (any letter case, spaces and dashes ignored in a one-time code, up to 64 characters). One code per order. The discount is the code's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used` (a one-time code already paid an order) or `promo.in_use` (an order waiting for its payment holds it); too many refused codes from one address answer 429 `promo.too_many_attempts`. Leave it out for no code.
 	PromoCode *string `json:"promo_code,omitempty"`
 
 	// ReturnUrl Storefront page the provider sends the buyer back to (an allowed origin), with `checkout_token`.
@@ -23690,13 +23690,13 @@ type ShopCheckoutStatus struct {
 	// ReviewMessage A ready sentence for the buyer that goes with `review_reason`, in the language the order was placed in (English when that has no catalog); null when there is no review.
 	ReviewMessage *string `json:"review_message"`
 
-	// ReviewReason `payment_unconfirmed` (the payment is being checked) or `late_payment_no_stock` (paid, the availability is being checked) while the order waits for a person; null otherwise. Clients word it from this code.
+	// ReviewReason `payment_unconfirmed` (the payment is being checked), `late_payment_no_stock` (paid, the availability is being checked) or `promo_code_taken` (paid, but the order's one-time promo code was used by another order meanwhile) while the order waits for a person; null otherwise. Clients word it from this code.
 	ReviewReason *string `json:"review_reason"`
 
 	// ShippingFee Delivery fee, minor units.
 	ShippingFee int64 `json:"shipping_fee"`
 
-	// Status `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` it is `paid`.
+	// Status `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` or `promo_code_taken` it is `paid`.
 	Status string `json:"status"`
 
 	// Subtotal Sum of the lines, minor units.
@@ -23843,7 +23843,7 @@ type ShopOrder struct {
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
 	RefundedMinor int64 `json:"refunded_minor"`
 
-	// ReviewReason Why a `manual_review` order waits, null otherwise. `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`).
+	// ReviewReason Why a `manual_review` order waits, null otherwise. `promo_code_taken`: the money was taken after the hold ended, and the order's one-time promo code had been held or used by another order by then (`paid_at` is set, nothing was taken off the shelf; settle it with `POST .../resolve`: `fulfil` keeps the discount the buyer paid, `refund_and_cancel` returns the money). `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`).
 	ReviewReason *string `json:"review_reason"`
 
 	// Ship Where the goods go.
@@ -24213,6 +24213,75 @@ type ShopProductPatchRequest struct {
 	Vendor *string `json:"vendor,omitempty"`
 }
 
+// ShopPromoBatch A batch of one-time promo codes for goods with its code counts. A code is reserved while an order waiting for payment holds it, free again when that order expires or is cancelled unpaid, and used once the order is paid. A refund does not give a code back.
+type ShopPromoBatch struct {
+	// CodeCount How many codes the batch holds.
+	CodeCount int32 `json:"code_count"`
+
+	// CreatedAt When the batch was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// DeactivatedAt When the batch was deactivated, or null.
+	DeactivatedAt *time.Time `json:"deactivated_at"`
+
+	// DiscountPct Percent off the goods subtotal.
+	DiscountPct int32 `json:"discount_pct"`
+
+	// EffectiveStatus Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`.
+	EffectiveStatus string `json:"effective_status"`
+
+	// Id Batch identifier.
+	Id openapi_types.UUID `json:"id"`
+
+	// Name Batch name for the organizer.
+	Name string `json:"name"`
+
+	// ReservedCount Codes held by an order that is waiting for its payment.
+	ReservedCount int32 `json:"reserved_count"`
+
+	// Status Stored status, `active` or `deactivated`.
+	Status string `json:"status"`
+
+	// UnusedCount Codes no order holds or used.
+	UnusedCount int32 `json:"unused_count"`
+
+	// UsedCount Codes that paid an order (paid, shipped, refunded or under review).
+	UsedCount int32 `json:"used_count"`
+
+	// ValidFrom First instant the codes apply, or null.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant the codes no longer apply, or null.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopPromoBatchCreate A new batch of one-time promo codes for goods. Each code takes `discount_pct` percent off the goods subtotal of one shop order (never the delivery fee, never tickets) and pays at most one order.
+type ShopPromoBatchCreate struct {
+	// Count How many codes to generate.
+	Count int32 `json:"count"`
+
+	// DiscountPct Percent off the goods subtotal, rounded down in minor units.
+	DiscountPct int32 `json:"discount_pct"`
+
+	// Name Batch name for the organizer, 1 to 200 characters.
+	Name string `json:"name"`
+
+	// ValidFrom First instant the codes apply; null or absent means at once.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant the codes no longer apply; null or absent means no end. It must be in the future and after `valid_from`.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopPromoBatchList The organization's promo code batches, newest first.
+type ShopPromoBatchList struct {
+	// Items Batches in the list.
+	Items []ShopPromoBatch `json:"items"`
+
+	// ServerNow Server time used to compute each effective status and count.
+	ServerNow time.Time `json:"server_now"`
+}
+
 // ShopPublicCatalog A storefront's catalog.
 type ShopPublicCatalog struct {
 	// NextPriceChangeAt The next scheduled start or end of a published sale, or null if none is scheduled.
@@ -24374,6 +24443,9 @@ type ShopPublicSettings struct {
 	// MaxLineQty How many units of one variant an order may hold; the quantity picker stops there.
 	MaxLineQty *int32 `json:"max_line_qty,omitempty"`
 
+	// PromoCodesActive True while the shop has a batch of one-time promo codes for goods that applies now and still has a free code; the checkout then offers a promo-code field. The percent is not published because batches differ; the server prices the order. An older server leaves it out, read that as false.
+	PromoCodesActive *bool `json:"promo_codes_active,omitempty"`
+
 	// ReferralActive True while the shop runs a "Refer a friend" programme; the checkout then offers a promo-code field. An older server leaves it out, read that as false.
 	ReferralActive *bool `json:"referral_active,omitempty"`
 
@@ -24501,7 +24573,7 @@ type ShopResendEmailResponse struct {
 	Queued bool `json:"queued"`
 }
 
-// ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock`.
+// ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock` or `promo_code_taken`.
 type ShopResolveRequest struct {
 	// Action `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success.
 	Action string `json:"action"`
@@ -31016,6 +31088,12 @@ type ListShopProductsParams struct {
 	Status *string `form:"status,omitempty" json:"status,omitempty"`
 }
 
+// GetShopPromoBatchCodesCsvParams defines parameters for GetShopPromoBatchCodesCsv.
+type GetShopPromoBatchCodesCsvParams struct {
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdShopReferralRewardsParams defines parameters for GetV1OrganizationsOrgIdShopReferralRewards.
 type GetV1OrganizationsOrgIdShopReferralRewardsParams struct {
 	// State Only rewards in this state: due, sent, paid, capped, not_possible, failed or cancelled.
@@ -32480,6 +32558,9 @@ type AddShopProductImageJSONRequestBody = ShopImageAddRequest
 // ReplaceShopProductVariantsJSONRequestBody defines body for ReplaceShopProductVariants for application/json ContentType.
 type ReplaceShopProductVariantsJSONRequestBody = ShopVariantsReplaceRequest
 
+// CreateShopPromoBatchJSONRequestBody defines body for CreateShopPromoBatch for application/json ContentType.
+type CreateShopPromoBatchJSONRequestBody = ShopPromoBatchCreate
+
 // PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody defines body for PutV1OrganizationsOrgIdShopReferralProgram for application/json ContentType.
 type PutV1OrganizationsOrgIdShopReferralProgramJSONRequestBody = ReferralProgramRequest
 
@@ -32497,6 +32578,9 @@ type PutShopSettingsJSONRequestBody = ShopSettingsUpdateRequest
 
 // PutShopStorefrontJSONRequestBody defines body for PutShopStorefront for application/json ContentType.
 type PutShopStorefrontJSONRequestBody = ShopStorefrontRequest
+
+// AcknowledgeShopSubscriptionChargeRefundJSONRequestBody defines body for AcknowledgeShopSubscriptionChargeRefund for application/json ContentType.
+type AcknowledgeShopSubscriptionChargeRefundJSONRequestBody = ShopSubscriptionReasonRequest
 
 // MarkShopSubscriptionChargeNotSentJSONRequestBody defines body for MarkShopSubscriptionChargeNotSent for application/json ContentType.
 type MarkShopSubscriptionChargeNotSentJSONRequestBody = ShopSubscriptionReasonRequest

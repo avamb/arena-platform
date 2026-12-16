@@ -287,6 +287,9 @@ other = "💰 שולם: <b>{{.Amount}}</b>"
 ["salesnotify.shop.review_body"]
 other = "התשלום על הזמנה {{.Number}} הגיע אחרי שהשמירה על המוצרים הסתיימה והמוצרים כבר לא היו פנויים. בדקו את ההזמנה במרכז האירועים."
 
+["salesnotify.shop.review_promo_body"]
+other = "התשלום על הזמנה {{.Number}} הגיע אחרי שהשמירה הסתיימה, וקוד ההנחה החד-פעמי שלה כבר נוצל בהזמנה אחרת. החליטו במרכז האירועים: לספק במחיר ששולם או להחזיר את הכסף."
+
 ["salesnotify.shop.review_unconfirmed_amount"]
 other = "⏳ התשלום עדיין לא אושר: <b>{{.Amount}}</b>"
 
@@ -298,6 +301,9 @@ other = "אנחנו בודקים את התשלום שלכם ונכתוב לכם.
 
 ["shop.public.review_late_payment_no_stock"]
 other = "התשלום שלכם התקבל. אנחנו בודקים את זמינות הסחורה ונכתוב לכם."
+
+["shop.public.review_promo_code_taken"]
+other = "התשלום שלכם התקבל. קוד ההנחה של ההזמנה הזו נוצל בינתיים בהזמנה אחרת, ולכן אנחנו בודקים את ההזמנה ונכתוב לכם."
 
 # --- salesnotify.shop.courier_*: the plain courier text of an order card ---
 ["salesnotify.shop.courier_order"]

@@ -165,7 +165,11 @@ const (
 	TemplateKindShopSubResumed       = "shop_sub_resumed"
 	TemplateKindShopSubSkipped       = "shop_sub_skipped"
 	TemplateKindShopSubBlocked       = "shop_sub_blocked"
-	TemplateKindShopSubCode          = "shop_sub_code"
+	// TemplateKindShopSubItemReplaced: an operator replaced a position of
+	// one month's box (spec 73 §6.5); Change.NewStart is the month,
+	// Change.OldStart the replaced good, Change.Message its replacement.
+	TemplateKindShopSubItemReplaced = "shop_sub_item_replaced"
+	TemplateKindShopSubCode         = "shop_sub_code"
 	// TemplateKindShopSubLogin is the "my subscription" sign-in link
 	// (Data.MyTickets.URL), the subscription's twin of my_tickets_link.
 	TemplateKindShopSubLogin = "shop_sub_login"
