@@ -5343,6 +5343,12 @@ other = "{{.Org}}, заказ № {{.Number}}"
 other = "Доставка"
 
 # --- salesnotify.shop.*: Telegram announcements of the merchandise shop ---
+["salesnotify.shop.subscription_unpaid"]
+other = "⏸ <b>Подписка приостановлена: месяц не оплачен</b> — {{.Org}}\nПодписка №{{.Number}}"
+
+["salesnotify.shop.subscription_unpaid_hint"]
+other = "Покупателю отправлено письмо со ссылкой «Возобновить». Подписка — в разделе «Требуют внимания»."
+
 ["salesnotify.shop.new_order"]
 other = "🛍 <b>Новый заказ в магазине</b> — {{.Org}}"
 

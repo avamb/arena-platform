@@ -63,6 +63,12 @@ type AccessLetterPayload struct {
 	OrgID          string `json:"org_id,omitempty"`
 	CodeID         string `json:"code_id,omitempty"`
 	LoginID        string `json:"login_id,omitempty"`
+	// EventID names what the letter is about (letters.go): the journal entry
+	// of a status change, the attempt of a payment or a payment link, the
+	// cycle of a reminder.
+	EventID string `json:"event_id,omitempty"`
+	// Purpose separates two letters of one event (PurposeReminder).
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // Code refusals.

@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">המינוי בוטל</h1>
 <p>הביטול בתוקף מיום — {{.Change.NewStart}}</p>
-<p>אם חיוב שהחל לפני בקשת הביטול יושלם בהצלחה, נשלח את ההזמנה.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">חידוש המינוי</a></p>
 <hr>
 <p>מספר מינוי — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 המינוי בוטל
 
 הביטול בתוקף מיום — {{.Change.NewStart}}
-אם חיוב שהחל לפני בקשת הביטול יושלם בהצלחה, נשלח את ההזמנה.
+{{with .Change.Message}}{{.}}{{end}}
 חידוש המינוי — {{.Shop.StatusURL}}
 
 מספר מינוי — {{.HumanCode}}

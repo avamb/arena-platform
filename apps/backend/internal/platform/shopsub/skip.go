@@ -157,18 +157,20 @@ func SkipTx(ctx context.Context, tx pgx.Tx, in SkipInput) (SkipResult, error) {
 	if written && in.Counted {
 		used++
 	}
-	data := map[string]any{"cycle_id": cycle.ID.String(), "period_month": cycle.PeriodMonth,
-		"counted": written && in.Counted, "skip_written": written}
-	if in.Reason != "" {
-		data["reason"] = in.Reason
-	}
-	if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventSkipped, Actor: in.Actor, Channel: in.Channel, Data: data}); err != nil {
-		return SkipResult{}, err
-	}
 	left := int(plan.MaxSkipsPerYear) - used
 	if left < 0 {
 		left = 0
 	}
+	data := map[string]any{"cycle_id": cycle.ID.String(), "period_month": cycle.PeriodMonth,
+		"counted": written && in.Counted, "skip_written": written, "skips_left": left}
+	if in.Reason != "" {
+		data["reason"] = in.Reason
+	}
+	eventID, err := appendID(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventSkipped, Actor: in.Actor, Channel: in.Channel, Data: data})
+	if err != nil {
+		return SkipResult{}, err
+	}
+	queueEventLetterTx(ctx, tx, sub, EmailKindSkipped, eventID)
 	return SkipResult{Cycle: next, Left: left}, nil
 }
 
@@ -218,15 +220,17 @@ func UnskipTx(ctx context.Context, tx pgx.Tx, in SkipInput) (SkipResult, error) 
 	if err != nil {
 		return SkipResult{}, err
 	}
-	if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventUnskipped, Actor: in.Actor, Channel: in.Channel,
-		Data: map[string]any{"cycle_id": cycle.ID.String(), "period_month": cycle.PeriodMonth}}); err != nil {
-		return SkipResult{}, err
-	}
 	used, err := usedSkips(ctx, q, sub.ID, cycle.PeriodMonth.Year())
 	if err != nil {
 		return SkipResult{}, err
 	}
 	left := int(plan.MaxSkipsPerYear) - used
+	eventID, err := appendID(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventUnskipped, Actor: in.Actor, Channel: in.Channel,
+		Data: map[string]any{"cycle_id": cycle.ID.String(), "period_month": cycle.PeriodMonth, "skips_left": max(left, 0)}})
+	if err != nil {
+		return SkipResult{}, err
+	}
+	queueEventLetterTx(ctx, tx, sub, EmailKindSkipped, eventID)
 	if left < 0 {
 		left = 0
 	}

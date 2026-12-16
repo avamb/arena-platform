@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">Subscription cancelled</h1>
 <p>Effective from — {{.Change.NewStart}}</p>
-<p>If a payment started before your cancellation request goes through, we’ll ship that order.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">Resume subscription</a></p>
 <hr>
 <p>Subscription number — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 Subscription cancelled
 
 Effective from — {{.Change.NewStart}}
-If a payment started before your cancellation request goes through, we’ll ship that order.
+{{with .Change.Message}}{{.}}{{end}}
 Resume subscription — {{.Shop.StatusURL}}
 
 Subscription number — {{.HumanCode}}

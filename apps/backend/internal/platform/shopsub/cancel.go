@@ -183,10 +183,21 @@ func stopTx(ctx context.Context, tx pgx.Tx, s *Service, orgID, subscriptionID uu
 	if seen != len(expected) {
 		return errStopRaced
 	}
-	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventPaymentsStopped, Actor: actor, Data: map[string]any{
+	data := map[string]any{
 		"status": next.Status, "lifecycle_no": next.LifecycleNo,
 		"unsent": res.Unsent, "revoking": res.Revoking, "in_flight": res.InFlight,
-	}})
+	}
+	if next.CancelNoticeAt != nil {
+		data["cancel_notice_at"] = next.CancelNoticeAt.UTC()
+	}
+	eventID, err := appendID(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventPaymentsStopped, Actor: actor, Data: data})
+	if err != nil {
+		return err
+	}
+	if next.Status == StatusCancelled {
+		queueCancelledLetterTx(ctx, tx, next, eventID)
+	}
+	return nil
 }
 
 // withdrawPreparedTx withdraws an attempt that was never permitted: nothing

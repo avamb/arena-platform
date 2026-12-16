@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">Předplatné zrušeno</h1>
 <p>Zrušeno od — {{.Change.NewStart}}</p>
-<p>Pokud platba zahájená před žádostí o zrušení proběhne úspěšně, objednávku odešleme.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">Obnovit předplatné</a></p>
 <hr>
 <p>Číslo předplatného — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 Předplatné zrušeno
 
 Zrušeno od — {{.Change.NewStart}}
-Pokud platba zahájená před žádostí o zrušení proběhne úspěšně, objednávku odešleme.
+{{with .Change.Message}}{{.}}{{end}}
 Obnovit předplatné — {{.Shop.StatusURL}}
 
 Číslo předplatného — {{.HumanCode}}

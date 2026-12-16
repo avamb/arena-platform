@@ -292,10 +292,11 @@ func tokenPaidTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.Pay
 		}
 		moved = true
 	}
+	queuePaidLetterTx(ctx, tx, sub, cycle, charge.ID)
 	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeSucceeded, Actor: system, Data: map[string]any{
 		"charge_id": charge.ID.String(), "kind": ChargeToken, "cycle_id": cycle.ID.String(), "cycle_no": cycle.CycleNo,
 		"order_id": order.ID.String(), "amount_minor": order.Total, "currency": order.Currency,
-		"subscription_moved": moved,
+		"subscription_moved": moved, "next_charge_at": sub.NextChargeAt,
 	}})
 }
 
