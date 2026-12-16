@@ -19,6 +19,7 @@ import { NoShopAccess, ShopNav } from "@/components/ShopNav";
 import { ShopOrderActions } from "@/components/ShopOrderActions";
 import { ShopOrderDelivery } from "@/components/ShopOrderDelivery";
 import { ShopOrderNote } from "@/components/ShopOrderNote";
+import { ShopOrderSubscriptionLink } from "@/components/ShopOrderSubscriptionLink";
 import { ShopOrderStatusBadge, deliveryLabel } from "@/components/ShopOrdersTable";
 import { ErrorBox, Loading } from "@/components/ui";
 import { fetchShopOrder, fetchShopSettings } from "@/lib/api/shopApi";
@@ -313,6 +314,7 @@ export function ShopOrderScreen() {
   return (
     <>
       <ShopNav orgId={orgId} />
+      <ShopOrderSubscriptionLink key={order.data.id} orgId={orgId} order={order.data} />
       <ShopOrderCard
         order={order.data}
         orgId={orgId}
