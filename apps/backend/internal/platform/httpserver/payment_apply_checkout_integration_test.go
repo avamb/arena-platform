@@ -161,8 +161,8 @@ func TestApplyProviderEvent_CheckoutWithShopOrder(t *testing.T) {
 
 	type scenario struct {
 		name string
-		// prepare runs before the event (the event is already marked paid
-		// at the stub).
+		// prepare runs before the event, while the stub still reports the
+		// order unpaid; the order is marked paid right after it.
 		prepare func(t *testing.T, c *applyCheckoutCase)
 		// deliveries: how many times the same event arrives.
 		deliveries int
@@ -243,8 +243,12 @@ func TestApplyProviderEvent_CheckoutWithShopOrder(t *testing.T) {
 			wantHTTP:     http.StatusOK,
 			wantOutcomes: []hcheckout.ApplyOutcome{hcheckout.ApplyProcessed},
 			check: func(t *testing.T, fp applyFootprint) {
-				if fp.LatePayments != 1 || fp.IssueJobs != 0 || fp.Order == "paid" {
-					t.Fatalf("late payment footprint %+v; want one late payment, no tickets, no paid order", fp)
+				// A buyer_cancelled late payment is refunded, never completed
+				// (TestLatePayment_AfterTheBuyerCancelledIsRefunded): one
+				// late_payments row, no issue job, neither the ticket order
+				// nor the goods paid, the checkout not completed.
+				if fp.LatePayments != 1 || fp.IssueJobs != 0 || fp.Order == "paid" || fp.Shop == "paid" || fp.Checkout == "completed" {
+					t.Fatalf("late payment footprint %+v; want one late payment, no tickets, nothing paid or completed", fp)
 				}
 			},
 		},
@@ -260,10 +264,13 @@ func TestApplyProviderEvent_CheckoutWithShopOrder(t *testing.T) {
 					WHERE c.id = $1`, c.csID).Scan(&startHold[mode]); err != nil {
 					t.Fatal(err)
 				}
-				c.stub.markPaid(t, c.csID.String())
+				// prepare runs while AllPay still reports the order unpaid: the
+				// buyer's cancel asks AllPay first and would settle a paid
+				// order instead of cancelling it. The money arrives after.
 				if sc.prepare != nil {
 					sc.prepare(t, c)
 				}
+				c.stub.markPaid(t, c.csID.String())
 				for i := 0; i < sc.deliveries; i++ {
 					if name == "http" {
 						code := c.viaHTTP(t)
