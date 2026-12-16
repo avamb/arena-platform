@@ -779,8 +779,9 @@ export const PARITY: readonly ParityRow[] = [
       `PUT ${O}/shop/subscriptions/{subscription_id}/address`,
       `POST ${O}/shop/subscription-charges/{charge_id}/resolve`,
       `POST ${O}/shop/subscription-charges/{charge_id}/mark-not-sent`,
+      `POST ${O}/shop/subscription-charges/{charge_id}/acknowledge-refund`,
     ],
-    note: "Спека 73, раздел 9. Смотреть — `shop.read`, менять — `shop.manage`; разбор позднего платежа — ещё `refund.create` + `refund.approve` и пароль; «не списано» — пароль. «Возврат учтён» (`acknowledge-refund`, этап S8a) добавить в эту строку и в `routes.ts`, когда маршрут появится в openapi.yaml.",
+    note: "Спека 73, раздел 9. Смотреть — `shop.read`, менять — `shop.manage`; разбор позднего платежа — ещё `refund.create` + `refund.approve` и пароль; «не списано» — пароль; «Возврат учтён» (`acknowledge-refund`) — `shop.manage`.",
   },
   // ── Рассылка и напоминания (спека 51-1) ─────────────────────────────
   {

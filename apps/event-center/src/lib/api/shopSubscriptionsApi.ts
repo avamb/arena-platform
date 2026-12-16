@@ -4,7 +4,7 @@
  * routes also carry the step-up headers (`withStepUp`).
  */
 import { download, call, type DownloadedFile } from "@/lib/api/http";
-import { API, type ApiRoute } from "@/lib/api/routes";
+import { API } from "@/lib/api/routes";
 import type {
   ShopSubscriptionAddressChangeRequest,
   ShopSubscriptionCancelRequest,
@@ -21,15 +21,6 @@ import type {
   ShopSubscriptionSkipRequest,
   ShopSubscriptionUpcoming,
 } from "@/lib/api/types";
-
-/**
- * "Refund recorded" (stage S8a). It is not in openapi.yaml of this branch yet, so it cannot stand in the route
- * table (the parity test). Move it into `routes.ts` and the parity matrix once S8a is merged.
- */
-export const ACKNOWLEDGE_REFUND_ROUTE: ApiRoute = {
-  method: "POST",
-  path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund",
-};
 
 export const subscriptionKeys = {
   plans: (orgId: string) => ["shopSubPlans", orgId] as const,
@@ -122,5 +113,5 @@ export function markChargeNotSent(orgId: string, chargeId: string, reason: strin
 }
 
 export function acknowledgeChargeRefund(orgId: string, chargeId: string, reason: string, headers: Record<string, string>): Promise<ShopSubscriptionDetail> {
-  return call({ route: ACKNOWLEDGE_REFUND_ROUTE, params: charge(orgId, chargeId), body: { reason }, headers });
+  return call({ route: API.shopSubAcknowledgeRefund, params: charge(orgId, chargeId), body: { reason }, headers });
 }

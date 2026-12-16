@@ -431,6 +431,7 @@ export const API = {
   shopSubAddress: { method: "PUT", path: "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/address" },
   shopSubResolve: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve" },
   shopSubMarkNotSent: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent" },
+  shopSubAcknowledgeRefund: { method: "POST", path: "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund" },
 } as const satisfies Record<string, ApiRoute>;
 
 export type ApiRouteName = keyof typeof API;
