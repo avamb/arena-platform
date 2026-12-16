@@ -180,12 +180,14 @@ func (q *Queries) SetShopSubscriptionChargeState(ctx context.Context, id uuid.UU
 // and is still in" over an attempt aliased x: paid, paid and refunded at the
 // provider before arena confirmed it (waiting for the operator), or paid
 // late — unless that late money was given back (the operator's refund keyed
-// sub_late:<attempt>, not rejected or failed, or the attempt's order refunded
+// sub_late:<attempt>, or sub_late:<attempt>:<n> for a refund made again after
+// one that moved no money, not rejected or failed, or the attempt's order refunded
 // in full). Refunded late money no longer holds its month (S5 delta review).
 const shopSubscriptionMoneyInSQL = `(x.state IN ('succeeded','refunded_before_confirm')
      OR (x.state = 'late_success'
          AND NOT EXISTS (SELECT 1 FROM refunds r
-                         WHERE r.idempotency_key = 'sub_late:' || x.id::text AND r.state NOT IN ('rejected','failed'))
+                         WHERE (r.idempotency_key = 'sub_late:' || x.id::text OR starts_with(r.idempotency_key, 'sub_late:' || x.id::text || ':'))
+                           AND r.state NOT IN ('rejected','failed'))
          AND NOT EXISTS (SELECT 1 FROM shop_orders lo WHERE lo.id = x.shop_order_id AND lo.status = 'refunded')))`
 
 const shopSubscriptionCycleHasPaidCharge = `-- name: ShopSubscriptionCycleHasPaidCharge :one
