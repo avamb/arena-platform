@@ -34791,6 +34791,1222 @@ components:
           format: date-time
           description: When the payment arrived.
 
+    ShopSubscriptionPlanFields:
+      type: object
+      description: "Fields the organizer sets on a subscription plan. In a change, an absent field keeps its value."
+      properties:
+        slug:
+          type: string
+          description: "Address part of the plan's page, unique inside the organization."
+        title:
+          type: string
+          maxLength: 200
+          description: "Name of the plan."
+        description:
+          type: string
+          description: "Text shown to the buyer."
+        state:
+          type: string
+          description: "`draft`, `active` (published, open for new subscriptions) or `archived`."
+        currency:
+          type: string
+          description: "`ILS`, `USD` or `EUR`; must equal the shop's currency to publish."
+        timezone:
+          type: string
+          description: "IANA time zone of the charge schedule."
+        box_sizes:
+          type: array
+          items:
+            type: integer
+          description: "Numbers of goods a box may hold, e.g. 3, 6, 12."
+        charge_hour_local:
+          type: integer
+          minimum: 8
+          maximum: 19
+          description: "Local hour of the monthly charge."
+        shipping_fee_minor:
+          type: integer
+          format: int64
+          description: "Delivery fee added to every month. Minor units of the currency."
+        max_cycle_minor:
+          type: integer
+          format: int64
+          description: "The most one month may cost. Minor units of the currency."
+        ship_countries:
+          type: array
+          items:
+            type: string
+          description: "Two-letter countries the plan delivers to; never an EU country."
+        min_age:
+          type: [integer, "null"]
+          description: "Minimum age of the subscriber; null for no age rule."
+        gift_variant_id:
+          type: [string, "null"]
+          format: uuid
+          description: "Variant added free to the first box of a new subscriber; null for no gift."
+        max_skips_per_year:
+          type: integer
+          description: "Skips a subscriber may use in a calendar year."
+        skip_notice_days:
+          type: integer
+          description: "Days before the charge until which a cycle can be skipped or changed."
+        retry_days:
+          type: array
+          items:
+            type: integer
+          description: "Days after a failed charge on which it is repeated."
+        link_days:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: "Days a payment link stays open."
+        token_keep_days:
+          type: integer
+          description: "Days a saved card is kept after a cancellation."
+        receipt_mode:
+          type: string
+          description: "`allpay` (the receipt comes from the service connected to AllPay) or `organizer`."
+        terms_text:
+          type: string
+          description: "Terms the subscriber agrees to; required to publish."
+        variant_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: "The plan's list of shop variants a subscriber chooses from, in display order."
+    ShopSubscriptionPlanCreateRequest:
+      description: "A new subscription plan."
+      allOf:
+        - $ref: "#/components/schemas/ShopSubscriptionPlanFields"
+        - type: object
+          required: [slug, title, currency, timezone, max_cycle_minor]
+    ShopSubscriptionPlanItem:
+      type: object
+      description: "A position on a plan's list."
+      required: [variant_id, product_id, product_title, variant_title, price_minor, active, position]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Shop variant."
+        product_id:
+          type: string
+          format: uuid
+          description: "Product of the variant."
+        product_title:
+          type: string
+          description: "Product name."
+        variant_title:
+          type: string
+          description: "Variant name; empty for a product with one variant."
+        price_minor:
+          type: integer
+          format: int64
+          description: "Current regular price; sales do not apply to subscriptions. Minor units of the currency."
+        active:
+          type: boolean
+          description: "Whether the variant is on sale now."
+        position:
+          type: integer
+          description: "Display order."
+    ShopSubscriptionPlan:
+      description: "A subscription plan as the organizer sees it."
+      allOf:
+        - $ref: "#/components/schemas/ShopSubscriptionPlanFields"
+        - type: object
+          description: "Server-side fields of the plan."
+          required: [id, org_id, interval, terms_version, items, version, created_at, updated_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+              description: "Plan."
+            org_id:
+              type: string
+              format: uuid
+              description: "Organization."
+            interval:
+              type: string
+              description: "Charge interval; always `month`."
+            terms_version:
+              type: integer
+              description: "Grows with every change of the terms."
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/ShopSubscriptionPlanItem"
+              description: "The plan's list."
+            version:
+              type: integer
+              description: "Version for `If-Match`."
+            created_at:
+              type: string
+              format: date-time
+              description: "When the plan was created."
+            updated_at:
+              type: string
+              format: date-time
+              description: "When the plan last changed."
+    ShopSubscriptionPlanList:
+      type: object
+      description: "Subscription plans of the organization."
+      required: [plans]
+      properties:
+        plans:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionPlan"
+          description: "Plans, newest first."
+    ShopSubscriptionItemInput:
+      type: object
+      description: "One position the buyer picked."
+      required: [variant_id, qty]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Variant from the plan's list."
+        qty:
+          type: integer
+          minimum: 1
+          maximum: 48
+          description: "Number of units."
+    ShopSubscriptionBoxItem:
+      type: object
+      description: "A position of a box, with the price fixed for the subscriber."
+      required: [variant_id, title, variant_title, qty, unit_price_minor]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Shop variant."
+        title:
+          type: string
+          description: "Product name."
+        variant_title:
+          type: string
+          description: "Variant name; empty for a product with one variant."
+        qty:
+          type: integer
+          description: "Number of units."
+        unit_price_minor:
+          type: integer
+          format: int64
+          description: "Price of one unit. Minor units of the currency."
+    ShopSubscriptionItemSet:
+      type: object
+      description: "A version of the box; it applies from a cycle on."
+      required: [from_cycle_no, box_size, shipping_fee_minor, total_minor, items]
+      properties:
+        from_cycle_no:
+          type: integer
+          description: "First cycle number this version applies to."
+        box_size:
+          type: integer
+          description: "Number of goods in the box."
+        shipping_fee_minor:
+          type: integer
+          format: int64
+          description: "Delivery fee of this version. Minor units of the currency."
+        total_minor:
+          type: integer
+          format: int64
+          description: "Monthly total, delivery included. Minor units of the currency."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionBoxItem"
+          description: "Positions of the box."
+    ShopSubscriptionAddressInput:
+      type: object
+      description: "A shipping address as typed."
+      required: [line1, city, postal, country]
+      properties:
+        name:
+          type: string
+          description: "Recipient; empty means the buyer."
+        line1:
+          type: string
+          description: "Street and number."
+        line2:
+          type: string
+          description: "Apartment, floor, building."
+        city:
+          type: string
+          description: "City."
+        postal:
+          type: string
+          description: "Postal code."
+        country:
+          type: string
+          description: "Two-letter country code."
+    ShopSubscriptionAddress:
+      description: "A version of the shipping address."
+      allOf:
+        - $ref: "#/components/schemas/ShopSubscriptionAddressInput"
+        - type: object
+          description: "Version of the address."
+          required: [from_cycle_no]
+          properties:
+            from_cycle_no:
+              type: integer
+              description: "First cycle number this address applies to."
+    ShopSubscriptionCard:
+      type: object
+      description: "A saved card, without its token."
+      required: [brand, mask, exp, state, foreign_card]
+      properties:
+        brand:
+          type: string
+          description: "Card brand."
+        mask:
+          type: string
+          description: "Masked number."
+        exp:
+          type: string
+          description: "Expiry as the provider gives it."
+        state:
+          type: string
+          description: "`pending` (used at the next charge), `active`, `invalid`, `replaced` or `deleted`."
+        foreign_card:
+          type: boolean
+          description: "Whether the card was issued abroad."
+    ShopSubscriptionCycle:
+      type: object
+      description: "One month of a subscription."
+      required: [id, cycle_no, period_month, charge_at, state, block_reason, amount_minor, receipt_status, receipt_url, fulfillment_step, can_skip, can_unskip]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Cycle."
+        cycle_no:
+          type: integer
+          description: "Number of the cycle inside the subscription."
+        period_month:
+          type: string
+          description: "First day of the month, `YYYY-MM-DD`."
+        charge_at:
+          type: string
+          format: date-time
+          description: "When the charge is due."
+        state:
+          type: string
+          description: "`scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`."
+        block_reason:
+          type: [string, "null"]
+          description: "Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`."
+        amount_minor:
+          type: [integer, "null"]
+          format: int64
+          description: "Amount fixed at the first attempt; null before it. Minor units of the currency."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionBoxItem"
+          description: "Goods of the month."
+        address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddress"
+          description: "Where the month is delivered."
+        receipt_status:
+          type: string
+          description: "`pending`, `available`, `organizer` (the organizer sends the receipt) or empty before a payment."
+        receipt_url:
+          type: string
+          description: "Receipt address when available, else empty."
+        fulfillment_step:
+          type: string
+          description: "Delivery step of the order (`waiting`, `packed`, `handed_over`, `delivered`, `failed`) or empty."
+        can_skip:
+          type: boolean
+          description: "Whether this cycle can be skipped now."
+        can_unskip:
+          type: boolean
+          description: "Whether the skip can be taken back now."
+    PublicShopSubscriptionVariant:
+      type: object
+      description: "A good a subscriber can choose."
+      required: [variant_id, product_slug, product_title, variant_title, price_minor, image_url, available]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Shop variant."
+        product_slug:
+          type: string
+          description: "Product page address part."
+        product_title:
+          type: string
+          description: "Product name."
+        variant_title:
+          type: string
+          description: "Variant name; empty for a product with one variant."
+        price_minor:
+          type: integer
+          format: int64
+          description: "Regular price of one unit. Minor units of the currency."
+        image_url:
+          type: string
+          description: "Product picture, empty without one."
+        available:
+          type: boolean
+          description: "Whether it is in stock now."
+    PublicShopSubscriptionPlan:
+      type: object
+      description: "A published plan as the buyer sees it."
+      required: [id, slug, title, description, currency, timezone, box_sizes, charge_hour_local, shipping_fee_minor, max_cycle_minor, ship_countries, min_age, max_skips_per_year, skip_notice_days, terms_version, terms_text, variants, captcha_site_key]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Plan."
+        slug:
+          type: string
+          description: "Address part of the plan's page."
+        title:
+          type: string
+          description: "Name of the plan."
+        description:
+          type: string
+          description: "Text for the buyer."
+        currency:
+          type: string
+          description: "ISO 4217 code."
+        timezone:
+          type: string
+          description: "IANA time zone of the charge schedule."
+        box_sizes:
+          type: array
+          items:
+            type: integer
+          description: "Numbers of goods a box may hold."
+        charge_hour_local:
+          type: integer
+          description: "Local hour of the monthly charge."
+        shipping_fee_minor:
+          type: integer
+          format: int64
+          description: "Delivery fee added to every month. Minor units of the currency."
+        max_cycle_minor:
+          type: integer
+          format: int64
+          description: "The most one month may cost. Minor units of the currency."
+        ship_countries:
+          type: array
+          items:
+            type: string
+          description: "Countries the plan delivers to."
+        min_age:
+          type: [integer, "null"]
+          description: "Minimum age to confirm; null for no age rule."
+        gift:
+          allOf:
+            - $ref: "#/components/schemas/PublicShopSubscriptionVariant"
+          description: "Gift of the first box; absent without one."
+        max_skips_per_year:
+          type: integer
+          description: "Skips a calendar year."
+        skip_notice_days:
+          type: integer
+          description: "Days before the charge until which a month can be skipped."
+        terms_version:
+          type: integer
+          description: "Version of the terms to agree to."
+        terms_text:
+          type: string
+          description: "Terms of the subscription."
+        variants:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicShopSubscriptionVariant"
+          description: "Goods to choose from."
+        captcha_site_key:
+          type: string
+          description: "Cloudflare Turnstile site key of the form; empty without a captcha."
+    PublicShopSubscribeRequest:
+      type: object
+      description: "A new subscription from the storefront."
+      required: [plan_slug, box_size, items, buyer_name, buyer_email, address, consent, terms_version, expected_total]
+      properties:
+        plan_slug:
+          type: string
+          description: "Plan to subscribe to."
+        box_size:
+          type: integer
+          description: "Chosen number of goods."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionItemInput"
+          description: "Chosen goods; the quantities fill the box exactly."
+        buyer_name:
+          type: string
+          description: "Name of the subscriber."
+        buyer_email:
+          type: string
+          description: "E-mail of the subscriber."
+        buyer_phone:
+          type: string
+          description: "Phone of the subscriber."
+        address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddressInput"
+          description: "Where the goods go."
+        locale:
+          type: string
+          description: "Language of the storefront (two letters)."
+        age_confirmed_min:
+          type: integer
+          description: "The age the buyer confirmed to have reached; 0 for a plan without an age rule."
+        consent:
+          type: boolean
+          description: "The buyer agreed to the monthly charge and the terms."
+        terms_version:
+          type: integer
+          description: "Version of the terms the buyer saw."
+        expected_total:
+          type: integer
+          format: int64
+          description: "Monthly total the buyer confirmed. Minor units of the currency."
+        payment_mode:
+          type: string
+          description: "`token` (saved card, default) or `link` (a payment link each month)."
+        return_url:
+          type: string
+          description: "Storefront page the provider sends the buyer back to."
+        captcha_token:
+          type: string
+          description: "Cloudflare Turnstile response; required when the plan publishes a site key."
+    PublicShopSubscribeResponse:
+      type: object
+      description: "The created subscription and where to pay the first month."
+      required: [subscription_id, number, status, total_minor, currency, payment_url]
+      properties:
+        subscription_id:
+          type: string
+          format: uuid
+          description: "Subscription."
+        number:
+          type: integer
+          description: "Subscription number inside the organization."
+        status:
+          type: string
+          description: "`pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`."
+        total_minor:
+          type: integer
+          format: int64
+          description: "Monthly total. Minor units of the currency."
+        currency:
+          type: string
+          description: "ISO 4217 code."
+        payment_url:
+          type: string
+          description: "Payment page; empty while it is still being prepared (repeat the request with the same key)."
+    ShopSubscriptionLoginLinkRequest:
+      type: object
+      description: "Ask for a sign-in letter."
+      required: [email]
+      properties:
+        email:
+          type: string
+          description: "E-mail of the subscriber."
+        locale:
+          type: string
+          description: "Language of the letter (two letters)."
+        captcha_token:
+          type: string
+          description: "Cloudflare Turnstile response, when the shop asks for one."
+    ShopSubscriptionAccepted:
+      type: object
+      description: "The request was taken."
+      required: [accepted]
+      properties:
+        accepted:
+          type: boolean
+          description: "Always true."
+    ShopSubscriptionSessionRequest:
+      type: object
+      description: "Exchange the one-time link of a sign-in letter."
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: "One-time token from the letter."
+    ShopSubscriptionSession:
+      type: object
+      description: "A signed-in subscriber session."
+      required: [session_token, expires_at]
+      properties:
+        session_token:
+          type: string
+          description: "Send as `Authorization: Bearer`."
+        expires_at:
+          type: string
+          format: date-time
+          description: "End of the session, four hours after the exchange."
+    ShopSubscriptionCodeSent:
+      type: object
+      description: "A confirmation code was e-mailed."
+      required: [expires_at]
+      properties:
+        expires_at:
+          type: string
+          format: date-time
+          description: "Until when the code works (15 minutes)."
+    MyShopSubscriptionRef:
+      type: object
+      description: "One of the subscriptions a session covers."
+      required: [id, number, status, plan_title]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Subscription."
+        number:
+          type: integer
+          description: "Subscription number."
+        status:
+          type: string
+          description: "`pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`."
+        plan_title:
+          type: string
+          description: "Name of the plan."
+    MyShopSubscription:
+      type: object
+      description: "The subscriber's page of one subscription."
+      required: [id, number, status, pause_reason, payment_mode, currency, locale, buyer_name, buyer_email, version, next_charge_at, cancel_notice_at, full_access, plan, organizer_name, organizer_email, organizer_phone, skips_left, history, other_subscriptions]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Subscription."
+        number:
+          type: integer
+          description: "Subscription number."
+        status:
+          type: string
+          description: "`pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`."
+        pause_reason:
+          type: [string, "null"]
+          description: "`unpaid` or `operator` while paused."
+        payment_mode:
+          type: string
+          description: "`token` or `link`."
+        currency:
+          type: string
+          description: "ISO 4217 code."
+        locale:
+          type: string
+          description: "Language of the letters."
+        buyer_name:
+          type: string
+          description: "Name of the subscriber."
+        buyer_email:
+          type: string
+          description: "E-mail of the subscriber."
+        version:
+          type: integer
+          description: "Send back in changes of the box, the address and on resume."
+        next_charge_at:
+          type: [string, "null"]
+          format: date-time
+          description: "Next charge; null when none is planned."
+        cancel_notice_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When the subscription was cancelled."
+        full_access:
+          type: boolean
+          description: "True with a signed-in session; false with the letter link, where changes need a code."
+        plan:
+          allOf:
+            - $ref: "#/components/schemas/PublicShopSubscriptionPlan"
+          description: "The plan."
+        organizer_name:
+          type: string
+          description: "Organizer."
+        organizer_email:
+          type: string
+          description: "Organizer's contact e-mail."
+        organizer_phone:
+          type: string
+          description: "Organizer's contact phone."
+        current_box:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionItemSet"
+          description: "Box in force."
+        next_box:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionItemSet"
+          description: "Box that applies from a later cycle; absent without a change."
+        address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddress"
+          description: "Address in force."
+        next_address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddress"
+          description: "Address that applies from a later cycle."
+        next_cycle:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionCycle"
+          description: "The nearest month; absent when none is planned."
+        card:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionCard"
+          description: "Card in use; absent in link mode."
+        pending_card:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionCard"
+          description: "New card waiting for its first charge."
+        skips_left:
+          type: integer
+          description: "Skips left this calendar year."
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionCycle"
+          description: "Past months, newest first."
+        other_subscriptions:
+          type: array
+          items:
+            $ref: "#/components/schemas/MyShopSubscriptionRef"
+          description: "Other subscriptions of the signed-in address."
+    MyShopSubscriptionPayment:
+      type: object
+      description: "The subscription after the action and, when the buyer must pay or enter a card, where."
+      required: [subscription, payment_url]
+      properties:
+        subscription:
+          allOf:
+            - $ref: "#/components/schemas/MyShopSubscription"
+          description: "The subscription as it is now."
+        payment_url:
+          type: string
+          description: "Provider page to open; empty when nothing is needed."
+    MyShopSubscriptionCancelRequest:
+      type: object
+      description: "Cancel the subscription."
+      properties:
+        note:
+          type: string
+          description: "Optional comment of the subscriber."
+    MyShopSubscriptionItemsRequest:
+      type: object
+      description: "A new box."
+      required: [box_size, items, expected_total, version]
+      properties:
+        box_size:
+          type: integer
+          description: "Number of goods."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionItemInput"
+          description: "Goods filling the box."
+        expected_total:
+          type: integer
+          format: int64
+          description: "New monthly total the buyer confirmed. Minor units of the currency."
+        version:
+          type: integer
+          description: "Subscription version the page loaded."
+        consent:
+          type: boolean
+          description: "Agreement to the higher charge; required when the total grows."
+        terms_version:
+          type: integer
+          description: "Version of the terms agreed to with `consent`."
+    MyShopSubscriptionAddressRequest:
+      type: object
+      description: "A new address."
+      required: [address, version]
+      properties:
+        address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddressInput"
+          description: "The address."
+        version:
+          type: integer
+          description: "Subscription version the page loaded."
+    MyShopSubscriptionReturnRequest:
+      type: object
+      description: "Where the provider sends the buyer back."
+      properties:
+        return_url:
+          type: string
+          description: "Storefront page (an allowed origin)."
+    MyShopSubscriptionResumeRequest:
+      type: object
+      description: "Resume a paused or cancelled subscription."
+      required: [consent, terms_version, expected_total, payment, version]
+      properties:
+        consent:
+          type: boolean
+          description: "A new agreement to the monthly charge."
+        terms_version:
+          type: integer
+          description: "Version of the terms agreed to."
+        expected_total:
+          type: integer
+          format: int64
+          description: "Monthly total the buyer confirmed. Minor units of the currency."
+        age_confirmed_min:
+          type: integer
+          description: "The age the buyer confirmed; 0 for a plan without an age rule."
+        payment:
+          type: string
+          description: "`saved_card`, `new_card` or `link`."
+        version:
+          type: integer
+          description: "Subscription version the page loaded."
+        return_url:
+          type: string
+          description: "Storefront page the provider sends the buyer back to."
+    MyShopSubscriptionLinksRevoked:
+      type: object
+      description: "Earlier letter links stopped working."
+      required: [revoked]
+      properties:
+        revoked:
+          type: boolean
+          description: "Always true."
+    ShopSubscriptionSummary:
+      type: object
+      description: "A subscription in the organizer's list."
+      required: [id, number, plan_id, plan_title, status, pause_reason, payment_mode, currency, buyer_name, buyer_email, buyer_phone, locale, next_charge_at, box_size, total_minor, price_outdated, foreign_card, attention, version, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Subscription."
+        number:
+          type: integer
+          description: "Number inside the organization."
+        plan_id:
+          type: string
+          format: uuid
+          description: "Plan."
+        plan_title:
+          type: string
+          description: "Name of the plan."
+        status:
+          type: string
+          description: "`pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`."
+        pause_reason:
+          type: [string, "null"]
+          description: "`unpaid` or `operator` while paused."
+        payment_mode:
+          type: string
+          description: "`token` or `link`."
+        currency:
+          type: string
+          description: "ISO 4217 code."
+        buyer_name:
+          type: string
+          description: "Subscriber."
+        buyer_email:
+          type: string
+          description: "Subscriber's e-mail."
+        buyer_phone:
+          type: string
+          description: "Subscriber's phone."
+        locale:
+          type: string
+          description: "Language of the letters."
+        next_charge_at:
+          type: [string, "null"]
+          format: date-time
+          description: "Next charge."
+        box_size:
+          type: integer
+          description: "Goods per month."
+        total_minor:
+          type: integer
+          format: int64
+          description: "Monthly total. Minor units of the currency."
+        price_outdated:
+          type: boolean
+          description: "The subscriber's prices are older than the current ones."
+        foreign_card:
+          type: boolean
+          description: "The card in use was issued abroad."
+        attention:
+          type: array
+          items:
+            type: string
+          description: "Why the subscription needs attention: `past_due`, `paused`, `blocked`, `unknown`, `review`, `refunded_before_confirm`, `gift_missing`, `age_reconfirm`."
+        version:
+          type: integer
+          description: "Version for `If-Match`."
+        created_at:
+          type: string
+          format: date-time
+          description: "When the subscription started."
+    ShopSubscriptionList:
+      type: object
+      description: "A page of subscriptions."
+      required: [subscriptions, next_cursor, foreign_decline_share]
+      properties:
+        subscriptions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionSummary"
+          description: "Subscriptions, newest first."
+        next_cursor:
+          type: string
+          description: "Pass as `cursor` for the next page; empty on the last one."
+        foreign_decline_share:
+          type: [number, "null"]
+          description: "Share (0-1) of declined charges among foreign cards; null without such charges."
+    ShopSubscriptionSearchRequest:
+      type: object
+      description: The filters of the subscription list, in a body.
+      properties:
+        q:
+          type: string
+          description: Subscription number, or part of the subscriber's name, e-mail or phone.
+        status:
+          type: string
+          description: Only subscriptions in this status.
+        plan_id:
+          type: string
+          format: uuid
+          description: Only subscriptions of this plan.
+        attention:
+          type: boolean
+          description: Only subscriptions that need attention.
+        cursor:
+          type: string
+          description: "`next_cursor` of the previous page."
+    ShopSubscriptionCharge:
+      type: object
+      description: "One attempt to take the money of a cycle."
+      required: [id, cycle_id, attempt_no, kind, state, amount_minor, shop_order_id, error_code, decline_code, decline_reason, created_at, finished_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Attempt; also the provider's order id."
+        cycle_id:
+          type: string
+          format: uuid
+          description: "Cycle."
+        attempt_no:
+          type: integer
+          description: "Number of the attempt inside the cycle."
+        kind:
+          type: string
+          description: "`token` or `link`."
+        state:
+          type: string
+          description: "`prepared`, `dispatched`, `unknown`, `succeeded`, `declined`, `not_sent`, `cancelled_unsent`, `link_creating`, `link_open`, `link_revoking`, `link_closed`, `refunded_before_confirm` or `late_success`."
+        amount_minor:
+          type: integer
+          format: int64
+          description: "Amount of the attempt. Minor units of the currency."
+        shop_order_id:
+          type: string
+          format: uuid
+          description: "Shop order of the attempt."
+        error_code:
+          type: [integer, "null"]
+          description: "Provider error code."
+        decline_code:
+          type: [string, "null"]
+          description: "Bank decline code."
+        decline_reason:
+          type: [string, "null"]
+          description: "Bank decline text."
+        created_at:
+          type: string
+          format: date-time
+          description: "When the attempt was recorded."
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When it ended."
+    ShopSubscriptionEvent:
+      type: object
+      description: "A line of the subscription's journal."
+      required: [at, kind, actor_type, actor_id, channel, data]
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: "When."
+        kind:
+          type: string
+          description: "What happened."
+        actor_type:
+          type: string
+          description: "Who: buyer, organizer user or system."
+        actor_id:
+          type: string
+          description: "Identifier of the actor; empty for the system."
+        channel:
+          type: string
+          description: "How the request came in; empty when not relevant."
+        data:
+          type: object
+          additionalProperties: true
+          description: "Details of the event."
+    ShopSubscriptionDetail:
+      type: object
+      description: "A subscription with its whole history."
+      required: [subscription, consent_at, consent_terms_version, age_confirmed_min, cancel_notice_at, cancel_recorded_at, cancel_channel, cancel_note, item_sets, addresses, cycles, charges, events]
+      properties:
+        subscription:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionSummary"
+          description: "The subscription."
+        consent_at:
+          type: string
+          format: date-time
+          description: "When the subscriber agreed."
+        consent_terms_version:
+          type: integer
+          description: "Version of the terms agreed to."
+        age_confirmed_min:
+          type: integer
+          description: "Age the subscriber confirmed."
+        cancel_notice_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When the subscriber said they cancel."
+        cancel_recorded_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When the cancellation was recorded."
+        cancel_channel:
+          type: [string, "null"]
+          description: "How the cancellation came in."
+        cancel_note:
+          type: [string, "null"]
+          description: "Note of the cancellation."
+        item_sets:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionItemSet"
+          description: "Versions of the box."
+        addresses:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionAddress"
+          description: "Versions of the address."
+        cycles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionCycle"
+          description: "Months."
+        charges:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionCharge"
+          description: "Payment attempts."
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionEvent"
+          description: "Journal."
+        card:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionCard"
+          description: "Card in use; absent in link mode."
+    ShopSubscriptionCancelRequest:
+      type: object
+      description: "Record a cancellation the subscriber asked for."
+      required: [channel, note]
+      properties:
+        channel:
+          type: string
+          description: "`operator_phone`, `operator_email` or `operator_other`."
+        notice_at:
+          type: string
+          format: date-time
+          description: "When the subscriber said it, at most three days back; now when absent."
+        note:
+          type: string
+          description: "Note; required."
+    ShopSubscriptionReasonRequest:
+      type: object
+      description: "An action on the subscriber's behalf."
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          description: "Why; written to the journal."
+    ShopSubscriptionSkipRequest:
+      type: object
+      description: "Skip a month for the subscriber."
+      required: [counted, reason]
+      properties:
+        counted:
+          type: boolean
+          description: "Whether it uses one of the yearly skips."
+        reason:
+          type: string
+          description: "Why."
+    ShopSubscriptionReplaceItemRequest:
+      type: object
+      description: "Replace a position of one month."
+      required: [variant_id, replacement_variant_id, reason]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Position to replace."
+        replacement_variant_id:
+          type: string
+          format: uuid
+          description: "Variant of the plan's list that replaces it."
+        reason:
+          type: string
+          description: "Why."
+    ShopSubscriptionResolveChargeRequest:
+      type: object
+      description: "Decide about money that arrived late."
+      required: [decision, reason]
+      properties:
+        decision:
+          type: string
+          description: "`refund` (return the money) or `credit` (count it as payment of the cycle)."
+        reason:
+          type: string
+          description: "Why."
+    ShopSubscriptionItemsChangeRequest:
+      type: object
+      description: "Change the box for the subscriber."
+      required: [box_size, items, reason]
+      properties:
+        box_size:
+          type: integer
+          description: "Number of goods."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionItemInput"
+          description: "Goods filling the box."
+        expected_total:
+          type: integer
+          format: int64
+          description: "New monthly total the organizer saw. Minor units of the currency."
+        reason:
+          type: string
+          description: "Why; the subscriber asked for it."
+    ShopSubscriptionAddressChangeRequest:
+      type: object
+      description: "Change the address for the subscriber."
+      required: [address, reason]
+      properties:
+        address:
+          allOf:
+            - $ref: "#/components/schemas/ShopSubscriptionAddressInput"
+          description: "The address."
+        reason:
+          type: string
+          description: "Why; the subscriber asked for it."
+    ShopSubscriptionPayLink:
+      type: object
+      description: "The one live payment link of a cycle."
+      required: [charge_id, payment_url, expires_at]
+      properties:
+        charge_id:
+          type: string
+          format: uuid
+          description: "Payment attempt behind the link."
+        payment_url:
+          type: string
+          description: "Provider page; empty while it is being created."
+        expires_at:
+          type: string
+          format: date-time
+          description: "Until when the link works."
+    ShopSubscriptionUpcomingCycle:
+      type: object
+      description: "A month due soon."
+      required: [subscription_id, number, buyer_name, cycle_id, charge_at, state, block_reason, total_minor, currency, items]
+      properties:
+        subscription_id:
+          type: string
+          format: uuid
+          description: "Subscription."
+        number:
+          type: integer
+          description: "Subscription number."
+        buyer_name:
+          type: string
+          description: "Subscriber."
+        cycle_id:
+          type: string
+          format: uuid
+          description: "Cycle."
+        charge_at:
+          type: string
+          format: date-time
+          description: "When the charge is due."
+        state:
+          type: string
+          description: "`scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`."
+        block_reason:
+          type: [string, "null"]
+          description: "Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`."
+        total_minor:
+          type: integer
+          format: int64
+          description: "Monthly total. Minor units of the currency."
+        currency:
+          type: string
+          description: "ISO 4217 code."
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionBoxItem"
+          description: "Goods of the month."
+    ShopSubscriptionUpcomingUnits:
+      type: object
+      description: "How many units of a variant the coming deliveries need."
+      required: [variant_id, title, variant_title, qty]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+          description: "Variant."
+        title:
+          type: string
+          description: "Product name."
+        variant_title:
+          type: string
+          description: "Variant name."
+        qty:
+          type: integer
+          description: "Units."
+    ShopSubscriptionUpcoming:
+      type: object
+      description: "Deliveries due in the window."
+      required: [days, cycles, units, excluded]
+      properties:
+        days:
+          type: integer
+          description: "Window in days."
+        cycles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionUpcomingCycle"
+          description: "Months that will be charged."
+        units:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionUpcomingUnits"
+          description: "Units needed for those months."
+        excluded:
+          type: array
+          items:
+            $ref: "#/components/schemas/ShopSubscriptionUpcomingCycle"
+          description: "Skipped and blocked months of the window."
+
 paths:
   /healthz:
     get:
@@ -88440,6 +89656,2928 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: The database is unavailable (`dependency.database_unavailable`), the anti-robot test could not be checked (`shop.captcha_unavailable`), or the payment provider could not start the payment (`checkout.payment_start_failed`, `checkout.payment_not_configured`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/{org_slug}/subscription-plans/{plan_slug}:
+    get:
+      operationId: "getPublicShopSubscriptionPlan"
+      summary: "A published subscription plan"
+      description: "The plan with the goods a subscriber can choose. No login; rate-limited per client address."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "org_slug"
+          in: path
+          required: true
+          description: "Slug of the organization that owns the shop."
+          schema:
+            type: string
+        - name: "plan_slug"
+          in: path
+          required: true
+          description: "Slug of the plan."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The plan."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicShopSubscriptionPlan"
+        "404":
+          description: "No open shop or published plan (`shop_subscription.plan_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/{org_slug}/subscriptions:
+    post:
+      operationId: "createPublicShopSubscription"
+      summary: "Subscribe and pay the first month"
+      description: "Creates the subscription and its first cycle, once per `Idempotency-Key`, and answers the payment page of the first month. A repeat with the same key and body answers the same subscription. No login; captcha and rate limit as at checkout."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "org_slug"
+          in: path
+          required: true
+          description: "Slug of the organization that owns the shop."
+          schema:
+            type: string
+        - name: "Idempotency-Key"
+          in: header
+          required: true
+          description: "8-200 characters, one per filled form."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublicShopSubscribeRequest"
+      responses:
+        "201":
+          description: "The subscription and where to pay."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicShopSubscribeResponse"
+        "400":
+          description: "Invalid body or missing key (`shop_subscription.idempotency_key_required`, `shop.invalid_body`, `checkout.invalid_return_url`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No open shop or published plan (`shop_subscription.plan_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.idempotency_key_reused`, `shop_subscription.price_changed` (`details.total_minor`), `shop_subscription.currency_changed` or `shop.out_of_stock`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_buyer`, `invalid_address`, `country_not_allowed`, `invalid_box_size`, `invalid_items`, `over_limit`, `age_confirmation_required`, `consent_required`, `invalid_payment_mode`, or `shop.captcha_required` / `shop.captcha_failed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/{org_slug}/subscriptions/link:
+    post:
+      operationId: "requestPublicShopSubscriptionLoginLink"
+      summary: "E-mail a sign-in link"
+      description: "Always answers 202, whether the address has a subscription or not. The link works for 30 minutes. No login; captcha and rate limit."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "org_slug"
+          in: path
+          required: true
+          description: "Slug of the organization that owns the shop."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionLoginLinkRequest"
+      responses:
+        "202":
+          description: "Taken."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionAccepted"
+        "400":
+          description: "Invalid body or e-mail (`shop.invalid_body`, `shop_subscription.invalid_email`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No open shop with this slug (`shop.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "The anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscriptions/session:
+    post:
+      operationId: "createPublicShopSubscriptionSession"
+      summary: "Exchange a sign-in link for a session"
+      description: "Spends the one-time token of the sign-in letter and opens a four-hour session with full access to the subscriptions of that address in that organization. No login."
+      tags: [v1, public]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionSessionRequest"
+      responses:
+        "200":
+          description: "The session."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionSession"
+        "400":
+          description: "Invalid body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "The token is unknown, used or expired (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription:
+    get:
+      operationId: "getMyShopSubscription"
+      summary: "The subscriber's page"
+      description: "Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/cycles/{cycle_id}/skip:
+    post:
+      operationId: "skipMyShopSubscriptionCycle"
+      summary: "Skip a month"
+      description: "Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.skip_too_late`, `skip_limit`, `skip_not_allowed` or `transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/cycles/{cycle_id}/unskip:
+    post:
+      operationId: "unskipMyShopSubscriptionCycle"
+      summary: "Take a skip back"
+      description: "Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.skip_too_late`, `skip_limit`, `skip_not_allowed` or `transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/cancel:
+    post:
+      operationId: "cancelMyShopSubscription"
+      summary: "Cancel the subscription"
+      description: "Takes effect at once. Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionCancelRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "400":
+          description: "Invalid body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/code:
+    post:
+      operationId: "requestMyShopSubscriptionCode"
+      summary: "E-mail a confirmation code"
+      description: "Access: the letter link. At most 3 codes an hour; five wrong entries burn a code."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+      responses:
+        "202":
+          description: "The code was sent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionCodeSent"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/items:
+    put:
+      operationId: "putMyShopSubscriptionItems"
+      summary: "Change the box"
+      description: "The change applies from the nearest cycle still open for changes. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionItemsRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "400":
+          description: "Invalid body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict`, `price_changed`, `currency_changed` or `transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_box_size`, `invalid_items`, `over_limit` or `consent_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/address:
+    put:
+      operationId: "putMyShopSubscriptionAddress"
+      summary: "Change the address"
+      description: "The change applies from the nearest cycle still open for changes. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionAddressRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "400":
+          description: "Invalid body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_address` or `country_not_allowed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/card:
+    post:
+      operationId: "addMyShopSubscriptionCard"
+      summary: "Save a new card"
+      description: "Answers the provider page where the card is entered; it is used from the next charge. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionReturnRequest"
+      responses:
+        "200":
+          description: "Where to enter the card."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscriptionPayment"
+        "400":
+          description: "Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/card/old:
+    delete:
+      operationId: "deleteMyShopSubscriptionOldCard"
+      summary: "Delete the old card"
+      description: "Removes the card in use while a new one waits for its first charge. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscription"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "There is no old card to delete (`shop_subscription.transition_refused`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/resume:
+    post:
+      operationId: "resumeMyShopSubscription"
+      summary: "Resume the subscription"
+      description: "Needs a new consent, the age confirmation and a way to pay. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionResumeRequest"
+      responses:
+        "200":
+          description: "The subscription and, for a new card or a link, where to go."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscriptionPayment"
+        "400":
+          description: "Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict`, `price_changed`, `currency_changed` or `transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.consent_required`, `age_confirmation_required`, `country_not_allowed` or `invalid_payment_mode`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/pay-now:
+    post:
+      operationId: "payMyShopSubscriptionNow"
+      summary: "Pay the open month now"
+      description: "Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MyShopSubscriptionReturnRequest"
+      responses:
+        "200":
+          description: "The subscription and the payment page when one is needed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscriptionPayment"
+        "400":
+          description: "Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Nothing to pay now or a payment is already under way (`shop_subscription.transition_refused`), or `shop.out_of_stock`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/public/shop/subscription/revoke-links:
+    post:
+      operationId: "revokeMyShopSubscriptionLinks"
+      summary: "Revoke earlier letter links"
+      description: "Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited."
+      tags: [v1, public]
+      security: []
+      parameters:
+        - name: "X-Subscription-Link"
+          in: header
+          description: "The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`."
+          schema:
+            type: string
+        - name: "X-Subscription-Code"
+          in: header
+          description: "The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session."
+          schema:
+            type: string
+        - name: "subscription_id"
+          in: query
+          description: "Which subscription, when a session covers several; ignored with a letter link."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "Done."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyShopSubscriptionLinksRevoked"
+        "401":
+          description: "No valid link or session (`shop_subscription.unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such subscription or cycle (`shop_subscription.not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: "The link was revoked or replaced (`shop_subscription.link_revoked`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: "Too many requests (`shop.rate_limited`); `Retry-After` says when to try again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-plans:
+    get:
+      operationId: "listShopSubscriptionPlans"
+      summary: "List subscription plans"
+      description: "All plans of the organization's shop.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The plans."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionPlanList"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: "createShopSubscriptionPlan"
+      summary: "Create a subscription plan"
+      description: "Creates a plan, as a draft unless `state` says otherwise.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionPlanCreateRequest"
+      responses:
+        "201":
+          description: "The plan."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionPlan"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "The slug is taken (`shop_subscription.slug_taken`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "A field is refused (`shop_subscription.invalid_plan`), or publishing is (`shop_subscription.plan_not_publishable`, `details.problems`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-plans/{plan_id}:
+    get:
+      operationId: "getShopSubscriptionPlan"
+      summary: "A subscription plan"
+      description: "One plan with its list of goods.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "plan_id"
+          in: path
+          required: true
+          description: "Subscription plan (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The plan."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionPlan"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    patch:
+      operationId: "updateShopSubscriptionPlan"
+      summary: "Change a subscription plan"
+      description: "Changes the given fields; publishing and archiving go through `state`.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "plan_id"
+          in: path
+          required: true
+          description: "Subscription plan (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionPlanFields"
+      responses:
+        "200":
+          description: "The plan."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionPlan"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.slug_taken`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_plan` or `shop_subscription.plan_not_publishable` (`details.problems`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions:
+    get:
+      operationId: "listShopSubscriptions"
+      summary: "List subscriptions"
+      description: "A page of subscriptions. Searching by name, e-mail or phone goes through `POST .../shop/subscriptions/search`.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "status"
+          in: query
+          description: "Only subscriptions in this status."
+          schema:
+            type: string
+        - name: "plan_id"
+          in: query
+          description: "Only subscriptions of this plan."
+          schema:
+            type: string
+            format: uuid
+        - name: "attention"
+          in: query
+          description: "Only subscriptions that need attention."
+          schema:
+            type: boolean
+        - name: "cursor"
+          in: query
+          description: "`next_cursor` of the previous page."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The page."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionList"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/search:
+    post:
+      operationId: searchShopSubscriptions
+      summary: Search subscriptions
+      description: |
+        The same filters and the same answer as `GET .../shop/subscriptions`, plus
+        `q`, with the filters in the JSON body. A subscriber's name, e-mail or
+        phone therefore stays out of the access logs of the proxy and of
+        Cloudflare. Every member of the body is optional.
+
+        Requires JWT or API key + the `shop.read` permission and membership of the organization;
+        works in the shop mode `orders_only` too.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionSearchRequest"
+      responses:
+        "200":
+          description: One page of subscriptions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionList"
+        "400":
+          description: "A filter is malformed or the body is not valid JSON for this route (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks the `shop.read` permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "The organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/upcoming:
+    get:
+      operationId: "listUpcomingShopSubscriptionCycles"
+      summary: "Deliveries due soon"
+      description: "Months due in the window with the units they need; skipped and blocked months separately.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "days"
+          in: query
+          description: "Window in days, 7 by default."
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 62
+      responses:
+        "200":
+          description: "The window."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionUpcoming"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions.csv:
+    get:
+      operationId: "getShopSubscriptionsCsv"
+      summary: "Download subscriptions as CSV"
+      description: "The subscription list as a CSV file.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "status"
+          in: query
+          description: "Only subscriptions in this status."
+          schema:
+            type: string
+        - name: "plan_id"
+          in: query
+          description: "Only subscriptions of this plan."
+          schema:
+            type: string
+            format: uuid
+        - name: "locale"
+          in: query
+          description: "Header language (en, ru, es)."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The attachment."
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: "Subscription rows."
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: "The export exceeds the row limit."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions.xlsx:
+    get:
+      operationId: "getShopSubscriptionsXlsx"
+      summary: "Download subscriptions as XLSX"
+      description: "The subscription list as a XLSX file.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "status"
+          in: query
+          description: "Only subscriptions in this status."
+          schema:
+            type: string
+        - name: "plan_id"
+          in: query
+          description: "Only subscriptions of this plan."
+          schema:
+            type: string
+            format: uuid
+        - name: "locale"
+          in: query
+          description: "Header language (en, ru, es)."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "The attachment."
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: "Subscription rows."
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: "The export exceeds the row limit."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}:
+    get:
+      operationId: "getShopSubscription"
+      summary: "A subscription"
+      description: "The subscription with box and address versions, months, payment attempts and journal.\n\nRequires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cancel:
+    post:
+      operationId: "cancelShopSubscription"
+      summary: "Cancel a subscription"
+      description: "Records a cancellation the subscriber asked for.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionCancelRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_cancel_channel`, `invalid_cancel_notice` or `cancel_note_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/pause:
+    post:
+      operationId: "pauseShopSubscription"
+      summary: "Pause a subscription"
+      description: "Stops the charges until the subscription is resumed.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReasonRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/resume:
+    post:
+      operationId: "resumeShopSubscription"
+      summary: "Resume a subscription"
+      description: "Resumes a paused or cancelled subscription on the subscriber's request.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReasonRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`, `consent_required`, `age_confirmation_required` or `country_not_allowed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/skip:
+    post:
+      operationId: "skipShopSubscriptionCycle"
+      summary: "Skip a month for the subscriber"
+      description: "An operator may skip above the yearly limit with `counted` false.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionSkipRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict`, `skip_too_late`, `skip_limit` or `skip_not_allowed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/pay-link:
+    post:
+      operationId: "sendShopSubscriptionCyclePayLink"
+      summary: "Send a payment link"
+      description: "Answers the live link of the cycle, or makes one; a second link is never created.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The link."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionPayLink"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused` or `shop.out_of_stock`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/retry:
+    post:
+      operationId: "retryShopSubscriptionCycle"
+      summary: "Charge the saved card again"
+      description: "At most once a day, and only when the last decline allows a repeat.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.retry_not_allowed`, `transition_refused` or `shop.out_of_stock`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/replace-item:
+    post:
+      operationId: "replaceShopSubscriptionCycleItem"
+      summary: "Replace a position of a month"
+      description: "Writes a new box version for the cycle and tells the subscriber.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "cycle_id"
+          in: path
+          required: true
+          description: "Cycle of the subscription (another one answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReplaceItemRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_items` or `reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve:
+    post:
+      operationId: "resolveShopSubscriptionCharge"
+      summary: "Refund or credit a late payment"
+      description: "Decides about money that arrived for a closed attempt or after a cancellation.\n\nMoves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "charge_id"
+          in: path
+          required: true
+          description: "Payment attempt (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionResolveChargeRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "The attempt waits for no decision (`shop_subscription.transition_refused`), or `shop.out_of_stock` for `credit`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_decision` or `reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent:
+    post:
+      operationId: "markShopSubscriptionChargeNotSent"
+      summary: "Count an unknown charge as not taken"
+      description: "Only for an attempt whose provider answer stays `no such order` without being final.\n\nRequires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "charge_id"
+          in: path
+          required: true
+          description: "Payment attempt (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReasonRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/items:
+    put:
+      operationId: "putShopSubscriptionItems"
+      summary: "Change the box for the subscriber"
+      description: "On the subscriber's request.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionItemsChangeRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `price_changed` or `currency_changed`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_box_size`, `invalid_items`, `over_limit` or `reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/address:
+    put:
+      operationId: "putShopSubscriptionAddress"
+      summary: "Change the address for the subscriber"
+      description: "On the subscriber's request.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "subscription_id"
+          in: path
+          required: true
+          description: "Subscription (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+        - name: "If-Match"
+          in: header
+          required: true
+          description: "The `version` the editor loaded; another value answers 409."
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionAddressChangeRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.invalid_address`, `country_not_allowed` or `reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
           content:
             application/json:
               schema:

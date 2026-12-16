@@ -17081,6 +17081,760 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/shop/{org_slug}/subscription-plans/{plan_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A published subscription plan
+         * @description The plan with the goods a subscriber can choose. No login; rate-limited per client address.
+         */
+        get: operations["getPublicShopSubscriptionPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/{org_slug}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Subscribe and pay the first month
+         * @description Creates the subscription and its first cycle, once per `Idempotency-Key`, and answers the payment page of the first month. A repeat with the same key and body answers the same subscription. No login; captcha and rate limit as at checkout.
+         */
+        post: operations["createPublicShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/{org_slug}/subscriptions/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * E-mail a sign-in link
+         * @description Always answers 202, whether the address has a subscription or not. The link works for 30 minutes. No login; captcha and rate limit.
+         */
+        post: operations["requestPublicShopSubscriptionLoginLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscriptions/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a sign-in link for a session
+         * @description Spends the one-time token of the sign-in letter and opens a four-hour session with full access to the subscriptions of that address in that organization. No login.
+         */
+        post: operations["createPublicShopSubscriptionSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The subscriber's page
+         * @description Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited.
+         */
+        get: operations["getMyShopSubscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/cycles/{cycle_id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip a month
+         * @description Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited.
+         */
+        post: operations["skipMyShopSubscriptionCycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/cycles/{cycle_id}/unskip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a skip back
+         * @description Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited.
+         */
+        post: operations["unskipMyShopSubscriptionCycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel the subscription
+         * @description Takes effect at once. Access: the letter link (`X-Subscription-Link`) or a signed-in session (`Authorization: Bearer`). No JWT login. Rate-limited.
+         */
+        post: operations["cancelMyShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * E-mail a confirmation code
+         * @description Access: the letter link. At most 3 codes an hour; five wrong entries burn a code.
+         */
+        post: operations["requestMyShopSubscriptionCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the box
+         * @description The change applies from the nearest cycle still open for changes. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        put: operations["putMyShopSubscriptionItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the address
+         * @description The change applies from the nearest cycle still open for changes. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        put: operations["putMyShopSubscriptionAddress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save a new card
+         * @description Answers the provider page where the card is entered; it is used from the next charge. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        post: operations["addMyShopSubscriptionCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/card/old": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the old card
+         * @description Removes the card in use while a new one waits for its first charge. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        delete: operations["deleteMyShopSubscriptionOldCard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume the subscription
+         * @description Needs a new consent, the age confirmation and a way to pay. Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        post: operations["resumeMyShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/pay-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pay the open month now
+         * @description Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        post: operations["payMyShopSubscriptionNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/shop/subscription/revoke-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke earlier letter links
+         * @description Access: a signed-in session (`Authorization: Bearer`), or the letter link together with the e-mailed code (`X-Subscription-Code`). The link alone cannot change money or the address. Rate-limited.
+         */
+        post: operations["revokeMyShopSubscriptionLinks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscription-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List subscription plans
+         * @description All plans of the organization's shop.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["listShopSubscriptionPlans"];
+        put?: never;
+        /**
+         * Create a subscription plan
+         * @description Creates a plan, as a draft unless `state` says otherwise.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["createShopSubscriptionPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscription-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A subscription plan
+         * @description One plan with its list of goods.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["getShopSubscriptionPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a subscription plan
+         * @description Changes the given fields; publishing and archiving go through `state`.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        patch: operations["updateShopSubscriptionPlan"];
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List subscriptions
+         * @description A page of subscriptions. Searching by name, e-mail or phone goes through `POST .../shop/subscriptions/search`.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["listShopSubscriptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search subscriptions
+         * @description The same filters and the same answer as `GET .../shop/subscriptions`, plus
+         *     `q`, with the filters in the JSON body. A subscriber's name, e-mail or
+         *     phone therefore stays out of the access logs of the proxy and of
+         *     Cloudflare. Every member of the body is optional.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization;
+         *     works in the shop mode `orders_only` too.
+         */
+        post: operations["searchShopSubscriptions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/upcoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deliveries due soon
+         * @description Months due in the window with the units they need; skipped and blocked months separately.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["listUpcomingShopSubscriptionCycles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download subscriptions as CSV
+         * @description The subscription list as a CSV file.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["getShopSubscriptionsCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download subscriptions as XLSX
+         * @description The subscription list as a XLSX file.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["getShopSubscriptionsXlsx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A subscription
+         * @description The subscription with box and address versions, months, payment attempts and journal.
+         *
+         *     Requires JWT or API key + the `shop.read` permission and membership of the organization; works in the shop mode `orders_only` too.
+         */
+        get: operations["getShopSubscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a subscription
+         * @description Records a cancellation the subscriber asked for.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["cancelShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a subscription
+         * @description Stops the charges until the subscription is resumed.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["pauseShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a subscription
+         * @description Resumes a paused or cancelled subscription on the subscriber's request.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["resumeShopSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip a month for the subscriber
+         * @description An operator may skip above the yearly limit with `counted` false.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["skipShopSubscriptionCycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/pay-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a payment link
+         * @description Answers the live link of the cycle, or makes one; a second link is never created.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["sendShopSubscriptionCyclePayLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Charge the saved card again
+         * @description At most once a day, and only when the last decline allows a repeat.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["retryShopSubscriptionCycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/replace-item": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace a position of a month
+         * @description Writes a new box version for the cycle and tells the subscriber.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        post: operations["replaceShopSubscriptionCycleItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refund or credit a late payment
+         * @description Decides about money that arrived for a closed attempt or after a cancellation.
+         *
+         *     Moves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record.
+         */
+        post: operations["resolveShopSubscriptionCharge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count an unknown charge as not taken
+         * @description Only for an attempt whose provider answer stays `no such order` without being final.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record.
+         */
+        post: operations["markShopSubscriptionChargeNotSent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the box for the subscriber
+         * @description On the subscriber's request.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        put: operations["putShopSubscriptionItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the address for the subscriber
+         * @description On the subscriber's request.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
+         */
+        put: operations["putShopSubscriptionAddress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -45896,6 +46650,889 @@ export interface components {
              * @description When the payment arrived.
              */
             paid_at?: string | null;
+        };
+        /** @description Fields the organizer sets on a subscription plan. In a change, an absent field keeps its value. */
+        ShopSubscriptionPlanFields: {
+            /** @description Address part of the plan's page, unique inside the organization. */
+            slug?: string;
+            /** @description Name of the plan. */
+            title?: string;
+            /** @description Text shown to the buyer. */
+            description?: string;
+            /** @description `draft`, `active` (published, open for new subscriptions) or `archived`. */
+            state?: string;
+            /** @description `ILS`, `USD` or `EUR`; must equal the shop's currency to publish. */
+            currency?: string;
+            /** @description IANA time zone of the charge schedule. */
+            timezone?: string;
+            /** @description Numbers of goods a box may hold, e.g. 3, 6, 12. */
+            box_sizes?: number[];
+            /** @description Local hour of the monthly charge. */
+            charge_hour_local?: number;
+            /**
+             * Format: int64
+             * @description Delivery fee added to every month. Minor units of the currency.
+             */
+            shipping_fee_minor?: number;
+            /**
+             * Format: int64
+             * @description The most one month may cost. Minor units of the currency.
+             */
+            max_cycle_minor?: number;
+            /** @description Two-letter countries the plan delivers to; never an EU country. */
+            ship_countries?: string[];
+            /** @description Minimum age of the subscriber; null for no age rule. */
+            min_age?: number | null;
+            /**
+             * Format: uuid
+             * @description Variant added free to the first box of a new subscriber; null for no gift.
+             */
+            gift_variant_id?: string | null;
+            /** @description Skips a subscriber may use in a calendar year. */
+            max_skips_per_year?: number;
+            /** @description Days before the charge until which a cycle can be skipped or changed. */
+            skip_notice_days?: number;
+            /** @description Days after a failed charge on which it is repeated. */
+            retry_days?: number[];
+            /** @description Days a payment link stays open. */
+            link_days?: number;
+            /** @description Days a saved card is kept after a cancellation. */
+            token_keep_days?: number;
+            /** @description `allpay` (the receipt comes from the service connected to AllPay) or `organizer`. */
+            receipt_mode?: string;
+            /** @description Terms the subscriber agrees to; required to publish. */
+            terms_text?: string;
+            /** @description The plan's list of shop variants a subscriber chooses from, in display order. */
+            variant_ids?: string[];
+        };
+        /** @description A new subscription plan. */
+        ShopSubscriptionPlanCreateRequest: components["schemas"]["ShopSubscriptionPlanFields"] & Record<string, never>;
+        /** @description A position on a plan's list. */
+        ShopSubscriptionPlanItem: {
+            /**
+             * Format: uuid
+             * @description Shop variant.
+             */
+            variant_id: string;
+            /**
+             * Format: uuid
+             * @description Product of the variant.
+             */
+            product_id: string;
+            /** @description Product name. */
+            product_title: string;
+            /** @description Variant name; empty for a product with one variant. */
+            variant_title: string;
+            /**
+             * Format: int64
+             * @description Current regular price; sales do not apply to subscriptions. Minor units of the currency.
+             */
+            price_minor: number;
+            /** @description Whether the variant is on sale now. */
+            active: boolean;
+            /** @description Display order. */
+            position: number;
+        };
+        /** @description A subscription plan as the organizer sees it. */
+        ShopSubscriptionPlan: components["schemas"]["ShopSubscriptionPlanFields"] & {
+            /**
+             * Format: uuid
+             * @description Plan.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Organization.
+             */
+            org_id: string;
+            /** @description Charge interval; always `month`. */
+            interval: string;
+            /** @description Grows with every change of the terms. */
+            terms_version: number;
+            /** @description The plan's list. */
+            items: components["schemas"]["ShopSubscriptionPlanItem"][];
+            /** @description Version for `If-Match`. */
+            version: number;
+            /**
+             * Format: date-time
+             * @description When the plan was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the plan last changed.
+             */
+            updated_at: string;
+        };
+        /** @description Subscription plans of the organization. */
+        ShopSubscriptionPlanList: {
+            /** @description Plans, newest first. */
+            plans: components["schemas"]["ShopSubscriptionPlan"][];
+        };
+        /** @description One position the buyer picked. */
+        ShopSubscriptionItemInput: {
+            /**
+             * Format: uuid
+             * @description Variant from the plan's list.
+             */
+            variant_id: string;
+            /** @description Number of units. */
+            qty: number;
+        };
+        /** @description A position of a box, with the price fixed for the subscriber. */
+        ShopSubscriptionBoxItem: {
+            /**
+             * Format: uuid
+             * @description Shop variant.
+             */
+            variant_id: string;
+            /** @description Product name. */
+            title: string;
+            /** @description Variant name; empty for a product with one variant. */
+            variant_title: string;
+            /** @description Number of units. */
+            qty: number;
+            /**
+             * Format: int64
+             * @description Price of one unit. Minor units of the currency.
+             */
+            unit_price_minor: number;
+        };
+        /** @description A version of the box; it applies from a cycle on. */
+        ShopSubscriptionItemSet: {
+            /** @description First cycle number this version applies to. */
+            from_cycle_no: number;
+            /** @description Number of goods in the box. */
+            box_size: number;
+            /**
+             * Format: int64
+             * @description Delivery fee of this version. Minor units of the currency.
+             */
+            shipping_fee_minor: number;
+            /**
+             * Format: int64
+             * @description Monthly total, delivery included. Minor units of the currency.
+             */
+            total_minor: number;
+            /** @description Positions of the box. */
+            items: components["schemas"]["ShopSubscriptionBoxItem"][];
+        };
+        /** @description A shipping address as typed. */
+        ShopSubscriptionAddressInput: {
+            /** @description Recipient; empty means the buyer. */
+            name?: string;
+            /** @description Street and number. */
+            line1: string;
+            /** @description Apartment, floor, building. */
+            line2?: string;
+            /** @description City. */
+            city: string;
+            /** @description Postal code. */
+            postal: string;
+            /** @description Two-letter country code. */
+            country: string;
+        };
+        /** @description A version of the shipping address. */
+        ShopSubscriptionAddress: components["schemas"]["ShopSubscriptionAddressInput"] & {
+            /** @description First cycle number this address applies to. */
+            from_cycle_no: number;
+        };
+        /** @description A saved card, without its token. */
+        ShopSubscriptionCard: {
+            /** @description Card brand. */
+            brand: string;
+            /** @description Masked number. */
+            mask: string;
+            /** @description Expiry as the provider gives it. */
+            exp: string;
+            /** @description `pending` (used at the next charge), `active`, `invalid`, `replaced` or `deleted`. */
+            state: string;
+            /** @description Whether the card was issued abroad. */
+            foreign_card: boolean;
+        };
+        /** @description One month of a subscription. */
+        ShopSubscriptionCycle: {
+            /**
+             * Format: uuid
+             * @description Cycle.
+             */
+            id: string;
+            /** @description Number of the cycle inside the subscription. */
+            cycle_no: number;
+            /** @description First day of the month, `YYYY-MM-DD`. */
+            period_month: string;
+            /**
+             * Format: date-time
+             * @description When the charge is due.
+             */
+            charge_at: string;
+            /** @description `scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`. */
+            state: string;
+            /** @description Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`. */
+            block_reason: string | null;
+            /**
+             * Format: int64
+             * @description Amount fixed at the first attempt; null before it. Minor units of the currency.
+             */
+            amount_minor: number | null;
+            /** @description Goods of the month. */
+            items?: components["schemas"]["ShopSubscriptionBoxItem"][];
+            /** @description Where the month is delivered. */
+            address?: components["schemas"]["ShopSubscriptionAddress"];
+            /** @description `pending`, `available`, `organizer` (the organizer sends the receipt) or empty before a payment. */
+            receipt_status: string;
+            /** @description Receipt address when available, else empty. */
+            receipt_url: string;
+            /** @description Delivery step of the order (`waiting`, `packed`, `handed_over`, `delivered`, `failed`) or empty. */
+            fulfillment_step: string;
+            /** @description Whether this cycle can be skipped now. */
+            can_skip: boolean;
+            /** @description Whether the skip can be taken back now. */
+            can_unskip: boolean;
+        };
+        /** @description A good a subscriber can choose. */
+        PublicShopSubscriptionVariant: {
+            /**
+             * Format: uuid
+             * @description Shop variant.
+             */
+            variant_id: string;
+            /** @description Product page address part. */
+            product_slug: string;
+            /** @description Product name. */
+            product_title: string;
+            /** @description Variant name; empty for a product with one variant. */
+            variant_title: string;
+            /**
+             * Format: int64
+             * @description Regular price of one unit. Minor units of the currency.
+             */
+            price_minor: number;
+            /** @description Product picture, empty without one. */
+            image_url: string;
+            /** @description Whether it is in stock now. */
+            available: boolean;
+        };
+        /** @description A published plan as the buyer sees it. */
+        PublicShopSubscriptionPlan: {
+            /**
+             * Format: uuid
+             * @description Plan.
+             */
+            id: string;
+            /** @description Address part of the plan's page. */
+            slug: string;
+            /** @description Name of the plan. */
+            title: string;
+            /** @description Text for the buyer. */
+            description: string;
+            /** @description ISO 4217 code. */
+            currency: string;
+            /** @description IANA time zone of the charge schedule. */
+            timezone: string;
+            /** @description Numbers of goods a box may hold. */
+            box_sizes: number[];
+            /** @description Local hour of the monthly charge. */
+            charge_hour_local: number;
+            /**
+             * Format: int64
+             * @description Delivery fee added to every month. Minor units of the currency.
+             */
+            shipping_fee_minor: number;
+            /**
+             * Format: int64
+             * @description The most one month may cost. Minor units of the currency.
+             */
+            max_cycle_minor: number;
+            /** @description Countries the plan delivers to. */
+            ship_countries: string[];
+            /** @description Minimum age to confirm; null for no age rule. */
+            min_age: number | null;
+            /** @description Gift of the first box; absent without one. */
+            gift?: components["schemas"]["PublicShopSubscriptionVariant"];
+            /** @description Skips a calendar year. */
+            max_skips_per_year: number;
+            /** @description Days before the charge until which a month can be skipped. */
+            skip_notice_days: number;
+            /** @description Version of the terms to agree to. */
+            terms_version: number;
+            /** @description Terms of the subscription. */
+            terms_text: string;
+            /** @description Goods to choose from. */
+            variants: components["schemas"]["PublicShopSubscriptionVariant"][];
+            /** @description Cloudflare Turnstile site key of the form; empty without a captcha. */
+            captcha_site_key: string;
+        };
+        /** @description A new subscription from the storefront. */
+        PublicShopSubscribeRequest: {
+            /** @description Plan to subscribe to. */
+            plan_slug: string;
+            /** @description Chosen number of goods. */
+            box_size: number;
+            /** @description Chosen goods; the quantities fill the box exactly. */
+            items: components["schemas"]["ShopSubscriptionItemInput"][];
+            /** @description Name of the subscriber. */
+            buyer_name: string;
+            /** @description E-mail of the subscriber. */
+            buyer_email: string;
+            /** @description Phone of the subscriber. */
+            buyer_phone?: string;
+            /** @description Where the goods go. */
+            address: components["schemas"]["ShopSubscriptionAddressInput"];
+            /** @description Language of the storefront (two letters). */
+            locale?: string;
+            /** @description The age the buyer confirmed to have reached; 0 for a plan without an age rule. */
+            age_confirmed_min?: number;
+            /** @description The buyer agreed to the monthly charge and the terms. */
+            consent: boolean;
+            /** @description Version of the terms the buyer saw. */
+            terms_version: number;
+            /**
+             * Format: int64
+             * @description Monthly total the buyer confirmed. Minor units of the currency.
+             */
+            expected_total: number;
+            /** @description `token` (saved card, default) or `link` (a payment link each month). */
+            payment_mode?: string;
+            /** @description Storefront page the provider sends the buyer back to. */
+            return_url?: string;
+            /** @description Cloudflare Turnstile response; required when the plan publishes a site key. */
+            captcha_token?: string;
+        };
+        /** @description The created subscription and where to pay the first month. */
+        PublicShopSubscribeResponse: {
+            /**
+             * Format: uuid
+             * @description Subscription.
+             */
+            subscription_id: string;
+            /** @description Subscription number inside the organization. */
+            number: number;
+            /** @description `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`. */
+            status: string;
+            /**
+             * Format: int64
+             * @description Monthly total. Minor units of the currency.
+             */
+            total_minor: number;
+            /** @description ISO 4217 code. */
+            currency: string;
+            /** @description Payment page; empty while it is still being prepared (repeat the request with the same key). */
+            payment_url: string;
+        };
+        /** @description Ask for a sign-in letter. */
+        ShopSubscriptionLoginLinkRequest: {
+            /** @description E-mail of the subscriber. */
+            email: string;
+            /** @description Language of the letter (two letters). */
+            locale?: string;
+            /** @description Cloudflare Turnstile response, when the shop asks for one. */
+            captcha_token?: string;
+        };
+        /** @description The request was taken. */
+        ShopSubscriptionAccepted: {
+            /** @description Always true. */
+            accepted: boolean;
+        };
+        /** @description Exchange the one-time link of a sign-in letter. */
+        ShopSubscriptionSessionRequest: {
+            /** @description One-time token from the letter. */
+            token: string;
+        };
+        /** @description A signed-in subscriber session. */
+        ShopSubscriptionSession: {
+            /** @description Send as `Authorization: Bearer`. */
+            session_token: string;
+            /**
+             * Format: date-time
+             * @description End of the session, four hours after the exchange.
+             */
+            expires_at: string;
+        };
+        /** @description A confirmation code was e-mailed. */
+        ShopSubscriptionCodeSent: {
+            /**
+             * Format: date-time
+             * @description Until when the code works (15 minutes).
+             */
+            expires_at: string;
+        };
+        /** @description One of the subscriptions a session covers. */
+        MyShopSubscriptionRef: {
+            /**
+             * Format: uuid
+             * @description Subscription.
+             */
+            id: string;
+            /** @description Subscription number. */
+            number: number;
+            /** @description `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`. */
+            status: string;
+            /** @description Name of the plan. */
+            plan_title: string;
+        };
+        /** @description The subscriber's page of one subscription. */
+        MyShopSubscription: {
+            /**
+             * Format: uuid
+             * @description Subscription.
+             */
+            id: string;
+            /** @description Subscription number. */
+            number: number;
+            /** @description `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`. */
+            status: string;
+            /** @description `unpaid` or `operator` while paused. */
+            pause_reason: string | null;
+            /** @description `token` or `link`. */
+            payment_mode: string;
+            /** @description ISO 4217 code. */
+            currency: string;
+            /** @description Language of the letters. */
+            locale: string;
+            /** @description Name of the subscriber. */
+            buyer_name: string;
+            /** @description E-mail of the subscriber. */
+            buyer_email: string;
+            /** @description Send back in changes of the box, the address and on resume. */
+            version: number;
+            /**
+             * Format: date-time
+             * @description Next charge; null when none is planned.
+             */
+            next_charge_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the subscription was cancelled.
+             */
+            cancel_notice_at: string | null;
+            /** @description True with a signed-in session; false with the letter link, where changes need a code. */
+            full_access: boolean;
+            /** @description The plan. */
+            plan: components["schemas"]["PublicShopSubscriptionPlan"];
+            /** @description Organizer. */
+            organizer_name: string;
+            /** @description Organizer's contact e-mail. */
+            organizer_email: string;
+            /** @description Organizer's contact phone. */
+            organizer_phone: string;
+            /** @description Box in force. */
+            current_box?: components["schemas"]["ShopSubscriptionItemSet"];
+            /** @description Box that applies from a later cycle; absent without a change. */
+            next_box?: components["schemas"]["ShopSubscriptionItemSet"];
+            /** @description Address in force. */
+            address?: components["schemas"]["ShopSubscriptionAddress"];
+            /** @description Address that applies from a later cycle. */
+            next_address?: components["schemas"]["ShopSubscriptionAddress"];
+            /** @description The nearest month; absent when none is planned. */
+            next_cycle?: components["schemas"]["ShopSubscriptionCycle"];
+            /** @description Card in use; absent in link mode. */
+            card?: components["schemas"]["ShopSubscriptionCard"];
+            /** @description New card waiting for its first charge. */
+            pending_card?: components["schemas"]["ShopSubscriptionCard"];
+            /** @description Skips left this calendar year. */
+            skips_left: number;
+            /** @description Past months, newest first. */
+            history: components["schemas"]["ShopSubscriptionCycle"][];
+            /** @description Other subscriptions of the signed-in address. */
+            other_subscriptions: components["schemas"]["MyShopSubscriptionRef"][];
+        };
+        /** @description The subscription after the action and, when the buyer must pay or enter a card, where. */
+        MyShopSubscriptionPayment: {
+            /** @description The subscription as it is now. */
+            subscription: components["schemas"]["MyShopSubscription"];
+            /** @description Provider page to open; empty when nothing is needed. */
+            payment_url: string;
+        };
+        /** @description Cancel the subscription. */
+        MyShopSubscriptionCancelRequest: {
+            /** @description Optional comment of the subscriber. */
+            note?: string;
+        };
+        /** @description A new box. */
+        MyShopSubscriptionItemsRequest: {
+            /** @description Number of goods. */
+            box_size: number;
+            /** @description Goods filling the box. */
+            items: components["schemas"]["ShopSubscriptionItemInput"][];
+            /**
+             * Format: int64
+             * @description New monthly total the buyer confirmed. Minor units of the currency.
+             */
+            expected_total: number;
+            /** @description Subscription version the page loaded. */
+            version: number;
+            /** @description Agreement to the higher charge; required when the total grows. */
+            consent?: boolean;
+            /** @description Version of the terms agreed to with `consent`. */
+            terms_version?: number;
+        };
+        /** @description A new address. */
+        MyShopSubscriptionAddressRequest: {
+            /** @description The address. */
+            address: components["schemas"]["ShopSubscriptionAddressInput"];
+            /** @description Subscription version the page loaded. */
+            version: number;
+        };
+        /** @description Where the provider sends the buyer back. */
+        MyShopSubscriptionReturnRequest: {
+            /** @description Storefront page (an allowed origin). */
+            return_url?: string;
+        };
+        /** @description Resume a paused or cancelled subscription. */
+        MyShopSubscriptionResumeRequest: {
+            /** @description A new agreement to the monthly charge. */
+            consent: boolean;
+            /** @description Version of the terms agreed to. */
+            terms_version: number;
+            /**
+             * Format: int64
+             * @description Monthly total the buyer confirmed. Minor units of the currency.
+             */
+            expected_total: number;
+            /** @description The age the buyer confirmed; 0 for a plan without an age rule. */
+            age_confirmed_min?: number;
+            /** @description `saved_card`, `new_card` or `link`. */
+            payment: string;
+            /** @description Subscription version the page loaded. */
+            version: number;
+            /** @description Storefront page the provider sends the buyer back to. */
+            return_url?: string;
+        };
+        /** @description Earlier letter links stopped working. */
+        MyShopSubscriptionLinksRevoked: {
+            /** @description Always true. */
+            revoked: boolean;
+        };
+        /** @description A subscription in the organizer's list. */
+        ShopSubscriptionSummary: {
+            /**
+             * Format: uuid
+             * @description Subscription.
+             */
+            id: string;
+            /** @description Number inside the organization. */
+            number: number;
+            /**
+             * Format: uuid
+             * @description Plan.
+             */
+            plan_id: string;
+            /** @description Name of the plan. */
+            plan_title: string;
+            /** @description `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`. */
+            status: string;
+            /** @description `unpaid` or `operator` while paused. */
+            pause_reason: string | null;
+            /** @description `token` or `link`. */
+            payment_mode: string;
+            /** @description ISO 4217 code. */
+            currency: string;
+            /** @description Subscriber. */
+            buyer_name: string;
+            /** @description Subscriber's e-mail. */
+            buyer_email: string;
+            /** @description Subscriber's phone. */
+            buyer_phone: string;
+            /** @description Language of the letters. */
+            locale: string;
+            /**
+             * Format: date-time
+             * @description Next charge.
+             */
+            next_charge_at: string | null;
+            /** @description Goods per month. */
+            box_size: number;
+            /**
+             * Format: int64
+             * @description Monthly total. Minor units of the currency.
+             */
+            total_minor: number;
+            /** @description The subscriber's prices are older than the current ones. */
+            price_outdated: boolean;
+            /** @description The card in use was issued abroad. */
+            foreign_card: boolean;
+            /** @description Why the subscription needs attention: `past_due`, `paused`, `blocked`, `unknown`, `review`, `refunded_before_confirm`, `gift_missing`, `age_reconfirm`. */
+            attention: string[];
+            /** @description Version for `If-Match`. */
+            version: number;
+            /**
+             * Format: date-time
+             * @description When the subscription started.
+             */
+            created_at: string;
+        };
+        /** @description A page of subscriptions. */
+        ShopSubscriptionList: {
+            /** @description Subscriptions, newest first. */
+            subscriptions: components["schemas"]["ShopSubscriptionSummary"][];
+            /** @description Pass as `cursor` for the next page; empty on the last one. */
+            next_cursor: string;
+            /** @description Share (0-1) of declined charges among foreign cards; null without such charges. */
+            foreign_decline_share: number | null;
+        };
+        /** @description The filters of the subscription list, in a body. */
+        ShopSubscriptionSearchRequest: {
+            /** @description Subscription number, or part of the subscriber's name, e-mail or phone. */
+            q?: string;
+            /** @description Only subscriptions in this status. */
+            status?: string;
+            /**
+             * Format: uuid
+             * @description Only subscriptions of this plan.
+             */
+            plan_id?: string;
+            /** @description Only subscriptions that need attention. */
+            attention?: boolean;
+            /** @description `next_cursor` of the previous page. */
+            cursor?: string;
+        };
+        /** @description One attempt to take the money of a cycle. */
+        ShopSubscriptionCharge: {
+            /**
+             * Format: uuid
+             * @description Attempt; also the provider's order id.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Cycle.
+             */
+            cycle_id: string;
+            /** @description Number of the attempt inside the cycle. */
+            attempt_no: number;
+            /** @description `token` or `link`. */
+            kind: string;
+            /** @description `prepared`, `dispatched`, `unknown`, `succeeded`, `declined`, `not_sent`, `cancelled_unsent`, `link_creating`, `link_open`, `link_revoking`, `link_closed`, `refunded_before_confirm` or `late_success`. */
+            state: string;
+            /**
+             * Format: int64
+             * @description Amount of the attempt. Minor units of the currency.
+             */
+            amount_minor: number;
+            /**
+             * Format: uuid
+             * @description Shop order of the attempt.
+             */
+            shop_order_id: string;
+            /** @description Provider error code. */
+            error_code: number | null;
+            /** @description Bank decline code. */
+            decline_code: string | null;
+            /** @description Bank decline text. */
+            decline_reason: string | null;
+            /**
+             * Format: date-time
+             * @description When the attempt was recorded.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it ended.
+             */
+            finished_at: string | null;
+        };
+        /** @description A line of the subscription's journal. */
+        ShopSubscriptionEvent: {
+            /**
+             * Format: date-time
+             * @description When.
+             */
+            at: string;
+            /** @description What happened. */
+            kind: string;
+            /** @description Who: buyer, organizer user or system. */
+            actor_type: string;
+            /** @description Identifier of the actor; empty for the system. */
+            actor_id: string;
+            /** @description How the request came in; empty when not relevant. */
+            channel: string;
+            /** @description Details of the event. */
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description A subscription with its whole history. */
+        ShopSubscriptionDetail: {
+            /** @description The subscription. */
+            subscription: components["schemas"]["ShopSubscriptionSummary"];
+            /**
+             * Format: date-time
+             * @description When the subscriber agreed.
+             */
+            consent_at: string;
+            /** @description Version of the terms agreed to. */
+            consent_terms_version: number;
+            /** @description Age the subscriber confirmed. */
+            age_confirmed_min: number;
+            /**
+             * Format: date-time
+             * @description When the subscriber said they cancel.
+             */
+            cancel_notice_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the cancellation was recorded.
+             */
+            cancel_recorded_at: string | null;
+            /** @description How the cancellation came in. */
+            cancel_channel: string | null;
+            /** @description Note of the cancellation. */
+            cancel_note: string | null;
+            /** @description Versions of the box. */
+            item_sets: components["schemas"]["ShopSubscriptionItemSet"][];
+            /** @description Versions of the address. */
+            addresses: components["schemas"]["ShopSubscriptionAddress"][];
+            /** @description Months. */
+            cycles: components["schemas"]["ShopSubscriptionCycle"][];
+            /** @description Payment attempts. */
+            charges: components["schemas"]["ShopSubscriptionCharge"][];
+            /** @description Journal. */
+            events: components["schemas"]["ShopSubscriptionEvent"][];
+            /** @description Card in use; absent in link mode. */
+            card?: components["schemas"]["ShopSubscriptionCard"];
+        };
+        /** @description Record a cancellation the subscriber asked for. */
+        ShopSubscriptionCancelRequest: {
+            /** @description `operator_phone`, `operator_email` or `operator_other`. */
+            channel: string;
+            /**
+             * Format: date-time
+             * @description When the subscriber said it, at most three days back; now when absent.
+             */
+            notice_at?: string;
+            /** @description Note; required. */
+            note: string;
+        };
+        /** @description An action on the subscriber's behalf. */
+        ShopSubscriptionReasonRequest: {
+            /** @description Why; written to the journal. */
+            reason: string;
+        };
+        /** @description Skip a month for the subscriber. */
+        ShopSubscriptionSkipRequest: {
+            /** @description Whether it uses one of the yearly skips. */
+            counted: boolean;
+            /** @description Why. */
+            reason: string;
+        };
+        /** @description Replace a position of one month. */
+        ShopSubscriptionReplaceItemRequest: {
+            /**
+             * Format: uuid
+             * @description Position to replace.
+             */
+            variant_id: string;
+            /**
+             * Format: uuid
+             * @description Variant of the plan's list that replaces it.
+             */
+            replacement_variant_id: string;
+            /** @description Why. */
+            reason: string;
+        };
+        /** @description Decide about money that arrived late. */
+        ShopSubscriptionResolveChargeRequest: {
+            /** @description `refund` (return the money) or `credit` (count it as payment of the cycle). */
+            decision: string;
+            /** @description Why. */
+            reason: string;
+        };
+        /** @description Change the box for the subscriber. */
+        ShopSubscriptionItemsChangeRequest: {
+            /** @description Number of goods. */
+            box_size: number;
+            /** @description Goods filling the box. */
+            items: components["schemas"]["ShopSubscriptionItemInput"][];
+            /**
+             * Format: int64
+             * @description New monthly total the organizer saw. Minor units of the currency.
+             */
+            expected_total?: number;
+            /** @description Why; the subscriber asked for it. */
+            reason: string;
+        };
+        /** @description Change the address for the subscriber. */
+        ShopSubscriptionAddressChangeRequest: {
+            /** @description The address. */
+            address: components["schemas"]["ShopSubscriptionAddressInput"];
+            /** @description Why; the subscriber asked for it. */
+            reason: string;
+        };
+        /** @description The one live payment link of a cycle. */
+        ShopSubscriptionPayLink: {
+            /**
+             * Format: uuid
+             * @description Payment attempt behind the link.
+             */
+            charge_id: string;
+            /** @description Provider page; empty while it is being created. */
+            payment_url: string;
+            /**
+             * Format: date-time
+             * @description Until when the link works.
+             */
+            expires_at: string;
+        };
+        /** @description A month due soon. */
+        ShopSubscriptionUpcomingCycle: {
+            /**
+             * Format: uuid
+             * @description Subscription.
+             */
+            subscription_id: string;
+            /** @description Subscription number. */
+            number: number;
+            /** @description Subscriber. */
+            buyer_name: string;
+            /**
+             * Format: uuid
+             * @description Cycle.
+             */
+            cycle_id: string;
+            /**
+             * Format: date-time
+             * @description When the charge is due.
+             */
+            charge_at: string;
+            /** @description `scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`. */
+            state: string;
+            /** @description Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`. */
+            block_reason: string | null;
+            /**
+             * Format: int64
+             * @description Monthly total. Minor units of the currency.
+             */
+            total_minor: number;
+            /** @description ISO 4217 code. */
+            currency: string;
+            /** @description Goods of the month. */
+            items: components["schemas"]["ShopSubscriptionBoxItem"][];
+        };
+        /** @description How many units of a variant the coming deliveries need. */
+        ShopSubscriptionUpcomingUnits: {
+            /**
+             * Format: uuid
+             * @description Variant.
+             */
+            variant_id: string;
+            /** @description Product name. */
+            title: string;
+            /** @description Variant name. */
+            variant_title: string;
+            /** @description Units. */
+            qty: number;
+        };
+        /** @description Deliveries due in the window. */
+        ShopSubscriptionUpcoming: {
+            /** @description Window in days. */
+            days: number;
+            /** @description Months that will be charged. */
+            cycles: components["schemas"]["ShopSubscriptionUpcomingCycle"][];
+            /** @description Units needed for those months. */
+            units: components["schemas"]["ShopSubscriptionUpcomingUnits"][];
+            /** @description Skipped and blocked months of the window. */
+            excluded: components["schemas"]["ShopSubscriptionUpcomingCycle"][];
         };
     };
     responses: never;
@@ -102565,6 +104202,3521 @@ export interface operations {
                 };
             };
             /** @description The database is unavailable (`dependency.database_unavailable`), the anti-robot test could not be checked (`shop.captcha_unavailable`), or the payment provider could not start the payment (`checkout.payment_start_failed`, `checkout.payment_not_configured`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getPublicShopSubscriptionPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Slug of the organization that owns the shop. */
+                org_slug: string;
+                /** @description Slug of the plan. */
+                plan_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShopSubscriptionPlan"];
+                };
+            };
+            /** @description No open shop or published plan (`shop_subscription.plan_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createPublicShopSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 8-200 characters, one per filled form. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Slug of the organization that owns the shop. */
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicShopSubscribeRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription and where to pay. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShopSubscribeResponse"];
+                };
+            };
+            /** @description Invalid body or missing key (`shop_subscription.idempotency_key_required`, `shop.invalid_body`, `checkout.invalid_return_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No open shop or published plan (`shop_subscription.plan_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.idempotency_key_reused`, `shop_subscription.price_changed` (`details.total_minor`), `shop_subscription.currency_changed` or `shop.out_of_stock`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_buyer`, `invalid_address`, `country_not_allowed`, `invalid_box_size`, `invalid_items`, `over_limit`, `age_confirmation_required`, `consent_required`, `invalid_payment_mode`, or `shop.captcha_required` / `shop.captcha_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    requestPublicShopSubscriptionLoginLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Slug of the organization that owns the shop. */
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionLoginLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Taken. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionAccepted"];
+                };
+            };
+            /** @description Invalid body or e-mail (`shop.invalid_body`, `shop_subscription.invalid_email`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No open shop with this slug (`shop.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createPublicShopSubscriptionSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionSession"];
+                };
+            };
+            /** @description Invalid body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The token is unknown, used or expired (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getMyShopSubscription: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    skipMyShopSubscriptionCycle: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+            };
+            path: {
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.skip_too_late`, `skip_limit`, `skip_not_allowed` or `transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unskipMyShopSubscriptionCycle: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+            };
+            path: {
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.skip_too_late`, `skip_limit`, `skip_not_allowed` or `transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancelMyShopSubscription: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description Invalid body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    requestMyShopSubscriptionCode: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code was sent. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionCodeSent"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putMyShopSubscriptionItems: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description Invalid body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict`, `price_changed`, `currency_changed` or `transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_box_size`, `invalid_items`, `over_limit` or `consent_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putMyShopSubscriptionAddress: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description Invalid body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_address` or `country_not_allowed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    addMyShopSubscriptionCard: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionReturnRequest"];
+            };
+        };
+        responses: {
+            /** @description Where to enter the card. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscriptionPayment"];
+                };
+            };
+            /** @description Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteMyShopSubscriptionOldCard: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscription"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description There is no old card to delete (`shop_subscription.transition_refused`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resumeMyShopSubscription: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionResumeRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription and, for a new card or a link, where to go. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscriptionPayment"];
+                };
+            };
+            /** @description Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict`, `price_changed`, `currency_changed` or `transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.consent_required`, `age_confirmation_required`, `country_not_allowed` or `invalid_payment_mode`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    payMyShopSubscriptionNow: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyShopSubscriptionReturnRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription and the payment page when one is needed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscriptionPayment"];
+                };
+            };
+            /** @description Invalid body or `return_url` (`shop.invalid_body`, `checkout.invalid_return_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Nothing to pay now or a payment is already under way (`shop_subscription.transition_refused`), or `shop.out_of_stock`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revokeMyShopSubscriptionLinks: {
+        parameters: {
+            query?: {
+                /** @description Which subscription, when a session covers several; ignored with a letter link. */
+                subscription_id?: string;
+            };
+            header?: {
+                /** @description The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`. */
+                "X-Subscription-Link"?: string;
+                /** @description The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session. */
+                "X-Subscription-Code"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyShopSubscriptionLinksRevoked"];
+                };
+            };
+            /** @description No valid link or session (`shop_subscription.unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A code or a session is required (`shop_subscription.code_required`, `shop_subscription.code_invalid`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such subscription or cycle (`shop_subscription.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The link was revoked or replaced (`shop_subscription.link_revoked`). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests (`shop.rate_limited`); `Retry-After` says when to try again. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A temporary failure (`dependency.database_unavailable` or a dependency of the route); repeat later. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listShopSubscriptionPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plans. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionPlanList"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createShopSubscriptionPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionPlanCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The plan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionPlan"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The slug is taken (`shop_subscription.slug_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A field is refused (`shop_subscription.invalid_plan`), or publishing is (`shop_subscription.plan_not_publishable`, `details.problems`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSubscriptionPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription plan (one of another organization answers 404). */
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionPlan"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateShopSubscriptionPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription plan (one of another organization answers 404). */
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionPlanFields"];
+            };
+        };
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionPlan"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.slug_taken`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_plan` or `shop_subscription.plan_not_publishable` (`details.problems`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listShopSubscriptions: {
+        parameters: {
+            query?: {
+                /** @description Only subscriptions in this status. */
+                status?: string;
+                /** @description Only subscriptions of this plan. */
+                plan_id?: string;
+                /** @description Only subscriptions that need attention. */
+                attention?: boolean;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionList"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    searchShopSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description One page of subscriptions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionList"];
+                };
+            };
+            /** @description A filter is malformed or the body is not valid JSON for this route (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks the `shop.read` permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listUpcomingShopSubscriptionCycles: {
+        parameters: {
+            query?: {
+                /** @description Window in days, 7 by default. */
+                days?: number;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The window. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionUpcoming"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSubscriptionsCsv: {
+        parameters: {
+            query?: {
+                /** @description Only subscriptions in this status. */
+                status?: string;
+                /** @description Only subscriptions of this plan. */
+                plan_id?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSubscriptionsXlsx: {
+        parameters: {
+            query?: {
+                /** @description Only subscriptions in this status. */
+                status?: string;
+                /** @description Only subscriptions of this plan. */
+                plan_id?: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancelShopSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_cancel_channel`, `invalid_cancel_notice` or `cancel_note_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pauseShopSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resumeShopSubscription: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.reason_required`, `consent_required`, `age_confirmation_required` or `country_not_allowed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    skipShopSubscriptionCycle: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionSkipRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict`, `skip_too_late`, `skip_limit` or `skip_not_allowed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sendShopSubscriptionCyclePayLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionPayLink"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.transition_refused` or `shop.out_of_stock`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    retryShopSubscriptionCycle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.retry_not_allowed`, `transition_refused` or `shop.out_of_stock`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replaceShopSubscriptionCycleItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+                /** @description Cycle of the subscription (another one answers 404). */
+                cycle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionReplaceItemRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_items` or `reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolveShopSubscriptionCharge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Payment attempt (one of another organization answers 404). */
+                charge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionResolveChargeRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The attempt waits for no decision (`shop_subscription.transition_refused`), or `shop.out_of_stock` for `credit`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_decision` or `reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    markShopSubscriptionChargeNotSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Payment attempt (one of another organization answers 404). */
+                charge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putShopSubscriptionItems: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionItemsChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `price_changed` or `currency_changed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_box_size`, `invalid_items`, `over_limit` or `reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    putShopSubscriptionAddress: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `version` the editor loaded; another value answers 409. */
+                "If-Match": string;
+            };
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Subscription (one of another organization answers 404). */
+                subscription_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionAddressChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.invalid_address`, `country_not_allowed` or `reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
             503: {
                 headers: {
                     [name: string]: unknown;

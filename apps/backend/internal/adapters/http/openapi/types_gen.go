@@ -13127,6 +13127,186 @@ type MetaWebhookPayload struct {
 	Object *string `json:"object,omitempty"`
 }
 
+// MyShopSubscription The subscriber's page of one subscription.
+type MyShopSubscription struct {
+	// Address Address in force.
+	Address *ShopSubscriptionAddress `json:"address,omitempty"`
+
+	// BuyerEmail E-mail of the subscriber.
+	BuyerEmail string `json:"buyer_email"`
+
+	// BuyerName Name of the subscriber.
+	BuyerName string `json:"buyer_name"`
+
+	// CancelNoticeAt When the subscription was cancelled.
+	CancelNoticeAt *time.Time `json:"cancel_notice_at"`
+
+	// Card Card in use; absent in link mode.
+	Card *ShopSubscriptionCard `json:"card,omitempty"`
+
+	// Currency ISO 4217 code.
+	Currency string `json:"currency"`
+
+	// CurrentBox Box in force.
+	CurrentBox *ShopSubscriptionItemSet `json:"current_box,omitempty"`
+
+	// FullAccess True with a signed-in session; false with the letter link, where changes need a code.
+	FullAccess bool `json:"full_access"`
+
+	// History Past months, newest first.
+	History []ShopSubscriptionCycle `json:"history"`
+
+	// Id Subscription.
+	Id openapi_types.UUID `json:"id"`
+
+	// Locale Language of the letters.
+	Locale string `json:"locale"`
+
+	// NextAddress Address that applies from a later cycle.
+	NextAddress *ShopSubscriptionAddress `json:"next_address,omitempty"`
+
+	// NextBox Box that applies from a later cycle; absent without a change.
+	NextBox *ShopSubscriptionItemSet `json:"next_box,omitempty"`
+
+	// NextChargeAt Next charge; null when none is planned.
+	NextChargeAt *time.Time `json:"next_charge_at"`
+
+	// NextCycle The nearest month; absent when none is planned.
+	NextCycle *ShopSubscriptionCycle `json:"next_cycle,omitempty"`
+
+	// Number Subscription number.
+	Number int `json:"number"`
+
+	// OrganizerEmail Organizer's contact e-mail.
+	OrganizerEmail string `json:"organizer_email"`
+
+	// OrganizerName Organizer.
+	OrganizerName string `json:"organizer_name"`
+
+	// OrganizerPhone Organizer's contact phone.
+	OrganizerPhone string `json:"organizer_phone"`
+
+	// OtherSubscriptions Other subscriptions of the signed-in address.
+	OtherSubscriptions []MyShopSubscriptionRef `json:"other_subscriptions"`
+
+	// PauseReason `unpaid` or `operator` while paused.
+	PauseReason *string `json:"pause_reason"`
+
+	// PaymentMode `token` or `link`.
+	PaymentMode string `json:"payment_mode"`
+
+	// PendingCard New card waiting for its first charge.
+	PendingCard *ShopSubscriptionCard `json:"pending_card,omitempty"`
+
+	// Plan The plan.
+	Plan PublicShopSubscriptionPlan `json:"plan"`
+
+	// SkipsLeft Skips left this calendar year.
+	SkipsLeft int `json:"skips_left"`
+
+	// Status `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`.
+	Status string `json:"status"`
+
+	// Version Send back in changes of the box, the address and on resume.
+	Version int `json:"version"`
+}
+
+// MyShopSubscriptionAddressRequest A new address.
+type MyShopSubscriptionAddressRequest struct {
+	// Address The address.
+	Address ShopSubscriptionAddressInput `json:"address"`
+
+	// Version Subscription version the page loaded.
+	Version int `json:"version"`
+}
+
+// MyShopSubscriptionCancelRequest Cancel the subscription.
+type MyShopSubscriptionCancelRequest struct {
+	// Note Optional comment of the subscriber.
+	Note *string `json:"note,omitempty"`
+}
+
+// MyShopSubscriptionItemsRequest A new box.
+type MyShopSubscriptionItemsRequest struct {
+	// BoxSize Number of goods.
+	BoxSize int `json:"box_size"`
+
+	// Consent Agreement to the higher charge; required when the total grows.
+	Consent *bool `json:"consent,omitempty"`
+
+	// ExpectedTotal New monthly total the buyer confirmed. Minor units of the currency.
+	ExpectedTotal int64 `json:"expected_total"`
+
+	// Items Goods filling the box.
+	Items []ShopSubscriptionItemInput `json:"items"`
+
+	// TermsVersion Version of the terms agreed to with `consent`.
+	TermsVersion *int `json:"terms_version,omitempty"`
+
+	// Version Subscription version the page loaded.
+	Version int `json:"version"`
+}
+
+// MyShopSubscriptionLinksRevoked Earlier letter links stopped working.
+type MyShopSubscriptionLinksRevoked struct {
+	// Revoked Always true.
+	Revoked bool `json:"revoked"`
+}
+
+// MyShopSubscriptionPayment The subscription after the action and, when the buyer must pay or enter a card, where.
+type MyShopSubscriptionPayment struct {
+	// PaymentUrl Provider page to open; empty when nothing is needed.
+	PaymentUrl string `json:"payment_url"`
+
+	// Subscription The subscription as it is now.
+	Subscription MyShopSubscription `json:"subscription"`
+}
+
+// MyShopSubscriptionRef One of the subscriptions a session covers.
+type MyShopSubscriptionRef struct {
+	// Id Subscription.
+	Id openapi_types.UUID `json:"id"`
+
+	// Number Subscription number.
+	Number int `json:"number"`
+
+	// PlanTitle Name of the plan.
+	PlanTitle string `json:"plan_title"`
+
+	// Status `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`.
+	Status string `json:"status"`
+}
+
+// MyShopSubscriptionResumeRequest Resume a paused or cancelled subscription.
+type MyShopSubscriptionResumeRequest struct {
+	// AgeConfirmedMin The age the buyer confirmed; 0 for a plan without an age rule.
+	AgeConfirmedMin *int `json:"age_confirmed_min,omitempty"`
+
+	// Consent A new agreement to the monthly charge.
+	Consent bool `json:"consent"`
+
+	// ExpectedTotal Monthly total the buyer confirmed. Minor units of the currency.
+	ExpectedTotal int64 `json:"expected_total"`
+
+	// Payment `saved_card`, `new_card` or `link`.
+	Payment string `json:"payment"`
+
+	// ReturnUrl Storefront page the provider sends the buyer back to.
+	ReturnUrl *string `json:"return_url,omitempty"`
+
+	// TermsVersion Version of the terms agreed to.
+	TermsVersion int `json:"terms_version"`
+
+	// Version Subscription version the page loaded.
+	Version int `json:"version"`
+}
+
+// MyShopSubscriptionReturnRequest Where the provider sends the buyer back.
+type MyShopSubscriptionReturnRequest struct {
+	// ReturnUrl Storefront page (an allowed origin).
+	ReturnUrl *string `json:"return_url,omitempty"`
+}
+
 // MyTicketsConfig Answer of `GET /v1/public/my-tickets/config`.
 type MyTicketsConfig struct {
 	// TurnstileSiteKey Cloudflare Turnstile site key of the link request; omitted when the deployment has none.
@@ -18193,6 +18373,159 @@ type PublicShopOffers struct {
 
 	// Items The products in display order; never empty (the block is null instead).
 	Items []PublicShopOfferItem `json:"items"`
+}
+
+// PublicShopSubscribeRequest A new subscription from the storefront.
+type PublicShopSubscribeRequest struct {
+	// Address Where the goods go.
+	Address ShopSubscriptionAddressInput `json:"address"`
+
+	// AgeConfirmedMin The age the buyer confirmed to have reached; 0 for a plan without an age rule.
+	AgeConfirmedMin *int `json:"age_confirmed_min,omitempty"`
+
+	// BoxSize Chosen number of goods.
+	BoxSize int `json:"box_size"`
+
+	// BuyerEmail E-mail of the subscriber.
+	BuyerEmail string `json:"buyer_email"`
+
+	// BuyerName Name of the subscriber.
+	BuyerName string `json:"buyer_name"`
+
+	// BuyerPhone Phone of the subscriber.
+	BuyerPhone *string `json:"buyer_phone,omitempty"`
+
+	// CaptchaToken Cloudflare Turnstile response; required when the plan publishes a site key.
+	CaptchaToken *string `json:"captcha_token,omitempty"`
+
+	// Consent The buyer agreed to the monthly charge and the terms.
+	Consent bool `json:"consent"`
+
+	// ExpectedTotal Monthly total the buyer confirmed. Minor units of the currency.
+	ExpectedTotal int64 `json:"expected_total"`
+
+	// Items Chosen goods; the quantities fill the box exactly.
+	Items []ShopSubscriptionItemInput `json:"items"`
+
+	// Locale Language of the storefront (two letters).
+	Locale *string `json:"locale,omitempty"`
+
+	// PaymentMode `token` (saved card, default) or `link` (a payment link each month).
+	PaymentMode *string `json:"payment_mode,omitempty"`
+
+	// PlanSlug Plan to subscribe to.
+	PlanSlug string `json:"plan_slug"`
+
+	// ReturnUrl Storefront page the provider sends the buyer back to.
+	ReturnUrl *string `json:"return_url,omitempty"`
+
+	// TermsVersion Version of the terms the buyer saw.
+	TermsVersion int `json:"terms_version"`
+}
+
+// PublicShopSubscribeResponse The created subscription and where to pay the first month.
+type PublicShopSubscribeResponse struct {
+	// Currency ISO 4217 code.
+	Currency string `json:"currency"`
+
+	// Number Subscription number inside the organization.
+	Number int `json:"number"`
+
+	// PaymentUrl Payment page; empty while it is still being prepared (repeat the request with the same key).
+	PaymentUrl string `json:"payment_url"`
+
+	// Status `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`.
+	Status string `json:"status"`
+
+	// SubscriptionId Subscription.
+	SubscriptionId openapi_types.UUID `json:"subscription_id"`
+
+	// TotalMinor Monthly total. Minor units of the currency.
+	TotalMinor int64 `json:"total_minor"`
+}
+
+// PublicShopSubscriptionPlan A published plan as the buyer sees it.
+type PublicShopSubscriptionPlan struct {
+	// BoxSizes Numbers of goods a box may hold.
+	BoxSizes []int `json:"box_sizes"`
+
+	// CaptchaSiteKey Cloudflare Turnstile site key of the form; empty without a captcha.
+	CaptchaSiteKey string `json:"captcha_site_key"`
+
+	// ChargeHourLocal Local hour of the monthly charge.
+	ChargeHourLocal int `json:"charge_hour_local"`
+
+	// Currency ISO 4217 code.
+	Currency string `json:"currency"`
+
+	// Description Text for the buyer.
+	Description string `json:"description"`
+
+	// Gift Gift of the first box; absent without one.
+	Gift *PublicShopSubscriptionVariant `json:"gift,omitempty"`
+
+	// Id Plan.
+	Id openapi_types.UUID `json:"id"`
+
+	// MaxCycleMinor The most one month may cost. Minor units of the currency.
+	MaxCycleMinor int64 `json:"max_cycle_minor"`
+
+	// MaxSkipsPerYear Skips a calendar year.
+	MaxSkipsPerYear int `json:"max_skips_per_year"`
+
+	// MinAge Minimum age to confirm; null for no age rule.
+	MinAge *int `json:"min_age"`
+
+	// ShipCountries Countries the plan delivers to.
+	ShipCountries []string `json:"ship_countries"`
+
+	// ShippingFeeMinor Delivery fee added to every month. Minor units of the currency.
+	ShippingFeeMinor int64 `json:"shipping_fee_minor"`
+
+	// SkipNoticeDays Days before the charge until which a month can be skipped.
+	SkipNoticeDays int `json:"skip_notice_days"`
+
+	// Slug Address part of the plan's page.
+	Slug string `json:"slug"`
+
+	// TermsText Terms of the subscription.
+	TermsText string `json:"terms_text"`
+
+	// TermsVersion Version of the terms to agree to.
+	TermsVersion int `json:"terms_version"`
+
+	// Timezone IANA time zone of the charge schedule.
+	Timezone string `json:"timezone"`
+
+	// Title Name of the plan.
+	Title string `json:"title"`
+
+	// Variants Goods to choose from.
+	Variants []PublicShopSubscriptionVariant `json:"variants"`
+}
+
+// PublicShopSubscriptionVariant A good a subscriber can choose.
+type PublicShopSubscriptionVariant struct {
+	// Available Whether it is in stock now.
+	Available bool `json:"available"`
+
+	// ImageUrl Product picture, empty without one.
+	ImageUrl string `json:"image_url"`
+
+	// PriceMinor Regular price of one unit. Minor units of the currency.
+	PriceMinor int64 `json:"price_minor"`
+
+	// ProductSlug Product page address part.
+	ProductSlug string `json:"product_slug"`
+
+	// ProductTitle Product name.
+	ProductTitle string `json:"product_title"`
+
+	// VariantId Shop variant.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// VariantTitle Variant name; empty for a product with one variant.
+	VariantTitle string `json:"variant_title"`
 }
 
 // PublicTermsResponse The organizer's terms of sale rendered for one seller, channel, event and language (P3a).
@@ -24590,6 +24923,795 @@ type ShopStorefrontRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+// ShopSubscriptionAccepted The request was taken.
+type ShopSubscriptionAccepted struct {
+	// Accepted Always true.
+	Accepted bool `json:"accepted"`
+}
+
+// ShopSubscriptionAddress defines model for ShopSubscriptionAddress.
+type ShopSubscriptionAddress struct {
+	// City City.
+	City string `json:"city"`
+
+	// Country Two-letter country code.
+	Country string `json:"country"`
+
+	// FromCycleNo First cycle number this address applies to.
+	FromCycleNo int `json:"from_cycle_no"`
+
+	// Line1 Street and number.
+	Line1 string `json:"line1"`
+
+	// Line2 Apartment, floor, building.
+	Line2 *string `json:"line2,omitempty"`
+
+	// Name Recipient; empty means the buyer.
+	Name *string `json:"name,omitempty"`
+
+	// Postal Postal code.
+	Postal string `json:"postal"`
+}
+
+// ShopSubscriptionAddressChangeRequest Change the address for the subscriber.
+type ShopSubscriptionAddressChangeRequest struct {
+	// Address The address.
+	Address ShopSubscriptionAddressInput `json:"address"`
+
+	// Reason Why; the subscriber asked for it.
+	Reason string `json:"reason"`
+}
+
+// ShopSubscriptionAddressInput A shipping address as typed.
+type ShopSubscriptionAddressInput struct {
+	// City City.
+	City string `json:"city"`
+
+	// Country Two-letter country code.
+	Country string `json:"country"`
+
+	// Line1 Street and number.
+	Line1 string `json:"line1"`
+
+	// Line2 Apartment, floor, building.
+	Line2 *string `json:"line2,omitempty"`
+
+	// Name Recipient; empty means the buyer.
+	Name *string `json:"name,omitempty"`
+
+	// Postal Postal code.
+	Postal string `json:"postal"`
+}
+
+// ShopSubscriptionBoxItem A position of a box, with the price fixed for the subscriber.
+type ShopSubscriptionBoxItem struct {
+	// Qty Number of units.
+	Qty int `json:"qty"`
+
+	// Title Product name.
+	Title string `json:"title"`
+
+	// UnitPriceMinor Price of one unit. Minor units of the currency.
+	UnitPriceMinor int64 `json:"unit_price_minor"`
+
+	// VariantId Shop variant.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// VariantTitle Variant name; empty for a product with one variant.
+	VariantTitle string `json:"variant_title"`
+}
+
+// ShopSubscriptionCancelRequest Record a cancellation the subscriber asked for.
+type ShopSubscriptionCancelRequest struct {
+	// Channel `operator_phone`, `operator_email` or `operator_other`.
+	Channel string `json:"channel"`
+
+	// Note Note; required.
+	Note string `json:"note"`
+
+	// NoticeAt When the subscriber said it, at most three days back; now when absent.
+	NoticeAt *time.Time `json:"notice_at,omitempty"`
+}
+
+// ShopSubscriptionCard A saved card, without its token.
+type ShopSubscriptionCard struct {
+	// Brand Card brand.
+	Brand string `json:"brand"`
+
+	// Exp Expiry as the provider gives it.
+	Exp string `json:"exp"`
+
+	// ForeignCard Whether the card was issued abroad.
+	ForeignCard bool `json:"foreign_card"`
+
+	// Mask Masked number.
+	Mask string `json:"mask"`
+
+	// State `pending` (used at the next charge), `active`, `invalid`, `replaced` or `deleted`.
+	State string `json:"state"`
+}
+
+// ShopSubscriptionCharge One attempt to take the money of a cycle.
+type ShopSubscriptionCharge struct {
+	// AmountMinor Amount of the attempt. Minor units of the currency.
+	AmountMinor int64 `json:"amount_minor"`
+
+	// AttemptNo Number of the attempt inside the cycle.
+	AttemptNo int `json:"attempt_no"`
+
+	// CreatedAt When the attempt was recorded.
+	CreatedAt time.Time `json:"created_at"`
+
+	// CycleId Cycle.
+	CycleId openapi_types.UUID `json:"cycle_id"`
+
+	// DeclineCode Bank decline code.
+	DeclineCode *string `json:"decline_code"`
+
+	// DeclineReason Bank decline text.
+	DeclineReason *string `json:"decline_reason"`
+
+	// ErrorCode Provider error code.
+	ErrorCode *int `json:"error_code"`
+
+	// FinishedAt When it ended.
+	FinishedAt *time.Time `json:"finished_at"`
+
+	// Id Attempt; also the provider's order id.
+	Id openapi_types.UUID `json:"id"`
+
+	// Kind `token` or `link`.
+	Kind string `json:"kind"`
+
+	// ShopOrderId Shop order of the attempt.
+	ShopOrderId openapi_types.UUID `json:"shop_order_id"`
+
+	// State `prepared`, `dispatched`, `unknown`, `succeeded`, `declined`, `not_sent`, `cancelled_unsent`, `link_creating`, `link_open`, `link_revoking`, `link_closed`, `refunded_before_confirm` or `late_success`.
+	State string `json:"state"`
+}
+
+// ShopSubscriptionCodeSent A confirmation code was e-mailed.
+type ShopSubscriptionCodeSent struct {
+	// ExpiresAt Until when the code works (15 minutes).
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ShopSubscriptionCycle One month of a subscription.
+type ShopSubscriptionCycle struct {
+	// Address Where the month is delivered.
+	Address *ShopSubscriptionAddress `json:"address,omitempty"`
+
+	// AmountMinor Amount fixed at the first attempt; null before it. Minor units of the currency.
+	AmountMinor *int64 `json:"amount_minor"`
+
+	// BlockReason Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`.
+	BlockReason *string `json:"block_reason"`
+
+	// CanSkip Whether this cycle can be skipped now.
+	CanSkip bool `json:"can_skip"`
+
+	// CanUnskip Whether the skip can be taken back now.
+	CanUnskip bool `json:"can_unskip"`
+
+	// ChargeAt When the charge is due.
+	ChargeAt time.Time `json:"charge_at"`
+
+	// CycleNo Number of the cycle inside the subscription.
+	CycleNo int `json:"cycle_no"`
+
+	// FulfillmentStep Delivery step of the order (`waiting`, `packed`, `handed_over`, `delivered`, `failed`) or empty.
+	FulfillmentStep string `json:"fulfillment_step"`
+
+	// Id Cycle.
+	Id openapi_types.UUID `json:"id"`
+
+	// Items Goods of the month.
+	Items *[]ShopSubscriptionBoxItem `json:"items,omitempty"`
+
+	// PeriodMonth First day of the month, `YYYY-MM-DD`.
+	PeriodMonth string `json:"period_month"`
+
+	// ReceiptStatus `pending`, `available`, `organizer` (the organizer sends the receipt) or empty before a payment.
+	ReceiptStatus string `json:"receipt_status"`
+
+	// ReceiptUrl Receipt address when available, else empty.
+	ReceiptUrl string `json:"receipt_url"`
+
+	// State `scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`.
+	State string `json:"state"`
+}
+
+// ShopSubscriptionDetail A subscription with its whole history.
+type ShopSubscriptionDetail struct {
+	// Addresses Versions of the address.
+	Addresses []ShopSubscriptionAddress `json:"addresses"`
+
+	// AgeConfirmedMin Age the subscriber confirmed.
+	AgeConfirmedMin int `json:"age_confirmed_min"`
+
+	// CancelChannel How the cancellation came in.
+	CancelChannel *string `json:"cancel_channel"`
+
+	// CancelNote Note of the cancellation.
+	CancelNote *string `json:"cancel_note"`
+
+	// CancelNoticeAt When the subscriber said they cancel.
+	CancelNoticeAt *time.Time `json:"cancel_notice_at"`
+
+	// CancelRecordedAt When the cancellation was recorded.
+	CancelRecordedAt *time.Time `json:"cancel_recorded_at"`
+
+	// Card Card in use; absent in link mode.
+	Card *ShopSubscriptionCard `json:"card,omitempty"`
+
+	// Charges Payment attempts.
+	Charges []ShopSubscriptionCharge `json:"charges"`
+
+	// ConsentAt When the subscriber agreed.
+	ConsentAt time.Time `json:"consent_at"`
+
+	// ConsentTermsVersion Version of the terms agreed to.
+	ConsentTermsVersion int `json:"consent_terms_version"`
+
+	// Cycles Months.
+	Cycles []ShopSubscriptionCycle `json:"cycles"`
+
+	// Events Journal.
+	Events []ShopSubscriptionEvent `json:"events"`
+
+	// ItemSets Versions of the box.
+	ItemSets []ShopSubscriptionItemSet `json:"item_sets"`
+
+	// Subscription The subscription.
+	Subscription ShopSubscriptionSummary `json:"subscription"`
+}
+
+// ShopSubscriptionEvent A line of the subscription's journal.
+type ShopSubscriptionEvent struct {
+	// ActorId Identifier of the actor; empty for the system.
+	ActorId string `json:"actor_id"`
+
+	// ActorType Who: buyer, organizer user or system.
+	ActorType string `json:"actor_type"`
+
+	// At When.
+	At time.Time `json:"at"`
+
+	// Channel How the request came in; empty when not relevant.
+	Channel string `json:"channel"`
+
+	// Data Details of the event.
+	Data map[string]interface{} `json:"data"`
+
+	// Kind What happened.
+	Kind string `json:"kind"`
+}
+
+// ShopSubscriptionItemInput One position the buyer picked.
+type ShopSubscriptionItemInput struct {
+	// Qty Number of units.
+	Qty int `json:"qty"`
+
+	// VariantId Variant from the plan's list.
+	VariantId openapi_types.UUID `json:"variant_id"`
+}
+
+// ShopSubscriptionItemSet A version of the box; it applies from a cycle on.
+type ShopSubscriptionItemSet struct {
+	// BoxSize Number of goods in the box.
+	BoxSize int `json:"box_size"`
+
+	// FromCycleNo First cycle number this version applies to.
+	FromCycleNo int `json:"from_cycle_no"`
+
+	// Items Positions of the box.
+	Items []ShopSubscriptionBoxItem `json:"items"`
+
+	// ShippingFeeMinor Delivery fee of this version. Minor units of the currency.
+	ShippingFeeMinor int64 `json:"shipping_fee_minor"`
+
+	// TotalMinor Monthly total, delivery included. Minor units of the currency.
+	TotalMinor int64 `json:"total_minor"`
+}
+
+// ShopSubscriptionItemsChangeRequest Change the box for the subscriber.
+type ShopSubscriptionItemsChangeRequest struct {
+	// BoxSize Number of goods.
+	BoxSize int `json:"box_size"`
+
+	// ExpectedTotal New monthly total the organizer saw. Minor units of the currency.
+	ExpectedTotal *int64 `json:"expected_total,omitempty"`
+
+	// Items Goods filling the box.
+	Items []ShopSubscriptionItemInput `json:"items"`
+
+	// Reason Why; the subscriber asked for it.
+	Reason string `json:"reason"`
+}
+
+// ShopSubscriptionList A page of subscriptions.
+type ShopSubscriptionList struct {
+	// ForeignDeclineShare Share (0-1) of declined charges among foreign cards; null without such charges.
+	ForeignDeclineShare *float32 `json:"foreign_decline_share"`
+
+	// NextCursor Pass as `cursor` for the next page; empty on the last one.
+	NextCursor string `json:"next_cursor"`
+
+	// Subscriptions Subscriptions, newest first.
+	Subscriptions []ShopSubscriptionSummary `json:"subscriptions"`
+}
+
+// ShopSubscriptionLoginLinkRequest Ask for a sign-in letter.
+type ShopSubscriptionLoginLinkRequest struct {
+	// CaptchaToken Cloudflare Turnstile response, when the shop asks for one.
+	CaptchaToken *string `json:"captcha_token,omitempty"`
+
+	// Email E-mail of the subscriber.
+	Email string `json:"email"`
+
+	// Locale Language of the letter (two letters).
+	Locale *string `json:"locale,omitempty"`
+}
+
+// ShopSubscriptionPayLink The one live payment link of a cycle.
+type ShopSubscriptionPayLink struct {
+	// ChargeId Payment attempt behind the link.
+	ChargeId openapi_types.UUID `json:"charge_id"`
+
+	// ExpiresAt Until when the link works.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// PaymentUrl Provider page; empty while it is being created.
+	PaymentUrl string `json:"payment_url"`
+}
+
+// ShopSubscriptionPlan defines model for ShopSubscriptionPlan.
+type ShopSubscriptionPlan struct {
+	// BoxSizes Numbers of goods a box may hold, e.g. 3, 6, 12.
+	BoxSizes *[]int `json:"box_sizes,omitempty"`
+
+	// ChargeHourLocal Local hour of the monthly charge.
+	ChargeHourLocal *int `json:"charge_hour_local,omitempty"`
+
+	// CreatedAt When the plan was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Currency `ILS`, `USD` or `EUR`; must equal the shop's currency to publish.
+	Currency *string `json:"currency,omitempty"`
+
+	// Description Text shown to the buyer.
+	Description *string `json:"description,omitempty"`
+
+	// GiftVariantId Variant added free to the first box of a new subscriber; null for no gift.
+	GiftVariantId *openapi_types.UUID `json:"gift_variant_id"`
+
+	// Id Plan.
+	Id openapi_types.UUID `json:"id"`
+
+	// Interval Charge interval; always `month`.
+	Interval string `json:"interval"`
+
+	// Items The plan's list.
+	Items []ShopSubscriptionPlanItem `json:"items"`
+
+	// LinkDays Days a payment link stays open.
+	LinkDays *int `json:"link_days,omitempty"`
+
+	// MaxCycleMinor The most one month may cost. Minor units of the currency.
+	MaxCycleMinor *int64 `json:"max_cycle_minor,omitempty"`
+
+	// MaxSkipsPerYear Skips a subscriber may use in a calendar year.
+	MaxSkipsPerYear *int `json:"max_skips_per_year,omitempty"`
+
+	// MinAge Minimum age of the subscriber; null for no age rule.
+	MinAge *int `json:"min_age"`
+
+	// OrgId Organization.
+	OrgId openapi_types.UUID `json:"org_id"`
+
+	// ReceiptMode `allpay` (the receipt comes from the service connected to AllPay) or `organizer`.
+	ReceiptMode *string `json:"receipt_mode,omitempty"`
+
+	// RetryDays Days after a failed charge on which it is repeated.
+	RetryDays *[]int `json:"retry_days,omitempty"`
+
+	// ShipCountries Two-letter countries the plan delivers to; never an EU country.
+	ShipCountries *[]string `json:"ship_countries,omitempty"`
+
+	// ShippingFeeMinor Delivery fee added to every month. Minor units of the currency.
+	ShippingFeeMinor *int64 `json:"shipping_fee_minor,omitempty"`
+
+	// SkipNoticeDays Days before the charge until which a cycle can be skipped or changed.
+	SkipNoticeDays *int `json:"skip_notice_days,omitempty"`
+
+	// Slug Address part of the plan's page, unique inside the organization.
+	Slug *string `json:"slug,omitempty"`
+
+	// State `draft`, `active` (published, open for new subscriptions) or `archived`.
+	State *string `json:"state,omitempty"`
+
+	// TermsText Terms the subscriber agrees to; required to publish.
+	TermsText *string `json:"terms_text,omitempty"`
+
+	// TermsVersion Grows with every change of the terms.
+	TermsVersion int `json:"terms_version"`
+
+	// Timezone IANA time zone of the charge schedule.
+	Timezone *string `json:"timezone,omitempty"`
+
+	// Title Name of the plan.
+	Title *string `json:"title,omitempty"`
+
+	// TokenKeepDays Days a saved card is kept after a cancellation.
+	TokenKeepDays *int `json:"token_keep_days,omitempty"`
+
+	// UpdatedAt When the plan last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// VariantIds The plan's list of shop variants a subscriber chooses from, in display order.
+	VariantIds *[]openapi_types.UUID `json:"variant_ids,omitempty"`
+
+	// Version Version for `If-Match`.
+	Version int `json:"version"`
+}
+
+// ShopSubscriptionPlanCreateRequest defines model for ShopSubscriptionPlanCreateRequest.
+type ShopSubscriptionPlanCreateRequest struct {
+	// BoxSizes Numbers of goods a box may hold, e.g. 3, 6, 12.
+	BoxSizes *[]int `json:"box_sizes,omitempty"`
+
+	// ChargeHourLocal Local hour of the monthly charge.
+	ChargeHourLocal *int `json:"charge_hour_local,omitempty"`
+
+	// Currency `ILS`, `USD` or `EUR`; must equal the shop's currency to publish.
+	Currency string `json:"currency"`
+
+	// Description Text shown to the buyer.
+	Description *string `json:"description,omitempty"`
+
+	// GiftVariantId Variant added free to the first box of a new subscriber; null for no gift.
+	GiftVariantId *openapi_types.UUID `json:"gift_variant_id"`
+
+	// LinkDays Days a payment link stays open.
+	LinkDays *int `json:"link_days,omitempty"`
+
+	// MaxCycleMinor The most one month may cost. Minor units of the currency.
+	MaxCycleMinor int64 `json:"max_cycle_minor"`
+
+	// MaxSkipsPerYear Skips a subscriber may use in a calendar year.
+	MaxSkipsPerYear *int `json:"max_skips_per_year,omitempty"`
+
+	// MinAge Minimum age of the subscriber; null for no age rule.
+	MinAge *int `json:"min_age"`
+
+	// ReceiptMode `allpay` (the receipt comes from the service connected to AllPay) or `organizer`.
+	ReceiptMode *string `json:"receipt_mode,omitempty"`
+
+	// RetryDays Days after a failed charge on which it is repeated.
+	RetryDays *[]int `json:"retry_days,omitempty"`
+
+	// ShipCountries Two-letter countries the plan delivers to; never an EU country.
+	ShipCountries *[]string `json:"ship_countries,omitempty"`
+
+	// ShippingFeeMinor Delivery fee added to every month. Minor units of the currency.
+	ShippingFeeMinor *int64 `json:"shipping_fee_minor,omitempty"`
+
+	// SkipNoticeDays Days before the charge until which a cycle can be skipped or changed.
+	SkipNoticeDays *int `json:"skip_notice_days,omitempty"`
+
+	// Slug Address part of the plan's page, unique inside the organization.
+	Slug string `json:"slug"`
+
+	// State `draft`, `active` (published, open for new subscriptions) or `archived`.
+	State *string `json:"state,omitempty"`
+
+	// TermsText Terms the subscriber agrees to; required to publish.
+	TermsText *string `json:"terms_text,omitempty"`
+
+	// Timezone IANA time zone of the charge schedule.
+	Timezone string `json:"timezone"`
+
+	// Title Name of the plan.
+	Title string `json:"title"`
+
+	// TokenKeepDays Days a saved card is kept after a cancellation.
+	TokenKeepDays *int `json:"token_keep_days,omitempty"`
+
+	// VariantIds The plan's list of shop variants a subscriber chooses from, in display order.
+	VariantIds *[]openapi_types.UUID `json:"variant_ids,omitempty"`
+}
+
+// ShopSubscriptionPlanFields Fields the organizer sets on a subscription plan. In a change, an absent field keeps its value.
+type ShopSubscriptionPlanFields struct {
+	// BoxSizes Numbers of goods a box may hold, e.g. 3, 6, 12.
+	BoxSizes *[]int `json:"box_sizes,omitempty"`
+
+	// ChargeHourLocal Local hour of the monthly charge.
+	ChargeHourLocal *int `json:"charge_hour_local,omitempty"`
+
+	// Currency `ILS`, `USD` or `EUR`; must equal the shop's currency to publish.
+	Currency *string `json:"currency,omitempty"`
+
+	// Description Text shown to the buyer.
+	Description *string `json:"description,omitempty"`
+
+	// GiftVariantId Variant added free to the first box of a new subscriber; null for no gift.
+	GiftVariantId *openapi_types.UUID `json:"gift_variant_id"`
+
+	// LinkDays Days a payment link stays open.
+	LinkDays *int `json:"link_days,omitempty"`
+
+	// MaxCycleMinor The most one month may cost. Minor units of the currency.
+	MaxCycleMinor *int64 `json:"max_cycle_minor,omitempty"`
+
+	// MaxSkipsPerYear Skips a subscriber may use in a calendar year.
+	MaxSkipsPerYear *int `json:"max_skips_per_year,omitempty"`
+
+	// MinAge Minimum age of the subscriber; null for no age rule.
+	MinAge *int `json:"min_age"`
+
+	// ReceiptMode `allpay` (the receipt comes from the service connected to AllPay) or `organizer`.
+	ReceiptMode *string `json:"receipt_mode,omitempty"`
+
+	// RetryDays Days after a failed charge on which it is repeated.
+	RetryDays *[]int `json:"retry_days,omitempty"`
+
+	// ShipCountries Two-letter countries the plan delivers to; never an EU country.
+	ShipCountries *[]string `json:"ship_countries,omitempty"`
+
+	// ShippingFeeMinor Delivery fee added to every month. Minor units of the currency.
+	ShippingFeeMinor *int64 `json:"shipping_fee_minor,omitempty"`
+
+	// SkipNoticeDays Days before the charge until which a cycle can be skipped or changed.
+	SkipNoticeDays *int `json:"skip_notice_days,omitempty"`
+
+	// Slug Address part of the plan's page, unique inside the organization.
+	Slug *string `json:"slug,omitempty"`
+
+	// State `draft`, `active` (published, open for new subscriptions) or `archived`.
+	State *string `json:"state,omitempty"`
+
+	// TermsText Terms the subscriber agrees to; required to publish.
+	TermsText *string `json:"terms_text,omitempty"`
+
+	// Timezone IANA time zone of the charge schedule.
+	Timezone *string `json:"timezone,omitempty"`
+
+	// Title Name of the plan.
+	Title *string `json:"title,omitempty"`
+
+	// TokenKeepDays Days a saved card is kept after a cancellation.
+	TokenKeepDays *int `json:"token_keep_days,omitempty"`
+
+	// VariantIds The plan's list of shop variants a subscriber chooses from, in display order.
+	VariantIds *[]openapi_types.UUID `json:"variant_ids,omitempty"`
+}
+
+// ShopSubscriptionPlanItem A position on a plan's list.
+type ShopSubscriptionPlanItem struct {
+	// Active Whether the variant is on sale now.
+	Active bool `json:"active"`
+
+	// Position Display order.
+	Position int `json:"position"`
+
+	// PriceMinor Current regular price; sales do not apply to subscriptions. Minor units of the currency.
+	PriceMinor int64 `json:"price_minor"`
+
+	// ProductId Product of the variant.
+	ProductId openapi_types.UUID `json:"product_id"`
+
+	// ProductTitle Product name.
+	ProductTitle string `json:"product_title"`
+
+	// VariantId Shop variant.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// VariantTitle Variant name; empty for a product with one variant.
+	VariantTitle string `json:"variant_title"`
+}
+
+// ShopSubscriptionPlanList Subscription plans of the organization.
+type ShopSubscriptionPlanList struct {
+	// Plans Plans, newest first.
+	Plans []ShopSubscriptionPlan `json:"plans"`
+}
+
+// ShopSubscriptionReasonRequest An action on the subscriber's behalf.
+type ShopSubscriptionReasonRequest struct {
+	// Reason Why; written to the journal.
+	Reason string `json:"reason"`
+}
+
+// ShopSubscriptionReplaceItemRequest Replace a position of one month.
+type ShopSubscriptionReplaceItemRequest struct {
+	// Reason Why.
+	Reason string `json:"reason"`
+
+	// ReplacementVariantId Variant of the plan's list that replaces it.
+	ReplacementVariantId openapi_types.UUID `json:"replacement_variant_id"`
+
+	// VariantId Position to replace.
+	VariantId openapi_types.UUID `json:"variant_id"`
+}
+
+// ShopSubscriptionResolveChargeRequest Decide about money that arrived late.
+type ShopSubscriptionResolveChargeRequest struct {
+	// Decision `refund` (return the money) or `credit` (count it as payment of the cycle).
+	Decision string `json:"decision"`
+
+	// Reason Why.
+	Reason string `json:"reason"`
+}
+
+// ShopSubscriptionSearchRequest The filters of the subscription list, in a body.
+type ShopSubscriptionSearchRequest struct {
+	// Attention Only subscriptions that need attention.
+	Attention *bool `json:"attention,omitempty"`
+
+	// Cursor `next_cursor` of the previous page.
+	Cursor *string `json:"cursor,omitempty"`
+
+	// PlanId Only subscriptions of this plan.
+	PlanId *openapi_types.UUID `json:"plan_id,omitempty"`
+
+	// Q Subscription number, or part of the subscriber's name, e-mail or phone.
+	Q *string `json:"q,omitempty"`
+
+	// Status Only subscriptions in this status.
+	Status *string `json:"status,omitempty"`
+}
+
+// ShopSubscriptionSession A signed-in subscriber session.
+type ShopSubscriptionSession struct {
+	// ExpiresAt End of the session, four hours after the exchange.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// SessionToken Send as `Authorization: Bearer`.
+	SessionToken string `json:"session_token"`
+}
+
+// ShopSubscriptionSessionRequest Exchange the one-time link of a sign-in letter.
+type ShopSubscriptionSessionRequest struct {
+	// Token One-time token from the letter.
+	Token string `json:"token"`
+}
+
+// ShopSubscriptionSkipRequest Skip a month for the subscriber.
+type ShopSubscriptionSkipRequest struct {
+	// Counted Whether it uses one of the yearly skips.
+	Counted bool `json:"counted"`
+
+	// Reason Why.
+	Reason string `json:"reason"`
+}
+
+// ShopSubscriptionSummary A subscription in the organizer's list.
+type ShopSubscriptionSummary struct {
+	// Attention Why the subscription needs attention: `past_due`, `paused`, `blocked`, `unknown`, `review`, `refunded_before_confirm`, `gift_missing`, `age_reconfirm`.
+	Attention []string `json:"attention"`
+
+	// BoxSize Goods per month.
+	BoxSize int `json:"box_size"`
+
+	// BuyerEmail Subscriber's e-mail.
+	BuyerEmail string `json:"buyer_email"`
+
+	// BuyerName Subscriber.
+	BuyerName string `json:"buyer_name"`
+
+	// BuyerPhone Subscriber's phone.
+	BuyerPhone string `json:"buyer_phone"`
+
+	// CreatedAt When the subscription started.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Currency ISO 4217 code.
+	Currency string `json:"currency"`
+
+	// ForeignCard The card in use was issued abroad.
+	ForeignCard bool `json:"foreign_card"`
+
+	// Id Subscription.
+	Id openapi_types.UUID `json:"id"`
+
+	// Locale Language of the letters.
+	Locale string `json:"locale"`
+
+	// NextChargeAt Next charge.
+	NextChargeAt *time.Time `json:"next_charge_at"`
+
+	// Number Number inside the organization.
+	Number int `json:"number"`
+
+	// PauseReason `unpaid` or `operator` while paused.
+	PauseReason *string `json:"pause_reason"`
+
+	// PaymentMode `token` or `link`.
+	PaymentMode string `json:"payment_mode"`
+
+	// PlanId Plan.
+	PlanId openapi_types.UUID `json:"plan_id"`
+
+	// PlanTitle Name of the plan.
+	PlanTitle string `json:"plan_title"`
+
+	// PriceOutdated The subscriber's prices are older than the current ones.
+	PriceOutdated bool `json:"price_outdated"`
+
+	// Status `pending_payment`, `active`, `past_due`, `paused`, `cancelled` or `ended`.
+	Status string `json:"status"`
+
+	// TotalMinor Monthly total. Minor units of the currency.
+	TotalMinor int64 `json:"total_minor"`
+
+	// Version Version for `If-Match`.
+	Version int `json:"version"`
+}
+
+// ShopSubscriptionUpcoming Deliveries due in the window.
+type ShopSubscriptionUpcoming struct {
+	// Cycles Months that will be charged.
+	Cycles []ShopSubscriptionUpcomingCycle `json:"cycles"`
+
+	// Days Window in days.
+	Days int `json:"days"`
+
+	// Excluded Skipped and blocked months of the window.
+	Excluded []ShopSubscriptionUpcomingCycle `json:"excluded"`
+
+	// Units Units needed for those months.
+	Units []ShopSubscriptionUpcomingUnits `json:"units"`
+}
+
+// ShopSubscriptionUpcomingCycle A month due soon.
+type ShopSubscriptionUpcomingCycle struct {
+	// BlockReason Why a `blocked` cycle cannot be charged: `out_of_stock`, `module_closed`, `shop_disabled`, `currency_changed`, `over_limit`, `no_card`, `merchant_config`, `country_not_allowed` or `age_reconfirm`.
+	BlockReason *string `json:"block_reason"`
+
+	// BuyerName Subscriber.
+	BuyerName string `json:"buyer_name"`
+
+	// ChargeAt When the charge is due.
+	ChargeAt time.Time `json:"charge_at"`
+
+	// Currency ISO 4217 code.
+	Currency string `json:"currency"`
+
+	// CycleId Cycle.
+	CycleId openapi_types.UUID `json:"cycle_id"`
+
+	// Items Goods of the month.
+	Items []ShopSubscriptionBoxItem `json:"items"`
+
+	// Number Subscription number.
+	Number int `json:"number"`
+
+	// State `scheduled`, `skipped`, `charging`, `paid`, `dunning`, `link_open`, `unpaid`, `blocked`, `review` or `cancelled`.
+	State string `json:"state"`
+
+	// SubscriptionId Subscription.
+	SubscriptionId openapi_types.UUID `json:"subscription_id"`
+
+	// TotalMinor Monthly total. Minor units of the currency.
+	TotalMinor int64 `json:"total_minor"`
+}
+
+// ShopSubscriptionUpcomingUnits How many units of a variant the coming deliveries need.
+type ShopSubscriptionUpcomingUnits struct {
+	// Qty Units.
+	Qty int `json:"qty"`
+
+	// Title Product name.
+	Title string `json:"title"`
+
+	// VariantId Variant.
+	VariantId openapi_types.UUID `json:"variant_id"`
+
+	// VariantTitle Variant name.
+	VariantTitle string `json:"variant_title"`
+}
+
 // ShopVariant A variant as the organization sees it.
 type ShopVariant struct {
 	// Available Units still for sale (stock minus held, never below zero); null when the variant does not track stock.
@@ -29876,6 +30998,99 @@ type GetShopSalesXlsxParams struct {
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// UpdateShopSubscriptionPlanParams defines parameters for UpdateShopSubscriptionPlan.
+type UpdateShopSubscriptionPlanParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// ListShopSubscriptionsParams defines parameters for ListShopSubscriptions.
+type ListShopSubscriptionsParams struct {
+	// Status Only subscriptions in this status.
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
+
+	// PlanId Only subscriptions of this plan.
+	PlanId *openapi_types.UUID `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+
+	// Attention Only subscriptions that need attention.
+	Attention *bool `form:"attention,omitempty" json:"attention,omitempty"`
+
+	// Cursor `next_cursor` of the previous page.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// GetShopSubscriptionsCsvParams defines parameters for GetShopSubscriptionsCsv.
+type GetShopSubscriptionsCsvParams struct {
+	// Status Only subscriptions in this status.
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
+
+	// PlanId Only subscriptions of this plan.
+	PlanId *openapi_types.UUID `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetShopSubscriptionsXlsxParams defines parameters for GetShopSubscriptionsXlsx.
+type GetShopSubscriptionsXlsxParams struct {
+	// Status Only subscriptions in this status.
+	Status *string `form:"status,omitempty" json:"status,omitempty"`
+
+	// PlanId Only subscriptions of this plan.
+	PlanId *openapi_types.UUID `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// ListUpcomingShopSubscriptionCyclesParams defines parameters for ListUpcomingShopSubscriptionCycles.
+type ListUpcomingShopSubscriptionCyclesParams struct {
+	// Days Window in days, 7 by default.
+	Days *int `form:"days,omitempty" json:"days,omitempty"`
+}
+
+// PutShopSubscriptionAddressParams defines parameters for PutShopSubscriptionAddress.
+type PutShopSubscriptionAddressParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// CancelShopSubscriptionParams defines parameters for CancelShopSubscription.
+type CancelShopSubscriptionParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// ReplaceShopSubscriptionCycleItemParams defines parameters for ReplaceShopSubscriptionCycleItem.
+type ReplaceShopSubscriptionCycleItemParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// SkipShopSubscriptionCycleParams defines parameters for SkipShopSubscriptionCycle.
+type SkipShopSubscriptionCycleParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// PutShopSubscriptionItemsParams defines parameters for PutShopSubscriptionItems.
+type PutShopSubscriptionItemsParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// PauseShopSubscriptionParams defines parameters for PauseShopSubscription.
+type PauseShopSubscriptionParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
+// ResumeShopSubscriptionParams defines parameters for ResumeShopSubscription.
+type ResumeShopSubscriptionParams struct {
+	// IfMatch The `version` the editor loaded; another value answers 409.
+	IfMatch string `json:"If-Match"`
+}
+
 // GetV1OrganizationsOrgIdSummaryParams defines parameters for GetV1OrganizationsOrgIdSummary.
 type GetV1OrganizationsOrgIdSummaryParams struct {
 	// From First day included, `YYYY-MM-DD` (UTC), or an RFC 3339 time. Sessions starting earlier are left out.
@@ -30194,6 +31409,138 @@ type ConfirmPublicSaleSubscriptionParams struct {
 type GetPublicShopByHostParams struct {
 	// Host The storefront host name, e.g. `einatwinery.com`.
 	Host string `form:"host" json:"host"`
+}
+
+// GetMyShopSubscriptionParams defines parameters for GetMyShopSubscription.
+type GetMyShopSubscriptionParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+}
+
+// PutMyShopSubscriptionAddressParams defines parameters for PutMyShopSubscriptionAddress.
+type PutMyShopSubscriptionAddressParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// CancelMyShopSubscriptionParams defines parameters for CancelMyShopSubscription.
+type CancelMyShopSubscriptionParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+}
+
+// AddMyShopSubscriptionCardParams defines parameters for AddMyShopSubscriptionCard.
+type AddMyShopSubscriptionCardParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// DeleteMyShopSubscriptionOldCardParams defines parameters for DeleteMyShopSubscriptionOldCard.
+type DeleteMyShopSubscriptionOldCardParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// RequestMyShopSubscriptionCodeParams defines parameters for RequestMyShopSubscriptionCode.
+type RequestMyShopSubscriptionCodeParams struct {
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+}
+
+// SkipMyShopSubscriptionCycleParams defines parameters for SkipMyShopSubscriptionCycle.
+type SkipMyShopSubscriptionCycleParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+}
+
+// UnskipMyShopSubscriptionCycleParams defines parameters for UnskipMyShopSubscriptionCycle.
+type UnskipMyShopSubscriptionCycleParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+}
+
+// PutMyShopSubscriptionItemsParams defines parameters for PutMyShopSubscriptionItems.
+type PutMyShopSubscriptionItemsParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// PayMyShopSubscriptionNowParams defines parameters for PayMyShopSubscriptionNow.
+type PayMyShopSubscriptionNowParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// ResumeMyShopSubscriptionParams defines parameters for ResumeMyShopSubscription.
+type ResumeMyShopSubscriptionParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// RevokeMyShopSubscriptionLinksParams defines parameters for RevokeMyShopSubscriptionLinks.
+type RevokeMyShopSubscriptionLinksParams struct {
+	// SubscriptionId Which subscription, when a session covers several; ignored with a letter link.
+	SubscriptionId *openapi_types.UUID `form:"subscription_id,omitempty" json:"subscription_id,omitempty"`
+
+	// XSubscriptionLink The signed link of a subscription letter, `s=<id>&e=<epoch>&m=<signature>`. Send it, or a session as `Authorization: Bearer`.
+	XSubscriptionLink *string `json:"X-Subscription-Link,omitempty"`
+
+	// XSubscriptionCode The 6-digit code e-mailed by `POST .../subscription/code`; needed with the link, not with a session.
+	XSubscriptionCode *string `json:"X-Subscription-Code,omitempty"`
+}
+
+// CreatePublicShopSubscriptionParams defines parameters for CreatePublicShopSubscription.
+type CreatePublicShopSubscriptionParams struct {
+	// IdempotencyKey 8-200 characters, one per filled form.
+	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
 // SubmitReconciliationReportJSONBody defines parameters for SubmitReconciliationReport.
@@ -31088,6 +32435,42 @@ type PutShopSettingsJSONRequestBody = ShopSettingsUpdateRequest
 // PutShopStorefrontJSONRequestBody defines body for PutShopStorefront for application/json ContentType.
 type PutShopStorefrontJSONRequestBody = ShopStorefrontRequest
 
+// MarkShopSubscriptionChargeNotSentJSONRequestBody defines body for MarkShopSubscriptionChargeNotSent for application/json ContentType.
+type MarkShopSubscriptionChargeNotSentJSONRequestBody = ShopSubscriptionReasonRequest
+
+// ResolveShopSubscriptionChargeJSONRequestBody defines body for ResolveShopSubscriptionCharge for application/json ContentType.
+type ResolveShopSubscriptionChargeJSONRequestBody = ShopSubscriptionResolveChargeRequest
+
+// CreateShopSubscriptionPlanJSONRequestBody defines body for CreateShopSubscriptionPlan for application/json ContentType.
+type CreateShopSubscriptionPlanJSONRequestBody = ShopSubscriptionPlanCreateRequest
+
+// UpdateShopSubscriptionPlanJSONRequestBody defines body for UpdateShopSubscriptionPlan for application/json ContentType.
+type UpdateShopSubscriptionPlanJSONRequestBody = ShopSubscriptionPlanFields
+
+// SearchShopSubscriptionsJSONRequestBody defines body for SearchShopSubscriptions for application/json ContentType.
+type SearchShopSubscriptionsJSONRequestBody = ShopSubscriptionSearchRequest
+
+// PutShopSubscriptionAddressJSONRequestBody defines body for PutShopSubscriptionAddress for application/json ContentType.
+type PutShopSubscriptionAddressJSONRequestBody = ShopSubscriptionAddressChangeRequest
+
+// CancelShopSubscriptionJSONRequestBody defines body for CancelShopSubscription for application/json ContentType.
+type CancelShopSubscriptionJSONRequestBody = ShopSubscriptionCancelRequest
+
+// ReplaceShopSubscriptionCycleItemJSONRequestBody defines body for ReplaceShopSubscriptionCycleItem for application/json ContentType.
+type ReplaceShopSubscriptionCycleItemJSONRequestBody = ShopSubscriptionReplaceItemRequest
+
+// SkipShopSubscriptionCycleJSONRequestBody defines body for SkipShopSubscriptionCycle for application/json ContentType.
+type SkipShopSubscriptionCycleJSONRequestBody = ShopSubscriptionSkipRequest
+
+// PutShopSubscriptionItemsJSONRequestBody defines body for PutShopSubscriptionItems for application/json ContentType.
+type PutShopSubscriptionItemsJSONRequestBody = ShopSubscriptionItemsChangeRequest
+
+// PauseShopSubscriptionJSONRequestBody defines body for PauseShopSubscription for application/json ContentType.
+type PauseShopSubscriptionJSONRequestBody = ShopSubscriptionReasonRequest
+
+// ResumeShopSubscriptionJSONRequestBody defines body for ResumeShopSubscription for application/json ContentType.
+type ResumeShopSubscriptionJSONRequestBody = ShopSubscriptionReasonRequest
+
 // PostV1OrganizationsOrgIdTextsFormatJSONRequestBody defines body for PostV1OrganizationsOrgIdTextsFormat for application/json ContentType.
 type PostV1OrganizationsOrgIdTextsFormatJSONRequestBody = TextFormatRequest
 
@@ -31190,8 +32573,35 @@ type PostPublicPageConversionJSONRequestBody = PageConversionRequest
 // PostPublicPageTrackJSONRequestBody defines body for PostPublicPageTrack for application/json ContentType.
 type PostPublicPageTrackJSONRequestBody = PageTrackRequest
 
+// PutMyShopSubscriptionAddressJSONRequestBody defines body for PutMyShopSubscriptionAddress for application/json ContentType.
+type PutMyShopSubscriptionAddressJSONRequestBody = MyShopSubscriptionAddressRequest
+
+// CancelMyShopSubscriptionJSONRequestBody defines body for CancelMyShopSubscription for application/json ContentType.
+type CancelMyShopSubscriptionJSONRequestBody = MyShopSubscriptionCancelRequest
+
+// AddMyShopSubscriptionCardJSONRequestBody defines body for AddMyShopSubscriptionCard for application/json ContentType.
+type AddMyShopSubscriptionCardJSONRequestBody = MyShopSubscriptionReturnRequest
+
+// PutMyShopSubscriptionItemsJSONRequestBody defines body for PutMyShopSubscriptionItems for application/json ContentType.
+type PutMyShopSubscriptionItemsJSONRequestBody = MyShopSubscriptionItemsRequest
+
+// PayMyShopSubscriptionNowJSONRequestBody defines body for PayMyShopSubscriptionNow for application/json ContentType.
+type PayMyShopSubscriptionNowJSONRequestBody = MyShopSubscriptionReturnRequest
+
+// ResumeMyShopSubscriptionJSONRequestBody defines body for ResumeMyShopSubscription for application/json ContentType.
+type ResumeMyShopSubscriptionJSONRequestBody = MyShopSubscriptionResumeRequest
+
+// CreatePublicShopSubscriptionSessionJSONRequestBody defines body for CreatePublicShopSubscriptionSession for application/json ContentType.
+type CreatePublicShopSubscriptionSessionJSONRequestBody = ShopSubscriptionSessionRequest
+
 // CreatePublicShopCheckoutJSONRequestBody defines body for CreatePublicShopCheckout for application/json ContentType.
 type CreatePublicShopCheckoutJSONRequestBody = ShopCheckoutRequest
+
+// CreatePublicShopSubscriptionJSONRequestBody defines body for CreatePublicShopSubscription for application/json ContentType.
+type CreatePublicShopSubscriptionJSONRequestBody = PublicShopSubscribeRequest
+
+// RequestPublicShopSubscriptionLoginLinkJSONRequestBody defines body for RequestPublicShopSubscriptionLoginLink for application/json ContentType.
+type RequestPublicShopSubscriptionLoginLinkJSONRequestBody = ShopSubscriptionLoginLinkRequest
 
 // SubmitReconciliationReportJSONRequestBody defines body for SubmitReconciliationReport for application/json ContentType.
 type SubmitReconciliationReportJSONRequestBody SubmitReconciliationReportJSONBody

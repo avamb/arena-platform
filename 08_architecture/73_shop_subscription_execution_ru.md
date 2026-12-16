@@ -893,7 +893,8 @@ VAT берётся из конфигурации адаптера одним к�
 |---|---|---|
 | GET, POST | `/subscription-plans` | список; создание (поля §3.1) |
 | GET, PATCH | `/subscription-plans/{plan_id}` | план; правка с `If-Match`; публикация — `state` |
-| GET | `/subscriptions` | фильтры `status`, `plan_id`, `q`, `attention`; страницы `cursor` |
+| GET | `/subscriptions` | фильтры `status`, `plan_id`, `attention`; страницы `cursor` |
+| POST | `/subscriptions/search` | те же фильтры, `cursor` и `q` в теле: имя и почта не попадают в журналы прокси (SA-17); гейт чтения |
 | GET | `/subscriptions/{id}` | подписка, версии состава и адреса, циклы, попытки, журнал |
 | POST | `/subscriptions/{id}/cancel` | `channel`, `notice_at`, `note` |
 | POST | `/subscriptions/{id}/pause`, `/resume` | `reason` |
@@ -1305,3 +1306,14 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 | Письмо перечитывает изменённые данные (710-13) | подтверждено | принято: данные из заказа и события, ключ по событию |
 | Язык подписки и заказа (710-14) | подтверждено: `shop_email.go:459` | принято: язык страницы → подписка → `buyer_locale` каждого заказа |
 | Нет контракта API организатора (710-15) | подтверждено | принято: таблица маршрутов §9 |
+
+### 14.3 Уточнения контракта (S6a)
+
+Зафиксировано в `openapi.yaml`; S6b и S8a реализуют именно это.
+
+- **Доступ покупателя.** Подписанная ссылка — заголовок `X-Subscription-Link` (`s=<id>&e=<epoch>&m=<hmac>`); код из письма — заголовок `X-Subscription-Code` вместе со ссылкой; сессия — `Authorization: Bearer`. Если сессия покрывает несколько подписок, нужная задаётся параметром `subscription_id`.
+- **Имя параметра.** `{id}` из таблицы §9 в контракте называется `{subscription_id}`.
+- **`If-Match`** обязателен для правки плана, `cancel`, `pause`, `resume`, `items`, `address`, `skip`, `replace-item`. Для `pay-link`, `retry`, `resolve`, `mark-not-sent` его нет.
+- **Поиск подписок** — `POST /subscriptions/search`; у `GET /subscriptions` нет `q`.
+- **Права и гейты.** Чтение — `shop.read` и гейт заказов; изменения — `shop.manage` и гейт модуля. `subscription-charges/{charge_id}/resolve` дополнительно требует `refund.create`, `refund.approve` и проверку пароля; `mark-not-sent` — проверку пароля.
+- **Статусы и виды** описаны как строки без `enum`, чтобы генератор не переименовал существующие константы.
