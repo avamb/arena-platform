@@ -23,8 +23,12 @@ import (
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hshop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
@@ -33,7 +37,7 @@ import (
 // registerShopSubscriptionHandlers registers shop_subscription.capture_card.
 // Without SHOP_CARD_TOKEN_ENC_KEY the job still runs and switches the
 // subscription to payment by link (no card can be stored).
-func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, logger *slog.Logger) {
+func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, alerts opsalert.Notifier, logger *slog.Logger) {
 	vault, err := shopsub.NewCardVault(cfg.ShopCardTokenEncKey)
 	if err != nil {
 		logger.Error("shop subscription: SHOP_CARD_TOKEN_ENC_KEY is invalid; saved cards are switched off")
@@ -68,16 +72,19 @@ func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, 
 		nil, nil, nil,
 	).WithShopPayments(shopService).WithCardVault(vault)
 	base := strings.TrimRight(cfg.APIPublicBaseURL(), "/")
+	webhookURL := func(configID uuid.UUID) string {
+		if base == "" {
+			return ""
+		}
+		return base + "/v1/payment-intents/webhook/" + configID.String()
+	}
 	reg.Register(shopsub.JobCycleSweep, shopsub.NewSweepHandler(shopsub.NewSweeper(shopsub.SweepOptions{
-		Service: shopsub.NewService(shopsub.Options{DB: pool, Shop: shopService, Vault: vault, Modules: modules, Logger: logger}),
-		Modules: modules,
-		Events:  chargeEvents{h: apply},
-		WebhookURL: func(configID uuid.UUID) string {
-			if base == "" {
-				return ""
-			}
-			return base + "/v1/payment-intents/webhook/" + configID.String()
-		},
+		Service: shopsub.NewService(shopsub.Options{DB: pool, Shop: shopService, Vault: vault, Modules: modules,
+			Links: subscriptionLinkStarter(pool, cfg, shopService, logger), WebhookURL: webhookURL, Logger: logger}),
+		Modules:       modules,
+		Events:        chargeEvents{h: apply},
+		WebhookURL:    webhookURL,
+		Alerts:        alerts,
 		DeclineAction: allpay.DeclineAction,
 		// VERIFY-5 (gate G0) has not confirmed that AllPay's "no such order"
 		// is final: such an attempt stays unknown for an operator.
@@ -85,6 +92,28 @@ func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, 
 		Scheduler:       shopsub.PGSweepScheduler{DB: pool},
 		Logger:          logger,
 	})))
+}
+
+// subscriptionLinkStarter builds the payment-page starter of subscription
+// links (spec 73 §6.1) from the same pieces arena-api uses for a storefront
+// payment: the shop handler's own starter, return policy and receipt lines,
+// with the per-organization credentials and the per-config callback URL.
+// The worker has no localization bundle, so the page's purpose line is in
+// English.
+func subscriptionLinkStarter(pool *pgxpool.Pool, cfg *config.Config, shopService *shop.Service, logger *slog.Logger) shopsub.LinkStarter {
+	q := gen.New(pool)
+	starter := hfeed.NewStripePaymentStarter(q, q, cfg.StripeAPIBaseURL).
+		WithFlitt(cfg.FlittAPIBaseURL, cfg.APIPublicBaseURL()).
+		WithAllPay(cfg.AllPayAPIBaseURL).
+		WithPayPlus(cfg.PayPlusAPIBaseURL)
+	return hshop.New(hshop.Options{
+		Service:      shopService,
+		Logger:       logger,
+		Payments:     starter,
+		ReturnPolicy: httpserver.CheckoutReturnURLPolicy(cfg),
+		Window:       httpserver.WidgetPaymentWindow(cfg),
+		Grace:        httpserver.WidgetPaymentGrace(cfg),
+	}).SubscriptionLinks()
 }
 
 // scheduleShopSubscriptionSweep seeds the first cycle sweep at start-up.

@@ -497,6 +497,9 @@ func (w *Sweeper) closeUnsent(ctx context.Context, ref gen.ShopSubscriptionCharg
 		if cycle.State != CycleCharging || cycle.CreditedChargeID != nil {
 			return nil
 		}
+		if moved, err := moneyInToReviewTx(ctx, tx, cycle); err != nil || moved {
+			return err
+		}
 		if !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
 			_, err := SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", system)
 			return err

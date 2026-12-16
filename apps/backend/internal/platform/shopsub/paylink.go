@@ -156,7 +156,13 @@ type Options struct {
 	// Modules reads a card charge back from the provider before an operator
 	// credits a late payment (ResolveLateCharge); nil refuses every credit.
 	Modules TokenModules
-	Logger  *slog.Logger
+	// WebhookURL is the per-configuration callback a capture page reports
+	// the saved card to (StartCardCapture); nil sends none.
+	WebhookURL func(configID uuid.UUID) string
+	// CardCaptureTTL is how long a capture page stays open (0:
+	// DefaultCardCaptureTTL).
+	CardCaptureTTL time.Duration
+	Logger         *slog.Logger
 	// Now is the clock (tests); nil is time.Now.
 	Now func() time.Time
 }
@@ -321,10 +327,10 @@ func (s *Service) reserveLinkSlotTx(ctx context.Context, tx pgx.Tx, sub gen.Shop
 			return linkSlot{}, err
 		}
 		if linkExpired(slot.order, s.o.Now()) {
-			// TODO(spec 73 S5, §6.1 step 5): closing an expired link (paymentstatus,
-			// link_closed, order closed, cycle dunning/unpaid) belongs to the
-			// dunning sweep of stage S5. Until it runs the slot stays taken and
-			// its dead page is never returned.
+			// Closing an expired link (the provider confirms, link_closed,
+			// order closed, cycle dunning/unpaid; spec 73 §6.1 step 5) is the
+			// sweep's (paylink_revoke.go). Until it ran the slot stays taken
+			// and its dead page is never returned.
 			e := *ErrPaymentLinkExpired
 			e.Details = map[string]any{"charge_id": live.ID.String()}
 			return linkSlot{}, &e
@@ -529,10 +535,21 @@ func (s *Service) openLink(ctx context.Context, slot linkSlot, ch LinkChannel, r
 			slog.String("charge_id", slot.charge.ID.String()))
 		return link, ErrPaymentPageUnavailable
 	}
+	opened := false
 	if err := s.inTx(ctx, func(tx pgx.Tx) error {
-		return storeLinkPageTx(ctx, tx, slot, page.URL, actor)
+		var err error
+		opened, err = storeLinkPageTx(ctx, tx, slot, page.URL, actor)
+		return err
 	}); err != nil {
 		return link, err
+	}
+	if !opened {
+		// The attempt moved on while the page was being created (its closing
+		// was asked for by a cancellation or a pause, S5 review): the page is
+		// never handed out; the sweep closes it at the provider.
+		e := *ErrCycleBusy
+		e.Details = map[string]any{"charge_id": slot.charge.ID.String()}
+		return PayLink{ChargeID: slot.charge.ID}, &e
 	}
 	link.URL = page.URL
 	return link, nil
@@ -540,36 +557,41 @@ func (s *Service) openLink(ctx context.Context, slot linkSlot, ch LinkChannel, r
 
 // storeLinkPageTx records the page of a slot: lock order intent →
 // subscription → cycle → attempt (spec 73 §5.1). An attempt that moved on in
-// the meantime (paid already) only gets its page URL filled.
-func storeLinkPageTx(ctx context.Context, tx pgx.Tx, slot linkSlot, url string, actor Actor) error {
+// the meantime (paid already, its closing asked for) only gets its page URL
+// filled, and opened is false: such a page is never handed out.
+func storeLinkPageTx(ctx context.Context, tx pgx.Tx, slot linkSlot, url string, actor Actor) (opened bool, err error) {
 	q := gen.New(tx)
 	if _, err := q.GetPaymentIntentByIDForUpdate(ctx, slot.intent.ID); err != nil {
-		return err
+		return false, err
 	}
 	ref, err := q.GetShopSubscriptionChargeRef(ctx, slot.charge.ID, slot.order.OrgID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := lockSubscription(ctx, q, ref.SubscriptionID, ref.OrgID); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := q.GetShopSubscriptionCycleForUpdate(ctx, ref.CycleID, ref.SubscriptionID); err != nil {
-		return err
+		return false, err
 	}
 	charge, err := q.GetShopSubscriptionChargeForUpdate(ctx, ref.ChargeID, ref.CycleID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := q.SetPaymentIntentHostedURL(ctx, slot.intent.ID, url); err != nil {
-		return err
+		return false, err
 	}
-	if charge.State != ChargeLinkCreating {
-		return nil
+	switch charge.State {
+	case ChargeLinkOpen:
+		return true, nil
+	case ChargeLinkCreating:
+	default:
+		return false, nil
 	}
 	if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, ChargeLinkCreating, ChargeLinkOpen, false); err != nil {
-		return err
+		return false, err
 	}
-	return Append(ctx, q, Event{SubscriptionID: ref.SubscriptionID, Kind: EventLinkOpened, Actor: actor, Data: map[string]any{
+	return true, Append(ctx, q, Event{SubscriptionID: ref.SubscriptionID, Kind: EventLinkOpened, Actor: actor, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": ref.CycleID.String(),
 	}})
 }

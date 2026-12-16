@@ -263,21 +263,63 @@ func linkFailedTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.Pa
 	}}); err != nil {
 		return err
 	}
-	if !cycleAwaitsLink(cycle) || cycle.CreditedChargeID != nil || !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
+	return linkClosedCycleTx(ctx, tx, sub, cycle, charge, "first_payment_failed")
+}
+
+// linkClosedCycleTx moves the month of a link attempt that just closed
+// without money (failed, or its page closed unpaid; stage S5 review):
+//
+//   - money arrived for another attempt of the month (paid late, refunded
+//     before confirmed): the month waits in review for the operator, it is
+//     never retried, unpaid or paused;
+//   - the subscription was stopped (or resumed) since the link was opened:
+//     the month is cancelled, like a token attempt's (tokenFailedTx);
+//   - the first month of a subscription never paid ends the subscription;
+//   - a month parked in review for THIS attempt is unpaid;
+//   - otherwise the month goes back to dunning, where the retry rules take
+//     the next step.
+//
+// The caller holds the subscription, the cycle and the attempt, and has
+// already closed the attempt.
+func linkClosedCycleTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, cycle gen.ShopSubscriptionCycleRow,
+	charge gen.ShopSubscriptionChargeRow, firstReason string) error {
+	system := Actor{Type: ActorSystem}
+	if !cycleAwaitsLink(cycle) || cycle.CreditedChargeID != nil {
 		return nil
 	}
-	if sub.Status == StatusPendingPayment || cycle.State == CycleReview {
-		if _, err := SetCycleStateTx(ctx, tx, cycle, CycleUnpaid, "", system); err != nil {
-			return err
-		}
-		if sub.Status != StatusPendingPayment {
-			return nil
-		}
-		_, err := TransitionTx(ctx, tx, sub, StatusChange{To: StatusEnded, Actor: system, Reason: "first_payment_failed"})
+	moved, err := moneyInToReviewTx(ctx, tx, cycle)
+	if err != nil || moved {
 		return err
 	}
-	_, err := SetCycleStateTx(ctx, tx, cycle, CycleDunning, "", system)
+	switch {
+	case !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status):
+		if cycle.State != CycleLinkOpen {
+			return nil
+		}
+		_, err := SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", system)
+		return err
+	case sub.Status == StatusPendingPayment:
+		return endCycleUnpaidTx(ctx, tx, sub, cycle, firstReason)
+	case cycle.State == CycleReview:
+		_, err := SetCycleStateTx(ctx, tx, cycle, CycleUnpaid, "", system)
+		return err
+	}
+	_, err = SetCycleStateTx(ctx, tx, cycle, CycleDunning, "", system)
 	return err
+}
+
+// moneyInToReviewTx sends a month whose attempt just closed without money to
+// review when money is still in for ANOTHER of its attempts (paid late and
+// not given back, refunded before confirmed; S5 review): such a month is
+// never retried, unpaid or paused. held: money is in, the caller moves the
+// month no further (it is in review now, or already was). The caller holds
+// the subscription and the cycle and has already closed its attempt.
+func moneyInToReviewTx(ctx context.Context, tx pgx.Tx, cycle gen.ShopSubscriptionCycleRow) (held bool, err error) {
+	paid, err := gen.New(tx).ShopSubscriptionCycleHasPaidCharge(ctx, cycle.ID)
+	if err != nil || !paid {
+		return false, err
+	}
+	return true, cycleToReviewTx(ctx, tx, cycle, Actor{Type: ActorSystem})
 }
 
 // cycleToReviewTx parks a cycle for an operator when the table allows it.

@@ -96,7 +96,7 @@ FROM  (SELECT one.id, one.subscription_id, one.org_id, one.charge_at,
                                    AND x.state IN ('prepared','dispatched','unknown','link_creating',
                                                    'link_open','link_revoking'))
                 AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
-                                 WHERE x.cycle_id = c.id AND x.state IN ('succeeded','refunded_before_confirm'))
+                                 WHERE x.cycle_id = c.id AND ` + shopSubscriptionMoneyInSQL + `)
                 -- an attempt arena itself did not send waits before the next one
                 AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
                                  WHERE x.cycle_id = c.id AND x.state = 'cancelled_unsent'

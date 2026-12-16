@@ -317,6 +317,12 @@ func run() error {
 	registerOnboardingHandlers(registry, pool.Pool, cfg, opsNotifier, logger)
 	registerRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerAllPayRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
+	// shop_subscription.capture_card saves the card of a paid first payment of
+	// a shop subscription (spec 73 §8.1, stage S2); shop_subscription.cycle_sweep
+	// creates the cycles and charges the saved cards of the due ones (§5.2, S4),
+	// retries, sends and closes payment links, pauses unpaid months, removes
+	// the cards of stopped subscriptions and alerts the operator (§6, S5).
+	registerShopSubscriptionHandlers(registry, pool.Pool, cfg, opsNotifier, logger)
 	registerReferralHandlers(registry, pool.Pool, cfg, metrics, salesNotifier, logger)
 	registerDisputeHandlers(registry, pool.Pool, cfg, salesNotifier, opsNotifier, buildEmailSender(cfg, logger), logger)
 	registerPaymentDomainsHandlers(registry, pool.Pool, cfg, logger)
@@ -636,10 +642,7 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// unpaid shop order whose hold passed expires and its goods go back on
 	// sale (spec 47, migration 0172).
 	registerShopSweepHandler(reg, pool, logger)
-	// shop_subscription.capture_card saves the card of a paid first payment of
-	// a shop subscription (spec 73 §8.1, stage S2); shop_subscription.cycle_sweep
-	// creates the cycles and charges the saved cards of the due ones (§5.2, S4).
-	registerShopSubscriptionHandlers(reg, pool, cfg, logger)
+	// shop_subscription.* is registered in run(): it needs the ops notifier.
 
 	// reservation.expire_sweep releases the inventory (held session_seats /
 	// ga_unit rows plus the inventory_ledger.capacity_held counter) behind a
