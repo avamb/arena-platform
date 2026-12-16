@@ -47,7 +47,7 @@ describe('access', () => {
     expect(linkFromHash('')).toBeNull();
   });
 
-  it('keeps the link for the tab and prefers a fresh link to a stored session', () => {
+  it('remembers the link while the page lives and prefers a fresh link to a stored session', () => {
     const first = takeAccess('shop', { hash: '#' + LINK, search: '' });
     expect(first).toEqual({ access: { link: LINK }, login: null, fromLink: true });
     expect(takeAccess('shop', { hash: '', search: '' }).access).toEqual({ link: LINK });
@@ -146,7 +146,26 @@ describe('mountSubscription', () => {
     await mountSubscription(el, deps());
     expect(el.querySelector('#sub-login-form')).not.toBeNull();
     expect(el.textContent).toContain('заменена новой');
-    expect(sessionStorage.getItem('arena_sub_link:shop')).toBeNull();
+    expect(takeAccess('shop', { hash: '', search: '' }).access).toEqual({});
+  });
+
+  it('never writes the letter link to browser storage, yet keeps it across a re-mount', async () => {
+    const calls: RequestInit[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return new Response(JSON.stringify(sub()), { status: 200 });
+    }));
+    document.body.innerHTML = '<div id="app"></div>';
+    const el = document.getElementById('app') as HTMLElement;
+    await mountSubscription(el, deps());
+    await mountSubscription(el, deps({ loc: { hash: '', search: '' } }));
+    expect((calls[1].headers as Record<string, string>)['X-Subscription-Link']).toBe(LINK);
+    for (const s of [sessionStorage, localStorage]) {
+      for (let i = 0; i < s.length; i++) {
+        const key = s.key(i) as string;
+        expect(`${key}=${s.getItem(key)}`).not.toContain('abcdef');
+      }
+    }
   });
 
   it('exchanges the sign-in token once and keeps the session for the tab', async () => {

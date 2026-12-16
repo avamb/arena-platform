@@ -3,8 +3,9 @@
  *
  * The page proves who it is for in one of three ways (lib/api.ts SubAccess):
  *   - the letter link: the letter points at /subscription#s=..&e=..&m=..; the
- *     fragment is kept for the tab (sessionStorage) and taken out of the address
- *     bar. It may look, skip a month and cancel;
+ *     fragment is kept in memory only, never in browser storage (the link does not
+ *     expire), and taken out of the address bar. A reload forgets it. It may look,
+ *     skip a month and cancel;
  *   - the same link with the 6-digit code the page asks to be e-mailed: also the
  *     box, the address, a new card, resume, pay now and revoking the links;
  *   - a session from the e-mail sign-in: the sign-in letter points at
@@ -42,8 +43,9 @@ import { anchorDay, choiceTotal, chosenCount, type BoxChoice } from './subscribe
 
 // ---- access ----------------------------------------------------------------------
 
-const LINK_KEY = 'arena_sub_link:';
 const SESSION_KEY = 'arena_sub_session:';
+/** The letter link of each shop, for as long as the page lives. */
+const links = new Map<string, string>();
 
 /** The letter link of a fragment ("#s=..&e=..&m=.."), or null. */
 export function linkFromHash(hash: string): string | null {
@@ -71,16 +73,16 @@ function stored(key: string): string | null {
 }
 
 /**
- * What the address proves, kept for the tab: a fragment link replaces the stored one (and
- * is removed from the address bar), `?login=` is returned for the exchange.
+ * What the address proves: a fragment link replaces the remembered one (and is removed
+ * from the address bar), `?login=` is returned for the exchange.
  */
 export function takeAccess(org: string, loc: { hash: string; search: string }): { access: SubAccess; login: string | null; fromLink: boolean } {
   const link = linkFromHash(loc.hash);
-  if (link) store(LINK_KEY + org, link);
+  if (link) links.set(org, link);
   const login = new URLSearchParams(loc.search).get('login');
   const access: SubAccess = {};
   const session = stored(SESSION_KEY + org);
-  const keptLink = stored(LINK_KEY + org);
+  const keptLink = links.get(org);
   if (link) access.link = link;
   else if (session) access.session = session;
   else if (keptLink) access.link = keptLink;
@@ -371,7 +373,7 @@ export function mountSubscription(el: HTMLElement, d: SubscriptionDeps): Promise
       if (code === 'shop_subscription.unauthorized' || code === 'shop_subscription.link_revoked') {
         // A dead proof is forgotten; the buyer signs in again.
         if (access.session) store(SESSION_KEY + d.org, null);
-        else store(LINK_KEY + d.org, null);
+        else links.delete(d.org);
         delete access.session;
         delete access.link;
         st.phase = 'login';
@@ -446,7 +448,7 @@ export function mountSubscription(el: HTMLElement, d: SubscriptionDeps): Promise
         void run(async () => {
           await revokeSubscriptionLinks(access);
           // Every letter link and every session of the address died, this tab's own included.
-          store(LINK_KEY + d.org, null);
+          links.delete(d.org);
           store(SESSION_KEY + d.org, null);
           delete access.link;
           delete access.code;
