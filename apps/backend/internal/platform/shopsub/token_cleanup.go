@@ -20,9 +20,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
 )
 
 // Why a card's provider token was or was not deleted (journal).
@@ -134,30 +136,68 @@ func (w *Sweeper) deleteCard(ctx context.Context, ref gen.ShopSubscriptionCardRe
 		return fmt.Errorf("shopsub: delete the provider token of card %s: %w", card.ID, err)
 	}
 
-	return w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
+	var others []gen.ShopSubscriptionCardRef
+	resumed := false
+	if err := w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
 		tq := gen.New(tx)
 		locked, removable, err := w.lockRemovableCard(ctx, tq, ref)
 		if err != nil || locked.State == CardDeleted {
 			return err
 		}
-		shared, err := tq.CountShopSubscriptionCardsSharingToken(ctx, card.OrgID, card.ID, fps)
-		if err != nil {
+		if others, err = tq.ListShopSubscriptionCardsSharingToken(ctx, card.OrgID, card.ID, fps); err != nil {
 			return err
-		}
-		if shared > 0 {
-			w.o.Logger.Error("SHOP SUBSCRIPTION CARD TOKEN: a card with the same token was saved while the token was being deleted at the provider; that card will be refused and paid by link",
-				slog.String("card_id", card.ID.String()), slog.String("org_id", card.OrgID.String()))
 		}
 		if !removable {
 			// Resumed during the call: the token is gone at the provider, so
 			// the card can never be charged again.
-			w.o.Logger.Error("SHOP SUBSCRIPTION CARD TOKEN: the subscription was resumed while its card was being deleted at the provider; the card is invalid",
-				slog.String("card_id", card.ID.String()))
+			resumed = true
 			_, err := invalidateCardTx(ctx, tq, ref.SubscriptionID, card.ID, CardInvalidDeletedAtProvider, Actor{Type: ActorSystem})
 			return err
 		}
 		return markCardRemovedTx(ctx, tq, ref, locked, CardRemovedAtProvider)
-	})
+	}); err != nil {
+		return err
+	}
+	if resumed {
+		w.tokenGoneAlert(ctx, ref.SubscriptionID, card.ID, "the subscription was resumed while its card's token was being deleted at AllPay")
+	}
+	// A card saved with the same token while it was being deleted can never
+	// be charged: it becomes invalid (the month then goes to a link) and the
+	// operator is told (S5 delta review). Each in its own transaction, in the
+	// lock order subscription, card.
+	for _, o := range others {
+		invalidated := false
+		if err := w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
+			tq := gen.New(tx)
+			if _, err := lockSubscription(ctx, tq, o.SubscriptionID, o.OrgID); err != nil {
+				return err
+			}
+			var err error
+			invalidated, err = invalidateCardTx(ctx, tq, o.SubscriptionID, o.CardID, CardInvalidDeletedAtProvider, Actor{Type: ActorSystem})
+			return err
+		}); err != nil {
+			return err
+		}
+		if invalidated {
+			w.tokenGoneAlert(ctx, o.SubscriptionID, o.CardID, "a card with the same token was saved while the token was being deleted at AllPay")
+		}
+	}
+	return nil
+}
+
+// tokenGoneAlert tells the operator that a live card lost its token at the
+// provider (logged too; never the token, never the buyer).
+func (w *Sweeper) tokenGoneAlert(ctx context.Context, subscriptionID, cardID uuid.UUID, why string) {
+	w.o.Logger.Error("SHOP SUBSCRIPTION CARD TOKEN: "+why+"; the card is invalid",
+		slog.String("card_id", cardID.String()), slog.String("subscription_id", subscriptionID.String()))
+	if w.o.Alerts == nil {
+		return
+	}
+	msg := opsalert.ShopSubscriptionAlert{Kind: opsalert.ShopSubTokenDeletedInUse, SubscriptionID: subscriptionID.String(), Ref: cardID.String()}
+	if err := w.o.Alerts.Send(ctx, msg.Text()); err != nil {
+		w.o.Logger.Error("shop subscription: an operator alert was not delivered",
+			slog.String("card_id", cardID.String()), slog.String("error", err.Error()))
+	}
 }
 
 // lockRemovableCard locks the subscription and the card (spec 73 §5.1) and

@@ -51,8 +51,9 @@ func TestShopSub_LateSuccessStopsDunning(t *testing.T) {
 	// Whatever moved the month back to dunning, a month old enough to be
 	// unpaid.
 	c.exec(`UPDATE shop_subscription_cycles SET state = 'dunning', charge_at = now() - interval '20 days' WHERE id = $1`, cy.ID)
-	if c.listed(cy.ID) {
-		t.Fatal("a month with a late payment is listed for the retry step")
+	// Listed, so it cannot stick in dunning: the step sends it to review.
+	if !c.listed(cy.ID) {
+		t.Fatal("a month with a late payment stuck in dunning is not listed")
 	}
 	c.dunning(c.sub.ID, cy)
 	if c.cycle(cy.ID).State != CycleReview || len(c.attempts(cy.ID)) != 1 || c.tokenCalls() != 1 || c.linkPages() != 1 {
@@ -189,5 +190,66 @@ func TestShopSub_ResumePayNowReopensUnpaidMonth(t *testing.T) {
 	}
 	if at := c.attempts(cy.ID); len(at) != 3 || at[2].Kind != ChargeLink || at[2].State != ChargeLinkOpen {
 		t.Fatalf("attempts %+v", at)
+	}
+}
+
+// TestShopSub_FailedRetryWithLateMoneyGoesToReview: a retry of a month fails
+// after an earlier attempt of the month was paid late: the month goes to
+// review, not back to dunning (S5 delta review).
+func TestShopSub_FailedRetryWithLateMoneyGoesToReview(t *testing.T) {
+	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
+	first, cy := c.declined(allpaytest.Decline(20001, "temporary error"))
+	retry := c.prepare(cy)
+	c.lateOn(first)
+	if c.cycle(cy.ID).State != CycleCharging {
+		t.Fatalf("the live retry's month moved: %s", c.cycle(cy.ID).State)
+	}
+	c.stub.Enqueue("getpayment", allpaytest.Decline(20001, "temporary error"))
+	c.dispatch(retry)
+	if c.charge(retry).State != ChargeDeclined || c.cycle(cy.ID).State != CycleReview {
+		t.Fatalf("retry %s cycle %s", c.charge(retry).State, c.cycle(cy.ID).State)
+	}
+	c.dunning(c.sub.ID, cy)
+	if len(c.attempts(cy.ID)) != 2 || c.subscription(c.sub.ID).Status == StatusPaused {
+		t.Fatalf("attempts %d status %s", len(c.attempts(cy.ID)), c.subscription(c.sub.ID).Status)
+	}
+}
+
+// TestShopSub_RefundedLateMoneyDoesNotHoldMonth: late money the operator gave
+// back no longer counts for its month: the month goes on by the usual rules
+// (here a retry of the card) instead of waiting in review for ever.
+func TestShopSub_RefundedLateMoneyDoesNotHoldMonth(t *testing.T) {
+	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
+	ref, cy := c.declined(allpaytest.Decline(20001, "temporary error"))
+	c.lateOn(ref)
+	paid := func() bool {
+		t.Helper()
+		ok, err := gen.New(c.pool).ShopSubscriptionCycleHasPaidCharge(context.Background(), cy.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !paid() {
+		t.Fatal("late money that was not given back does not count")
+	}
+	if _, err := c.svc.ResolveLateCharge(context.Background(), ResolveLateChargeRequest{OrgID: c.org, ChargeID: ref.ChargeID,
+		Decision: LateRefund, Actor: Actor{Type: ActorOperator, ID: "op"}, Reason: "late"}); err != nil {
+		t.Fatalf("refund: %v", err)
+	}
+	if paid() {
+		t.Fatal("refunded late money still counts for the month")
+	}
+	// The month is still open (as if the refund came before it closed).
+	c.exec(`UPDATE shop_subscription_cycles SET state = 'dunning' WHERE id = $1`, cy.ID)
+	if !c.listed(cy.ID) {
+		t.Fatal("the month is not listed for the retry step")
+	}
+	c.dunning(c.sub.ID, cy)
+	if got := c.cycle(cy.ID).State; got == CycleReview {
+		t.Fatal("refunded late money sent the month to review")
+	}
+	if at := c.attempts(cy.ID); len(at) != 2 || at[1].Kind != ChargeToken || c.tokenCalls() != 2 {
+		t.Fatalf("attempts %d charges %d", len(at), c.tokenCalls())
 	}
 }

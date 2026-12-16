@@ -20,12 +20,15 @@ const (
 	ShopSubMerchantConfig        = "merchant_config"
 	ShopSubLinkNotClosed         = "link_not_closed"
 	ShopSubLinkPageMissing       = "link_page_missing"
+	ShopSubTokenDeletedInUse     = "token_deleted_in_use"
 )
 
 // ShopSubscriptionAlert is one shop subscription condition for the operator.
 type ShopSubscriptionAlert struct {
-	Kind               string
-	OrgID              string
+	Kind  string
+	OrgID string
+	// SubscriptionID names the subscription when its number is not at hand.
+	SubscriptionID     string
 	SubscriptionNumber int64
 	CycleNo            int64
 	// Ref is the attempt (or, for merchant_config, the month) it is about.
@@ -46,6 +49,9 @@ var shopSubAlertTexts = map[string]string{
 	ShopSubLinkNotClosed: "A payment link should be closed but AllPay has not confirmed it for over an hour " +
 		"(the buyer may be paying, the order is unknown, or the shop has no card configuration). " +
 		"The month stays closed for new payments until it is confirmed; check the order in AllPay.",
+	ShopSubTokenDeletedInUse: "A saved card's token was deleted at AllPay while a live subscription still held it " +
+		"(a resume or a new card with the same token during the deletion). The card is now invalid; " +
+		"its next month is paid by link.",
 	ShopSubLinkPageMissing: "A payment page of a subscription month could not be created for 30 minutes. " +
 		"It is retried with a growing pause; check the shop's AllPay configuration.",
 }
@@ -62,7 +68,11 @@ func (a ShopSubscriptionAlert) Text() string {
 	b.WriteString("</b>\n")
 	b.WriteString(EscapeHTML(body))
 	b.WriteString("\n")
-	b.WriteString(EscapeHTML(fmt.Sprintf("Organization %s, subscription #%d, month #%d, ref %s",
-		a.OrgID, a.SubscriptionNumber, a.CycleNo, a.Ref)))
+	if a.SubscriptionID != "" {
+		b.WriteString(EscapeHTML(fmt.Sprintf("Subscription %s, ref %s", a.SubscriptionID, a.Ref)))
+	} else {
+		b.WriteString(EscapeHTML(fmt.Sprintf("Organization %s, subscription #%d, month #%d, ref %s",
+			a.OrgID, a.SubscriptionNumber, a.CycleNo, a.Ref)))
+	}
 	return Truncate(ScrubEmails(b.String()), TelegramMaxMessageLength)
 }

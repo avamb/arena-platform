@@ -269,16 +269,25 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 		}
 		var current []gen.ShopSubscriptionChargeRow
 		for _, a := range attempts {
-			switch {
-			case liveLinkState(a.State) || tokenChargeOpen(a.State):
+			if liveLinkState(a.State) || tokenChargeOpen(a.State) {
 				return nil // under way since the selection
-			case a.State == ChargeSucceeded || a.State == ChargeLateSuccess || a.State == ChargeRefundedBeforeConfirm:
-				// Money arrived for this month (paid, paid late, refunded
-				// before confirmed): it is never retried, unpaid or paused;
-				// it waits in review for the operator.
-				acted = true
-				return cycleToReviewTx(ctx, tx, cycle, system)
 			}
+		}
+		// Money in for this month (paid, paid late and not given back,
+		// refunded before confirmed): it is never retried, unpaid or paused;
+		// it waits in review for the operator. Late money the operator gave
+		// back does not count: the month goes on by the usual rules.
+		if paid, err := q.ShopSubscriptionCycleHasPaidCharge(ctx, cycle.ID); err != nil {
+			return err
+		} else if paid {
+			acted = true
+			if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
+				return err
+			}
+			// A month the table keeps where it is goes to the back of the list.
+			return q.TouchShopSubscriptionCycle(ctx, cycle.ID)
+		}
+		for _, a := range attempts {
 			// Only the attempts of the current lifecycle count: a month
 			// reopened by a resume starts its retries afresh.
 			if a.LifecycleNo == sub.LifecycleNo {

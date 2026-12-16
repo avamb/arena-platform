@@ -437,6 +437,9 @@ func tokenFailedTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.P
 	if cycle.State != CycleCharging || cycle.CreditedChargeID != nil {
 		return nil
 	}
+	if moved, err := moneyInToReviewTx(ctx, tx, cycle); err != nil || moved {
+		return err
+	}
 	if !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
 		// The subscription was stopped (or resumed) after the permit: this
 		// cycle's payment ended with it.

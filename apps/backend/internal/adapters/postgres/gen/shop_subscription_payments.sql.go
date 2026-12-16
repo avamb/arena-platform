@@ -176,12 +176,25 @@ func (q *Queries) SetShopSubscriptionChargeState(ctx context.Context, id uuid.UU
 	return scanShopSubscriptionChargeRow(q.db.QueryRow(ctx, setShopSubscriptionChargeState, id, from, to, finished))
 }
 
+// shopSubscriptionMoneyInSQL is the one rule "money arrived for this attempt
+// and is still in" over an attempt aliased x: paid, paid and refunded at the
+// provider before arena confirmed it (waiting for the operator), or paid
+// late — unless that late money was given back (the operator's refund keyed
+// sub_late:<attempt>, not rejected or failed, or the attempt's order refunded
+// in full). Refunded late money no longer holds its month (S5 delta review).
+const shopSubscriptionMoneyInSQL = `(x.state IN ('succeeded','refunded_before_confirm')
+     OR (x.state = 'late_success'
+         AND NOT EXISTS (SELECT 1 FROM refunds r
+                         WHERE r.idempotency_key = 'sub_late:' || x.id::text AND r.state NOT IN ('rejected','failed'))
+         AND NOT EXISTS (SELECT 1 FROM shop_orders lo WHERE lo.id = x.shop_order_id AND lo.status = 'refunded')))`
+
 const shopSubscriptionCycleHasPaidCharge = `-- name: ShopSubscriptionCycleHasPaidCharge :one
-SELECT EXISTS (SELECT 1 FROM shop_subscription_charges
-               WHERE cycle_id = $1 AND state IN ('succeeded','late_success','refunded_before_confirm'))`
+SELECT EXISTS (SELECT 1 FROM shop_subscription_charges x
+               WHERE x.cycle_id = $1 AND ` + shopSubscriptionMoneyInSQL + `)`
 
 // ShopSubscriptionCycleHasPaidCharge tells whether money arrived for any
-// attempt of a cycle (paid, paid late, paid and refunded before confirmed).
+// attempt of a cycle and is still in (shopSubscriptionMoneyInSQL): paid,
+// paid late and not given back, paid and refunded before confirmed.
 func (q *Queries) ShopSubscriptionCycleHasPaidCharge(ctx context.Context, cycleID uuid.UUID) (bool, error) {
 	var b bool
 	err := q.db.QueryRow(ctx, shopSubscriptionCycleHasPaidCharge, cycleID).Scan(&b)

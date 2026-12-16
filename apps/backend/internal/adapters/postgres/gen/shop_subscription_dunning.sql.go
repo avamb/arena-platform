@@ -76,8 +76,8 @@ WHERE  s.status IN ('active', 'past_due') AND c.charge_at <= now()
                    JOIN shop_subscription_cycles xc ON xc.id = x.cycle_id
                    WHERE xc.subscription_id = c.subscription_id
                      AND x.state IN ('prepared','dispatched','unknown','link_creating','link_open','link_revoking'))
-  AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
-                   WHERE x.cycle_id = c.id AND x.state IN ('succeeded','late_success','refunded_before_confirm'))
+  -- a month with money in IS listed: the step sends it to review (it is
+  -- never retried, unpaid or paused there)
   -- an older cycle still waiting for its money goes first
   AND  NOT EXISTS (SELECT 1 FROM shop_subscription_cycles o
                    WHERE o.subscription_id = c.subscription_id AND o.charge_at < c.charge_at
@@ -93,8 +93,9 @@ LIMIT  $1`
 // cycle still waiting are listed. The least recently touched come first, so
 // cycles that wait for a later retry cannot starve the others: a month whose
 // next step is a later retry is touched (TouchShopSubscriptionCycle) and goes
-// to the back. A month that money arrived for (paid, paid late, refunded
-// before confirmed) is never listed.
+// to the back. A month that money arrived for (paid late and not given back,
+// refunded before confirmed) is listed too: the step moves it to review
+// instead of leaving it in dunning.
 func (q *Queries) ListShopSubscriptionDunningWork(ctx context.Context, limit int32) ([]ShopSubscriptionDue, error) {
 	rows, err := q.db.Query(ctx, listShopSubscriptionDunningWork, limit)
 	if err != nil {
@@ -438,4 +439,31 @@ RETURNING ` + shopSubscriptionCycleColumns
 // "pay now"); the caller holds the cycle's lock.
 func (q *Queries) SetShopSubscriptionCycleChargeAt(ctx context.Context, id uuid.UUID, at time.Time) (ShopSubscriptionCycleRow, error) {
 	return scanShopSubscriptionCycleRow(q.db.QueryRow(ctx, setShopSubscriptionCycleChargeAt, id, at))
+}
+
+const listShopSubscriptionCardsSharingToken = `-- name: ListShopSubscriptionCardsSharingToken :many
+SELECT id, subscription_id, org_id
+FROM   shop_subscription_cards
+WHERE  org_id = $1 AND id <> $2 AND state IN ('pending', 'active')
+  AND  token_fingerprint = ANY($3::text[])
+ORDER  BY id`
+
+// ListShopSubscriptionCardsSharingToken lists the OTHER live cards of the
+// organization that hold the same token (CountShopSubscriptionCardsSharingToken
+// names them): a token deleted at the provider leaves them uncharged.
+func (q *Queries) ListShopSubscriptionCardsSharingToken(ctx context.Context, orgID, exceptCardID uuid.UUID, fingerprints []string) ([]ShopSubscriptionCardRef, error) {
+	rows, err := q.db.Query(ctx, listShopSubscriptionCardsSharingToken, orgID, exceptCardID, fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ShopSubscriptionCardRef
+	for rows.Next() {
+		var r ShopSubscriptionCardRef
+		if err := rows.Scan(&r.CardID, &r.SubscriptionID, &r.OrgID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
