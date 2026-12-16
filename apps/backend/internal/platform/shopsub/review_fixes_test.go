@@ -2,12 +2,15 @@ package shopsub
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
 func TestMarkNotSentRefusal(t *testing.T) {
@@ -68,5 +71,59 @@ func TestHasDueOpenCycle(t *testing.T) {
 		if HasDueOpenCycle([]gen.ShopSubscriptionCycleRow{cyc(st, past)}, now) {
 			t.Errorf("%s is closed and must not block a new cycle", st)
 		}
+	}
+}
+
+func TestNotSentBlock(t *testing.T) {
+	wrap := func(cause error) error { return fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, cause) }
+	cases := []struct {
+		err   error
+		block string
+	}{
+		{wrap(errCardUnreadable), BlockNoCard},
+		{wrap(payments.ErrTokenChargeCardUnusable), BlockNoCard},
+		{wrap(errNoCharger), BlockMerchantConfig},
+		{wrap(payments.ErrTokenChargeMerchantConfig), BlockMerchantConfig},
+		{wrap(errors.New("allpay: the context ended before the call")), ""},
+		{payments.ErrTokenChargeNotSent, ""},
+	}
+	for _, c := range cases {
+		if got, why := NotSentBlock(c.err); got != c.block || why == "" {
+			t.Errorf("%v: got %q (%q), want %q", c.err, got, why, c.block)
+		}
+	}
+}
+
+func TestCreditReadBackRefusal(t *testing.T) {
+	cases := []struct {
+		name string
+		st   payments.TokenPaymentStatus
+		err  error
+		want *Error
+	}{
+		{"paid", payments.TokenPaymentStatus{Status: 1}, nil, nil},
+		{"refunded 3", payments.TokenPaymentStatus{Status: 3}, nil, ErrCreditRefundedAtProvider},
+		{"refunded 4", payments.TokenPaymentStatus{Status: 4}, nil, ErrCreditRefundedAtProvider},
+		{"read-back failed", payments.TokenPaymentStatus{}, errors.New("bad gateway"), ErrCreditReadBackFailed},
+		{"no such order", payments.TokenPaymentStatus{}, payments.ErrPaymentOrderNotFound, ErrCreditNotPaidAtProvider},
+		{"declined", payments.TokenPaymentStatus{Status: 0, DeclineCode: "x"}, nil, ErrCreditNotPaidAtProvider},
+		{"reservation", payments.TokenPaymentStatus{Status: 1, Reservation: true}, nil, ErrCreditNotPaidAtProvider},
+	}
+	for _, c := range cases {
+		if got := CreditReadBackRefusal(c.st, c.err); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAcknowledgeRefundedCharge_RefusesWithoutReasonOrWiring(t *testing.T) {
+	var s *Service
+	err := s.AcknowledgeRefundedCharge(context.Background(), AcknowledgeRefundedRequest{OrgID: uuid.New(), ChargeID: uuid.New()})
+	if e, ok := AsError(err); !ok || e.Code != ErrAckReasonRequired.Code {
+		t.Fatalf("empty reason: got %v", err)
+	}
+	err = s.AcknowledgeRefundedCharge(context.Background(), AcknowledgeRefundedRequest{OrgID: uuid.New(), ChargeID: uuid.New(), Reason: "seen"})
+	if e, ok := AsError(err); !ok || e.Code != ErrRefundUnavailable.Code {
+		t.Fatalf("unwired: got %v", err)
 	}
 }

@@ -141,6 +141,8 @@ func newChargeEnv(t *testing.T, st stocks) *chargeEnv {
 	if c.sub.Status != StatusActive || c.sub.PaymentMode != PaymentToken {
 		t.Fatalf("fixture subscription %+v", c.sub)
 	}
+	// A credit reads the late payment back first (S4 delta review).
+	e.svc.o.Modules = chargeModules{m: c.mod}
 	c.sweep = NewSweeper(SweepOptions{Service: e.svc, Modules: chargeModules{m: c.mod}, Events: chargeApplier{e: e},
 		DeclineAction: allpay.DeclineAction})
 	return c
@@ -621,6 +623,7 @@ func TestShopSub_LateSuccessCreditNeedsStockAndNoLiveAttempt(t *testing.T) {
 	ref, cy := c.latePaid()
 	c.exec(`UPDATE shop_variants SET stock = 0 WHERE id = $1`, c.a)
 	req := ResolveLateChargeRequest{OrgID: c.org, ChargeID: ref.ChargeID, Decision: LateCredit, Actor: Actor{Type: ActorOperator, ID: "op"}}
+	c.paidStatus(ref, "1") // the read-back before the credit
 	if _, err := c.svc.ResolveLateCharge(context.Background(), req); !errors.Is(err, ErrCreditOutOfStock) {
 		t.Fatalf("credit without stock: %v", err)
 	}
@@ -628,6 +631,7 @@ func TestShopSub_LateSuccessCreditNeedsStockAndNoLiveAttempt(t *testing.T) {
 		t.Fatalf("a refused credit changed the cycle (%s) or the intent (%s)", c.cycle(cy.ID).State, c.intent(ref).State)
 	}
 	c.exec(`UPDATE shop_variants SET stock = 10 WHERE id = $1`, c.a)
+	c.paidStatus(ref, "1")
 	res, err := c.svc.ResolveLateCharge(context.Background(), req)
 	if err != nil || !res.CyclePaid {
 		t.Fatalf("credit: %+v %v", res, err)

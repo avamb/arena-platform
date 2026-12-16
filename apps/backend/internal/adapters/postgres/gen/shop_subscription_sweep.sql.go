@@ -97,6 +97,10 @@ FROM  (SELECT one.id, one.subscription_id, one.org_id, one.charge_at,
                                                    'link_open','link_revoking'))
                 AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
                                  WHERE x.cycle_id = c.id AND x.state IN ('succeeded','refunded_before_confirm'))
+                -- an attempt arena itself did not send waits before the next one
+                AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
+                                 WHERE x.cycle_id = c.id AND x.state = 'cancelled_unsent'
+                                   AND x.finished_at > now() - interval '15 minutes')
                 -- an older cycle still waiting for its money goes first
                 AND  NOT EXISTS (SELECT 1 FROM shop_subscription_cycles o
                                  WHERE o.subscription_id = c.subscription_id AND o.charge_at < c.charge_at
@@ -112,6 +116,8 @@ LIMIT  $2`
 // older cycle still waiting for its money (after an outage a subscription
 // is never charged for several months in one pass); at most perOrg per
 // organization (spec 73 §4.1: at most 10 charges a pass per organization).
+// A cycle whose attempt arena closed unsent less than 15 minutes ago
+// (ShopSubscriptionUnsentRetryDelay) waits.
 func (q *Queries) ListDueShopSubscriptionCycles(ctx context.Context, perOrg, limit int32) ([]ShopSubscriptionDue, error) {
 	rows, err := q.db.Query(ctx, listDueShopSubscriptionCycles, perOrg, limit)
 	if err != nil {
@@ -287,4 +293,22 @@ WHERE  id = $1 AND subscription_id = $2`
 // GetShopSubscriptionCycle reads one cycle of a subscription without a lock.
 func (q *Queries) GetShopSubscriptionCycle(ctx context.Context, id, subscriptionID uuid.UUID) (ShopSubscriptionCycleRow, error) {
 	return scanShopSubscriptionCycleRow(q.db.QueryRow(ctx, getShopSubscriptionCycle, id, subscriptionID))
+}
+
+// ShopSubscriptionUnsentRetryDelay is how long a cycle waits after arena
+// closed one of its attempts unsent (the literal in
+// listDueShopSubscriptionCycles).
+const ShopSubscriptionUnsentRetryDelay = 15 * time.Minute
+
+const countRecentUnsentShopSubscriptionCharges = `-- name: CountRecentUnsentShopSubscriptionCharges :one
+SELECT count(*)::int
+FROM   shop_subscription_charges
+WHERE  cycle_id = $1 AND state = 'cancelled_unsent' AND finished_at > $2`
+
+// CountRecentUnsentShopSubscriptionCharges counts the attempts of a cycle
+// arena closed unsent since a moment.
+func (q *Queries) CountRecentUnsentShopSubscriptionCharges(ctx context.Context, cycleID uuid.UUID, since time.Time) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, countRecentUnsentShopSubscriptionCharges, cycleID, since).Scan(&n)
+	return n, err
 }

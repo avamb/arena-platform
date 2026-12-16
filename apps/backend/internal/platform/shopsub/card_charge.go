@@ -47,6 +47,9 @@ func chargeSavedCard(ctx context.Context, vault *CardVault, charger payments.Tok
 		return payments.TokenChargeResult{}, fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, errNoCharger)
 	}
 	token, err := vault.Open(req.Card)
+	if err == nil && strings.TrimSpace(token.Reveal()) == "" {
+		err = errors.New("the opened card token is empty")
+	}
 	if err != nil {
 		return payments.TokenChargeResult{}, fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, errCardUnreadable)
 	}

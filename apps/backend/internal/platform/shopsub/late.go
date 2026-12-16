@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
@@ -167,6 +168,11 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 	if err != nil {
 		return LateResolution{}, err
 	}
+	if req.Decision == LateCredit {
+		if err := s.creditReadBack(ctx, ref); err != nil {
+			return LateResolution{}, err
+		}
+	}
 	res := LateResolution{Decision: req.Decision}
 	var refundID uuid.UUID
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -304,6 +310,91 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 		}
 	}
 	return res, nil
+}
+
+// Refusals of the read-back before a credit.
+var (
+	ErrCreditReadBackFailed = newErr(http.StatusServiceUnavailable, "shop_subscription.credit_read_back_failed",
+		"the payment could not be read back from the provider; try again later")
+	ErrCreditRefundedAtProvider = newErr(http.StatusConflict, "shop_subscription.credit_refunded_at_provider",
+		"the provider reports this payment as refunded; it cannot be counted for its cycle")
+	ErrCreditNotPaidAtProvider = newErr(http.StatusConflict, "shop_subscription.credit_not_paid_at_provider",
+		"the provider does not report this payment as paid; it cannot be counted for its cycle")
+)
+
+// creditReadBack reads a late payment back from the provider before an
+// operator credits it (S4 delta review): money the provider reports as
+// refunded (3/4), or not as paid, is never counted; when the read-back
+// fails the credit is refused with ErrCreditReadBackFailed. It runs before
+// the transaction (no provider call holds a lock) and is skipped when this
+// attempt already paid its cycle or its refund was decided, so a repeated
+// press stays a replay and a refused one is refused by the usual rules.
+func (s *Service) creditReadBack(ctx context.Context, ref gen.ShopSubscriptionChargeRef) error {
+	q := gen.New(s.o.DB)
+	charge, err := q.GetShopSubscriptionCharge(ctx, ref.ChargeID, ref.CycleID)
+	if err != nil {
+		return err
+	}
+	if charge.State != ChargeLateSuccess || charge.CardID == nil {
+		return nil // refused inside the transaction (not a late card payment)
+	}
+	cycle, err := q.GetShopSubscriptionCycle(ctx, ref.CycleID, ref.SubscriptionID)
+	if err != nil {
+		return err
+	}
+	if cycle.CreditedChargeID != nil && *cycle.CreditedChargeID == charge.ID {
+		return nil // a replay
+	}
+	if _, err := q.GetShopRefundByKey(ctx, ref.OrgID, lateRefundKey(charge.ID)); err == nil {
+		return nil // refused inside the transaction (refund decided)
+	} else if !isNoRows(err) {
+		return err
+	}
+	if s.o.Modules == nil {
+		return ErrCreditReadBackFailed
+	}
+	card, err := q.GetShopSubscriptionCard(ctx, *charge.CardID, ref.SubscriptionID)
+	if err != nil {
+		return err
+	}
+	mod, err := s.o.Modules.TokenModule(ctx, ref.OrgID, card.ProviderConfigID)
+	if err != nil || mod.Charger == nil {
+		e := *ErrCreditReadBackFailed
+		e.Details = map[string]any{"reason": "no_card_module"}
+		return &e
+	}
+	st, rerr := mod.Charger.PaymentStatusV16(ctx, ref.ChargeID.String())
+	if why := CreditReadBackRefusal(st, rerr); why != nil {
+		if why == ErrCreditReadBackFailed && rerr != nil {
+			s.o.Logger.Warn("shop subscription: reading a late payment back before a credit failed",
+				slog.String("charge_id", ref.ChargeID.String()), slog.String("error", rerr.Error()))
+		}
+		return why
+	}
+	return nil
+}
+
+// CreditReadBackRefusal decides a read-back before a credit: nil when the
+// provider reports the payment paid, ErrCreditRefundedAtProvider for 3/4,
+// ErrCreditReadBackFailed when the read-back failed, and
+// ErrCreditNotPaidAtProvider otherwise (declined, no such order, a
+// reservation, no status).
+func CreditReadBackRefusal(st payments.TokenPaymentStatus, err error) *Error {
+	if err != nil && !errors.Is(err, payments.ErrPaymentOrderNotFound) {
+		return ErrCreditReadBackFailed
+	}
+	if err != nil || st.NotFound {
+		return ErrCreditNotPaidAtProvider
+	}
+	switch st.Status {
+	case 3, 4:
+		return ErrCreditRefundedAtProvider
+	case 1:
+		if !st.Reservation {
+			return nil
+		}
+	}
+	return ErrCreditNotPaidAtProvider
 }
 
 // CreditRefusal says why a late payment may NOT be counted for its cycle

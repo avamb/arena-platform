@@ -277,13 +277,8 @@ func (w *Sweeper) send(ctx context.Context, ref gen.ShopSubscriptionChargeRef, m
 			// moved. The cause is on arena's side, never the buyer's, so the
 			// subscription does not become past_due (S4 review): the attempt
 			// is closed unsent and the cycle is blocked or charged again.
-			switch {
-			case errors.Is(err, errCardUnreadable):
-				return false, w.closeUnsent(ctx, ref, BlockNoCard, "card_unreadable")
-			case ctx.Err() != nil || !w.o.Now().Before(notAfter):
-				return false, w.closeUnsent(context.WithoutCancel(ctx), ref, "", "not_sent_in_time")
-			}
-			return false, w.closeUnsent(ctx, ref, BlockMerchantConfig, "refused_by_module")
+			block, why := NotSentBlock(err)
+			return false, w.closeUnsent(context.WithoutCancel(ctx), ref, block, why)
 		}
 		return true, w.markUnknown(ctx, ref, NextReconcileAt(*p.charge.DispatchedAt, w.o.Now()), "charge_error")
 	}
@@ -397,6 +392,34 @@ func (w *Sweeper) applyEvent(ctx context.Context, ref gen.ShopSubscriptionCharge
 	})
 }
 
+// NotSentBlock decides where a charge arena did not send leaves its cycle:
+// a card that cannot be charged blocks it for a card (no_card), a merchant
+// configuration that cannot take it blocks it for the merchant
+// (merchant_config), and anything else on arena's side (an ended context, a
+// passed deadline, a malformed request) returns it to be tried again, within
+// the bounds below. why names the cause for the journal.
+func NotSentBlock(err error) (block, why string) {
+	switch {
+	case errors.Is(err, errCardUnreadable):
+		return BlockNoCard, "card_unreadable"
+	case errors.Is(err, payments.ErrTokenChargeCardUnusable):
+		return BlockNoCard, "card_refused_by_module"
+	case errors.Is(err, errNoCharger), errors.Is(err, payments.ErrTokenChargeMerchantConfig):
+		return BlockMerchantConfig, "configuration_refused_by_module"
+	}
+	return "", "not_sent_by_arena"
+}
+
+// Bounds of the retry after arena itself did not send a charge: the cycle
+// waits UnsentRetryDelay before the next attempt (the due query), and after
+// MaxUnsentRetries such closings within UnsentRetryWindow it is blocked
+// (merchant_config) for an operator.
+const (
+	UnsentRetryDelay  = gen.ShopSubscriptionUnsentRetryDelay
+	MaxUnsentRetries  = 3
+	UnsentRetryWindow = 24 * time.Hour
+)
+
 // FailureNotSent is the failure code of an attempt's payment intent closed by
 // arena before anything reached the provider.
 const FailureNotSent = "subscription_charge_not_sent"
@@ -435,6 +458,22 @@ func (w *Sweeper) closeUnsent(ctx context.Context, ref gen.ShopSubscriptionCharg
 		if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeCancelledUnsent, true); err != nil {
 			return fmt.Errorf("shopsub: close attempt %s unsent: %w", charge.ID, err)
 		}
+		retries := 0
+		if blockReason == "" {
+			// Retried after UnsentRetryDelay (the due query waits); after
+			// MaxUnsentRetries within UnsentRetryWindow the cycle is blocked
+			// for the merchant's configuration and an operator is told.
+			n, err := q.CountRecentUnsentShopSubscriptionCharges(ctx, cycle.ID, w.o.Now().Add(-UnsentRetryWindow))
+			if err != nil {
+				return err
+			}
+			retries = n
+			if n >= MaxUnsentRetries {
+				blockReason, why = BlockMerchantConfig, why+"; unsent_retries_exhausted"
+				slog.Default().Error("SHOP SUBSCRIPTION CHARGE NOT SENT: arena failed to send a card charge several times; the cycle is blocked",
+					slog.String("charge_id", charge.ID.String()), slog.String("subscription_id", sub.ID.String()), slog.Int("attempts", n))
+			}
+		}
 		if pi.State == "created" {
 			code, msg := FailureNotSent, "closed by arena before it reached the provider: "+why
 			if _, err := q.UpdatePaymentIntentStateGuarded(ctx, pi.ID, "created", "failed", nil, nil, &code, &msg, nil, nil); err != nil {
@@ -451,7 +490,7 @@ func (w *Sweeper) closeUnsent(ctx context.Context, ref gen.ShopSubscriptionCharg
 		}
 		if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeFailed, Actor: system, Data: map[string]any{
 			"charge_id": charge.ID.String(), "kind": ChargeToken, "cycle_id": cycle.ID.String(),
-			"state": ChargeCancelledUnsent, "reason": why, "block_reason": blockReason,
+			"state": ChargeCancelledUnsent, "reason": why, "block_reason": blockReason, "unsent_recently": retries,
 		}}); err != nil {
 			return err
 		}

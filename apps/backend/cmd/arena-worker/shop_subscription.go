@@ -69,7 +69,7 @@ func registerShopSubscriptionHandlers(reg *worker.Registry, pool *pgxpool.Pool, 
 	).WithShopPayments(shopService).WithCardVault(vault)
 	base := strings.TrimRight(cfg.APIPublicBaseURL(), "/")
 	reg.Register(shopsub.JobCycleSweep, shopsub.NewSweepHandler(shopsub.NewSweeper(shopsub.SweepOptions{
-		Service: shopsub.NewService(shopsub.Options{DB: pool, Shop: shopService, Vault: vault, Logger: logger}),
+		Service: shopsub.NewService(shopsub.Options{DB: pool, Shop: shopService, Vault: vault, Modules: modules, Logger: logger}),
 		Modules: modules,
 		Events:  chargeEvents{h: apply},
 		WebhookURL: func(configID uuid.UUID) string {

@@ -740,3 +740,30 @@ func TestToken_StripCardTokenDecodes(t *testing.T) {
 		t.Errorf("undecodable body = %s; want {}", got)
 	}
 }
+
+// The refusals name their cause, so the caller can block the right thing:
+// a card that cannot be charged, or a configuration that cannot take the
+// charge; a malformed request of the caller names neither.
+func TestToken_RefusalCauses(t *testing.T) {
+	s, a := tokenStub(t)
+	cases := map[string]struct {
+		mutate     func(*payments.TokenChargeRequest)
+		card, conf bool
+	}{
+		"no token":     {func(r *payments.TokenChargeRequest) { r.Token = "" }, true, false},
+		"currency":     {func(r *payments.TokenChargeRequest) { r.Currency = "CZK" }, false, true},
+		"no reference": {func(r *payments.TokenChargeRequest) { r.OrderRef = " " }, false, false},
+		"zero amount":  {func(r *payments.TokenChargeRequest) { r.Amount = 0 }, false, false},
+	}
+	for name, c := range cases {
+		req := chargeReq()
+		c.mutate(&req)
+		_, err := a.ChargeToken(t.Context(), req)
+		if errors.Is(err, payments.ErrTokenChargeCardUnusable) != c.card || errors.Is(err, payments.ErrTokenChargeMerchantConfig) != c.conf {
+			t.Errorf("%s: err = %v; want card %v config %v", name, err, c.card, c.conf)
+		}
+	}
+	if _, err := New(Config{BaseURL: s.URL}).ChargeToken(t.Context(), chargeReq()); !errors.Is(err, payments.ErrTokenChargeMerchantConfig) {
+		t.Errorf("no credentials: err = %v", err)
+	}
+}

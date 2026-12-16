@@ -246,6 +246,20 @@ func (s TokenPaymentStatus) Settleable() bool {
 // No money moved; the caller may decide afresh.
 var ErrTokenChargeNotSent = errors.New("payments: the token charge was not sent")
 
+// Causes a module may wrap beside ErrTokenChargeNotSent, so the caller can
+// tell why nothing was sent. Without either, the cause is arena's own (a
+// passed deadline, an ended context, a malformed request) and the charge
+// may be tried again.
+var (
+	// ErrTokenChargeCardUnusable: the saved card itself cannot be charged
+	// (an empty or malformed token).
+	ErrTokenChargeCardUnusable = errors.New("payments: the saved card cannot be charged")
+	// ErrTokenChargeMerchantConfig: the merchant's configuration cannot take
+	// this charge (missing credentials, an unsupported currency, a VAT
+	// setting the module refuses).
+	ErrTokenChargeMerchantConfig = errors.New("payments: the merchant configuration cannot take this charge")
+)
+
 // ErrTokenNotIssued: the provider answered that it could not issue a token
 // for the order (AllPay error 13).
 var ErrTokenNotIssued = errors.New("payments: the provider issued no token for this order")

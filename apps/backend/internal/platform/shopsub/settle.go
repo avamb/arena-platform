@@ -462,8 +462,17 @@ func tokenFailedTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.P
 
 // refundedBeforeConfirmTx: the provider reports the charge paid and already
 // refunded before arena confirmed it (spec 73 §4.4). The order is parked for
-// review (its hold released, nothing ships), the attempt keeps the cycle's
-// slot (no new attempt), the cycle waits in review, no refund is made.
+// review (its hold released, nothing ships) and no refund is made.
+//
+//   - An OPEN attempt becomes refunded_before_confirm: it keeps the cycle's
+//     slot (no new attempt) and the cycle waits in review until an operator
+//     acknowledges the refund (AcknowledgeRefundedCharge).
+//   - A CLOSED attempt (declined, not sent) keeps its closed state (S4 delta
+//     review): it never takes the cycle's live slot and never moves the
+//     cycle, which already follows its own course (dunning, blocked, unpaid,
+//     or a newer attempt). Its watch stops; the journal and the payment
+//     intent parked in manual_review tell the operator. It is never
+//     late_success, so its money can never be credited.
 func refundedBeforeConfirmTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.PaymentIntentRow, sub gen.ShopSubscriptionRow,
 	cycle gen.ShopSubscriptionCycleRow, charge gen.ShopSubscriptionChargeRow, meta map[string]any) error {
 	q := gen.New(tx)
@@ -473,19 +482,17 @@ func refundedBeforeConfirmTx(ctx context.Context, tx pgx.Tx, settler ShopSettler
 	if _, err := settler.MarkPaymentReviewTx(ctx, tx, pi.ID, meta); err != nil {
 		return err
 	}
-	// A closed attempt (declined, not sent) read back as paid and refunded
-	// takes the same state, never late_success, so its money can never be
-	// credited. refunded_before_confirm is a live state of the cycle (one per
-	// cycle): when a NEWER attempt is live, this one keeps its closed state
-	// and the newer attempt and the cycle are left alone; the journal and the
-	// payment intent parked in manual_review tell the operator.
-	otherLive := false
-	if live, err := q.GetLiveShopSubscriptionChargeOfCycleForUpdate(ctx, cycle.ID); err == nil {
-		otherLive = live.ID != charge.ID
-	} else if !isNoRows(err) {
-		return err
+	// The intent says why it waits, so a payment event applied again never
+	// reads it as an ordinary late payment (late_success, creditable).
+	if pi.State == "manual_review" && derefString(pi.FailureCode) != FailureRefundedBeforeConfirm {
+		code, msg := FailureRefundedBeforeConfirm, "paid and refunded at the provider before arena confirmed it"
+		if _, err := q.UpdatePaymentIntentStateGuarded(ctx, pi.ID, "manual_review", "manual_review",
+			nil, nil, &code, &msg, nil, nil); err != nil {
+			return fmt.Errorf("shopsub: mark the refunded payment's intent: %w", err)
+		}
 	}
-	if !otherLive {
+	open := tokenChargeOpen(charge.State)
+	if open {
 		if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeRefundedBeforeConfirm, true); err != nil {
 			return fmt.Errorf("shopsub: mark attempt %s refunded before confirmed: %w", charge.ID, err)
 		}
@@ -493,13 +500,13 @@ func refundedBeforeConfirmTx(ctx context.Context, tx pgx.Tx, settler ShopSettler
 	if err := q.SetShopSubscriptionChargeCheck(ctx, charge.ID, nil, nil); err != nil {
 		return err
 	}
-	if !otherLive && cycle.CreditedChargeID == nil {
+	if open && cycle.CreditedChargeID == nil {
 		if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
 			return err
 		}
 	}
 	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeReview, Actor: system, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "reason": ChargeRefundedBeforeConfirm,
-		"charge_state": charge.State, "cycle_left_alone": otherLive,
+		"charge_state": charge.State, "cycle_left_alone": !open,
 	}})
 }

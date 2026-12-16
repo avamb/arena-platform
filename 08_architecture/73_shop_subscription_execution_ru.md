@@ -368,7 +368,7 @@ CREATE TABLE shop_subscription_gift_claims (
 | `scheduled`, `dunning` | `blocked` | проверка шага А не прошла | — |
 | `charging` | `blocked` | ответ AllPay об ошибке настроек продавца (`merchant_config`) | подписка остаётся в своём статусе |
 | `charging` | `blocked` (`no_card`) | перед допуском или вызовом выяснилось, что карта больше не годится (состояние, конфигурация, режим, не открывается); попытка → `cancelled_unsent`, ничего не отправлено (S4, ревью) | подписка остаётся в своём статусе |
-| `charging` | `scheduled` или `dunning` | попытка закрыта до отправки по нашей причине (контекст отменён, срок допуска вышел внутри модуля); цикл возвращается туда, откуда пришёл, и будет списан снова (S4, ревью) | подписка остаётся в своём статусе |
+| `charging` | `scheduled` или `dunning` | попытка закрыта до отправки по нашей причине (контекст отменён, срок допуска вышел внутри модуля, запрос не собрался); цикл возвращается туда, откуда пришёл, и будет списан снова не раньше чем через 15 минут; третья такая попытка за 24 часа блокирует цикл (`merchant_config`) с записью в журнале и сообщением оператору. Модуль отказал из-за карты (пустой токен) — `blocked` (`no_card`), из-за настроек (нет ключей, валюта, НДС) — `blocked` (`merchant_config`) (S4, ревью) | подписка остаётся в своём статусе |
 | `blocked` | `scheduled` или `dunning` | причина снята (возврат туда, откуда пришёл) | — |
 | `blocked` (`out_of_stock`) | `skipped` | организатор пропускает без расхода лимита | — |
 | `blocked` | `unpaid` | стоит дольше 7 дней | при `out_of_stock` подписка возвращается в `active` (покупатель ни при чём); иначе — по §3.8 |
@@ -575,7 +575,7 @@ VAT берётся из конфигурации адаптера одним к�
 - Вебхук списания по токену — обычный вебхук оплаты, intent находится по `order_id`.
 - Отказ вебхуком ничего не двигает. Отказ узнаём из синхронного ответа и сверки.
 - **Capture Token.** `NormalizeCallback` отдаёт `EventCardSaved`; токен идёт отдельным полем, `Raw` очищается. В общем пути применения событий ветка срабатывает **до** поиска intent: ищется `shop_subscription_card_requests` по `order_id` в организации конфигурации. Ветка — в S3.5, подключение к `shopsub` — в S2.
-- **Статусы 3/4.** Вебхук или сверка увидели «оплачено и уже возвращено» до нашего подтверждения. Попытка переходит в `refunded_before_confirm`, цикл — в `review`. Новых попыток нет, товар не отгружается, автоматического возврата нет. Оператор сверяет уже возвращённую сумму.
+- **Статусы 3/4.** Вебхук или сверка увидели «оплачено и уже возвращено» до нашего подтверждения. Открытая попытка переходит в `refunded_before_confirm`, цикл — в `review`. Новых попыток нет, товар не отгружается, автоматического возврата нет. Оператор сверяет уже возвращённую сумму и нажимает «Возврат учтён» (`shopsub.AcknowledgeRefundedCharge`, ядро — S4, маршрут — S8a): попытка → `declined` (освобождает слот цикла), цикл `review` → `unpaid`, intent остаётся `manual_review` с кодом возврата, заказ остаётся в разборе как запись о вернувшихся деньгах; статус подписки не меняется. Закрытая попытка (`declined`, `not_sent`), у которой сверка увидела 3/4, остаётся закрытой: слот цикла не занимает, цикл не двигает, сверка по ней прекращается, intent паркуется с кодом возврата, событие — в журнале (S4, дельта-ревью).
 
 ### 4.5 Ворота G0 (до S3)
 
@@ -716,7 +716,8 @@ VAT берётся из конфигурации адаптера одним к�
 
     Отдельная функция `shop.PayReviewedSubscriptionOrderTx`: блокирует варианты, проверяет остаток. Товар есть — `markPaidTx` и цикл `paid`. Товара нет — заказ остаётся `manual_review`, доступен только возврат.
 - Обычный возврат заказа цикла и возврат из разбора делят один бюджет платежа (`RefundBalance`) под `LockPayment`. Тест S9: оба параллельно с «Засчитать».
-- `refunded_before_confirm` — то же «Требуют внимания», кнопка «Засчитать» недоступна. Оператор видит, сколько уже вернули.
+- `refunded_before_confirm` — то же «Требуют внимания», кнопка «Засчитать» недоступна, есть «Возврат учтён» (§4.4). Оператор видит, сколько уже вернули.
+- «Засчитать» сначала читает платёж у провайдера (`PaymentStatusV16`): 3/4 — отказ `shop_subscription.credit_refunded_at_provider`, не «оплачено» — `credit_not_paid_at_provider`, сверка не удалась — 503 `credit_read_back_failed`; засчитывается только подтверждённое «оплачено» (S4, дельта-ревью).
 
 ### 5.6 Обязательные и необязательные записи
 
@@ -906,6 +907,7 @@ VAT берётся из конфигурации адаптера одним к�
 | POST | `/subscriptions/{id}/cycles/{cycle_id}/replace-item` | новая версия состава для цикла |
 | POST | `/subscription-charges/{charge_id}/resolve` | `decision` = `refund` или `credit`, `reason` (§5.5) |
 | POST | `/subscription-charges/{charge_id}/mark-not-sent` | только при неокончательной ошибке 6 (§5.3 Г) |
+| POST | `/subscription-charges/{charge_id}/acknowledge-refund` | только `refunded_before_confirm`, `reason` (§4.4) |
 | PUT | `/subscriptions/{id}/items`, `/address` | по просьбе покупателя, `reason`, `If-Match` |
 | GET | `/subscriptions/upcoming?days=7` | циклы `scheduled`/`dunning`/`charging`/`link_open` в окне, штуки — из закреплённой версии (или действующей для не закреплённых); пропущенные и `blocked` — отдельным списком |
 | GET | `/subscriptions.csv`, `.xlsx` | общий модуль CSV |
@@ -1071,7 +1073,7 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 
 ### S4. Сборщик и попытка (красная)
 
-- **GOAL:** §5.2–5.6: шаги А–Г, удержание склада в `shopOrderHoldsStock` и `expireShopOrders`, исходы с правилом исхода, `refunded_before_confirm`, `test_mode`, разбор с `ResolveLateCharge`, `shop.RefundTx`, `PayReviewedSubscriptionOrderTx`, `ReopenShopOrderForReview`, ядро действия оператора «Считать не списанным» (`shopsub.MarkChargeNotSent`, §5.3 Г; маршрут — S8a).
+- **GOAL:** §5.2–5.6: шаги А–Г, удержание склада в `shopOrderHoldsStock` и `expireShopOrders`, исходы с правилом исхода, `refunded_before_confirm`, `test_mode`, разбор с `ResolveLateCharge`, `shop.RefundTx`, `PayReviewedSubscriptionOrderTx`, `ReopenShopOrderForReview`, ядро действия оператора «Считать не списанным» (`shopsub.MarkChargeNotSent`, §5.3 Г; маршрут — S8a), ядро «Возврат учтён» (`shopsub.AcknowledgeRefundedCharge`, §4.4; маршрут — S8a).
 - **FILES:** `internal/platform/shopsub/sweep.go`, `charge.go`, `dispatch.go`, `settle.go`, `reconcile.go`, `late.go`; `internal/adapters/postgres/gen/shop_catalog.sql.go` (`shopOrderHoldsStock`), `gen/shop_orders.sql.go` (`expireShopOrders`, новый запрос); `internal/platform/shop/orders.go` (`RefundTx`, `Refund` — обёртка без изменения поведения), `shop/payment.go` (`PayReviewedSubscriptionOrderTx`, константа причины); `cmd/arena-worker/main.go`.
 - **DON'T TOUCH:** `FulfillPaidOrderTx`, `MarkPaymentFailedTx`, `MarkPaymentReviewTx` (только вызывать); ветки удержания для `ticket_cart` и `shop`.
 - **DONE WHEN:**
@@ -1151,7 +1153,7 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 
 ### S8a. API организатора
 
-- **GOAL:** реализация `hshop/subscriptions_org.go` по таблице §9 вместо своей группы заглушек. `mark-not-sent` вызывает готовое ядро S4 `shopsub.MarkChargeNotSent`, `resolve` — `shopsub.ResolveLateCharge`; своей логики денег в обработчиках нет.
+- **GOAL:** реализация `hshop/subscriptions_org.go` по таблице §9 вместо своей группы заглушек. `mark-not-sent` вызывает готовое ядро S4 `shopsub.MarkChargeNotSent`, `acknowledge-refund` — `shopsub.AcknowledgeRefundedCharge`, `resolve` — `shopsub.ResolveLateCharge`; своей логики денег в обработчиках нет.
 - **FILES:** `hshop/subscriptions_org.go` (удаляет `subscriptions_org_stub.go`).
 - **DON'T TOUCH:** OpenAPI, `mount_shop.go`, права и роли.
 - **DONE WHEN:**
