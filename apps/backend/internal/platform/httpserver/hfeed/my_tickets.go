@@ -330,6 +330,8 @@ type myTicketsOrderResponse struct {
 	ShopTopUpAvailable bool                      `json:"shop_topup_available,omitempty"`
 	Event              checkoutStatusEvent       `json:"event"`
 	Tickets            []myTicketsTicketResponse `json:"tickets"`
+	// Goods are the paid shop orders bought for these tickets.
+	Goods []myTicketsGoodsResponse `json:"goods,omitempty"`
 }
 
 // HandleMyTicketsOrders lists the session's orders, 20 a page.
@@ -390,6 +392,7 @@ func (h *Handler) HandleMyTicketsOrders(w http.ResponseWriter, r *http.Request) 
 				VenueName: o.VenueName,
 			},
 			Tickets: make([]myTicketsTicketResponse, 0, len(o.Tickets)),
+			Goods:   myTicketsGoods(o.Goods),
 		}
 		if o.Timezone != nil && strings.TrimSpace(*o.Timezone) != "" {
 			tz := strings.TrimSpace(*o.Timezone)

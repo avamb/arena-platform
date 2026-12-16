@@ -188,6 +188,15 @@ func TestMyTicketsTopUpOwnershipAvailabilityAndPayment(t *testing.T) {
 	if err != nil || paid.Status != "paid" {
 		t.Fatalf("product order status = %q, err = %v", paid.Status, err)
 	}
+	// The buyer sees the paid product with the tickets; another address does not.
+	w = call(http.MethodGet, orders, owner, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"goods":[{"status":"paid","total":700`) ||
+		strings.Contains(w.Body.String(), "Default Title") {
+		t.Fatalf("orders with goods = %d %s", w.Code, w.Body.String())
+	}
+	if w = call(http.MethodGet, orders, other, nil); strings.Contains(w.Body.String(), `"goods"`) {
+		t.Fatalf("foreign goods = %s", w.Body.String())
+	}
 	ticketOrder, err := q.GetOrderByCheckoutSession(ctx, csID)
 	if err != nil || ticketOrder.Status != "partially_refunded" || ticketOrder.Total != order.Total {
 		t.Fatalf("ticket order changed: status = %q, err = %v", ticketOrder.Status, err)

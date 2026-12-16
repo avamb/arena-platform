@@ -329,6 +329,8 @@ type Order struct {
 	VenueName     *string
 	Timezone      *string
 	Tickets       []Ticket
+	// Goods are the paid shop orders of this ticket order.
+	Goods []GoodsOrder
 }
 
 // ListOrders returns one page of the session's orders, newest session first,
@@ -407,6 +409,9 @@ func (s *Service) ListOrders(ctx context.Context, sess Session, page int) ([]Ord
 		if orders[i].Tickets == nil {
 			orders[i].Tickets = []Ticket{}
 		}
+	}
+	if err := s.attachGoods(ctx, sess, pattern, orders); err != nil {
+		return nil, 0, err
 	}
 	return orders, total, nil
 }
