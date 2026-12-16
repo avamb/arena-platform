@@ -404,3 +404,17 @@ func (q *Queries) ListShopLateRefunds(ctx context.Context, orgID uuid.UUID, base
 	}
 	return out, rows.Err()
 }
+
+const resumeShopSubscriptionKeepConsent = `-- name: ResumeShopSubscriptionKeepConsent :one
+UPDATE shop_subscriptions
+SET    payment_mode = $2, version = version + 1, updated_at = now()
+WHERE  id = $1
+RETURNING ` + shopSubscriptionColumns
+
+// ResumeShopSubscriptionKeepConsent writes the payment mode of an operator's
+// resume and leaves the subscriber's own consent, age confirmation and
+// anchor day exactly as they agreed to them; the caller holds the lock and
+// has moved the status first.
+func (q *Queries) ResumeShopSubscriptionKeepConsent(ctx context.Context, id uuid.UUID, paymentMode string) (ShopSubscriptionRow, error) {
+	return scanShopSubscriptionRow(q.db.QueryRow(ctx, resumeShopSubscriptionKeepConsent, id, paymentMode))
+}

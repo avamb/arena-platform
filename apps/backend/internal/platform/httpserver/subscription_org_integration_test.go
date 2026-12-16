@@ -123,6 +123,12 @@ func TestSubscriptionOrg_CancelNeedsChannel(t *testing.T) {
 // §5.5): attempt late_success, intent manual_review, order parked as
 // subscription_late_charge, cycle in review.
 func (f *subPublic) lateCharge(sub gen.ShopSubscriptionRow) gen.ShopSubscriptionChargeRow {
+	return f.lateChargeIn(sub, "state = 'review'")
+}
+
+// lateChargeIn is lateCharge leaving the cycle with the given SET clause
+// (where a late success left it).
+func (f *subPublic) lateChargeIn(sub gen.ShopSubscriptionRow, cycleSet string) gen.ShopSubscriptionChargeRow {
 	f.t.Helper()
 	cycle := f.firstCycle(sub)
 	code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+sub.ID.String()+"/cycles/"+cycle.ID.String()+"/pay-link"),
@@ -147,7 +153,7 @@ func (f *subPublic) lateCharge(sub gen.ShopSubscriptionRow) gen.ShopSubscription
 	for _, sql := range []string{
 		`UPDATE shop_subscription_charges SET state = 'late_success', finished_at = now() WHERE id = $1`,
 		`UPDATE payment_intents SET state = 'manual_review' WHERE id = (SELECT payment_intent_id FROM shop_subscription_charges WHERE id = $1)`,
-		`UPDATE shop_subscription_cycles SET state = 'review' WHERE id = (SELECT cycle_id FROM shop_subscription_charges WHERE id = $1)`,
+		`UPDATE shop_subscription_cycles SET ` + cycleSet + ` WHERE id = (SELECT cycle_id FROM shop_subscription_charges WHERE id = $1)`,
 	} {
 		if _, err := tx.Exec(ctx, sql, chargeID); err != nil {
 			f.t.Fatalf("%s: %v", sql, err)
@@ -263,5 +269,146 @@ func TestSubscriptionOrg_Audit(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("a refused pause was audited %d times", n)
+	}
+}
+
+func TestSubscriptionOrg_LateRefundRetryAfterFailed(t *testing.T) {
+	f := newSubPublicFixture(t)
+	sub := f.start("retry-" + uuid.NewString()[:8] + "@example.test")
+	charge := f.lateCharge(sub)
+	path := f.orgPath(f.orgA, "/subscription-charges/"+charge.ID.String()+"/resolve")
+	ctx := context.Background()
+	refundsOf := func() []string {
+		rows, err := f.pool.Query(ctx, `SELECT idempotency_key FROM refunds WHERE org_id = $1
+		    AND (idempotency_key = $2 OR starts_with(idempotency_key, $2 || ':')) ORDER BY requested_at, id`,
+			f.orgA, "sub_late:"+charge.ID.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var keys []string
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				t.Fatal(err)
+			}
+			keys = append(keys, k)
+		}
+		return keys
+	}
+	if code, body := f.orgCall(http.MethodPost, path, f.ownerA, `{"decision":"refund","reason":"cancelled before"}`, 0); code != http.StatusOK {
+		t.Fatalf("first refund: %d %v", code, body)
+	}
+	if keys := refundsOf(); len(keys) != 1 {
+		t.Fatalf("after the first press: %v", keys)
+	}
+	// The provider refused it: nothing moved.
+	f.exec(`UPDATE refunds SET state = 'failed', provider_refund_id = NULL WHERE idempotency_key = $1`, "sub_late:"+charge.ID.String())
+	if code, body := f.orgCall(http.MethodPost, path, f.ownerA, `{"decision":"refund","reason":"try again"}`, 0); code != http.StatusOK {
+		t.Fatalf("refund after a failed one: %d %v", code, body)
+	}
+	keys := refundsOf()
+	if len(keys) != 2 || keys[1] != "sub_late:"+charge.ID.String()+":2" {
+		t.Fatalf("after the retry: %v, want a second refund keyed :2", keys)
+	}
+	// A refund that did not fail is answered again, never doubled.
+	f.exec(`UPDATE refunds SET state = 'succeeded', provider_refund_id = 'rf_test' WHERE idempotency_key = $1`, keys[1])
+	if code, body := f.orgCall(http.MethodPost, path, f.ownerA, `{"decision":"refund","reason":"again"}`, 0); code != http.StatusOK {
+		t.Fatalf("third press: %d %v", code, body)
+	}
+	if keys := refundsOf(); len(keys) != 2 {
+		t.Fatalf("a refund that moved money was made again: %v", keys)
+	}
+}
+
+func TestSubscriptionOrg_CreditScheduledOrBlockedMonth(t *testing.T) {
+	for name, set := range map[string]string{
+		"scheduled": "state = 'scheduled', block_reason = NULL",
+		"blocked":   "state = 'blocked', block_reason = 'out_of_stock'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSubPublicFixture(t)
+			sub := f.start("credit-" + name + "-" + uuid.NewString()[:8] + "@example.test")
+			charge := f.lateChargeIn(sub, set)
+			code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscription-charges/"+charge.ID.String()+"/resolve"),
+				f.ownerA, `{"decision":"credit","reason":"the money is ours"}`, 0)
+			if code != http.StatusOK {
+				t.Fatalf("credit: %d %v", code, body)
+			}
+			ctx := context.Background()
+			cycle, err := f.q.GetShopSubscriptionCycle(ctx, charge.CycleID, sub.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cycle.State != shopsub.CyclePaid || cycle.CreditedChargeID == nil || *cycle.CreditedChargeID != charge.ID {
+				t.Fatalf("cycle after credit: %s %v", cycle.State, cycle.CreditedChargeID)
+			}
+			got := f.reload(sub.ID)
+			if got.Status != shopsub.StatusActive || got.NextChargeAt == nil {
+				t.Fatalf("subscription after credit: %s next %v, want active with a next charge", got.Status, got.NextChargeAt)
+			}
+			var letters int
+			if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1
+			    AND payload->>'subscription_id' = $2 AND payload->>'event_id' = $3
+			    AND payload->>'kind' IN ('sub_created','sub_paid')`,
+				shopsub.JobEmail, sub.ID.String(), charge.ID.String()).Scan(&letters); err != nil {
+				t.Fatal(err)
+			}
+			if letters != 1 {
+				t.Fatalf("paid letters queued: %d, want 1", letters)
+			}
+		})
+	}
+}
+
+func TestSubscriptionOrg_ResumeKeepsTheSubscribersConsent(t *testing.T) {
+	f := newSubPublicFixture(t)
+	sub := f.start("resume-" + uuid.NewString()[:8] + "@example.test")
+	ctx := context.Background()
+	cancel := func(s gen.ShopSubscriptionRow) gen.ShopSubscriptionRow {
+		code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+s.ID.String()+"/cancel"), f.ownerA,
+			`{"channel":"operator_phone","note":"asked"}`, s.Version)
+		if code != http.StatusOK {
+			t.Fatalf("cancel: %d %v", code, body)
+		}
+		return f.reload(s.ID)
+	}
+	resume := func(s gen.ShopSubscriptionRow) (int, map[string]any) {
+		return f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+s.ID.String()+"/resume"), f.ownerA,
+			`{"reason":"called and asked to continue"}`, s.Version)
+	}
+	sub = cancel(sub)
+	// The stored agreement does not name the current amount and terms: the
+	// subscriber resumes themselves.
+	if code, body := resume(sub); code != http.StatusConflict || shopErrCode(body) != "shop_subscription.buyer_must_resume" {
+		t.Fatalf("resume without a matching agreement: %d %v", code, body)
+	}
+	// An agreement that names the current terms, amount and day.
+	total := int64(3)*f.price + subPublicShipping
+	hash := shopsub.RequestFingerprint("consent", f.plan.ID.String(), strconv.Itoa(int(f.plan.TermsVersion)), f.plan.TermsText,
+		strconv.FormatInt(total, 10), f.plan.Currency, strconv.Itoa(int(sub.AnchorDay)))
+	f.exec(`UPDATE shop_subscriptions SET consent_text_sha256 = $2, consent_ip_hash = 'buyer-ip' WHERE id = $1`, sub.ID, hash)
+	before := f.reload(sub.ID)
+	code, body := resume(before)
+	if code != http.StatusOK {
+		t.Fatalf("resume: %d %v", code, body)
+	}
+	after := f.reload(sub.ID)
+	if after.Status != shopsub.StatusActive {
+		t.Fatalf("status after resume: %s", after.Status)
+	}
+	if after.ConsentTextSHA256 != before.ConsentTextSHA256 || after.ConsentIPHash != "buyer-ip" ||
+		!after.ConsentAt.Equal(before.ConsentAt) || after.ConsentTermsVersion != before.ConsentTermsVersion ||
+		!after.AgeConfirmedAt.Equal(before.AgeConfirmedAt) || after.AgeConfirmedMin != before.AgeConfirmedMin ||
+		after.AnchorDay != before.AnchorDay {
+		t.Fatalf("the subscriber's agreement was rewritten: before %+v after %+v", before, after)
+	}
+	var reason string
+	if err := f.pool.QueryRow(ctx, `SELECT data->>'reason' FROM shop_subscription_events
+	    WHERE subscription_id = $1 AND kind = 'resumed' ORDER BY seq DESC LIMIT 1`, sub.ID).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "called and asked to continue" {
+		t.Fatalf("resumed entry reason %q", reason)
 	}
 }

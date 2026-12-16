@@ -389,10 +389,14 @@ func (h *Handler) HandlePauseSubscription(w http.ResponseWriter, r *http.Request
 }
 
 // HandleResumeSubscription serves POST .../subscriptions/{subscription_id}/resume:
-// the subscriber agreed again (by phone or in writing, the reason says how)
-// to the plan's current terms; the age they confirmed before must still meet
-// the plan's minimum. The payments go on with the saved card when it can
-// still be charged, otherwise by payment link.
+// the organizer resumes on the subscriber's word (the reason says how they
+// asked). Nothing of the subscriber's agreement or age confirmation is
+// written for them: the resume is allowed only while their stored agreement
+// still names the plan's current terms and the current monthly amount (the
+// same fingerprint the storefront records) and the age rule did not rise;
+// otherwise 409 shop_subscription.buyer_must_resume (they resume on their own
+// page). The anchor day they agreed to is kept; payments go on with the saved
+// card when it can still be charged, otherwise by payment link.
 func (h *Handler) HandleResumeSubscription(w http.ResponseWriter, r *http.Request) {
 	org, sub, _, ok := h.subWithVersion(w, r)
 	if !ok {
@@ -417,11 +421,10 @@ func (h *Handler) HandleResumeSubscription(w http.ResponseWriter, r *http.Reques
 		h.subFail(w, r, "resume", err)
 		return
 	}
-	now := h.subs.Now()
+	matches := sub.ConsentTermsVersion == plan.TermsVersion &&
+		sub.ConsentTextSHA256 == consentTextSHA256(plan, total, int(sub.AnchorDay))
 	req := shopsub.ResumeRequest{OrgID: org, SubscriptionID: sub.ID, Actor: operatorActor(r),
-		Consent: shopsub.Consent{At: now, TermsVersion: plan.TermsVersion,
-			TextSHA256: consentTextSHA256(plan, total, anchorDayAt(plan, now))},
-		AgeConfirmedMin: sub.AgeConfirmedMin, PaymentChoice: shopsub.PayWithSavedCard}
+		KeepConsent: true, ConsentMatches: matches, Reason: reason, PaymentChoice: shopsub.PayWithSavedCard}
 	if sub.PaymentMode == shopsub.PaymentLink {
 		req.PaymentChoice = shopsub.PayWithLink
 	}
@@ -435,7 +438,7 @@ func (h *Handler) HandleResumeSubscription(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.done(w, r, org, sub.ID, auditSubResume, map[string]any{"reason": reason, "payment_choice": req.PaymentChoice,
-		"terms_version": plan.TermsVersion, "page_opened": res.PageURL != ""})
+		"terms_version": plan.TermsVersion, "consent_kept": true, "page_opened": res.PageURL != ""})
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

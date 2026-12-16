@@ -18,6 +18,7 @@ var shopSubKinds = []string{
 	TemplateKindShopSubResumed,
 	TemplateKindShopSubSkipped,
 	TemplateKindShopSubBlocked,
+	TemplateKindShopSubItemReplaced,
 	TemplateKindShopSubCode,
 }
 

@@ -29,7 +29,8 @@ func TestLateRefundRetryable(t *testing.T) {
 
 func TestRetryRefusal(t *testing.T) {
 	now := time.Date(2027, 3, 10, 12, 0, 0, 0, time.UTC)
-	earlier := now.Add(-2 * time.Hour)
+	earlier := now.Add(-13 * time.Hour)
+	justNow := now.Add(-2 * time.Hour)
 	code := "20001"
 	sub := gen.ShopSubscriptionRow{Status: StatusPastDue, PaymentMode: PaymentToken, LifecycleNo: 1}
 	plan := gen.ShopSubscriptionPlanRow{RetryDays: []int16{2, 4}}
@@ -42,6 +43,8 @@ func TestRetryRefusal(t *testing.T) {
 	dead := refused
 	dead.CardInvalid = true
 	live := gen.ShopSubscriptionChargeRow{Kind: ChargeToken, State: ChargeUnknown, LifecycleNo: 1}
+	fresh := refused
+	fresh.FinishedAt = &justNow
 	cases := map[string]struct {
 		sub      gen.ShopSubscriptionRow
 		cycle    gen.ShopSubscriptionCycleRow
@@ -55,6 +58,7 @@ func TestRetryRefusal(t *testing.T) {
 		"dead card":       {sub, dunning, []gen.ShopSubscriptionChargeRow{dead}, nil},
 		"under way":       {sub, dunning, []gen.ShopSubscriptionChargeRow{refused, live}, nil},
 		"retries used up": {sub, dunning, []gen.ShopSubscriptionChargeRow{refused, refused, refused}, nil},
+		"too soon":        {sub, dunning, []gen.ShopSubscriptionChargeRow{fresh}, nil},
 	}
 	for name, c := range cases {
 		if RetryRefusal(c.sub, plan, c.cycle, c.attempts, c.last, now) == "" {
@@ -74,11 +78,25 @@ func TestDunningDecision_OperatorRetryBringsTheRetryForward(t *testing.T) {
 		t.Fatalf("without an operator the retry waits for its day: %+v", step)
 	}
 	f.OperatorRetryAt = now.Add(-time.Minute)
-	if step := DunningDecision(f); step.Kind != DunningRetry || !step.At.Equal(now) {
-		t.Fatalf("an operator retry is due now: %+v", step)
+	if step := DunningDecision(f); step.Kind != DunningRetry || !step.At.Equal(failed.Add(RetryMinGap)) {
+		t.Fatalf("an operator retry still keeps RetryMinGap after the refusal: %+v", step)
 	}
+	f.Now = failed.Add(RetryMinGap + time.Hour)
+	if step := DunningDecision(f); step.Kind != DunningRetry || !step.At.Equal(f.Now) {
+		t.Fatalf("past the gap an operator retry is due now: %+v", step)
+	}
+	f.Now = now
 	f.OperatorRetryAt = failed.Add(-time.Hour) // asked before the last refusal: spent
 	if step := DunningDecision(f); !step.At.After(now) {
 		t.Fatalf("an operator retry older than the last attempt is spent: %+v", step)
+	}
+}
+
+func TestCreditMovesSubscription(t *testing.T) {
+	for st, want := range map[string]bool{StatusPendingPayment: true, StatusActive: true, StatusPastDue: true,
+		StatusPaused: false, StatusCancelled: false, StatusEnded: false} {
+		if got := CreditMovesSubscription(st); got != want {
+			t.Errorf("%s: got %v, want %v", st, got, want)
+		}
 	}
 }

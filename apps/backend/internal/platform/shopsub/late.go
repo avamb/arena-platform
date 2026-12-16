@@ -316,9 +316,22 @@ func (s *Service) ResolveLateCharge(ctx context.Context, req ResolveLateChargeRe
 			}
 		}
 		res.CyclePaid = true
+		// The month is paid like a settled charge (spec 73 §5.4): a
+		// subscription that still waits for payments is active with its next
+		// charge date (a past_due one comes back), and the buyer gets the
+		// paid letter. A stopped subscription keeps its status (§5.5).
+		moved := false
+		if CreditMovesSubscription(sub.Status) {
+			if sub, err = scheduleAfterPaymentTx(ctx, tx, sub); err != nil {
+				return err
+			}
+			moved = true
+		}
+		queuePaidLetterTx(ctx, tx, sub, cycle, charge.ID)
 		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeResolved, Actor: actor, Data: map[string]any{
 			"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "decision": LateCredit,
 			"order_id": order.ID.String(), "amount_minor": order.Total, "currency": order.Currency, "note": req.Reason,
+			"subscription_moved": moved, "next_charge_at": sub.NextChargeAt,
 		}})
 	})
 	if err != nil {
@@ -424,6 +437,17 @@ func CreditReadBackRefusal(st payments.TokenPaymentStatus, err error) *Error {
 		}
 	}
 	return ErrCreditNotPaidAtProvider
+}
+
+// CreditMovesSubscription tells whether a credited late payment moves the
+// subscription like a settled charge (active, next charge date): only while
+// it still waits for payments; a paused, cancelled or ended one stays.
+func CreditMovesSubscription(status string) bool {
+	switch status {
+	case StatusPendingPayment, StatusActive, StatusPastDue:
+		return true
+	}
+	return false
 }
 
 // CreditRefusal says why a late payment may NOT be counted for its cycle

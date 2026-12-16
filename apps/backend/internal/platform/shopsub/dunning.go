@@ -78,7 +78,7 @@ type DunningFacts struct {
 	FallbackToActive bool
 	// OperatorRetryAt is when an operator last asked to retry the month now
 	// (RequestRetry, spec 73 §9); a request newer than the last attempt
-	// brings a same-card retry forward to Now.
+	// brings a same-card retry forward to RetryMinGap after that attempt.
 	OperatorRetryAt time.Time
 	Now             time.Time
 }
@@ -183,7 +183,8 @@ func DunningDecision(f DunningFacts) DunningStep {
 	}
 	if RetryableRefusal(*last) {
 		if f.OperatorRetryAt.After(finishedAt(*last)) {
-			return retry("operator_retry", f.Now)
+			// Brought forward, never closer to the refusal than RetryMinGap.
+			return retry("operator_retry", finishedAt(*last).Add(RetryMinGap))
 		}
 		return retry("retryable_refusal", scheduled)
 	}

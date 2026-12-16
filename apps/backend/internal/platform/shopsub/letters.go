@@ -55,6 +55,9 @@ const (
 	// (§6.5, §3.6); keyed on the cycle with the reason as the purpose, so the
 	// hourly out-of-stock retries do not mail again.
 	EmailKindBlocked = "sub_blocked"
+	// EmailKindItemReplaced: an operator replaced a position of one month's
+	// box (spec 73 §6.5); keyed on the cycle_item_replaced journal entry.
+	EmailKindItemReplaced = "sub_item_replaced"
 	// EmailKindUnpaidChat is not a letter: the organizer's own sales chats
 	// are told that a subscription was paused unpaid (spec 73 §6.1 step 5).
 	// It rides the same job so it is sent at most once per event too.

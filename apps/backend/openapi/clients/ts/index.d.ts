@@ -17648,7 +17648,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a subscription
-         * @description Resumes a paused or cancelled subscription on the subscriber's request.
+         * @description Resumes a paused or cancelled subscription on the subscriber's request. The subscriber's stored agreement and age confirmation are kept as they are and never written for them: the resume is allowed only while that agreement names the plan's current terms and the current monthly amount and the age rule did not rise; otherwise the subscriber resumes on their own page. The reason goes to the journal.
          *
          *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
          */
@@ -106978,7 +106978,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`. */
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.resubscribe_required` (the shop's currency changed) and `shop_subscription.buyer_must_resume` (terms, amount or age rule changed since the subscriber agreed). */
             409: {
                 headers: {
                     [name: string]: unknown;

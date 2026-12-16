@@ -48,8 +48,9 @@ type RetryRequest struct {
 // RetryRefusal says why a month may NOT be retried now ("" when it may): the
 // subscription waits for payments by card, the month is in dunning with no
 // attempt under way, its last attempt (of this lifecycle) was a card refusal
-// a retry is allowed for, retries are left, and no operator retry of it was
-// asked for in the last OperatorRetryEvery.
+// a retry is allowed for, retries are left, RetryMinGap has passed since
+// that refusal, and no operator retry of it was asked for in the last
+// OperatorRetryEvery.
 func RetryRefusal(sub gen.ShopSubscriptionRow, plan gen.ShopSubscriptionPlanRow, cycle gen.ShopSubscriptionCycleRow,
 	attempts []gen.ShopSubscriptionChargeRow, lastRetry *time.Time, now time.Time) string {
 	switch {
@@ -84,6 +85,8 @@ func RetryRefusal(sub gen.ShopSubscriptionRow, plan gen.ShopSubscriptionPlanRow,
 		return "refusal_not_retryable"
 	case fails >= 1+len(plan.RetryDays):
 		return "retries_exhausted"
+	case now.Before(finishedAt(*last).Add(RetryMinGap)):
+		return "too_soon_after_refusal"
 	}
 	return ""
 }
@@ -150,7 +153,7 @@ type ReplaceItemRequest struct {
 // replaced by another good of the plan, at the replaced position's price, so
 // the month's amount does not change; the months after it keep the box they
 // had (a version restoring it starts at the next cycle, unless one starts
-// there already). Only a month that no attempt pinned yet can change (a
+// there already). The subscriber gets the sub_item_replaced letter. Only a month that no attempt pinned yet can change (a
 // pinned cycle never changes); the subscription's version moves.
 func (s *Service) ReplaceCycleItem(ctx context.Context, req ReplaceItemRequest) (gen.ShopSubscriptionItemSetRow, error) {
 	if err := s.wired(); err != nil {
@@ -262,10 +265,16 @@ func (s *Service) ReplaceCycleItem(ctx context.Context, req ReplaceItemRequest) 
 			return err
 		}
 		out = set
-		return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventCycleItemReplace, Actor: req.Actor, Data: map[string]any{
-			"cycle_id": cycle.ID.String(), "cycle_no": cycle.CycleNo, "variant_id": req.VariantID.String(),
-			"replacement_variant_id": req.ReplacementID.String(), "reason": reason,
+		eventID, err := appendID(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventCycleItemReplace, Actor: req.Actor, Data: map[string]any{
+			"cycle_id": cycle.ID.String(), "cycle_no": cycle.CycleNo, "period_month": cycle.PeriodMonth.UTC(),
+			"variant_id": req.VariantID.String(), "replacement_variant_id": req.ReplacementID.String(), "reason": reason,
 		}})
+		if err != nil {
+			return err
+		}
+		// The subscriber hears of the new box of that month (spec 73 §6.5).
+		queueEventLetterTx(ctx, tx, sub, EmailKindItemReplaced, eventID)
+		return nil
 	})
 	return out, err
 }

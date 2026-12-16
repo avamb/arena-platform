@@ -190,6 +190,12 @@ func (s *Service) UpdatePlan(ctx context.Context, in PlanInput, expectedVersion 
 			if err := s.writePlanItemsTx(ctx, q, row, in.VariantIDs); err != nil {
 				return err
 			}
+		} else if row.GiftVariantID != nil {
+			// The list stays; the gift is still checked to be one of this
+			// organization's variants.
+			if err := checkOrgVariantsTx(ctx, q, row.OrgID, []uuid.UUID{*row.GiftVariantID}, "gift_variant_id"); err != nil {
+				return err
+			}
 		}
 		if row.State == PlanActive {
 			if err := s.checkPublishTx(ctx, q, row); err != nil {
@@ -218,23 +224,12 @@ func planUpdateParams(p gen.ShopSubscriptionPlanRow, expected int32) gen.UpdateS
 // shop only, each once; the gift must be one of the organization's variants
 // too.
 func (s *Service) writePlanItemsTx(ctx context.Context, q *gen.Queries, plan gen.ShopSubscriptionPlanRow, ids []uuid.UUID) error {
-	check := append([]uuid.UUID(nil), ids...)
-	if plan.GiftVariantID != nil {
-		check = append(check, *plan.GiftVariantID)
+	if err := checkOrgVariantsTx(ctx, q, plan.OrgID, ids, "variant_ids"); err != nil {
+		return err
 	}
-	if len(check) > 0 {
-		rows, err := q.ReadShopVariantsForCheckout(ctx, plan.OrgID, check)
-		if err != nil {
+	if plan.GiftVariantID != nil {
+		if err := checkOrgVariantsTx(ctx, q, plan.OrgID, []uuid.UUID{*plan.GiftVariantID}, "gift_variant_id"); err != nil {
 			return err
-		}
-		known := make(map[uuid.UUID]bool, len(rows))
-		for _, r := range rows {
-			known[r.ID] = true
-		}
-		for _, id := range check {
-			if !known[id] {
-				return invalidPlan("variant_ids")
-			}
 		}
 	}
 	seen := map[uuid.UUID]bool{}
@@ -245,6 +240,28 @@ func (s *Service) writePlanItemsTx(ctx context.Context, q *gen.Queries, plan gen
 		seen[id] = true
 		if err := q.InsertShopSubscriptionPlanItem(ctx, plan.ID, id, int32(i)); err != nil { //nolint:gosec // a list of at most a few hundred
 			return err
+		}
+	}
+	return nil
+}
+
+// checkOrgVariantsTx refuses (invalid_plan naming field) any id that is not a
+// variant of this organization's shop.
+func checkOrgVariantsTx(ctx context.Context, q *gen.Queries, orgID uuid.UUID, ids []uuid.UUID, field string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := q.ReadShopVariantsForCheckout(ctx, orgID, ids)
+	if err != nil {
+		return err
+	}
+	known := make(map[uuid.UUID]bool, len(rows))
+	for _, r := range rows {
+		known[r.ID] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			return invalidPlan(field)
 		}
 	}
 	return nil

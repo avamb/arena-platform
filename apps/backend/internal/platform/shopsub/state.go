@@ -384,6 +384,18 @@ type ResumeRequest struct {
 	PaymentChoice   string
 	// PayNow creates a cycle due at once ("pay now", buyer with a code only).
 	PayNow bool
+	// KeepConsent is an operator's resume on the subscriber's word (spec 73
+	// §9): Consent and AgeConfirmedMin are ignored, the subscriber's stored
+	// agreement, age confirmation and anchor day stay untouched, and the
+	// resume is refused (ErrResumeBuyerMustResume) unless the plan's current
+	// terms version and age rule are still what they agreed to. The caller
+	// checks the amount (ConsentMatches).
+	KeepConsent bool
+	// ConsentMatches: the caller found the stored consent fingerprint equal
+	// to the one of the current terms, amount and day (KeepConsent only).
+	ConsentMatches bool
+	// Reason is the operator's reason, written to the resumed entry.
+	Reason string
 	// ReturnURL is where a new card's page or the payment link sends the
 	// buyer back (already checked by the caller against the allowed
 	// origins); "" uses the starter's default.
