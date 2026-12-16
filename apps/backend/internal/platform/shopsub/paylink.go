@@ -152,8 +152,11 @@ type Options struct {
 	Links LinkStarter
 	// Vault seals saved cards; nil switches the token mode off (every
 	// subscription is paid by link).
-	Vault  *CardVault
-	Logger *slog.Logger
+	Vault *CardVault
+	// Modules reads a card charge back from the provider before an operator
+	// credits a late payment (ResolveLateCharge); nil refuses every credit.
+	Modules TokenModules
+	Logger  *slog.Logger
 	// Now is the clock (tests); nil is time.Now.
 	Now func() time.Time
 }

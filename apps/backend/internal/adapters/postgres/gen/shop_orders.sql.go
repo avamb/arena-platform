@@ -488,6 +488,26 @@ func (q *Queries) SetShopOrderReview(ctx context.Context, id uuid.UUID, reason s
 	return scanShopOrderRow(q.db.QueryRow(ctx, setShopOrderReview, id, reason, moneyTaken, nullIfEmptyJSON(meta)))
 }
 
+const reopenShopOrderForReview = `-- name: ReopenShopOrderForReview :one
+UPDATE shop_orders
+SET    status = 'manual_review',
+       review_reason = $2,
+       paid_at = COALESCE(paid_at, now()),
+       metadata = metadata || COALESCE($3::jsonb, '{}'::jsonb),
+       updated_at = now()
+WHERE  id = $1 AND status IN ('expired', 'cancelled')
+RETURNING ` + shopOrderColumns
+
+// ReopenShopOrderForReview parks a CLOSED order (expired or cancelled) in
+// manual_review because money arrived for it after all (spec 73 §5.5: a late
+// payment of a shop subscription attempt). paid_at is stamped (the money was
+// taken); stock is not touched: a closed order holds nothing and its goods
+// were never sold. pgx.ErrNoRows when the order is not expired or cancelled.
+// The caller holds the order's lock.
+func (q *Queries) ReopenShopOrderForReview(ctx context.Context, id uuid.UUID, reason string, meta json.RawMessage) (ShopOrderRow, error) {
+	return scanShopOrderRow(q.db.QueryRow(ctx, reopenShopOrderForReview, id, reason, nullIfEmptyJSON(meta)))
+}
+
 const setShopOrderRefunded = `-- name: SetShopOrderRefunded :one
 UPDATE shop_orders SET status = $2, refunded_minor = $3, updated_at = now()
 WHERE  id = $1
@@ -678,6 +698,7 @@ WITH due AS (
     WHERE  o.origin <> 'ticket_cart' AND o.status = 'pending_payment' AND o.expires_at <= now()
       AND  NOT EXISTS (SELECT 1 FROM payment_intents pi
                        WHERE pi.id = o.payment_intent_id AND pi.state IN ('processing', 'succeeded', 'manual_review'))
+      AND  NOT (o.origin = 'subscription' AND ` + ShopSubscriptionOrderAttemptLiveSQL + `)
     ORDER  BY o.expires_at
     LIMIT  $1
     FOR UPDATE SKIP LOCKED
@@ -690,7 +711,9 @@ RETURNING o.id, o.org_id`
 // ExpireShopOrders flips at most limit pending orders whose hold passed to
 // expired and returns them (id, org id). An order whose payment is still
 // processing (an asynchronous method on its way), already succeeded, or is
-// parked for review, is left for the webhook and the operator. The caller journals the releases in the same transaction.
+// parked for review, is left for the webhook and the operator. So is the
+// order of a shop subscription attempt that is not final yet (the same rule
+// as shopOrderHoldsStock: its goods stay held). The caller journals the releases in the same transaction.
 func (q *Queries) ExpireShopOrders(ctx context.Context, limit int32) ([][2]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, expireShopOrders, limit)
 	if err != nil {

@@ -523,8 +523,22 @@ type ShopVariantRow struct {
 // ShopHeldSQL is the quantity of variant v.id that pending orders hold. Every
 // availability decision goes through it so the checkout and the catalog can
 // never disagree.
+//
+// The order of a shop subscription attempt (origin 'subscription') also holds
+// its goods past expires_at while its attempt is not final: a token charge
+// whose answer is unknown, or a payment link still open or being closed
+// (spec 73 §5.4). Until the provider says how the attempt ended, the last
+// unit must not go to another buyer. expireShopOrders uses the same rule.
 const shopOrderHoldsStock = `((o.origin = 'ticket_cart' AND o.status IN ('pending_payment', 'manual_review'))
-    OR (o.origin <> 'ticket_cart' AND o.status = 'pending_payment' AND o.expires_at > now()))`
+    OR (o.origin <> 'ticket_cart' AND o.status = 'pending_payment' AND o.expires_at > now())
+    OR (o.origin = 'subscription' AND o.status = 'pending_payment' AND ` + ShopSubscriptionOrderAttemptLiveSQL + `))`
+
+// ShopSubscriptionOrderAttemptLiveSQL is true for a shop order (alias o) whose
+// subscription attempt is not final yet: the attempt states that keep the
+// order's goods held whatever its expires_at says (spec 73 §5.4).
+const ShopSubscriptionOrderAttemptLiveSQL = `EXISTS (SELECT 1 FROM shop_subscription_charges sc
+         WHERE sc.shop_order_id = o.id
+           AND sc.state IN ('prepared','dispatched','unknown','link_creating','link_open','link_revoking'))`
 
 const ShopHeldSQL = `COALESCE((SELECT sum(oi.qty) FROM shop_order_items oi
                  JOIN shop_orders o ON o.id = oi.order_id

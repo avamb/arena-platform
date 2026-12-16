@@ -321,7 +321,7 @@ func strOf(m map[string]any, k string) string { s, _ := scalarValue(m[k]); retur
 func (a *Adapter) ChargeToken(ctx context.Context, req payments.TokenChargeRequest) (payments.TokenChargeResult, error) {
 	params, err := a.tokenChargeParams(req)
 	if err != nil {
-		return payments.TokenChargeResult{}, fmt.Errorf("%w: %s", payments.ErrTokenChargeNotSent, err.Error())
+		return payments.TokenChargeResult{}, fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, err)
 	}
 	if !req.NotAfter.IsZero() {
 		if !a.now().Before(req.NotAfter) {
@@ -348,25 +348,25 @@ func (a *Adapter) ChargeToken(ctx context.Context, req payments.TokenChargeReque
 // with a token), inst (one payment), expire (no page).
 func (a *Adapter) tokenChargeParams(req payments.TokenChargeRequest) (map[string]any, error) {
 	if err := a.requireCredentials("ChargeToken"); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", payments.ErrTokenChargeMerchantConfig, err)
 	}
 	ref, err := checkOrderRef("ChargeToken", req.OrderRef)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(req.Token.Reveal()) == "" {
-		return nil, errors.New("allpay: ChargeToken: the card token is empty")
+		return nil, fmt.Errorf("%w: allpay: ChargeToken: the card token is empty", payments.ErrTokenChargeCardUnusable)
 	}
 	if req.Amount <= 0 {
 		return nil, fmt.Errorf("allpay: ChargeToken: amount %d is not positive", req.Amount)
 	}
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
 	if !billingCurrencies[currency] {
-		return nil, fmt.Errorf("%w (asked for %q)", ErrUnsupportedCurrency, currency)
+		return nil, fmt.Errorf("%w: %w (asked for %q)", payments.ErrTokenChargeMerchantConfig, ErrUnsupportedCurrency, currency)
 	}
 	vat, err := a.vatCode()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", payments.ErrTokenChargeMerchantConfig, err)
 	}
 	name := strings.TrimSpace(req.ProductName)
 	if name == "" {

@@ -7,10 +7,9 @@ package shopsub
 // order and then, for an intent without a checkout session, asks the shop to
 // follow. An intent of a subscription attempt is handed here first: the
 // subscription core decides; FulfillPaidOrderTx is never called directly by
-// the webhook for origin 'subscription' (spec 73 §5.5). In this stage only
-// link attempts exist (the first payment and any payment link); a token
-// attempt is settled by stage S4 and is refused here, so its webhook is
-// redelivered rather than applied by the wrong rules.
+// the webhook for origin 'subscription' (spec 73 §5.5). A link attempt (the
+// first payment and any payment link) is settled here; a token attempt is
+// handed to the charge path's settlement (settle.go, stage S4).
 //
 // Lock order (spec 73 §5.1): the payment intent (already locked by the
 // webhook's state change) → the subscription → the cycle → the attempt →
@@ -19,7 +18,6 @@ package shopsub
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,11 +33,6 @@ type ShopSettler interface {
 	MarkPaymentFailedTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID) (handled bool, err error)
 	MarkPaymentReviewTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID, meta map[string]any) (handled bool, err error)
 }
-
-// ErrTokenChargeSettlement: a token attempt's payment event arrived before
-// stage S4 can settle it. The webhook answers 500 and the provider
-// redelivers; nothing is applied by the link rules.
-var ErrTokenChargeSettlement = fmt.Errorf("shopsub: token attempts are settled by the charge path, not by the link rules")
 
 // liveLinkState tells whether a link attempt can still be paid.
 func liveLinkState(state string) bool {
@@ -94,7 +87,7 @@ func ApplyLinkPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi 
 		return true, fmt.Errorf("shopsub: the shop is not wired, the payment of attempt %s cannot be applied", ref.ChargeID)
 	}
 	if ref.Kind != ChargeLink {
-		return true, ErrTokenChargeSettlement
+		return true, applyTokenPaymentTx(ctx, tx, settler, pi, ref, meta)
 	}
 	switch pi.State {
 	case "succeeded", "failed", "manual_review":
@@ -119,6 +112,17 @@ func ApplyLinkPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi 
 	case "succeeded":
 		if !LinkSuccessApplies(charge, cycle, sub) {
 			return true, lateLinkPaymentTx(ctx, tx, settler, pi, sub, cycle, charge, meta)
+		}
+		// An order cancelled under its live link (an operator's cancel, which
+		// the shop now refuses for a subscription order, or a row from before
+		// that rule) is never paid silently: the money goes to the operator
+		// like any late payment (spec 73 §5.5).
+		order, err := q.GetShopOrder(ctx, charge.ShopOrderID, sub.OrgID)
+		if err != nil {
+			return true, err
+		}
+		if order.Status == shop.StatusCancelled {
+			return true, lateChargeTx(ctx, tx, sub, cycle, charge, meta, "order_cancelled")
 		}
 		return true, linkPaidTx(ctx, tx, settler, pi, sub, cycle, charge, configID, meta)
 	case "manual_review":
@@ -219,51 +223,14 @@ func linkPaidTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.Paym
 	return nil
 }
 
-// lateLinkPaymentTx records money that arrived for an attempt that may no
-// longer be paid (closed, or the subscription moved on): the order is parked
-// for an operator, nothing ships, the subscription does not move (spec 73
-// §5.5). Stage S4 replaces the parking with ReopenShopOrderForReview and the
-// operator's decision (ResolveLateCharge).
-func lateLinkPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.PaymentIntentRow, sub gen.ShopSubscriptionRow,
+// lateLinkPaymentTx records money that arrived for a link attempt that may
+// no longer be paid (closed, or the subscription moved on): the order is
+// parked for an operator as subscription_late_charge (lateChargeTx), nothing
+// ships, the subscription does not move, and the operator decides with
+// ResolveLateCharge (spec 73 §5.5).
+func lateLinkPaymentTx(ctx context.Context, tx pgx.Tx, _ ShopSettler, _ gen.PaymentIntentRow, sub gen.ShopSubscriptionRow,
 	cycle gen.ShopSubscriptionCycleRow, charge gen.ShopSubscriptionChargeRow, meta map[string]any) error {
-	q := gen.New(tx)
-	system := Actor{Type: ActorSystem}
-	slog.Default().Error("SHOP SUBSCRIPTION LATE PAYMENT: a link attempt was paid after it could no longer pay its cycle; parked for an operator",
-		slog.String("charge_id", charge.ID.String()), slog.String("charge_state", charge.State),
-		slog.String("cycle_state", cycle.State), slog.String("subscription_status", sub.Status))
-	if meta == nil {
-		meta = map[string]any{}
-	}
-	meta["subscription_late_charge"] = true
-	if _, err := settler.MarkPaymentReviewTx(ctx, tx, pi.ID, meta); err != nil {
-		return err
-	}
-	if charge.State != ChargeLateSuccess && charge.State != ChargeSucceeded {
-		if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeLateSuccess, true); err != nil {
-			return fmt.Errorf("shopsub: mark attempt %s late: %w", charge.ID, err)
-		}
-	}
-	// The cycle goes to review only when no OTHER attempt is live on it: a
-	// late payment of a closed attempt leaves a newer live attempt and its
-	// cycle alone; the operator finds it by the late_success attempt and the
-	// journal entry.
-	otherLive := false
-	live, err := q.GetLiveShopSubscriptionChargeOfCycleForUpdate(ctx, cycle.ID)
-	switch {
-	case err == nil:
-		otherLive = live.ID != charge.ID
-	case !isNoRows(err):
-		return err
-	}
-	if !otherLive {
-		if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
-			return err
-		}
-	}
-	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeReview, Actor: system, Data: map[string]any{
-		"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "reason": "subscription_late_charge",
-		"charge_state": charge.State, "cycle_left_alone": otherLive,
-	}})
+	return lateChargeTx(ctx, tx, sub, cycle, charge, meta, "link_"+charge.State)
 }
 
 // linkFailedTx closes a link attempt whose payment failed for good: the

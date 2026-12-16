@@ -72,6 +72,11 @@ var cycleTransitions = []CycleTransition{
 	{From: CycleScheduled, To: CycleBlocked},
 	{From: CycleDunning, To: CycleBlocked},
 	{From: CycleCharging, To: CycleBlocked, OnlyReason: BlockMerchantConfig},
+	// A prepared or permitted attempt closed by arena before anything reached
+	// the provider (spec 73 §5.3, S4 review): the saved card is no longer
+	// usable (no_card), or the cycle goes back to be charged again.
+	{From: CycleCharging, To: CycleBlocked, OnlyReason: BlockNoCard},
+	{From: CycleCharging, To: CycleScheduled},
 	{From: CycleBlocked, To: CycleScheduled},
 	{From: CycleBlocked, To: CycleDunning},
 	{From: CycleBlocked, To: CycleSkipped, OnlyReason: BlockOutOfStock},
