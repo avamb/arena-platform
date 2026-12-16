@@ -16,7 +16,13 @@ package shopsub
 //     dispatch.go), at most PerOrgCharges per organization per run;
 //  4. token attempts whose outcome is unknown, and closed ones still watched
 //     for a late "paid", are read back (reconcile.go);
-//  5. links, retries, pauses and token removal — stage S5.
+//  5. links, retries, pauses and token removal (stage S5): payment links
+//     whose time is over or whose closing was asked for are closed
+//     (paylink_revoke.go), blocked months are tried again or end
+//     (stock.go), unpaid months get their retry, their link or the pause
+//     (dunning.go), the saved cards of stopped subscriptions are removed
+//     (token_cleanup.go) and the operator is told what needs a person
+//     (alerts.go).
 //
 // The selections read ids with short statements and no locks; each row is
 // then handled in its own transaction in the lock order of spec 73 §5.1, so
@@ -34,6 +40,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
 )
 
 // JobCycleSweep is the worker job type.
@@ -104,8 +111,11 @@ type SweepOptions struct {
 	Batch           int32
 	Interval        time.Duration
 	Scheduler       SweepScheduler
-	Logger          *slog.Logger
-	Now             func() time.Time
+	// Alerts tells the operator about money that needs a person (alerts.go);
+	// nil sends nothing.
+	Alerts opsalert.Notifier
+	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 // Sweeper runs the cycle sweep.
@@ -146,6 +156,12 @@ type SweepStats struct {
 	Blocked       int
 	Dispatched    int
 	Reconciled    int
+	Retried       int
+	LinksClosed   int
+	Unblocked     int
+	Unpaid        int
+	CardsDeleted  int
+	Alerts        int
 	Failed        int
 }
 
@@ -164,7 +180,9 @@ func NewSweepHandler(w *Sweeper) func(ctx context.Context, payload []byte) error
 		}
 		w.o.Logger.Info("shop subscription cycle sweep complete",
 			"cycles_created", st.CyclesCreated, "prepared", st.Prepared, "blocked", st.Blocked,
-			"dispatched", st.Dispatched, "reconciled", st.Reconciled, "failed", st.Failed)
+			"dispatched", st.Dispatched, "reconciled", st.Reconciled, "retried", st.Retried,
+			"links_closed", st.LinksClosed, "unblocked", st.Unblocked, "unpaid", st.Unpaid,
+			"cards_deleted", st.CardsDeleted, "alerts", st.Alerts, "failed", st.Failed)
 		return nil
 	}
 }
@@ -205,6 +223,20 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 		}
 	}
 
+	// 5a. Payment links that must close free their months' slots first; then
+	// the blocked months and the unpaid ones take their next step (a retry
+	// charge counts against the organization's cap of this run).
+	if err := w.runLinkClosing(ctx, &st); err != nil {
+		return st, err
+	}
+	if err := w.runBlocked(ctx, &st); err != nil {
+		return st, err
+	}
+	charged := map[uuid.UUID]int32{}
+	if err := w.runDunning(ctx, &st, charged); err != nil {
+		return st, err
+	}
+
 	// 3. Attempts left prepared by a stopped worker, then the due cycles.
 	// Without the card key no saved card can be opened: nothing is charged
 	// (and nothing is blocked for it, the buyer is not at fault); the
@@ -228,6 +260,11 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 			return st, err
 		}
 		for _, d := range due {
+			// The cap of spec 73 §4.1 counts the retries of this run too.
+			if charged[d.OrgID] >= w.o.PerOrgCharges {
+				continue
+			}
+			charged[d.OrgID]++
 			outcome, err := w.chargeCycle(ctx, d)
 			if err != nil {
 				st.Failed++
@@ -262,6 +299,14 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 			}
 			st.Reconciled++
 		}
+	}
+
+	// 5b. Saved cards of stopped subscriptions, then the operator's alerts.
+	if err := w.runTokenCleanup(ctx, &st); err != nil {
+		return st, err
+	}
+	if err := w.runAlerts(ctx, &st); err != nil {
+		return st, err
 	}
 	return st, nil
 }

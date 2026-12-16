@@ -100,6 +100,11 @@ var cycleTransitions = []CycleTransition{
 	{From: CycleBlocked, To: CycleCancelled},
 	{From: CycleSkipped, To: CycleCancelled},
 	{From: CycleCharging, To: CycleCancelled},
+	// A cycle whose payment link was closed after the subscription was
+	// cancelled or paused (spec 73 §6.1 step 6, §6.2; stage S5): the link's
+	// closing is confirmed by the provider only after the stop, so the cycle
+	// leaves link_open then.
+	{From: CycleLinkOpen, To: CycleCancelled},
 }
 
 // CycleTransitions returns a copy of the cycle table (tests, documentation).

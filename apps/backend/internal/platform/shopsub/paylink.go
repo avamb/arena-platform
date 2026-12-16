@@ -156,7 +156,13 @@ type Options struct {
 	// Modules reads a card charge back from the provider before an operator
 	// credits a late payment (ResolveLateCharge); nil refuses every credit.
 	Modules TokenModules
-	Logger  *slog.Logger
+	// WebhookURL is the per-configuration callback a capture page reports
+	// the saved card to (StartCardCapture); nil sends none.
+	WebhookURL func(configID uuid.UUID) string
+	// CardCaptureTTL is how long a capture page stays open (0:
+	// DefaultCardCaptureTTL).
+	CardCaptureTTL time.Duration
+	Logger         *slog.Logger
 	// Now is the clock (tests); nil is time.Now.
 	Now func() time.Time
 }
@@ -321,10 +327,10 @@ func (s *Service) reserveLinkSlotTx(ctx context.Context, tx pgx.Tx, sub gen.Shop
 			return linkSlot{}, err
 		}
 		if linkExpired(slot.order, s.o.Now()) {
-			// TODO(spec 73 S5, §6.1 step 5): closing an expired link (paymentstatus,
-			// link_closed, order closed, cycle dunning/unpaid) belongs to the
-			// dunning sweep of stage S5. Until it runs the slot stays taken and
-			// its dead page is never returned.
+			// Closing an expired link (the provider confirms, link_closed,
+			// order closed, cycle dunning/unpaid; spec 73 §6.1 step 5) is the
+			// sweep's (paylink_revoke.go). Until it ran the slot stays taken
+			// and its dead page is never returned.
 			e := *ErrPaymentLinkExpired
 			e.Details = map[string]any{"charge_id": live.ID.String()}
 			return linkSlot{}, &e

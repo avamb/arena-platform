@@ -29,6 +29,8 @@ var specCycleTable = []CycleTransition{
 	{CycleReview, CycleUnpaid, ""}, {CycleReview, CycleCancelled, ""},
 	{CycleScheduled, CycleCancelled, ""}, {CycleDunning, CycleCancelled, ""}, {CycleBlocked, CycleCancelled, ""}, {CycleSkipped, CycleCancelled, ""},
 	{CycleCharging, CycleCancelled, ""},
+	// S5: a link closed after the subscription was cancelled or paused.
+	{CycleLinkOpen, CycleCancelled, ""},
 }
 
 func TestCycleTransitions_TableIsComplete(t *testing.T) {
