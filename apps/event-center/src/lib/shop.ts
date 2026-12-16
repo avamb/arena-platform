@@ -583,8 +583,8 @@ export function canResolveShopOrder(status: string, allowed: boolean): boolean {
 }
 
 /** The review reasons the card knows how to explain; anything else falls back to the general text. */
-export function reviewReasonOf(reason: string | null | undefined): "late_payment_no_stock" | "payment_unconfirmed" | null {
-  return reason === "late_payment_no_stock" || reason === "payment_unconfirmed" ? reason : null;
+export function reviewReasonOf(reason: string | null | undefined): "late_payment_no_stock" | "payment_unconfirmed" | "promo_code_taken" | null {
+  return reason === "late_payment_no_stock" || reason === "payment_unconfirmed" || reason === "promo_code_taken" ? reason : null;
 }
 
 /** What can still go back to the buyer, minor units. */

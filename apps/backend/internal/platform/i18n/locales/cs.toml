@@ -287,6 +287,9 @@ other = "💰 Zaplaceno: <b>{{.Amount}}</b>"
 ["salesnotify.shop.review_body"]
 other = "Platba za objednávku {{.Number}} dorazila po skončení rezervace a zboží už nebylo volné. Zkontrolujte objednávku v event centru."
 
+["salesnotify.shop.review_promo_body"]
+other = "Platba za objednávku {{.Number}} dorazila po skončení rezervace a její jednorázový slevový kód mezitím použila jiná objednávka. Rozhodněte v centru akcí: vydat za zaplacenou cenu, nebo vrátit peníze."
+
 ["salesnotify.shop.review_unconfirmed_amount"]
 other = "⏳ Platba zatím není potvrzena: <b>{{.Amount}}</b>"
 
@@ -298,6 +301,9 @@ other = "Kontrolujeme vaši platbu a napíšeme vám."
 
 ["shop.public.review_late_payment_no_stock"]
 other = "Vaše platba dorazila. Ověřujeme dostupnost zboží a napíšeme vám."
+
+["shop.public.review_promo_code_taken"]
+other = "Vaše platba dorazila. Slevový kód této objednávky mezitím použila jiná objednávka, proto vaši objednávku ověřujeme a napíšeme vám."
 
 # --- salesnotify.shop.courier_*: the plain courier text of an order card ---
 ["salesnotify.shop.courier_order"]

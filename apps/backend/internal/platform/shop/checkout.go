@@ -56,7 +56,8 @@ type CheckoutInput struct {
 	// shop has an age gate.
 	AgeConfirmed bool
 	// PromoCode is the personal "Refer a friend" code the buyer typed (spec 52
-	// section 3.5), "" for none. The shop takes no other promo codes.
+	// section 3.5) or a one-time code of a promo batch (promo_batch.go), ""
+	// for none. The shop takes no ticket promo codes.
 	PromoCode string
 	// ExpectedSubtotalMinor is the sum of products the buyer confirmed.
 	ExpectedSubtotalMinor *int64
@@ -465,15 +466,29 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		}
 		var discount int64
 		var promoID *uuid.UUID
+		var batchCodeID *uuid.UUID
 		if in.PromoCode != "" {
+			// A personal "Refer a friend" code first, then a one-time code of
+			// a promo batch (promo_batch.go); one code per order either way.
 			promo, refusal, err := referral.CheckShopPromo(ctx, q, in.OrgID, in.PromoCode, subtotal, in.Buyer.Email, in.Buyer.Phone, now)
 			if err != nil {
 				return err
 			}
-			if refusal != "" {
+			switch {
+			case refusal == "":
+				discount, promoID = promo.Discount, &promo.PromoCodeID
+			case refusal == referral.ShopPromoNotApplicable && in.topUp == nil:
+				bp, batchRefusal, err := checkBatchPromoTx(ctx, tx, in.OrgID, in.PromoCode, subtotal)
+				if err != nil {
+					return err
+				}
+				if batchRefusal != "" {
+					return promoRefusal(batchRefusal)
+				}
+				discount, batchCodeID = bp.Discount, &bp.CodeID
+			default:
 				return promoRefusal(refusal)
 			}
-			discount, promoID = promo.Discount, &promo.PromoCodeID
 		}
 		if shippingFee > math.MaxInt64-(subtotal-discount) {
 			return invalid("shop.invalid_items", "The cart total is too large.")
@@ -515,6 +530,11 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		if err := q.JournalShopOrderHold(ctx, o.ID, o.OrgID, MoveReserve); err != nil {
 			return err
 		}
+		if batchCodeID != nil {
+			if err := reserveBatchPromoTx(ctx, tx, *batchCodeID, o.ID, o.OrgID); err != nil {
+				return err
+			}
+		}
 		placed = PlacedOrder{Order: o, Items: lines}
 		if total == 0 {
 			paid, err := s.markPaidTx(ctx, tx, q, o, map[string]any{"free_order": true})
@@ -542,6 +562,10 @@ func promoRefusal(code string) *Error {
 		msg = "this promo code is not active any more"
 	case referral.ShopPromoExhausted:
 		msg = "this promo code has been used up"
+	case PromoCodeUsedUp:
+		msg = "this promo code has already been used"
+	case PromoCodeInUse:
+		msg = "an order waiting for its payment holds this promo code, finish that payment or try again after it expires"
 	}
 	return newErr(http.StatusUnprocessableEntity, code, msg)
 }

@@ -286,6 +286,9 @@ export type ShopSaleCreate = S["ShopSaleCreate"];
 export type ShopSalePatch = S["ShopSalePatch"];
 export type ShopSalesList = S["ShopSalesList"];
 export type ShopSalePreview = S["ShopSalePreview"];
+export type ShopPromoBatch = S["ShopPromoBatch"];
+export type ShopPromoBatchCreate = S["ShopPromoBatchCreate"];
+export type ShopPromoBatchList = S["ShopPromoBatchList"];
 export type ShopSettingsUpdateRequest = S["ShopSettingsUpdateRequest"];
 export type ShopImage = S["ShopImage"];
 export type ShopVariant = S["ShopVariant"];
@@ -296,7 +299,7 @@ export type ShopProductCreateRequest = S["ShopProductCreateRequest"];
 export type ShopProductPatchRequest = S["ShopProductPatchRequest"];
 export type ShopOrderItem = S["ShopOrderItem"];
 /** Why an order waits in "needs a check" (the backend sends it with the order; the generated client may not carry it yet). */
-export type ShopOrderReviewReason = "late_payment_no_stock" | "payment_unconfirmed";
+export type ShopOrderReviewReason = "late_payment_no_stock" | "payment_unconfirmed" | "promo_code_taken";
 export type ShopOrder = S["ShopOrder"] & { review_reason?: ShopOrderReviewReason | string | null };
 /** The operator's decision on an order in "needs a check". */
 export type ShopOrderResolveAction = "fulfil" | "refund_and_cancel";

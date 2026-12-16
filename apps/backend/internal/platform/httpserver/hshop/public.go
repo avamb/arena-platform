@@ -43,6 +43,11 @@ type publicSettingsJSON struct {
 	// percent, only while the programme is active. The checkout previews the
 	// discount with it; the order is priced by the server.
 	ReferralFriendDiscountPct int `json:"referral_friend_discount_pct,omitempty"`
+	// PromoCodesActive is true while the shop has a batch of one-time promo
+	// codes that applies now and still has a free code: the checkout then
+	// shows its promo-code field. The percent is not published (batches
+	// differ); the server prices the order.
+	PromoCodesActive bool `json:"promo_codes_active"`
 	// WhiteLabel is true when the organization has white label today: the
 	// storefront hides its "on the Arena Sold Out platform" footer.
 	WhiteLabel bool `json:"white_label"`
@@ -118,7 +123,8 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 			ContactEmail: st.ContactEmail, MaxLineQty: st.MaxLineQty, CaptchaSiteKey: h.captchaSiteKey(),
 			ShopName:       optStr(st.ShopName),
 			ReferralActive: referralActive, ReferralFriendDiscountPct: referralPct,
-			WhiteLabel: h.whiteLabel(r.Context(), sf.Org.ID),
+			PromoCodesActive: h.o.Service.PromoCodesActive(r.Context(), sf.Org.ID),
+			WhiteLabel:       h.whiteLabel(r.Context(), sf.Org.ID),
 		},
 		"products":             products,
 		"pages":                links,
@@ -316,8 +322,15 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 	for _, it := range b.Items {
 		in.Items = append(in.Items, shop.CheckoutItem{VariantID: it.VariantID, Qty: it.Qty})
 	}
+	promoKey := checkoutShopKey(chi.URLParam(r, "org_slug")) + "|" + h.clientKey(r)
+	if b.PromoCode != "" && h.promoAttemptsLimited(w, r, promoKey) {
+		return
+	}
 	placed, err := h.o.Service.PlaceOrder(ctx, in)
 	if err != nil {
+		if se, ok := shop.AsError(err); ok && b.PromoCode != "" && strings.HasPrefix(se.Code, "promo.") {
+			h.promoFailed(promoKey)
+		}
 		h.fail(w, r, "checkout", err)
 		return
 	}

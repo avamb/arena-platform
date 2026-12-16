@@ -33,6 +33,11 @@ export function ShopNav({ orgId }: { orgId: string }) {
         </Link>
       )}
       {!ordersOnly && (
+        <Link to="/o/$orgId/shop/promo-codes" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-promo">
+          {t("shop.promo.title")}
+        </Link>
+      )}
+      {!ordersOnly && (
         <Link to="/o/$orgId/shop/settings" params={{ orgId }} className="tab" activeProps={active} data-testid="shop-nav-settings">
           {t("shop.nav.settings")}
         </Link>

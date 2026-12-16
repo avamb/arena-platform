@@ -16417,6 +16417,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/promo-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List promo code batches for goods
+         * @description Lists the organization's batches of one-time promo codes for goods with used, reserved and unused counts. Requires shop.read and the connected shop module.
+         */
+        get: operations["listShopPromoBatches"];
+        put?: never;
+        /**
+         * Generate a batch of promo codes for goods
+         * @description Generates up to 5000 one-time codes of 12 random characters. A buyer types a code in the shop checkout's `promo_code` field. Requires shop.manage and the connected shop module.
+         */
+        post: operations["createShopPromoBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate a promo code batch
+         * @description Switches the batch off, so none of its codes applies to a new order. An order that already holds a code keeps its discount. Deactivating twice changes nothing. Requires shop.manage and the connected shop module.
+         */
+        post: operations["deactivateShopPromoBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/codes.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the codes of a promo code batch as CSV
+         * @description One row per code, in code order, with its state (unused, reserved or
+         *     used), the number of the paid order that used it and when, in the
+         *     shop's time zone. The file uses the platform CSV rules (UTF-8 with a
+         *     BOM, `;` separator, spreadsheet-formula protection). Requires
+         *     `shop.manage`, not only `shop.read`, because the codes are money.
+         */
+        get: operations["getShopPromoBatchCodesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/sales.csv": {
         parameters: {
             query?: never;
@@ -16772,7 +16840,10 @@ export interface paths {
          *     yet: it answers 409 `shop.order_not_resolvable` and follows its payment instead
          *     (settle the payment intent as `succeeded` or `failed`). An order that is not in
          *     `manual_review` answers 409 `shop.order_not_in_review`, except for a repeat of
-         *     the call that settled it. From the web event center the request needs a fresh
+         *     the call that settled it. An order parked as `promo_code_taken` (a late payment
+         *     whose one-time promo code another order took meanwhile) is decided the same way:
+         *     `fulfil` pays it at the price the buyer paid, discount included, and
+         *     `refund_and_cancel` returns the money. From the web event center the request needs a fresh
          *     password confirmation (`X-Step-Up-Token`).
          *
          *     The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
@@ -45629,7 +45700,7 @@ export interface components {
             number: number;
             /** @description `pending_payment`, `paid`, `shipped`, `cancelled`, `expired`, `refunded`, `partially_refunded` or `manual_review` (parked for a person; `review_reason` says why). */
             status: string;
-            /** @description Why a `manual_review` order waits, null otherwise. `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`). */
+            /** @description Why a `manual_review` order waits, null otherwise. `promo_code_taken`: the money was taken after the hold ended, and the order's one-time promo code had been held or used by another order by then (`paid_at` is set, nothing was taken off the shelf; settle it with `POST .../resolve`: `fulfil` keeps the discount the buyer paid, `refund_and_cancel` returns the money). `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`). */
             review_reason?: string | null;
             /** @description `web` (the storefront) or `shopify` (imported). */
             source: string;
@@ -46114,7 +46185,7 @@ export interface components {
             /** @description Why, up to 2000 characters. */
             reason?: string;
         };
-        /** @description The operator's decision on an order parked as `late_payment_no_stock`. */
+        /** @description The operator's decision on an order parked as `late_payment_no_stock` or `promo_code_taken`. */
         ShopResolveRequest: {
             /** @description `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success. */
             action: string;
@@ -46219,6 +46290,8 @@ export interface components {
              * @description The programme's discount for a friend, in percent, present only while `referral_active` is true. The checkout page previews the discount a friend's code takes off the goods (that percent of the goods total, delivery excluded, rounded down in minor units); the payment page shows the final amount and the server decides.
              */
             referral_friend_discount_pct?: number;
+            /** @description True while the shop has a batch of one-time promo codes for goods that applies now and still has a free code; the checkout then offers a promo-code field. The percent is not published because batches differ; the server prices the order. An older server leaves it out, read that as false. */
+            promo_codes_active?: boolean;
             /** @description True when the organization has white label today; the storefront then hides its "on the Arena Sold Out platform" footer. */
             white_label?: boolean;
         };
@@ -46401,7 +46474,7 @@ export interface components {
             age_confirmed?: boolean;
             /** @description The Cloudflare Turnstile response the widget produced; required while the catalog settings publish a `captcha_site_key` (422 `shop.captcha_required` without it, 422 `shop.captcha_failed` when the test did not pass). */
             captcha_token?: string;
-            /** @description A friend's personal code of the shop's "Refer a friend" programme (any letter case, up to 64 characters). The discount is the programme's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active` or `promo.exhausted`; leave it out for no code. */
+            /** @description A friend's personal code of the shop's "Refer a friend" programme, or a one-time promo code of a batch the shop generated (any letter case, spaces and dashes ignored in a one-time code, up to 64 characters). One code per order. The discount is the code's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used` (a one-time code already paid an order) or `promo.in_use` (an order waiting for its payment holds it); too many refused codes from one address answer 429 `promo.too_many_attempts`. Leave it out for no code. */
             promo_code?: string;
         };
         /** @description A selected product or priced variant in a sale. */
@@ -46558,6 +46631,100 @@ export interface components {
              */
             server_now: string;
         };
+        /** @description A new batch of one-time promo codes for goods. Each code takes `discount_pct` percent off the goods subtotal of one shop order (never the delivery fee, never tickets) and pays at most one order. */
+        ShopPromoBatchCreate: {
+            /** @description Batch name for the organizer, 1 to 200 characters. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Percent off the goods subtotal, rounded down in minor units.
+             */
+            discount_pct: number;
+            /**
+             * Format: int32
+             * @description How many codes to generate.
+             */
+            count: number;
+            /**
+             * Format: date-time
+             * @description First instant the codes apply; null or absent means at once.
+             */
+            valid_from?: string | null;
+            /**
+             * Format: date-time
+             * @description First instant the codes no longer apply; null or absent means no end. It must be in the future and after `valid_from`.
+             */
+            valid_until?: string | null;
+        };
+        /** @description A batch of one-time promo codes for goods with its code counts. A code is reserved while an order waiting for payment holds it, free again when that order expires or is cancelled unpaid, and used once the order is paid. A refund does not give a code back. */
+        ShopPromoBatch: {
+            /**
+             * Format: uuid
+             * @description Batch identifier.
+             */
+            id: string;
+            /** @description Batch name for the organizer. */
+            name: string;
+            /**
+             * Format: int32
+             * @description Percent off the goods subtotal.
+             */
+            discount_pct: number;
+            /**
+             * Format: int32
+             * @description How many codes the batch holds.
+             */
+            code_count: number;
+            /**
+             * Format: date-time
+             * @description First instant the codes apply, or null.
+             */
+            valid_from: string | null;
+            /**
+             * Format: date-time
+             * @description First instant the codes no longer apply, or null.
+             */
+            valid_until: string | null;
+            /** @description Stored status, `active` or `deactivated`. */
+            status: string;
+            /** @description Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`. */
+            effective_status: string;
+            /**
+             * Format: int32
+             * @description Codes that paid an order (paid, shipped, refunded or under review).
+             */
+            used_count: number;
+            /**
+             * Format: int32
+             * @description Codes held by an order that is waiting for its payment.
+             */
+            reserved_count: number;
+            /**
+             * Format: int32
+             * @description Codes no order holds or used.
+             */
+            unused_count: number;
+            /**
+             * Format: date-time
+             * @description When the batch was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the batch was deactivated, or null.
+             */
+            deactivated_at: string | null;
+        };
+        /** @description The organization's promo code batches, newest first. */
+        ShopPromoBatchList: {
+            /** @description Batches in the list. */
+            items: components["schemas"]["ShopPromoBatch"][];
+            /**
+             * Format: date-time
+             * @description Server time used to compute each effective status and count.
+             */
+            server_now: string;
+        };
         /** @description Price preview for one selected variant. */
         ShopSalePreviewLine: {
             /**
@@ -46694,9 +46861,9 @@ export interface components {
         ShopCheckoutStatus: {
             /** @description `shipping` when the order holds a physical product, `none` for digital products and services only. */
             delivery_kind: string;
-            /** @description `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` it is `paid`. */
+            /** @description `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` or `promo_code_taken` it is `paid`. */
             status: string;
-            /** @description `payment_unconfirmed` (the payment is being checked) or `late_payment_no_stock` (paid, the availability is being checked) while the order waits for a person; null otherwise. Clients word it from this code. */
+            /** @description `payment_unconfirmed` (the payment is being checked), `late_payment_no_stock` (paid, the availability is being checked) or `promo_code_taken` (paid, but the order's one-time promo code was used by another order meanwhile) while the order waits for a person; null otherwise. Clients word it from this code. */
             review_reason?: string | null;
             /** @description A ready sentence for the buyer that goes with `review_reason`, in the language the order was placed in (English when that has no catalog); null when there is no review. */
             review_message?: string | null;
@@ -102396,6 +102563,307 @@ export interface operations {
             };
         };
     };
+    listShopPromoBatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopPromoBatchList"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization or shop module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createShopPromoBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopPromoBatchCreate"];
+            };
+        };
+        responses: {
+            /** @description The created batch. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopPromoBatch"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization or shop module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the batch field named in details.field (shop.promo_batch_invalid), or the organization reached its cap of 20 active batches or 20000 codes in active batches (shop.promo_batch_limit, details.max_batches and details.max_codes); turn an old batch off first. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deactivateShopPromoBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Promo code batch identifier. */
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The batch after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopPromoBatch"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or batch is unavailable (shop.promo_batch_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopPromoBatchCodesCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Promo code batch identifier. */
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Promo code attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the required shop permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or batch is unavailable (shop.promo_batch_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getShopSalesCsv: {
         parameters: {
             query?: {
@@ -104265,7 +104733,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the friend's `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`). */
+            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -104274,7 +104742,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Too many requests from this address (`shop.rate_limited`); `Retry-After` says when to try again. */
+            /** @description Too many requests or orders from this address (`shop.rate_limited`), or too many refused promo codes (`promo.too_many_attempts`); `Retry-After` says when to try again. */
             429: {
                 headers: {
                     [name: string]: unknown;

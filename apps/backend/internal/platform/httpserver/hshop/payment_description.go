@@ -104,12 +104,14 @@ func localizeOr(b *i18n.Bundle, locale, key string, data map[string]any, fallbac
 var reviewMessageKey = map[string]string{
 	shop.ReviewPaymentUnconfirmed: "shop.public.review_payment_unconfirmed",
 	shop.ReviewLatePaymentNoStock: "shop.public.review_late_payment_no_stock",
+	shop.ReviewPromoCodeTaken:     "shop.public.review_promo_code_taken",
 }
 
 // reviewMessageFallback is the English line when the catalog cannot answer.
 var reviewMessageFallback = map[string]string{
 	shop.ReviewPaymentUnconfirmed: "We are checking your payment and will write to you.",
 	shop.ReviewLatePaymentNoStock: "Your payment arrived. We are checking the availability of your goods and will write to you.",
+	shop.ReviewPromoCodeTaken:     "Your payment arrived. The promo code of this order was used by another order in the meantime, so we are checking your order and will write to you.",
 }
 
 // reviewMessageFor is that line in the buyer's language (the locale the order

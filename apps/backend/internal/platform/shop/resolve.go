@@ -73,6 +73,13 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) (ResolveResult, 
 	}
 }
 
+// operatorResolvable: the parked orders an operator settles with Resolve. A
+// late payment whose goods were gone, and a late payment whose one-time promo
+// code another order took (fulfil then honours the discount the buyer paid).
+func operatorResolvable(o gen.ShopOrderRow) bool {
+	return reviewReasonIs(o, ReviewLatePaymentNoStock) || reviewReasonIs(o, ReviewPromoCodeTaken)
+}
+
 func notInReview(o gen.ShopOrderRow) *Error {
 	return newErr(http.StatusConflict, "shop.order_not_in_review",
 		"only an order parked in manual_review can be resolved; this one is "+o.Status)
@@ -110,7 +117,7 @@ func (s *Service) resolveFulfil(ctx context.Context, in ResolveInput, key string
 			}
 			return notInReview(o)
 		}
-		if !reviewReasonIs(o, ReviewLatePaymentNoStock) {
+		if !operatorResolvable(o) {
 			return notResolvable()
 		}
 		if err := requireNoRefundHold(ctx, q, o); err != nil {
@@ -162,11 +169,15 @@ func (s *Service) resolveRefund(ctx context.Context, in ResolveInput, key string
 	// An order that has left manual_review is passed on as it is: a repeat of
 	// the call finds its refund by the key, and anything else gets Refund's
 	// own refusal.
-	if o.Status == StatusManualReview && !reviewReasonIs(o, ReviewLatePaymentNoStock) {
+	if o.Status == StatusManualReview && !operatorResolvable(o) {
 		return ResolveResult{}, notResolvable()
 	}
+	reason := "Goods not available after the payment arrived"
+	if reviewReasonIs(o, ReviewPromoCodeTaken) {
+		reason = "The order's one-time promo code was used by another order"
+	}
 	input := RefundInput{
-		OrgID: in.OrgID, OrderID: in.OrderID, Reason: "Goods not available after the payment arrived",
+		OrgID: in.OrgID, OrderID: in.OrderID, Reason: reason,
 		RequestedBy: in.RequestedBy, IdempotencyKey: key,
 	}
 	if o.Origin == linkedOrderOrigin {

@@ -72,6 +72,15 @@ export function cleanPct(raw: unknown): number {
  * programme's percent of the goods total (delivery never), rounded down in minor units. A
  * preview only - the payment page shows the final amount, and the server decides.
  */
+/**
+ * The percent the checkout previews for a typed code: the friend's discount while only the "Refer a friend"
+ * programme takes codes. While the shop also has one-time promo codes, a typed code may be either kind with
+ * another percent, so nothing is previewed and the payment page shows the amount.
+ */
+export function previewDiscountPct(s: { referral_active?: boolean; referral_friend_discount_pct?: number; promo_codes_active?: boolean }): number {
+  return s.referral_active && !s.promo_codes_active ? s.referral_friend_discount_pct ?? 0 : 0;
+}
+
 export function referralDiscountMinor(subtotalMinor: number, pct: number, code: string): number {
   if (cleanPromo(code) === '' || !(subtotalMinor > 0) || !(pct > 0)) return 0;
   return Math.floor((subtotalMinor * Math.min(pct, 100)) / 100);
