@@ -98,3 +98,11 @@ func TestPromoDiscount_GoodsOnlyRoundedDown(t *testing.T) {
 		}
 	}
 }
+
+func TestNewPromoCodes_RefusesAnUnboundedCount(t *testing.T) {
+	for _, n := range []int{0, -1, MaxPromoBatchCodes + 1} {
+		if _, err := newPromoCodes(n); err == nil {
+			t.Errorf("newPromoCodes(%d) allocated; want a refusal", n)
+		}
+	}
+}

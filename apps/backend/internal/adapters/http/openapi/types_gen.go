@@ -23690,13 +23690,13 @@ type ShopCheckoutStatus struct {
 	// ReviewMessage A ready sentence for the buyer that goes with `review_reason`, in the language the order was placed in (English when that has no catalog); null when there is no review.
 	ReviewMessage *string `json:"review_message"`
 
-	// ReviewReason `payment_unconfirmed` (the payment is being checked) or `late_payment_no_stock` (paid, the availability is being checked) while the order waits for a person; null otherwise. Clients word it from this code.
+	// ReviewReason `payment_unconfirmed` (the payment is being checked), `late_payment_no_stock` (paid, the availability is being checked) or `promo_code_taken` (paid, but the order's one-time promo code was used by another order meanwhile) while the order waits for a person; null otherwise. Clients word it from this code.
 	ReviewReason *string `json:"review_reason"`
 
 	// ShippingFee Delivery fee, minor units.
 	ShippingFee int64 `json:"shipping_fee"`
 
-	// Status `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` it is `paid`.
+	// Status `pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` or `promo_code_taken` it is `paid`.
 	Status string `json:"status"`
 
 	// Subtotal Sum of the lines, minor units.
@@ -23843,7 +23843,7 @@ type ShopOrder struct {
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
 	RefundedMinor int64 `json:"refunded_minor"`
 
-	// ReviewReason Why a `manual_review` order waits, null otherwise. `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`).
+	// ReviewReason Why a `manual_review` order waits, null otherwise. `promo_code_taken`: the money was taken after the hold ended, and the order's one-time promo code had been held or used by another order by then (`paid_at` is set, nothing was taken off the shelf; settle it with `POST .../resolve`: `fulfil` keeps the discount the buyer paid, `refund_and_cancel` returns the money). `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`).
 	ReviewReason *string `json:"review_reason"`
 
 	// Ship Where the goods go.
@@ -24573,7 +24573,7 @@ type ShopResendEmailResponse struct {
 	Queued bool `json:"queued"`
 }
 
-// ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock`.
+// ShopResolveRequest The operator's decision on an order parked as `late_payment_no_stock` or `promo_code_taken`.
 type ShopResolveRequest struct {
 	// Action `fulfil` rechecks stock and marks the order paid if available. `refund_and_cancel` refunds the shop order through the refund engine. For a ticket cart this returns the full goods total only, using shortage:<shop_order_id> across administrators. The order stays in manual_review pending confirmation and becomes refunded on success.
 	Action string `json:"action"`

@@ -478,7 +478,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			case refusal == "":
 				discount, promoID = promo.Discount, &promo.PromoCodeID
 			case refusal == referral.ShopPromoNotApplicable && in.topUp == nil:
-				bp, batchRefusal, err := checkBatchPromoTx(ctx, tx, in.OrgID, in.PromoCode, subtotal, now)
+				bp, batchRefusal, err := checkBatchPromoTx(ctx, tx, in.OrgID, in.PromoCode, subtotal)
 				if err != nil {
 					return err
 				}
@@ -531,7 +531,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			return err
 		}
 		if batchCodeID != nil {
-			if err := reserveBatchPromoTx(ctx, tx, *batchCodeID, o.ID, now); err != nil {
+			if err := reserveBatchPromoTx(ctx, tx, *batchCodeID, o.ID, o.OrgID); err != nil {
 				return err
 			}
 		}

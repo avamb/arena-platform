@@ -299,6 +299,9 @@ func FormatShopDeliveryRefund(s ShopOrder, refundedNow int64) string {
 //     differs, the payment was reversed before arena confirmed it). The money
 //     may NOT have arrived, so the message says "not confirmed", has no
 //     "Paid" line and asks to wait.
+//   - promo_code_taken: a late payment whose one-time promo code another order
+//     took by then. The money IS taken; the organizer fulfils at the price paid
+//     or refunds.
 //
 // The operator gets their own ops alert from the watchdog, not this one.
 func FormatShopOrderReview(s ShopOrder) string {
@@ -313,7 +316,12 @@ func FormatShopOrderReview(s ShopOrder) string {
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%s\n", say(loc, "salesnotify.shop.review_paid", map[string]any{"Amount": shopMoney(o.Total, o.Currency, loc)}))
-	fmt.Fprintf(&b, "\n%s", say(loc, "salesnotify.shop.review_body", map[string]any{"Number": o.Number}))
+	body := "salesnotify.shop.review_body"
+	if o.ReviewReason != nil && *o.ReviewReason == shop.ReviewPromoCodeTaken {
+		// The goods are there; the one-time promo code is what another order took.
+		body = "salesnotify.shop.review_promo_body"
+	}
+	fmt.Fprintf(&b, "\n%s", say(loc, body, map[string]any{"Number": o.Number}))
 	return b.String()
 }
 

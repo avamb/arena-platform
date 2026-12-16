@@ -5267,6 +5267,9 @@ other = "💰 Pagado: <b>{{.Amount}}</b>"
 ["salesnotify.shop.review_body"]
 other = "El pago del pedido {{.Number}} llegó cuando la reserva ya había terminado y el producto ya no estaba libre. Revisa el pedido en el centro de eventos."
 
+["salesnotify.shop.review_promo_body"]
+other = "El pago del pedido {{.Number}} llegó después de que terminara la reserva, y su código promocional de un solo uso ya lo había usado otro pedido. Decide en el centro de eventos: entregar al precio pagado o reembolsar."
+
 ["salesnotify.shop.review_unconfirmed_amount"]
 other = "⏳ Pago aún sin confirmar: <b>{{.Amount}}</b>"
 
@@ -5278,6 +5281,9 @@ other = "Estamos comprobando su pago y le escribiremos."
 
 ["shop.public.review_late_payment_no_stock"]
 other = "Su pago ha llegado. Estamos comprobando la disponibilidad de su pedido y le escribiremos."
+
+["shop.public.review_promo_code_taken"]
+other = "Su pago ha llegado. Mientras tanto, el código promocional de este pedido se usó en otro pedido, así que estamos revisando su pedido y le escribiremos."
 
 # --- salesnotify.shop.courier_*: the plain courier text of an order card ---
 ["salesnotify.shop.courier_order"]

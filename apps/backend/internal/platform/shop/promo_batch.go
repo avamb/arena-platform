@@ -162,8 +162,12 @@ func NormalizePromoCode(raw string) string {
 	return s
 }
 
-// newPromoCodes draws n distinct codes from crypto/rand.
+// newPromoCodes draws n distinct codes from crypto/rand. n is bounded by
+// MaxPromoBatchCodes before anything is allocated.
 func newPromoCodes(n int) ([]string, error) {
+	if n < 1 || n > MaxPromoBatchCodes {
+		return nil, fmt.Errorf("shop: %d promo codes requested, the limit is %d", n, MaxPromoBatchCodes)
+	}
 	buf := make([]byte, n*PromoCodeLen)
 	if _, err := rand.Read(buf); err != nil {
 		return nil, fmt.Errorf("shop: promo code randomness: %w", err)
@@ -186,30 +190,48 @@ func newPromoCodes(n int) ([]string, error) {
 	return out, nil
 }
 
-const promoBatchColumns = `b.id, b.name, b.discount_pct, b.code_count, b.valid_from, b.valid_until, b.status,
+// Every decision about a code reads the database clock (now()), the clock the
+// payment path uses for holds (ShopOrderHoldLive), never the Go clock.
+const (
+	// promoOrderConsumed: an order that took money (or may have) uses its code
+	// up for good, refunds included.
+	promoOrderConsumed = `(%[1]s.paid_at IS NOT NULL
+        OR %[1]s.status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review'))`
+	// promoHolderLive: the order holds its code while it waits for payment
+	// inside its hold.
+	promoHolderLive = `(%[1]s.paid_at IS NULL AND %[1]s.status = 'pending_payment' AND %[1]s.expires_at > now())`
+)
+
+var (
+	promoCodeUsedSQL = `EXISTS (SELECT 1 FROM shop_promo_code_orders h JOIN shop_orders ho ON ho.id = h.order_id
+        WHERE h.code_id = c.id AND ` + fmt.Sprintf(promoOrderConsumed, "ho") + `)`
+	promoCodeReservedSQL = `(o.id IS NOT NULL AND ` + fmt.Sprintf(promoHolderLive, "o") + `)`
+
+	promoBatchColumns = `b.id, b.name, b.discount_pct, b.code_count, b.valid_from, b.valid_until, b.status,
     b.created_at, b.deactivated_at,
-    count(c.id) FILTER (WHERE o.id IS NOT NULL AND (o.paid_at IS NOT NULL
-        OR o.status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review')))::int,
-    count(c.id) FILTER (WHERE o.id IS NOT NULL AND o.paid_at IS NULL AND o.status = 'pending_payment'
-        AND o.expires_at > $2)::int`
+    count(c.id) FILTER (WHERE ` + promoCodeUsedSQL + `)::int,
+    count(c.id) FILTER (WHERE NOT ` + promoCodeUsedSQL + ` AND ` + promoCodeReservedSQL + `)::int,
+    now()`
+)
 
 const promoBatchFrom = `FROM shop_promo_batches b
 LEFT JOIN shop_promo_codes c ON c.batch_id = b.id
 LEFT JOIN shop_orders o ON o.id = c.order_id`
 
-func scanPromoBatch(row pgx.Row, now time.Time) (PromoBatch, error) {
+func scanPromoBatch(row pgx.Row) (PromoBatch, time.Time, error) {
 	var b PromoBatch
 	var pct int16
 	var count int32
+	var now time.Time
 	err := row.Scan(&b.ID, &b.Name, &pct, &count, &b.ValidFrom, &b.ValidUntil, &b.Status,
-		&b.CreatedAt, &b.DeactivatedAt, &b.UsedCount, &b.ReservedCount)
+		&b.CreatedAt, &b.DeactivatedAt, &b.UsedCount, &b.ReservedCount, &now)
 	if err != nil {
-		return PromoBatch{}, err
+		return PromoBatch{}, time.Time{}, err
 	}
 	b.DiscountPct, b.CodeCount = int(pct), int(count)
 	b.UnusedCount = max(0, b.CodeCount-b.UsedCount-b.ReservedCount)
 	b.EffectiveStatus = promoBatchEffective(b.Status, b.ValidFrom, b.ValidUntil, now)
-	return b, nil
+	return b, now, nil
 }
 
 func promoBatchEffective(status string, from, until *time.Time, now time.Time) string {
@@ -224,18 +246,48 @@ func promoBatchEffective(status string, from, until *time.Time, now time.Time) s
 	return PromoBatchActive
 }
 
+// Per-organization caps on what can apply at once: batches that are not
+// deactivated and not past valid_until, and the codes in them. They bound
+// what one organization can make the platform store and check.
+const (
+	MaxActivePromoBatches = 20
+	MaxActivePromoCodes   = 20000
+)
+
+// errPromoBatchLimit refuses a batch over the per-organization caps (422).
+func errPromoBatchLimit(batches, codes int) error {
+	e := invalid("shop.promo_batch_limit", fmt.Sprintf(
+		"an organization may have at most %d active batches with %d codes in total; turn an old batch off first",
+		MaxActivePromoBatches, MaxActivePromoCodes))
+	e.Details = map[string]any{"max_batches": MaxActivePromoBatches, "max_codes": MaxActivePromoCodes,
+		"active_batches": batches, "active_codes": codes}
+	return e
+}
+
 // CreatePromoBatch writes a batch and its codes in one transaction.
 // createdBy is the acting person, nil for an API key.
 func (s *Service) CreatePromoBatch(ctx context.Context, orgID uuid.UUID, createdBy *uuid.UUID, in PromoBatchInput) (PromoBatch, error) {
 	if err := s.ready(); err != nil {
 		return PromoBatch{}, err
 	}
-	now := time.Now()
-	if err := validatePromoBatch(&in, now); err != nil {
+	if err := validatePromoBatch(&in, time.Now()); err != nil {
 		return PromoBatch{}, err
 	}
 	var id uuid.UUID
 	err := s.inTx(ctx, func(tx pgx.Tx, _ *gen.Queries) error {
+		// One writer per organization, so the caps cannot be raced.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('arena.shop.promo_batches:' || $1::text, 0))`, orgID); err != nil {
+			return err
+		}
+		var batches, codes int
+		if err := tx.QueryRow(ctx, `
+SELECT count(*)::int, COALESCE(sum(code_count), 0)::int FROM shop_promo_batches
+WHERE org_id = $1 AND status = 'active' AND (valid_until IS NULL OR valid_until > now())`, orgID).Scan(&batches, &codes); err != nil {
+			return err
+		}
+		if batches+1 > MaxActivePromoBatches || codes+in.Count > MaxActivePromoCodes {
+			return errPromoBatchLimit(batches, codes)
+		}
 		if err := tx.QueryRow(ctx, `
 INSERT INTO shop_promo_batches (org_id, name, discount_pct, code_count, valid_from, valid_until, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
@@ -274,9 +326,8 @@ func (s *Service) GetPromoBatch(ctx context.Context, orgID, id uuid.UUID) (Promo
 	if err := s.ready(); err != nil {
 		return PromoBatch{}, err
 	}
-	now := time.Now()
-	b, err := scanPromoBatch(s.db.QueryRow(ctx, `SELECT `+promoBatchColumns+` `+promoBatchFrom+`
-WHERE b.org_id = $1 AND b.id = $3 GROUP BY b.id`, orgID, now, id), now)
+	b, _, err := scanPromoBatch(s.db.QueryRow(ctx, `SELECT `+promoBatchColumns+` `+promoBatchFrom+`
+WHERE b.org_id = $1 AND b.id = $2 GROUP BY b.id`, orgID, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PromoBatch{}, ErrPromoBatchNotFound
 	}
@@ -289,19 +340,20 @@ func (s *Service) ListPromoBatches(ctx context.Context, orgID uuid.UUID) ([]Prom
 	if err := s.ready(); err != nil {
 		return nil, time.Time{}, err
 	}
-	now := time.Now()
 	rows, err := s.db.Query(ctx, `SELECT `+promoBatchColumns+` `+promoBatchFrom+`
-WHERE b.org_id = $1 GROUP BY b.id ORDER BY b.created_at DESC, b.id DESC`, orgID, now)
+WHERE b.org_id = $1 GROUP BY b.id ORDER BY b.created_at DESC, b.id DESC`, orgID)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	defer rows.Close()
 	out := []PromoBatch{}
+	now := time.Now()
 	for rows.Next() {
-		b, err := scanPromoBatch(rows, now)
+		b, dbNow, err := scanPromoBatch(rows)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
+		now = dbNow
 		out = append(out, b)
 	}
 	return out, now.UTC(), rows.Err()
@@ -323,28 +375,29 @@ WHERE org_id = $1 AND id = $2 AND status = 'active'`, orgID, id); err != nil {
 }
 
 // PromoBatchCodes returns a batch and every code of it with its state, in
-// code order, for the CSV download.
+// code order, for the CSV download. A used code names the first order that
+// paid with it.
 func (s *Service) PromoBatchCodes(ctx context.Context, orgID, id uuid.UUID) (PromoBatch, []PromoCodeLine, error) {
 	b, err := s.GetPromoBatch(ctx, orgID, id)
 	if err != nil {
 		return PromoBatch{}, nil, err
 	}
-	now := time.Now()
 	rows, err := s.db.Query(ctx, `
 SELECT c.code,
-       CASE WHEN o.id IS NOT NULL AND (o.paid_at IS NOT NULL
-                 OR o.status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review')) THEN 'used'
-            WHEN o.id IS NOT NULL AND o.status = 'pending_payment' AND o.expires_at > $3 THEN 'reserved'
+       CASE WHEN u.number IS NOT NULL THEN 'used'
+            WHEN `+promoCodeReservedSQL+` THEN 'reserved'
             ELSE 'unused' END,
-       CASE WHEN o.id IS NOT NULL AND (o.paid_at IS NOT NULL
-                 OR o.status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review')) THEN o.number END,
-       CASE WHEN o.id IS NOT NULL AND (o.paid_at IS NOT NULL
-                 OR o.status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review'))
-            THEN COALESCE(o.paid_at, c.reserved_at) END
+       u.number, u.used_at
 FROM shop_promo_codes c
 LEFT JOIN shop_orders o ON o.id = c.order_id
+LEFT JOIN LATERAL (
+    SELECT ho.number, COALESCE(ho.paid_at, h.reserved_at) AS used_at
+    FROM shop_promo_code_orders h JOIN shop_orders ho ON ho.id = h.order_id
+    WHERE h.code_id = c.id AND `+fmt.Sprintf(promoOrderConsumed, "ho")+`
+    ORDER BY COALESCE(ho.paid_at, h.reserved_at), ho.id
+    LIMIT 1) u ON true
 WHERE c.org_id = $1 AND c.batch_id = $2
-ORDER BY c.code`, orgID, id, now)
+ORDER BY c.code`, orgID, id)
 	if err != nil {
 		return PromoBatch{}, nil, err
 	}
@@ -361,7 +414,7 @@ ORDER BY c.code`, orgID, id, now)
 }
 
 // PromoCodesActive reports whether the shop has a batch whose codes apply now
-// and still has a code no order took: the storefront then shows its promo
+// and still has a code no order holds: the storefront then shows its promo
 // code field. A failed lookup answers false.
 func (s *Service) PromoCodesActive(ctx context.Context, orgID uuid.UUID) bool {
 	if s.ready() != nil {
@@ -372,10 +425,10 @@ func (s *Service) PromoCodesActive(ctx context.Context, orgID uuid.UUID) bool {
 SELECT EXISTS (
     SELECT 1 FROM shop_promo_batches b
     WHERE b.org_id = $1 AND b.status = 'active'
-      AND (b.valid_from IS NULL OR b.valid_from <= $2)
-      AND (b.valid_until IS NULL OR b.valid_until > $2)
+      AND (b.valid_from IS NULL OR b.valid_from <= now())
+      AND (b.valid_until IS NULL OR b.valid_until > now())
       AND EXISTS (SELECT 1 FROM shop_promo_codes c WHERE c.batch_id = b.id AND c.order_id IS NULL))`,
-		orgID, time.Now()).Scan(&active)
+		orgID).Scan(&active)
 	if err != nil {
 		s.logger.Warn("shop: promo code lookup for the storefront failed", "org_id", orgID.String(), "error", err.Error())
 		return false
@@ -394,52 +447,48 @@ type batchPromo struct {
 // transaction and LOCKS its row until the transaction ends: call it after the
 // variants are locked, and write the reservation (reserveBatchPromoTx) on the
 // same transaction. It answers a stable refusal code, "" when the code
-// applies.
-func checkBatchPromoTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, raw string, subtotal int64, now time.Time) (batchPromo, string, error) {
+// applies. Validity and holds are judged on the database clock.
+func checkBatchPromoTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, raw string, subtotal int64) (batchPromo, string, error) {
 	code := NormalizePromoCode(raw)
 	if code == "" {
 		return batchPromo{}, "promo.not_applicable", nil
 	}
 	var (
-		p                batchPromo
-		pct              int16
-		status           string
-		from, until      *time.Time
-		holder           *uuid.UUID
-		holderPaid       bool
-		holderLiveUnpaid bool
+		p                  batchPromo
+		pct                int16
+		applies            bool
+		used, reservedLive bool
 	)
 	err := tx.QueryRow(ctx, `
-SELECT c.id, c.order_id, b.discount_pct, b.status, b.valid_from, b.valid_until
+SELECT c.id, b.discount_pct,
+       b.status = 'active' AND (b.valid_from IS NULL OR b.valid_from <= now())
+                           AND (b.valid_until IS NULL OR b.valid_until > now())
 FROM shop_promo_codes c
 JOIN shop_promo_batches b ON b.id = c.batch_id
 WHERE c.org_id = $1 AND c.code = $2
-FOR UPDATE OF c`, orgID, code).Scan(&p.CodeID, &holder, &pct, &status, &from, &until)
+FOR UPDATE OF c`, orgID, code).Scan(&p.CodeID, &pct, &applies)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return batchPromo{}, "promo.not_applicable", nil
 	}
 	if err != nil {
 		return batchPromo{}, "", err
 	}
-	if promoBatchEffective(status, from, until, now) != PromoBatchActive {
+	if !applies {
 		return batchPromo{}, "promo.not_active", nil
 	}
-	if holder != nil {
-		// A new statement after the lock: it sees the holder order as the
-		// transaction that reserved the code committed it.
-		err := tx.QueryRow(ctx, `
-SELECT paid_at IS NOT NULL OR status IN ('paid', 'shipped', 'partially_refunded', 'refunded', 'manual_review'),
-       paid_at IS NULL AND status = 'pending_payment' AND expires_at > $2
-FROM shop_orders WHERE id = $1`, *holder, now).Scan(&holderPaid, &holderLiveUnpaid)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return batchPromo{}, "", err
-		}
-		if holderPaid {
-			return batchPromo{}, PromoCodeUsedUp, nil
-		}
-		if holderLiveUnpaid {
-			return batchPromo{}, PromoCodeInUse, nil
-		}
+	// A new statement after the lock: it sees the orders as the transaction
+	// that last reserved the code committed them.
+	if err := tx.QueryRow(ctx, `
+SELECT `+promoCodeUsedSQL+`, `+promoCodeReservedSQL+`
+FROM shop_promo_codes c LEFT JOIN shop_orders o ON o.id = c.order_id
+WHERE c.id = $1`, p.CodeID).Scan(&used, &reservedLive); err != nil {
+		return batchPromo{}, "", err
+	}
+	if used {
+		return batchPromo{}, PromoCodeUsedUp, nil
+	}
+	if reservedLive {
+		return batchPromo{}, PromoCodeInUse, nil
 	}
 	p.Pct = int64(pct)
 	p.Discount = promoDiscount(subtotal, p.Pct)
@@ -458,15 +507,62 @@ func promoDiscount(subtotal, pct int64) int64 {
 	return subtotal * pct / 100
 }
 
-// reserveBatchPromoTx writes the order that took the code (the row is locked
-// by checkBatchPromoTx on the same transaction).
-func reserveBatchPromoTx(ctx context.Context, tx pgx.Tx, codeID, orderID uuid.UUID, now time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE shop_promo_codes SET order_id = $2, reserved_at = $3 WHERE id = $1`, codeID, orderID, now)
+// reserveBatchPromoTx makes orderID the holder of the code (its row is locked
+// by checkBatchPromoTx on the same transaction) and records the order in the
+// code's history.
+func reserveBatchPromoTx(ctx context.Context, tx pgx.Tx, codeID, orderID, orgID uuid.UUID) error {
+	tag, err := tx.Exec(ctx, `UPDATE shop_promo_codes SET order_id = $2 WHERE id = $1`, codeID, orderID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("shop: promo code %s vanished while reserved", codeID)
 	}
-	return nil
+	_, err = tx.Exec(ctx, `INSERT INTO shop_promo_code_orders (order_id, code_id, org_id) VALUES ($1, $2, $3)`, orderID, codeID, orgID)
+	return err
+}
+
+// claimBatchPromoOnPaymentTx is the payment path's check of an order that
+// took a one-time code: under the code row's lock (taken after the order's
+// variants, the checkout's lock order) it makes the order the holder again
+// when nobody else holds or used the code, and otherwise names the other
+// order, so the caller can park the payment instead of paying at a discount
+// another order already got. An order without a batch code answers nil.
+func claimBatchPromoOnPaymentTx(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) (other *uuid.UUID, err error) {
+	var codeID uuid.UUID
+	var holder *uuid.UUID
+	err = tx.QueryRow(ctx, `
+SELECT c.id, c.order_id FROM shop_promo_code_orders h
+JOIN shop_promo_codes c ON c.id = h.code_id
+WHERE h.order_id = $1
+FOR UPDATE OF c`, orderID).Scan(&codeID, &holder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if holder != nil && *holder == orderID {
+		return nil, nil
+	}
+	var usedBy, heldBy *uuid.UUID
+	if err := tx.QueryRow(ctx, `
+SELECT (SELECT h.order_id FROM shop_promo_code_orders h JOIN shop_orders ho ON ho.id = h.order_id
+        WHERE h.code_id = $1 AND h.order_id <> $2 AND `+fmt.Sprintf(promoOrderConsumed, "ho")+`
+        ORDER BY h.reserved_at, h.order_id LIMIT 1),
+       (SELECT o.id FROM shop_promo_codes c JOIN shop_orders o ON o.id = c.order_id
+        WHERE c.id = $1 AND o.id <> $2 AND `+fmt.Sprintf(promoHolderLive, "o")+`)`,
+		codeID, orderID).Scan(&usedBy, &heldBy); err != nil {
+		return nil, err
+	}
+	if usedBy != nil {
+		return usedBy, nil
+	}
+	if heldBy != nil {
+		return heldBy, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE shop_promo_codes SET order_id = $2 WHERE id = $1`, codeID, orderID); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }

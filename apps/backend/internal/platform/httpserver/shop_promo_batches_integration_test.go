@@ -35,6 +35,7 @@ func shopPromoCleanup(f *shopFixture) {
 		for _, st := range []string{
 			`DELETE FROM audit_events WHERE resource_type = 'shop_promo_batch'
 			   AND metadata->>'org_id' IN (SELECT id::text FROM organizations WHERE id = ANY($1))`,
+			`DELETE FROM shop_promo_code_orders WHERE org_id = ANY($1)`,
 			`DELETE FROM shop_promo_codes WHERE org_id = ANY($1)`,
 			`DELETE FROM shop_promo_batches WHERE org_id = ANY($1)`,
 		} {
@@ -335,4 +336,155 @@ func TestShopPromoBatch_ConcurrentCheckoutsTakeOneCode(t *testing.T) {
 		t.Fatalf("orders with a discount = %d (%v); want 1", withDiscount, err)
 	}
 	wantPromoCounts(t, f.promoBatch(batch["id"].(string)), 0, 1, 0)
+}
+
+func (f *shopFixture) orderOf(token string) (status, reason string, paid bool) {
+	f.t.Helper()
+	var r *string
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT status, review_reason, paid_at IS NOT NULL FROM shop_orders WHERE order_token = $1`, token).Scan(&status, &r, &paid); err != nil {
+		f.t.Fatalf("read order: %v", err)
+	}
+	if r != nil {
+		reason = *r
+	}
+	return status, reason, paid
+}
+
+func (f *shopFixture) expire(token string) {
+	f.t.Helper()
+	f.exec(`UPDATE shop_orders SET expires_at = now() - interval '1 minute' WHERE order_token = $1`, token)
+}
+
+// A late payment must never let one code pay two orders: the first order's
+// code passed to a second order while the first was expired, and then the
+// first order's money arrives after all.
+func TestShopPromoBatch_LatePaymentOfAnOrderWhoseCodeWasTaken(t *testing.T) {
+	f := newShopFixture(t)
+	shopPromoCleanup(f)
+	ctx := context.Background()
+	_, variant := f.openShop(4000, 50)
+	batch := f.createPromoBatch(`{"name":"Late","discount_pct":25,"count":3}`)
+	codes := f.batchCodes(batch["id"].(string))
+
+	buy := func(code string) string {
+		t.Helper()
+		e, p := randomShopContact()
+		status, body := f.buy(variant, 1, e, p, code)
+		if status != http.StatusCreated {
+			t.Fatalf("checkout with %s = %d %v", code, status, body)
+		}
+		return body["order_token"].(string)
+	}
+
+	// --- 1. the code is held by a live order: the late payment is parked --
+	a := buy(codes[0])
+	f.expire(a)
+	b := buy(codes[0])
+	f.pay(a)
+	if status, reason, paid := f.orderOf(a); status != "manual_review" || reason != "promo_code_taken" || !paid {
+		t.Fatalf("late order A = %s/%s paid=%v; want manual_review/promo_code_taken with paid_at", status, reason, paid)
+	}
+	var holder, aID, bID string
+	if err := f.pool.QueryRow(ctx, `SELECT c.order_id::text, a.id::text, b.id::text FROM shop_promo_codes c, shop_orders a, shop_orders b
+		WHERE c.code = $1 AND a.order_token = $2 AND b.order_token = $3`, codes[0], a, b).Scan(&holder, &aID, &bID); err != nil {
+		t.Fatalf("read holder: %v", err)
+	}
+	if holder != bID {
+		t.Fatalf("code holder = %s; want order B %s", holder, bID)
+	}
+	var history int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM shop_promo_code_orders h JOIN shop_promo_codes c ON c.id = h.code_id
+		WHERE c.code = $1`, codes[0]).Scan(&history); err != nil || history != 2 {
+		t.Fatalf("history rows of the code = %d (%v); want both orders kept", history, err)
+	}
+	// The parked order took nothing off the shelf, and its money already
+	// counts: nobody else may take the code even after B lapses.
+	f.expire(b)
+	e, p := randomShopContact()
+	if status, body := f.buy(variant, 1, e, p, codes[0]); status != http.StatusUnprocessableEntity || shopErrCode(body) != "promo.used" {
+		t.Fatalf("code after a parked late payment = %d %v; want 422 promo.used", status, body)
+	}
+	// The buyer's page reads the order as paid and names the cause.
+	if code, body, _ := f.do(http.MethodGet, "/v1/public/shop/checkout/"+a, "", ""); code != http.StatusOK ||
+		body["status"] != "paid" || body["review_reason"] != "promo_code_taken" || body["review_message"] == "" {
+		t.Fatalf("public status of the parked order = %d %v", code, body)
+	}
+
+	// --- 2. the other order lapsed unpaid: the late payment reclaims the code
+	c := buy(codes[1])
+	f.expire(c)
+	d := buy(codes[1])
+	f.expire(d)
+	f.pay(c)
+	if status, _, _ := f.orderOf(c); status != "paid" {
+		t.Fatalf("late order C after D lapsed = %s; want paid (the code is free again)", status)
+	}
+	if status, body := f.buy(variant, 1, e, p, codes[1]); status != http.StatusUnprocessableEntity || shopErrCode(body) != "promo.used" {
+		t.Fatalf("code reclaimed by a paid order = %d %v; want 422 promo.used", status, body)
+	}
+
+	// --- 3. the other order already PAID with the code ---------------------
+	g := buy(codes[2])
+	f.expire(g)
+	h := buy(codes[2])
+	f.pay(h)
+	f.pay(g)
+	if status, reason, _ := f.orderOf(g); status != "manual_review" || reason != "promo_code_taken" {
+		t.Fatalf("late order G after H paid with the code = %s/%s; want manual_review/promo_code_taken", status, reason)
+	}
+	wantPromoCounts(t, f.promoBatch(batch["id"].(string)), 3, 0, 0)
+
+	// --- the operator settles a parked order: fulfil at the price paid ----
+	path := f.orgPath(f.orgA, "/orders/"+aID+"/resolve")
+	code, body, _ := f.do(http.MethodPost, path, f.ownerA, `{"action":"fulfil"}`)
+	if code != http.StatusOK || body["order"].(map[string]any)["status"] != "paid" ||
+		body["order"].(map[string]any)["discount"].(float64) != 1000 {
+		t.Fatalf("resolve fulfil of the promo-parked order = %d %v; want 200 paid with the discount kept", code, body)
+	}
+}
+
+func TestShopPromoBatch_ActiveCapsPerOrganization(t *testing.T) {
+	f := newShopFixture(t)
+	shopPromoCleanup(f)
+	f.openShop(1000, 5)
+	batches := f.orgPath(f.orgA, "/promo-batches")
+	// The code cap: 20000 codes in active batches.
+	for i := 0; i < 4; i++ {
+		f.createPromoBatch(fmt.Sprintf(`{"name":"Big %d","discount_pct":5,"count":5000}`, i))
+	}
+	code, body, _ := f.do(http.MethodPost, batches, f.ownerA, `{"name":"One more","discount_pct":5,"count":1}`)
+	if code != http.StatusUnprocessableEntity || shopErrCode(body) != "shop.promo_batch_limit" {
+		t.Fatalf("batch over the code cap = %d %v; want 422 shop.promo_batch_limit", code, body)
+	}
+	// A deactivated batch no longer counts.
+	first := f.promoBatchList()[0]["id"].(string)
+	if code, body, _ := f.do(http.MethodPost, batches+"/"+first+"/deactivate", f.ownerA, ""); code != http.StatusOK {
+		t.Fatalf("deactivate = %d %v", code, body)
+	}
+	// The batch cap: 20 active batches (3 big ones are still active).
+	for i := 0; i < 17; i++ {
+		f.createPromoBatch(fmt.Sprintf(`{"name":"Small %d","discount_pct":5,"count":1}`, i))
+	}
+	code, body, _ = f.do(http.MethodPost, batches, f.ownerA, `{"name":"Twenty-first","discount_pct":5,"count":1}`)
+	if code != http.StatusUnprocessableEntity || shopErrCode(body) != "shop.promo_batch_limit" {
+		t.Fatalf("21st active batch = %d %v; want 422 shop.promo_batch_limit", code, body)
+	}
+	// Another organization has its own caps.
+	if code, body, _ := f.do(http.MethodPost, f.orgPath(f.orgB, "/promo-batches"), f.ownerB, `{"name":"B","discount_pct":5,"count":1}`); code != http.StatusCreated {
+		t.Fatalf("org B batch = %d %v; want 201", code, body)
+	}
+}
+
+func (f *shopFixture) promoBatchList() []map[string]any {
+	f.t.Helper()
+	code, body, _ := f.do(http.MethodGet, f.orgPath(f.orgA, "/promo-batches"), f.ownerA, "")
+	if code != http.StatusOK {
+		f.t.Fatalf("GET promo batches = %d %v", code, body)
+	}
+	var out []map[string]any
+	for _, it := range body["items"].([]any) {
+		out = append(out, it.(map[string]any))
+	}
+	return out
 }

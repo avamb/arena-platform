@@ -65,6 +65,16 @@ func (s *Service) FulfillPaidOrderTx(ctx context.Context, tx pgx.Tx, paymentInte
 	if err != nil {
 		return true, fmt.Errorf("shop: read the order's hold: %w", err)
 	}
+	// A one-time promo code (promo_batch.go) pays one order. A late payment of
+	// an order whose code another order holds or used by now is parked for the
+	// operator, never paid at that discount silently.
+	if other, err := claimBatchPromoOnPaymentTx(ctx, tx, o.ID); err != nil {
+		return true, fmt.Errorf("shop: check the order's promo code: %w", err)
+	} else if other != nil {
+		s.logger.Warn("shop: payment for an order whose promo code another order took; order parked for review",
+			"order_id", o.ID.String(), "other_order_id", other.String(), "status", o.Status)
+		return true, s.parkPromoTakenTx(ctx, tx, q, o, meta, *other)
+	}
 	if !holdLive {
 		after := o.Status
 		switch after {
@@ -134,6 +144,33 @@ func (s *Service) parkForReviewTx(ctx context.Context, tx pgx.Tx, q *gen.Queries
 	}
 	return s.appendEvent(ctx, tx, EventOrderManualReview, parked, map[string]any{
 		"reason": ReviewLatePaymentNoStock, "short_items": short,
+	})
+}
+
+// parkPromoTakenTx records a payment whose one-time promo code another order
+// held or used by then: status manual_review with review_reason
+// promo_code_taken and paid_at (the money was taken), the other order in
+// metadata, the hold's release journaled when the order was still pending
+// (nothing is taken off the shelf), and the outbox event. The operator
+// decides with Resolve: fulfil honours the discount, refund_and_cancel
+// returns the money.
+func (s *Service) parkPromoTakenTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o gen.ShopOrderRow, meta map[string]any, other uuid.UUID) error {
+	meta["promo_code_taken_by"] = other.String()
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	parked, err := q.SetShopOrderReview(ctx, o.ID, ReviewPromoCodeTaken, true, raw)
+	if err != nil {
+		return fmt.Errorf("shop: park order for review: %w", err)
+	}
+	if o.Status == StatusPendingPayment {
+		if err := q.JournalShopOrderHold(ctx, o.ID, o.OrgID, MoveRelease); err != nil {
+			return fmt.Errorf("shop: journal release: %w", err)
+		}
+	}
+	return s.appendEvent(ctx, tx, EventOrderManualReview, parked, map[string]any{
+		"reason": ReviewPromoCodeTaken, "promo_code_taken_by": other.String(),
 	})
 }
 
@@ -229,6 +266,12 @@ const (
 	// decision (shopsub.ResolveLateCharge) refunds it or credits the cycle.
 	// The shop's own Resolve does not act on it.
 	ReviewSubscriptionLateCharge = "subscription_late_charge"
+	// ReviewPromoCodeTaken: the money was taken, but the order's one-time
+	// promo code (promo_batch.go) was held or used by another order by then
+	// (a late payment of an expired or cancelled order). paid_at is set,
+	// nothing was taken off the shelf; Resolve fulfils at the price paid or
+	// refunds.
+	ReviewPromoCodeTaken = "promo_code_taken"
 )
 
 // ParkSubscriptionLateChargeTx records, on the caller's transaction, money

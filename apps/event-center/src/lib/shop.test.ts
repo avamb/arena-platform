@@ -627,6 +627,7 @@ describe("the decision on an order in manual_review", () => {
   it("knows the two reasons and ignores anything else", () => {
     expect(reviewReasonOf("late_payment_no_stock")).toBe("late_payment_no_stock");
     expect(reviewReasonOf("payment_unconfirmed")).toBe("payment_unconfirmed");
+    expect(reviewReasonOf("promo_code_taken")).toBe("promo_code_taken");
     expect(reviewReasonOf("something_new")).toBeNull();
     expect(reviewReasonOf(undefined)).toBeNull();
   });

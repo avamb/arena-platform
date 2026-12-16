@@ -33394,7 +33394,7 @@ components:
           description: "`pending_payment`, `paid`, `shipped`, `cancelled`, `expired`, `refunded`, `partially_refunded` or `manual_review` (parked for a person; `review_reason` says why)."
         review_reason:
           type: [string, "null"]
-          description: "Why a `manual_review` order waits, null otherwise. `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`)."
+          description: "Why a `manual_review` order waits, null otherwise. `promo_code_taken`: the money was taken after the hold ended, and the order's one-time promo code had been held or used by another order by then (`paid_at` is set, nothing was taken off the shelf; settle it with `POST .../resolve`: `fulfil` keeps the discount the buyer paid, `refund_and_cancel` returns the money). `late_payment_no_stock`: the money was taken but the hold had ended and the goods were gone (`paid_at` is set; settle it with `POST .../resolve`: `fulfil` or `refund_and_cancel`). `payment_unconfirmed`: the provider's report is not trusted (the amount differs, the payment was reversed before arena confirmed it), the money may not have arrived and `paid_at` is empty; nothing is decided about the goods yet, the order follows the payment: when the payment intent is settled as `succeeded` (the provider's next webhook, or `POST /v1/payment-intents/{id}/transition`) the order is paid like any other, when `failed` it ends `expired`. The order cannot be shipped before that (`shop.payment_unconfirmed`)."
         source:
           type: string
           description: "`web` (the storefront) or `shopify` (imported)."
@@ -34041,7 +34041,7 @@ components:
 
     ShopResolveRequest:
       type: object
-      description: The operator's decision on an order parked as `late_payment_no_stock`.
+      description: The operator's decision on an order parked as `late_payment_no_stock` or `promo_code_taken`.
       required: [action]
       properties:
         action:
@@ -34926,10 +34926,10 @@ components:
           description: "`shipping` when the order holds a physical product, `none` for digital products and services only."
         status:
           type: string
-          description: "`pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` it is `paid`."
+          description: "`pending`, `paid`, `expired` or `cancelled`. An order parked for review reads by its cause: with `review_reason` `payment_unconfirmed` it is `pending` (nothing is known to be paid; there is no `payment_url` and no `expires_at`), with `late_payment_no_stock` or `promo_code_taken` it is `paid`."
         review_reason:
           type: [string, "null"]
-          description: "`payment_unconfirmed` (the payment is being checked) or `late_payment_no_stock` (paid, the availability is being checked) while the order waits for a person; null otherwise. Clients word it from this code."
+          description: "`payment_unconfirmed` (the payment is being checked), `late_payment_no_stock` (paid, the availability is being checked) or `promo_code_taken` (paid, but the order's one-time promo code was used by another order meanwhile) while the order waits for a person; null otherwise. Clients word it from this code."
         review_message:
           type: [string, "null"]
           description: A ready sentence for the buyer that goes with `review_reason`, in the language the order was placed in (English when that has no catalog); null when there is no review.
@@ -88100,7 +88100,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
-          description: "Check the batch field named in details.field (shop.promo_batch_invalid)."
+          description: "Check the batch field named in details.field (shop.promo_batch_invalid), or the organization reached its cap of 20 active batches or 20000 codes in active batches (shop.promo_batch_limit, details.max_batches and details.max_codes); turn an old batch off first."
           content:
             application/json:
               schema:
@@ -89314,7 +89314,10 @@ paths:
         yet: it answers 409 `shop.order_not_resolvable` and follows its payment instead
         (settle the payment intent as `succeeded` or `failed`). An order that is not in
         `manual_review` answers 409 `shop.order_not_in_review`, except for a repeat of
-        the call that settled it. From the web event center the request needs a fresh
+        the call that settled it. An order parked as `promo_code_taken` (a late payment
+        whose one-time promo code another order took meanwhile) is decided the same way:
+        `fulfil` pays it at the price the buyer paid, discount included, and
+        `refund_and_cancel` returns the money. From the web event center the request needs a fresh
         password confirmation (`X-Step-Up-Token`).
 
         The call needs an `Idempotency-Key` of 1 to 255 characters (one per open dialog).
