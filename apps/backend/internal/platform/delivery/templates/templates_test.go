@@ -42,7 +42,7 @@ func TestNew_ParsesAllEmbeddedFiles(t *testing.T) {
 		TemplateKindShopSubCreated, TemplateKindShopSubUpcoming, TemplateKindShopSubPaid,
 		TemplateKindShopSubPaymentFailed, TemplateKindShopSubPayLink, TemplateKindShopSubCardChanged,
 		TemplateKindShopSubCardExpiring, TemplateKindShopSubPaused, TemplateKindShopSubCancelled,
-		TemplateKindShopSubResumed, TemplateKindShopSubSkipped, TemplateKindShopSubBlocked, TemplateKindShopSubCode, TemplateKindShopSubLogin,
+		TemplateKindShopSubResumed, TemplateKindShopSubSkipped, TemplateKindShopSubBlocked, TemplateKindShopSubItemReplaced, TemplateKindShopSubCode, TemplateKindShopSubLogin,
 		TemplateKindSaleSubscribeConfirm, TemplateKindSaleOpen,
 		TemplateKindReferralCashbackSent, TemplateKindReferralCashbackUnavailable, TemplateKindReferralReversalOrganizer,
 		TemplateKindReferralPayoutOrganizer,

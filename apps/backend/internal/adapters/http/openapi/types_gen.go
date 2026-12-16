@@ -32573,6 +32573,9 @@ type PutShopSettingsJSONRequestBody = ShopSettingsUpdateRequest
 // PutShopStorefrontJSONRequestBody defines body for PutShopStorefront for application/json ContentType.
 type PutShopStorefrontJSONRequestBody = ShopStorefrontRequest
 
+// AcknowledgeShopSubscriptionChargeRefundJSONRequestBody defines body for AcknowledgeShopSubscriptionChargeRefund for application/json ContentType.
+type AcknowledgeShopSubscriptionChargeRefundJSONRequestBody = ShopSubscriptionReasonRequest
+
 // MarkShopSubscriptionChargeNotSentJSONRequestBody defines body for MarkShopSubscriptionChargeNotSent for application/json ContentType.
 type MarkShopSubscriptionChargeNotSentJSONRequestBody = ShopSubscriptionReasonRequest
 

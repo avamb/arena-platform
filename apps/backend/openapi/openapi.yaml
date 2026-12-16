@@ -92233,7 +92233,7 @@ paths:
     post:
       operationId: "resumeShopSubscription"
       summary: "Resume a subscription"
-      description: "Resumes a paused or cancelled subscription on the subscriber's request.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
+      description: "Resumes a paused or cancelled subscription on the subscriber's request. The subscriber's stored agreement and age confirmation are kept as they are and never written for them: the resume is allowed only while that agreement names the plan's current terms and the current monthly amount and the age rule did not rise; otherwise the subscriber resumes on their own page. The reason goes to the journal.\n\nRequires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []
@@ -92296,7 +92296,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`."
+          description: "`shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.resubscribe_required` (the shop's currency changed) and `shop_subscription.buyer_must_resume` (terms, amount or age rule changed since the subscriber agreed)."
           content:
             application/json:
               schema:
@@ -92675,7 +92675,7 @@ paths:
     post:
       operationId: "resolveShopSubscriptionCharge"
       summary: "Refund or credit a late payment"
-      description: "Decides about money that arrived for a closed attempt or after a cancellation.\n\nMoves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record."
+      description: "Decides about money that arrived for a closed attempt or after a cancellation. `credit` also pays a month the late payment left scheduled or blocked. `refund` repeated after a refund that ended without moving money (refused or rejected by the provider) makes a new refund; otherwise it answers the same refund.\n\nMoves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []
@@ -92760,6 +92760,90 @@ paths:
       operationId: "markShopSubscriptionChargeNotSent"
       summary: "Count an unknown charge as not taken"
       description: "Only for an attempt whose provider answer stays `no such order` without being final.\n\nRequires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record."
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: "org_id"
+          in: path
+          required: true
+          description: "UUID of the organization."
+          schema:
+            type: string
+            format: uuid
+        - name: "charge_id"
+          in: path
+          required: true
+          description: "Payment attempt (one of another organization answers 404)."
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShopSubscriptionReasonRequest"
+      responses:
+        "200":
+          description: "The subscription."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShopSubscriptionDetail"
+        "400":
+          description: "Invalid ID, query or body (`shop.invalid_body`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: "Authentication required."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: "Caller lacks a permission or is not a member of the organization."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: "No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`shop_subscription.transition_refused`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`shop_subscription.reason_required`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: "Internal server error (`shop.failed`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: "The database is unavailable (`dependency.database_unavailable`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund:
+    post:
+      operationId: "acknowledgeShopSubscriptionChargeRefund"
+      summary: "Record a refund made before confirmation"
+      description: "Only for an attempt the provider reports as refunded before arena confirmed it (`refunded_before_confirm`): the operator records that the money is back and the month can be paid again.\n\nRequires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record."
       tags: [v1]
       security:
         - bearerAuth: []

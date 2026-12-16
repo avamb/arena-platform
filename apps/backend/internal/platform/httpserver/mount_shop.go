@@ -297,6 +297,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Use(s.requireWebStepUp)
 		pr.Post(base+"/orders/{order_id}/cancel", s.orgGated(s.shopOrders(h.HandleCancelOrder)))
 		pr.Post(charge+"/mark-not-sent", s.orgGated(s.shopFull(h.HandleMarkSubscriptionChargeNotSent)))
+		pr.Post(charge+"/acknowledge-refund", s.orgGated(s.shopFull(h.HandleAcknowledgeSubscriptionChargeRefund)))
 	})
 	r.Group(func(pr chi.Router) {
 		// A refund writes and approves a refunds row in one step, so it

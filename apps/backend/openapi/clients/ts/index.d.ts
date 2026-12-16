@@ -17716,7 +17716,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a subscription
-         * @description Resumes a paused or cancelled subscription on the subscriber's request.
+         * @description Resumes a paused or cancelled subscription on the subscriber's request. The subscriber's stored agreement and age confirmation are kept as they are and never written for them: the resume is allowed only while that agreement names the plan's current terms and the current monthly amount and the age rule did not rise; otherwise the subscriber resumes on their own page. The reason goes to the journal.
          *
          *     Requires JWT or API key + the `shop.manage` permission and membership of the organization; the shop module must be connected. Writes an audit record.
          */
@@ -17826,7 +17826,7 @@ export interface paths {
         put?: never;
         /**
          * Refund or credit a late payment
-         * @description Decides about money that arrived for a closed attempt or after a cancellation.
+         * @description Decides about money that arrived for a closed attempt or after a cancellation. `credit` also pays a month the late payment left scheduled or blocked. `refund` repeated after a refund that ended without moving money (refused or rejected by the provider) makes a new refund; otherwise it answers the same refund.
          *
          *     Moves money: requires `shop.manage`, `refund.create` and `refund.approve`, membership of the organization and, from a web session, the password check. Writes an audit record.
          */
@@ -17853,6 +17853,28 @@ export interface paths {
          *     Requires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record.
          */
         post: operations["markShopSubscriptionChargeNotSent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/acknowledge-refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a refund made before confirmation
+         * @description Only for an attempt the provider reports as refunded before arena confirmed it (`refunded_before_confirm`): the operator records that the money is back and the month can be paid again.
+         *
+         *     Requires JWT or API key + the `shop.manage` permission, membership of the organization and, from a web session, the password check. Writes an audit record.
+         */
+        post: operations["acknowledgeShopSubscriptionChargeRefund"];
         delete?: never;
         options?: never;
         head?: never;
@@ -107421,7 +107443,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.currency_changed`. */
+            /** @description `shop_subscription.version_conflict` or `shop_subscription.transition_refused`. Also `shop_subscription.resubscribe_required` (the shop's currency changed) and `shop_subscription.buyer_must_resume` (terms, amount or age rule changed since the subscriber agreed). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -107953,6 +107975,107 @@ export interface operations {
         };
     };
     markShopSubscriptionChargeNotSent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+                /** @description Payment attempt (one of another organization answers 404). */
+                charge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopSubscriptionReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The subscription. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopSubscriptionDetail"];
+                };
+            };
+            /** @description Invalid ID, query or body (`shop.invalid_body`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks a permission or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such record in this organization (`shop_subscription.not_found`), or the organization has no shop (`shop.module_not_enabled`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.transition_refused`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `shop_subscription.reason_required`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`shop.failed`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    acknowledgeShopSubscriptionChargeRefund: {
         parameters: {
             query?: never;
             header?: never;
