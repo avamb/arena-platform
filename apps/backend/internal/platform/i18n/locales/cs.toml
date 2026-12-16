@@ -194,6 +194,12 @@ other = "{{.Org}}, objednávka č. {{.Number}}"
 other = "Doprava"
 
 # --- salesnotify.shop.*: Telegram announcements of the merchandise shop ---
+["salesnotify.shop.subscription_unpaid"]
+other = "⏸ <b>Předplatné pozastaveno: měsíc nebyl zaplacen</b> — {{.Org}}\nPředplatné č. {{.Number}}"
+
+["salesnotify.shop.subscription_unpaid_hint"]
+other = "Kupující dostal e-mail s odkazem „Obnovit“. Předplatné je v sekci „Vyžaduje pozornost“."
+
 ["salesnotify.shop.new_order"]
 other = "🛍 <b>Nová objednávka v obchodě</b> — {{.Org}}"
 

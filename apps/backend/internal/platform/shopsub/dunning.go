@@ -328,6 +328,13 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 			}
 		}
 		step = DunningDecision(facts)
+		if step.Kind == DunningRetry && step.At.After(now) {
+			// A refusal with a retry ahead: the buyer hears once per refused
+			// attempt (spec 73 §7 sub_payment_failed).
+			if refused, ok := lastRefusal(current); ok {
+				queuePaymentFailedLetterTx(ctx, tx, sub, refused, step.At)
+			}
+		}
 		switch step.Kind {
 		case DunningUnpaid:
 			acted = true

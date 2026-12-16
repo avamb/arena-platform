@@ -591,6 +591,17 @@ func storeLinkPageTx(ctx context.Context, tx pgx.Tx, slot linkSlot, url string, 
 	if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, ChargeLinkCreating, ChargeLinkOpen, false); err != nil {
 		return false, err
 	}
+	// A page the buyer opened themselves (checkout, pay now, resume) is in
+	// front of them already; a page the sweep or an operator opened is
+	// e-mailed (spec 73 §6.1 step 3).
+	if actor.Type != ActorBuyer {
+		var ends *time.Time
+		if slot.order.ExpiresAt != nil {
+			e := slot.order.ExpiresAt.Add(-LinkHoldExtra)
+			ends = &e
+		}
+		queuePayLinkLettersTx(ctx, tx, ref.SubscriptionID, ref.OrgID, charge.ID, ends, time.Now())
+	}
 	return true, Append(ctx, q, Event{SubscriptionID: ref.SubscriptionID, Kind: EventLinkOpened, Actor: actor, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": ref.CycleID.String(),
 	}})

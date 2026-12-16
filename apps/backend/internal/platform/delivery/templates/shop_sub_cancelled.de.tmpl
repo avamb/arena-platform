@@ -8,7 +8,7 @@
 <strong>{{.Branding.OrgName}}</strong>
 <h1 style="font-size:22px">Abo gekündigt</h1>
 <p>Wirksam ab — {{.Change.NewStart}}</p>
-<p>Wenn eine vor Ihrer Kündigung eingeleitete Zahlung erfolgreich ist, versenden wir die Bestellung.</p>
+{{with .Change.Message}}<p>{{.}}</p>{{end}}
 <p><a href="{{.Shop.StatusURL}}">Abo fortsetzen</a></p>
 <hr>
 <p>Abonummer — <bdi>{{.HumanCode}}</bdi></p>
@@ -21,7 +21,7 @@
 Abo gekündigt
 
 Wirksam ab — {{.Change.NewStart}}
-Wenn eine vor Ihrer Kündigung eingeleitete Zahlung erfolgreich ist, versenden wir die Bestellung.
+{{with .Change.Message}}{{.}}{{end}}
 Abo fortsetzen — {{.Shop.StatusURL}}
 
 Abonummer — {{.HumanCode}}

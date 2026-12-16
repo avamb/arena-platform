@@ -41,33 +41,40 @@ var errTokenInJournal = fmt.Errorf("shopsub: journal data must not carry a token
 // caller's transaction (gen.New(tx) or Queries.WithTx(tx)). The journal is
 // INSERT only: the database refuses UPDATE and DELETE (migration 0247).
 func Append(ctx context.Context, q *gen.Queries, e Event) error {
+	_, err := appendID(ctx, q, e)
+	return err
+}
+
+// appendID is Append answering the id of the entry it wrote (the event a
+// letter is keyed on, letters.go).
+func appendID(ctx context.Context, q *gen.Queries, e Event) (uuid.UUID, error) {
 	if e.SubscriptionID == uuid.Nil || e.Kind == "" {
-		return fmt.Errorf("shopsub: journal entry without subscription or kind")
+		return uuid.Nil, fmt.Errorf("shopsub: journal entry without subscription or kind")
 	}
 	switch e.Actor.Type {
 	case ActorBuyer, ActorOperator, ActorSystem:
 	default:
-		return fmt.Errorf("shopsub: journal entry with actor type %q", e.Actor.Type)
+		return uuid.Nil, fmt.Errorf("shopsub: journal entry with actor type %q", e.Actor.Type)
 	}
 	if mentionsToken(e.Data) {
-		return errTokenInJournal
+		return uuid.Nil, errTokenInJournal
 	}
 	var raw json.RawMessage
 	if len(e.Data) > 0 {
 		b, err := json.Marshal(e.Data)
 		if err != nil {
-			return fmt.Errorf("shopsub: journal data: %w", err)
+			return uuid.Nil, fmt.Errorf("shopsub: journal data: %w", err)
 		}
 		raw = b
 	}
-	_, err := q.InsertShopSubscriptionEvent(ctx, gen.ShopSubscriptionEventRow{
+	row, err := q.InsertShopSubscriptionEvent(ctx, gen.ShopSubscriptionEventRow{
 		SubscriptionID: e.SubscriptionID, Kind: e.Kind, ActorType: e.Actor.Type, ActorID: e.Actor.ID,
 		Channel: e.Channel, Data: raw,
 	})
 	if err != nil {
-		return fmt.Errorf("shopsub: journal: %w", err)
+		return uuid.Nil, fmt.Errorf("shopsub: journal: %w", err)
 	}
-	return nil
+	return row.ID, nil
 }
 
 // mentionsToken reports a key containing "token" anywhere in v.

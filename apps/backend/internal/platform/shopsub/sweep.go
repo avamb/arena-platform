@@ -11,7 +11,7 @@ package shopsub
 //
 //  1. cycles less than 7 days ahead are created (cycle_no from cycle_seq on
 //     the same transaction);
-//  2. the 5-day reminder — the letters come with stage S7b; not sent here;
+//  2. the 5-day reminder of every scheduled cycle is queued (letters.go);
 //  3. cycles whose charge time has come get a token attempt (charge.go,
 //     dispatch.go), at most PerOrgCharges per organization per run;
 //  4. token attempts whose outcome is unknown, and closed ones still watched
@@ -152,6 +152,7 @@ func NewSweeper(o SweepOptions) *Sweeper {
 // SweepStats counts what one run did.
 type SweepStats struct {
 	CyclesCreated int
+	Reminders     int
 	Prepared      int
 	Blocked       int
 	Dispatched    int
@@ -179,7 +180,7 @@ func NewSweepHandler(w *Sweeper) func(ctx context.Context, payload []byte) error
 			}
 		}
 		w.o.Logger.Info("shop subscription cycle sweep complete",
-			"cycles_created", st.CyclesCreated, "prepared", st.Prepared, "blocked", st.Blocked,
+			"cycles_created", st.CyclesCreated, "reminders", st.Reminders, "prepared", st.Prepared, "blocked", st.Blocked,
 			"dispatched", st.Dispatched, "reconciled", st.Reconciled, "retried", st.Retried,
 			"links_closed", st.LinksClosed, "unblocked", st.Unblocked, "unpaid", st.Unpaid,
 			"cards_deleted", st.CardsDeleted, "alerts", st.Alerts, "failed", st.Failed)
@@ -221,6 +222,17 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 		if created {
 			st.CyclesCreated++
 		}
+	}
+
+	// 2. The 5-day reminders and the card-expiry letters. A failure here is
+	// logged and counted: letters never hold the charge steps back.
+	if err := w.runReminders(ctx, &st); err != nil {
+		st.Failed++
+		w.o.Logger.Error("shop subscription: the reminder step failed", slog.String("error", err.Error()))
+	}
+	if err := w.runCardExpiry(ctx, &st); err != nil {
+		st.Failed++
+		w.o.Logger.Error("shop subscription: the card-expiry step failed", slog.String("error", err.Error()))
 	}
 
 	// 5a. Payment links that must close free their months' slots first; then

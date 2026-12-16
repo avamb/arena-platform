@@ -291,8 +291,13 @@ func SaveCardTx(ctx context.Context, tx pgx.Tx, vault *CardVault, in SaveCardInp
 	if prev.ID != uuid.Nil {
 		data["replaced_card_id"] = prev.ID.String()
 	}
-	if err := Append(ctx, q, Event{SubscriptionID: in.SubscriptionID, Kind: EventCardSaved, Actor: in.Actor, Data: data}); err != nil {
+	eventID, err := appendID(ctx, q, Event{SubscriptionID: in.SubscriptionID, Kind: EventCardSaved, Actor: in.Actor, Data: data})
+	if err != nil {
 		return gen.ShopSubscriptionCardRow{}, false, err
+	}
+	if card.State == CardPending {
+		// "This card will be used at the next charge" (spec 73 §7).
+		queueEventLetterTx(ctx, tx, gen.ShopSubscriptionRow{ID: in.SubscriptionID, OrgID: in.OrgID}, EmailKindCardChanged, eventID)
 	}
 	return card, true, nil
 }

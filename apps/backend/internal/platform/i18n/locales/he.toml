@@ -194,6 +194,12 @@ other = "{{.Org}}, הזמנה מס׳ {{.Number}}"
 other = "משלוח"
 
 # --- salesnotify.shop.*: Telegram announcements of the merchandise shop ---
+["salesnotify.shop.subscription_unpaid"]
+other = "⏸ <b>המינוי הושהה: חודש לא שולם</b> — {{.Org}}\nמינוי מס׳ {{.Number}}"
+
+["salesnotify.shop.subscription_unpaid_hint"]
+other = "הקונה קיבל מייל עם קישור „חידוש”. המינוי נמצא ב„דורש טיפול”."
+
 ["salesnotify.shop.new_order"]
 other = "🛍 <b>הזמנה חדשה בחנות</b> — {{.Org}}"
 

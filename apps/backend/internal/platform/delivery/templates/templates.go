@@ -166,6 +166,9 @@ const (
 	TemplateKindShopSubSkipped       = "shop_sub_skipped"
 	TemplateKindShopSubBlocked       = "shop_sub_blocked"
 	TemplateKindShopSubCode          = "shop_sub_code"
+	// TemplateKindShopSubLogin is the "my subscription" sign-in link
+	// (Data.MyTickets.URL), the subscription's twin of my_tickets_link.
+	TemplateKindShopSubLogin = "shop_sub_login"
 )
 
 // Shop line kinds (shop_products.kind): ShopLine.Kind carries one of them.

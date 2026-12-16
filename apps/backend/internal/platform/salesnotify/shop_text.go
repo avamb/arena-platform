@@ -78,6 +78,8 @@ var shopKeys = []string{
 	"salesnotify.shop.note",
 	"salesnotify.shop.courier_order",
 	"salesnotify.shop.courier_pickup",
+	"salesnotify.shop.subscription_unpaid",
+	"salesnotify.shop.subscription_unpaid_hint",
 	"salesnotify.shop.courier_none",
 	"salesnotify.shop.courier_item",
 	"salesnotify.shop.courier_total",

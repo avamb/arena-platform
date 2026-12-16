@@ -744,6 +744,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// (received when it is paid, shipped when the organizer ships it); the
 	// shop queues it in the same transaction as the status change.
 	registerShopEmailHandler(reg, pool, cfg, deliveryOpts)
+	// shop_subscription.email: the subscription letters (spec 73 §7) and the
+	// sales-chat message of an unpaid pause; shopsub queues them.
+	registerShopSubscriptionEmailHandler(reg, pool, cfg, deliveryOpts, logger)
 
 	// refund.scanned_alert_email tells an organization's owners that a refund
 	// of an already scanned ticket was refused (refunds.RecordScannedBlock

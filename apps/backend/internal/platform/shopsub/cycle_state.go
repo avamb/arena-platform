@@ -206,6 +206,9 @@ func SetCycleStateTx(ctx context.Context, tx pgx.Tx, cycle gen.ShopSubscriptionC
 	if err := Append(ctx, q, Event{SubscriptionID: cycle.SubscriptionID, Kind: EventCycleState, Actor: actor, Data: data}); err != nil {
 		return gen.ShopSubscriptionCycleRow{}, err
 	}
+	if to == CycleBlocked {
+		queueBlockedLetterTx(ctx, tx, cycle, reason)
+	}
 	return next, nil
 }
 
