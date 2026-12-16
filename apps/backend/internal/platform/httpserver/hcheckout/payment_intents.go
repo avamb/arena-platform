@@ -1107,10 +1107,10 @@ func legacyOrgSignedBodyShapeOK(body []byte) bool {
 	return hasType && hasData && !hasTarget
 }
 
-// webhookRoute carries the differences between the two webhook entry points
-// into the shared processing body. The state machine itself is identical —
-// only what a mismatch MEANS differs.
-type webhookRoute struct {
+// WebhookRoute carries the differences between the webhook entry points
+// (and ApplyProviderEventTx) into the shared processing body. The state
+// machine itself is identical — only what a mismatch MEANS differs.
+type WebhookRoute struct {
 	// Kind is the metrics label: legacy or config.
 	Kind string
 	// ExpectedOrgID, when set, is the organization the config in the URL
@@ -1153,9 +1153,16 @@ type webhookRoute struct {
 	SignerProvider string
 }
 
+// webhookRoute is the package's older name of WebhookRoute.
+type webhookRoute = WebhookRoute
+
 // processPaymentWebhook is the shared body of both webhook entry points. The
 // caller has already read the request body and — this is the whole contract —
 // VERIFIED ITS SIGNATURE. Nothing below re-checks authentication.
+//
+// It is a wrapper over the HTTP-free state machine (payment_apply.go): the
+// event is planned on the pool outside a transaction, applied on a fresh
+// transaction, committed, and the result is mapped to the HTTP answer.
 func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, body []byte, route webhookRoute) {
 	if h.paymentIntentQueries == nil || h.pool == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
@@ -1177,19 +1184,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 
 	var req webhookPaymentIntentRequest
 	if route.Event != nil {
-		req = webhookRequestFromEvent(*route.Event)
-		if route.ExpectedProvider == "" {
-			// A Stripe event on its config route: the module normalizes
-			// the kind, the envelope still names what was charged (D-01).
-			// Its signature was checked with a Stripe secret, and Stripe
-			// always sends an envelope: the amount is required whatever
-			// the body's shape.
-			req.StripeEnvelope = true
-			if env, err := parseWebhookPaymentIntentRequest(body); err == nil {
-				req.PaidAmountMinor, req.PaidCurrency = env.PaidAmountMinor, env.PaidCurrency
-				req.BuyerEmail = env.BuyerEmail
-			}
-		}
+		req = eventRequest(*route.Event, route.ExpectedProvider, body)
 	} else {
 		if d, configOnly := configRouteOnlyProvider(body); configOnly {
 			// A body of a provider that signs its callbacks with the key of
@@ -1218,268 +1213,21 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// A module's event is decided by its KIND alone (spec 36, warning M1): a
-	// kind the core does not map — a refund, a dispute, an unpaid completed
-	// session, an event type the module does not know — is acknowledged
-	// without a transition, with no fallback to the event-type table and
-	// before any payment id is demanded (a refund event names no payment).
-	if route.Event != nil && req.TargetState == "" {
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "unknown event type; no state transition performed",
-		})
-		return
-	}
-
-	if req.ProviderPaymentID == "" {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("webhook.missing_provider_payment_id", "provider_payment_id is required", r))
-		return
-	}
-	if req.EventType == "" {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("webhook.missing_event_type", "event_type is required", r))
-		return
-	}
-
-	// Resolve target state.
-	targetState := req.TargetState
-	if targetState == "" {
-		mapped, ok := webhookEventTypeToState[req.EventType]
-		if !ok {
-			// Unknown event type — acknowledge without processing (common for
-			// provider events we don't handle, e.g. "payment_intent.created").
-			h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"acknowledged": true,
-				"event_type":   req.EventType,
-				"processed":    false,
-				"reason":       "unknown event type; no state transition performed",
-			})
-			return
-		}
-		targetState = mapped
-	}
-
-	// Hosted Checkout Session gate. Stripe fires checkout.session.completed
-	// as soon as the buyer finishes the hosted page — for an async payment
-	// method that happens long BEFORE the money settles, and for a
-	// zero-amount session no money moves at all. Only payment_status "paid"
-	// means the funds are captured; anything else is acknowledged and left
-	// for the matching async_payment_succeeded / _failed event.
-	//
-	// Note this deliberately runs BEFORE the idempotency insert: an
-	// acknowledged-but-unprocessed event must NOT consume the
-	// (provider_payment_id, event_type) key, or the later real event for the
-	// same pair would be swallowed as a duplicate.
-	if route.Event == nil && req.EventType == eventCheckoutSessionCompleted && req.PaymentStatus != checkoutSessionPaid {
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "checkout session completed but payment_status is not paid",
-		})
-		return
-	}
-
-	// A hosted session that expired unpaid fails the intent with a specific,
-	// machine-readable code so the order-status surface can tell "the buyer
-	// walked away" from "the card was declined".
-	if req.EventType == eventCheckoutSessionExpired && req.FailureCode == nil {
-		code := failureCodeSessionExpired
-		msg := "the hosted checkout session expired before it was paid"
-		req.FailureCode = &code
-		req.FailureMessage = &msg
-	}
-
-	// Look up the payment intent by provider ID (outside the transaction so
-	// we know the current state before acquiring a lock).
-	pi, err := h.paymentIntentQueries.GetPaymentIntentByProviderID(ctx, req.ProviderPaymentID)
+	// Decisions that need no lock, on the pool and outside the transaction
+	// (the current state is known before any lock is taken).
+	plan, final, err := h.planProviderEvent(ctx, h.paymentIntentQueries, route, req)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			if route.ForeignEventIsOK {
-				// Expected traffic, not an error: the organizer's provider
-				// account is shared with their other sites, so events for
-				// payments arena never created arrive constantly. A 404 here
-				// would make the provider retry for days and warn the account
-				// owner that our endpoint is failing.
-				h.writeNotOurPayment(w, r, req.EventType)
-				return
-			}
-			h.recordWebhookEvent(req.EventType, webhookOutcomeNotOurs)
-			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("webhook.intent_not_found", "no payment intent found for provider_payment_id", r))
-			return
-		}
-		h.logger.Error("webhook: intent lookup failed",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("error", err.Error()),
-		)
-		h.recordWebhookEvent(req.EventType, webhookOutcomeError)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.lookup_failed", "failed to locate payment intent", r))
+		h.writeApplyError(w, r, req.EventType, err)
 		return
 	}
-
-	// Tenant check. The signature proved the delivery came from the provider
-	// account behind THIS config — it did not prove the payment belongs to
-	// that organizer. Without this, organizer A could replay a genuine event
-	// of their own account against a provider id belonging to organizer B and
-	// move B's order. Treated as "not ours" rather than 403: the answer must
-	// not tell the caller whether the id exists at all.
-	if route.ExpectedProvider != "" && !strings.EqualFold(pi.Provider, route.ExpectedProvider) {
-		h.logger.Warn("webhook: payment intent belongs to a different provider than the config in the URL",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("config_provider", route.ExpectedProvider),
-			slog.String("intent_provider", pi.Provider),
-		)
-		h.writeNotOurPayment(w, r, req.EventType)
-		return
-	}
-	if route.SignerProvider != "" && !strings.EqualFold(pi.Provider, route.SignerProvider) {
-		h.logger.Warn("webhook: payment intent belongs to a different provider than the secret that verified the delivery",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("signer_provider", route.SignerProvider),
-			slog.String("intent_provider", pi.Provider),
-		)
-		h.writeNotOurPayment(w, r, req.EventType)
-		return
-	}
-	if route.ExpectedOrgID != nil && pi.OrgID != *route.ExpectedOrgID {
-		h.logger.Warn("webhook: payment intent belongs to a different organization than the config in the URL",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("config_org_id", route.ExpectedOrgID.String()),
-			slog.String("intent_org_id", pi.OrgID.String()),
-		)
-		h.writeNotOurPayment(w, r, req.EventType)
-		return
-	}
-
-	// Explicit rule (spec 65 §3.6): a payment_intents row created from a
-	// Checkout Session (hosted OR embedded, keyed by its cs_… id) is moved
-	// ONLY by checkout.session.completed / .expired / .async_payment_*. A
-	// payment_intent.* event never changes it — above all a
-	// payment_intent.payment_failed: a declined card leaves the session open
-	// for another card, and a terminal intent would swallow the later
-	// checkout.session.completed (a paid order lost). Today such an event
-	// carries the pi_… and finds no row by provider_payment_id anyway; this
-	// guard keeps it so if a lookup by pi_… is ever added.
-	if paymentIntentEventOnCheckoutSession(req.EventType, pi) {
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "payment_intent events never move a checkout session payment",
-		})
-		return
-	}
-
-	// Apply state transition if the target state is reachable from the current state.
-	currentState := pi.State
-	// A paid event for an intent an earlier event already failed (D3,
-	// money-checks 2026-12): Stripe does not guarantee event order, and the
-	// money is captured. It is not dropped: it parks the payment, the
-	// checkout and the order in manual_review below, and issues nothing.
-	paidAfterFailure := currentState == "failed" && targetState == "succeeded"
-	// The original verdict of the event, before any guard below parks it.
-	paidEvent := targetState == "succeeded"
-	if isTerminalPaymentIntentState(currentState) && !paidAfterFailure {
-		// Already terminal — acknowledge without transitioning.
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "payment intent is already in a terminal state",
-		})
-		return
-	}
-	// A payment parked because its money was refunded before its success, or
-	// paid after it had failed, waits for an operator: no later event moves
-	// it — a paid one (async_payment_succeeded after completed) would release
-	// it into a paid order with tickets, a failing one (expired, async
-	// failure) would end the review and its alert without anyone deciding.
-	if parkedUntilOperator(pi) {
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "payment is parked for manual review",
-		})
-		return
-	}
-	// D2 and D3 also park the ticket checkout. For a linked shop payment,
-	// the checkout follows the intent into review for an amount mismatch too.
-	parkCheckout := false
-
-	// A paid event must name the amount arena asked for
-	// (payment_amount_guard.go). A disagreement parks the payment for a
-	// human instead of shipping tickets. A module's event is checked on its
-	// config route. A Stripe event is checked on both routes, and one that
-	// names no amount is a disagreement too: Stripe states amount_total or
-	// amount_received on every payment event. Only the flat mock shape on
-	// the legacy route carries no amount and is not checked.
-	if targetState == "succeeded" {
-		why := ""
-		switch {
-		case route.Event != nil && route.ExpectedProvider != "":
-			why = paidAmountMismatch(*route.Event, pi.Amount, pi.Currency)
-		case route.ExpectedProvider == "" && req.StripeEnvelope && req.PaidAmountMinor == nil:
-			why = "the provider reports a payment without an amount"
-		case route.ExpectedProvider == "" && req.PaidAmountMinor != nil:
-			why = paidAmountMismatch(payments.NormalizedEvent{
-				AmountMinor: *req.PaidAmountMinor,
-				Currency:    req.PaidCurrency,
-			}, pi.Amount, pi.Currency)
-		}
-		if why != "" {
-			h.logger.Error("PAYMENT AMOUNT MISMATCH: payment intent parked in manual_review",
-				slog.String("payment_intent_id", pi.ID.String()),
-				slog.String("provider", pi.Provider),
-				slog.String("reason", why),
-			)
-			targetState = "manual_review"
-			code := failureCodeAmountMismatch
-			req.FailureCode, req.FailureMessage = &code, &why
-		}
-	}
-	if paidAfterFailure {
-		parkCheckout = true
-		if targetState == "succeeded" {
-			h.logger.Error("PAYMENT AFTER FAILURE: a paid event arrived for a failed payment intent; parked in manual_review",
-				slog.String("payment_intent_id", pi.ID.String()),
-				slog.String("provider", pi.Provider),
-				slog.String("event_type", req.EventType),
-			)
-			targetState = "manual_review"
-			code := failureCodePaidAfterFailure
-			msg := "the provider reports this payment paid after an earlier event had failed it; check the provider dashboard, then issue the tickets or refund by hand"
-			req.FailureCode, req.FailureMessage = &code, &msg
-		}
-	}
-
-	if !validWebhookTransition(currentState, targetState) {
-		// Transition not valid — acknowledge without transitioning.
-		h.recordWebhookEvent(req.EventType, webhookOutcomeIgnored)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "state transition not valid from current state",
-		})
+	if final != nil {
+		h.writeApplyResult(w, r, route, *final)
 		return
 	}
 
 	// ── Atomic transaction (feature #363) ────────────────────────────────────
-	// Three operations committed atomically:
-	//   1. InsertPaymentIntentEvent — idempotency guard (ON CONFLICT DO NOTHING)
-	//   2. UpdatePaymentIntentState — advance the state machine
-	//   3. INSERT worker_jobs "checkout.issue_tickets" — durable ticket issuance
-	//
-	// A crash before the commit leaves no idempotency row; provider redelivery
-	// processes the event from scratch (step 3 of feature #363 acceptance criteria).
+	// The idempotency row, the state change, the checkout completion and the
+	// job enqueue commit together (applyPlanTx).
 	tx, txErr := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if txErr != nil {
 		h.logger.Error("webhook: begin tx failed",
@@ -1490,6 +1238,48 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+
+	res, err := h.applyPlanTx(ctx, tx, plan)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		h.writeApplyError(w, r, req.EventType, err)
+		return
+	}
+	if res.Outcome != ApplyProcessed {
+		// A duplicate delivery: roll back (an early refund may have been
+		// taken before the idempotency insert found the pair).
+		_ = tx.Rollback(ctx)
+		h.writeApplyResult(w, r, route, res)
+		return
+	}
+
+	// Commit: event row + state change + checkout completion + job enqueue
+	// are now durable.
+	if commitErr := tx.Commit(ctx); commitErr != nil {
+		h.logger.Error("webhook: commit failed",
+			slog.String("id", res.PaymentIntent.ID.String()),
+			slog.String("error", commitErr.Error()),
+		)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.commit_failed", "failed to commit webhook transaction", r))
+		return
+	}
+
+	h.AfterProviderEventCommit(ctx, res)
+	h.writeApplyResult(w, r, route, res)
+}
+
+// applyPlanTx performs the writes of a planned event on tx. Three operations
+// are committed atomically by the caller (feature #363):
+//  1. InsertPaymentIntentEvent — idempotency guard (ON CONFLICT DO NOTHING)
+//  2. UpdatePaymentIntentState — advance the state machine
+//  3. INSERT worker_jobs "checkout.issue_tickets" — durable ticket issuance
+//
+// A crash before the commit leaves no idempotency row; provider redelivery
+// processes the event from scratch (step 3 of feature #363 acceptance criteria).
+func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (ApplyResult, error) {
+	route, req, pi := plan.route, plan.req, plan.pi
+	currentState, targetState := plan.currentState, plan.targetState
+	paidEvent, parkCheckout := plan.paidEvent, plan.parkCheckout
 
 	txQ := gen.New(tx)
 
@@ -1504,8 +1294,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		lockedIntent, err = txQ.GetPaymentIntentByIDForUpdate(ctx, pi.ID)
 		if err != nil {
 			h.logger.Error("webhook: lock checkout intent failed", slog.Any("error", err))
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "retry payment settlement", "")
 		}
 	}
 
@@ -1523,9 +1312,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					slog.String("payment_intent_id", pi.ID.String()),
 					slog.String("error", earlyErr.Error()),
 				)
-				h.recordWebhookEvent(req.EventType, webhookOutcomeError)
-				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.lookup_failed", "failed to check the payment's refunds", r))
-				return
+				return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.lookup_failed", "failed to check the payment's refunds", webhookOutcomeError)
 			}
 			// The parked states: every source state a paid event may come
 			// from lists manual_review in validWebhookTransitions, except
@@ -1549,7 +1336,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// Step 1: Idempotency check within the transaction.
 	// InsertPaymentIntentEvent uses ON CONFLICT (provider_payment_id, event_type)
 	// DO NOTHING. If the event was already committed by a prior successful run,
-	// pgx.ErrNoRows is returned and the caller must return 204.
+	// pgx.ErrNoRows is returned and the caller must roll back.
 	// The raw body is stored for audit WITHOUT any client_secret: an
 	// embedded (ui_mode=elements) checkout.session.* event carries the
 	// session's client secret, which is never stored (spec 65 §3.7).
@@ -1562,25 +1349,12 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	)
 	if errors.Is(evtErr, pgx.ErrNoRows) {
 		// Duplicate event delivery — the event was already processed in a prior
-		// successful invocation. Roll back (no-op on empty tx) and return 204.
+		// successful invocation.
 		h.logger.Info("webhook: duplicate event; skipping",
 			slog.String("provider_payment_id", req.ProviderPaymentID),
 			slog.String("event_type", req.EventType),
 		)
-		_ = tx.Rollback(ctx)
-		if route.ExpectedProvider != "" {
-			// A config-route-only provider (Flitt, AllPay) retries until it
-			// sees 200; a 204 is not documented as success there.
-			httputil.WriteJSON(w, http.StatusOK, map[string]any{
-				"acknowledged": true,
-				"event_type":   req.EventType,
-				"processed":    false,
-				"reason":       "duplicate event delivery",
-			})
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
+		return ApplyResult{Outcome: ApplyDuplicate, EventType: req.EventType, Reason: "duplicate event delivery", ProviderPaymentID: req.ProviderPaymentID}, nil
 	}
 	if evtErr != nil {
 		h.logger.Error("webhook: event record failed",
@@ -1588,16 +1362,14 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			slog.String("event_type", req.EventType),
 			slog.String("error", evtErr.Error()),
 		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.event_record_failed", "failed to record webhook event", r))
-		return
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.event_record_failed", "failed to record webhook event", "")
 	}
 	if lockIntent && (lockedIntent.State != currentState || parkedUntilOperator(lockedIntent)) {
 		// Reconciliation or holdclose may have confirmed a page closed after
 		// the initial read. Reclassify on redelivery instead of fulfilling
 		// with the stale open state after the stock could have been released.
 		h.logger.Warn("webhook: checkout payment intent changed before settlement", slog.String("payment_intent_id", pi.ID.String()))
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "retry payment settlement", r))
-		return
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "retry payment settlement", "")
 	}
 
 	// Step 2: Advance the state machine within the same transaction.
@@ -1618,15 +1390,12 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			slog.String("target_state", targetState),
 			slog.String("error", stateErr.Error()),
 		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "failed to update payment intent state", r))
-		return
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "failed to update payment intent state", "")
 	}
 	linkedShop, linkedErr := h.hasLinkedShopPayment(ctx, tx, updated)
 	if linkedErr != nil {
 		h.logger.Error("webhook: check linked shop order", slog.Any("error", linkedErr))
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"webhook.shop_order_failed", "failed to find the shop order of this payment", r))
-		return
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.shop_order_failed", "failed to find the shop order of this payment", "")
 	}
 	outcome := ticketsUnchanged
 	if updated.State == "failed" {
@@ -1643,8 +1412,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		}
 		if lockErr != nil {
 			h.logger.Error("webhook: lock checkout and reservation failed", slog.String("error", lockErr.Error()))
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.checkout_completion_failed", "failed to lock the checkout and its reservation", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to lock the checkout and its reservation", "")
 		}
 	}
 	if reviewCheckout && updated.CheckoutSessionID != nil {
@@ -1656,10 +1424,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("error", parkErr.Error()),
 			)
-			h.recordWebhookEvent(req.EventType, webhookOutcomeError)
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-				"webhook.state_update_failed", "failed to update payment intent state", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "failed to update payment intent state", webhookOutcomeError)
 		}
 	}
 
@@ -1674,9 +1439,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 			slog.String("target_state", updated.State),
 			slog.String("error", shopErr.Error()),
 		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"webhook.shop_order_failed", "failed to update the shop order of this payment", r))
-		return
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.shop_order_failed", "failed to update the shop order of this payment", "")
 	}
 
 	// Step 2a': a prepared widget order whose buyer was never attached (spec
@@ -1731,8 +1494,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				slog.String("checkout_session_id", csID.String()),
 				slog.String("error", closedErr.Error()),
 			)
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.checkout_completion_failed", "failed to complete checkout session", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to complete checkout session", "")
 		}
 		var compErr error
 		if closed {
@@ -1754,9 +1516,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					slog.String("error", curErr.Error()),
 				)
 				if linkedShop {
-					httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-						"webhook.checkout_completion_failed", "failed to reload the checkout session", r))
-					return
+					return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to reload the checkout session", "")
 				}
 			case cur.State == "completed" && completedByAnotherPayment(cur, pi.ID):
 				// A SECOND payment for one checkout (spec 65 §3.5): the buyer
@@ -1773,9 +1533,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 						slog.String("checkout_session_id", csID.String()),
 						slog.String("error", parkErr.Error()),
 					)
-					httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-						"webhook.state_update_failed", "failed to update payment intent state", r))
-					return
+					return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "failed to update payment intent state", "")
 				}
 				updated = parked
 				outcome = ticketsSecondPayment
@@ -1810,9 +1568,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				if lateErr != nil {
 					if linkedShop {
 						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
-						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-							"webhook.checkout_completion_failed", "failed to settle the late payment", r))
-						return
+						return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to settle the late payment", "")
 					}
 					h.logger.Error("webhook: late payment handling failed; parking for manual review",
 						slog.String("checkout_session_id", csID.String()),
@@ -1834,9 +1590,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 					updated, parkErr = parkUncompletedLinkedPaymentTx(ctx, tx, txQ, updated)
 					if parkErr != nil {
 						h.logger.Error("webhook: park linked checkout", slog.Any("error", parkErr))
-						httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-							"webhook.state_update_failed", "failed to park the linked payment for review", r))
-						return
+						return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "failed to park the linked payment for review", "")
 					}
 					outcome = ticketsManualReview
 					break
@@ -1860,8 +1614,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				slog.String("checkout_session_id", csID.String()),
 				slog.String("error", compErr.Error()),
 			)
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.checkout_completion_failed", "failed to complete checkout session", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to complete checkout session", "")
 		}
 	}
 
@@ -1876,7 +1629,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// (hfeed) must do exactly the same four writes and the two must not drift
 	// apart.
 	//
-	// Any failure rolls the whole transaction back and answers 500 so the
+	// Any failure aborts the whole transaction and answers 500 so the
 	// provider redelivers. This is NOT the old "log the mark-paid failure and
 	// carry on": a statement that fails inside a pgx transaction aborts it,
 	// so the later COMMIT came back 25P02 and the payment vanished anyway —
@@ -1892,11 +1645,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				slog.String("checkout_session_id", updated.CheckoutSessionID.String()),
 				slog.String("error", fulErr.Error()),
 			)
-			_ = tx.Rollback(ctx)
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-				"webhook.enqueue_failed", "failed to enqueue ticket issuance job", r,
-			))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.enqueue_failed", "failed to enqueue ticket issuance job", "")
 		}
 		if outcome != ticketsReacquired {
 			outcome = ticketsCompleted
@@ -1909,10 +1658,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.Any("error", shopErr),
 			)
-			h.recordWebhookEvent(req.EventType, webhookOutcomeError)
-			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-				"webhook.shop_order_failed", "failed to settle the linked shop order", r))
-			return
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.shop_order_failed", "failed to settle the linked shop order", webhookOutcomeError)
 		}
 	}
 
@@ -1923,22 +1669,31 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		h.queueReceiptArchive(ctx, tx, pi.ID, pi.Provider, route.ConfigID)
 	}
 
-	// Commit: event row + state change + checkout completion + job enqueue
-	// are now durable.
-	if commitErr := tx.Commit(ctx); commitErr != nil {
-		h.logger.Error("webhook: commit failed",
-			slog.String("id", pi.ID.String()),
-			slog.String("error", commitErr.Error()),
-		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.commit_failed", "failed to commit webhook transaction", r))
+	return ApplyResult{
+		Outcome:           ApplyProcessed,
+		EventType:         req.EventType,
+		ProviderPaymentID: req.ProviderPaymentID,
+		PreviousState:     currentState,
+		PaymentIntent:     updated,
+		CheckoutCompleted: checkoutCompleted,
+		ShopOrderUpdated:  shopOrderHandled,
+	}, nil
+}
+
+// AfterProviderEventCommit runs what follows a committed ApplyProcessed
+// result: the transition log line, the inline reservation conversion and the
+// closing of the hold's other payment pages. Everything here is best effort
+// and runs in its own transactions; the caller has already committed.
+func (h *Handler) AfterProviderEventCommit(ctx context.Context, res ApplyResult) {
+	if res.Outcome != ApplyProcessed {
 		return
 	}
-
+	updated := res.PaymentIntent
 	h.logger.Info("webhook: state transitioned",
-		slog.String("id", pi.ID.String()),
-		slog.String("provider_payment_id", req.ProviderPaymentID),
-		slog.String("event_type", req.EventType),
-		slog.String("from", currentState),
+		slog.String("id", updated.ID.String()),
+		slog.String("provider_payment_id", res.ProviderPaymentID),
+		slog.String("event_type", res.EventType),
+		slog.String("from", res.PreviousState),
 		slog.String("to", updated.State),
 	)
 
@@ -1949,17 +1704,17 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// are silently skipped. If this call fails, the checkout.issue_tickets worker
 	// job will still issue tickets; operators can re-trigger conversion manually.
 	// Gated on checkoutCompleted (Step 2b) for the same reason as Step 3.
-	if checkoutCompleted && h.checkoutQueries != nil {
+	if res.CheckoutCompleted && h.checkoutQueries != nil {
 		cs, csErr := h.checkoutQueries.GetCheckoutSessionByID(ctx, *updated.CheckoutSessionID)
 		if csErr != nil {
 			h.logger.Error("webhook: checkout lookup failed after payment succeeded (convert skipped)",
-				slog.String("payment_intent_id", pi.ID.String()),
+				slog.String("payment_intent_id", updated.ID.String()),
 				slog.String("checkout_session_id", updated.CheckoutSessionID.String()),
 				slog.String("error", csErr.Error()),
 			)
 		} else if convErr := h.convertReservationTx(ctx, cs.ReservationID); convErr != nil {
 			h.logger.Error("webhook: convert reservation failed after payment succeeded (non-fatal)",
-				slog.String("payment_intent_id", pi.ID.String()),
+				slog.String("payment_intent_id", updated.ID.String()),
 				slog.String("checkout_session_id", cs.ID.String()),
 				slog.String("reservation_id", cs.ReservationID.String()),
 				slog.String("error", convErr.Error()),
@@ -1970,29 +1725,72 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	// open (an embedded session and its hosted fallback, spec 65 §3.5) is
 	// closed at once, so the buyer cannot pay a second time. Best effort and
 	// after the commit; a second payment that still lands is parked above.
-	if checkoutCompleted {
-		h.expireOtherPaymentPages(ctx, *updated.CheckoutSessionID, pi.ID)
+	if res.CheckoutCompleted {
+		h.expireOtherPaymentPages(ctx, *updated.CheckoutSessionID, updated.ID)
 	}
-	// NOTE: Ticket issuance is now handled exclusively by the checkout.issue_tickets
-	// worker job enqueued atomically above (feature #363). The inline h.issueTickets
-	// call was removed from this webhook handler to prevent a partial failure from
-	// poisoning the idempotency table. IssueTicketsForCheckout is idempotent
-	// (feature #366) — if the job runs multiple times, only the first issues new
-	// tickets; subsequent runs detect the complete set and return them unchanged.
-	// Delivery jobs are enqueued inside IssueTicketsForCheckout (feature #367).
+	// NOTE: Ticket issuance is handled exclusively by the checkout.issue_tickets
+	// worker job enqueued atomically in applyPlanTx (feature #363).
+	// IssueTicketsForCheckout is idempotent (feature #366) — if the job runs
+	// multiple times, only the first issues new tickets; subsequent runs
+	// detect the complete set and return them unchanged. Delivery jobs are
+	// enqueued inside IssueTicketsForCheckout (feature #367).
+}
 
-	h.recordWebhookEvent(req.EventType, webhookOutcomeProcessed)
-	resp := map[string]any{
-		"acknowledged":       true,
-		"event_type":         req.EventType,
-		"processed":          true,
-		"payment_intent":     paymentIntentFromRow(updated),
-		"checkout_completed": checkoutCompleted,
+// writeApplyError answers an ApplyError with its status and code, counting
+// it under the outcome it carries.
+func (h *Handler) writeApplyError(w http.ResponseWriter, r *http.Request, eventType string, err error) {
+	var ae *ApplyError
+	if !errors.As(err, &ae) {
+		h.logger.Error("webhook: applying the event failed", slog.String("error", err.Error()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("webhook.state_update_failed", "failed to update payment intent state", r))
+		return
 	}
-	if shopOrderHandled {
-		resp["shop_order_updated"] = true
+	if ae.metric != "" {
+		h.recordWebhookEvent(eventType, ae.metric)
 	}
-	httputil.WriteJSON(w, http.StatusOK, resp)
+	httputil.WriteJSON(w, ae.Status, httputil.ErrorEnvelope(ae.Code, ae.Message, r))
+}
+
+// writeApplyResult answers a result that is not an error.
+func (h *Handler) writeApplyResult(w http.ResponseWriter, r *http.Request, route webhookRoute, res ApplyResult) {
+	switch res.Outcome {
+	case ApplyNotOurs:
+		h.writeNotOurPayment(w, r, res.EventType)
+	case ApplyIgnored:
+		h.recordWebhookEvent(res.EventType, webhookOutcomeIgnored)
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"acknowledged": true,
+			"event_type":   res.EventType,
+			"processed":    false,
+			"reason":       res.Reason,
+		})
+	case ApplyDuplicate:
+		if route.ExpectedProvider != "" {
+			// A config-route-only provider (Flitt, AllPay) retries until it
+			// sees 200; a 204 is not documented as success there.
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{
+				"acknowledged": true,
+				"event_type":   res.EventType,
+				"processed":    false,
+				"reason":       res.Reason,
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		h.recordWebhookEvent(res.EventType, webhookOutcomeProcessed)
+		resp := map[string]any{
+			"acknowledged":       true,
+			"event_type":         res.EventType,
+			"processed":          true,
+			"payment_intent":     paymentIntentFromRow(res.PaymentIntent),
+			"checkout_completed": res.CheckoutCompleted,
+		}
+		if res.ShopOrderUpdated {
+			resp["shop_order_updated"] = true
+		}
+		httputil.WriteJSON(w, http.StatusOK, resp)
+	}
 }
 
 // writeNotOurPayment answers a verified event that does not belong to arena:
