@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -222,7 +223,114 @@ const (
 	// ReviewPaymentUnconfirmed: the provider's report is not trusted (SA-09),
 	// the money may not have arrived. paid_at stays empty.
 	ReviewPaymentUnconfirmed = "payment_unconfirmed"
+	// ReviewSubscriptionLateCharge: money of a shop subscription attempt that
+	// could no longer pay its cycle (spec 73 §5.5, migration 0249). paid_at is
+	// set, nothing was taken off the shelf; the subscription's operator
+	// decision (shopsub.ResolveLateCharge) refunds it or credits the cycle.
+	// The shop's own Resolve does not act on it.
+	ReviewSubscriptionLateCharge = "subscription_late_charge"
 )
+
+// ParkSubscriptionLateChargeTx records, on the caller's transaction, money
+// that arrived for the order of a shop subscription attempt that can no
+// longer pay its cycle (spec 73 §5.5). The order goes to manual_review with
+// ReviewSubscriptionLateCharge and paid_at: a pending one releases its hold
+// (its goods go back on sale, nothing ships), an expired or cancelled one is
+// reopened (ReopenShopOrderForReview, stock untouched), one already parked
+// takes the new reason. An order already paid, shipped or refunded is left
+// as it is. Lock order (spec 73 §5.1): the caller holds the payment intent,
+// the subscription, the cycle and the attempt; the order and then its goods
+// are locked here.
+func ParkSubscriptionLateChargeTx(ctx context.Context, tx pgx.Tx, orderID, orgID uuid.UUID, meta map[string]any) (gen.ShopOrderRow, error) {
+	q := gen.New(tx)
+	o, err := q.GetShopOrderForUpdate(ctx, orderID, orgID)
+	if err != nil {
+		return gen.ShopOrderRow{}, fmt.Errorf("shop: load the late subscription order %s: %w", orderID, err)
+	}
+	if o.Origin != OriginSubscription {
+		return gen.ShopOrderRow{}, fmt.Errorf("shop: order %s is not a subscription order", orderID)
+	}
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["review_cause"] = ReviewSubscriptionLateCharge
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return gen.ShopOrderRow{}, err
+	}
+	switch o.Status {
+	case StatusPendingPayment:
+		if err := q.LockShopOrderVariants(ctx, o.ID); err != nil {
+			return gen.ShopOrderRow{}, fmt.Errorf("shop: lock the late order's goods: %w", err)
+		}
+		parked, err := q.SetShopOrderReview(ctx, o.ID, ReviewSubscriptionLateCharge, true, raw)
+		if err != nil {
+			return gen.ShopOrderRow{}, fmt.Errorf("shop: park the late subscription order: %w", err)
+		}
+		if err := q.JournalShopOrderHold(ctx, o.ID, o.OrgID, MoveRelease); err != nil {
+			return gen.ShopOrderRow{}, fmt.Errorf("shop: journal release: %w", err)
+		}
+		return parked, nil
+	case StatusExpired, StatusCancelled:
+		reopened, err := q.ReopenShopOrderForReview(ctx, o.ID, ReviewSubscriptionLateCharge, raw)
+		if err != nil {
+			return gen.ShopOrderRow{}, fmt.Errorf("shop: reopen the late subscription order: %w", err)
+		}
+		return reopened, nil
+	case StatusManualReview:
+		if reviewReasonIs(o, ReviewSubscriptionLateCharge) {
+			return o, nil
+		}
+		// Parked before for another cause (the payment was unconfirmed): its
+		// hold was released then; only the cause and paid_at change.
+		parked, err := q.SetShopOrderReview(ctx, o.ID, ReviewSubscriptionLateCharge, true, raw)
+		if err != nil {
+			return gen.ShopOrderRow{}, fmt.Errorf("shop: re-park the late subscription order: %w", err)
+		}
+		return parked, nil
+	}
+	return o, nil
+}
+
+// PayReviewedSubscriptionOrderTx pays, on the caller's transaction, a
+// subscription order parked as ReviewSubscriptionLateCharge once an operator
+// credited its money to the cycle (spec 73 §5.5, "credit the cycle"). The
+// goods are checked again under their locks: when every tracked line is
+// still there the order is paid like any other (markPaidTx: status, sale,
+// event, letter) and paid=true; when one is not, nothing is written and
+// paid=false (the order stays in review, only a refund is left). The caller
+// has already moved the order's payment intent to succeeded and holds the
+// locks before the order (spec 73 §5.1).
+func (s *Service) PayReviewedSubscriptionOrderTx(ctx context.Context, tx pgx.Tx, orderID, orgID uuid.UUID, meta map[string]any) (paid bool, order gen.ShopOrderRow, err error) {
+	q := gen.New(tx)
+	o, err := q.GetShopOrderForUpdate(ctx, orderID, orgID)
+	if err != nil {
+		return false, gen.ShopOrderRow{}, fmt.Errorf("shop: load the reviewed subscription order %s: %w", orderID, err)
+	}
+	if o.Origin != OriginSubscription || !reviewReasonIs(o, ReviewSubscriptionLateCharge) {
+		return false, o, newErr(http.StatusConflict, "shop.order_not_in_review",
+			"this order is not a subscription payment waiting for a decision (it is "+o.Status+")")
+	}
+	if err := q.LockShopOrderVariants(ctx, o.ID); err != nil {
+		return false, o, fmt.Errorf("shop: lock the reviewed order's goods: %w", err)
+	}
+	lines, err := q.ShopOrderShortages(ctx, o.ID)
+	if err != nil {
+		return false, o, fmt.Errorf("shop: read the reviewed order's goods: %w", err)
+	}
+	if short := shortLines(lines); len(short) > 0 {
+		return false, o, nil
+	}
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["paid_after"] = ReviewSubscriptionLateCharge
+	paidOrder, err := s.markPaidTx(ctx, tx, q, o, meta)
+	if err != nil {
+		return false, o, err
+	}
+	return true, paidOrder, nil
+}
 
 // reviewReasonIs: the order is parked in manual_review for that reason.
 func reviewReasonIs(o gen.ShopOrderRow, reason string) bool {

@@ -272,6 +272,16 @@ func (s *Service) Cancel(ctx context.Context, orgID, id uuid.UUID) (OrderView, e
 			return newErr(http.StatusConflict, "shop.order_linked_to_tickets",
 				"this order belongs to a ticket purchase; its goods are released only together with the tickets")
 		}
+		if o.Origin == OriginSubscription && o.Status == StatusPendingPayment {
+			// Spec 73 §5.4-§5.5: the order of a subscription attempt waits for
+			// THAT attempt (a card charge whose answer may still come, a
+			// payment link that may still be paid). Cancelling it here would
+			// leave the attempt live and let a later payment pay a cancelled
+			// order; the attempt is closed through the subscription
+			// (cancel or pause it), which closes its order with it.
+			return newErr(http.StatusConflict, "shop.order_linked_to_subscription",
+				"this order is a payment of a subscription; cancel or pause the subscription instead")
+		}
 		if o.Status != StatusPendingPayment {
 			return newErr(http.StatusConflict, "shop.order_not_cancellable",
 				"only an order waiting for its payment can be cancelled; refund a paid one instead (this one is "+o.Status+")")
@@ -349,26 +359,10 @@ const MaxIdempotencyKeyLen = 255
 // partially_refunded when some did. Stock is never put back automatically
 // (opened or shipped goods); the operator corrects it in the variant list.
 func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, error) {
-	key := strings.TrimSpace(in.IdempotencyKey)
-	if suffix, reserved := strings.CutPrefix(key, "shortage:"); reserved && !in.shortage {
-		if id, err := uuid.Parse(suffix); err == nil && id.String() == suffix {
-			return RefundResult{}, errKeyReused()
-		}
+	key, reason, err := refundRequestChecks(in)
+	if err != nil {
+		return RefundResult{}, err
 	}
-	if key == "" || len(key) > MaxIdempotencyKeyLen {
-		return RefundResult{}, newErr(http.StatusBadRequest, "shop.idempotency_key_required",
-			"an Idempotency-Key header of 1 to 255 characters is required")
-	}
-	reason := strings.TrimSpace(in.Reason)
-	if !textOK(reason, MaxNoteLen) {
-		return RefundResult{}, invalid("shop.text_too_long", "reason is limited to 2000 characters")
-	}
-	var (
-		refundID uuid.UUID
-		amount   int64
-		currency string
-		replayed bool
-	)
 	if err := s.ready(); err != nil {
 		return RefundResult{}, err
 	}
@@ -382,7 +376,146 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 	if err != nil {
 		return RefundResult{}, err
 	}
+	var res RefundTxResult
 	err = s.inTx(ctx, func(tx pgx.Tx, q *gen.Queries) error {
+		var lerr error
+		res, lerr = s.refundLockedTx(ctx, tx, q, in, key, reason, peek)
+		return lerr
+	})
+	refundID, amount, currency, replayed := res.RefundID, res.Amount, res.Currency, res.Replayed
+	if err != nil {
+		return RefundResult{}, err
+	}
+
+	var r refunds.Refund
+	if s.refunds != nil {
+		// On a replay Drive is the repeat's job too: it returns an answered
+		// refund unchanged and sends one that was recorded but never reached
+		// the provider (the first call's connection was cut).
+		r, err = s.refunds.Drive(ctx, refundID)
+		if err != nil {
+			// The refund is recorded and approved; refund.sweep retries it.
+			s.logger.Error("shop: driving the refund failed; refund.sweep retries it",
+				"refund_id", refundID.String(), "order_id", in.OrderID.String(), "error", err.Error())
+		}
+	}
+	if r.ID == uuid.Nil {
+		r = refunds.Refund{ID: refundID, State: refunds.StateProviderPending, Amount: amount, Currency: currency}
+		if replayed {
+			if row, gerr := s.q.GetRefundByID(ctx, refundID); gerr == nil {
+				r = refunds.Refund{ID: row.ID, State: row.State, Amount: row.Amount, Currency: row.Currency,
+					ProviderRefundID: row.ProviderRefundID, FailureReason: row.FailureReason}
+			}
+		}
+	}
+	if _, err := s.SyncRefunds(ctx, in.OrgID, in.OrderID); err != nil {
+		return RefundResult{}, err
+	}
+	view, err := s.GetOrder(ctx, in.OrgID, in.OrderID)
+	if err != nil {
+		return RefundResult{}, err
+	}
+	return RefundResult{Order: view, Refund: r, Replayed: replayed}, nil
+}
+
+// RefundTxResult is the refund RefundTx recorded (or found, on a replay of
+// the same key) on the caller's transaction.
+type RefundTxResult struct {
+	RefundID uuid.UUID
+	Amount   int64
+	Currency string
+	// Replayed: the key had been used by an earlier call, whose refund this
+	// is. Nothing new was written.
+	Replayed bool
+}
+
+// RefundTx records and approves a refund of a shop order on the CALLER's
+// transaction (spec 73 §5.5: the subscription's late-charge decision refunds
+// in the same transaction that decides the cycle). It runs exactly the
+// checks and writes of Refund — the payment's refund lock (reentrant on the
+// same transaction), a key-share lock on the payment intent, the order's row
+// lock, the replay lookup by key, the balance under those locks — and drives
+// nothing: after its COMMIT the caller calls FinishRefund, as Refund does
+// after its own. Lock order (spec 73 §5.1): the caller may already hold the
+// payment's refund lock and the payment intent; the order is locked here.
+func (s *Service) RefundTx(ctx context.Context, tx pgx.Tx, in RefundInput) (RefundTxResult, error) {
+	key, reason, err := refundRequestChecks(in)
+	if err != nil {
+		return RefundTxResult{}, err
+	}
+	if err := s.ready(); err != nil {
+		return RefundTxResult{}, err
+	}
+	q := s.q.WithTx(tx)
+	peek, err := q.GetShopOrder(ctx, in.OrderID, in.OrgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RefundTxResult{}, ErrOrderNotFound
+	}
+	if err != nil {
+		return RefundTxResult{}, err
+	}
+	return s.refundLockedTx(ctx, tx, q, in, key, reason, peek)
+}
+
+// FinishRefund is what Refund does after its commit, for a refund recorded
+// with RefundTx: the engine drives it to the provider (a failure is left to
+// refund.sweep) and the order takes in what already went back.
+func (s *Service) FinishRefund(ctx context.Context, orgID, orderID, refundID uuid.UUID) (refunds.Refund, error) {
+	var r refunds.Refund
+	if s.refunds != nil {
+		var err error
+		r, err = s.refunds.Drive(ctx, refundID)
+		if err != nil {
+			s.logger.Error("shop: driving the refund failed; refund.sweep retries it",
+				"refund_id", refundID.String(), "order_id", orderID.String(), "error", err.Error())
+		}
+	}
+	if r.ID == uuid.Nil {
+		row, err := s.q.GetRefundByID(ctx, refundID)
+		if err != nil {
+			return refunds.Refund{}, err
+		}
+		r = refunds.Refund{ID: row.ID, State: row.State, Amount: row.Amount, Currency: row.Currency,
+			ProviderRefundID: row.ProviderRefundID, FailureReason: row.FailureReason}
+	}
+	if _, err := s.SyncRefunds(ctx, orgID, orderID); err != nil {
+		return r, err
+	}
+	return r, nil
+}
+
+// refundRequestChecks validates the key and the reason of a refund request
+// before anything is read (Refund and RefundTx share it).
+func refundRequestChecks(in RefundInput) (key, reason string, err error) {
+	key = strings.TrimSpace(in.IdempotencyKey)
+	if suffix, reserved := strings.CutPrefix(key, "shortage:"); reserved && !in.shortage {
+		if id, err := uuid.Parse(suffix); err == nil && id.String() == suffix {
+			return "", "", errKeyReused()
+		}
+	}
+	if key == "" || len(key) > MaxIdempotencyKeyLen {
+		return "", "", newErr(http.StatusBadRequest, "shop.idempotency_key_required",
+			"an Idempotency-Key header of 1 to 255 characters is required")
+	}
+	reason = strings.TrimSpace(in.Reason)
+	if !textOK(reason, MaxNoteLen) {
+		return "", "", invalid("shop.text_too_long", "reason is limited to 2000 characters")
+	}
+	return key, reason, nil
+}
+
+// refundLockedTx is the transactional part of a refund: the payment's refund
+// lock, the order's row lock, the replay lookup, the checks, the refund row
+// and its approval, all on tx. peek is the order as read before the locks.
+func (s *Service) refundLockedTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, in RefundInput, key, reason string,
+	peek gen.ShopOrderRow) (RefundTxResult, error) {
+	var (
+		refundID uuid.UUID
+		amount   int64
+		currency string
+		replayed bool
+	)
+	err := func() error {
 		if peek.PaymentIntentID != nil {
 			if err := refunds.LockPayment(ctx, tx, *peek.PaymentIntentID); err != nil {
 				return err
@@ -491,40 +624,8 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (RefundResult, err
 		}
 		refundID = row.ID
 		return nil
-	})
-	if err != nil {
-		return RefundResult{}, err
-	}
-
-	var r refunds.Refund
-	if s.refunds != nil {
-		// On a replay Drive is the repeat's job too: it returns an answered
-		// refund unchanged and sends one that was recorded but never reached
-		// the provider (the first call's connection was cut).
-		r, err = s.refunds.Drive(ctx, refundID)
-		if err != nil {
-			// The refund is recorded and approved; refund.sweep retries it.
-			s.logger.Error("shop: driving the refund failed; refund.sweep retries it",
-				"refund_id", refundID.String(), "order_id", in.OrderID.String(), "error", err.Error())
-		}
-	}
-	if r.ID == uuid.Nil {
-		r = refunds.Refund{ID: refundID, State: refunds.StateProviderPending, Amount: amount, Currency: currency}
-		if replayed {
-			if row, gerr := s.q.GetRefundByID(ctx, refundID); gerr == nil {
-				r = refunds.Refund{ID: row.ID, State: row.State, Amount: row.Amount, Currency: row.Currency,
-					ProviderRefundID: row.ProviderRefundID, FailureReason: row.FailureReason}
-			}
-		}
-	}
-	if _, err := s.SyncRefunds(ctx, in.OrgID, in.OrderID); err != nil {
-		return RefundResult{}, err
-	}
-	view, err := s.GetOrder(ctx, in.OrgID, in.OrderID)
-	if err != nil {
-		return RefundResult{}, err
-	}
-	return RefundResult{Order: view, Refund: r, Replayed: replayed}, nil
+	}()
+	return RefundTxResult{RefundID: refundID, Amount: amount, Currency: currency, Replayed: replayed}, err
 }
 
 // RefundBalance reads the remaining balance under the order's row lock and

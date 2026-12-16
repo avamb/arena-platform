@@ -386,6 +386,7 @@ func run() error {
 	scheduleDisputeWatch(rootCtx, pool.Pool, logger)
 	schedulePaymentDomainsSweep(rootCtx, pool.Pool, cfg, logger)
 	scheduleShopSweep(rootCtx, pool.Pool, logger)
+	scheduleShopSubscriptionSweep(rootCtx, pool.Pool, logger)
 
 	// billing.collect writes the billable events the rate job turns into
 	// charges. It runs only once the owner names the date X
@@ -636,7 +637,8 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	// sale (spec 47, migration 0172).
 	registerShopSweepHandler(reg, pool, logger)
 	// shop_subscription.capture_card saves the card of a paid first payment of
-	// a shop subscription (spec 73 §8.1, stage S2); it never charges a card.
+	// a shop subscription (spec 73 §8.1, stage S2); shop_subscription.cycle_sweep
+	// creates the cycles and charges the saved cards of the due ones (§5.2, S4).
 	registerShopSubscriptionHandlers(reg, pool, cfg, logger)
 
 	// reservation.expire_sweep releases the inventory (held session_seats /
