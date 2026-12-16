@@ -666,6 +666,17 @@ type Config struct {
 	// before. The Turnstile widget must list every storefront host.
 	ShopTurnstileSecret  string `env:"SHOP_TURNSTILE_SECRET" required:"false" default:""`
 	ShopTurnstileSiteKey string `env:"SHOP_TURNSTILE_SITE_KEY" required:"false" default:""`
+	// ShopCardTokenEncKey seals the saved cards of shop subscriptions (spec
+	// 73 §3.3): a secretbox key spec ("v2:<base64 32 bytes>,v1:<base64 32
+	// bytes>", first = current); the sealing key and the fingerprint key are
+	// both derived from it. Empty switches the token mode off: no card is
+	// saved and every subscription is paid by link. Same value on api and
+	// worker.
+	ShopCardTokenEncKey string `env:"SHOP_CARD_TOKEN_ENC_KEY" required:"false" default:""`
+	// ShopSubscriptionLinkKey signs the "my subscription" links of the
+	// letters (spec 73 §8.2), at least 32 characters. Same value on api and
+	// worker.
+	ShopSubscriptionLinkKey string `env:"SHOP_SUBSCRIPTION_LINK_KEY" required:"false" default:""`
 	// BotArenaAPIURL is where the bot process reaches arena-api
 	// (http://api:8080 inside compose).
 	BotArenaAPIURL string `env:"BOT_ARENA_API_URL" required:"false" default:"http://localhost:8080"`
@@ -1090,6 +1101,8 @@ func LoadFor(role Role) (*Config, error) {
 		ContactFormTurnstileSiteKey: strings.TrimSpace(getenv("CONTACT_FORM_TURNSTILE_SITE_KEY", "")),
 		ShopTurnstileSecret:         strings.TrimSpace(getenv("SHOP_TURNSTILE_SECRET", "")),
 		ShopTurnstileSiteKey:        strings.TrimSpace(getenv("SHOP_TURNSTILE_SITE_KEY", "")),
+		ShopCardTokenEncKey:         strings.TrimSpace(getenv("SHOP_CARD_TOKEN_ENC_KEY", "")),
+		ShopSubscriptionLinkKey:     strings.TrimSpace(getenv("SHOP_SUBSCRIPTION_LINK_KEY", "")),
 		BotMetricsAddr:              getenv("BOT_METRICS_ADDR", ":9092"),
 		PosterLLMAPIKey:             getenv("POSTER_LLM_API_KEY", ""),
 		PosterLLMModel:              getenv("POSTER_LLM_MODEL", "claude-sonnet-5"),
@@ -2308,6 +2321,32 @@ func (c *Config) validateProduction() []error {
 		errs = append(errs, c.validateProductionMeta()...)
 	}
 
+	// 21. The shop subscription keys (spec 73 §3.3, §8.2): optional, but a
+	// value that is set must be usable (api, worker). No error carries it.
+	if c.uses(capShopSubscription) {
+		errs = append(errs, c.validateProductionShopSubscription()...)
+	}
+
+	return errs
+}
+
+// MinShopSubscriptionLinkKeyLen is the shortest SHOP_SUBSCRIPTION_LINK_KEY
+// production accepts.
+const MinShopSubscriptionLinkKeyLen = 32
+
+// validateProductionShopSubscription checks the shop subscription keys that
+// are set. No error carries a secret value.
+func (c *Config) validateProductionShopSubscription() []error {
+	var errs []error
+	if c.ShopCardTokenEncKey != "" {
+		if _, err := secretbox.ParseKeys(c.ShopCardTokenEncKey); err != nil {
+			errs = append(errs, fmt.Errorf("SHOP_CARD_TOKEN_ENC_KEY is invalid: %w", err))
+		}
+	}
+	if k := c.ShopSubscriptionLinkKey; k != "" && (len(k) < MinShopSubscriptionLinkKeyLen || isKnownDevSecret(k)) {
+		errs = append(errs, fmt.Errorf("SHOP_SUBSCRIPTION_LINK_KEY must be a random value of at least %d characters in production",
+			MinShopSubscriptionLinkKeyLen))
+	}
 	return errs
 }
 

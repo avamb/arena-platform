@@ -22,8 +22,11 @@
 // ApplyProviderEventTx is the entry point for a caller that already holds a
 // transaction; it plans on that transaction (never on the pool).
 //
-// This stage only moves code. No new branch is added here: the subscription
-// charge and the card-capture event are connected by a later stage.
+// Stage S2 of spec 73 connects the shop subscription: a Capture Token event
+// (payments.EventCardSaved) is matched against the subscription's card
+// requests before any payment intent is looked up (applyCardSavedTx), and the
+// payment of a subscription attempt is handed to the subscription core
+// instead of the shop's own fulfilment (shop_payments.go).
 package hcheckout
 
 import (
@@ -39,6 +42,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 // ApplyOutcome says how a payment event resolved.
@@ -120,6 +124,9 @@ type applyPlan struct {
 	targetState  string
 	paidEvent    bool
 	parkCheckout bool
+	// cardSaved: a Capture Token event (spec 73 §4.4). It names no payment
+	// intent; applyPlanTx hands it to applyCardSavedTx.
+	cardSaved bool
 }
 
 // eventRequest turns a module's verified event into the request the state
@@ -218,6 +225,13 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	}
 	notOurs := func() (applyPlan, *ApplyResult, error) {
 		return applyPlan{}, &ApplyResult{Outcome: ApplyNotOurs, EventType: req.EventType, Reason: "not an arena payment", ProviderPaymentID: req.ProviderPaymentID}, nil
+	}
+
+	// A saved card (Capture Token, spec 73 §4.4) moves no money and has no
+	// payment intent: it is matched against the subscription's card requests
+	// BEFORE any intent is looked up, on the caller's transaction.
+	if route.Event != nil && route.Event.Kind == payments.EventCardSaved {
+		return applyPlan{route: route, req: req, cardSaved: true}, nil, nil
 	}
 
 	// A module's event is decided by its KIND alone (spec 36, warning M1): a
@@ -424,4 +438,57 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 		paidEvent:    paidEvent,
 		parkCheckout: parkCheckout,
 	}, nil, nil
+}
+
+// WithCardVault wires the key that seals the card of a Capture Token webhook
+// (SHOP_CARD_TOKEN_ENC_KEY, spec 73 §3.3). Without it such a webhook that
+// matches a card request answers 503 and the provider redelivers it.
+func (h *Handler) WithCardVault(v *shopsub.CardVault) *Handler {
+	h.cardVault = v
+	return h
+}
+
+// applyCardSavedTx attaches the card of a Capture Token webhook to the
+// subscription that asked for it (spec 73 §4.4). The card request is matched
+// by the webhook's order_id AND the organization of the configuration that
+// verified it: only the per-config route can attach a card, never the legacy
+// one, and another organization's integration never reaches this one's
+// subscriptions. No payment intent is read or written.
+func (h *Handler) applyCardSavedTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (ApplyResult, error) {
+	route, ev := plan.route, plan.route.Event
+	res := ApplyResult{EventType: plan.req.EventType, ProviderPaymentID: plan.req.ProviderPaymentID}
+	if ev == nil || ev.Card == nil || route.ExpectedOrgID == nil || route.ConfigID == nil {
+		res.Outcome, res.Reason = ApplyNotOurs, "not an arena payment"
+		return res, nil
+	}
+	q := gen.New(tx)
+	cfg, err := q.GetPaymentProviderConfigByID(ctx, *route.ConfigID, *route.ExpectedOrgID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (cfg.DeletedAt != nil || !strings.EqualFold(cfg.Provider, shopsub.CardProvider))) {
+		res.Outcome, res.Reason = ApplyNotOurs, "not an arena payment"
+		return res, nil
+	}
+	if err != nil {
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.lookup_failed", "failed to read the payment configuration", webhookOutcomeError)
+	}
+	outcome, err := shopsub.AttachCapturedCardTx(ctx, tx, h.cardVault, shopsub.CapturedCard{
+		OrgID: *route.ExpectedOrgID, ConfigID: cfg.ID, ConfigLive: strings.EqualFold(cfg.Mode, "live"),
+		RequestRef: ev.ProviderPaymentID, Card: *ev.Card,
+	})
+	if errors.Is(err, shopsub.ErrCardVaultDisabled) {
+		h.logger.Error("webhook: a saved card arrived but SHOP_CARD_TOKEN_ENC_KEY is not configured; the provider will redeliver")
+		return ApplyResult{}, applyErr(http.StatusServiceUnavailable, "webhook.card_vault_unavailable", "saved cards cannot be stored right now", webhookOutcomeError)
+	}
+	if err != nil {
+		h.logger.Error("webhook: attaching a saved card failed", slog.String("error", err.Error()))
+		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.card_save_failed", "failed to save the card", webhookOutcomeError)
+	}
+	switch outcome {
+	case shopsub.CaptureAttached:
+		res.Outcome = ApplyProcessed
+	case shopsub.CaptureNotOurs:
+		res.Outcome, res.Reason = ApplyNotOurs, "not an arena payment"
+	default:
+		res.Outcome, res.Reason = ApplyIgnored, "card request already closed"
+	}
+	return res, nil
 }

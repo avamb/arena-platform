@@ -19,6 +19,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 const pgUniqueViolation = "23505"
@@ -305,6 +306,9 @@ type Handler struct {
 	// shopPayments takes the payments of merchandise shop orders (a payment
 	// intent without a checkout session, shop_payments.go). Nil: no shop.
 	shopPayments ShopPayments
+	// cardVault seals the card of a Capture Token webhook (spec 73 §3.3,
+	// WithCardVault). Nil: such a webhook answers 503 and nothing is saved.
+	cardVault *shopsub.CardVault
 
 	// moduleOptions are the provider API roots a webhook module is built
 	// with (WithModuleOptions). A module that confirms an event with its

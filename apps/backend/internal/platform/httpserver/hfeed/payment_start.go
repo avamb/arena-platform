@@ -254,6 +254,14 @@ type HostedCheckoutRequest struct {
 	// idempotency key. The hosted fallback of an embedded session sets it:
 	// the reference alone already named the embedded session.
 	IdempotencyKey string
+	// Reference, when set, is the arena id the payment is filed under at the
+	// provider instead of the shop order or checkout id: a shop subscription
+	// files each payment attempt under the attempt's own id (spec 73 §6.1),
+	// recorded before this call.
+	Reference string
+	// HideWallets asks the provider for the card form only (a subscription's
+	// payment must leave a card token; wallets do not, spec 73 §4.1).
+	HideWallets bool
 }
 
 // PaymentAttempt is a hosted payment recorded before the provider call.
@@ -267,6 +275,9 @@ type PaymentAttempt struct {
 
 // reference is the arena id a hosted payment is filed under at the provider.
 func (r HostedCheckoutRequest) reference() string {
+	if ref := strings.TrimSpace(r.Reference); ref != "" {
+		return ref
+	}
 	if r.ShopOrderID != nil {
 		return r.ShopOrderID.String()
 	}
@@ -636,6 +647,7 @@ func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req Host
 		// One hosted session per arena checkout: a retry of this call for the
 		// same checkout must return the SAME cs_ id, never charge twice.
 		IdempotencyKey: req.idempotencyKey(),
+		HideWallets:    req.HideWallets,
 	})
 	if err != nil {
 		// Name the config the key came from. An org keeps one row per

@@ -17,6 +17,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 // checkoutHandler constructs a hcheckout.Handler from the server's dependencies.
@@ -53,7 +54,7 @@ func (s *Server) checkoutHandler() *hcheckout.Handler {
 		s.issueTicketsForCheckout,
 		s.publishTicketRefundedEvents,
 		s.publishTicketRefundedV1Events,
-	).WithMetrics(s.typedMetrics).WithPromoAttempts(s.promoAttemptRecorder()).WithRowOrgAccess(s.rowOrgAccess).WithRefundEngine(s.refundEngine()).WithShopPayments(s.shopPayments()).WithDisputes(s.disputeRecorder()).
+	).WithMetrics(s.typedMetrics).WithPromoAttempts(s.promoAttemptRecorder()).WithRowOrgAccess(s.rowOrgAccess).WithRefundEngine(s.refundEngine()).WithShopPayments(s.shopPayments()).WithDisputes(s.disputeRecorder()).WithCardVault(s.shopCardVault()).
 		WithLatePaymentHold(widgetPaymentWindow(s.cfg), widgetPaymentGrace(s.cfg)).
 		WithUnsignedLegacyWebhooksRefused(refuseUnsigned).
 		WithModuleOptions(payments.Options{
@@ -62,6 +63,21 @@ func (s *Server) checkoutHandler() *hcheckout.Handler {
 			AllPayAPIBaseURL:  s.allpayBaseURL(),
 			PayPlusAPIBaseURL: s.payplusBaseURL(),
 		})
+}
+
+// shopCardVault opens SHOP_CARD_TOKEN_ENC_KEY, the key a Capture Token
+// webhook's card is sealed with (spec 73 §3.3). nil when it is unset, or
+// unusable (production validation refuses that before the api starts).
+func (s *Server) shopCardVault() *shopsub.CardVault {
+	if s.cfg == nil {
+		return nil
+	}
+	v, err := shopsub.NewCardVault(s.cfg.ShopCardTokenEncKey)
+	if err != nil {
+		s.logger.Error("shop subscription: SHOP_CARD_TOKEN_ENC_KEY is invalid; saved cards are switched off")
+		return nil
+	}
+	return v
 }
 
 // NewReservationProcessor forwards to hcheckout.NewReservationProcessor so
