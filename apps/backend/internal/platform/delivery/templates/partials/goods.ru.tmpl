@@ -3,7 +3,7 @@
     Заказ товара №{{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Сумма за товар — {{.Order.Total}}<br>
-    Где получить — {{with .Location}}{{.}}{{else}}у стойки выдачи{{end}}
+    Где получить — {{with .Location}}{{.}}{{else}}у стойки выдачи{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Товар к получению на мероприятии
@@ -11,7 +11,9 @@
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Сумма за товар — {{.Order.Total}}
 Где получить — {{with .Location}}{{.}}{{else}}у стойки выдачи{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Если вы заказали товар к мероприятию, забрать его можно будет в новую дату.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Если вы заказали товар к мероприятию, забрать его можно будет в новую дату.

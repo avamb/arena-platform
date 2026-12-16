@@ -55,6 +55,25 @@ func TestShopSettings_ShopNameAndSender(t *testing.T) {
 		t.Fatalf("101-character name = %d %v; want 422 shop.invalid_shop_name", code, body)
 	}
 
+	// The owner's own text of the order letter keeps its line breaks, is kept
+	// by an editor that does not send it and is cleared by an empty string.
+	code, body, _ = e.do(http.MethodPut, settings, e.managerA, `{"currency":"ILS","order_letter_text":"One\r\nTwo "}`)
+	if code != http.StatusOK || body["order_letter_text"] != "One\nTwo" {
+		t.Fatalf("saving the letter text = %d %v", code, body)
+	}
+	code, body, _ = e.do(http.MethodPut, settings, e.managerA, `{"currency":"ILS"}`)
+	if code != http.StatusOK || body["order_letter_text"] != "One\nTwo" {
+		t.Fatalf("PUT without the letter text = %d %v; want it kept", code, body)
+	}
+	code, body, _ = e.do(http.MethodPut, settings, e.managerA, `{"currency":"ILS","order_letter_text":"`+strings.Repeat("x", 2001)+`"}`)
+	if code != http.StatusUnprocessableEntity || shopErrCode(body) != "shop.text_too_long" {
+		t.Fatalf("2001-character letter text = %d %v; want 422 shop.text_too_long", code, body)
+	}
+	code, body, _ = e.do(http.MethodPut, settings, e.managerA, `{"currency":"ILS","order_letter_text":""}`)
+	if code != http.StatusOK || body["order_letter_text"] != nil {
+		t.Fatalf("clearing the letter text = %d %v", code, body)
+	}
+
 	// The storefront gets the name, never the sender address.
 	e.exec(`UPDATE shop_settings SET enabled = true WHERE org_id = $1`, e.orgA)
 	code, cat, _ := e.do(http.MethodGet, "/v1/public/shop/"+e.orgASlug, "", "")

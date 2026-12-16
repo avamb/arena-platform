@@ -3,7 +3,7 @@
     Замовлення товарів №{{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Сума за товари — {{.Order.Total}}<br>
-    Де отримати — {{with .Location}}{{.}}{{else}}на стійці видачі{{end}}
+    Де отримати — {{with .Location}}{{.}}{{else}}на стійці видачі{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Товари до отримання на заході
@@ -11,7 +11,9 @@
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Сума за товари — {{.Order.Total}}
 Де отримати — {{with .Location}}{{.}}{{else}}на стійці видачі{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Якщо ви замовили товари для отримання на заході, зможете забрати їх у нову дату.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Якщо ви замовили товари для отримання на заході, зможете забрати їх у нову дату.

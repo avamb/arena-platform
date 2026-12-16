@@ -3,7 +3,7 @@
     הזמנת מוצרים מס׳ {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     סה״כ לתשלום עבור המוצרים — {{.Order.Total}}<br>
-    מקום האיסוף — {{with .Location}}{{.}}{{else}}בדלפק האיסוף{{end}}
+    מקום האיסוף — {{with .Location}}{{.}}{{else}}בדלפק האיסוף{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 מוצרים לאיסוף באירוע
@@ -11,7 +11,9 @@
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}סה״כ לתשלום עבור המוצרים — {{.Order.Total}}
 מקום האיסוף — {{with .Location}}{{.}}{{else}}בדלפק האיסוף{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>אם הזמנתם מוצרים לאיסוף באירוע, תוכלו לאסוף אותם במועד החדש.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}אם הזמנתם מוצרים לאיסוף באירוע, תוכלו לאסוף אותם במועד החדש.

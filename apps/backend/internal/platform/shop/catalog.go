@@ -108,7 +108,14 @@ type SettingsInput struct {
 	// MayChangeSender lets the caller set the sender (a platform superadmin).
 	MayChangeSender bool
 	Timezone        *string
+	// OrderLetterText is the owner's text of the order letter: nil keeps the
+	// stored one, "" clears it, anything else is up to 2000 characters with
+	// its line breaks.
+	OrderLetterText *string
 }
+
+// MaxOrderLetterTextLen caps the owner's text of the order letter.
+const MaxOrderLetterTextLen = 2000
 
 // MaxShopNameLen caps the shop's own name.
 const MaxShopNameLen = 100
@@ -219,6 +226,13 @@ func validateSettings(in *SettingsInput) error {
 	}
 	if !textOK(in.ShippingLabel, MaxShortTextLen) || !textOK(in.AnnouncementText, MaxAnnouncement) || !textOK(in.LogisticsNote, MaxNoteLen) {
 		return invalid("shop.text_too_long", "shipping_label is limited to 200 characters, announcement_text to 500, logistics_note to 2000")
+	}
+	if in.OrderLetterText != nil {
+		v := strings.TrimSpace(strings.ReplaceAll(*in.OrderLetterText, "\r\n", "\n"))
+		if !textOK(v, MaxOrderLetterTextLen) {
+			return invalid("shop.text_too_long", "order_letter_text is limited to 2000 characters")
+		}
+		in.OrderLetterText = &v
 	}
 	if in.ShopName != nil {
 		n := strings.TrimSpace(*in.ShopName)
@@ -374,6 +388,7 @@ func (s *Service) PutSettings(ctx context.Context, orgID uuid.UUID, in SettingsI
 			LogisticsNote: in.LogisticsNote, SalesChannelID: in.SalesChannelID,
 			Enabled: enabled, MaxLineQty: maxLine,
 			ShopName: keepOrSet(cur.ShopName, in.ShopName), SenderEmail: sender, Timezone: &zone,
+			OrderLetterText: keepOrSet(cur.OrderLetterText, in.OrderLetterText),
 		})
 	})
 	if err != nil {

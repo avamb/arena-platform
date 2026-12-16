@@ -3,7 +3,7 @@
     A termékrendelés száma: {{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     A termékek összértéke — {{.Order.Total}}<br>
-    Az átvétel helye — {{with .Location}}{{.}}{{else}}az átvevőpultnál{{end}}
+    Az átvétel helye — {{with .Location}}{{.}}{{else}}az átvevőpultnál{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 A rendezvényen átvehető termékek
@@ -11,7 +11,9 @@ A termékrendelés száma: {{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}A termékek összértéke — {{.Order.Total}}
 Az átvétel helye — {{with .Location}}{{.}}{{else}}az átvevőpultnál{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>Ha a rendezvényen történő átvétellel rendelt termékeket, az új időpontban veheti át őket.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}Ha a rendezvényen történő átvétellel rendelt termékeket, az új időpontban veheti át őket.

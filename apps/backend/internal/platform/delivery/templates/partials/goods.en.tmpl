@@ -3,7 +3,7 @@
     Item order #{{.Order.OrderNumber}}<br>
     {{range .Order.Items}}{{.Title}} × {{.Qty}} · {{.LineTotal}}<br>{{end}}
     Items total — {{.Order.Total}}<br>
-    Pickup location — {{with .Location}}{{.}}{{else}}at the pickup desk{{end}}
+    Pickup location — {{with .Location}}{{.}}{{else}}at the pickup desk{{end}}{{with .Order.LetterLines}}<div dir="auto" style="margin-top:10px;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</div>{{end}}
   </td></tr>{{end}}{{end}}{{end}}
 {{define "ticket_goods_text"}}{{range .Tickets}}{{with .Pickup}}
 Items to collect at the event
@@ -11,7 +11,9 @@ Item order #{{.Order.OrderNumber}}
 {{range .Order.Items}}- {{.Title}} × {{.Qty}} · {{.LineTotal}}
 {{end}}Items total — {{.Order.Total}}
 Pickup location — {{with .Location}}{{.}}{{else}}at the pickup desk{{end}}
-{{end}}{{end}}{{end}}
+{{with .Order.LetterLines}}
+{{range .}}{{.}}
+{{end}}{{end}}{{end}}{{end}}{{end}}
 {{define "change_goods_html"}}{{if .Change.Date}}<p>If you ordered items for pickup at the event, you can collect them on the new date.</p>{{end}}{{end}}
 {{define "change_goods_text" -}}
 {{if .Change.Date}}If you ordered items for pickup at the event, you can collect them on the new date.

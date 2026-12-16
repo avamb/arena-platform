@@ -218,6 +218,9 @@ type ShopOrderData struct {
 	// details (shipped letter only).
 	Note         string
 	TrackingNote string
+	// LetterLines is the shop owner's own text (order letter and the goods
+	// block of the ticket letter), one entry per line; empty prints nothing.
+	LetterLines []string
 	// StatusURL is the storefront's order status page.
 	StatusURL string
 	// RefundAmount is what THIS refund returned, RefundedTotal what the

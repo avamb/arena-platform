@@ -62,6 +62,7 @@ export const SHOP_LIMITS = {
   shippingLabel: 200,
   shopName: 100,
   logisticsNote: 2000,
+  orderLetterText: 2000,
   trackingNote: 2000,
   refundReason: 2000,
   alt: 500,
@@ -862,6 +863,8 @@ export interface SettingsDraft {
   announcement: string;
   contactEmail: string;
   logisticsNote: string;
+  /** The owner's own text of the order letter; empty = nothing extra. */
+  orderLetterText: string;
   salesChannelId: string;
   maxLineQty: string;
   timezone?: string;
@@ -878,6 +881,7 @@ export function settingsDraft(s: ShopSettings): SettingsDraft {
     announcement: s.announcement_text,
     contactEmail: s.contact_email ?? "",
     logisticsNote: s.logistics_note,
+    orderLetterText: s.order_letter_text ?? "",
     salesChannelId: s.sales_channel_id ?? "",
     maxLineQty: s.max_line_qty === undefined ? "" : String(s.max_line_qty),
     timezone: s.timezone ?? "",
@@ -895,6 +899,7 @@ export type SettingsProblem =
   | "announcement"
   | "contactEmail"
   | "logisticsNote"
+  | "orderLetterText"
   | "maxLineQty"
   | "timezone";
 
@@ -918,6 +923,7 @@ export function checkSettings(d: SettingsDraft, opts: { currencyLocked?: boolean
   if ([...d.announcement].length > SHOP_LIMITS.announcement) bad.announcement = true;
   if (d.contactEmail.trim() !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.contactEmail.trim())) bad.contactEmail = true;
   if ([...d.logisticsNote].length > SHOP_LIMITS.logisticsNote) bad.logisticsNote = true;
+  if ([...d.orderLetterText.trim()].length > SHOP_LIMITS.orderLetterText) bad.orderLetterText = true;
   const qty = d.maxLineQty.trim();
   if (qty !== "" && (!/^[0-9]+$/.test(qty) || Number(qty) < 1 || Number(qty) > 99)) bad.maxLineQty = true;
   if (d.timezone) {
@@ -949,6 +955,8 @@ export function settingsRequest(d: SettingsDraft, loadedUpdatedAt?: string | nul
     sales_channel_id: d.salesChannelId === "" ? null : d.salesChannelId,
     // An empty name clears it (the organization's name again).
     shop_name: d.shopName.trim(),
+    // An empty text clears it.
+    order_letter_text: d.orderLetterText.trim(),
   };
   // Absent keeps the stored value.
   if (d.maxLineQty.trim() !== "") body.max_line_qty = Number(d.maxLineQty.trim());
