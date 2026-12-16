@@ -96,6 +96,7 @@ export type ScreenId =
   | "entrance"
   | "shop"
   | "shopSales"
+  | ShopPageHelp
   | "adsMeta"
   | "orgData"
   | "team"
@@ -112,6 +113,18 @@ interface ScreenDef {
   items: readonly string[] | NavGroupId;
 }
 
+type ShopPageHelp = "shopSubscribers" | "shopSubscription" | "shopSubscriptionPlans" | "shopSubscriptionsAttention" | "shopSubscriptionsUpcoming";
+
+/** Screens inside the shop that explain themselves with one line of their own: its name and what it does. */
+const SHOP_PAGES: Partial<Record<ScreenId, { title: MessageKey; text: MessageKey }>> = {
+  shopSales: { title: "shop.sale.title", text: "shop.sale.help" },
+  shopSubscribers: { title: "sub.nav.subscribers", text: "sub.help.subscribers" },
+  shopSubscription: { title: "sub.card.heading", text: "sub.help.card" },
+  shopSubscriptionPlans: { title: "sub.nav.plans", text: "sub.help.plans" },
+  shopSubscriptionsAttention: { title: "sub.nav.attention", text: "sub.help.attention" },
+  shopSubscriptionsUpcoming: { title: "sub.nav.upcoming", text: "sub.help.upcoming" },
+};
+
 const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
   events: { primary: "menu-events", items: ["nav-new-event", "menu-events", "nav-summary", "nav-series"] },
   orders: { primary: "menu-orders", items: ["menu-orders", "menu-refunds"] },
@@ -123,6 +136,11 @@ const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
   entrance: { primary: "nav-scanner", items: ["nav-scanner", "nav-guest-list"] },
   shop: { primary: "nav-shop", items: ["nav-shop"] },
   shopSales: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSubscribers: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSubscription: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSubscriptionPlans: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSubscriptionsAttention: { primary: "nav-shop", items: ["nav-shop"] },
+  shopSubscriptionsUpcoming: { primary: "nav-shop", items: ["nav-shop"] },
   adsMeta: { primary: "nav-ads-meta", items: ["nav-ads-meta"] },
   orgData: { primary: "nav-org-data", items: ["nav-org-data", "nav-payments"] },
   team: { primary: "nav-team", items: ["nav-team"] },
@@ -226,11 +244,12 @@ export function screenHelp(screenId: ScreenId, nav: NavContext, card?: EventCard
       : items.flatMap((id) => entries.filter(({ e }) => e.id === id));
   const own = entries.find(({ e }) => e.id === def.primary);
   if (own === undefined || wanted.length === 0) return null;
-  if (screenId === "shopSales") {
+  const page = SHOP_PAGES[screenId];
+  if (page !== undefined) {
     return {
       screenId,
-      sections: [{ id: "items", lines: [{ id: "shop-sales", labelKey: "shop.sale.title", textKey: "shop.sale.help" }] }],
-      back: [...pathTo(own.g, own.e.id, own.e.labelKey, nav.access.can), "shop.sale.title"],
+      sections: [{ id: "items", lines: [{ id: screenId === "shopSales" ? "shop-sales" : screenId, labelKey: page.title, textKey: page.text }] }],
+      back: [...pathTo(own.g, own.e.id, own.e.labelKey, nav.access.can), page.title],
     };
   }
   const lines: HelpLine[] = wanted.flatMap((x) => {

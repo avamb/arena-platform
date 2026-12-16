@@ -51,10 +51,20 @@ export function isShopOrdersPath(pathname: string): boolean {
 }
 
 /**
+ * The subscription screens that only read: reading follows the gate of the shop orders (spec 73 section 9).
+ * The plans belong to the setup, so they close with the module.
+ */
+function isShopSubscriptionReadPath(pathname: string): boolean {
+  const rest = shopRest(pathname);
+  if (rest === null || rest === "/subscriptions/plans") return false;
+  return rest === "/subscriptions" || rest.startsWith("/subscriptions/");
+}
+
+/**
  * Where a shop path must go in this mode: null to stay, "orders" when only the orders are left and the path
  * is anything else (the catalog, the pages, the settings).
  */
 export function shopRedirect(mode: ShopMode, pathname: string): "orders" | null {
   if (mode !== "orders_only") return null;
-  return isShopOrdersPath(pathname) ? null : "orders";
+  return isShopOrdersPath(pathname) || isShopSubscriptionReadPath(pathname) ? null : "orders";
 }
