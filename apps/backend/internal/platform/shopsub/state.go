@@ -51,6 +51,11 @@ var cancelChannels = map[string]bool{
 // cancellation notice (the time of the phone call), spec 73 §6.2.
 const MaxOperatorNoticeBack = 72 * time.Hour
 
+// noticeClockSkew is how far an operator's notice may run ahead of the
+// record time and still be taken as "now": the notice comes from an
+// application clock, the record from the database clock (cancel.go).
+const noticeClockSkew = 5 * time.Second
+
 // Actor types of a change (shop_subscription_events.actor_type).
 const (
 	ActorBuyer    = "buyer"
@@ -216,6 +221,11 @@ func NextState(cur gen.ShopSubscriptionRow, ch StatusChange) (gen.SetShopSubscri
 		}
 		notice := ch.CancelNoticeAt
 		if notice.IsZero() || ch.CancelChannel == CancelBuyerPage {
+			notice = now
+		}
+		if notice.After(now) && notice.Sub(now) <= noticeClockSkew {
+			// "Now" on the operator's clock, a hair ahead of the database
+			// clock the stop is dated by (cancel.go): it is the record time.
 			notice = now
 		}
 		if notice.After(now) || now.Sub(notice) > MaxOperatorNoticeBack {

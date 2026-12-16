@@ -705,10 +705,21 @@ ORDER  BY v.id`
 // absent and both carts would sell the last unit. A variant that is not there
 // (deleted, another organization's) is simply absent from the result.
 func (q *Queries) LockShopVariantsForCheckout(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) ([]ShopCheckoutVariantRow, error) {
-	if _, err := q.db.Exec(ctx, lockShopVariantRows, ids, orgID); err != nil {
+	if err := q.LockShopVariantRows(ctx, orgID, ids); err != nil {
 		return nil, err
 	}
 	return q.ReadShopVariantsForCheckout(ctx, orgID, ids)
+}
+
+// LockShopVariantRows takes FOR UPDATE on the organization's variant rows
+// among ids, in id order, and reads nothing. A transaction that will both
+// insert a row referencing a variant (the foreign key takes FOR KEY SHARE on
+// it) and later lock that variant FOR UPDATE must call this BEFORE the insert:
+// two such transactions otherwise each hold the KEY SHARE the other's FOR
+// UPDATE waits for, a deadlock (40P01).
+func (q *Queries) LockShopVariantRows(ctx context.Context, orgID uuid.UUID, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockShopVariantRows, ids, orgID)
+	return err
 }
 
 // ReadShopVariantsForCheckout reads live variants and their held quantities.
