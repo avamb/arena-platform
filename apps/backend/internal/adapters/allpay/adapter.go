@@ -415,6 +415,17 @@ func (a *Adapter) CreateCheckoutSession(ctx context.Context, req payments.Create
 	case a.cfg.LiveMode:
 		params["test_mode"] = json.Number("0")
 	}
+	if req.HideWallets {
+		// API reference, getpayment: "If the parameter is sent, any value
+		// other than 1 hides the button". Bit and Apple Pay leave no card
+		// token (Tokens: "Bit and Apple Pay do not support tokenization"), so
+		// a subscription's first payment shows the card form only.
+		// VERIFY-1 (spec 73 §4.1, checked on the live page at G0): the three
+		// buttons are really gone.
+		params["show_bit"] = json.Number("0")
+		params["show_applepay"] = json.Number("0")
+		params["show_googlepay"] = json.Number("0")
+	}
 
 	out, err := a.post(ctx, methodGetPayment, params)
 	if err != nil {

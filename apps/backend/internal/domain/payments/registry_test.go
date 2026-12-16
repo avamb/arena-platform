@@ -7,9 +7,12 @@ package payments_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
+	apppayments "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
@@ -138,5 +141,48 @@ func TestRegistry_ModuleNamesAndIsModule(t *testing.T) {
 	var nilReg *payments.Registry
 	if nilReg.ModuleNames() != nil || nilReg.IsModule("alpha") {
 		t.Error("a nil registry must know no modules")
+	}
+}
+
+// Spec 73 §4.2 (S3): Capabilities.TokenCharge means the built module is a
+// TokenCharger, and the other way round; today only AllPay has it.
+func TestRegistry_TokenChargeFlag(t *testing.T) {
+	reg := apppayments.Registry()
+	var withFlag []string
+	for _, name := range reg.ModuleNames() {
+		e, _ := reg.Get(name)
+		m, err := e.Build(nil, payments.Options{})
+		if err != nil {
+			t.Fatalf("Build(%s): %v", name, err)
+		}
+		_, implements := m.(payments.TokenCharger)
+		flag := e.Descriptor.Capabilities.TokenCharge
+		if flag != implements {
+			t.Errorf("%s: Capabilities.TokenCharge = %v but implements TokenCharger = %v", name, flag, implements)
+		}
+		if flag {
+			withFlag = append(withFlag, name)
+		}
+	}
+	if !reflect.DeepEqual(withFlag, []string{"allpay"}) {
+		t.Errorf("providers with TokenCharge = %v; want [allpay]", withFlag)
+	}
+}
+
+// The card token never prints: fmt, %#v, JSON of the token, of a saved card
+// and of a request holding it.
+func TestCardToken_PrintsRedacted(t *testing.T) {
+	const secret = "6A0874314DCA42-79412113"
+	tok := payments.CardToken(secret)
+	card := payments.SavedCard{Token: tok, Mask: "465901******7049"}
+	req := payments.TokenChargeRequest{OrderRef: "r", Token: tok}
+	ev := payments.NormalizedEvent{Kind: payments.EventCardSaved, Card: &card}
+	js, _ := json.Marshal(map[string]any{"tok": tok, "card": card, "req": req, "ev": ev})
+	printed := fmt.Sprintf("%v %+v %#v %s %q %x %v %+v %#v %+v", tok, tok, tok, tok, tok, tok, card, card, card, req) + string(js)
+	if strings.Contains(printed, secret) {
+		t.Fatalf("the token was printed: %s", printed)
+	}
+	if tok.Reveal() != secret || tok.IsZero() || !payments.CardToken("").IsZero() {
+		t.Fatal("Reveal/IsZero")
 	}
 }
