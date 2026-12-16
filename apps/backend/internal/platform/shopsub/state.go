@@ -379,6 +379,10 @@ type ResumeRequest struct {
 	PaymentChoice   string
 	// PayNow creates a cycle due at once ("pay now", buyer with a code only).
 	PayNow bool
+	// ReturnURL is where a new card's page or the payment link sends the
+	// buyer back (already checked by the caller against the allowed
+	// origins); "" uses the starter's default.
+	ReturnURL string
 }
 
 // ResumeResult is the resumed subscription and, for a new card or a link,
@@ -399,6 +403,9 @@ type PayLinkRequest struct {
 	SubscriptionID uuid.UUID
 	CycleID        uuid.UUID
 	Actor          Actor
+	// ReturnURL is where the page sends the buyer back ("" uses the
+	// starter's default).
+	ReturnURL string
 }
 
 // PayLink is the cycle's link slot: ChargeID is the attempt (and the

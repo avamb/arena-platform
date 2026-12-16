@@ -609,3 +609,258 @@ export async function getDownloads(orderToken: string): Promise<DownloadLink[]> 
   });
   return r.downloads ?? [];
 }
+
+// ---- shop subscription (spec 73 §8) ----------------------------------------------
+//
+//   GET  /v1/public/shop/{org_slug}/subscription-plans/{plan_slug}   the published plan
+//   POST /v1/public/shop/{org_slug}/subscriptions                    subscribe (Idempotency-Key)
+//   POST /v1/public/shop/{org_slug}/subscriptions/link               e-mail a sign-in letter (always 202)
+//   POST /v1/public/shop/subscriptions/session                       letter token -> session
+//   GET  /v1/public/shop/subscription                                the subscriber's page
+//   POST .../subscription/cycles/{id}/skip|unskip, cancel, code, card, resume, pay-now, revoke-links
+//   PUT  .../subscription/items|address; DELETE .../subscription/card/old
+//
+// Access travels in headers: the letter link (X-Subscription-Link), the e-mailed code
+// (X-Subscription-Code) or a session (Authorization: Bearer). These shapes follow the
+// OpenAPI contract one to one, so they are not normalised.
+
+export interface SubPlanVariant {
+  variant_id: string;
+  product_slug: string;
+  product_title: string;
+  variant_title: string;
+  price_minor: number;
+  image_url: string;
+  available: boolean;
+}
+
+export interface SubPlan {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  currency: string;
+  timezone: string;
+  box_sizes: number[];
+  charge_hour_local: number;
+  shipping_fee_minor: number;
+  max_cycle_minor: number;
+  ship_countries: string[];
+  min_age: number | null;
+  gift?: SubPlanVariant;
+  max_skips_per_year: number;
+  skip_notice_days: number;
+  terms_version: number;
+  terms_text: string;
+  variants: SubPlanVariant[];
+  captcha_site_key: string;
+}
+
+export interface SubItemInput {
+  variant_id: string;
+  qty: number;
+}
+
+export interface SubAddressInput {
+  name?: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  postal: string;
+  country: string;
+}
+
+export interface SubscribeRequest {
+  plan_slug: string;
+  box_size: number;
+  items: SubItemInput[];
+  buyer_name: string;
+  buyer_email: string;
+  buyer_phone?: string;
+  address: SubAddressInput;
+  locale?: string;
+  age_confirmed_min?: number;
+  consent: boolean;
+  terms_version: number;
+  expected_total: number;
+  payment_mode?: 'token' | 'link';
+  return_url?: string;
+  captcha_token?: string;
+}
+
+export interface SubscribeResponse {
+  subscription_id: string;
+  number: number;
+  status: string;
+  total_minor: number;
+  currency: string;
+  payment_url: string;
+}
+
+export interface SubBoxItem {
+  variant_id: string;
+  title: string;
+  variant_title: string;
+  qty: number;
+  unit_price_minor: number;
+}
+
+export interface SubBox {
+  from_cycle_no: number;
+  box_size: number;
+  shipping_fee_minor: number;
+  total_minor: number;
+  items: SubBoxItem[];
+}
+
+export interface SubAddress extends SubAddressInput {
+  from_cycle_no: number;
+}
+
+export interface SubCard {
+  brand: string;
+  mask: string;
+  exp: string;
+  state: string;
+  foreign_card: boolean;
+}
+
+export interface SubCycle {
+  id: string;
+  cycle_no: number;
+  period_month: string;
+  charge_at: string;
+  state: string;
+  block_reason: string | null;
+  amount_minor: number | null;
+  items?: SubBoxItem[];
+  address?: SubAddress;
+  receipt_status: string;
+  receipt_url: string;
+  fulfillment_step: string;
+  can_skip: boolean;
+  can_unskip: boolean;
+}
+
+export interface MySubscription {
+  id: string;
+  number: number;
+  status: string;
+  pause_reason: string | null;
+  payment_mode: string;
+  currency: string;
+  locale: string;
+  buyer_name: string;
+  buyer_email: string;
+  version: number;
+  next_charge_at: string | null;
+  cancel_notice_at: string | null;
+  full_access: boolean;
+  plan: SubPlan;
+  organizer_name: string;
+  organizer_email: string;
+  organizer_phone: string;
+  current_box?: SubBox;
+  next_box?: SubBox;
+  address?: SubAddress;
+  next_address?: SubAddress;
+  next_cycle?: SubCycle;
+  card?: SubCard;
+  pending_card?: SubCard;
+  skips_left: number;
+  history: SubCycle[];
+  other_subscriptions: { id: string; number: number; status: string; plan_title: string }[];
+}
+
+export interface SubPayment {
+  subscription: MySubscription;
+  payment_url: string;
+}
+
+/** What the page proves: the letter link (and its code) or a signed-in session. */
+export interface SubAccess {
+  link?: string;
+  code?: string;
+  session?: string;
+  /** Which subscription, when a session covers several. */
+  subscriptionId?: string;
+}
+
+/** The headers of an access; a session wins over a link. */
+export function subHeaders(a: SubAccess): Record<string, string> {
+  if (a.session) return { Authorization: 'Bearer ' + a.session };
+  const h: Record<string, string> = {};
+  if (a.link) h['X-Subscription-Link'] = a.link;
+  if (a.code) h['X-Subscription-Code'] = a.code;
+  return h;
+}
+
+const SUB = '/v1/public/shop/subscription';
+
+function subPath(a: SubAccess, rest = ''): string {
+  const q = a.session && a.subscriptionId ? '?subscription_id=' + encodeURIComponent(a.subscriptionId) : '';
+  return SUB + rest + q;
+}
+
+function subSend<T>(a: SubAccess, method: string, rest: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { ...subHeaders(a) };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  return request<T>(subPath(a, rest), {
+    method,
+    headers,
+    cache: 'no-store',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+export function getSubscriptionPlan(orgSlug: string, planSlug: string): Promise<SubPlan> {
+  return request<SubPlan>(`/v1/public/shop/${seg(orgSlug)}/subscription-plans/${seg(planSlug)}`, { cache: 'no-store' });
+}
+
+/** One Idempotency-Key per filled form: a repeat of the same form answers the same subscription. */
+export function subscribe(orgSlug: string, idempotencyKey: string, body: SubscribeRequest): Promise<SubscribeResponse> {
+  return request<SubscribeResponse>(`/v1/public/shop/${seg(orgSlug)}/subscriptions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function requestSubscriptionLogin(orgSlug: string, email: string, locale: string, captchaToken?: string): Promise<void> {
+  await request<unknown>(`/v1/public/shop/${seg(orgSlug)}/subscriptions/link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, locale, ...(captchaToken ? { captcha_token: captchaToken } : {}) }),
+  });
+}
+
+export function openSubscriptionSession(token: string): Promise<{ session_token: string; expires_at: string }> {
+  return request(`/v1/public/shop/subscriptions/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+}
+
+export const getMySubscription = (a: SubAccess): Promise<MySubscription> => subSend(a, 'GET', '');
+export const skipCycle = (a: SubAccess, cycleId: string, skip: boolean): Promise<MySubscription> =>
+  subSend(a, 'POST', `/cycles/${seg(cycleId)}/${skip ? 'skip' : 'unskip'}`);
+export const cancelSubscription = (a: SubAccess): Promise<MySubscription> => subSend(a, 'POST', '/cancel', {});
+export const requestSubscriptionCode = (a: SubAccess): Promise<{ expires_at: string }> =>
+  subSend(a, 'POST', '/code');
+export const putSubscriptionItems = (
+  a: SubAccess,
+  body: { box_size: number; items: SubItemInput[]; expected_total: number; version: number; consent?: boolean; terms_version?: number },
+): Promise<MySubscription> => subSend(a, 'PUT', '/items', body);
+export const putSubscriptionAddress = (a: SubAccess, address: SubAddressInput, version: number): Promise<MySubscription> =>
+  subSend(a, 'PUT', '/address', { address, version });
+export const addSubscriptionCard = (a: SubAccess, returnUrl: string): Promise<SubPayment> =>
+  subSend(a, 'POST', '/card', { return_url: returnUrl });
+export const deleteOldSubscriptionCard = (a: SubAccess): Promise<MySubscription> => subSend(a, 'DELETE', '/card/old');
+export const resumeSubscription = (
+  a: SubAccess,
+  body: { consent: boolean; terms_version: number; expected_total: number; age_confirmed_min?: number; payment: string; version: number; return_url?: string },
+): Promise<SubPayment> => subSend(a, 'POST', '/resume', body);
+export const paySubscriptionNow = (a: SubAccess, returnUrl: string): Promise<SubPayment> =>
+  subSend(a, 'POST', '/pay-now', { return_url: returnUrl });
+export const revokeSubscriptionLinks = (a: SubAccess): Promise<{ revoked: boolean }> => subSend(a, 'POST', '/revoke-links');

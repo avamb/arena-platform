@@ -16,6 +16,7 @@ import {
   getProduct,
   getSale,
   getShop,
+  getSubscriptionPlan,
   isPolicySlug,
   resolveHost,
   takePrefetch,
@@ -59,7 +60,7 @@ import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/
 import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
 import { capturePromo, forgetPromo, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
-import { MSG, REF, T } from './lib/i18n';
+import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
 import { formatMoney } from './lib/money';
 import { initPixel, pixelParams, trackEvent, trackPageView, trackPurchaseOnce, type PixelItem } from './lib/pixel';
@@ -76,6 +77,8 @@ import { money, priceBlock, type Ctx } from './views/common';
 import { announcementBar, cartBubble, layout } from './views/layout';
 import { buyButtonHtml, productView } from './views/product';
 import { saleView } from './views/sale';
+import { initialSubscribeState, mountSubscribe, subscribeView } from './views/subscribe';
+import { mountSubscription } from './views/subscription';
 import { notFoundView, pageView, platformHomeView, policyView, searchView, unreachableView } from './views/static';
 
 interface State {
@@ -417,6 +420,49 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
       }
       break;
     }
+    case 'subscribe': {
+      // A shop subscription plan (spec 73 §8.1). A shop without a published plan answers 404 here.
+      try {
+        const plan = await getSubscriptionPlan(s.org, route.slug);
+        if (version !== renderVersion) return;
+        const st = initialSubscribeState(plan);
+        draw(kind, ctx, subscribeView(plan, st), `${plan.title} – ${shopName}`, plan.description || undefined);
+        const el = document.getElementById('subscribe-app');
+        if (el) {
+          mountSubscribe(el, {
+            org: s.org, base: s.base, plan, locale: pageLocale(), state: st,
+            go: (u) => {
+              window.location.href = u;
+            },
+          });
+        }
+        return;
+      } catch (e) {
+        if (version !== renderVersion) return;
+        const notFound = isNotFound(e);
+        main = notFound ? notFoundView(ctx) : unreachableView();
+        kind = 'not_found';
+        missing = true;
+        title = `${notFound ? T.notFoundTitle : MSG.unreachableTitle} – ${shopName}`;
+      }
+      break;
+    }
+    case 'subscription': {
+      // "My subscription" (spec 73 §8.2): the page loads and acts inside its own container.
+      draw(kind, ctx, '<div id="subscription-app"></div>', `${SUB.myTitle} – ${shopName}`);
+      const el = document.getElementById('subscription-app');
+      if (el) {
+        void mountSubscription(el, {
+          org: s.org, base: s.base, locale: pageLocale(), loc: { hash: location.hash, search: location.search },
+          go: (u) => {
+            window.location.href = u;
+          },
+          confirm: (text) => window.confirm(text),
+          cleanUrl: (path) => history.replaceState({}, '', path),
+        });
+      }
+      return;
+    }
     case 'search':
       main = searchView(ctx, route.query);
       title = `${T.searchResults} – ${shopName}`;
@@ -436,7 +482,7 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
   renderedSaleClock = ctx.shop.saleClock;
   updateSaleCountdowns();
   setMeta(title, description);
-  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status');
+  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status' || kind === 'subscription');
   showCartNotices();
   fixContentLinks(ctx.base);
   applyAgeGate();

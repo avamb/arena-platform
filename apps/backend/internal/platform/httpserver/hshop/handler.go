@@ -61,6 +61,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/whitelabel"
 )
 
@@ -122,6 +123,13 @@ type Options struct {
 	// 08_architecture/53); the storefront then hides its "on the Arena Sold
 	// Out platform" footer. Nil means never.
 	WhiteLabel *whitelabel.Resolver
+	// Subscriptions wires the buyer's subscription routes (spec 73 §8): the
+	// core's options exactly as the worker builds them; New fills Links with
+	// this handler's payment pages. Nil (or no DB) answers those routes 503.
+	Subscriptions *shopsub.Options
+	// SubscriptionLinkKey is SHOP_SUBSCRIPTION_LINK_KEY, which signs the
+	// letter links; empty refuses every link with 503.
+	SubscriptionLinkKey string
 }
 
 // CaptchaVerifier checks a Cloudflare Turnstile response token
@@ -141,6 +149,10 @@ type Handler struct {
 	checkout *minuteLimiter
 	// resend allows one "send the buyer's letter again" per order per minute.
 	resend *minuteLimiter
+	// subs is the subscription core of the buyer's routes (nil: not wired);
+	// links signs and checks their letter links.
+	subs  *shopsub.Service
+	links shopsub.LinkSigner
 }
 
 // New builds the handler.
@@ -161,6 +173,7 @@ func New(o Options) *Handler {
 	case o.CheckoutIPLimit > 0:
 		h.checkout = newMinuteLimiter(o.CheckoutIPLimit)
 	}
+	h.initSubscriptions()
 	return h
 }
 

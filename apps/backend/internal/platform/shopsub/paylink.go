@@ -265,7 +265,7 @@ func (s *Service) StartCyclePayLink(ctx context.Context, req PayLinkRequest) (Pa
 	if slot.blocked != nil {
 		return PayLink{}, blockedError(slot.blocked)
 	}
-	return s.openLink(ctx, slot, ch, "", actor)
+	return s.openLink(ctx, slot, ch, req.ReturnURL, actor)
 }
 
 // linkSlot is the cycle's link attempt after the first transaction.
