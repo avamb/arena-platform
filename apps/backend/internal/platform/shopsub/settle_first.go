@@ -263,20 +263,50 @@ func linkFailedTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi gen.Pa
 	}}); err != nil {
 		return err
 	}
-	if !cycleAwaitsLink(cycle) || cycle.CreditedChargeID != nil || !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
+	return linkClosedCycleTx(ctx, tx, sub, cycle, charge, "first_payment_failed")
+}
+
+// linkClosedCycleTx moves the month of a link attempt that just closed
+// without money (failed, or its page closed unpaid; stage S5 review):
+//
+//   - money arrived for another attempt of the month (paid late, refunded
+//     before confirmed): the month waits in review for the operator, it is
+//     never retried, unpaid or paused;
+//   - the subscription was stopped (or resumed) since the link was opened:
+//     the month is cancelled, like a token attempt's (tokenFailedTx);
+//   - the first month of a subscription never paid ends the subscription;
+//   - a month parked in review for THIS attempt is unpaid;
+//   - otherwise the month goes back to dunning, where the retry rules take
+//     the next step.
+//
+// The caller holds the subscription, the cycle and the attempt, and has
+// already closed the attempt.
+func linkClosedCycleTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, cycle gen.ShopSubscriptionCycleRow,
+	charge gen.ShopSubscriptionChargeRow, firstReason string) error {
+	system := Actor{Type: ActorSystem}
+	if !cycleAwaitsLink(cycle) || cycle.CreditedChargeID != nil {
 		return nil
 	}
-	if sub.Status == StatusPendingPayment || cycle.State == CycleReview {
-		if _, err := SetCycleStateTx(ctx, tx, cycle, CycleUnpaid, "", system); err != nil {
-			return err
-		}
-		if sub.Status != StatusPendingPayment {
-			return nil
-		}
-		_, err := TransitionTx(ctx, tx, sub, StatusChange{To: StatusEnded, Actor: system, Reason: "first_payment_failed"})
+	paid, err := gen.New(tx).ShopSubscriptionCycleHasPaidCharge(ctx, cycle.ID)
+	if err != nil {
 		return err
 	}
-	_, err := SetCycleStateTx(ctx, tx, cycle, CycleDunning, "", system)
+	switch {
+	case paid:
+		return cycleToReviewTx(ctx, tx, cycle, system)
+	case !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status):
+		if cycle.State != CycleLinkOpen {
+			return nil
+		}
+		_, err := SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", system)
+		return err
+	case sub.Status == StatusPendingPayment:
+		return endCycleUnpaidTx(ctx, tx, sub, cycle, firstReason)
+	case cycle.State == CycleReview:
+		_, err := SetCycleStateTx(ctx, tx, cycle, CycleUnpaid, "", system)
+		return err
+	}
+	_, err = SetCycleStateTx(ctx, tx, cycle, CycleDunning, "", system)
 	return err
 }
 

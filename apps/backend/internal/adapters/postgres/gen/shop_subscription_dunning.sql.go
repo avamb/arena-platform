@@ -77,7 +77,7 @@ WHERE  s.status IN ('active', 'past_due') AND c.charge_at <= now()
                    WHERE xc.subscription_id = c.subscription_id
                      AND x.state IN ('prepared','dispatched','unknown','link_creating','link_open','link_revoking'))
   AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
-                   WHERE x.cycle_id = c.id AND x.state IN ('succeeded','refunded_before_confirm'))
+                   WHERE x.cycle_id = c.id AND x.state IN ('succeeded','late_success','refunded_before_confirm'))
   -- an older cycle still waiting for its money goes first
   AND  NOT EXISTS (SELECT 1 FROM shop_subscription_cycles o
                    WHERE o.subscription_id = c.subscription_id AND o.charge_at < c.charge_at
@@ -91,7 +91,10 @@ LIMIT  $1`
 // is paid by link (the subscription's mode, or a token-mode subscription
 // without a card). Only subscriptions with no attempt under way and no older
 // cycle still waiting are listed. The least recently touched come first, so
-// cycles that wait for a later retry cannot starve the others.
+// cycles that wait for a later retry cannot starve the others: a month whose
+// next step is a later retry is touched (TouchShopSubscriptionCycle) and goes
+// to the back. A month that money arrived for (paid, paid late, refunded
+// before confirmed) is never listed.
 func (q *Queries) ListShopSubscriptionDunningWork(ctx context.Context, limit int32) ([]ShopSubscriptionDue, error) {
 	rows, err := q.db.Query(ctx, listShopSubscriptionDunningWork, limit)
 	if err != nil {
@@ -106,8 +109,11 @@ FROM   shop_subscription_charges c
 JOIN   shop_subscription_cycles cy ON cy.id = c.cycle_id
 JOIN   shop_subscriptions s ON s.id = cy.subscription_id
 JOIN   shop_orders o ON o.id = c.shop_order_id
+JOIN   payment_intents pi ON pi.id = c.payment_intent_id
 WHERE  c.kind = 'link'
   AND  (c.next_check_at IS NULL OR c.next_check_at <= now())
+  -- a payment parked for an operator is never closed or polled by the sweep
+  AND  o.status <> 'manual_review' AND pi.state NOT IN ('manual_review', 'succeeded')
   AND  (c.state = 'link_revoking'
         OR (c.state IN ('link_creating', 'link_open')
             AND (o.status <> 'pending_payment'
@@ -138,12 +144,14 @@ WHERE  c.kind = 'link' AND c.state = 'link_creating'
   AND  c.created_at < now() - $2::double precision * interval '1 second'
   AND  o.status = 'pending_payment'
   AND  o.expires_at > now() + $3::double precision * interval '1 second'
+  AND  (c.next_check_at IS NULL OR c.next_check_at <= now())
 ORDER  BY c.created_at, c.id
 LIMIT  $1`
 
 // ListShopSubscriptionLinksToReopen lists link attempts whose page was never
 // created (a lost or failed provider answer) older than olderThan and still
-// inside their time: the page is asked for again under the same reference.
+// inside their time, whose next look (next_check_at, the backoff) has come:
+// the page is asked for again under the same reference.
 func (q *Queries) ListShopSubscriptionLinksToReopen(ctx context.Context, limit int32, olderThan, holdExtra time.Duration) ([]ShopSubscriptionChargeRef, error) {
 	rows, err := q.db.Query(ctx, listShopSubscriptionLinksToReopen, limit, olderThan.Seconds(), holdExtra.Seconds())
 	if err != nil {
@@ -351,7 +359,21 @@ FROM  (SELECT CASE c.state WHEN 'late_success' THEN 'late_payment' ELSE 'refunde
        UNION ALL
        SELECT 'merchant_config', cy.id, cy.subscription_id, cy.cycle_no
        FROM   shop_subscription_cycles cy
-       WHERE  cy.state = 'blocked' AND cy.block_reason = 'merchant_config') a
+       WHERE  cy.state = 'blocked' AND cy.block_reason = 'merchant_config'
+       UNION ALL
+       SELECT 'link_not_closed', c.id, cy.subscription_id, cy.cycle_no
+       FROM   shop_subscription_charges c
+       JOIN   shop_subscription_cycles cy ON cy.id = c.cycle_id
+       JOIN   shop_orders o ON o.id = c.shop_order_id
+       WHERE  c.kind = 'link' AND o.status <> 'manual_review'
+         AND  ((c.state = 'link_revoking' AND c.revoke_requested_at < now() - $3::double precision * interval '1 second')
+               OR (c.state = 'link_open' AND o.expires_at < now() - $3::double precision * interval '1 second'))
+       UNION ALL
+       SELECT 'link_page_missing', c.id, cy.subscription_id, cy.cycle_no
+       FROM   shop_subscription_charges c
+       JOIN   shop_subscription_cycles cy ON cy.id = c.cycle_id
+       WHERE  c.kind = 'link' AND c.state = 'link_creating'
+         AND  c.created_at < now() - $4::double precision * interval '1 second') a
 JOIN   shop_subscriptions s ON s.id = a.subscription_id
 WHERE  NOT EXISTS (SELECT 1 FROM shop_subscription_events e
                    WHERE e.subscription_id = a.subscription_id AND e.kind = 'ops_alerted'
@@ -363,10 +385,12 @@ LIMIT  $1`
 // (spec 73 §5.3 Г, §5.5) that were not announced yet: a late payment, a
 // payment refunded before arena confirmed it, a charge without an outcome for
 // longer than unknownFor, and a cycle blocked by the merchant's
-// configuration. An announcement is the journal entry ops_alerted with the
+// configuration, a payment link whose closing is not confirmed notClosedFor
+// after it was due, and a payment page still not created pageMissingFor after
+// its slot was taken. An announcement is the journal entry ops_alerted with the
 // same alert and ref.
-func (q *Queries) ListShopSubscriptionAlerts(ctx context.Context, limit int32, unknownFor time.Duration) ([]ShopSubscriptionAlert, error) {
-	rows, err := q.db.Query(ctx, listShopSubscriptionAlerts, limit, unknownFor.Seconds())
+func (q *Queries) ListShopSubscriptionAlerts(ctx context.Context, limit int32, unknownFor, notClosedFor, pageMissingFor time.Duration) ([]ShopSubscriptionAlert, error) {
+	rows, err := q.db.Query(ctx, listShopSubscriptionAlerts, limit, unknownFor.Seconds(), notClosedFor.Seconds(), pageMissingFor.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -380,4 +404,38 @@ func (q *Queries) ListShopSubscriptionAlerts(ctx context.Context, limit int32, u
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+const touchShopSubscriptionCycle = `-- name: TouchShopSubscriptionCycle :exec
+UPDATE shop_subscription_cycles SET updated_at = now() WHERE id = $1`
+
+// TouchShopSubscriptionCycle moves a month that waits for a later step to
+// the back of the retry step's list; the caller holds the cycle's lock.
+func (q *Queries) TouchShopSubscriptionCycle(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchShopSubscriptionCycle, id)
+	return err
+}
+
+const getOpenShopSubscriptionCycleOfMonthForUpdate = `-- name: GetOpenShopSubscriptionCycleOfMonthForUpdate :one
+SELECT ` + shopSubscriptionCycleColumns + `
+FROM   shop_subscription_cycles
+WHERE  subscription_id = $1 AND period_month = $2 AND state <> 'cancelled'
+FOR UPDATE`
+
+// GetOpenShopSubscriptionCycleOfMonthForUpdate locks the one month that is
+// not cancelled (shop_subscription_cycles_month_uq); pgx.ErrNoRows when there
+// is none. The caller holds the subscription's lock.
+func (q *Queries) GetOpenShopSubscriptionCycleOfMonthForUpdate(ctx context.Context, subscriptionID uuid.UUID, periodMonth time.Time) (ShopSubscriptionCycleRow, error) {
+	return scanShopSubscriptionCycleRow(q.db.QueryRow(ctx, getOpenShopSubscriptionCycleOfMonthForUpdate, subscriptionID, periodMonth))
+}
+
+const setShopSubscriptionCycleChargeAt = `-- name: SetShopSubscriptionCycleChargeAt :one
+UPDATE shop_subscription_cycles SET charge_at = $2, updated_at = now()
+WHERE  id = $1
+RETURNING ` + shopSubscriptionCycleColumns
+
+// SetShopSubscriptionCycleChargeAt moves a month's charge time (a resume's
+// "pay now"); the caller holds the cycle's lock.
+func (q *Queries) SetShopSubscriptionCycleChargeAt(ctx context.Context, id uuid.UUID, at time.Time) (ShopSubscriptionCycleRow, error) {
+	return scanShopSubscriptionCycleRow(q.db.QueryRow(ctx, setShopSubscriptionCycleChargeAt, id, at))
 }

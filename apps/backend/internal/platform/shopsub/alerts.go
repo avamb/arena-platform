@@ -4,7 +4,10 @@ package shopsub
 // needs a person (spec 73 §5.3 Г, §5.5, §5.6, stage S5): a late payment, a
 // payment refunded before arena confirmed it, a card charge without an
 // outcome for more than 30 minutes, a month blocked by the merchant's
-// account. The conditions are read from the rows themselves, so the payment
+// account, a payment link whose closing is not confirmed an hour after it
+// was due (the provider keeps answering "in progress" or "no such order", or
+// the organization has no card configuration to ask with), and a payment
+// page still not created 30 minutes after its slot was taken. The conditions are read from the rows themselves, so the payment
 // webhook's transactions never wait for Telegram. Each one is recorded in the
 // journal (ops_alerted, the alert and its ref) and only then sent, after the
 // commit: an alert is sent at most once; a failed delivery is logged by the
@@ -34,7 +37,7 @@ func (w *Sweeper) runAlerts(ctx context.Context, st *SweepStats) error {
 	if w.o.Alerts == nil {
 		return nil
 	}
-	list, err := gen.New(w.db()).ListShopSubscriptionAlerts(ctx, alertBatch, staleUnknownAlert)
+	list, err := gen.New(w.db()).ListShopSubscriptionAlerts(ctx, alertBatch, staleUnknownAlert, linkNotClosedAlert, linkPageMissingAlert)
 	if err != nil {
 		return err
 	}

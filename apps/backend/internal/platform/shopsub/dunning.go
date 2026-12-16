@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -162,18 +163,45 @@ func DunningDecision(f DunningFacts) DunningStep {
 	if gap := finishedAt(*last).Add(RetryMinGap); scheduled.Before(gap) {
 		scheduled = gap
 	}
+	lastFail := fails[len(fails)-1]
 	if last.Kind == ChargeLink {
-		// The link closed unpaid: back to the card while retries are left.
-		return retry("link_closed_retry", scheduled)
+		// The link closed unpaid: back to the card only while retries are
+		// left AND the card's own refusal allowed a retry (§6.1: "ask for
+		// another card" and dead cards are never charged again).
+		if RetryableRefusal(lastFail) {
+			return retry("link_closed_retry", scheduled)
+		}
+		return link("card_refused")
 	}
 	if f.FallbackToActive {
 		// The new card is dead; the old one has not been tried this month.
 		return retry("pending_card_invalid", f.Now)
 	}
-	if last.Retryable != nil && *last.Retryable {
+	if RetryableRefusal(*last) {
 		return retry("retryable_refusal", scheduled)
 	}
 	return link("card_refused")
+}
+
+// retryDeclineCodes are the provider refusals spec 73 §6.1 allows a retry
+// with the same card for (temporary, "can be retried"). 20004 / 420 ("ask
+// for another card") wait for VERIFY-10 and are NOT here.
+var retryDeclineCodes = map[string]bool{"20001": true, "20002": true, "991": true, "21017": true}
+
+// RetryableRefusal tells whether a failed token attempt may be retried with
+// the same card: the provider confirmed the order never reached it
+// (not_sent), or it refused with a decline code of §6.1's retry row. The
+// stored decline code decides, not the retryable flag alone.
+func RetryableRefusal(c gen.ShopSubscriptionChargeRow) bool {
+	switch {
+	case c.Kind != ChargeToken || c.CardInvalid:
+		return false
+	case c.State == ChargeNotSent:
+		return true
+	case c.State == ChargeDeclined && c.DeclineCode != nil:
+		return retryDeclineCodes[strings.TrimSpace(*c.DeclineCode)]
+	}
+	return false
 }
 
 // runDunning is the retry step of the sweep: each listed month gets its next
@@ -203,7 +231,12 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 		case err == nil:
 			mod = &m
 		case !errors.Is(err, ErrNoTokenModule):
-			return err
+			// The month's age limit still applies without a module: the
+			// decision runs, a retry then fails to find the module and the
+			// month is blocked for the merchant (an operator alert), and a
+			// month past DunningMaxAge is unpaid either way.
+			w.o.Logger.Warn("shop subscription: the card configuration could not be read for the retry step",
+				slog.String("org_id", d.OrgID.String()), slog.String("error", err.Error()))
 		}
 	}
 	now := w.o.Now()
@@ -234,9 +267,22 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 		if err != nil {
 			return err
 		}
+		var current []gen.ShopSubscriptionChargeRow
 		for _, a := range attempts {
-			if liveLinkState(a.State) || tokenChargeOpen(a.State) || a.State == ChargeSucceeded || a.State == ChargeRefundedBeforeConfirm {
-				return nil // under way or settled since the selection
+			switch {
+			case liveLinkState(a.State) || tokenChargeOpen(a.State):
+				return nil // under way since the selection
+			case a.State == ChargeSucceeded || a.State == ChargeLateSuccess || a.State == ChargeRefundedBeforeConfirm:
+				// Money arrived for this month (paid, paid late, refunded
+				// before confirmed): it is never retried, unpaid or paused;
+				// it waits in review for the operator.
+				acted = true
+				return cycleToReviewTx(ctx, tx, cycle, system)
+			}
+			// Only the attempts of the current lifecycle count: a month
+			// reopened by a resume starts its retries afresh.
+			if a.LifecycleNo == sub.LifecycleNo {
+				current = append(current, a)
 			}
 		}
 		plan, err := q.GetShopSubscriptionPlan(ctx, sub.PlanID, sub.OrgID)
@@ -244,12 +290,12 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 			return err
 		}
 		facts := DunningFacts{CycleState: cycle.State, ChargeAt: cycle.ChargeAt, PaymentMode: sub.PaymentMode,
-			Attempts: attempts, RetryDays: plan.RetryDays, Now: now}
+			Attempts: current, RetryDays: plan.RetryDays, Now: now}
 		if blockedNoCard {
 			facts.CycleState = CycleBlocked
 		}
 		if sub.PaymentMode == PaymentToken {
-			if facts.FallbackToActive, err = applyDeclinedCardTx(ctx, q, sub.ID, attempts, now); err != nil {
+			if facts.FallbackToActive, err = applyDeclinedCardTx(ctx, q, sub.ID, current, now); err != nil {
 				return err
 			}
 			if facts.CardLeft, err = retireUnfitCardsTx(ctx, q, sub.ID, mod, now); err != nil {
@@ -267,12 +313,15 @@ func (w *Sweeper) dunningCycle(ctx context.Context, d gen.ShopSubscriptionDue, s
 			return endCycleUnpaidTx(ctx, tx, sub, cycle, step.Reason)
 		case DunningLink:
 			if blockedNoCard {
-				if _, err := SetCycleStateTx(ctx, tx, cycle, UnblockTarget(len(attempts) > 0), "", system); err != nil {
+				if _, err := SetCycleStateTx(ctx, tx, cycle, UnblockTarget(len(current) > 0), "", system); err != nil {
 					return err
 				}
+				return nil
 			}
 		}
-		return nil
+		// The month goes to the back of the list (a later retry, a link that
+		// cannot be created yet), so it cannot starve newer months.
+		return q.TouchShopSubscriptionCycle(ctx, cycle.ID)
 	})
 	if err != nil || acted {
 		return err
@@ -374,6 +423,13 @@ func applyDeclinedCardTx(ctx context.Context, q *gen.Queries, subscriptionID uui
 func endCycleUnpaidTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, cycle gen.ShopSubscriptionCycleRow, reason string) error {
 	q := gen.New(tx)
 	system := Actor{Type: ActorSystem}
+	// A month money arrived for (paid late, refunded before confirmed) is
+	// the operator's: never unpaid, never a pause (S5 review).
+	if paid, err := q.ShopSubscriptionCycleHasPaidCharge(ctx, cycle.ID); err != nil {
+		return err
+	} else if paid {
+		return cycleToReviewTx(ctx, tx, cycle, system)
+	}
 	blockReason := ""
 	if cycle.State == CycleBlocked && cycle.BlockReason != nil {
 		blockReason = *cycle.BlockReason
@@ -389,7 +445,7 @@ func endCycleUnpaidTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRo
 	}
 	switch {
 	case sub.Status == StatusPendingPayment:
-		_, err := TransitionTx(ctx, tx, sub, StatusChange{To: StatusEnded, Actor: system, Reason: "first_payment_not_made"})
+		_, err := TransitionTx(ctx, tx, sub, StatusChange{To: StatusEnded, Actor: system, Reason: reason})
 		return err
 	case UnpaidAfterBlockKeepsActive(blockReason):
 		// Out of stock: the subscription goes on with its next month.

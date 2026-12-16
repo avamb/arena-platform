@@ -18,6 +18,8 @@ const (
 	ShopSubRefundedBeforeConfirm = "refunded_before_confirm"
 	ShopSubChargeUnknown         = "charge_unknown"
 	ShopSubMerchantConfig        = "merchant_config"
+	ShopSubLinkNotClosed         = "link_not_closed"
+	ShopSubLinkPageMissing       = "link_page_missing"
 )
 
 // ShopSubscriptionAlert is one shop subscription condition for the operator.
@@ -41,6 +43,11 @@ var shopSubAlertTexts = map[string]string{
 	ShopSubMerchantConfig: "A month cannot be charged because of the shop's payment account " +
 		"(AllPay refused for a merchant reason, or no card configuration). No link was sent to the buyer. " +
 		"Fix the configuration, then unblock the month.",
+	ShopSubLinkNotClosed: "A payment link should be closed but AllPay has not confirmed it for over an hour " +
+		"(the buyer may be paying, the order is unknown, or the shop has no card configuration). " +
+		"The month stays closed for new payments until it is confirmed; check the order in AllPay.",
+	ShopSubLinkPageMissing: "A payment page of a subscription month could not be created for 30 minutes. " +
+		"It is retried with a growing pause; check the shop's AllPay configuration.",
 }
 
 // Text is the Telegram message (HTML parse mode, every value escaped).

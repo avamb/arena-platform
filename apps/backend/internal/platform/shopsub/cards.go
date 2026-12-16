@@ -39,12 +39,15 @@ const (
 
 // Why a card became invalid (journal).
 const (
-	CardInvalidDeclined     = "declined_as_invalid"
-	CardInvalidOtherConfig  = "other_payment_configuration"
-	CardInvalidTestOnLive   = "test_card_on_live_configuration"
-	CardCaptureTitle        = "Save payment method"
-	DefaultCardCaptureTTL   = 2 * time.Hour
-	cardCaptureFailedReason = "card capture page could not be created"
+	CardInvalidDeclined    = "declined_as_invalid"
+	CardInvalidOtherConfig = "other_payment_configuration"
+	CardInvalidTestOnLive  = "test_card_on_live_configuration"
+	// CardInvalidDeletedAtProvider: the provider's token was deleted while
+	// the subscription was being resumed (token_cleanup.go).
+	CardInvalidDeletedAtProvider = "deleted_at_provider"
+	CardCaptureTitle             = "Save payment method"
+	DefaultCardCaptureTTL        = 2 * time.Hour
+	cardCaptureFailedReason      = "card capture page could not be created"
 )
 
 // CardUsable tells whether a saved card may still be offered for a charge

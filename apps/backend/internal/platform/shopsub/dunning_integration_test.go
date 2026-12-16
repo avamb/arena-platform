@@ -219,11 +219,15 @@ func TestShopSub_LinkSingleSlot(t *testing.T) {
 	if o := c.orderOf(link.ChargeID); o.Status != shop.StatusExpired {
 		t.Fatalf("order %s", o.Status)
 	}
-	// One link per month: with no retry left in reach, the month waits for
-	// its card retry, never for a second link.
+	// One link per month: the card's refusal ("another card") allows no
+	// retry, so the month is unpaid and the subscription paused — never a
+	// second link.
 	c.dunning(c.sub.ID, cy)
 	if n := len(c.attempts(cy.ID)); n != 2 || c.linkPages() != pages {
 		t.Fatalf("a second link was opened: attempts %d pages %d", n, c.linkPages())
+	}
+	if c.cycle(cy.ID).State != CycleUnpaid || c.subscription(c.sub.ID).Status != StatusPaused {
+		t.Fatalf("cycle %s subscription %s", c.cycle(cy.ID).State, c.subscription(c.sub.ID).Status)
 	}
 }
 

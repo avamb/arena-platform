@@ -18,11 +18,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
 // Why a card's provider token was or was not deleted (journal).
@@ -54,8 +54,27 @@ func (w *Sweeper) runTokenCleanup(ctx context.Context, st *SweepStats) error {
 	return nil
 }
 
-// deleteCard removes one card: the provider's token when nobody else holds
-// it, then arena's copy.
+// CardRemovable tells whether a subscription's saved cards may go (spec 73
+// §3.3): it ended, or its cancellation was recorded token_keep_days ago.
+func CardRemovable(sub gen.ShopSubscriptionRow, keepDays int16, now time.Time) bool {
+	switch sub.Status {
+	case StatusEnded:
+		return true
+	case StatusCancelled:
+		return sub.CancelRecordedAt != nil && !now.Before(sub.CancelRecordedAt.Add(time.Duration(keepDays)*24*time.Hour))
+	}
+	return false
+}
+
+// deleteCard removes one card in three steps (S5 review): under the
+// subscription's and the card's locks it re-checks that the card may go and
+// that no other live card holds the token, and wipes arena's copy at once
+// when the provider need not (or cannot) be asked; otherwise it commits and
+// deletes the provider's token outside any transaction; then, under the locks
+// again, it re-checks both before it wipes arena's copy. A subscription
+// resumed during the call keeps no card that can be charged (the card becomes
+// invalid), and a card that appeared with the same token meanwhile is
+// reported.
 func (w *Sweeper) deleteCard(ctx context.Context, ref gen.ShopSubscriptionCardRef) error {
 	q := gen.New(w.db())
 	card, err := q.GetShopSubscriptionCard(ctx, ref.CardID, ref.SubscriptionID)
@@ -65,58 +84,106 @@ func (w *Sweeper) deleteCard(ctx context.Context, ref gen.ShopSubscriptionCardRe
 	if card.State == CardDeleted {
 		return nil
 	}
-	outcome := CardRemovedUnreadable
+	fps := []string{card.TokenFingerprint}
 	tok, oerr := w.o.Service.o.Vault.Open(card)
+	var mod TokenModule
+	configGone := false
 	if oerr == nil {
-		outcome, err = w.deleteProviderToken(ctx, q, card, tok)
-		if err != nil {
+		fps = append(fps, w.o.Service.o.Vault.Fingerprints(tok)...)
+		// Resolved before the transaction: no pool read while rows are locked.
+		m, err := w.o.Modules.TokenModule(ctx, card.OrgID, card.ProviderConfigID)
+		switch {
+		case errors.Is(err, ErrNoTokenModule):
+			configGone = true
+		case err != nil:
 			return err
+		default:
+			mod = m
 		}
 	} else {
 		w.o.Logger.Error("shop subscription: a saved card cannot be opened; only arena's copy is removed",
 			slog.String("card_id", card.ID.String()))
 	}
-	return w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
+
+	callProvider := false
+	if err := w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
 		tq := gen.New(tx)
-		if _, err := lockSubscription(ctx, tq, ref.SubscriptionID, ref.OrgID); err != nil {
+		locked, removable, err := w.lockRemovableCard(ctx, tq, ref)
+		if err != nil || !removable || locked.State == CardDeleted {
 			return err
 		}
-		locked, err := tq.GetShopSubscriptionCardForUpdate(ctx, card.ID, ref.SubscriptionID)
+		shared, err := tq.CountShopSubscriptionCardsSharingToken(ctx, card.OrgID, card.ID, fps)
 		if err != nil {
 			return err
 		}
-		if locked.State == CardDeleted {
-			return nil
+		switch {
+		case oerr != nil:
+			return markCardRemovedTx(ctx, tq, ref, locked, CardRemovedUnreadable)
+		case shared > 0:
+			return markCardRemovedTx(ctx, tq, ref, locked, CardRemovedShared)
+		case configGone:
+			return markCardRemovedTx(ctx, tq, ref, locked, CardRemovedConfigGone)
 		}
-		if _, err := tq.MarkShopSubscriptionCardDeleted(ctx, card.ID); err != nil {
+		callProvider = true
+		return nil
+	}); err != nil || !callProvider {
+		return err
+	}
+
+	if err := mod.Charger.DeleteToken(ctx, tok); err != nil {
+		return fmt.Errorf("shopsub: delete the provider token of card %s: %w", card.ID, err)
+	}
+
+	return w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
+		tq := gen.New(tx)
+		locked, removable, err := w.lockRemovableCard(ctx, tq, ref)
+		if err != nil || locked.State == CardDeleted {
 			return err
 		}
-		return Append(ctx, tq, Event{SubscriptionID: ref.SubscriptionID, Kind: EventCardDeleted, Actor: Actor{Type: ActorSystem},
-			Data: map[string]any{"card_id": card.ID.String(), "previous_state": locked.State, "outcome": outcome,
-				"card_mask": card.CardMask}})
+		shared, err := tq.CountShopSubscriptionCardsSharingToken(ctx, card.OrgID, card.ID, fps)
+		if err != nil {
+			return err
+		}
+		if shared > 0 {
+			w.o.Logger.Error("SHOP SUBSCRIPTION CARD TOKEN: a card with the same token was saved while the token was being deleted at the provider; that card will be refused and paid by link",
+				slog.String("card_id", card.ID.String()), slog.String("org_id", card.OrgID.String()))
+		}
+		if !removable {
+			// Resumed during the call: the token is gone at the provider, so
+			// the card can never be charged again.
+			w.o.Logger.Error("SHOP SUBSCRIPTION CARD TOKEN: the subscription was resumed while its card was being deleted at the provider; the card is invalid",
+				slog.String("card_id", card.ID.String()))
+			_, err := invalidateCardTx(ctx, tq, ref.SubscriptionID, card.ID, CardInvalidDeletedAtProvider, Actor{Type: ActorSystem})
+			return err
+		}
+		return markCardRemovedTx(ctx, tq, ref, locked, CardRemovedAtProvider)
 	})
 }
 
-// deleteProviderToken deletes the provider's token unless another live card
-// of the organization holds it.
-func (w *Sweeper) deleteProviderToken(ctx context.Context, q *gen.Queries, card gen.ShopSubscriptionCardRow, tok payments.CardToken) (string, error) {
-	fps := append(w.o.Service.o.Vault.Fingerprints(tok), card.TokenFingerprint)
-	shared, err := q.CountShopSubscriptionCardsSharingToken(ctx, card.OrgID, card.ID, fps)
+// lockRemovableCard locks the subscription and the card (spec 73 §5.1) and
+// tells whether the card may go now.
+func (w *Sweeper) lockRemovableCard(ctx context.Context, q *gen.Queries, ref gen.ShopSubscriptionCardRef) (gen.ShopSubscriptionCardRow, bool, error) {
+	sub, err := lockSubscription(ctx, q, ref.SubscriptionID, ref.OrgID)
 	if err != nil {
-		return "", err
+		return gen.ShopSubscriptionCardRow{}, false, err
 	}
-	if shared > 0 {
-		return CardRemovedShared, nil
-	}
-	mod, err := w.o.Modules.TokenModule(ctx, card.OrgID, card.ProviderConfigID)
-	if errors.Is(err, ErrNoTokenModule) {
-		return CardRemovedConfigGone, nil
-	}
+	plan, err := q.GetShopSubscriptionPlan(ctx, sub.PlanID, sub.OrgID)
 	if err != nil {
-		return "", err
+		return gen.ShopSubscriptionCardRow{}, false, err
 	}
-	if err := mod.Charger.DeleteToken(ctx, tok); err != nil {
-		return "", fmt.Errorf("shopsub: delete the provider token of card %s: %w", card.ID, err)
+	card, err := q.GetShopSubscriptionCardForUpdate(ctx, ref.CardID, ref.SubscriptionID)
+	if err != nil {
+		return gen.ShopSubscriptionCardRow{}, false, err
 	}
-	return CardRemovedAtProvider, nil
+	return card, CardRemovable(sub, plan.TokenKeepDays, w.o.Now()), nil
+}
+
+// markCardRemovedTx wipes arena's copy of a card and journals the outcome.
+func markCardRemovedTx(ctx context.Context, q *gen.Queries, ref gen.ShopSubscriptionCardRef, card gen.ShopSubscriptionCardRow, outcome string) error {
+	if _, err := q.MarkShopSubscriptionCardDeleted(ctx, card.ID); err != nil {
+		return err
+	}
+	return Append(ctx, q, Event{SubscriptionID: ref.SubscriptionID, Kind: EventCardDeleted, Actor: Actor{Type: ActorSystem},
+		Data: map[string]any{"card_id": card.ID.String(), "previous_state": card.State, "outcome": outcome,
+			"card_mask": card.CardMask}})
 }

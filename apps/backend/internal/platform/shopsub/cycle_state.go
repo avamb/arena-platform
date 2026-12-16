@@ -105,6 +105,10 @@ var cycleTransitions = []CycleTransition{
 	// closing is confirmed by the provider only after the stop, so the cycle
 	// leaves link_open then.
 	{From: CycleLinkOpen, To: CycleCancelled},
+	// A month left unpaid by a stop is reopened by the resume's "pay now"
+	// (spec 73 §6.4; stage S5 review): the one cycle of the month is charged
+	// again instead of a second one.
+	{From: CycleUnpaid, To: CycleScheduled},
 }
 
 // CycleTransitions returns a copy of the cycle table (tests, documentation).
@@ -128,7 +132,8 @@ func CycleTransitionAllowed(from, to, blockReason string) bool {
 }
 
 // CycleFinal tells whether no ordinary transition leaves the state. unpaid is
-// final except for the late success that sends it to review.
+// final except for the late success that sends it to review and a resume's
+// "pay now" that reopens it.
 func CycleFinal(state string) bool {
 	switch state {
 	case CyclePaid, CycleUnpaid, CycleCancelled:

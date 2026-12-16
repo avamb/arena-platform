@@ -14,8 +14,12 @@ import (
 func tokenFail(no int16, finished time.Time, retryable, invalid bool) gen.ShopSubscriptionChargeRow {
 	r := retryable
 	f := finished
+	code := "20004"
+	if retryable {
+		code = "20001"
+	}
 	return gen.ShopSubscriptionChargeRow{AttemptNo: no, Kind: ChargeToken, State: ChargeDeclined, Retryable: &r,
-		CardInvalid: invalid, FinishedAt: &f, CreatedAt: finished}
+		DeclineCode: &code, CardInvalid: invalid, FinishedAt: &f, CreatedAt: finished}
 }
 
 func linkClosed(no int16, finished time.Time) gen.ShopSubscriptionChargeRow {
@@ -80,9 +84,22 @@ func TestDunningDecision(t *testing.T) {
 			DunningRetry, now},
 		{"link closed with retries left goes back to the card",
 			with(func(f *DunningFacts) {
-				f.Attempts = []gen.ShopSubscriptionChargeRow{tokenFail(1, now.Add(-6*day), false, false), linkClosed(2, now.Add(-time.Hour))}
+				f.Attempts = []gen.ShopSubscriptionChargeRow{tokenFail(1, now.Add(-6*day), true, false), linkClosed(2, now.Add(-time.Hour))}
 			}),
 			DunningRetry, now.Add(11 * time.Hour)},
+		{"link closed after 'another card' never charges the card again",
+			with(func(f *DunningFacts) {
+				f.Attempts = []gen.ShopSubscriptionChargeRow{tokenFail(1, now.Add(-6*day), false, false), linkClosed(2, now.Add(-time.Hour))}
+			}),
+			DunningUnpaid, time.Time{}},
+		{"a retry flag without an allowed code is not a retry",
+			with(func(f *DunningFacts) {
+				r, code := true, "20004"
+				fail := tokenFail(1, now.Add(-3*day), true, false)
+				fail.Retryable, fail.DeclineCode = &r, &code
+				f.Attempts = []gen.ShopSubscriptionChargeRow{fail}
+			}),
+			DunningLink, time.Time{}},
 		{"link closed and nothing left is unpaid",
 			with(func(f *DunningFacts) {
 				f.Attempts = []gen.ShopSubscriptionChargeRow{tokenFail(1, now.Add(-9*day), true, false), tokenFail(2, now.Add(-7*day), true, false),

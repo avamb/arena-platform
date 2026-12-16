@@ -31,6 +31,8 @@ var specCycleTable = []CycleTransition{
 	{CycleCharging, CycleCancelled, ""},
 	// S5: a link closed after the subscription was cancelled or paused.
 	{CycleLinkOpen, CycleCancelled, ""},
+	// S5 review: a resume's "pay now" reopens the month left unpaid.
+	{CycleUnpaid, CycleScheduled, ""},
 }
 
 func TestCycleTransitions_TableIsComplete(t *testing.T) {
@@ -76,7 +78,7 @@ func TestCycleFinalStatesOnlyLeaveByTheirException(t *testing.T) {
 		if !CycleFinal(r.From) {
 			continue
 		}
-		if r.From != CycleUnpaid || r.To != CycleReview {
+		if r.From != CycleUnpaid || (r.To != CycleReview && r.To != CycleScheduled) {
 			t.Errorf("final state %s must not move to %s", r.From, r.To)
 		}
 	}

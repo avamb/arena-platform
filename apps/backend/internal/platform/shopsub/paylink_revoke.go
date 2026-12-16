@@ -43,9 +43,30 @@ const (
 	// linkNoConfigRetry: no configuration can ask the provider now.
 	linkNoConfigRetry = time.Hour
 	// LinkReopenAfter: a page still not created this long after its slot was
-	// taken is asked for again under the same reference.
-	LinkReopenAfter = 2 * time.Minute
+	// taken is asked for again under the same reference; each failure waits
+	// longer (as long as the slot is old, at most LinkReopenMaxWait).
+	LinkReopenAfter   = 2 * time.Minute
+	LinkReopenMaxWait = time.Hour
+	// linkNotClosedAlert: a link whose closing is not confirmed this long
+	// after it was due is reported to the operator (alerts.go).
+	linkNotClosedAlert = time.Hour
+	// linkPageMissingAlert: a page still not created this long after its slot
+	// was taken is reported to the operator (alerts.go).
+	linkPageMissingAlert = 30 * time.Minute
 )
+
+// LinkReopenBackoff is how long a page that again could not be created waits
+// before the next try: as long as its slot already exists, between
+// LinkReopenAfter and LinkReopenMaxWait.
+func LinkReopenBackoff(slotAge time.Duration) time.Duration {
+	switch {
+	case slotAge < LinkReopenAfter:
+		return LinkReopenAfter
+	case slotAge > LinkReopenMaxWait:
+		return LinkReopenMaxWait
+	}
+	return slotAge
+}
 
 // FailureLinkClosed is the failure code of a link attempt's payment intent
 // closed unpaid.
@@ -85,6 +106,15 @@ func (w *Sweeper) runLinkClosing(ctx context.Context, st *SweepStats) error {
 			CycleID: ref.CycleID, Actor: Actor{Type: ActorSystem}}); err != nil {
 			w.o.Logger.Warn("shop subscription: a payment page is still not created",
 				slog.String("charge_id", ref.ChargeID.String()), slog.String("error", err.Error()))
+			charge, gerr := q.GetShopSubscriptionCharge(ctx, ref.ChargeID, ref.CycleID)
+			if gerr != nil {
+				return gerr
+			}
+			if charge.State == ChargeLinkCreating {
+				if err := w.checkLinkLater(ctx, ref, LinkReopenBackoff(w.o.Now().Sub(charge.CreatedAt))); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
@@ -105,7 +135,18 @@ func (w *Sweeper) closeLink(ctx context.Context, ref gen.ShopSubscriptionChargeR
 	out, cerr := mod.Charger.CancelPayment(ctx, ref.ChargeID.String())
 	switch {
 	case errors.Is(cerr, payments.ErrPaymentOrderNotFound):
-		return w.closeLinkTx(ctx, ref, "no_such_order")
+		// "No such order" closes the slot only once the gate G0 showed it is
+		// final (VERIFY-5) and the slot is older than the settle time: a page
+		// whose creation answer was lost may still appear under the same
+		// reference. Until then it is read back again.
+		charge, err := gen.New(w.db()).GetShopSubscriptionCharge(ctx, ref.ChargeID, ref.CycleID)
+		if err != nil {
+			return false, err
+		}
+		if w.o.NotFoundIsFinal && w.o.Now().Sub(charge.CreatedAt) >= w.o.UnknownSettle {
+			return w.closeLinkTx(ctx, ref, "no_such_order")
+		}
+		return false, w.checkLinkLater(ctx, ref, LinkCloseRetry)
 	case cerr != nil:
 		if lerr := w.checkLinkLater(ctx, ref, LinkCloseRetry); lerr != nil {
 			return false, lerr
@@ -218,18 +259,7 @@ func (w *Sweeper) closeLinkTx(ctx context.Context, ref gen.ShopSubscriptionCharg
 		}}); err != nil {
 			return err
 		}
-		if cycle.State != CycleLinkOpen || cycle.CreditedChargeID != nil {
-			return nil
-		}
-		switch {
-		case !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status):
-			_, err = SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", system)
-		case sub.Status == StatusPendingPayment:
-			err = endCycleUnpaidTx(ctx, tx, sub, cycle, "first_payment_link_closed")
-		default:
-			_, err = SetCycleStateTx(ctx, tx, cycle, CycleDunning, "", system)
-		}
-		return err
+		return linkClosedCycleTx(ctx, tx, sub, cycle, charge, "first_payment_link_closed")
 	})
 	return closed, err
 }

@@ -17,6 +17,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -137,7 +138,7 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 			return err
 		}
 		if req.PayNow {
-			cycle, err := CreateCycleTx(ctx, tx, sub, PeriodMonthOf(now, loc), now, actor)
+			cycle, err := payNowCycleTx(ctx, tx, sub, PeriodMonthOf(now, loc), now, actor)
 			if err != nil {
 				return err
 			}
@@ -174,6 +175,54 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 		res.PageURL = link.URL
 	}
 	return res, nil
+}
+
+// ErrResumeMonthNotPayable refuses "pay now" for a month that is paid, waits
+// for an operator, or still has a payment under way.
+var ErrResumeMonthNotPayable = newErr(http.StatusConflict, "shop_subscription.month_not_payable",
+	"this month cannot be paid now: it is paid, waits for a decision, or a payment of it is still under way")
+
+// payNowCycleTx is the month a resume's "pay now" charges at once (spec 73
+// §6.4): the current month's cycle when there is one (a month left unpaid by
+// the stop is reopened as scheduled, an open one is moved to now), otherwise
+// a new cycle. A paid month, one in review, one with money already in, or one
+// whose earlier payment is still under way is refused. The caller holds the
+// subscription.
+func payNowCycleTx(ctx context.Context, tx pgx.Tx, sub gen.ShopSubscriptionRow, periodMonth, now time.Time, actor Actor) (gen.ShopSubscriptionCycleRow, error) {
+	q := gen.New(tx)
+	cycle, err := q.GetOpenShopSubscriptionCycleOfMonthForUpdate(ctx, sub.ID, periodMonth)
+	if isNoRows(err) {
+		return CreateCycleTx(ctx, tx, sub, periodMonth, now, actor)
+	}
+	if err != nil {
+		return gen.ShopSubscriptionCycleRow{}, err
+	}
+	refuse := func() (gen.ShopSubscriptionCycleRow, error) {
+		e := *ErrResumeMonthNotPayable
+		e.Details = map[string]any{"cycle_id": cycle.ID.String(), "cycle_state": cycle.State}
+		return gen.ShopSubscriptionCycleRow{}, &e
+	}
+	switch cycle.State {
+	case CycleUnpaid, CycleScheduled, CycleDunning:
+	default:
+		return refuse()
+	}
+	if paid, err := q.ShopSubscriptionCycleHasPaidCharge(ctx, cycle.ID); err != nil {
+		return gen.ShopSubscriptionCycleRow{}, err
+	} else if paid || cycle.CreditedChargeID != nil {
+		return refuse()
+	}
+	if _, err := q.GetLiveShopSubscriptionChargeOfCycleForUpdate(ctx, cycle.ID); err == nil {
+		return refuse() // an old link still being closed holds the slot
+	} else if !isNoRows(err) {
+		return gen.ShopSubscriptionCycleRow{}, err
+	}
+	if cycle.State == CycleUnpaid {
+		if cycle, err = SetCycleStateTx(ctx, tx, cycle, CycleScheduled, "", actor); err != nil {
+			return gen.ShopSubscriptionCycleRow{}, err
+		}
+	}
+	return q.SetShopSubscriptionCycleChargeAt(ctx, cycle.ID, now)
 }
 
 // ResumeRefusal checks what a resume needs from the plan (spec 73 §6.4): the
