@@ -392,6 +392,25 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/shop/sales/{sale_id}/publish":                   "shop.readSale and scoped UPDATE",
 	"POST /v1/organizations/{org_id}/shop/sales/{sale_id}/stop":                      "shop.readSale and scoped UPDATE",
 
+	// Shop subscription (spec 73 §9): 501 stubs of stage S6a, they read no row
+	// (hshop/subscriptions_org_stub.go). Stage S8a must load every plan,
+	// subscription, cycle and charge by (id, org_id), answer 404 for another
+	// organization's and prove it (TestSubscriptionOrg_ForeignOrg404).
+	"GET /v1/organizations/{org_id}/shop/subscription-plans/{plan_id}":                                    "shop subscription",
+	"PATCH /v1/organizations/{org_id}/shop/subscription-plans/{plan_id}":                                  "shop subscription",
+	"GET /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}":                                 "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cancel":                         "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/pause":                          "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/resume":                         "shop subscription",
+	"PUT /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/items":                           "shop subscription",
+	"PUT /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/address":                         "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/skip":         "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/pay-link":     "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/retry":        "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscriptions/{subscription_id}/cycles/{cycle_id}/replace-item": "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/resolve":                       "shop subscription",
+	"POST /v1/organizations/{org_id}/shop/subscription-charges/{charge_id}/mark-not-sent":                 "shop subscription",
+
 	// hcatalog tiers, price schedules, bulk pricing: requireSessionInOrg
 	// (hcatalog/tier_org.go, EC-15) and requireEventInOrg; tier_org_isolation_integration_test.go.
 	"DELETE /v1/organizations/{org_id}/events/{event_id}/sessions/{session_id}/tiers/{id}":             "tiers",

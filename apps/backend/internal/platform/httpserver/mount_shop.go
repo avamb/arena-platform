@@ -180,6 +180,24 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	r.Get("/public/shop/{org_slug}/pages/{slug}", h.HandlePublicPage)
 	r.Get("/public/shop/{org_slug}/sales/{page_slug}", h.HandlePublicSale)
 	r.Post("/public/shop/{org_slug}/checkout", h.HandlePublicCheckout)
+	// Subscription, the buyer's side (spec 73 §8.2).
+	r.Get("/public/shop/{org_slug}/subscription-plans/{plan_slug}", h.HandlePublicSubscriptionPlan)
+	r.Post("/public/shop/{org_slug}/subscriptions", h.HandlePublicSubscribe)
+	r.Post("/public/shop/{org_slug}/subscriptions/link", h.HandlePublicSubscriptionLoginLink)
+	r.Post("/public/shop/subscriptions/session", h.HandlePublicSubscriptionSession)
+	const mine = "/public/shop/subscription"
+	r.Get(mine, h.HandleGetMySubscription)
+	r.Post(mine+"/cycles/{cycle_id}/skip", h.HandleSkipMyCycle)
+	r.Post(mine+"/cycles/{cycle_id}/unskip", h.HandleUnskipMyCycle)
+	r.Post(mine+"/cancel", h.HandleCancelMySubscription)
+	r.Post(mine+"/code", h.HandleRequestMySubscriptionCode)
+	r.Put(mine+"/items", h.HandlePutMySubscriptionItems)
+	r.Put(mine+"/address", h.HandlePutMySubscriptionAddress)
+	r.Post(mine+"/card", h.HandleAddMySubscriptionCard)
+	r.Delete(mine+"/card/old", h.HandleDeleteMyOldCard)
+	r.Post(mine+"/resume", h.HandleResumeMySubscription)
+	r.Post(mine+"/pay-now", h.HandlePayMySubscriptionNow)
+	r.Post(mine+"/revoke-links", h.HandleRevokeMySubscriptionLinks)
 	const topUp = "/public/my-tickets/orders/{order_id}/shop-topup"
 	r.Get(topUp, func(w http.ResponseWriter, r *http.Request) {
 		s.feedHandler().WithMyTicketsOrder(s.shopHandler().HandleTicketTopUpCatalog)(w, r)
@@ -194,6 +212,9 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		return
 	}
 	const base = "/organizations/{org_id}/shop"
+	// Subscription, the organizer's side (spec 73 §9).
+	const plans, subs, charge = base + "/subscription-plans", base + "/subscriptions", base + "/subscription-charges/{charge_id}"
+	const oneSub, cycle = subs + "/{subscription_id}", subs + "/{subscription_id}/cycles/{cycle_id}"
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.read", "shop")
 		pr.Get(base+"/settings", s.orgGated(s.shopFull(h.HandleGetSettings)))
@@ -212,6 +233,15 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Post(base+"/orders/search", s.orgGated(s.shopOrders(h.HandleSearchOrders)))
 		pr.Get(base+"/orders/{order_id}", s.orgGated(s.shopOrders(h.HandleGetOrder)))
 		pr.Get(base+"/orders/{order_id}/courier-text", s.orgGated(s.shopOrders(h.HandleCourierText)))
+		pr.Get(plans, s.orgGated(s.shopOrders(h.HandleListSubscriptionPlans)))
+		pr.Get(plans+"/{plan_id}", s.orgGated(s.shopOrders(h.HandleGetSubscriptionPlan)))
+		pr.Get(subs, s.orgGated(s.shopOrders(h.HandleListSubscriptions)))
+		// The search carries the buyer's name or e-mail in the body (SA-17).
+		pr.Post(subs+"/search", s.orgGated(s.shopOrders(h.HandleSearchSubscriptions)))
+		pr.Get(subs+"/upcoming", s.orgGated(s.shopOrders(h.HandleUpcomingSubscriptions)))
+		pr.Get(subs+".csv", s.orgGated(s.shopOrders(h.HandleSubscriptionsCSV)))
+		pr.Get(subs+".xlsx", s.orgGated(s.shopOrders(h.HandleSubscriptionsXLSX)))
+		pr.Get(oneSub, s.orgGated(s.shopOrders(h.HandleGetSubscription)))
 	})
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.manage", "shop")
@@ -239,12 +269,24 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Post(base+"/orders/{order_id}/fulfillment", s.orgGated(s.shopOrders(h.HandleFulfillment)))
 		pr.Patch(base+"/orders/{order_id}", s.orgGated(s.shopOrders(h.HandlePatchOrder)))
 		pr.Post(base+"/orders/{order_id}/resend-email", s.orgGated(s.shopOrders(h.HandleResendEmail)))
+		pr.Post(plans, s.orgGated(s.shopFull(h.HandleCreateSubscriptionPlan)))
+		pr.Patch(plans+"/{plan_id}", s.orgGated(s.shopFull(h.HandlePatchSubscriptionPlan)))
+		pr.Post(oneSub+"/cancel", s.orgGated(s.shopFull(h.HandleCancelSubscription)))
+		pr.Post(oneSub+"/pause", s.orgGated(s.shopFull(h.HandlePauseSubscription)))
+		pr.Post(oneSub+"/resume", s.orgGated(s.shopFull(h.HandleResumeSubscription)))
+		pr.Put(oneSub+"/items", s.orgGated(s.shopFull(h.HandlePutSubscriptionItems)))
+		pr.Put(oneSub+"/address", s.orgGated(s.shopFull(h.HandlePutSubscriptionAddress)))
+		pr.Post(cycle+"/skip", s.orgGated(s.shopFull(h.HandleSkipSubscriptionCycle)))
+		pr.Post(cycle+"/pay-link", s.orgGated(s.shopFull(h.HandleSubscriptionCyclePayLink)))
+		pr.Post(cycle+"/retry", s.orgGated(s.shopFull(h.HandleRetrySubscriptionCycle)))
+		pr.Post(cycle+"/replace-item", s.orgGated(s.shopFull(h.HandleReplaceSubscriptionCycleItem)))
 	})
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.manage", "shop")
 		// Money: the web asks for the password again (spec 37 section 4.5).
 		pr.Use(s.requireWebStepUp)
 		pr.Post(base+"/orders/{order_id}/cancel", s.orgGated(s.shopOrders(h.HandleCancelOrder)))
+		pr.Post(charge+"/mark-not-sent", s.orgGated(s.shopFull(h.HandleMarkSubscriptionChargeNotSent)))
 	})
 	r.Group(func(pr chi.Router) {
 		// A refund writes and approves a refunds row in one step, so it
@@ -259,6 +301,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		// Resolving a parked order may return the whole payment (SB-04), so
 		// it carries the refund permissions and the password check as well.
 		pr.Post(base+"/orders/{order_id}/resolve", s.orgGated(s.shopOrders(h.HandleResolveOrder)))
+		pr.Post(charge+"/resolve", s.orgGated(s.shopFull(h.HandleResolveSubscriptionCharge)))
 	})
 	r.Group(func(pr chi.Router) {
 		// The goods an event sells with its tickets (spec 71 section 5): an
