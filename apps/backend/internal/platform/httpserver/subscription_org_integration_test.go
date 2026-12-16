@@ -47,6 +47,16 @@ func (f *subPublic) reload(id uuid.UUID) gen.ShopSubscriptionRow {
 	return sub
 }
 
+// running puts a subscription that start left pending_payment into active,
+// as a paid first month would (spec 73 §3.8: only active, past_due and
+// paused subscriptions can be cancelled; a pending one ends when its first
+// order expires).
+func (f *subPublic) running(sub gen.ShopSubscriptionRow) gen.ShopSubscriptionRow {
+	f.t.Helper()
+	f.exec(`UPDATE shop_subscriptions SET status = 'active', next_charge_at = now() + interval '20 days' WHERE id = $1`, sub.ID)
+	return f.reload(sub.ID)
+}
+
 func (f *subPublic) firstCycle(sub gen.ShopSubscriptionRow) gen.ShopSubscriptionCycleRow {
 	f.t.Helper()
 	cycles, err := f.q.ListShopSubscriptionCycles(context.Background(), sub.ID)
@@ -91,7 +101,7 @@ func TestSubscriptionOrg_ForeignOrg404(t *testing.T) {
 
 func TestSubscriptionOrg_CancelNeedsChannel(t *testing.T) {
 	f := newSubPublicFixture(t)
-	sub := f.start("cancel-" + uuid.NewString()[:8] + "@example.test")
+	sub := f.running(f.start("cancel-" + uuid.NewString()[:8] + "@example.test"))
 	path := f.orgPath(f.orgA, "/subscriptions/"+sub.ID.String()+"/cancel")
 	if code, body := f.orgCall(http.MethodPost, path, f.ownerA, `{"channel":"operator_phone","note":"called"}`, 0); code != http.StatusBadRequest {
 		t.Fatalf("without If-Match: %d %v", code, body)
@@ -236,7 +246,7 @@ func TestSubscriptionOrg_UpcomingCounts(t *testing.T) {
 
 func TestSubscriptionOrg_Audit(t *testing.T) {
 	f := newSubPublicFixture(t)
-	sub := f.start("audit-" + uuid.NewString()[:8] + "@example.test")
+	sub := f.running(f.start("audit-" + uuid.NewString()[:8] + "@example.test"))
 	code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+sub.ID.String()+"/cancel"), f.ownerA,
 		`{"channel":"operator_email","note":"asked by e-mail"}`, sub.Version)
 	if code != http.StatusOK {
@@ -367,7 +377,7 @@ func TestSubscriptionOrg_CreditScheduledOrBlockedMonth(t *testing.T) {
 
 func TestSubscriptionOrg_ResumeKeepsTheSubscribersConsent(t *testing.T) {
 	f := newSubPublicFixture(t)
-	sub := f.start("resume-" + uuid.NewString()[:8] + "@example.test")
+	sub := f.running(f.start("resume-" + uuid.NewString()[:8] + "@example.test"))
 	ctx := context.Background()
 	cancel := func(s gen.ShopSubscriptionRow) gen.ShopSubscriptionRow {
 		code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+s.ID.String()+"/cancel"), f.ownerA,
@@ -437,5 +447,15 @@ func TestSubscriptionOrg_CreditKeepsStatusWhileAnotherMonthIsBeingPaid(t *testin
 	cycle, err := f.q.GetShopSubscriptionCycle(context.Background(), charge.CycleID, sub.ID)
 	if err != nil || cycle.State != shopsub.CyclePaid {
 		t.Fatalf("the credited month: %v %v", cycle.State, err)
+	}
+}
+
+func TestSubscriptionOrg_PendingPaymentCannotBeCancelled(t *testing.T) {
+	f := newSubPublicFixture(t)
+	sub := f.start("pending-" + uuid.NewString()[:8] + "@example.test")
+	code, body := f.orgCall(http.MethodPost, f.orgPath(f.orgA, "/subscriptions/"+sub.ID.String()+"/cancel"), f.ownerA,
+		`{"channel":"operator_phone","note":"asked"}`, sub.Version)
+	if code != http.StatusConflict || shopErrCode(body) != "shop_subscription.transition_refused" {
+		t.Fatalf("cancel of a pending subscription: %d %v, want 409 transition_refused (spec 73 §3.8)", code, body)
 	}
 }
