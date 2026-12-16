@@ -205,6 +205,24 @@ func Start(ctx context.Context, tx pgx.Tx, in StartInput) (StartResult, error) {
 	if err != nil {
 		return StartResult{}, err
 	}
+	// Lock the box's variants and the plan's gift (FOR UPDATE, id order)
+	// BEFORE the positions reference them. The position insert takes FOR KEY
+	// SHARE on each variant through its foreign key, and the first cycle's
+	// order (reserveLinkSlotTx -> PlaceSubscriptionOrderTx) then locks the
+	// same variants FOR UPDATE: two subscribes of the same box would each
+	// hold the KEY SHARE the other's FOR UPDATE waits for (40P01). Taken
+	// first, the second subscribe simply waits here; the later lock of the
+	// order re-takes rows this transaction already holds.
+	lockIDs := make([]uuid.UUID, 0, len(items)+1)
+	for _, it := range items {
+		lockIDs = append(lockIDs, it.VariantID)
+	}
+	if plan.GiftVariantID != nil {
+		lockIDs = append(lockIDs, *plan.GiftVariantID)
+	}
+	if err := q.LockShopVariantRows(ctx, in.OrgID, lockIDs); err != nil {
+		return StartResult{}, err
+	}
 	set, err := q.InsertShopSubscriptionItemSet(ctx, sub.ID, 1, int16(in.BoxSize), plan.ShippingFeeMinor) //nolint:gosec // box size <= 48
 	if err != nil {
 		return StartResult{}, err

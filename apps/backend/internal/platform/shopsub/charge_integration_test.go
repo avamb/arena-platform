@@ -376,7 +376,12 @@ func TestShopSub_CancelAfterDispatchAtMostOneCall(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("permit: %v %v", ok, err)
 	}
-	c.cancelSub(time.Now())
+	// The buyer's own press, dated by the stop under the subscription lock.
+	// An operator notice of time.Now() would compare this host's clock with
+	// the database's (dispatched_at) and fail whenever the two drift apart.
+	if err := c.buyerCancel(context.Background()); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
 	c.paidStatus(ref, "1")
 	if _, err := c.sweep.send(context.Background(), ref, c.mod, p); err != nil {
 		t.Fatalf("send: %v", err)
