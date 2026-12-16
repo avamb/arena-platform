@@ -82,24 +82,36 @@ func (q *Queries) ListShopSubscriptionsNeedingCycle(ctx context.Context, limit i
 
 const listDueShopSubscriptionCycles = `-- name: ListDueShopSubscriptionCycles :many
 SELECT id, subscription_id, org_id
-FROM  (SELECT c.id, c.subscription_id, s.org_id, c.charge_at,
-              row_number() OVER (PARTITION BY s.org_id ORDER BY c.charge_at, c.id) AS rn
-       FROM   shop_subscription_cycles c
-       JOIN   shop_subscriptions s ON s.id = c.subscription_id
-       WHERE  c.state = 'scheduled' AND c.charge_at <= now()
-         AND  s.status IN ('active', 'past_due') AND s.payment_mode = 'token'
-         AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
-                          WHERE x.cycle_id = c.id
-                            AND x.state IN ('prepared','dispatched','unknown','succeeded','link_creating',
-                                            'link_open','link_revoking','refunded_before_confirm'))) d
+FROM  (SELECT one.id, one.subscription_id, one.org_id, one.charge_at,
+              row_number() OVER (PARTITION BY one.org_id ORDER BY one.charge_at, one.id) AS rn
+       FROM  (SELECT DISTINCT ON (c.subscription_id) c.id, c.subscription_id, s.org_id, c.charge_at
+              FROM   shop_subscription_cycles c
+              JOIN   shop_subscriptions s ON s.id = c.subscription_id
+              WHERE  c.state = 'scheduled' AND c.charge_at <= now()
+                AND  s.status IN ('active', 'past_due') AND s.payment_mode = 'token'
+                -- no attempt of the subscription is under way (any cycle)
+                AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
+                                 JOIN shop_subscription_cycles xc ON xc.id = x.cycle_id
+                                 WHERE xc.subscription_id = c.subscription_id
+                                   AND x.state IN ('prepared','dispatched','unknown','link_creating',
+                                                   'link_open','link_revoking'))
+                AND  NOT EXISTS (SELECT 1 FROM shop_subscription_charges x
+                                 WHERE x.cycle_id = c.id AND x.state IN ('succeeded','refunded_before_confirm'))
+                -- an older cycle still waiting for its money goes first
+                AND  NOT EXISTS (SELECT 1 FROM shop_subscription_cycles o
+                                 WHERE o.subscription_id = c.subscription_id AND o.charge_at < c.charge_at
+                                   AND o.state IN ('dunning','blocked','charging','link_open','review'))
+              ORDER  BY c.subscription_id, c.charge_at, c.id) one) d
 WHERE  rn <= $1
 ORDER  BY charge_at, id
 LIMIT  $2`
 
-// ListDueShopSubscriptionCycles lists scheduled cycles of token-mode
-// subscriptions whose charge time has come and that have no live attempt, at
-// most perOrg per organization (spec 73 §4.1: at most 10 charges a pass per
-// organization, AllPay's getpayment limit).
+// ListDueShopSubscriptionCycles lists, for token-mode subscriptions, the
+// OLDEST scheduled cycle whose charge time has come, one per subscription,
+// and only for a subscription with no attempt under way on any cycle and no
+// older cycle still waiting for its money (after an outage a subscription
+// is never charged for several months in one pass); at most perOrg per
+// organization (spec 73 §4.1: at most 10 charges a pass per organization).
 func (q *Queries) ListDueShopSubscriptionCycles(ctx context.Context, perOrg, limit int32) ([]ShopSubscriptionDue, error) {
 	rows, err := q.db.Query(ctx, listDueShopSubscriptionCycles, perOrg, limit)
 	if err != nil {

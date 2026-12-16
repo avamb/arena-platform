@@ -88,6 +88,11 @@ type tokenOutcome struct {
 	Confirmed bool
 	// NotSent: the provider has no such order (the charge never reached it).
 	NotSent bool
+	// Refunded: the provider reports the charge paid and already refunded
+	// (AllPay status 3/4). Such money is never counted for a cycle, also when
+	// the attempt was closed before (the intent's own failure code then says
+	// paid_after_failure).
+	Refunded bool
 	// Decline is the provider's refusal; Action what to do next
 	// (payments.TokenAction*).
 	Decline gen.ShopSubscriptionChargeDecline
@@ -210,7 +215,7 @@ func applyTokenPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi
 			return nil
 		}
 		code := derefString(pi.FailureCode)
-		if tokenChargeOpen(charge.State) && (code == FailureRefundedBeforeConfirm || code == failureEarlyRefund) {
+		if (hasOwn && own.Refunded) || code == FailureRefundedBeforeConfirm || code == failureEarlyRefund {
 			return refundedBeforeConfirmTx(ctx, tx, settler, pi, sub, cycle, charge, meta)
 		}
 		// An open attempt whose payment is not trusted (another amount, a
@@ -468,16 +473,33 @@ func refundedBeforeConfirmTx(ctx context.Context, tx pgx.Tx, settler ShopSettler
 	if _, err := settler.MarkPaymentReviewTx(ctx, tx, pi.ID, meta); err != nil {
 		return err
 	}
-	if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeRefundedBeforeConfirm, true); err != nil {
-		return fmt.Errorf("shopsub: mark attempt %s refunded before confirmed: %w", charge.ID, err)
+	// A closed attempt (declined, not sent) read back as paid and refunded
+	// takes the same state, never late_success, so its money can never be
+	// credited. refunded_before_confirm is a live state of the cycle (one per
+	// cycle): when a NEWER attempt is live, this one keeps its closed state
+	// and the newer attempt and the cycle are left alone; the journal and the
+	// payment intent parked in manual_review tell the operator.
+	otherLive := false
+	if live, err := q.GetLiveShopSubscriptionChargeOfCycleForUpdate(ctx, cycle.ID); err == nil {
+		otherLive = live.ID != charge.ID
+	} else if !isNoRows(err) {
+		return err
+	}
+	if !otherLive {
+		if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeRefundedBeforeConfirm, true); err != nil {
+			return fmt.Errorf("shopsub: mark attempt %s refunded before confirmed: %w", charge.ID, err)
+		}
 	}
 	if err := q.SetShopSubscriptionChargeCheck(ctx, charge.ID, nil, nil); err != nil {
 		return err
 	}
-	if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
-		return err
+	if !otherLive && cycle.CreditedChargeID == nil {
+		if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
+			return err
+		}
 	}
 	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeReview, Actor: system, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "reason": ChargeRefundedBeforeConfirm,
+		"charge_state": charge.State, "cycle_left_alone": otherLive,
 	}})
 }

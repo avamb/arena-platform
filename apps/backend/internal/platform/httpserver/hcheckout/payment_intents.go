@@ -1379,18 +1379,41 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 		return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "retry payment settlement", "")
 	}
 
-	// Step 2: Advance the state machine within the same transaction.
-	updated, stateErr := txQ.UpdatePaymentIntentState(ctx,
-		pi.ID, targetState,
-		req.ScaRedirectURL, req.ClientSecret,
-		req.FailureCode, req.FailureMessage,
-		nil, // provider_payment_id already set
-		// The pi_… behind a hosted Checkout Session (migration 0103). It is
-		// null on the session until the buyer actually pays, so
-		// checkout.session.completed is the first event that carries it —
-		// and refunds need it, the cs_… id cannot be refunded.
-		providerChargeRef(req),
+	// Step 2: Advance the state machine within the same transaction. The
+	// payment of a shop subscription attempt (spec 73, S4 review) moves only
+	// from the state the event was planned on: two events racing on one
+	// attempt (arena's own read-back and the provider's webhook) never
+	// overwrite each other's outcome; the loser answers 500 and, applied
+	// again, finds the intent final.
+	expected := ""
+	if pi.CheckoutSessionID == nil && pi.ShopAmount == 0 {
+		if _, refErr := txQ.GetShopSubscriptionChargeRefByIntent(ctx, pi.ID); refErr == nil {
+			expected = currentState
+		} else if !errors.Is(refErr, pgx.ErrNoRows) {
+			h.logger.Error("webhook: subscription attempt lookup failed", slog.String("error", refErr.Error()))
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.state_update_failed", "failed to update payment intent state", "")
+		}
+	}
+	var (
+		updated  gen.PaymentIntentRow
+		stateErr error
 	)
+	if expected != "" {
+		updated, stateErr = txQ.UpdatePaymentIntentStateGuarded(ctx, pi.ID, expected, targetState,
+			req.ScaRedirectURL, req.ClientSecret, req.FailureCode, req.FailureMessage, nil, providerChargeRef(req))
+	} else {
+		updated, stateErr = txQ.UpdatePaymentIntentState(ctx,
+			pi.ID, targetState,
+			req.ScaRedirectURL, req.ClientSecret,
+			req.FailureCode, req.FailureMessage,
+			nil, // provider_payment_id already set
+			// The pi_… behind a hosted Checkout Session (migration 0103). It is
+			// null on the session until the buyer actually pays, so
+			// checkout.session.completed is the first event that carries it —
+			// and refunds need it, the cs_… id cannot be refunded.
+			providerChargeRef(req),
+		)
+	}
 	if stateErr != nil {
 		h.logger.Error("webhook: state update failed",
 			slog.String("id", pi.ID.String()),

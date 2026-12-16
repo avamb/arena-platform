@@ -8,6 +8,7 @@ package shopsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,14 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
+
+// errCardUnreadable: the saved card's sealed token could not be opened (a
+// key rotated away, a damaged row). Nothing was sent; the card cannot be
+// charged until it is replaced.
+var errCardUnreadable = errors.New("shopsub: the saved card cannot be opened")
+
+// errNoCharger: no card-charging module. Nothing was sent.
+var errNoCharger = errors.New("shopsub: no card-charging module")
 
 // cardChargeRequest is one charge of a saved card for a permitted attempt.
 type cardChargeRequest struct {
@@ -35,11 +44,11 @@ type cardChargeRequest struct {
 // every answer, and every missing answer, is a TokenChargeResult.
 func chargeSavedCard(ctx context.Context, vault *CardVault, charger payments.TokenCharger, req cardChargeRequest) (payments.TokenChargeResult, error) {
 	if charger == nil {
-		return payments.TokenChargeResult{}, fmt.Errorf("%w: no card-charging module", payments.ErrTokenChargeNotSent)
+		return payments.TokenChargeResult{}, fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, errNoCharger)
 	}
 	token, err := vault.Open(req.Card)
 	if err != nil {
-		return payments.TokenChargeResult{}, fmt.Errorf("%w: the saved card cannot be opened", payments.ErrTokenChargeNotSent)
+		return payments.TokenChargeResult{}, fmt.Errorf("%w: %w", payments.ErrTokenChargeNotSent, errCardUnreadable)
 	}
 	return charger.ChargeToken(ctx, payments.TokenChargeRequest{
 		OrderRef:      req.Charge.ID.String(),

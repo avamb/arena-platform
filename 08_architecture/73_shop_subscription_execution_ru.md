@@ -367,6 +367,8 @@ CREATE TABLE shop_subscription_gift_claims (
 | `scheduled`, `dunning` | `charging` / `link_open` | создана попытка (§5.3, §6.1) | — |
 | `scheduled`, `dunning` | `blocked` | проверка шага А не прошла | — |
 | `charging` | `blocked` | ответ AllPay об ошибке настроек продавца (`merchant_config`) | подписка остаётся в своём статусе |
+| `charging` | `blocked` (`no_card`) | перед допуском или вызовом выяснилось, что карта больше не годится (состояние, конфигурация, режим, не открывается); попытка → `cancelled_unsent`, ничего не отправлено (S4, ревью) | подписка остаётся в своём статусе |
+| `charging` | `scheduled` или `dunning` | попытка закрыта до отправки по нашей причине (контекст отменён, срок допуска вышел внутри модуля); цикл возвращается туда, откуда пришёл, и будет списан снова (S4, ревью) | подписка остаётся в своём статусе |
 | `blocked` | `scheduled` или `dunning` | причина снята (возврат туда, откуда пришёл) | — |
 | `blocked` (`out_of_stock`) | `skipped` | организатор пропускает без расхода лимита | — |
 | `blocked` | `unpaid` | стоит дольше 7 дней | при `out_of_stock` подписка возвращается в `active` (покупатель ни при чём); иначе — по §3.8 |
@@ -1069,7 +1071,7 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 
 ### S4. Сборщик и попытка (красная)
 
-- **GOAL:** §5.2–5.6: шаги А–Г, удержание склада в `shopOrderHoldsStock` и `expireShopOrders`, исходы с правилом исхода, `refunded_before_confirm`, `test_mode`, разбор с `ResolveLateCharge`, `shop.RefundTx`, `PayReviewedSubscriptionOrderTx`, `ReopenShopOrderForReview`.
+- **GOAL:** §5.2–5.6: шаги А–Г, удержание склада в `shopOrderHoldsStock` и `expireShopOrders`, исходы с правилом исхода, `refunded_before_confirm`, `test_mode`, разбор с `ResolveLateCharge`, `shop.RefundTx`, `PayReviewedSubscriptionOrderTx`, `ReopenShopOrderForReview`, ядро действия оператора «Считать не списанным» (`shopsub.MarkChargeNotSent`, §5.3 Г; маршрут — S8a).
 - **FILES:** `internal/platform/shopsub/sweep.go`, `charge.go`, `dispatch.go`, `settle.go`, `reconcile.go`, `late.go`; `internal/adapters/postgres/gen/shop_catalog.sql.go` (`shopOrderHoldsStock`), `gen/shop_orders.sql.go` (`expireShopOrders`, новый запрос); `internal/platform/shop/orders.go` (`RefundTx`, `Refund` — обёртка без изменения поведения), `shop/payment.go` (`PayReviewedSubscriptionOrderTx`, константа причины); `cmd/arena-worker/main.go`.
 - **DON'T TOUCH:** `FulfillPaidOrderTx`, `MarkPaymentFailedTx`, `MarkPaymentReviewTx` (только вызывать); ветки удержания для `ticket_cart` и `shop`.
 - **DONE WHEN:**
@@ -1149,7 +1151,7 @@ S1–S5, S7b и S9 выкатываются на прод вместе.
 
 ### S8a. API организатора
 
-- **GOAL:** реализация `hshop/subscriptions_org.go` по таблице §9 вместо своей группы заглушек.
+- **GOAL:** реализация `hshop/subscriptions_org.go` по таблице §9 вместо своей группы заглушек. `mark-not-sent` вызывает готовое ядро S4 `shopsub.MarkChargeNotSent`, `resolve` — `shopsub.ResolveLateCharge`; своей логики денег в обработчиках нет.
 - **FILES:** `hshop/subscriptions_org.go` (удаляет `subscriptions_org_stub.go`).
 - **DON'T TOUCH:** OpenAPI, `mount_shop.go`, права и роли.
 - **DONE WHEN:**

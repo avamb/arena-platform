@@ -370,7 +370,7 @@ func TestShopSub_CancelAfterDispatchAtMostOneCall(t *testing.T) {
 	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
 	cy := c.dueCycle()
 	ref := c.prepare(cy)
-	p, ok, err := c.sweep.permitTx(context.Background(), ref)
+	p, ok, _, err := c.sweep.permitTx(context.Background(), ref, c.mod)
 	if err != nil || !ok {
 		t.Fatalf("permit: %v %v", ok, err)
 	}
@@ -397,7 +397,7 @@ func TestShopSub_SuccessAfterCancelKeepsCancelled(t *testing.T) {
 	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
 	cy := c.dueCycle()
 	ref := c.prepare(cy)
-	p, ok, err := c.sweep.permitTx(context.Background(), ref)
+	p, ok, _, err := c.sweep.permitTx(context.Background(), ref, c.mod)
 	if err != nil || !ok {
 		t.Fatalf("permit: %v %v", ok, err)
 	}
@@ -426,7 +426,7 @@ func TestShopSub_SuccessAfterResumeKeepsNewSchedule(t *testing.T) {
 	c := newChargeEnv(t, stocks{a: 10, b: 10, gift: 2})
 	cy := c.dueCycle()
 	ref := c.prepare(cy)
-	p, ok, err := c.sweep.permitTx(context.Background(), ref)
+	p, ok, _, err := c.sweep.permitTx(context.Background(), ref, c.mod)
 	if err != nil || !ok {
 		t.Fatalf("permit: %v %v", ok, err)
 	}

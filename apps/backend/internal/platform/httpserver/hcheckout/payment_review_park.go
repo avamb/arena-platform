@@ -22,6 +22,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 )
 
 const (
@@ -41,6 +42,12 @@ func parkedUntilOperator(pi gen.PaymentIntentRow) bool {
 	}
 	switch *pi.FailureCode {
 	case failureCodeRefundedBeforePayment, failureCodePaidAfterFailure:
+		return true
+	case shopsub.FailureRefundedBeforeConfirm:
+		// AllPay reported the payment paid AND already refunded (status 3/4)
+		// before arena confirmed it (spec 73 §4.4). A redelivered "paid"
+		// must not turn that money into a succeeded payment; an operator
+		// reconciles what went back.
 		return true
 	}
 	return false

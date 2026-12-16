@@ -15,6 +15,8 @@ var specCycleTable = []CycleTransition{
 	{CycleScheduled, CycleLinkOpen, ""}, {CycleDunning, CycleLinkOpen, ""},
 	{CycleScheduled, CycleBlocked, ""}, {CycleDunning, CycleBlocked, ""},
 	{CycleCharging, CycleBlocked, BlockMerchantConfig},
+	{CycleCharging, CycleBlocked, BlockNoCard},
+	{CycleCharging, CycleScheduled, ""},
 	{CycleBlocked, CycleScheduled, ""}, {CycleBlocked, CycleDunning, ""},
 	{CycleBlocked, CycleSkipped, BlockOutOfStock},
 	{CycleBlocked, CycleUnpaid, ""},

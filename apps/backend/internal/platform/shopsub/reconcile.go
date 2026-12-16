@@ -131,7 +131,10 @@ func (w *Sweeper) reconcileCharge(ctx context.Context, ref gen.ShopSubscriptionC
 		// watch moves on (nextWatch leaves an attempt that changed alone).
 		switch rb.Kind {
 		case ReadBackSettle, ReadBackReview, ReadBackRefunded:
-			out := tokenOutcome{ChargeID: ref.ChargeID, Detail: "a late payment of a closed attempt: " + rb.Kind}
+			// Paid and already refunded (3/4) becomes refunded_before_confirm,
+			// never late_success: the operator cannot credit it.
+			out := tokenOutcome{ChargeID: ref.ChargeID, Detail: "a late payment of a closed attempt: " + rb.Kind,
+				Refunded: rb.Kind == ReadBackRefunded}
 			if err := w.applyEvent(ctx, ref, mod, out, payments.EventPaymentSucceeded, eventTypeTokenPaid,
 				st.ChargedMinor(), st.Currency, ""); err != nil {
 				return err
@@ -167,6 +170,7 @@ func (w *Sweeper) applyReadBack(ctx context.Context, ref gen.ShopSubscriptionCha
 		out.Confirmed = true
 		return w.applyEvent(ctx, ref, mod, out, payments.EventPaymentSucceeded, eventTypeTokenPaid, st.ChargedMinor(), st.Currency, "")
 	case ReadBackReview, ReadBackRefunded:
+		out.Refunded = rb.Kind == ReadBackRefunded
 		out.Detail = "the provider's report cannot settle this payment by itself: " + rb.FailureCode
 		return w.applyEvent(ctx, ref, mod, out, payments.EventPaymentManualReview, eventTypeTokenReview, st.ChargedMinor(), st.Currency, rb.FailureCode)
 	case ReadBackDeclined:

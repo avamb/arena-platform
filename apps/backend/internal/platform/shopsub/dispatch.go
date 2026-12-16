@@ -130,21 +130,22 @@ func (w *Sweeper) blockDueCycle(ctx context.Context, d gen.ShopSubscriptionDue, 
 }
 
 // dispatchPrepared permits and sends an attempt a stopped worker left
-// prepared. The module is the one of the card the attempt names.
+// prepared, with the organization's CURRENT card configuration: step B
+// checks the card against it again and closes the attempt, unsent, when the
+// card or the configuration no longer fit.
 func (w *Sweeper) dispatchPrepared(ctx context.Context, ref gen.ShopSubscriptionChargeRef) error {
 	q := gen.New(w.db())
 	charge, err := q.GetShopSubscriptionCharge(ctx, ref.ChargeID, ref.CycleID)
 	if err != nil {
 		return err
 	}
-	if charge.State != ChargePrepared || charge.CardID == nil {
+	if charge.State != ChargePrepared {
 		return nil
 	}
-	card, err := q.GetShopSubscriptionCard(ctx, *charge.CardID, ref.SubscriptionID)
-	if err != nil {
-		return err
+	mod, err := w.o.Modules.CurrentTokenModule(ctx, ref.OrgID)
+	if errors.Is(err, ErrNoTokenModule) {
+		return w.closeUnsent(ctx, ref, BlockMerchantConfig, "no_card_configuration")
 	}
-	mod, err := w.o.Modules.TokenModule(ctx, ref.OrgID, card.ProviderConfigID)
 	if err != nil {
 		return err
 	}
@@ -161,13 +162,18 @@ type permitted struct {
 	number int32
 }
 
-// permitTx is step B: the subscription, the cycle and the attempt locked in
-// that order (spec 73 §5.1); the permit only when the subscription still
-// takes payments in the attempt's lifecycle and the attempt is prepared.
-// ok=false: nothing may be sent.
-func (w *Sweeper) permitTx(ctx context.Context, ref gen.ShopSubscriptionChargeRef) (permitted, bool, error) {
+// permitTx is step B: the subscription, the cycle, the attempt and its card
+// locked in that order (spec 73 §5.1); the permit only when the
+// subscription still takes payments in the attempt's lifecycle, the attempt
+// is prepared, it is inside the charging hours, and its card is still
+// usable with mod (state pending or active, the same configuration, its
+// mode, not expired). ok=false: nothing may be sent; closeReason, when set,
+// is the block reason the attempt must be closed with (the card no longer
+// fits); outside the charging hours the attempt simply waits.
+func (w *Sweeper) permitTx(ctx context.Context, ref gen.ShopSubscriptionChargeRef, mod TokenModule) (permitted, bool, string, error) {
 	var p permitted
 	ok := false
+	closeReason := ""
 	err := w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
 		q := gen.New(tx)
 		sub, err := lockSubscription(ctx, q, ref.SubscriptionID, ref.OrgID)
@@ -185,13 +191,30 @@ func (w *Sweeper) permitTx(ctx context.Context, ref gen.ShopSubscriptionChargeRe
 			charge.State != ChargePrepared || charge.Kind != ChargeToken || charge.CardID == nil {
 			return nil
 		}
+		now := w.o.Now()
+		plan, err := q.GetShopSubscriptionPlan(ctx, sub.PlanID, sub.OrgID)
+		if err != nil {
+			return err
+		}
+		loc, err := LoadLocation(plan.Timezone)
+		if err != nil {
+			return err
+		}
+		if !InChargeWindow(now, loc) {
+			return nil
+		}
+		if p.card, err = q.GetShopSubscriptionCardForUpdate(ctx, *charge.CardID, sub.ID); err != nil {
+			return err
+		}
+		if (p.card.State != CardPending && p.card.State != CardActive) || p.card.ProviderConfigID != mod.ConfigID ||
+			p.card.TestMode == mod.Live || CardExpired(p.card.CardExp, now) {
+			closeReason = BlockNoCard
+			return nil
+		}
 		if p.charge, err = q.PermitShopSubscriptionCharge(ctx, charge.ID, DispatchWindow); err != nil {
 			if isNoRows(err) {
 				return nil
 			}
-			return err
-		}
-		if p.card, err = q.GetShopSubscriptionCard(ctx, *charge.CardID, sub.ID); err != nil {
 			return err
 		}
 		if p.order, err = q.GetShopOrder(ctx, charge.ShopOrderID, sub.OrgID); err != nil {
@@ -206,15 +229,21 @@ func (w *Sweeper) permitTx(ctx context.Context, ref gen.ShopSubscriptionChargeRe
 			"charge_id": charge.ID.String(), "cycle_id": ref.CycleID.String(), "dispatch_deadline": p.charge.DispatchDeadline,
 		}})
 	})
-	return p, ok, err
+	return p, ok, closeReason, err
 }
 
 // dispatch runs step B, the call and step В for one prepared attempt.
 // sent=false: no permit, nothing was sent.
 func (w *Sweeper) dispatch(ctx context.Context, ref gen.ShopSubscriptionChargeRef, mod TokenModule) (bool, error) {
-	p, ok, err := w.permitTx(ctx, ref)
-	if err != nil || !ok {
+	p, ok, closeReason, err := w.permitTx(ctx, ref, mod)
+	if err != nil {
 		return false, err
+	}
+	if closeReason != "" {
+		return false, w.closeUnsent(ctx, ref, closeReason, "card_no_longer_usable")
+	}
+	if !ok {
+		return false, nil
 	}
 	return w.send(ctx, ref, mod, p)
 }
@@ -245,13 +274,16 @@ func (w *Sweeper) send(ctx context.Context, ref gen.ShopSubscriptionChargeRef, m
 			slog.String("charge_id", ref.ChargeID.String()), slog.String("error", err.Error()))
 		if errors.Is(err, payments.ErrTokenChargeNotSent) {
 			// The module's contract: nothing left the process, no money
-			// moved. The attempt is closed as not sent and the cycle follows
-			// the retry rules.
-			out := tokenOutcome{ChargeID: ref.ChargeID, NotSent: true, Action: payments.TokenActionRetryToken,
-				Detail: "the charge was not sent"}
-			retry := true
-			out.Decline.Retryable = &retry
-			return false, w.applyEvent(ctx, ref, mod, out, payments.EventPaymentFailed, eventTypeTokenDeclined, 0, "", "not_sent_by_module")
+			// moved. The cause is on arena's side, never the buyer's, so the
+			// subscription does not become past_due (S4 review): the attempt
+			// is closed unsent and the cycle is blocked or charged again.
+			switch {
+			case errors.Is(err, errCardUnreadable):
+				return false, w.closeUnsent(ctx, ref, BlockNoCard, "card_unreadable")
+			case ctx.Err() != nil || !w.o.Now().Before(notAfter):
+				return false, w.closeUnsent(context.WithoutCancel(ctx), ref, "", "not_sent_in_time")
+			}
+			return false, w.closeUnsent(ctx, ref, BlockMerchantConfig, "refused_by_module")
 		}
 		return true, w.markUnknown(ctx, ref, NextReconcileAt(*p.charge.DispatchedAt, w.o.Now()), "charge_error")
 	}
@@ -361,6 +393,80 @@ func (w *Sweeper) applyEvent(ctx context.Context, ref gen.ShopSubscriptionCharge
 	ctx = withTokenOutcome(ctx, out)
 	return w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
 		_, err := w.o.Events.ApplyChargeEventTx(ctx, tx, ref.OrgID, mod.ConfigID, ev)
+		return err
+	})
+}
+
+// FailureNotSent is the failure code of an attempt's payment intent closed by
+// arena before anything reached the provider.
+const FailureNotSent = "subscription_charge_not_sent"
+
+// closeUnsent closes a prepared or permitted attempt that arena itself did
+// not send (spec 73 §5.3, S4 review): the attempt becomes cancelled_unsent,
+// its payment intent failed (guarded on created), its order expires and its
+// goods go back on sale. The cycle is blocked with blockReason, or — when
+// blockReason is empty — returns where it came from (scheduled, or dunning
+// after an earlier attempt) to be charged again; the subscription's status
+// never moves, the buyer is not at fault. Lock order (§5.1): the payment
+// intent, the subscription, the cycle, the attempt, then the order.
+func (w *Sweeper) closeUnsent(ctx context.Context, ref gen.ShopSubscriptionChargeRef, blockReason, why string) error {
+	return w.o.Service.inTx(ctx, func(tx pgx.Tx) error {
+		q := gen.New(tx)
+		system := Actor{Type: ActorSystem}
+		pi, err := q.GetPaymentIntentByIDForUpdate(ctx, ref.PaymentIntentID)
+		if err != nil {
+			return err
+		}
+		sub, err := lockSubscription(ctx, q, ref.SubscriptionID, ref.OrgID)
+		if err != nil {
+			return err
+		}
+		cycle, err := q.GetShopSubscriptionCycleForUpdate(ctx, ref.CycleID, sub.ID)
+		if err != nil {
+			return err
+		}
+		charge, err := q.GetShopSubscriptionChargeForUpdate(ctx, ref.ChargeID, ref.CycleID)
+		if err != nil {
+			return err
+		}
+		if charge.State != ChargePrepared && charge.State != ChargeDispatched {
+			return nil // decided in the meantime
+		}
+		if _, err := q.SetShopSubscriptionChargeState(ctx, charge.ID, charge.State, ChargeCancelledUnsent, true); err != nil {
+			return fmt.Errorf("shopsub: close attempt %s unsent: %w", charge.ID, err)
+		}
+		if pi.State == "created" {
+			code, msg := FailureNotSent, "closed by arena before it reached the provider: "+why
+			if _, err := q.UpdatePaymentIntentStateGuarded(ctx, pi.ID, "created", "failed", nil, nil, &code, &msg, nil, nil); err != nil {
+				return fmt.Errorf("shopsub: fail the unsent attempt's intent: %w", err)
+			}
+		}
+		if _, err := w.o.Service.o.Shop.MarkPaymentFailedTx(ctx, tx, pi.ID); err != nil {
+			return err
+		}
+		if cycle.CycleNo == 1 {
+			if err := q.ReleaseShopSubscriptionGift(ctx, sub.ID); err != nil {
+				return err
+			}
+		}
+		if err := Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeFailed, Actor: system, Data: map[string]any{
+			"charge_id": charge.ID.String(), "kind": ChargeToken, "cycle_id": cycle.ID.String(),
+			"state": ChargeCancelledUnsent, "reason": why, "block_reason": blockReason,
+		}}); err != nil {
+			return err
+		}
+		if cycle.State != CycleCharging || cycle.CreditedChargeID != nil {
+			return nil
+		}
+		if !OutcomeAppliesToSubscription(charge.LifecycleNo, sub.LifecycleNo, sub.Status) {
+			_, err := SetCycleStateTx(ctx, tx, cycle, CycleCancelled, "", system)
+			return err
+		}
+		if blockReason != "" {
+			_, err := SetCycleStateTx(ctx, tx, cycle, CycleBlocked, blockReason, system)
+			return err
+		}
+		_, err = SetCycleStateTx(ctx, tx, cycle, UnblockTarget(charge.AttemptNo > 1), "", system)
 		return err
 	})
 }

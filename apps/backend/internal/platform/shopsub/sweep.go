@@ -209,7 +209,7 @@ func (w *Sweeper) RunOnce(ctx context.Context) (SweepStats, error) {
 	// Without the card key no saved card can be opened: nothing is charged
 	// (and nothing is blocked for it, the buyer is not at fault); the
 	// read-back below still runs.
-	if w.o.Modules != nil && w.o.Events != nil && w.o.Service.o.Vault.Enabled() {
+	if w.chargingEnabled() {
 		stale, err := q.ListShopSubscriptionChargesToDispatch(ctx, w.o.Batch, 2*DispatchWindow)
 		if err != nil {
 			return st, err
@@ -282,6 +282,11 @@ func (w *Sweeper) createNextCycle(ctx context.Context, d gen.ShopSubscriptionDue
 		if sub.Status != StatusActive {
 			return nil
 		}
+		if sub.PaymentMode == PaymentToken && !w.chargingEnabled() {
+			// No card can be charged now: no new month is lined up behind
+			// the ones already waiting (S4 review).
+			return nil
+		}
 		plan, err := q.GetShopSubscriptionPlan(ctx, sub.PlanID, sub.OrgID)
 		if err != nil {
 			return err
@@ -294,11 +299,16 @@ func (w *Sweeper) createNextCycle(ctx context.Context, d gen.ShopSubscriptionDue
 		if err != nil {
 			return err
 		}
+		now := w.o.Now()
+		if HasDueOpenCycle(cycles, now) {
+			// After an outage the months are caught up one at a time: the
+			// next one is created only once the due one has its outcome.
+			return nil
+		}
 		last, ok := lastPeriodMonth(cycles)
 		if !ok {
 			return nil
 		}
-		now := w.o.Now()
 		chargeAt := NextCycleChargeAt(last, int(sub.AnchorDay), int(plan.ChargeHourLocal), loc)
 		if sub.NextChargeAt != nil && sub.NextChargeAt.After(chargeAt) {
 			chargeAt = ChargeAtFor(PeriodMonthOf(*sub.NextChargeAt, loc), int(sub.AnchorDay), int(plan.ChargeHourLocal), loc)
@@ -360,4 +370,24 @@ func ScheduleInitialSweep(ctx context.Context, db gen.DBTX) error {
 		return fmt.Errorf("shopsub: enqueue the first cycle sweep: %w", err)
 	}
 	return nil
+}
+
+// chargingEnabled tells whether step 3 can charge cards at all.
+func (w *Sweeper) chargingEnabled() bool {
+	return w.o.Modules != nil && w.o.Events != nil && w.o.Service.o.Vault.Enabled()
+}
+
+// HasDueOpenCycle tells whether a cycle whose charge time has come still
+// waits for its money (scheduled, being charged, retried, blocked, in
+// review): then no later cycle is created yet.
+func HasDueOpenCycle(cycles []gen.ShopSubscriptionCycleRow, now time.Time) bool {
+	for _, c := range cycles {
+		switch c.State {
+		case CycleScheduled, CycleCharging, CycleDunning, CycleBlocked, CycleLinkOpen, CycleReview:
+			if !c.ChargeAt.After(now) {
+				return true
+			}
+		}
+	}
+	return false
 }
