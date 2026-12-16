@@ -28,6 +28,7 @@ package hcheckout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -147,26 +148,64 @@ func eventRequest(ev payments.NormalizedEvent, expectedProvider string, body []b
 // scopes a delivery (organization, provider, configuration); ev is the
 // module's normalization of the event and becomes route.Event.
 //
-// Every read runs on tx. On ApplyProcessed the caller commits and then calls
-// AfterProviderEventCommit; on any other outcome or an error it rolls back.
-// A refund or dispute event answers ErrEventNotApplicable.
+// Contract:
+//   - Every read and write runs inside a SAVEPOINT of tx (a nested
+//     transaction), never on the pool.
+//   - ApplyProcessed: the savepoint is released; the writes become durable
+//     when the caller commits tx, after which it calls
+//     AfterProviderEventCommit.
+//   - Any other outcome (ignored, not ours, duplicate) or an error: the
+//     savepoint is rolled back, so nothing of this call is left on tx — not
+//     even an early refund taken before a duplicate was found — and tx stays
+//     usable. The caller's own writes before the call survive; it may commit
+//     or roll back tx as it decides.
+//   - ev.Raw must be one JSON value: otherwise *ApplyError 400
+//     webhook.invalid_json, the webhook's own answer to such a body.
+//   - A refund or dispute event answers ErrEventNotApplicable.
+//
+// The webhook does not go through this function: it owns its transaction
+// and runs planProviderEvent and applyPlanTx directly, so its behaviour is
+// unchanged.
 func (h *Handler) ApplyProviderEventTx(ctx context.Context, tx pgx.Tx, route WebhookRoute, ev payments.NormalizedEvent) (ApplyResult, error) {
 	if h == nil || tx == nil {
 		return ApplyResult{}, errors.New("hcheckout: no handler or transaction to apply a payment event with")
+	}
+	if !json.Valid(ev.Raw) {
+		return ApplyResult{}, applyErr(http.StatusBadRequest, "webhook.invalid_json", "request body is not valid JSON", "")
 	}
 	if ev.Kind == payments.EventRefundUpdated || isDisputeEvent(&ev) {
 		return ApplyResult{}, ErrEventNotApplicable
 	}
 	route.Event = &ev
 	req := eventRequest(ev, route.ExpectedProvider, ev.Raw)
-	plan, final, err := h.planProviderEvent(ctx, gen.New(tx), route, req)
+
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return ApplyResult{}, fmt.Errorf("hcheckout: payment event savepoint: %w", err)
+	}
+	res, applyErr := h.applyInSavepoint(ctx, sp, route, req)
+	if applyErr != nil || res.Outcome != ApplyProcessed {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return ApplyResult{}, errors.Join(applyErr, fmt.Errorf("hcheckout: roll back the payment event savepoint: %w", rbErr))
+		}
+		return res, applyErr
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return ApplyResult{}, fmt.Errorf("hcheckout: release the payment event savepoint: %w", err)
+	}
+	return res, nil
+}
+
+// applyInSavepoint plans and applies one event on sp.
+func (h *Handler) applyInSavepoint(ctx context.Context, sp pgx.Tx, route WebhookRoute, req webhookPaymentIntentRequest) (ApplyResult, error) {
+	plan, final, err := h.planProviderEvent(ctx, gen.New(sp), route, req)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	if final != nil {
 		return *final, nil
 	}
-	return h.applyPlanTx(ctx, tx, plan)
+	return h.applyPlanTx(ctx, sp, plan)
 }
 
 // planProviderEvent makes every decision that needs no lock. q is the pool

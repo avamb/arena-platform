@@ -21,6 +21,7 @@ package hcheckout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -301,9 +302,26 @@ func TestApplyProviderEvent_EqualsHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx) //nolint:errcheck
-		_, err = h.ApplyProviderEventTx(ctx, tx, allpayRoute(), payments.NormalizedEvent{Kind: payments.EventRefundUpdated, Type: "refund"})
+		_, err = h.ApplyProviderEventTx(ctx, tx, allpayRoute(), payments.NormalizedEvent{Kind: payments.EventRefundUpdated, Type: "refund", Raw: json.RawMessage(`{}`)})
 		if err != ErrEventNotApplicable {
 			t.Fatalf("refund event: err = %v; want ErrEventNotApplicable", err)
+		}
+	})
+
+	// A body that is not one JSON value is refused exactly as the webhook
+	// refuses it (400 webhook.invalid_json), before anything is read.
+	t.Run("invalid_raw_refused_like_http", func(t *testing.T) {
+		_, ppid := newIntent(t, "allpay", "created")
+		ev := allpayEvent(payments.EventPaymentSucceeded, ppid, 1000)
+		ev.Raw = json.RawMessage(`{"a":1} trailing`)
+		gotHTTP := viaHTTP(t, allpayRoute(), ev)
+		_, applyErr := viaTx(t, allpayRoute(), ev)
+		var ae *ApplyError
+		if !errors.As(applyErr, &ae) || ae.Status != http.StatusBadRequest || ae.Code != "webhook.invalid_json" {
+			t.Fatalf("service path: err = %v; want 400 webhook.invalid_json", applyErr)
+		}
+		if gotHTTP != (httpAnswer{Status: http.StatusBadRequest, Reason: "webhook.invalid_json"}) {
+			t.Fatalf("HTTP answered %+v; want 400 webhook.invalid_json", gotHTTP)
 		}
 	})
 }

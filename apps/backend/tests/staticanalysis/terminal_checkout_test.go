@@ -205,7 +205,7 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.HandleCompleteCheckout": "покупка завершена оплатой или бесплатно",
 	"hcheckout.CompleteFreeCheckoutTx": "бесплатная выдача",
 	"hcheckout.ConvertReservationInTx": "конвертация в билеты",
-	"hcheckout.processPaymentWebhook":  "подтверждение платежа",
+	"hcheckout.applyPlanTx":            "подтверждение платежа",
 	"hcheckout.reholdForLatePaymentTx": "завершение по принятому платежу",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",

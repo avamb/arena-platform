@@ -1276,11 +1276,6 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 //
 // A crash before the commit leaves no idempotency row; provider redelivery
 // processes the event from scratch (step 3 of feature #363 acceptance criteria).
-//
-// Its checkout completion is the confirmation of a payment, the same
-// exemption processPaymentWebhook carried before the move
-// (TestStaticTerminalCheckoutWrites): не про неоплаченную покупку —
-// подтверждение платежа.
 func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (ApplyResult, error) {
 	route, req, pi := plan.route, plan.req, plan.pi
 	currentState, targetState := plan.currentState, plan.targetState
