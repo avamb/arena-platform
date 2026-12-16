@@ -118,6 +118,18 @@ func captureCard(ctx context.Context, o CardJobOptions, p CaptureCardPayload) er
 		return errors.New("shopsub: capture_card has no database")
 	}
 	log := o.Logger.With(slog.String("charge_id", p.ChargeID.String()), slog.String("org_id", p.OrgID.String()))
+	// transient is a failure that says nothing (a database or provider
+	// error): the worker retries it, and on the last attempt the subscription
+	// goes to link instead of the dead letter leaving it in token mode
+	// without a card.
+	transient := func(err error) error {
+		if worker.IsLastAttempt(ctx) && p.SubscriptionID != uuid.Nil {
+			log.Error("shop subscription: the card could not be read after the last attempt; paid by link from now on",
+				slog.String("error", err.Error()))
+			return switchToLink(ctx, o, p.SubscriptionID, p.OrgID, "card_read_failed")
+		}
+		return err
+	}
 	q := gen.New(o.DB)
 	ref, err := q.GetShopSubscriptionChargeRef(ctx, p.ChargeID, p.OrgID)
 	if isNoRows(err) {
@@ -125,34 +137,31 @@ func captureCard(ctx context.Context, o CardJobOptions, p CaptureCardPayload) er
 		return nil
 	}
 	if err != nil {
-		return err
+		return transient(err)
+	}
+	if ref.SubscriptionID != p.SubscriptionID {
+		log.Error("shop subscription: capture_card names an attempt of another subscription; dropped")
+		return nil
 	}
 	sub, err := q.GetShopSubscription(ctx, ref.SubscriptionID, p.OrgID)
 	if err != nil {
-		return err
+		return transient(err)
 	}
 	if sub.PaymentMode != PaymentToken || sub.Status == StatusCancelled || sub.Status == StatusEnded {
 		return nil
 	}
-	if dup, err := q.ShopSubscriptionCardFromSource(ctx, sub.ID, p.ChargeID.String()); err != nil || dup {
-		return err
+	dup, err := q.ShopSubscriptionCardFromSource(ctx, sub.ID, p.ChargeID.String())
+	if err != nil {
+		return transient(err)
+	}
+	if dup {
+		return nil
 	}
 	if !o.Vault.Enabled() {
 		return switchToLink(ctx, o, sub.ID, p.OrgID, "card_key_not_configured")
 	}
 	if p.ConfigID == nil {
 		return switchToLink(ctx, o, sub.ID, p.OrgID, "payment_config_unknown")
-	}
-	// transient is a failure that says nothing: the worker retries it, and on
-	// the last attempt the subscription goes to link instead of the dead
-	// letter leaving it in token mode without a card.
-	transient := func(err error) error {
-		if worker.IsLastAttempt(ctx) {
-			log.Error("shop subscription: the card could not be read after the last attempt; paid by link from now on",
-				slog.String("error", err.Error()))
-			return switchToLink(ctx, o, sub.ID, p.OrgID, "card_read_failed")
-		}
-		return err
 	}
 	if o.Modules == nil {
 		return transient(errors.New("shopsub: capture_card has no payment modules"))

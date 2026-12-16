@@ -127,6 +127,14 @@ func ApplyLinkPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi 
 		// in review. A later succeeded pays it through linkPaidTx (the shop's
 		// FulfillPaidOrderTx moves exactly this parked order), a later failed
 		// closes it through linkFailedTx.
+		//
+		// Only for the cycle's LIVE attempt: a payment parked for a closed
+		// attempt (paid after failure) is a late payment. It must not park the
+		// cycle under a newer live attempt, whose own outcome would then clear
+		// or misread the flag.
+		if !liveLinkState(charge.State) {
+			return true, lateLinkPaymentTx(ctx, tx, settler, pi, sub, cycle, charge, meta)
+		}
 		if _, err := settler.MarkPaymentReviewTx(ctx, tx, pi.ID, meta); err != nil {
 			return true, err
 		}
@@ -235,12 +243,26 @@ func lateLinkPaymentTx(ctx context.Context, tx pgx.Tx, settler ShopSettler, pi g
 			return fmt.Errorf("shopsub: mark attempt %s late: %w", charge.ID, err)
 		}
 	}
-	if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
+	// The cycle goes to review only when no OTHER attempt is live on it: a
+	// late payment of a closed attempt leaves a newer live attempt and its
+	// cycle alone; the operator finds it by the late_success attempt and the
+	// journal entry.
+	otherLive := false
+	live, err := q.GetLiveShopSubscriptionChargeOfCycleForUpdate(ctx, cycle.ID)
+	switch {
+	case err == nil:
+		otherLive = live.ID != charge.ID
+	case !isNoRows(err):
 		return err
+	}
+	if !otherLive {
+		if err := cycleToReviewTx(ctx, tx, cycle, system); err != nil {
+			return err
+		}
 	}
 	return Append(ctx, q, Event{SubscriptionID: sub.ID, Kind: EventChargeReview, Actor: system, Data: map[string]any{
 		"charge_id": charge.ID.String(), "cycle_id": cycle.ID.String(), "reason": "subscription_late_charge",
-		"charge_state": charge.State,
+		"charge_state": charge.State, "cycle_left_alone": otherLive,
 	}})
 }
 

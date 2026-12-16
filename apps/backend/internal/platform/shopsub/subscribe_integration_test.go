@@ -524,3 +524,53 @@ func TestShopSub_SubscribeExpiredLinkNotReturned(t *testing.T) {
 		t.Fatalf("getpayment called %d times", n)
 	}
 }
+
+// TestShopSub_PayLinkLateReviewOfClosedAttemptLeavesLiveOne: cycle 2 has a
+// closed attempt A and a newer live attempt B. A late payment of A parked in
+// manual_review (paid after failure) marks A late_success for the operator
+// and leaves the cycle and B alone; B's own payment then pays the cycle.
+func TestShopSub_PayLinkLateReviewOfClosedAttemptLeavesLiveOne(t *testing.T) {
+	e := newPayEnv(t, stocks{a: 10, b: 10, gift: 2})
+	ctx := context.Background()
+	res, err := e.svc.Subscribe(ctx, e.subscribeInput("key-"+uuid.NewString()))
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	e.pay(res.Link.ChargeID, "succeeded")
+	sub := e.subscription(res.Subscription.ID)
+	second := e.addCycle(sub, res.Cycle, 1)
+	req := PayLinkRequest{OrgID: e.org, SubscriptionID: sub.ID, CycleID: second.ID, Actor: Actor{Type: ActorOperator, ID: "op"}}
+
+	a, err := e.svc.StartCyclePayLink(ctx, req)
+	if err != nil {
+		t.Fatalf("link A: %v", err)
+	}
+	e.pay(a.ChargeID, "failed")
+	b, err := e.svc.StartCyclePayLink(ctx, req)
+	if err != nil || b.ChargeID == a.ChargeID {
+		t.Fatalf("link B: %+v %v", b, err)
+	}
+
+	e.pay(a.ChargeID, "manual_review")
+	cycleState := func() string {
+		var st string
+		if err := e.pool.QueryRow(ctx, `SELECT state FROM shop_subscription_cycles WHERE id = $1`, second.ID).Scan(&st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	states := map[uuid.UUID]string{}
+	for _, c := range e.charges(second.ID) {
+		states[c.ID] = c.State
+	}
+	if states[a.ChargeID] != ChargeLateSuccess || states[b.ChargeID] != ChargeLinkOpen || cycleState() != CycleLinkOpen {
+		t.Fatalf("after A's late payment: attempts %v, cycle %s", states, cycleState())
+	}
+
+	e.pay(b.ChargeID, "succeeded")
+	var credited uuid.UUID
+	if err := e.pool.QueryRow(ctx, `SELECT credited_charge_id FROM shop_subscription_cycles WHERE id = $1`, second.ID).Scan(&credited); err != nil ||
+		credited != b.ChargeID || cycleState() != CyclePaid {
+		t.Fatalf("after B's payment: cycle %s credited %s %v", cycleState(), credited, err)
+	}
+}
