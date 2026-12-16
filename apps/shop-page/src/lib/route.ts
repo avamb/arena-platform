@@ -12,6 +12,10 @@
  *                      host through GET /v1/public/shop/by-host and links are
  *                      root paths.
  *
+ * A shop subscription (spec 73 §8) adds /subscribe/<plan_slug> (subscribe to a
+ * plan) and /subscription (the subscriber's page; the letter link carries its
+ * proof in the fragment, which never reaches a server).
+ *
  * The path shapes below are Shopify's (/products/<handle>, /collections/all,
  * /pages/<handle>, /policies/<handle>, /cart) so the later 301 table from the
  * old site is trivial. Handles may be Cyrillic and arrive percent-encoded.
@@ -29,6 +33,8 @@ export type Route =
   | { kind: 'page'; slug: string }
   | { kind: 'policy'; slug: string }
   | { kind: 'search'; query: string }
+  | { kind: 'subscribe'; slug: string }
+  | { kind: 'subscription' }
   | { kind: 'not_found' };
 
 export interface Located {
@@ -72,6 +78,7 @@ export function parseShopPath(pathname: string, search = ''): Route {
   if (seg.length === 1) {
     if (a === 'cart') return { kind: 'cart' };
     if (a === 'checkout') return { kind: 'checkout' };
+    if (a === 'subscription') return { kind: 'subscription' };
     if (a === 'search') {
       const q = new URLSearchParams(search).get('q') ?? '';
       return { kind: 'search', query: q };
@@ -82,6 +89,7 @@ export function parseShopPath(pathname: string, search = ''): Route {
     if (a === 'products') return { kind: 'product', slug: b };
     if (a === 'sale' && !/[/?#\s]/.test(b) && b !== '.' && b !== '..') return { kind: 'sale', slug: b };
     if (a === 'pages') return { kind: 'page', slug: b };
+    if (a === 'subscribe' && b !== '.' && b !== '..') return { kind: 'subscribe', slug: b };
     if (a === 'policies') return { kind: 'policy', slug: b };
     if (a === 'checkout') {
       return b === 'result' ? { kind: 'checkout_result' } : { kind: 'status', token: b };

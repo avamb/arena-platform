@@ -113,6 +113,10 @@ func (s *Server) shopHandler() *hshop.Handler {
 		Window:       widgetPaymentWindow(s.cfg),
 		Grace:        widgetPaymentGrace(s.cfg),
 		Bundle:       s.bundle,
+		// The buyer's subscription routes (spec 73 §8): the core as the worker
+		// builds it, and the key of the letter links.
+		Subscriptions:       s.shopSubscriptionOptions(),
+		SubscriptionLinkKey: s.shopSubscriptionLinkKey(),
 	}
 	if s.pgxPool != nil {
 		opts.WhiteLabel = whitelabel.New(gen.New(s.pgxPool))

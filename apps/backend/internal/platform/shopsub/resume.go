@@ -157,7 +157,8 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 	// either way, a page that cannot be opened now is asked for again.
 	switch {
 	case req.PaymentChoice == PayWithNewCard:
-		capture, err := s.StartCardCapture(ctx, CardCaptureRequest{OrgID: req.OrgID, SubscriptionID: req.SubscriptionID})
+		capture, err := s.StartCardCapture(ctx, CardCaptureRequest{OrgID: req.OrgID, SubscriptionID: req.SubscriptionID,
+			ReturnURL: req.ReturnURL})
 		if err != nil {
 			s.o.Logger.Warn("shop subscription: resumed, but the new card's page could not be opened",
 				"subscription_id", req.SubscriptionID.String(), "error", err.Error())
@@ -166,7 +167,7 @@ func (s *Service) Resume(ctx context.Context, req ResumeRequest) (ResumeResult, 
 		res.PageURL = capture.URL
 	case req.PayNow && req.PaymentChoice == PayWithLink:
 		link, err := s.StartCyclePayLink(ctx, PayLinkRequest{OrgID: req.OrgID, SubscriptionID: req.SubscriptionID,
-			CycleID: payNowCycle, Actor: req.Actor})
+			CycleID: payNowCycle, Actor: req.Actor, ReturnURL: req.ReturnURL})
 		if err != nil {
 			s.o.Logger.Warn("shop subscription: resumed, but the payment link could not be opened yet",
 				"subscription_id", req.SubscriptionID.String(), "error", err.Error())

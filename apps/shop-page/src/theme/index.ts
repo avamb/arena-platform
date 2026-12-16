@@ -76,6 +76,8 @@ const BODY: Record<Route['kind'], string[]> = {
   policy: [mainPage],
   search: [templateCollection, card, price, search, facets, rating, volumePricing],
   not_found: [mainPage],
+  subscribe: [mainPage, price, quantityPopover],
+  subscription: [mainPage],
 };
 
 const cache = new Map<string, string>();

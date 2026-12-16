@@ -16,6 +16,7 @@ import {
   getProduct,
   getSale,
   getShop,
+  getSubscriptionPlan,
   isPolicySlug,
   resolveHost,
   takePrefetch,
@@ -59,7 +60,7 @@ import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/
 import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
 import { capturePromo, forgetPromo, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
-import { MSG, REF, T } from './lib/i18n';
+import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
 import { formatMoney } from './lib/money';
 import { initPixel, pixelParams, trackEvent, trackPageView, trackPurchaseOnce, type PixelItem } from './lib/pixel';
@@ -76,6 +77,8 @@ import { money, priceBlock, type Ctx } from './views/common';
 import { announcementBar, cartBubble, layout } from './views/layout';
 import { buyButtonHtml, productView } from './views/product';
 import { saleView } from './views/sale';
+import { initialSubscribeState, mountSubscribe, subscribeView } from './views/subscribe';
+import { mountSubscription } from './views/subscription';
 import { notFoundView, pageView, platformHomeView, policyView, searchView, unreachableView } from './views/static';
 
 interface State {
@@ -417,6 +420,52 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
       }
       break;
     }
+    case 'subscribe': {
+      // A shop subscription plan (spec 73 §8.1). A shop without a published plan answers 404 here.
+      try {
+        const plan = await getSubscriptionPlan(s.org, route.slug);
+        if (version !== renderVersion) return;
+        const st = initialSubscribeState(plan);
+        draw(kind, ctx, subscribeView(plan, st), `${plan.title} – ${shopName}`, plan.description || undefined);
+        const el = document.getElementById('subscribe-app');
+        if (el) {
+          mountSubscribe(el, {
+            org: s.org, base: s.base, plan, locale: pageLocale(), state: st,
+            go: (u) => {
+              window.location.href = u;
+            },
+          });
+        }
+        return;
+      } catch (e) {
+        if (version !== renderVersion) return;
+        const notFound = isNotFound(e);
+        main = notFound ? notFoundView(ctx) : unreachableView();
+        kind = 'not_found';
+        missing = true;
+        title = `${notFound ? T.notFoundTitle : MSG.unreachableTitle} – ${shopName}`;
+      }
+      break;
+    }
+    case 'subscription': {
+      // "My subscription" (spec 73 §8.2): the page loads and acts inside its own container. The
+      // letter's proof leaves the address bar BEFORE anything is drawn or counted.
+      const secrets = pendingSubscriptionSecrets ?? takeSubscriptionSecrets(s.base);
+      pendingSubscriptionSecrets = null;
+      draw(kind, ctx, '<div id="subscription-app"></div>', `${SUB.myTitle} – ${shopName}`);
+      const el = document.getElementById('subscription-app');
+      if (el) {
+        void mountSubscription(el, {
+          org: s.org, base: s.base, locale: pageLocale(), loc: secrets,
+          go: (u) => {
+            window.location.href = u;
+          },
+          confirm: (text) => window.confirm(text),
+          cleanUrl: (path) => history.replaceState({}, '', path),
+        });
+      }
+      return;
+    }
     case 'search':
       main = searchView(ctx, route.query);
       title = `${T.searchResults} – ${shopName}`;
@@ -436,7 +485,7 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
   renderedSaleClock = ctx.shop.saleClock;
   updateSaleCountdowns();
   setMeta(title, description);
-  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status');
+  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status' || kind === 'subscription');
   showCartNotices();
   fixContentLinks(ctx.base);
   applyAgeGate();
@@ -447,6 +496,9 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
 
 /** The pixel's view events, once per address: a redraw of the same page sends nothing. */
 function pixelPage(kind: Route['kind'], ctx: Ctx): void {
+  // "My subscription" is a private page reached with a sign-in token or a signed link: it is
+  // never reported, whatever its address shows.
+  if (kind === 'subscription') return;
   if (!trackPageView(location.pathname + location.search)) return;
   const currency = ctx.shop.settings.currency;
   if (kind === 'product' && viewedProduct) {
@@ -473,6 +525,21 @@ function mountCheckoutCaptcha(): void {
   void mountCaptcha(host, key).then((ok) => {
     if (!ok && host.isConnected) host.textContent = MSG.captchaLoad;
   });
+}
+
+/**
+ * The proof a subscription letter carries (the signed link in the fragment, the sign-in token
+ * in `?login=`), taken out of the address bar at once, so no analytics, referrer or history
+ * entry ever sees it. The page receives it from here.
+ */
+let pendingSubscriptionSecrets: { hash: string; search: string } | null = null;
+
+function takeSubscriptionSecrets(base: string): { hash: string; search: string } {
+  const secrets = { hash: location.hash, search: location.search };
+  if (secrets.hash || new URLSearchParams(secrets.search).has('login')) {
+    history.replaceState(history.state, '', buildHref(base, '/subscription'));
+  }
+  return secrets;
 }
 
 function currentRoute(): Route {
@@ -1346,6 +1413,8 @@ async function boot(): Promise<void> {
   document.documentElement.className = document.documentElement.className.replace('no-js', 'js');
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   const loc = locate(location.hostname, location.pathname, location.search);
+  // Before any request, pixel or script: the subscription page's proof leaves the address bar.
+  if (loc.route.kind === 'subscription') pendingSubscriptionSecrets = takeSubscriptionSecrets(loc.base);
   let org = loc.orgSlug;
   // On a custom domain public/boot.js has usually asked for the organization and the catalog already.
   let prefetched: Promise<ShopData> | null = null;
