@@ -112,7 +112,7 @@ func (s *Service) Subscribe(ctx context.Context, in SubscribeInput) (SubscribeRe
 	if slot.blocked != nil {
 		return res, blockedError(slot.blocked)
 	}
-	link, err := s.openLink(ctx, slot, ch, in.ReturnURL, buyer)
+	link, err := s.openLink(ctx, slot, ch, in.ReturnURL, true, buyer)
 	res.Link = link
 	return res, err
 }

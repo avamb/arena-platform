@@ -34,6 +34,7 @@ export type Route =
   | { kind: 'policy'; slug: string }
   | { kind: 'search'; query: string }
   | { kind: 'subscribe'; slug: string }
+  | { kind: 'subscribe_result'; slug: string; outcome: 'done' | 'cancelled' }
   | { kind: 'subscription' }
   | { kind: 'not_found' };
 
@@ -94,6 +95,9 @@ export function parseShopPath(pathname: string, search = ''): Route {
     if (a === 'checkout') {
       return b === 'result' ? { kind: 'checkout_result' } : { kind: 'status', token: b };
     }
+  }
+  if (seg.length === 3 && a === 'subscribe' && b !== '.' && b !== '..' && (seg[2] === 'done' || seg[2] === 'cancelled')) {
+    return { kind: 'subscribe_result', slug: b, outcome: seg[2] };
   }
   return { kind: 'not_found' };
 }

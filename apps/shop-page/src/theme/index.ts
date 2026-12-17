@@ -77,6 +77,7 @@ const BODY: Record<Route['kind'], string[]> = {
   search: [templateCollection, card, price, search, facets, rating, volumePricing],
   not_found: [mainPage],
   subscribe: [mainPage, price, quantityPopover],
+  subscribe_result: [mainPage, price],
   subscription: [mainPage],
 };
 

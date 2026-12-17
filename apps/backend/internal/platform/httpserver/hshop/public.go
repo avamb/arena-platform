@@ -424,6 +424,14 @@ func (h *Handler) SubscriptionLinks() shopsub.LinkStarter { return subscriptionL
 
 type subscriptionLinks struct{ h *Handler }
 
+// The two pages a NEW subscription's payment page sends the buyer back to,
+// below the plan page the buyer subscribed on (the shop page routes
+// /subscribe/<plan>/done and /subscribe/<plan>/cancelled).
+const (
+	SubscribeDonePath      = "/done"
+	SubscribeCancelledPath = "/cancelled"
+)
+
 // PrepareLink picks the shop's payment channel with the storefront's own
 // pre-flight (configuration only, no provider call).
 func (l subscriptionLinks) PrepareLink(ctx context.Context, orgID uuid.UUID) (shopsub.LinkChannel, error) {
@@ -453,6 +461,10 @@ func (l subscriptionLinks) StartLinkPage(ctx context.Context, req shopsub.LinkPa
 	}
 	hreq := l.h.orderPaymentRequest(receiptSeller(st.ShopName, req.OrgName), req.ChannelID, returnBase, req.Locale, req.Order)
 	hreq.Reference = req.Reference
+	if req.ReturnByOutcome {
+		hreq.ReturnURL = returnBase + SubscribeDonePath
+		hreq.CancelReturnURL = returnBase + SubscribeCancelledPath
+	}
 	hreq.HideWallets = true
 	hreq.ExpectProvider = shopsub.CardProvider
 	if !req.ExpiresAt.IsZero() {

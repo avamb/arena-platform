@@ -111,6 +111,11 @@ type LinkPageRequest struct {
 	// ReturnURL is where the buyer comes back to; the starter checks it
 	// against the allowed origins and falls back to its default.
 	ReturnURL string
+	// ReturnByOutcome sends the buyer back to ReturnURL + "/done" after a
+	// payment and to ReturnURL + "/cancelled" after leaving or failing the
+	// page, so the plan page can tell a new subscription's two outcomes
+	// apart. Only a NEW subscription's first page sets it.
+	ReturnByOutcome bool
 	// ExpiresAt closes the page.
 	ExpiresAt time.Time
 }
@@ -265,7 +270,7 @@ func (s *Service) StartCyclePayLink(ctx context.Context, req PayLinkRequest) (Pa
 	if slot.blocked != nil {
 		return PayLink{}, blockedError(slot.blocked)
 	}
-	return s.openLink(ctx, slot, ch, req.ReturnURL, actor)
+	return s.openLink(ctx, slot, ch, req.ReturnURL, false, actor)
 }
 
 // linkSlot is the cycle's link attempt after the first transaction.
@@ -506,7 +511,7 @@ func pinCycleTx(ctx context.Context, q *gen.Queries, sub gen.ShopSubscriptionRow
 // openLink asks the provider for the page of a slot and stores it. A live
 // page is returned as is. A failed or lost call leaves the attempt in
 // link_creating: the next call retries with the same reference.
-func (s *Service) openLink(ctx context.Context, slot linkSlot, ch LinkChannel, returnURL string, actor Actor) (PayLink, error) {
+func (s *Service) openLink(ctx context.Context, slot linkSlot, ch LinkChannel, returnURL string, byOutcome bool, actor Actor) (PayLink, error) {
 	link := PayLink{ChargeID: slot.charge.ID}
 	if slot.order.ExpiresAt != nil {
 		link.ExpiresAt = slot.order.ExpiresAt.Add(-LinkHoldExtra)
@@ -520,7 +525,7 @@ func (s *Service) openLink(ctx context.Context, slot linkSlot, ch LinkChannel, r
 	}
 	page, err := s.o.Links.StartLinkPage(ctx, LinkPageRequest{
 		OrgID: slot.order.OrgID, ChannelID: ch.ChannelID, Reference: slot.charge.ID.String(), Order: slot.order,
-		Locale: slot.locale, OrgName: ch.OrgName, ReturnURL: returnURL, ExpiresAt: link.ExpiresAt,
+		Locale: slot.locale, OrgName: ch.OrgName, ReturnURL: returnURL, ReturnByOutcome: byOutcome, ExpiresAt: link.ExpiresAt,
 	})
 	if err != nil {
 		s.o.Logger.Warn("shop subscription: the payment page could not be created; the attempt stays in link_creating",

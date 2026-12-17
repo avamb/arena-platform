@@ -224,10 +224,14 @@ type HostedCheckoutRequest struct {
 	// BuyerName and BuyerPhone are what the buyer typed, if anything. A
 	// provider may pre-fill its page with them (AllPay also hides its
 	// Israeli ID field for a foreign phone).
-	BuyerName     string
-	BuyerPhone    string
-	ReturnURL     string
-	ExpiresAtUnix int64
+	BuyerName  string
+	BuyerPhone string
+	ReturnURL  string
+	// CancelReturnURL, when set, is where the buyer goes back after leaving
+	// or failing the payment page (already policy-resolved, like ReturnURL).
+	// Empty keeps the one page for both outcomes.
+	CancelReturnURL string
+	ExpiresAtUnix   int64
 	// BuyerLocale is the language the buyer is shopping in, as stored on
 	// checkout_sessions.buyer_locale. Forwarded so the provider's hosted
 	// page speaks it too; empty leaves the provider to guess.
@@ -548,6 +552,23 @@ func (s *StripePaymentStarter) CheckPaymentConfigured(ctx context.Context, orgID
 	return err
 }
 
+// hostedReturnURLs builds the success and the cancel address of a hosted
+// page. Both are the same page unless the request names a CancelReturnURL.
+func hostedReturnURLs(callbackBase string, viaArena bool, req HostedCheckoutRequest) (success, cancel string) {
+	build := func(base string) string {
+		if viaArena {
+			return PaymentReturnURL(callbackBase, base, req.CheckoutToken)
+		}
+		return ReturnURLWithToken(base, req.CheckoutToken)
+	}
+	success = build(req.ReturnURL)
+	cancel = success
+	if req.CancelReturnURL != "" {
+		cancel = build(req.CancelReturnURL)
+	}
+	return success, cancel
+}
+
 // StartHostedCheckout resolves the channel's provider and the org's usable
 // config, then creates the hosted page.
 func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req HostedCheckoutRequest) (*HostedCheckoutResult, error) {
@@ -599,16 +620,13 @@ func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req Host
 		metadata["arena_order_id"] = req.OrderID.String()
 	}
 
-	returnWithToken := ReturnURLWithToken(req.ReturnURL, req.CheckoutToken)
 	// A provider that may send the buyer back with a POST (Flitt: the method
 	// is set in ITS portal, default POST, changeable only after director
 	// identification) cannot return straight to the buyer's page, an
 	// ordinary web page. Route the return through arena instead, so the
 	// buyer's last screen never depends on that setting (payment_return.go).
 	// The outcome itself comes from the server callback, never from this hop.
-	if caps.BuyerReturnsByPOST {
-		returnWithToken = PaymentReturnURL(s.callbackBase, req.ReturnURL, req.CheckoutToken)
-	}
+	returnWithToken, cancelWithToken := hostedReturnURLs(s.callbackBase, caps.BuyerReturnsByPOST, req)
 
 	attemptRecorded := false
 	if caps.ReferenceIsPaymentID && req.RecordAttempt != nil {
@@ -640,7 +658,7 @@ func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req Host
 		// cancel flow and a successful payment differ only in what the
 		// order-status endpoint then reports, and the widget polls it.
 		SuccessURL:    returnWithToken,
-		CancelURL:     returnWithToken,
+		CancelURL:     cancelWithToken,
 		ExpiresAtUnix: req.ExpiresAtUnix,
 		Locale:        req.BuyerLocale,
 		CallbackURL:   callbackURL,

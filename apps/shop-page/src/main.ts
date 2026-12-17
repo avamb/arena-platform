@@ -78,6 +78,7 @@ import { announcementBar, cartBubble, layout } from './views/layout';
 import { buyButtonHtml, productView } from './views/product';
 import { saleView } from './views/sale';
 import { initialSubscribeState, mountSubscribe, subscribeView } from './views/subscribe';
+import { mountSubscribeResult, resultView } from './views/subscribe_result';
 import { mountSubscription } from './views/subscription';
 import { notFoundView, pageView, platformHomeView, policyView, searchView, unreachableView } from './views/static';
 
@@ -425,7 +426,7 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
       try {
         const plan = await getSubscriptionPlan(s.org, route.slug);
         if (version !== renderVersion) return;
-        const st = initialSubscribeState(plan);
+        const st = initialSubscribeState(plan, pageLocale());
         draw(kind, ctx, subscribeView(plan, st), `${plan.title} – ${shopName}`, plan.description || undefined);
         const el = document.getElementById('subscribe-app');
         if (el) {
@@ -446,6 +447,23 @@ async function renderRoute(route: Route, fresh = false): Promise<void> {
         title = `${notFound ? T.notFoundTitle : MSG.unreachableTitle} – ${shopName}`;
       }
       break;
+    }
+    case 'subscribe_result': {
+      // Where a new subscription's payment page sends the buyer back (success and cancel apart).
+      // The order's token rides in the address; the page asks its status until it is decided.
+      const token = new URLSearchParams(location.search).get('checkout_token') ?? '';
+      const slug = route.slug;
+      const outcome = route.outcome;
+      draw(kind, ctx, resultView({ kind: outcome === 'done' ? 'confirming' : 'cancelled' }, { base: s.base, slug, locale: pageLocale() }), `${outcome === 'done' ? SUB.doneTitle : SUB.cancelledTitle} – ${shopName}`);
+      void mountSubscribeResult({
+        org: s.org, base: s.base, slug, locale: pageLocale(), outcome, token,
+        active: () => version === renderVersion,
+        paint: (html) => {
+          const el = document.getElementById('subscribe-result');
+          if (el) el.outerHTML = html;
+        },
+      });
+      return;
     }
     case 'subscription': {
       // "My subscription" (spec 73 §8.2): the page loads and acts inside its own container. The
@@ -485,7 +503,7 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
   renderedSaleClock = ctx.shop.saleClock;
   updateSaleCountdowns();
   setMeta(title, description);
-  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status' || kind === 'subscription');
+  setRobots(missing || kind === 'sale' || kind === 'cart' || kind === 'checkout' || kind === 'status' || kind === 'subscription' || kind === 'subscribe_result');
   showCartNotices();
   fixContentLinks(ctx.base);
   applyAgeGate();
@@ -498,7 +516,7 @@ function draw(kind: Route['kind'], ctx: Ctx, main: string, title: string, descri
 function pixelPage(kind: Route['kind'], ctx: Ctx): void {
   // "My subscription" is a private page reached with a sign-in token or a signed link: it is
   // never reported, whatever its address shows.
-  if (kind === 'subscription') return;
+  if (kind === 'subscription' || kind === 'subscribe_result') return;
   if (!trackPageView(location.pathname + location.search)) return;
   const currency = ctx.shop.settings.currency;
   if (kind === 'product' && viewedProduct) {
