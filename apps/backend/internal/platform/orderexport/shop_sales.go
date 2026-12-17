@@ -44,6 +44,8 @@ type ShopSalesTotal struct {
 
 // The paid statuses determine which orders count as sales. Fulfillment
 // filters use the separate shop_orders.fulfillment_step column.
+const shopPaidStatuses = `('paid', 'shipped', 'partially_refunded')`
+
 const shopSalesFrom = `
 FROM shop_orders so
 LEFT JOIN sessions s ON s.id = so.pickup_session_id
@@ -56,7 +58,7 @@ CROSS JOIN LATERAL (
 WHERE so.org_id = $1
   AND ($2::uuid IS NULL OR e.id = $2)
   AND ($3::text = '' OR so.fulfillment_step = $3)
-  AND so.status IN ('paid', 'shipped', 'partially_refunded')
+  AND so.status IN ` + shopPaidStatuses + `
 `
 
 // QueryShopSales reads the rows used by both shop export formats.

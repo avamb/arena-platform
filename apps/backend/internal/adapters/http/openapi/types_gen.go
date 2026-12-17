@@ -23891,6 +23891,9 @@ type ShopOrderCounts struct {
 	// Steps How many orders that can still move (paid, shipped or partly refunded) stand at each delivery step, the numbers behind the list's `fulfillment_step` filter.
 	Steps ShopOrderStepCounts `json:"steps"`
 
+	// Timezone The configured IANA shop timezone, when set. Purchase exports use UTC if no timezone is configured.
+	Timezone *string `json:"timezone,omitempty"`
+
 	// ToShip Paid or partly refunded orders with something to hand over (shipping or pickup) that are not shipped yet. An order of digital products or services only is never counted.
 	ToShip int64 `json:"to_ship"`
 
@@ -31090,6 +31093,30 @@ type ListShopProductsParams struct {
 
 // GetShopPromoBatchCodesCsvParams defines parameters for GetShopPromoBatchCodesCsv.
 type GetShopPromoBatchCodesCsvParams struct {
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetShopPurchasesCsvParams defines parameters for GetShopPurchasesCsv.
+type GetShopPurchasesCsvParams struct {
+	// From First payment date included, YYYY-MM-DD.
+	From openapi_types.Date `form:"from" json:"from"`
+
+	// To Last payment date included, YYYY-MM-DD.
+	To openapi_types.Date `form:"to" json:"to"`
+
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
+// GetShopPurchasesXlsxParams defines parameters for GetShopPurchasesXlsx.
+type GetShopPurchasesXlsxParams struct {
+	// From First payment date included, YYYY-MM-DD.
+	From openapi_types.Date `form:"from" json:"from"`
+
+	// To Last payment date included, YYYY-MM-DD.
+	To openapi_types.Date `form:"to" json:"to"`
+
 	// Locale Header language (en, ru, es).
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }

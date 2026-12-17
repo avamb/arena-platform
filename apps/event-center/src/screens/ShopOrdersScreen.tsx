@@ -15,6 +15,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { NoShopAccess, ShopNav } from "@/components/ShopNav";
 import { ShopOrderTabs } from "@/components/ShopOrderTabs";
 import { ShopOrdersTable } from "@/components/ShopOrdersTable";
+import { ShopPurchasesExport } from "@/components/ShopPurchasesExport";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
 import { fetchShopOrderCounts, fetchShopSettings, searchShopOrders } from "@/lib/api/shopApi";
 import { formatNumber } from "@/lib/format";
@@ -72,6 +73,7 @@ export function ShopOrdersScreen() {
     <section className="shop-page" aria-labelledby="shop-orders-title">
       <h1 id="shop-orders-title">{t("shop.orders.title")}</h1>
       <ShopNav orgId={orgId} />
+      <ShopPurchasesExport key={orgId} orgId={orgId} timezone={counts.data?.timezone ?? settings.data?.timezone ?? undefined} loading={counts.isPending} />
       <ShopOrderTabs active={tab} counts={counts.data} onPick={pickTab} />
       <form className="shop-filters" role="search" onSubmit={onSearch} data-testid="shop-orders-filters">
         <div>

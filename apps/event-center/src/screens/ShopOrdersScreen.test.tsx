@@ -13,14 +13,20 @@ vi.mock("@/screens/OrgLayout", () => ({
   useOrg: () => ({ orgId: "11111111-1111-4111-8111-111111111111", access: { can: () => true, data: { platform_superadmin: false } } }),
 }));
 vi.mock("@/lib/api/shopApi", () => ({
+  downloadShopPurchases: vi.fn(),
   searchShopOrders: vi.fn(),
   fetchShopOrderCounts: vi.fn(),
   fetchShopSettings: vi.fn(),
 }));
+vi.mock("@/lib/tgDownload", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tgDownload")>()),
+  saveBlob: vi.fn(),
+}));
 
 import { ApiError } from "@/lib/api/http";
-import { fetchShopOrderCounts, fetchShopSettings, searchShopOrders } from "@/lib/api/shopApi";
+import { downloadShopPurchases, fetchShopOrderCounts, fetchShopSettings, searchShopOrders } from "@/lib/api/shopApi";
 import { I18nProvider } from "@/lib/i18n";
+import { saveBlob } from "@/lib/tgDownload";
 import { ShopOrdersScreen } from "@/screens/ShopOrdersScreen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,12 +49,13 @@ function o(n: number) {
 }
 
 beforeEach(() => {
-  for (const fn of [searchShopOrders, fetchShopOrderCounts, fetchShopSettings]) vi.mocked(fn).mockReset();
+  for (const fn of [searchShopOrders, fetchShopOrderCounts, fetchShopSettings, downloadShopPurchases, saveBlob]) vi.mocked(fn).mockReset();
   // No country: the zone (a part of the list's query key) does not change when the settings arrive.
   vi.mocked(fetchShopOrderCounts).mockResolvedValue({ to_ship: 0, unpaid: 0 } as never);
   vi.mocked(fetchShopSettings).mockResolvedValue({ currency: "EUR" } as never);
 });
 afterEach(() => {
+  vi.useRealTimers();
   while (roots.length > 0) act(() => (roots.pop() as Root).unmount());
   document.body.innerHTML = "";
 });
@@ -90,6 +97,39 @@ async function idle(el: HTMLElement) {
 }
 
 const rowCount = (el: HTMLElement) => el.querySelectorAll('[data-testid="shop-order-row"]').length;
+
+it("exports purchases by payment date in both formats", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-03-28T23:30:00Z"));
+  vi.mocked(fetchShopOrderCounts).mockResolvedValue({ to_ship: 0, unpaid: 0, timezone: "Europe/Madrid" } as never);
+  vi.mocked(fetchShopSettings).mockRejectedValue(new ApiError(404, "shop.module_not_enabled", ""));
+  vi.mocked(searchShopOrders).mockResolvedValue({ orders: [] });
+  const file = { filename: "shop-purchases", blob: new Blob() };
+  vi.mocked(downloadShopPurchases).mockResolvedValue(file);
+  const el = await mount();
+  const block = el.querySelector('section[aria-labelledby="shop-purchases-title"]')!;
+  const [from, to] = block.querySelectorAll("input");
+  const [excel, csv] = block.querySelectorAll("button");
+  expect(block.textContent).toContain("The file contains personal data.");
+  expect([from.value, to.value]).toEqual(["2026-02-28", "2026-03-29"]);
+
+  const changeDate = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await changeDate(to, "2026-02-27");
+  expect([excel.disabled, csv.disabled]).toEqual([true, true]);
+  await changeDate(to, "2026-03-01");
+  await act(async () => excel.click());
+  await act(async () => csv.click());
+  const range = { from: "2026-02-28", to: "2026-03-01" };
+  const orgId = "11111111-1111-4111-8111-111111111111";
+  expect(downloadShopPurchases).toHaveBeenNthCalledWith(1, orgId, range, "xlsx", "en");
+  expect(downloadShopPurchases).toHaveBeenNthCalledWith(2, orgId, range, "csv", "en");
+  expect(saveBlob).toHaveBeenCalledTimes(2);
+});
 
 describe("the orders list (SB-14)", () => {
   it("does not print an order twice when a new order moved the next page by one", async () => {

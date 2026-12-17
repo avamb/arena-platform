@@ -29,6 +29,16 @@ const org = (orgId: string) => ({ org_id: orgId });
 const prod = (orgId: string, productId: string) => ({ org_id: orgId, product_id: productId });
 const ord = (orgId: string, orderId: string) => ({ org_id: orgId, order_id: orderId });
 
+export function downloadShopPurchases(orgId: string, range: { from: string; to: string }, format: "csv" | "xlsx", locale: string) {
+  return download({
+    route: format === "csv" ? API.shopPurchasesCsv : API.shopPurchasesXlsx,
+    params: org(orgId),
+    query: { ...range, locale },
+    accept: format === "csv" ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    fallbackName: `shop-purchases.${format}`,
+  });
+}
+
 // ─── Settings ────────────────────────────────────────────────────────────────
 
 export function fetchShopSettings(orgId: string): Promise<ShopSettings> {

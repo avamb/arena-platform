@@ -33539,6 +33539,9 @@ components:
       description: How many orders each tab of the order list holds.
       required: [all, to_ship, unpaid, shipped, refunds, steps]
       properties:
+        timezone:
+          type: string
+          description: The configured IANA shop timezone, when set. Purchase exports use UTC if no timezone is configured.
         all:
           type: integer
           format: int64
@@ -88418,6 +88421,180 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/shop/purchases.csv:
+    get:
+      operationId: getShopPurchasesCsv
+      summary: Download shop purchases as CSV
+      description: |
+        Exports one row per item in a paid, shipped or partially refunded shop
+        order, with the buyer's name, email and phone. Filters by the payment
+        date in the shop timezone (UTC when unset). Both dates are included.
+        The period is at most 366 days and the default row limit is 50,000.
+        Amounts are in major units. The refunded amount appears once per order.
+        Requires a user session, organization membership and shop.read.
+        Downloads use Cache-Control no-store and are audited.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          required: true
+          description: First payment date included, YYYY-MM-DD.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: Last payment date included, YYYY-MM-DD.
+          schema: { type: string, format: date }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop purchases attachment with buyers' contacts.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+                description: Shop purchase rows.
+        "400":
+          description: Invalid organization ID or period.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: A user with shop.read is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Organization not found or shop orders unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export or audit could not be completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Export store unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/shop/purchases.xlsx:
+    get:
+      operationId: getShopPurchasesXlsx
+      summary: Download shop purchases as XLSX
+      description: |
+        Exports one row per item in a paid, shipped or partially refunded shop
+        order, with the buyer's name, email and phone. Filters by the payment
+        date in the shop timezone (UTC when unset). Both dates are included.
+        The period is at most 366 days and the default row limit is 50,000.
+        Amounts are in major units. The refunded amount appears once per order.
+        Requires a user session, organization membership and shop.read.
+        Downloads use Cache-Control no-store and are audited.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Organization UUID.
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          required: true
+          description: First payment date included, YYYY-MM-DD.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: Last payment date included, YYYY-MM-DD.
+          schema: { type: string, format: date }
+        - name: locale
+          in: query
+          description: Header language (en, ru, es).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Shop purchases attachment with buyers' contacts.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: Shop purchase rows.
+        "400":
+          description: Invalid organization ID or period.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: A user with shop.read is required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Organization not found or shop orders unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Export exceeds the row limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Export or audit could not be completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Export store unavailable.
           content:
             application/json:
               schema:

@@ -92,6 +92,10 @@ const (
 	ColTickets
 	ColCodeState
 	ColUsedAt
+	ColPaidAt
+	ColProduct
+	ColVariant
+	ColLineTotal
 )
 
 // SupportedLocales are the header languages, in the order they are offered.
@@ -126,6 +130,7 @@ var labels = map[string]map[Column]string{
 		ColOffline: "Offline", ColConflict: "Double entry",
 		ColFromEvent: "From event", ColFulfillmentStep: "Fulfillment step", ColProducts: "Shop products", ColTickets: "Tickets",
 		ColCodeState: "Code status", ColUsedAt: "Used at",
+		ColPaidAt: "Payment date", ColProduct: "Product", ColVariant: "Variant", ColLineTotal: "Line total",
 	},
 	"ru": {
 		ColOrder: "Заказ", ColOrderStatus: "Статус заказа", ColDate: "Дата",
@@ -152,6 +157,7 @@ var labels = map[string]map[Column]string{
 		ColOffline: "Без связи", ColConflict: "Двойной проход",
 		ColFromEvent: "С мероприятия", ColFulfillmentStep: "Шаг выдачи", ColProducts: "Товары магазина", ColTickets: "Билеты",
 		ColCodeState: "Состояние кода", ColUsedAt: "Использован",
+		ColPaidAt: "Дата оплаты", ColProduct: "Товар", ColVariant: "Вариант", ColLineTotal: "Сумма позиции",
 	},
 	"es": {
 		ColOrder: "Pedido", ColOrderStatus: "Estado del pedido", ColDate: "Fecha",
@@ -178,6 +184,7 @@ var labels = map[string]map[Column]string{
 		ColOffline: "Sin conexión", ColConflict: "Doble entrada",
 		ColFromEvent: "Del evento", ColFulfillmentStep: "Paso de entrega", ColProducts: "Productos de la tienda", ColTickets: "Entradas",
 		ColCodeState: "Estado del código", ColUsedAt: "Usado el",
+		ColPaidAt: "Fecha de pago", ColProduct: "Producto", ColVariant: "Variante", ColLineTotal: "Importe de la línea",
 	},
 }
 

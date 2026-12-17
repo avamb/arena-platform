@@ -220,6 +220,13 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	const plans, subs, charge = base + "/subscription-plans", base + "/subscriptions", base + "/subscription-charges/{charge_id}"
 	const oneSub, cycle = subs + "/{subscription_id}", subs + "/{subscription_id}/cycles/{cycle_id}"
 	r.Group(func(pr chi.Router) {
+		pr.Use(s.authMiddleware())
+		pr.Use(s.orgScoped("shop.read"))
+		pr.Use(s.refuseArchivedOrganization)
+		pr.Get(base+"/purchases.csv", s.handleShopPurchasesExport(false))
+		pr.Get(base+"/purchases.xlsx", s.handleShopPurchasesExport(true))
+	})
+	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.read", "shop")
 		pr.Get(base+"/settings", s.orgGated(s.shopFull(h.HandleGetSettings)))
 		pr.Get(base+"/products", s.orgGated(s.shopFull(h.HandleListProducts)))

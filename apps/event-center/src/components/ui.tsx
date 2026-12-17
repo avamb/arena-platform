@@ -85,10 +85,12 @@ export function DownloadButton({
   fetchFile,
   testId,
   variant,
+  disabled = false,
 }: {
   label: MessageKey;
   fetchFile: () => Promise<DownloadedFile>;
   testId?: string;
+  disabled?: boolean;
   /** "primary" for the main file of a screen, "link" for a secondary one. */
   variant?: "primary" | "link";
 }) {
@@ -121,7 +123,7 @@ export function DownloadButton({
         type="button"
         className={variant === undefined ? "btn" : `btn btn-${variant}`}
         onClick={onClick}
-        disabled={state.busy}
+        disabled={state.busy || disabled}
         data-testid={testId}
       >
         {t(label)}
