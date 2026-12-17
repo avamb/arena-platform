@@ -12,6 +12,8 @@ export function errorKey(err: unknown): MessageKey {
     if (err.status === 403) return "common.error.forbidden";
     if (err.code === "shop.module_not_enabled") return "shop.notConnected.body";
     if (err.status === 404) return "common.error.notFound";
+    if (err.code === "shop.purchase_export_too_many_rows") return "shop.purchases.tooMany";
+    if (err.code === "shop.invalid_purchase_period") return "shop.purchases.period";
     if (err.code === "export.too_many_rows" || err.status === 413) return "common.download.tooMany";
   }
   return "common.error.generic";

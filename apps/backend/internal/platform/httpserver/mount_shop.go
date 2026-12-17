@@ -29,6 +29,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/permissions"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
@@ -220,6 +221,13 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 	const plans, subs, charge = base + "/subscription-plans", base + "/subscriptions", base + "/subscription-charges/{charge_id}"
 	const oneSub, cycle = subs + "/{subscription_id}", subs + "/{subscription_id}/cycles/{cycle_id}"
 	r.Group(func(pr chi.Router) {
+		pr.Use(s.authMiddleware())
+		pr.Use(s.orgScoped("shop.read"))
+		pr.Use(s.refuseArchivedOrganization)
+		pr.Get(base+"/purchases.csv", s.handleShopPurchasesExport(false))
+		pr.Get(base+"/purchases.xlsx", s.handleShopPurchasesExport(true))
+	})
+	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "shop.read", "shop")
 		pr.Get(base+"/settings", s.orgGated(s.shopFull(h.HandleGetSettings)))
 		pr.Get(base+"/products", s.orgGated(s.shopFull(h.HandleListProducts)))
@@ -327,6 +335,29 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Get(offers, s.orgGated(h.HandleGetEventOffers))
 		pr.Put(offers, s.orgGated(s.shopFull(h.HandlePutEventOffers)))
 	})
+}
+
+func (s *Server) handleShopPurchasesExport(xlsx bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		actor, _ := auth.ActorFromContext(r.Context())
+		if actor.Type != auth.ActorTypeUser && actor.Type != auth.ActorTypeStubUser {
+			httputil.WriteJSON(w, http.StatusForbidden, httputil.ErrorEnvelope(
+				"shop.purchase_export_user_required", "Sign in as a person to download shop purchases.", r))
+			return
+		}
+		org, ok := httputil.UUIDPathParam(w, r, "org_id")
+		if !ok || !s.rowOrgAccess(w, r, org, false, "org.not_found", "Organization not found.") {
+			return
+		}
+		s.shopOrders(func(w http.ResponseWriter, r *http.Request) {
+			var db gen.DBTX
+			if s.pgxPool != nil {
+				db = s.pgxPool
+			}
+			s.exportHandler().HandleShopPurchases(w, r, db, org, xlsx)
+		})(w, r)
+	}
 }
 
 // shopFull lets a shop route through only while the organization has the

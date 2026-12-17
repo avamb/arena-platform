@@ -829,7 +829,8 @@ type ShopOrderCounts struct {
 	Refunds int64 `json:"refunds"`
 	// Steps counts the orders that can still move (paid, shipped or partly
 	// refunded) by delivery step, like the list's step filter.
-	Steps ShopOrderStepCounts `json:"steps"`
+	Steps    ShopOrderStepCounts `json:"steps"`
+	Timezone *string             `json:"timezone,omitempty"`
 }
 
 // ShopOrderStepCounts is how many orders stand at each delivery step.
@@ -854,7 +855,8 @@ SELECT count(*),
        count(*) FILTER (WHERE ` + shopOrderStepOpen + `'packed'),
        count(*) FILTER (WHERE ` + shopOrderStepOpen + `'handed_over'),
        count(*) FILTER (WHERE ` + shopOrderStepOpen + `'delivered'),
-       count(*) FILTER (WHERE ` + shopOrderStepOpen + `'failed')
+       count(*) FILTER (WHERE ` + shopOrderStepOpen + `'failed'),
+       (SELECT timezone FROM shop_settings WHERE org_id = $1)
 FROM   shop_orders
 WHERE  org_id = $1`
 
@@ -863,7 +865,7 @@ WHERE  org_id = $1`
 func (q *Queries) CountShopOrders(ctx context.Context, orgID uuid.UUID) (ShopOrderCounts, error) {
 	var c ShopOrderCounts
 	err := q.db.QueryRow(ctx, countShopOrders, orgID).Scan(&c.All, &c.ToShip, &c.Unpaid, &c.Shipped, &c.Refunds,
-		&c.Steps.Waiting, &c.Steps.Packed, &c.Steps.HandedOver, &c.Steps.Delivered, &c.Steps.Failed)
+		&c.Steps.Waiting, &c.Steps.Packed, &c.Steps.HandedOver, &c.Steps.Delivered, &c.Steps.Failed, &c.Timezone)
 	return c, err
 }
 

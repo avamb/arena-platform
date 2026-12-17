@@ -16535,6 +16535,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/purchases.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop purchases as CSV
+         * @description Exports one row per item in a paid, shipped or partially refunded shop
+         *     order, with the buyer's name, email and phone. Filters by the payment
+         *     date in the shop timezone (UTC when unset). Both dates are included.
+         *     The period is at most 366 days and the default row limit is 50,000.
+         *     Amounts are in major units. The refunded amount appears once per order.
+         *     Requires a user session, organization membership and shop.read.
+         *     Downloads use Cache-Control no-store and are audited.
+         */
+        get: operations["getShopPurchasesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/purchases.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download shop purchases as XLSX
+         * @description Exports one row per item in a paid, shipped or partially refunded shop
+         *     order, with the buyer's name, email and phone. Filters by the payment
+         *     date in the shop timezone (UTC when unset). Both dates are included.
+         *     The period is at most 366 days and the default row limit is 50,000.
+         *     Amounts are in major units. The refunded amount appears once per order.
+         *     Requires a user session, organization membership and shop.read.
+         *     Downloads use Cache-Control no-store and are audited.
+         */
+        get: operations["getShopPurchasesXlsx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/orders": {
         parameters: {
             query?: never;
@@ -45818,6 +45870,8 @@ export interface components {
         };
         /** @description How many orders each tab of the order list holds. */
         ShopOrderCounts: {
+            /** @description The configured IANA shop timezone, when set. Purchase exports use UTC if no timezone is configured. */
+            timezone?: string;
             /**
              * Format: int64
              * @description Every order of the shop.
@@ -103044,6 +103098,192 @@ export interface operations {
                 };
             };
             /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopPurchasesCsv: {
+        parameters: {
+            query: {
+                /** @description First payment date included, YYYY-MM-DD. */
+                from: string;
+                /** @description Last payment date included, YYYY-MM-DD. */
+                to: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop purchases attachment with buyers' contacts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Invalid organization ID or period. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A user with shop.read is required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Organization not found or shop orders unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export or audit could not be completed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export store unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopPurchasesXlsx: {
+        parameters: {
+            query: {
+                /** @description First payment date included, YYYY-MM-DD. */
+                from: string;
+                /** @description Last payment date included, YYYY-MM-DD. */
+                to: string;
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization UUID. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shop purchases attachment with buyers' contacts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid organization ID or period. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A user with shop.read is required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Organization not found or shop orders unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export exceeds the row limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export or audit could not be completed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export store unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
