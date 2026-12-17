@@ -406,3 +406,158 @@
   max-height: 48rem;
   object-fit: cover;
 }
+
+/* Subscription plan page and the pages after its payment (spec 73 §8). */
+.sub-page {
+  /* The button never sits against the footer, on a phone too. */
+  padding-bottom: 48px;
+}
+
+.sub-page fieldset {
+  margin: 0 0 2.4rem;
+  padding: 0;
+  border: 0;
+}
+
+.sub-page legend {
+  margin-bottom: 1rem;
+  font-weight: 600;
+}
+
+.sub-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-right: 1.6rem;
+}
+
+.sub-goods {
+  margin: 0;
+  padding: 0;
+}
+
+.sub-good {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 1rem 1.2rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid rgba(var(--color-foreground), 0.1);
+}
+
+.sub-good:not(:has(img)) {
+  grid-template-columns: 1fr auto auto;
+}
+
+.sub-good--sold-out {
+  opacity: 0.55;
+}
+
+.sub-qty {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid rgba(var(--color-foreground), 0.45);
+}
+
+.sub-qty__btn {
+  width: 4.4rem;
+  min-height: 4.4rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sub-qty__btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.sub-qty__input {
+  width: 4.8rem;
+  border: 0;
+  border-inline: 1px solid rgba(var(--color-foreground), 0.2);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  -moz-appearance: textfield;
+}
+
+.sub-count {
+  margin: 0 0 1rem;
+  padding: 0.8rem 1.2rem;
+  border-left: 4px solid currentColor;
+  font-weight: 600;
+}
+
+.sub-count--less {
+  color: #8a5a00;
+  background: #fff6e0;
+}
+
+.sub-count--full {
+  color: #1b6b32;
+  background: #e9f7ee;
+}
+
+.sub-count--over {
+  color: #b3261e;
+  background: #fdecea;
+}
+
+.sub-hint {
+  margin: -0.4rem 0 1.2rem;
+  font-size: 1.3rem;
+  opacity: 0.75;
+}
+
+.sub-field-error,
+.sub-page .form__message {
+  margin: 0 0 1.2rem;
+  padding: 0.8rem 1.2rem;
+  border: 1px solid #b3261e;
+  background: #fdecea;
+  color: #b3261e;
+  font-weight: 600;
+}
+
+.sub-page [aria-invalid='true'] {
+  border-color: #b3261e;
+  outline: 1px solid #b3261e;
+}
+
+.sub-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  margin: 1.2rem 0;
+}
+
+.sub-page button[type='submit'] {
+  margin-top: 1.2rem;
+}
+
+.sub-result__items {
+  margin: 0 0 1.6rem;
+  padding-left: 2rem;
+}
+
+.sub-result--ok h1 {
+  color: #1b6b32;
+}
+
+.sub-result--fail h1 {
+  color: #b3261e;
+}
+
+.sub-page .field {
+  margin-bottom: 0.6rem;
+}
+
+.sub-page select.field__input {
+  min-height: 5.6rem;
+  padding-top: 2.2rem;
+}

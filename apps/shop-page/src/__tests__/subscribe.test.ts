@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../lib/api';
 import { parseShopPath } from '../lib/route';
 import {
+  addressRefusal,
   anchorDay,
+  boxProblem,
+  countText,
+  countryName,
+  nextChargeDate,
+  postalProblem,
+  rowMax,
   choiceComplete,
   choiceTotal,
   chosenCount,
@@ -50,7 +58,7 @@ describe('subscribeView', () => {
     expect(html).toMatch(/110[.,]00|110/); // 3 x 30 + 20
     expect(html.match(/name="consent"/g)).toHaveLength(1);
     // A sold-out good cannot be chosen.
-    expect(html).toMatch(/data-sub-variant="v3" disabled/);
+    expect(html).toMatch(/data-sub-variant="v3"[^>]* disabled/);
     expect(html).toContain('Terms<br>of the box.');
   });
 
@@ -119,7 +127,7 @@ describe('mountSubscribe', () => {
     const { el } = mount();
     (el.querySelector('#subscribe-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect(f).not.toHaveBeenCalled();
-    expect(el.querySelector('[data-sub-error]')?.textContent).toContain('ровно столько');
+    expect(el.querySelector('[data-sub-error]')?.textContent).toContain('Добавьте ещё 3');
   });
 
   it('sends one Idempotency-Key per filled form and opens the payment page', async () => {
@@ -154,5 +162,148 @@ describe('mountSubscribe', () => {
     fill(el);
     (el.querySelector('#subscribe-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(el.querySelector('[data-sub-error]')?.textContent).toContain('не доставляет'));
+  });
+});
+
+describe('quantity choice', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    document.body.innerHTML = '';
+  });
+  const box2 = { ...plan, box_sizes: [2] };
+
+  function mount2() {
+    const st = initialSubscribeState(box2);
+    document.body.innerHTML = subscribeView(box2, st);
+    const el = document.getElementById('subscribe-app') as HTMLElement;
+    mountSubscribe(el, { org: 'shop', base: '/shop', plan: box2, locale: 'ru', state: st, go: vi.fn() });
+    const input = (id: string) => el.querySelector(`input[data-sub-variant="${id}"]`) as HTMLInputElement;
+    const btn = (id: string, step: string) => input(id).closest('[data-sub-qty]')!.querySelector(`[data-sub-step="${step}"]`) as HTMLButtonElement;
+    return { el, st, input, btn };
+  }
+
+  it('limits a good to what is left of the box', () => {
+    expect(rowMax({ size: 2, choice: { v1: 1 } }, 'v1')).toBe(2);
+    expect(rowMax({ size: 2, choice: { v1: 1 } }, 'v2')).toBe(1);
+    expect(rowMax({ size: 2, choice: { v1: 2 } }, 'v2')).toBe(0);
+  });
+
+  it('steps with - and +, never past the box', () => {
+    const { el, st, input, btn } = mount2();
+    expect(btn('v1', '-1').disabled).toBe(true);
+    btn('v1', '1').click();
+    btn('v1', '1').click();
+    expect(st.choice.v1).toBe(2);
+    expect(input('v1').value).toBe('2');
+    expect(btn('v1', '1').disabled).toBe(true); // full
+    expect(btn('v2', '1').disabled).toBe(true); // nothing left for the other good
+    btn('v1', '-1').click();
+    expect(st.choice.v1).toBe(1);
+    expect(btn('v2', '1').disabled).toBe(false);
+    expect(el.querySelector('[data-sub-count]')?.className).toContain('sub-count--less');
+  });
+
+  it('takes a typed digit, cuts a too big one, keeps digits only', () => {
+    const { el, st, input } = mount2();
+    const type = (id: string, v: string) => {
+      input(id).value = v;
+      input(id).dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    type('v1', '1');
+    expect(st.choice.v1).toBe(1);
+    type('v2', '5');
+    expect(st.choice.v2).toBe(1); // one place was left
+    expect(input('v2').value).toBe('1');
+    type('v1', '2x');
+    expect(input('v1').value).toBe('1'); // 2 would not fit next to v2
+    expect(el.querySelector('[data-sub-count]')?.textContent).toBe('Выбрано 2 из 2 — коробка собрана');
+    expect(el.querySelector('[data-sub-count]')?.className).toContain('sub-count--full');
+  });
+
+  it('says what is missing or too much, with a visible alert', () => {
+    expect(countText(1, 2)).toBe('Выбрано 1 из 2 — добавьте ещё 1');
+    expect(countText(3, 2)).toContain('уберите 1');
+    expect(boxProblem(1, 2)).toContain('Добавьте ещё 1');
+    expect(boxProblem(3, 2)).toContain('Уберите 1');
+    expect(boxProblem(2, 2)).toBe('');
+    const { el, input } = mount2();
+    input('v1').value = '1';
+    input('v1').dispatchEvent(new Event('input', { bubbles: true }));
+    (el.querySelector('#subscribe-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const err = el.querySelector('[data-sub-error]') as HTMLElement;
+    expect(err.hidden).toBe(false);
+    expect(err.getAttribute('role')).toBe('alert');
+    expect(err.textContent).toContain('Добавьте ещё 1');
+    // Filling the box clears that refusal.
+    input('v2').value = '1';
+    input('v2').dispatchEvent(new Event('input', { bubbles: true }));
+    expect((el.querySelector('[data-sub-error]') as HTMLElement).hidden).toBe(true);
+  });
+});
+
+describe('address and country', () => {
+  it('shows the country by name in the page language', () => {
+    expect(countryName('IL', 'ru')).toBe('Израиль');
+    expect(countryName('IL', 'en')).toBe('Israel');
+    const html = subscribeView(plan, initialSubscribeState(plan, 'ru'));
+    expect(html).toContain('<option value="IL">Израиль</option>');
+  });
+
+  it('checks the postal code of Israel before the request', () => {
+    expect(postalProblem('6100000', 'IL')).toBe('');
+    expect(postalProblem('10117', 'IL')).toContain('7 цифр');
+    expect(postalProblem('', 'IL')).toContain('Укажите индекс');
+    expect(postalProblem('10117', 'EE')).toBe('');
+  });
+
+  it('puts the server refusal of the postal code at the field, with the format', async () => {
+    const st = initialSubscribeState(plan);
+    document.body.innerHTML = subscribeView(plan, st);
+    const el = document.getElementById('subscribe-app') as HTMLElement;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: { code: 'shop_subscription.invalid_address', message: 'x', details: { reason: 'shop.invalid_postal' } } }), { status: 422 })),
+    );
+    mountSubscribe(el, { org: 'shop', base: '/shop', plan: { ...plan, box_sizes: [3] }, locale: 'ru', state: { ...st, size: 3 }, go: vi.fn() });
+    const set = (name: string, v: string) => ((el.querySelector(`[name="${name}"]`) as HTMLInputElement).value = v);
+    set('buyer_name', 'Dana');
+    set('buyer_email', 'dana@example.test');
+    set('line1', 'Herzl 1');
+    set('city', 'Haifa');
+    set('postal', '6100000');
+    (el.querySelector('[name="age"]') as HTMLInputElement).checked = true;
+    (el.querySelector('[name="consent"]') as HTMLInputElement).checked = true;
+    const q = el.querySelector('[data-sub-variant="v1"]') as HTMLInputElement;
+    q.value = '3';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    (el.querySelector('#subscribe-form') as HTMLFormElement).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect((el.querySelector('[data-sub-postal-error]') as HTMLElement).hidden).toBe(false));
+    expect(el.querySelector('[data-sub-postal-error]')?.textContent).toContain('6100000');
+    expect(el.querySelector('#sub-postal')?.getAttribute('aria-invalid')).toBe('true');
+    // Typing in the field clears it.
+    el.querySelector('#sub-postal')!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect((el.querySelector('[data-sub-postal-error]') as HTMLElement).hidden).toBe(true);
+  });
+
+  it('reads the reason of every address refusal', () => {
+    const e = (reason: string) => new ApiError(422, 'shop_subscription.invalid_address', 'x', { reason });
+    expect(addressRefusal(e('shop.invalid_postal'), 'IL')).toMatchObject({ field: 'postal' });
+    expect(addressRefusal(e('shop.postal_required'), 'IL')).toMatchObject({ field: 'postal' });
+    expect(addressRefusal(e('shop.invalid_address'), 'IL')).toMatchObject({ field: 'form' });
+    expect(addressRefusal(new ApiError(422, 'shop_subscription.country_not_allowed', 'x'), 'IL')).toBeNull();
+  });
+});
+
+describe('charge day', () => {
+  it('names the day and the 28th rule in the consent', () => {
+    const html = subscribeView(plan, initialSubscribeState(plan), new Date('2026-03-10T09:00:00Z'));
+    expect(html).toContain('29, 30 или 31 число, списывать будут 28-го');
+  });
+
+  it('puts the next charge on the same day next month', () => {
+    expect(nextChargeDate(new Date('2026-12-17T10:00:00Z'), 'Asia/Jerusalem')).toBe('2027-01-17');
+    expect(nextChargeDate(new Date('2026-03-31T10:00:00Z'), 'Asia/Jerusalem')).toBe('2026-04-28');
+    expect(nextChargeDate(new Date('2026-11-05T10:00:00Z'), 'Not/AZone')).toBe('2026-12-05');
   });
 });

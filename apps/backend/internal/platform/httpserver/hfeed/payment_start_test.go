@@ -1,6 +1,7 @@
 package hfeed
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -171,5 +172,34 @@ func TestStripePaymentStarter_NilQueriesIsNotConfigured(t *testing.T) {
 	}
 	if pse.Code != ErrCodePaymentNotConfigured {
 		t.Errorf("code = %q; want %q", pse.Code, ErrCodePaymentNotConfigured)
+	}
+}
+
+func TestHostedReturnURLs_OnePageUnlessACancelPageIsNamed(t *testing.T) {
+	req := HostedCheckoutRequest{ReturnURL: "https://shop.example.com/o/subscribe/box", CheckoutToken: "tok"}
+	ok, cancel := hostedReturnURLs("", false, req)
+	if ok != cancel || ok != "https://shop.example.com/o/subscribe/box?checkout_token=tok" {
+		t.Fatalf("one page expected, got success=%q cancel=%q", ok, cancel)
+	}
+	req.ReturnURL = "https://shop.example.com/o/subscribe/box/done"
+	req.CancelReturnURL = "https://shop.example.com/o/subscribe/box/cancelled"
+	ok, cancel = hostedReturnURLs("", false, req)
+	if ok != "https://shop.example.com/o/subscribe/box/done?checkout_token=tok" ||
+		cancel != "https://shop.example.com/o/subscribe/box/cancelled?checkout_token=tok" {
+		t.Fatalf("split pages expected, got success=%q cancel=%q", ok, cancel)
+	}
+}
+
+func TestHostedReturnURLs_ViaArenaKeepsTheTwoPages(t *testing.T) {
+	req := HostedCheckoutRequest{
+		ReturnURL: "https://shop.example.com/o/subscribe/box/done", CancelReturnURL: "https://shop.example.com/o/subscribe/box/cancelled",
+		CheckoutToken: "tok",
+	}
+	ok, cancel := hostedReturnURLs("https://api.example.com", true, req)
+	if !strings.HasPrefix(ok, "https://api.example.com"+PaymentReturnPath+"?") || !strings.Contains(ok, url.QueryEscape("/box/done")) {
+		t.Fatalf("success = %q", ok)
+	}
+	if !strings.Contains(cancel, url.QueryEscape("/box/cancelled")) {
+		t.Fatalf("cancel = %q", cancel)
 	}
 }
