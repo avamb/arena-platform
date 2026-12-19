@@ -20,6 +20,18 @@ package shop
 // Codes are 12 characters of a 32-letter alphabet (60 random bits), so they
 // cannot be guessed; the storefront route additionally limits wrong attempts
 // per address.
+//
+// A partner may bring its own list instead (PromoBatchInput.Codes): arena then
+// generates nothing, normalizes every entry (NormalizePromoCode), drops a
+// malformed one or a repeat with a reason, and refuses the WHOLE batch with
+// 409 shop.promo_codes_conflict when a code already exists in the
+// organization (UNIQUE (org_id, code)), writing nothing.
+//
+// A batch may carry a loss guard (migration 0254):
+// min_order_after_discount_minor, the smallest goods subtotal an order may
+// have after the code's discount. The discount is taken from the price the
+// buyer pays now (a running sale's price), the delivery fee is not counted;
+// an order below the threshold is refused with 422 promo.below_minimum.
 
 import (
 	"context"
@@ -49,7 +61,40 @@ const (
 	// promoGenerateAttempts bounds the rounds of collision retries when a
 	// batch is written (each round re-draws only the missing codes).
 	promoGenerateAttempts = 8
+	// MaxPromoBatchRawCodes bounds the entries of a partner's own list before
+	// anything is normalized, repeats and malformed entries included.
+	MaxPromoBatchRawCodes = 2 * MaxPromoBatchCodes
+	// MaxPromoMinOrderMinor is the largest loss-guard threshold (the column's
+	// CHECK, migration 0254).
+	MaxPromoMinOrderMinor int64 = 100_000_000_000
+	// promoRejectedEcho bounds how much of a rejected entry is echoed back.
+	promoRejectedEcho = 64
 )
+
+// Reasons an entry of a partner's own code list is not taken.
+const (
+	// PromoCodeRejectFormat: after removing spaces and dashes it is not 8 to
+	// 32 Latin letters and digits.
+	PromoCodeRejectFormat = "format"
+	// PromoCodeRejectDuplicate: the same code (after normalization) appears
+	// earlier in the list.
+	PromoCodeRejectDuplicate = "duplicate"
+)
+
+// RejectedPromoCode is an entry of a partner's list that was not taken.
+type RejectedPromoCode struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason"`
+}
+
+// PromoBatchCreated is the answer to a new batch: the batch, the codes taken
+// from the partner's list in their stored form and the entries dropped. Both
+// lists are empty for a generated batch (its codes are in the CSV).
+type PromoBatchCreated struct {
+	PromoBatch
+	AcceptedCodes []string            `json:"accepted_codes"`
+	RejectedCodes []RejectedPromoCode `json:"rejected_codes"`
+}
 
 // Stored and derived statuses of a batch.
 const (
@@ -73,36 +118,44 @@ const (
 	PromoCodeUsedUp = "promo.used"
 	// PromoCodeInUse: an order waiting for its payment holds the code.
 	PromoCodeInUse = "promo.in_use"
+	// PromoCodeBelowMinimum: the goods would cost less than the batch's loss
+	// guard after the discount.
+	PromoCodeBelowMinimum = "promo.below_minimum"
 )
 
 // ErrPromoBatchNotFound is the 404 of a batch id that is not the
 // organization's.
 var ErrPromoBatchNotFound = newErr(http.StatusNotFound, "shop.promo_batch_not_found", "promo code batch not found")
 
-// PromoBatchInput is a new batch.
+// PromoBatchInput is a new batch. With Codes present (even empty) the batch
+// holds exactly the partner's codes that pass and Count is ignored; without
+// it arena generates Count codes.
 type PromoBatchInput struct {
-	Name        string     `json:"name"`
-	DiscountPct int        `json:"discount_pct"`
-	Count       int        `json:"count"`
-	ValidFrom   *time.Time `json:"valid_from"`
-	ValidUntil  *time.Time `json:"valid_until"`
+	Name                       string     `json:"name"`
+	DiscountPct                int        `json:"discount_pct"`
+	Count                      int        `json:"count"`
+	ValidFrom                  *time.Time `json:"valid_from"`
+	ValidUntil                 *time.Time `json:"valid_until"`
+	Codes                      []string   `json:"codes"`
+	MinOrderAfterDiscountMinor *int64     `json:"min_order_after_discount_minor"`
 }
 
 // PromoBatch is a batch with its code counts.
 type PromoBatch struct {
-	ID              uuid.UUID  `json:"id"`
-	Name            string     `json:"name"`
-	DiscountPct     int        `json:"discount_pct"`
-	CodeCount       int        `json:"code_count"`
-	ValidFrom       *time.Time `json:"valid_from"`
-	ValidUntil      *time.Time `json:"valid_until"`
-	Status          string     `json:"status"`
-	EffectiveStatus string     `json:"effective_status"`
-	UsedCount       int        `json:"used_count"`
-	ReservedCount   int        `json:"reserved_count"`
-	UnusedCount     int        `json:"unused_count"`
-	CreatedAt       time.Time  `json:"created_at"`
-	DeactivatedAt   *time.Time `json:"deactivated_at"`
+	ID                         uuid.UUID  `json:"id"`
+	Name                       string     `json:"name"`
+	DiscountPct                int        `json:"discount_pct"`
+	CodeCount                  int        `json:"code_count"`
+	ValidFrom                  *time.Time `json:"valid_from"`
+	ValidUntil                 *time.Time `json:"valid_until"`
+	MinOrderAfterDiscountMinor *int64     `json:"min_order_after_discount_minor"`
+	Status                     string     `json:"status"`
+	EffectiveStatus            string     `json:"effective_status"`
+	UsedCount                  int        `json:"used_count"`
+	ReservedCount              int        `json:"reserved_count"`
+	UnusedCount                int        `json:"unused_count"`
+	CreatedAt                  time.Time  `json:"created_at"`
+	DeactivatedAt              *time.Time `json:"deactivated_at"`
 }
 
 // PromoCodeLine is one code of a batch as the CSV prints it.
@@ -113,7 +166,7 @@ type PromoCodeLine struct {
 	UsedAt      *time.Time
 }
 
-func promoBatchInvalid(field, msg string) error {
+func promoBatchInvalid(field, msg string) *Error {
 	e := invalid("shop.promo_batch_invalid", msg)
 	e.Details = map[string]any{"field": field}
 	return e
@@ -127,8 +180,12 @@ func validatePromoBatch(in *PromoBatchInput, now time.Time) error {
 	if in.DiscountPct < 1 || in.DiscountPct > 100 {
 		return promoBatchInvalid("discount_pct", "discount_pct must be between 1 and 100")
 	}
-	if in.Count < 1 || in.Count > MaxPromoBatchCodes {
+	if in.Codes == nil && (in.Count < 1 || in.Count > MaxPromoBatchCodes) {
 		return promoBatchInvalid("count", fmt.Sprintf("count must be between 1 and %d", MaxPromoBatchCodes))
+	}
+	if m := in.MinOrderAfterDiscountMinor; m != nil && (*m < 1 || *m > MaxPromoMinOrderMinor) {
+		return promoBatchInvalid("min_order_after_discount_minor", fmt.Sprintf(
+			"min_order_after_discount_minor must be between 1 and %d minor units, or null for no threshold", MaxPromoMinOrderMinor))
 	}
 	if in.ValidUntil != nil {
 		if !in.ValidUntil.After(now) {
@@ -160,6 +217,60 @@ func NormalizePromoCode(raw string) string {
 		return ""
 	}
 	return s
+}
+
+// preparePromoCodes normalizes a partner's own list: every entry through
+// NormalizePromoCode (the column's CHECK ^[A-Z0-9]{8,32}$), a repeat of an
+// earlier entry dropped. It answers the codes taken, in list order, and the
+// entries dropped with their reason. The list length is bounded before
+// anything is allocated, and the number taken must be 1..MaxPromoBatchCodes.
+func preparePromoCodes(raw []string) ([]string, []RejectedPromoCode, error) {
+	if len(raw) > MaxPromoBatchRawCodes {
+		return nil, nil, promoBatchInvalid("codes", fmt.Sprintf("codes may list at most %d entries", MaxPromoBatchRawCodes))
+	}
+	accepted := make([]string, 0, len(raw))
+	rejected := []RejectedPromoCode{}
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		code := NormalizePromoCode(entry)
+		if code == "" {
+			rejected = append(rejected, RejectedPromoCode{Code: promoEcho(entry), Reason: PromoCodeRejectFormat})
+			continue
+		}
+		if _, dup := seen[code]; dup {
+			rejected = append(rejected, RejectedPromoCode{Code: code, Reason: PromoCodeRejectDuplicate})
+			continue
+		}
+		seen[code] = struct{}{}
+		accepted = append(accepted, code)
+	}
+	if len(accepted) < 1 || len(accepted) > MaxPromoBatchCodes {
+		e := promoBatchInvalid("codes", fmt.Sprintf(
+			"codes must hold between 1 and %d valid distinct codes of 8 to 32 Latin letters and digits", MaxPromoBatchCodes))
+		e.Details["accepted_count"] = len(accepted)
+		e.Details["rejected_count"] = len(rejected)
+		return nil, nil, e
+	}
+	return accepted, rejected, nil
+}
+
+// promoEcho is a rejected entry as it is echoed back: trimmed, at most
+// promoRejectedEcho characters, valid UTF-8.
+func promoEcho(entry string) string {
+	entry = strings.ToValidUTF8(strings.TrimSpace(entry), "")
+	if utf8.RuneCountInString(entry) <= promoRejectedEcho {
+		return entry
+	}
+	return string([]rune(entry)[:promoRejectedEcho])
+}
+
+// errPromoCodesTaken refuses a partner's list holding codes the organization
+// already has (409); nothing is written.
+func errPromoCodesTaken(codes []string) error {
+	e := newErr(http.StatusConflict, "shop.promo_codes_conflict",
+		"some of these codes already exist in this organization; remove the codes listed in details.codes and try again")
+	e.Details = map[string]any{"codes": codes, "count": len(codes)}
+	return e
 }
 
 // newPromoCodes draws n distinct codes from crypto/rand. n is bounded by
@@ -208,7 +319,7 @@ var (
 	promoCodeReservedSQL = `(o.id IS NOT NULL AND ` + fmt.Sprintf(promoHolderLive, "o") + `)`
 
 	promoBatchColumns = `b.id, b.name, b.discount_pct, b.code_count, b.valid_from, b.valid_until, b.status,
-    b.created_at, b.deactivated_at,
+    b.created_at, b.deactivated_at, b.min_order_after_discount_minor,
     count(c.id) FILTER (WHERE ` + promoCodeUsedSQL + `)::int,
     count(c.id) FILTER (WHERE NOT ` + promoCodeUsedSQL + ` AND ` + promoCodeReservedSQL + `)::int,
     now()`
@@ -224,7 +335,7 @@ func scanPromoBatch(row pgx.Row) (PromoBatch, time.Time, error) {
 	var count int32
 	var now time.Time
 	err := row.Scan(&b.ID, &b.Name, &pct, &count, &b.ValidFrom, &b.ValidUntil, &b.Status,
-		&b.CreatedAt, &b.DeactivatedAt, &b.UsedCount, &b.ReservedCount, &now)
+		&b.CreatedAt, &b.DeactivatedAt, &b.MinOrderAfterDiscountMinor, &b.UsedCount, &b.ReservedCount, &now)
 	if err != nil {
 		return PromoBatch{}, time.Time{}, err
 	}
@@ -264,18 +375,31 @@ func errPromoBatchLimit(batches, codes int) error {
 	return e
 }
 
-// CreatePromoBatch writes a batch and its codes in one transaction.
-// createdBy is the acting person, nil for an API key.
-func (s *Service) CreatePromoBatch(ctx context.Context, orgID uuid.UUID, createdBy *uuid.UUID, in PromoBatchInput) (PromoBatch, error) {
-	if err := s.ready(); err != nil {
-		return PromoBatch{}, err
-	}
+// CreatePromoBatch writes a batch and its codes in one transaction: a
+// partner's own list when in.Codes is present (nothing generated, a code the
+// organization already has refuses the whole batch with 409), Count
+// generated codes otherwise. createdBy is the acting person, nil for an API
+// key. The input is checked before the database is touched.
+func (s *Service) CreatePromoBatch(ctx context.Context, orgID uuid.UUID, createdBy *uuid.UUID, in PromoBatchInput) (PromoBatchCreated, error) {
 	if err := validatePromoBatch(&in, time.Now()); err != nil {
-		return PromoBatch{}, err
+		return PromoBatchCreated{}, err
+	}
+	supplied := in.Codes != nil
+	accepted, rejected := []string{}, []RejectedPromoCode{}
+	if supplied {
+		var err error
+		if accepted, rejected, err = preparePromoCodes(in.Codes); err != nil {
+			return PromoBatchCreated{}, err
+		}
+		in.Count = len(accepted)
+	}
+	if err := s.ready(); err != nil {
+		return PromoBatchCreated{}, err
 	}
 	var id uuid.UUID
 	err := s.inTx(ctx, func(tx pgx.Tx, _ *gen.Queries) error {
-		// One writer per organization, so the caps cannot be raced.
+		// One writer per organization, so the caps cannot be raced and two
+		// lists of one organization cannot both pass the conflict check.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('arena.shop.promo_batches:' || $1::text, 0))`, orgID); err != nil {
 			return err
 		}
@@ -288,12 +412,26 @@ WHERE org_id = $1 AND status = 'active' AND (valid_until IS NULL OR valid_until 
 		if batches+1 > MaxActivePromoBatches || codes+in.Count > MaxActivePromoCodes {
 			return errPromoBatchLimit(batches, codes)
 		}
+		if supplied {
+			taken, err := takenPromoCodesTx(ctx, tx, orgID, accepted)
+			if err != nil {
+				return err
+			}
+			if len(taken) > 0 {
+				return errPromoCodesTaken(taken)
+			}
+		}
 		if err := tx.QueryRow(ctx, `
-INSERT INTO shop_promo_batches (org_id, name, discount_pct, code_count, valid_from, valid_until, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+INSERT INTO shop_promo_batches (org_id, name, discount_pct, code_count, valid_from, valid_until, created_by,
+                                min_order_after_discount_minor)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
 			orgID, in.Name, int16(in.DiscountPct), int32(in.Count), in.ValidFrom, in.ValidUntil, createdBy, //nolint:gosec // validated ranges
+			in.MinOrderAfterDiscountMinor,
 		).Scan(&id); err != nil {
 			return err
+		}
+		if supplied {
+			return insertSuppliedPromoCodesTx(ctx, tx, id, orgID, accepted)
 		}
 		missing := in.Count
 		for attempt := 0; missing > 0; attempt++ {
@@ -316,9 +454,70 @@ ON CONFLICT (org_id, code) DO NOTHING`, id, orgID, codes)
 		return nil
 	})
 	if err != nil {
-		return PromoBatch{}, err
+		return PromoBatchCreated{}, err
 	}
-	return s.GetPromoBatch(ctx, orgID, id)
+	b, err := s.GetPromoBatch(ctx, orgID, id)
+	if err != nil {
+		return PromoBatchCreated{}, err
+	}
+	return PromoBatchCreated{PromoBatch: b, AcceptedCodes: accepted, RejectedCodes: rejected}, nil
+}
+
+// takenPromoCodesTx answers which of codes the organization already has, in
+// code order.
+func takenPromoCodesTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, codes []string) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+SELECT code FROM shop_promo_codes WHERE org_id = $1 AND code = ANY($2::text[]) ORDER BY code`, orgID, codes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	taken := []string{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		taken = append(taken, c)
+	}
+	return taken, rows.Err()
+}
+
+// insertSuppliedPromoCodesTx writes a partner's codes. The conflict check ran
+// under the organization's lock, so every row must land; one that does not
+// (the UNIQUE (org_id, code) index said no) still refuses the whole batch
+// with 409 and rolls back.
+func insertSuppliedPromoCodesTx(ctx context.Context, tx pgx.Tx, batchID, orgID uuid.UUID, codes []string) error {
+	tag, err := tx.Exec(ctx, `
+INSERT INTO shop_promo_codes (batch_id, org_id, code)
+SELECT $1, $2, c FROM unnest($3::text[]) AS c
+ON CONFLICT (org_id, code) DO NOTHING`, batchID, orgID, codes)
+	if err != nil {
+		return err
+	}
+	if int(tag.RowsAffected()) == len(codes) {
+		return nil
+	}
+	var taken []string
+	rows, err := tx.Query(ctx, `
+SELECT c FROM unnest($3::text[]) AS c
+WHERE NOT EXISTS (SELECT 1 FROM shop_promo_codes p WHERE p.org_id = $2 AND p.code = c AND p.batch_id = $1)
+ORDER BY c`, batchID, orgID, codes)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return err
+		}
+		taken = append(taken, c)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return errPromoCodesTaken(taken)
 }
 
 // GetPromoBatch reads one batch of the organization with its counts.
@@ -436,11 +635,14 @@ SELECT EXISTS (
 	return active
 }
 
-// batchPromo is a batch code accepted for a cart.
+// batchPromo is a batch code judged for a cart. MinAfter is the batch's loss
+// guard (nil: none); it is set on a promo.below_minimum refusal too, so the
+// answer can name the threshold.
 type batchPromo struct {
 	CodeID   uuid.UUID
 	Pct      int64
 	Discount int64
+	MinAfter *int64
 }
 
 // checkBatchPromoTx judges a typed code as a batch code on the checkout's
@@ -462,11 +664,12 @@ func checkBatchPromoTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, raw stri
 	err := tx.QueryRow(ctx, `
 SELECT c.id, b.discount_pct,
        b.status = 'active' AND (b.valid_from IS NULL OR b.valid_from <= now())
-                           AND (b.valid_until IS NULL OR b.valid_until > now())
+                           AND (b.valid_until IS NULL OR b.valid_until > now()),
+       b.min_order_after_discount_minor
 FROM shop_promo_codes c
 JOIN shop_promo_batches b ON b.id = c.batch_id
 WHERE c.org_id = $1 AND c.code = $2
-FOR UPDATE OF c`, orgID, code).Scan(&p.CodeID, &pct, &applies)
+FOR UPDATE OF c`, orgID, code).Scan(&p.CodeID, &pct, &applies, &p.MinAfter)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return batchPromo{}, "promo.not_applicable", nil
 	}
@@ -491,8 +694,36 @@ WHERE c.id = $1`, p.CodeID).Scan(&used, &reservedLive); err != nil {
 		return batchPromo{}, PromoCodeInUse, nil
 	}
 	p.Pct = int64(pct)
-	p.Discount = promoDiscount(subtotal, p.Pct)
+	discount, refusal := batchPromoDiscount(subtotal, p.Pct, p.MinAfter)
+	if refusal != "" {
+		return batchPromo{MinAfter: p.MinAfter}, refusal, nil
+	}
+	p.Discount = discount
 	return p, "", nil
+}
+
+// batchPromoDiscount is the discount of a batch code on a goods subtotal
+// (already at the price the buyer pays now, a running sale's price
+// included) and the loss guard: when the goods would cost less than minAfter
+// after the discount, the code does not apply (promo.below_minimum). A
+// subtotal exactly at the threshold passes.
+func batchPromoDiscount(subtotal, pct int64, minAfter *int64) (int64, string) {
+	discount := promoDiscount(subtotal, pct)
+	if minAfter != nil && subtotal-discount < *minAfter {
+		return 0, PromoCodeBelowMinimum
+	}
+	return discount, ""
+}
+
+// promoBelowMinimum is the buyer's 422 for an order under a batch's loss
+// guard; the code stays free.
+func promoBelowMinimum(minAfter *int64) *Error {
+	e := newErr(http.StatusUnprocessableEntity, PromoCodeBelowMinimum,
+		"This promo code applies only to a larger order: after the discount the goods must still cost at least the minimum shown. Add items or remove the code.")
+	if minAfter != nil {
+		e.Details = map[string]any{"min_order_after_discount_minor": *minAfter}
+	}
+	return e
 }
 
 // promoDiscount is pct of the goods subtotal, rounded down (the rule of the
