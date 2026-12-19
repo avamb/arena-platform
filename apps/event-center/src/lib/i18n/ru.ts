@@ -4812,6 +4812,9 @@ export const ru: Record<MessageKey, string> = {
   "sub.plan.termsHint": "Составьте их с юристом. Изменение создаёт новую версию для новых подписчиков.",
   "sub.plan.variants": "Товары на выбор",
   "sub.plan.noProducts": "Сначала добавьте товары в магазин.",
+  "shop.sellable.outOfStock": "Нет в наличии",
+  "shop.sellable.archived": "В архиве",
+  "shop.sellable.empty": "Выбирать пока не из чего: можно предлагать только активные товары, которые есть в наличии.",
   "sub.plan.gift": "Подарок в первый месяц",
   "sub.plan.noGift": "Без подарка",
 };

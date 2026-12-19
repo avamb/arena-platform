@@ -4754,6 +4754,9 @@ export const uk: Record<MessageKey, string> = {
   "sub.plan.termsHint": "Складіть їх з юристом. Зміна створює нову версію для нових підписників.",
   "sub.plan.variants": "Товари на вибір",
   "sub.plan.noProducts": "Спочатку додайте товари в магазин.",
+  "shop.sellable.outOfStock": "Немає в наявності",
+  "shop.sellable.archived": "В архіві",
+  "shop.sellable.empty": "Обирати поки нема з чого: можна пропонувати лише активні товари, які є в наявності.",
   "sub.plan.gift": "Подарунок у перший місяць",
   "sub.plan.noGift": "Без подарунка",
 };

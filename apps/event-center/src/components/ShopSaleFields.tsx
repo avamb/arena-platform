@@ -10,6 +10,7 @@ import { useI18n, type MessageKey } from "@/lib/i18n";
 import { checkPosterFile, POSTER_ACCEPT } from "@/lib/posters";
 import { instantToWall } from "@/lib/saleTimes";
 import { moneyInput } from "@/lib/shop";
+import { sellableVariants, sellableProducts, type SellableReason } from "@/lib/shopSellable";
 import { saleWall, type SaleDraft } from "@/lib/shopSales";
 
 interface Props {
@@ -36,7 +37,16 @@ export function ShopSaleFields({ orgId, draft, onChange, products, status, curre
   const fixed = draft.kind === "fixed_price";
   const onlyEnd = status === "ended";
   const startLocked = status === "active" || onlyEnd;
-  const matches = products.filter((p) => p.title.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale)));
+  const needle = search.trim().toLocaleLowerCase(locale);
+  const chosenVariants = Object.keys(draft.prices);
+  const offeredVariants = sellableVariants(products, chosenVariants);
+  const offeredProducts = sellableProducts(products, draft.products);
+  const reasons = new Map<string, SellableReason | null>(offeredVariants.map((v) => [v.id, v.reason]));
+  const offered = fixed
+    ? products.map((product) => ({ product, reason: null as SellableReason | null })).filter((o) => o.product.variants.some((v) => reasons.has(v.id)))
+    : offeredProducts;
+  const matches = offered.filter((o) => o.product.title.toLocaleLowerCase(locale).includes(needle));
+  const reasonText = (r: SellableReason | null | undefined) => (r ? ` (${t(r === "archived" ? "shop.sellable.archived" : "shop.sellable.outOfStock")})` : "");
   const productIds = new Set(products.map((p) => p.id));
   const variantIds = new Set(products.flatMap((p) => p.variants.map((v) => v.id)));
   const retiredProducts = draft.products.filter((id) => !productIds.has(id));
@@ -90,18 +100,18 @@ export function ShopSaleFields({ orgId, draft, onChange, products, status, curre
           <fieldset>
             <legend>{t("shop.sale.selected")}</legend>
             <TextField label={t("shop.products.search")} type="search" value={search} onChange={setSearch} />
-            {matches.map((p) => (
+            {matches.map(({ product: p, reason }) => (
               <div key={p.id} className="mat-block">
                 {fixed ? (
                   <>
                     <strong>{p.title}</strong>
-                    {p.variants.map((v) => {
+                    {p.variants.filter((v) => reasons.has(v.id)).map((v) => {
                       const price = draft.prices[v.id];
                       return (
                         <div key={v.id}>
                           <label>
                             <input type="checkbox" checked={price !== undefined} onChange={(e) => choosePrice(v.id, e.target.checked ? { product: p.id, value: moneyInput(v.price_minor, currency) } : undefined)} />
-                            {v.title || p.title} · {formatMoney(v.price_minor, currency, locale)}
+                            {v.title || p.title} · {formatMoney(v.price_minor, currency, locale)}{reasonText(reasons.get(v.id))}
                           </label>
                           {price && <TextField label={t("shop.sale.fixedFor", { name: v.title || p.title })} value={price.value} inputMode="decimal" onChange={(value) => choosePrice(v.id, { product: p.id, value })} />}
                         </div>
@@ -111,12 +121,12 @@ export function ShopSaleFields({ orgId, draft, onChange, products, status, curre
                 ) : (
                   <label>
                     <input type="checkbox" checked={draft.products.includes(p.id)} onChange={(e) => chooseProduct(p.id, e.target.checked)} />
-                    {p.title}
+                    {p.title}{reasonText(reason)}
                   </label>
                 )}
               </div>
             ))}
-            {matches.length === 0 && <p>{t("shop.products.emptySearch")}</p>}
+            {matches.length === 0 && <p data-testid="shop-sale-no-products">{t(offered.length === 0 && needle === "" ? "shop.sellable.empty" : "shop.products.emptySearch")}</p>}
             {(fixed ? retiredVariants : retiredProducts).map((id) => (
               <label key={id}>
                 <input type="checkbox" checked onChange={() => fixed ? choosePrice(id) : chooseProduct(id, false)} />

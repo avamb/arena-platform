@@ -4812,6 +4812,9 @@ export const es: Record<MessageKey, string> = {
   "sub.plan.termsHint": "Redáctalas con un abogado. Un cambio crea una versión nueva para nuevos suscriptores.",
   "sub.plan.variants": "Productos a elegir",
   "sub.plan.noProducts": "Primero añade productos a la tienda.",
+  "shop.sellable.outOfStock": "Sin existencias",
+  "shop.sellable.archived": "Archivado",
+  "shop.sellable.empty": "No hay productos para elegir: solo se pueden ofrecer productos activos con existencias.",
   "sub.plan.gift": "Regalo el primer mes",
   "sub.plan.noGift": "Sin regalo",
 };
