@@ -314,6 +314,16 @@ export function downloadGuestListXlsx(orgId: string, sessionId: string, locale: 
   });
 }
 
+export function downloadSessionSalesXlsx(orgId: string, sessionId: string, locale: string): Promise<DownloadedFile> {
+  return download({
+    route: API.sessionSalesXlsx,
+    params: { org_id: orgId, session_id: sessionId },
+    query: { locale },
+    accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    fallbackName: "sales.xlsx",
+  });
+}
+
 /** The guest list of every session of an event as one Excel workbook (a Session column first). */
 export function downloadEventGuestListXlsx(orgId: string, eventId: string, locale: string): Promise<DownloadedFile> {
   return download({
