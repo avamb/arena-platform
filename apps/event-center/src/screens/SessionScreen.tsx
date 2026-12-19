@@ -5,6 +5,7 @@ import {
   downloadCsv,
   downloadGuestListXlsx,
   downloadSampleTicket,
+  downloadSessionSalesXlsx,
   fetchSessionSummary,
   listSessions,
   listTiers,
@@ -137,6 +138,8 @@ export function SessionScreen() {
 
   const item = sessions.data?.sessions.find((s) => s.id === sessionId);
   const head = summary.data?.session;
+  const places = summary.data?.places;
+  const soldUpstream = (places?.seats.sold_upstream ?? 0) + (places?.ga.sold_upstream ?? 0);
   const tz = head?.venue_timezone ?? null;
   const startAt = head?.start_at ?? item?.start_at ?? null;
   // Spec 63, L-3: a partner box office sells this date. The platform has no sales, guests, orders or categories to show.
@@ -194,6 +197,11 @@ export function SessionScreen() {
               label="session.csvSales"
               testId="csv-session-sales"
               fetchFile={() => downloadCsv(orgId, "sessionSales", sessionId, locale)}
+            />
+            <DownloadButton
+              label="session.xlsxSales"
+              testId="xlsx-session-sales"
+              fetchFile={() => downloadSessionSalesXlsx(orgId, sessionId, locale)}
             />
             <DownloadButton
               label="session.csvSummary"
@@ -284,6 +292,9 @@ export function SessionScreen() {
             entered={summary.data.entered}
             invitations={summary.data.complimentary.tickets}
           />
+          {soldUpstream > 0 && (
+            <p>{t("session.soldUpstream", { count: formatNumber(soldUpstream, locale) })}</p>
+          )}
           <p>
             {t("session.tickets", {
               active: formatNumber(summary.data.tickets.active, locale),

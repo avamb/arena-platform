@@ -1,14 +1,14 @@
-// Package hexport serves the organizer's CSV exports (EC-07, spec
+// Package hexport serves the organizer's spreadsheet exports (EC-07, spec
 // 08_architecture/35_telegram_event_center_full_ru.md §5.8):
 //
 //	GET /v1/organizations/{org_id}/sessions/{session_id}/sales.csv          (order.read + session.read)
+//	GET /v1/organizations/{org_id}/sessions/{session_id}/sales.xlsx         (order.read + session.read)
 //	GET /v1/organizations/{org_id}/events/{event_id}/sales.csv              (order.read + session.read)
 //	GET /v1/organizations/{org_id}/sessions/{session_id}/summary.csv        (order.read + session.read)
 //	GET /v1/organizations/{org_id}/promo-codes/{promo_code_id}/redemptions.csv (promo.read)
 //
-// Every file is written through csvexport (the only CSV writer of the
-// platform) and STREAMED: rows are read in keyset batches and flushed to the
-// response as they go, the handler never holds the file. Before the first
+// CSV files use csvexport. Large CSV exports read keyset batches and flush
+// them to the response as they go. Before the first
 // byte the rows are counted; a file over MaxRows is refused with 413
 // `export.too_many_rows` — a spreadsheet of that size is not what an
 // organizer opens on a phone, and the cap keeps one request from reading a

@@ -14,11 +14,12 @@
  * Mock data: NONE. Pure helpers are exported for sessionOverview.test.ts.
  */
 import { createRoute, Link, useParams } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type ReactNode } from "react";
 import { Route as RootRoute } from "./__root";
 import { ApiError, authedFetch } from "@/lib/api/client";
 import { formatDateTime, formatMoneyMinor } from "@/lib/admin/supportConsole";
+import { downloadBlob } from "@/lib/downloadBlob";
 
 export const Route = createRoute({
   getParentRoute: () => RootRoute,
@@ -248,6 +249,16 @@ export function SessionOverviewScreen({
   };
 
   const data = summaryQuery.data;
+  const salesDownload = useMutation({
+    mutationFn: async (format: "csv" | "xlsx") => {
+      const blob = await authedFetch<Blob>({
+        method: "GET",
+        path: `/v1/organizations/${orgId}/sessions/${sessionId}/sales.${format}`,
+        responseType: "blob",
+      });
+      downloadBlob(blob, `sales_${sessionId}.${format}`);
+    },
+  });
 
   return (
     <div style={pageStyle} data-testid="session-overview">
@@ -292,10 +303,23 @@ export function SessionOverviewScreen({
           <button type="button" onClick={refresh} style={buttonStyle} data-testid="session-overview-refresh">
             Reload
           </button>
+          {data && (
+            <>
+              <button type="button" style={buttonStyle} disabled={salesDownload.isPending} onClick={() => salesDownload.mutate("csv")}>
+                Download sales CSV
+              </button>
+              <button type="button" style={buttonStyle} disabled={salesDownload.isPending} onClick={() => salesDownload.mutate("xlsx")}>
+                Download sales XLSX
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {summaryQuery.isLoading ? <p style={mutedStyle}>Loading…</p> : null}
+      {salesDownload.error && (
+        <p role="alert" style={errorStyle}>Sales download failed. {salesDownload.error.message}</p>
+      )}
       {summaryQuery.error ? (
         <div style={errorStyle} data-testid="session-overview-error">
           We did not load the session: {summaryQuery.error.message}
