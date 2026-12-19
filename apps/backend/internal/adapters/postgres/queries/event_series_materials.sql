@@ -1,4 +1,4 @@
--- event_series_materials.sql — photos and video links of a tour (migration 0253).
+-- event_series_materials.sql — photos and video links of a tour (migration 0255).
 -- Wrappers are hand-maintained in gen/event_series_materials.sql.go.
 --
 -- Both tables cap their rows with position CHECK + UNIQUE (series_id, position)

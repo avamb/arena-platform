@@ -11,7 +11,7 @@ import (
 
 const (
 	migrationFile       = "0153_event_materials.sql"
-	seriesMigrationFile = "0253_event_series_materials.sql"
+	seriesMigrationFile = "0255_event_series_materials.sql"
 )
 
 // upSQL returns the Up section of migration 0153 from the embedded FS.
@@ -136,9 +136,9 @@ func TestAllowlistsMatchMigration0153(t *testing.T) {
 	}
 }
 
-// TestSeriesLimitsMatchMigration0253 keeps the tour photo and video limits,
-// texts and provider list equal to the schema of migration 0253.
-func TestSeriesLimitsMatchMigration0253(t *testing.T) {
+// TestSeriesLimitsMatchMigration0255 keeps the tour photo and video limits,
+// texts and provider list equal to the schema of migration 0255.
+func TestSeriesLimitsMatchMigration0255(t *testing.T) {
 	up := upSQLOf(t, seriesMigrationFile)
 	for _, c := range []struct {
 		table string

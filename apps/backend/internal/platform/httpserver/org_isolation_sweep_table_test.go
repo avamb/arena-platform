@@ -515,7 +515,7 @@ var orgIsolationAuditedSafe = map[string]string{
 	"GET /v1/organizations/{org_id}/series/{series_id}":    "series",
 	"PATCH /v1/organizations/{org_id}/series/{series_id}":  "series",
 	"DELETE /v1/organizations/{org_id}/series/{series_id}": "series",
-	// hcatalog tour photos and videos (migration 0253, series_materials.go):
+	// hcatalog tour photos and videos (migration 0255, series_materials.go):
 	// seriesMaterialsPrep loads GetEventSeries(series, path org) first (404
 	// series.not_found), and every child query is keyed by the series id.
 	// TestSeriesMaterials_GatesAndOrganizationBoundary drives a foreign tour.

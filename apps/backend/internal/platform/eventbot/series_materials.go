@@ -1,7 +1,7 @@
 package eventbot
 
 // series_materials.go - the photos and videos of a TOUR (event_series,
-// migration 0253) in the bot. The tour screen of an event that is in a tour
+// migration 0255) in the bot. The tour screen of an event that is in a tour
 // (series.go) has the button "sr:m:<event>"; it opens the Materials screens
 // (materials.go) in the tour scope: a menu of two parts, photos (owner type
 // event_series, up to 30) and video links (up to 10), then the same list,

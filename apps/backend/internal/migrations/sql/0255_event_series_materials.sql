@@ -1,4 +1,4 @@
--- 0253_event_series_materials.sql — photos and video links of a tour
+-- 0255_event_series_materials.sql — photos and video links of a tour
 -- (event_series, migration 0222), the same model as the gallery and the
 -- videos of an event (migration 0153, task 1-2a):
 --

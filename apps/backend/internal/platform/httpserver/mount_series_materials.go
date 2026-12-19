@@ -7,7 +7,7 @@ import (
 )
 
 // mountSeriesMaterialRoutes mounts the photos and the video links of a tour
-// (event_series, migration 0253). Reads need event.read, writes event.update
+// (event_series, migration 0255). Reads need event.read, writes event.update
 // (tours have no permission of their own); the handlers check the tour
 // against the path organization.
 func (s *Server) mountSeriesMaterialRoutes(r chi.Router) {

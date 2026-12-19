@@ -2,7 +2,7 @@
 
 package httpserver
 
-// series_materials_integration_test.go — migration 0253: the photos
+// series_materials_integration_test.go — migration 0255: the photos
 // (.../series/{series_id}/photos) and the video links (.../videos) of a tour,
 // and their public side in the tour feed. Every request goes through the REAL
 // router, so the permission gate, the organization binding, the tour check and

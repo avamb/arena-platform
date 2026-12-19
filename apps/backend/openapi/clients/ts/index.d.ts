@@ -16618,7 +16618,7 @@ export interface paths {
         put?: never;
         /**
          * Generate a batch of promo codes for goods
-         * @description Generates up to 5000 one-time codes of 12 random characters. A buyer types a code in the shop checkout's `promo_code` field. Requires shop.manage and the connected shop module.
+         * @description Generates up to 5000 one-time codes of 12 random characters, or takes the partner's own `codes` list instead, with an optional loss guard `min_order_after_discount_minor`. A buyer types a code in the shop checkout's `promo_code` field. Requires shop.manage and the connected shop module.
          */
         post: operations["createShopPromoBatch"];
         delete?: never;
@@ -47024,6 +47024,13 @@ export interface components {
              * @description First instant the codes no longer apply; null or absent means no end. It must be in the future and after `valid_from`.
              */
             valid_until?: string | null;
+            /** @description The partner's own codes instead of generated ones. When present arena generates nothing and the value of `count` is ignored (send any number from 1 to 5000, for example the list length). Each entry is upper-cased with spaces and dashes removed and must then be 8 to 32 Latin letters and digits; a malformed entry or a repeat is dropped and listed in `rejected_codes` of the answer. Between 1 and 5000 distinct valid codes must remain. A code the organization already has in any batch refuses the whole batch with 409 `shop.promo_codes_conflict` and nothing is created. */
+            codes?: string[];
+            /**
+             * Format: int64
+             * @description Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the discount is taken from the price the buyer pays now (a running sale included) and the delivery fee is not counted. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
+             */
+            min_order_after_discount_minor?: number | null;
         };
         /** @description A batch of one-time promo codes for goods with its code counts. A code is reserved while an order waiting for payment holds it, free again when that order expires or is cancelled unpaid, and used once the order is paid. A refund does not give a code back. */
         ShopPromoBatch: {
@@ -47054,6 +47061,11 @@ export interface components {
              * @description First instant the codes no longer apply, or null.
              */
             valid_until: string | null;
+            /**
+             * Format: int64
+             * @description Smallest goods subtotal in minor units an order may have after the code's discount, or null for no threshold.
+             */
+            min_order_after_discount_minor: number | null;
             /** @description Stored status, `active` or `deactivated`. */
             status: string;
             /** @description Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`. */
@@ -47083,6 +47095,20 @@ export interface components {
              * @description When the batch was deactivated, or null.
              */
             deactivated_at: string | null;
+        };
+        /** @description An entry of the partner's own code list that was not taken. */
+        ShopPromoBatchRejectedCode: {
+            /** @description The entry, normalized for a repeat, as given (trimmed, at most 64 characters) for a malformed one. */
+            code: string;
+            /** @description Why it was dropped, `format` (not 8 to 32 Latin letters and digits after removing spaces and dashes) or `duplicate` (the same code appears earlier in the list). */
+            reason: string;
+        };
+        /** @description The created batch with the result of the partner's own code list. Both lists are empty for a generated batch; its codes are in the CSV download. */
+        ShopPromoBatchCreated: components["schemas"]["ShopPromoBatch"] & {
+            /** @description The partner's codes the batch holds, in their stored form (upper case, no spaces or dashes), in list order. */
+            accepted_codes: string[];
+            /** @description The entries that were dropped, with the reason. */
+            rejected_codes: components["schemas"]["ShopPromoBatchRejectedCode"][];
         };
         /** @description The organization's promo code batches, newest first. */
         ShopPromoBatchList: {
@@ -103912,13 +103938,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The created batch. */
+            /** @description The created batch with `accepted_codes` and `rejected_codes`. */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ShopPromoBatch"];
+                    "application/json": components["schemas"]["ShopPromoBatchCreated"];
                 };
             };
             /** @description Check the request body (shop.invalid_body). */
@@ -103957,7 +103983,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Check the batch field named in details.field (shop.promo_batch_invalid), or the organization reached its cap of 20 active batches or 20000 codes in active batches (shop.promo_batch_limit, details.max_batches and details.max_codes); turn an old batch off first. */
+            /** @description Some of the partner's codes already exist in this organization (shop.promo_codes_conflict); details.codes lists them and details.count counts them. Nothing was created: remove those codes and send the list again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the batch field named in details.field (shop.promo_batch_invalid): `codes` when fewer than 1 or more than 5000 valid distinct codes remain, `min_order_after_discount_minor` when the threshold is not between 1 and 100000000000. Or the organization reached its cap of 20 active batches or 20000 codes in active batches (shop.promo_batch_limit, details.max_batches and details.max_codes); turn an old batch off first. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -106184,7 +106219,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`). */
+            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`, or `promo.below_minimum` when the goods would cost less than the batch's `min_order_after_discount_minor` after the discount, named in details). */
             422: {
                 headers: {
                     [name: string]: unknown;

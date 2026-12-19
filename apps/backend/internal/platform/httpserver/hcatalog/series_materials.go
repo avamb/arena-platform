@@ -1,5 +1,5 @@
 // series_materials.go implements the photos and video links of a tour
-// (event_series, migration 0253), the model of an event's gallery and videos
+// (event_series, migration 0255), the model of an event's gallery and videos
 // (event_materials.go, task 1-2a).
 //
 // Endpoints (the tour must belong to the path organization, else 404

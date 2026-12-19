@@ -1,7 +1,7 @@
 // Hand-maintained typed query wrapper; follows sqlc output conventions.
 // source: event_series_materials.sql
 //
-// Photos and video links of a tour (event_series, migration 0253), the model
+// Photos and video links of a tour (event_series, migration 0255), the model
 // of the event gallery and videos (event_materials_gallery.sql.go). Both
 // tables cap their rows by position (CHECK + UNIQUE (series_id, position)
 // DEFERRABLE), which cannot be an ON CONFLICT arbiter: an insert picks the

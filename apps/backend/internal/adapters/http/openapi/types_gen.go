@@ -24371,6 +24371,9 @@ type ShopPromoBatch struct {
 	// Id Batch identifier.
 	Id openapi_types.UUID `json:"id"`
 
+	// MinOrderAfterDiscountMinor Smallest goods subtotal in minor units an order may have after the code's discount, or null for no threshold.
+	MinOrderAfterDiscountMinor *int64 `json:"min_order_after_discount_minor"`
+
 	// Name Batch name for the organizer.
 	Name string `json:"name"`
 
@@ -24395,11 +24398,17 @@ type ShopPromoBatch struct {
 
 // ShopPromoBatchCreate A new batch of one-time promo codes for goods. Each code takes `discount_pct` percent off the goods subtotal of one shop order (never the delivery fee, never tickets) and pays at most one order.
 type ShopPromoBatchCreate struct {
+	// Codes The partner's own codes instead of generated ones. When present arena generates nothing and the value of `count` is ignored (send any number from 1 to 5000, for example the list length). Each entry is upper-cased with spaces and dashes removed and must then be 8 to 32 Latin letters and digits; a malformed entry or a repeat is dropped and listed in `rejected_codes` of the answer. Between 1 and 5000 distinct valid codes must remain. A code the organization already has in any batch refuses the whole batch with 409 `shop.promo_codes_conflict` and nothing is created.
+	Codes *[]string `json:"codes,omitempty"`
+
 	// Count How many codes to generate.
 	Count int32 `json:"count"`
 
 	// DiscountPct Percent off the goods subtotal, rounded down in minor units.
 	DiscountPct int32 `json:"discount_pct"`
+
+	// MinOrderAfterDiscountMinor Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the discount is taken from the price the buyer pays now (a running sale included) and the delivery fee is not counted. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
+	MinOrderAfterDiscountMinor *int64 `json:"min_order_after_discount_minor"`
 
 	// Name Batch name for the organizer, 1 to 200 characters.
 	Name string `json:"name"`
@@ -24411,6 +24420,57 @@ type ShopPromoBatchCreate struct {
 	ValidUntil *time.Time `json:"valid_until"`
 }
 
+// ShopPromoBatchCreated defines model for ShopPromoBatchCreated.
+type ShopPromoBatchCreated struct {
+	// AcceptedCodes The partner's codes the batch holds, in their stored form (upper case, no spaces or dashes), in list order.
+	AcceptedCodes []string `json:"accepted_codes"`
+
+	// CodeCount How many codes the batch holds.
+	CodeCount int32 `json:"code_count"`
+
+	// CreatedAt When the batch was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// DeactivatedAt When the batch was deactivated, or null.
+	DeactivatedAt *time.Time `json:"deactivated_at"`
+
+	// DiscountPct Percent off the goods subtotal.
+	DiscountPct int32 `json:"discount_pct"`
+
+	// EffectiveStatus Status at the server time, one of `scheduled` (before `valid_from`), `active`, `ended` (from `valid_until`) or `deactivated`.
+	EffectiveStatus string `json:"effective_status"`
+
+	// Id Batch identifier.
+	Id openapi_types.UUID `json:"id"`
+
+	// MinOrderAfterDiscountMinor Smallest goods subtotal in minor units an order may have after the code's discount, or null for no threshold.
+	MinOrderAfterDiscountMinor *int64 `json:"min_order_after_discount_minor"`
+
+	// Name Batch name for the organizer.
+	Name string `json:"name"`
+
+	// RejectedCodes The entries that were dropped, with the reason.
+	RejectedCodes []ShopPromoBatchRejectedCode `json:"rejected_codes"`
+
+	// ReservedCount Codes held by an order that is waiting for its payment.
+	ReservedCount int32 `json:"reserved_count"`
+
+	// Status Stored status, `active` or `deactivated`.
+	Status string `json:"status"`
+
+	// UnusedCount Codes no order holds or used.
+	UnusedCount int32 `json:"unused_count"`
+
+	// UsedCount Codes that paid an order (paid, shipped, refunded or under review).
+	UsedCount int32 `json:"used_count"`
+
+	// ValidFrom First instant the codes apply, or null.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant the codes no longer apply, or null.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
 // ShopPromoBatchList The organization's promo code batches, newest first.
 type ShopPromoBatchList struct {
 	// Items Batches in the list.
@@ -24418,6 +24478,15 @@ type ShopPromoBatchList struct {
 
 	// ServerNow Server time used to compute each effective status and count.
 	ServerNow time.Time `json:"server_now"`
+}
+
+// ShopPromoBatchRejectedCode An entry of the partner's own code list that was not taken.
+type ShopPromoBatchRejectedCode struct {
+	// Code The entry, normalized for a repeat, as given (trimmed, at most 64 characters) for a malformed one.
+	Code string `json:"code"`
+
+	// Reason Why it was dropped, `format` (not 8 to 32 Latin letters and digits after removing spaces and dashes) or `duplicate` (the same code appears earlier in the list).
+	Reason string `json:"reason"`
 }
 
 // ShopPublicCatalog A storefront's catalog.

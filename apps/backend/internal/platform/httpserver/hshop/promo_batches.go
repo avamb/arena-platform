@@ -47,7 +47,11 @@ func (h *Handler) HandleListPromoBatches(w http.ResponseWriter, r *http.Request)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "server_now": now})
 }
 
-// HandleCreatePromoBatch serves POST .../shop/promo-batches.
+// HandleCreatePromoBatch serves POST .../shop/promo-batches: generated codes,
+// or the partner's own `codes` list, and an optional loss guard
+// `min_order_after_discount_minor`. 201 answers the batch plus
+// `accepted_codes` and `rejected_codes`; a code the organization already has
+// is 409 shop.promo_codes_conflict (details.codes) and nothing is written.
 func (h *Handler) HandleCreatePromoBatch(w http.ResponseWriter, r *http.Request) {
 	org, ok := orgID(w, r)
 	if !ok {
@@ -68,8 +72,11 @@ func (h *Handler) HandleCreatePromoBatch(w http.ResponseWriter, r *http.Request)
 		h.fail(w, r, "create promo batch", err)
 		return
 	}
+	// The audit row never carries the codes themselves: they are money.
 	h.writeAudit(r, "v1.shop.promo_batch.create", "shop_promo_batch", batch.ID.String(), org, map[string]any{
 		"discount_pct": batch.DiscountPct, "code_count": batch.CodeCount,
+		"own_codes": in.Codes != nil, "rejected_count": len(batch.RejectedCodes),
+		"min_order_after_discount_minor": batch.MinOrderAfterDiscountMinor,
 	})
 	httputil.WriteJSON(w, http.StatusCreated, batch)
 }

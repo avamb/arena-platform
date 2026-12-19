@@ -33,7 +33,7 @@ package eventbot
 // without a button that changes anything. Every call is still decided by the
 // API, so a forged press from an agent writes nothing.
 //
-// The same screens serve a TOUR (event_series, migration 0253): the tour
+// The same screens serve a TOUR (event_series, migration 0255): the tour
 // screen of an event in a tour ("sr:m:<event>", series.go) opens a menu of
 // two parts, photos (owner type event_series) and video links. The dialog then
 // carries scope "tour" and the tour's id; every call goes to

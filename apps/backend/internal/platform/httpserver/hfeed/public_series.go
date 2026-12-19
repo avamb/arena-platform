@@ -72,7 +72,7 @@ type feedSeriesResponse struct {
 	EventIDs            []string          `json:"event_ids"`
 	Summary             feedSeriesSummary `json:"summary"`
 	// Gallery is the photo URLs of the tour in display order (migration
-	// 0253); always an array, never null.
+	// 0255); always an array, never null.
 	Gallery []string `json:"gallery"`
 	// Videos is the video links of the tour in display order; always an array.
 	Videos []feedSeriesVideo `json:"videos"`

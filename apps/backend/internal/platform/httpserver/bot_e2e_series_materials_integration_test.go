@@ -3,7 +3,7 @@
 package httpserver
 
 // End-to-end proof of the photos and videos of a TOUR in the bot (migration
-// 0253) through the real router, the real bot and the stub Telegram: the
+// 0255) through the real router, the real bot and the stub Telegram: the
 // owner opens the tour screen of an event in a tour, presses "Photos & videos
 // of the tour" (sr:m:<event>), sees a menu of two parts, adds photos (the bot
 // downloads them from Telegram, stores them as event_series media objects and

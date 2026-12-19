@@ -482,6 +482,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 				if err != nil {
 					return err
 				}
+				if batchRefusal == PromoCodeBelowMinimum {
+					return promoBelowMinimum(bp.MinAfter)
+				}
 				if batchRefusal != "" {
 					return promoRefusal(batchRefusal)
 				}
