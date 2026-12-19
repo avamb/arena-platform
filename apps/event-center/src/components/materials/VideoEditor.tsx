@@ -1,5 +1,5 @@
 /**
- * Video links of an event (up to 4): add, view, remove, reorder. The API has
+ * Video links of an event (up to 4) or of a tour (owner "series", up to 10): add, view, remove, reorder. The API has
  * no PATCH for a video, so "replace" adds the new link first, then removes the
  * old one and restores the position: a rejected new link never costs the old
  * one. At the limit a link cannot be replaced in place (the add would be
@@ -9,11 +9,11 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmPressDialog } from "@/components/ConfirmPressDialog";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
-import { ActionNotice, MoveButtons, useAction } from "@/components/materials/shared";
-import { addVideo, deleteVideo, listVideos, orderVideos, type VideoItem } from "@/lib/api/materialsApi";
+import { ActionNotice, MoveButtons, useAction, type ErrorWords } from "@/components/materials/shared";
+import { addVideo, deleteVideo, listVideos, orderVideos, type MaterialsOwner, type VideoItem } from "@/lib/api/materialsApi";
 import { useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/en";
-import { LIMITS, checkHttpsUrl, moved, type UrlProblem } from "@/lib/materials";
+import { LIMITS, checkHttpsUrl, moved, videoProviderOf, type UrlProblem } from "@/lib/materials";
 
 const PROVIDER_LABEL: Record<string, string> = { youtube: "YouTube", vimeo: "Vimeo", rutube: "Rutube" };
 
@@ -24,18 +24,32 @@ export const URL_PROBLEM_KEY: Record<UrlProblem, MessageKey> = {
   invalid: "mat.url.invalid",
 };
 
-export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; eventId: string; canWrite: boolean }) {
+export function VideoEditor({
+  orgId,
+  ownerId,
+  canWrite,
+  owner = "event",
+  words,
+}: {
+  orgId: string;
+  /** The event's id, or the tour's id when owner is "series". */
+  ownerId: string;
+  canWrite: boolean;
+  owner?: MaterialsOwner;
+  /** Words for the refusals of the owner's own API (the tour's codes). */
+  words?: ErrorWords;
+}) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const queryKey = ["materials", "videos", orgId, eventId] as const;
-  const list = useQuery({ queryKey, queryFn: ({ signal }) => listVideos(orgId, eventId, signal) });
+  const queryKey = (owner === "series" ? ["materials", "series-videos", orgId, ownerId] : ["materials", "videos", orgId, ownerId]) as readonly string[];
+  const list = useQuery({ queryKey, queryFn: ({ signal }) => listVideos(orgId, ownerId, signal, owner) });
   const action = useAction();
   const [url, setUrl] = useState("");
   const [problem, setProblem] = useState<UrlProblem | null>(null);
   const [removing, setRemoving] = useState<VideoItem | null>(null);
   const [replacing, setReplacing] = useState<{ id: string; url: string } | null>(null);
   const items = list.data?.items ?? [];
-  const max = LIMITS.videos;
+  const max = owner === "series" ? LIMITS.seriesVideos : LIMITS.videos;
   const full = items.length >= max;
   const reload = () => queryClient.invalidateQueries({ queryKey });
 
@@ -48,7 +62,7 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
     setProblem(null);
     const done = await action.run(async () => {
       try {
-        await addVideo(orgId, eventId, checked.url);
+        await addVideo(orgId, ownerId, checked.url, owner);
       } finally {
         await reload();
       }
@@ -66,16 +80,16 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
     setProblem(null);
     const done = await action.run(async () => {
       try {
-        const added = await addVideo(orgId, eventId, checked.url);
+        const added = await addVideo(orgId, ownerId, checked.url, owner);
         try {
-          await deleteVideo(orgId, eventId, old.id);
+          await deleteVideo(orgId, ownerId, old.id, owner);
         } catch {
           throw new Error("replace_delete_failed");
         }
         // The new link was appended: put it where the old one was.
         const ids = items.filter((v) => v.id !== old.id).map((v) => v.id);
         ids.splice(index, 0, added.id);
-        await orderVideos(orgId, eventId, ids);
+        await orderVideos(orgId, ownerId, ids, owner);
       } finally {
         await reload();
       }
@@ -134,7 +148,7 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
                   disabled={action.busy}
                   onMove={(d) =>
                     void action.run(async () => {
-                      queryClient.setQueryData(queryKey, await orderVideos(orgId, eventId, moved(items, index, d)));
+                      queryClient.setQueryData(queryKey, await orderVideos(orgId, ownerId, moved(items, index, d), owner));
                     })
                   }
                   testId={`mat-video-${index}`}
@@ -177,6 +191,11 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
             aria-invalid={problem !== null}
             data-testid="mat-video-url"
           />
+          {url.trim() !== "" && checkHttpsUrl(url).ok && (
+            <p className="field-hint" data-testid="mat-video-preview">
+              {videoProviderOf(url) !== null ? t("mat.video.player", { provider: PROVIDER_LABEL[videoProviderOf(url) as string] }) : t("mat.video.plain")}
+            </p>
+          )}
           <div className="actions">
             <button type="button" className="btn btn-primary" disabled={action.busy} onClick={() => void add()} data-testid="mat-video-add">
               {t("mat.video.add")}
@@ -194,7 +213,7 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
           {t("mat.video.replaceFailed")}
         </p>
       ) : (
-        <ActionNotice action={action} max={max} testId="mat-videos" />
+        <ActionNotice action={action} max={max} testId="mat-videos" words={words} />
       )}
       {removing !== null && (
         <ConfirmPressDialog
@@ -205,7 +224,7 @@ export function VideoEditor({ orgId, eventId, canWrite }: { orgId: string; event
           testId="mat-video-confirm"
           onCancel={() => setRemoving(null)}
           onConfirm={async () => {
-            await deleteVideo(orgId, eventId, removing.id);
+            await deleteVideo(orgId, ownerId, removing.id, owner);
             await reload();
             setRemoving(null);
           }}

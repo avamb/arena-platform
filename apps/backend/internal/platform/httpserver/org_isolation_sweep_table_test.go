@@ -512,9 +512,22 @@ var orgIsolationAuditedSafe = map[string]string{
 	"PATCH /v1/organizations/{org_id}/promoters/{id}":               "promoters",
 	// hcatalog tours (migration 0222, series.go): every query is keyed by
 	// (series id, org id); a foreign tour is 404 series.not_found.
-	"GET /v1/organizations/{org_id}/series/{series_id}":                          "series",
-	"PATCH /v1/organizations/{org_id}/series/{series_id}":                        "series",
-	"DELETE /v1/organizations/{org_id}/series/{series_id}":                       "series",
+	"GET /v1/organizations/{org_id}/series/{series_id}":    "series",
+	"PATCH /v1/organizations/{org_id}/series/{series_id}":  "series",
+	"DELETE /v1/organizations/{org_id}/series/{series_id}": "series",
+	// hcatalog tour photos and videos (migration 0253, series_materials.go):
+	// seriesMaterialsPrep loads GetEventSeries(series, path org) first (404
+	// series.not_found), and every child query is keyed by the series id.
+	// TestSeriesMaterials_GatesAndOrganizationBoundary drives a foreign tour.
+	"GET /v1/organizations/{org_id}/series/{series_id}/photos":                   "series materials",
+	"POST /v1/organizations/{org_id}/series/{series_id}/photos":                  "series materials",
+	"PUT /v1/organizations/{org_id}/series/{series_id}/photos/order":             "series materials",
+	"PATCH /v1/organizations/{org_id}/series/{series_id}/photos/{item_id}":       "series materials",
+	"DELETE /v1/organizations/{org_id}/series/{series_id}/photos/{item_id}":      "series materials",
+	"GET /v1/organizations/{org_id}/series/{series_id}/videos":                   "series materials",
+	"POST /v1/organizations/{org_id}/series/{series_id}/videos":                  "series materials",
+	"PUT /v1/organizations/{org_id}/series/{series_id}/videos/order":             "series materials",
+	"DELETE /v1/organizations/{org_id}/series/{series_id}/videos/{video_id}":     "series materials",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/change-impact":         "events (requireEventInOrg on the session's event)",
 	"GET /v1/organizations/{org_id}/events/{event_id}/sessions/{id}/macs-export": "macs_export.go checks the session against event AND organization",
 

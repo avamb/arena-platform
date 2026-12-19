@@ -59,13 +59,23 @@ func (b *Bot) seriesEventRow(loc string, id *Identity, eventID uuid.UUID) []mode
 }
 
 // seriesCallback handles every "sr:<data>" press: e:<event> opens the list,
-// s:<event>:<n> binds the n-th tour, u:<event> unbinds.
+// s:<event>:<n> binds the n-th tour, u:<event> unbinds, m:<event> opens the
+// photos and videos of the event's tour.
 func (b *Bot) seriesCallback(ctx context.Context, chatID int64, msgID int, from *models.User, data string) {
 	id, jwt, ok := b.ecIdentity(ctx, chatID, &msgID, from)
 	if !ok {
 		return
 	}
 	loc := id.Locale()
+	// m:<event> opens the tour's photos and videos (series_materials.go). The
+	// materials screens decide the rights themselves: an agent sees them
+	// without a button that changes anything.
+	if kind, rest, _ := strings.Cut(data, ":"); kind == "m" {
+		if eventID, err := uuid.Parse(rest); err == nil {
+			b.showTourMaterials(ctx, chatID, &msgID, id, jwt, eventID)
+		}
+		return
+	}
 	if !canEditEvent(id) {
 		b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.backKeyboard(loc, "home"))
 		return
@@ -132,6 +142,7 @@ func (b *Bot) seriesRender(ctx context.Context, chatID int64, editMsgID *int, id
 	}
 	curID, curName := eventSeries(event)
 	text, rows := b.seriesScreen(loc, items, eventID, curID, curName)
+	rows = b.withTourMaterialsRow(loc, rows, eventID, curID)
 	b.reply(ctx, chatID, editMsgID, prefix+text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 

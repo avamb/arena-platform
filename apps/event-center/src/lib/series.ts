@@ -138,6 +138,15 @@ export function seriesErrorKey(err: unknown): MessageKey | null {
       return "series.err.slugTaken";
     case "series.not_found":
       return "series.err.gone";
+    // Photos and videos of a tour. The "full" codes (series.gallery_full, series.videos_full) are worded by the
+    // materials editors themselves, with the limit of the list.
+    case "series.invalid_media":
+      return "series.err.photoMedia";
+    case "series.invalid_video_url":
+      return "series.err.videoUrl";
+    case "series.photos_order_mismatch":
+    case "series.videos_order_mismatch":
+      return "series.err.orderMismatch";
     case "series.invalid": {
       const field = err.details?.field;
       if (field === "name") return "series.err.nameEmpty";

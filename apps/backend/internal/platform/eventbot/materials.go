@@ -32,6 +32,14 @@ package eventbot
 // (canViewSales); an agent holds only event.read and gets the same screens
 // without a button that changes anything. Every call is still decided by the
 // API, so a forged press from an agent writes nothing.
+//
+// The same screens serve a TOUR (event_series, migration 0253): the tour
+// screen of an event in a tour ("sr:m:<event>", series.go) opens a menu of
+// two parts, photos (owner type event_series) and video links. The dialog then
+// carries scope "tour" and the tour's id; every call goes to
+// .../series/{series_id}/..., the presses are the same "mt:" ones, and Back
+// from the menu returns to the tour screen. Only the texts that speak of the
+// event page have a tour twin (bot.mt.tr_*, see materialsDialog.key).
 
 import (
 	"context"
@@ -71,6 +79,77 @@ type materialsDialog struct {
 	// OpenID is the entry whose card is open, the one a move, a caption or a
 	// delete acts on.
 	OpenID *uuid.UUID `json:"open_id,omitempty"`
+	// Scope is "" for the event's materials and mtScopeTour for the photos
+	// and videos of the event's tour.
+	Scope      string    `json:"scope,omitempty"`
+	SeriesID   uuid.UUID `json:"series_id,omitempty"`
+	SeriesName string    `json:"series_name,omitempty"`
+}
+
+// mtScopeTour is the scope of a tour's photos and videos.
+const mtScopeTour = "tour"
+
+func (st materialsDialog) isTour() bool { return st.Scope == mtScopeTour }
+
+// sections are the parts of the menu of this scope.
+func (st materialsDialog) sections() []materialSection {
+	if st.isTour() {
+		return tourMaterialSections
+	}
+	return materialSections
+}
+
+// section resolves a part's code within this scope.
+func (st materialsDialog) section(code string) (materialSection, bool) {
+	return sectionByCode(st.sections(), code)
+}
+
+// ownerID is the id the material routes are addressed by: the tour's or the
+// event's.
+func (st materialsDialog) ownerID() uuid.UUID {
+	if st.isTour() {
+		return st.SeriesID
+	}
+	return st.EventID
+}
+
+// ownerName is the name the screens show next to a part's title.
+func (st materialsDialog) ownerName() string {
+	if st.isTour() {
+		return st.SeriesName
+	}
+	return st.EventName
+}
+
+// exitData is the press of the menu's Back: the event card, or the tour
+// screen of the event for a tour.
+func (st materialsDialog) exitData() string {
+	if st.isTour() {
+		return "sr:e:" + st.EventID.String()
+	}
+	return "ec:o:" + st.EventID.String()
+}
+
+// tourMaterialKeys are the texts that speak of the event page and so have a
+// tour twin; every other bot.mt.* text serves both scopes.
+var tourMaterialKeys = map[string]string{
+	"bot.mt.menu":        "bot.mt.tr_menu",
+	"bot.mt.menu_btn":    "bot.mt.tr_menu_btn",
+	"bot.mt.gone_dialog": "bot.mt.tr_gone_dialog",
+	"bot.mt.hint_g":      "bot.mt.tr_hint_g",
+	"bot.mt.hint_v":      "bot.mt.tr_hint_v",
+	"bot.mt.del_ask_g":   "bot.mt.tr_del_ask_g",
+	"bot.mt.del_ask_v":   "bot.mt.tr_del_ask_v",
+}
+
+// key is the text key of this scope: the tour twin where there is one.
+func (st materialsDialog) key(k string) string {
+	if st.isTour() {
+		if t, ok := tourMaterialKeys[k]; ok {
+			return t
+		}
+	}
+	return k
 }
 
 // canEditMaterials reports whether the person may change an event's
@@ -153,8 +232,13 @@ func (b *Bot) materialsCallback(ctx context.Context, chatID int64, msgID int, fr
 	if !ok {
 		return
 	}
+	b.materialsPress(ctx, chatID, msgID, id, jwt, data)
+}
+
+// materialsPress acts on one "mt:" press of a resolved person.
+func (b *Bot) materialsPress(ctx context.Context, chatID int64, msgID int, id *Identity, jwt, data string) {
 	loc := id.Locale()
-	st, step, found, expired := b.loadMaterialsState(ctx, from.ID)
+	st, step, found, expired := b.loadMaterialsState(ctx, id.Link.TelegramUserID)
 	if expired || !found || st.OrgID != id.Current.OrgID {
 		// The screen ran out while the person was away (or belongs to another
 		// organization): say so and send them back to the event card, rather
@@ -165,9 +249,9 @@ func (b *Bot) materialsCallback(ctx context.Context, chatID int64, msgID int, fr
 		}
 		kb := b.backKeyboard(loc, "events")
 		if found && st.EventID != uuid.Nil {
-			kb = b.backKeyboard(loc, "ec:o:"+st.EventID.String())
+			kb = b.backKeyboard(loc, st.exitData())
 		}
-		b.reply(ctx, chatID, &msgID, strings.TrimSpace(note+"\n\n"+b.texts.T(loc, "bot.mt.gone_dialog", nil)), kb)
+		b.reply(ctx, chatID, &msgID, strings.TrimSpace(note+"\n\n"+b.texts.T(loc, st.key("bot.mt.gone_dialog"), nil)), kb)
 		return
 	}
 	st.MsgID = msgID
@@ -178,14 +262,14 @@ func (b *Bot) materialsCallback(ctx context.Context, chatID int64, msgID int, fr
 		b.materialsMenu(ctx, chatID, &msgID, id, jwt, st, "")
 		return
 	case "s":
-		sec, ok := materialSectionByCode(arg)
+		sec, ok := st.section(arg)
 		if !ok {
 			return
 		}
 		b.materialsList(ctx, chatID, &msgID, id, jwt, st, sec, "")
 		return
 	case "l":
-		sec, ok := materialSectionByCode(st.Section)
+		sec, ok := st.section(st.Section)
 		if !ok {
 			b.materialsMenu(ctx, chatID, &msgID, id, jwt, st, "")
 			return
@@ -194,7 +278,7 @@ func (b *Bot) materialsCallback(ctx context.Context, chatID int64, msgID int, fr
 		return
 	}
 
-	sec, ok := materialSectionByCode(st.Section)
+	sec, ok := st.section(st.Section)
 	if !ok {
 		b.materialsMenu(ctx, chatID, &msgID, id, jwt, st, "")
 		return
@@ -258,7 +342,7 @@ func (b *Bot) materialsItemAction(ctx context.Context, chatID int64, msgID *int,
 		if !sec.isPhoto() {
 			return
 		}
-		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.EventID, sec, *st.OpenID, map[string]any{"caption": nil}); err != nil {
+		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.ownerID(), sec, *st.OpenID, map[string]any{"caption": nil}); err != nil {
 			b.materialsFail(ctx, chatID, msgID, id, jwt, st, sec, err)
 			return
 		}
@@ -270,28 +354,33 @@ func (b *Bot) materialsItemAction(ctx context.Context, chatID int64, msgID *int,
 
 // ─── the menu ─────────────────────────────────────────────────────────────────
 
-// materialsMenu draws the five parts with their counters.
+// materialsMenu draws the parts of the scope with their counters (five for an
+// event, two for a tour).
 func (b *Bot) materialsMenu(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st materialsDialog, note string) {
 	loc := id.Locale()
 	st.Section, st.IDs, st.OpenID = "", nil, nil
 	var rows [][]models.InlineKeyboardButton
-	for _, sec := range materialSections {
+	for _, sec := range st.sections() {
 		label, err := b.materialsMenuLabel(ctx, loc, jwt, st, sec)
 		if err != nil {
-			b.ecError(ctx, chatID, editMsgID, id, err, "ec:o:"+st.EventID.String())
+			b.materialsLoadError(ctx, chatID, editMsgID, id, st, err, st.exitData())
 			return
 		}
 		rows = append(rows, []models.InlineKeyboardButton{{Text: label, CallbackData: "mt:s:" + sec.Code}})
 	}
+	backLabel := "« " + b.texts.T(loc, "bot.btn_back", nil)
+	if st.isTour() {
+		backLabel = b.texts.T(loc, "bot.mt.tr_back_btn", nil)
+	}
 	rows = append(rows, []models.InlineKeyboardButton{
-		{Text: "« " + b.texts.T(loc, "bot.btn_back", nil), CallbackData: "ec:o:" + st.EventID.String()},
+		{Text: backLabel, CallbackData: st.exitData()},
 		{Text: b.texts.T(loc, "bot.btn_home", nil), CallbackData: "home"},
 	})
 	if editMsgID != nil {
 		st.MsgID = *editMsgID
 	}
 	b.saveMaterialsState(ctx, id.Link.TelegramUserID, st, mtStepMenu)
-	text := note + b.texts.T(loc, "bot.mt.menu", map[string]any{"Event": Esc(st.EventName)})
+	text := note + b.texts.T(loc, st.key("bot.mt.menu"), map[string]any{"Event": Esc(st.ownerName())})
 	if !canEditMaterials(id) {
 		text += "\n\n" + b.texts.T(loc, "bot.mt.readonly", nil)
 	}
@@ -311,7 +400,7 @@ func (b *Bot) materialsMenuLabel(ctx context.Context, loc, jwt string, st materi
 		}
 		return b.texts.T(loc, "bot.mt.sec_m", map[string]any{"State": state}), nil
 	}
-	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 	if err != nil {
 		return "", err
 	}
@@ -336,9 +425,9 @@ func (b *Bot) materialsList(ctx context.Context, chatID int64, editMsgID *int, i
 		return
 	}
 	loc := id.Locale()
-	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 	if err != nil {
-		b.ecError(ctx, chatID, editMsgID, id, err, "mt:m")
+		b.materialsLoadError(ctx, chatID, editMsgID, id, st, err, "mt:m")
 		return
 	}
 	st.Section, st.OpenID = sec.Code, nil
@@ -352,7 +441,7 @@ func (b *Bot) materialsList(ctx context.Context, chatID int64, editMsgID *int, i
 	b.saveMaterialsState(ctx, id.Link.TelegramUserID, st, mtStepList)
 
 	max := materialsMax(l, sec)
-	text := note + b.texts.T(loc, "bot.mt.list_"+sec.Code, map[string]any{"Event": Esc(st.EventName), "N": len(l.Items), "Max": max})
+	text := note + b.texts.T(loc, "bot.mt.list_"+sec.Code, map[string]any{"Event": Esc(st.ownerName()), "N": len(l.Items), "Max": max})
 	if len(l.Items) == 0 {
 		text += "\n\n" + b.texts.T(loc, "bot.mt.empty_"+sec.Code, nil)
 	} else {
@@ -362,7 +451,7 @@ func (b *Bot) materialsList(ctx context.Context, chatID int64, editMsgID *int, i
 		}
 		text += "\n" + sb.String() + "\n\n" + b.texts.T(loc, "bot.mt.pick_hint", nil)
 	}
-	text += "\n\n" + b.texts.T(loc, "bot.mt.hint_"+sec.Code, nil)
+	text += "\n\n" + b.texts.T(loc, st.key("bot.mt.hint_"+sec.Code), nil)
 
 	var rows [][]models.InlineKeyboardButton
 	var row []models.InlineKeyboardButton
@@ -379,7 +468,7 @@ func (b *Bot) materialsList(ctx context.Context, chatID int64, editMsgID *int, i
 	if canEditMaterials(id) && len(l.Items) < max {
 		rows = append(rows, []models.InlineKeyboardButton{{Text: b.texts.T(loc, "bot.mt.add_btn", nil), CallbackData: "mt:a"}})
 	}
-	rows = append(rows, []models.InlineKeyboardButton{{Text: "« " + b.texts.T(loc, "bot.mt.menu_btn", nil), CallbackData: "mt:m"}})
+	rows = append(rows, []models.InlineKeyboardButton{{Text: "« " + b.texts.T(loc, st.key("bot.mt.menu_btn"), nil), CallbackData: "mt:m"}})
 	b.reply(ctx, chatID, editMsgID, clipMessage(text, maxMessageRunes), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
@@ -402,9 +491,9 @@ func (b *Bot) materialsLine(loc string, sec materialSection, it MaterialItem) st
 // materialsItem reads the part afresh and draws the card of one entry.
 func (b *Bot) materialsItem(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st materialsDialog, sec materialSection, itemID uuid.UUID, note string) {
 	loc := id.Locale()
-	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 	if err != nil {
-		b.ecError(ctx, chatID, editMsgID, id, err, "mt:m")
+		b.materialsLoadError(ctx, chatID, editMsgID, id, st, err, "mt:m")
 		return
 	}
 	pos := -1
@@ -475,9 +564,9 @@ func (b *Bot) materialsItem(ctx context.Context, chatID int64, editMsgID *int, i
 // afresh, the swap made on that and the whole order sent back.
 func (b *Bot) materialsMove(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st materialsDialog, sec materialSection, up bool) {
 	loc := id.Locale()
-	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 	if err != nil {
-		b.ecError(ctx, chatID, msgID, id, err, "mt:m")
+		b.materialsLoadError(ctx, chatID, msgID, id, st, err, "mt:m")
 		return
 	}
 	pos := -1
@@ -497,7 +586,7 @@ func (b *Bot) materialsMove(ctx context.Context, chatID int64, msgID *int, id *I
 		return
 	}
 	ids[pos], ids[to] = ids[to], ids[pos]
-	if _, err := b.arena.MaterialsReorder(ctx, jwt, st.OrgID, st.EventID, sec, ids); err != nil {
+	if _, err := b.arena.MaterialsReorder(ctx, jwt, st.OrgID, st.ownerID(), sec, ids); err != nil {
 		b.materialsFail(ctx, chatID, msgID, id, jwt, st, sec, err)
 		return
 	}
@@ -521,7 +610,7 @@ func (b *Bot) materialsAskDelete(ctx context.Context, chatID int64, msgID *int, 
 		{{Text: b.texts.T(loc, "bot.mt.delete_yes_btn", nil), CallbackData: "mt:y"}},
 		{{Text: b.texts.T(loc, "bot.mt.cancel_btn", nil), CallbackData: back}},
 	}}
-	b.reply(ctx, chatID, msgID, b.texts.T(loc, "bot.mt.del_ask_"+sec.Code, nil), kb)
+	b.reply(ctx, chatID, msgID, b.texts.T(loc, st.key("bot.mt.del_ask_"+sec.Code), nil), kb)
 }
 
 // materialsDelete removes the open entry (or the map point) and shows the part.
@@ -531,7 +620,7 @@ func (b *Bot) materialsDelete(ctx context.Context, chatID int64, msgID *int, id 
 	if sec.Code == "m" {
 		err = b.arena.MapPointDelete(ctx, jwt, st.OrgID, st.EventID)
 	} else {
-		err = b.arena.MaterialsDelete(ctx, jwt, st.OrgID, st.EventID, sec, *st.OpenID)
+		err = b.arena.MaterialsDelete(ctx, jwt, st.OrgID, st.ownerID(), sec, *st.OpenID)
 	}
 	if err != nil {
 		b.materialsFail(ctx, chatID, msgID, id, jwt, st, sec, err)
@@ -547,9 +636,9 @@ func (b *Bot) materialsDelete(ctx context.Context, chatID int64, msgID *int, id 
 func (b *Bot) materialsAskAdd(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st materialsDialog, sec materialSection) {
 	loc := id.Locale()
 	if sec.Code != "m" {
-		l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+		l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 		if err != nil {
-			b.ecError(ctx, chatID, msgID, id, err, "mt:m")
+			b.materialsLoadError(ctx, chatID, msgID, id, st, err, "mt:m")
 			return
 		}
 		if len(l.Items) >= materialsMax(l, sec) {
@@ -681,14 +770,23 @@ func (b *Bot) materialsMapScreen(ctx context.Context, chatID int64, editMsgID *i
 // what to do. "" means the API's answer has no words of its own.
 func materialsErrKey(err error) string {
 	switch APIErrorCode(err) {
-	case matCodeGalleryFull, matCodeVideosFull, matCodePartnersFull, matCodeReportFull:
+	case matCodeGalleryFull, matCodeVideosFull, matCodePartnersFull, matCodeReportFull,
+		matCodeSeriesGalleryFull, matCodeSeriesVideosFull:
 		return "bot.mt.err_full"
-	case matCodeInvalidMedia, matCodeInvalidReport:
+	case matCodeInvalidMedia, matCodeInvalidReport, matCodeSeriesInvalidMedia:
 		return "bot.mt.err_photo_failed"
-	case matCodeInvalidCaption:
+	case matCodeInvalidCaption, "series.invalid_caption":
 		return "bot.mt.err_caption"
-	case matCodeInvalidVideo:
+	case matCodeInvalidVideo, matCodeSeriesInvalidVideo:
 		return "bot.mt.err_video_url"
+	case matCodeSeriesNotFound, matCodeSeriesArchived:
+		return "bot.mt.tr_err_gone"
+	case "series.photos_duplicate", "series.gallery_duplicate":
+		return "bot.mt.err_duplicate"
+	case "series.photo_not_found", "series.video_not_found", "series.media_item_not_found":
+		return "bot.mt.err_gone"
+	case "series.photos_order_mismatch", "series.videos_order_mismatch":
+		return "bot.mt.err_changed"
 	case matCodeInvalidPartner:
 		return "bot.mt.err_partner_url"
 	case matCodeInvalidSeller:
@@ -710,11 +808,34 @@ func materialsErrKey(err error) string {
 // materialsFail answers a failed change: a refusal the bot has words for shows
 // the part again with the reason above it, anything else is the generic error.
 func (b *Bot) materialsFail(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st materialsDialog, sec materialSection, err error) {
-	if key := materialsErrKey(err); key != "" {
+	key := materialsErrKey(err)
+	if key == "bot.mt.tr_err_gone" {
+		b.materialsTourGone(ctx, chatID, msgID, id, st)
+		return
+	}
+	if key != "" {
 		b.materialsList(ctx, chatID, msgID, id, jwt, st, sec, b.texts.T(id.Locale(), key, map[string]any{"Max": sec.Max})+"\n\n")
 		return
 	}
 	b.ecError(ctx, chatID, msgID, id, err, "mt:m")
+}
+
+// materialsLoadError answers a failed read: a tour that is gone says so and
+// ends the dialog, anything else is the generic error with the given Back.
+func (b *Bot) materialsLoadError(ctx context.Context, chatID int64, msgID *int, id *Identity, st materialsDialog, err error, back string) {
+	if c := APIErrorCode(err); st.isTour() && (c == matCodeSeriesNotFound || c == matCodeSeriesArchived) {
+		b.materialsTourGone(ctx, chatID, msgID, id, st)
+		return
+	}
+	b.ecError(ctx, chatID, msgID, id, err, back)
+}
+
+// materialsTourGone tells that the tour was deleted or archived meanwhile,
+// ends the dialog and offers the way back to the event's tour screen.
+func (b *Bot) materialsTourGone(ctx context.Context, chatID int64, msgID *int, id *Identity, st materialsDialog) {
+	b.leaveMaterials(ctx, id.Link.TelegramUserID)
+	loc := id.Locale()
+	b.reply(ctx, chatID, msgID, b.texts.T(loc, "bot.mt.tr_err_gone", nil), b.backKeyboard(loc, st.exitData()))
 }
 
 // normalizeMaterialLink turns what the person typed into a link the API

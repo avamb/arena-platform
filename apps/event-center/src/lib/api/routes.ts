@@ -93,6 +93,16 @@ export const API = {
   seriesGet: { method: "GET", path: "/v1/organizations/{org_id}/series/{series_id}" },
   seriesUpdate: { method: "PATCH", path: "/v1/organizations/{org_id}/series/{series_id}" },
   seriesArchive: { method: "DELETE", path: "/v1/organizations/{org_id}/series/{series_id}" },
+  // Photos and videos of a tour (same shapes as the event's gallery and videos).
+  seriesPhotoList: { method: "GET", path: "/v1/organizations/{org_id}/series/{series_id}/photos" },
+  seriesPhotoAdd: { method: "POST", path: "/v1/organizations/{org_id}/series/{series_id}/photos" },
+  seriesPhotoOrder: { method: "PUT", path: "/v1/organizations/{org_id}/series/{series_id}/photos/order" },
+  seriesPhotoPatch: { method: "PATCH", path: "/v1/organizations/{org_id}/series/{series_id}/photos/{item_id}" },
+  seriesPhotoDelete: { method: "DELETE", path: "/v1/organizations/{org_id}/series/{series_id}/photos/{item_id}" },
+  seriesVideoList: { method: "GET", path: "/v1/organizations/{org_id}/series/{series_id}/videos" },
+  seriesVideoAdd: { method: "POST", path: "/v1/organizations/{org_id}/series/{series_id}/videos" },
+  seriesVideoOrder: { method: "PUT", path: "/v1/organizations/{org_id}/series/{series_id}/videos/order" },
+  seriesVideoDelete: { method: "DELETE", path: "/v1/organizations/{org_id}/series/{series_id}/videos/{video_id}" },
   // Spec 51-1: cart reminder and marketing consent.
   growthSettings: { method: "GET", path: "/v1/organizations/{org_id}/growth-settings" },
   growthSettingsUpdate: { method: "PUT", path: "/v1/organizations/{org_id}/growth-settings" },

@@ -24,6 +24,9 @@ type materialSection struct {
 	OrderKey  string // the key of PUT .../order, "" when the section has no list
 	OwnerType string // the media owner type of a photo section, "" otherwise
 	Max       int    // the limit the API enforces (it reports its own as max_items)
+	// Tour marks a section of a TOUR (event_series): its route sits under
+	// .../series/{series_id}/ instead of .../events/{event_id}/.
+	Tour bool
 }
 
 // The sections, in the order of the menu.
@@ -35,8 +38,20 @@ var materialSections = []materialSection{
 	{Code: "r", Path: "photo-report", OrderKey: "photo_ids", OwnerType: "event_report", Max: 30},
 }
 
+// tourMaterialSections are the two lists of a tour (migration 0253): photos
+// and video links, with the same JSON shapes as the event's gallery and
+// videos.
+var tourMaterialSections = []materialSection{
+	{Code: "g", Path: "photos", OrderKey: "item_ids", OwnerType: "event_series", Max: 30, Tour: true},
+	{Code: "v", Path: "videos", OrderKey: "video_ids", Max: 10, Tour: true},
+}
+
 func materialSectionByCode(code string) (materialSection, bool) {
-	for _, s := range materialSections {
+	return sectionByCode(materialSections, code)
+}
+
+func sectionByCode(list []materialSection, code string) (materialSection, bool) {
+	for _, s := range list {
 		if s.Code == code {
 			return s, true
 		}
@@ -61,6 +76,14 @@ const (
 	matCodeInvalidSeller  = "event.invalid_seller_name"
 	matCodeInvalidPoint   = "event.invalid_map_point"
 	matCodeMapNotFound    = "event.map_point_not_found"
+
+	// The tour's (migration 0253).
+	matCodeSeriesGalleryFull  = "series.gallery_full"
+	matCodeSeriesVideosFull   = "series.videos_full"
+	matCodeSeriesInvalidMedia = "series.invalid_media"
+	matCodeSeriesInvalidVideo = "series.invalid_video_url"
+	matCodeSeriesNotFound     = "series.not_found"
+	matCodeSeriesArchived     = "series.archived"
 )
 
 // MaterialItem is one entry of a materials list. Only the members a section
@@ -88,45 +111,51 @@ type MapPoint struct {
 	Label     *string `json:"label"`
 }
 
-func materialsBase(orgID, eventID uuid.UUID, sec materialSection) string {
-	return "/v1/organizations/" + orgID.String() + "/events/" + eventID.String() + "/" + sec.Path
+// materialsBase is the route of a section; ownerID is the event's id, or the
+// tour's for a tour section.
+func materialsBase(orgID, ownerID uuid.UUID, sec materialSection) string {
+	parent := "/events/"
+	if sec.Tour {
+		parent = "/series/"
+	}
+	return "/v1/organizations/" + orgID.String() + parent + ownerID.String() + "/" + sec.Path
 }
 
-// MaterialsList reads one section's list.
-func (c *ArenaClient) MaterialsList(ctx context.Context, jwt string, orgID, eventID uuid.UUID, sec materialSection) (MaterialList, error) {
+// MaterialsList reads one section's list (ownerID: the event or the tour).
+func (c *ArenaClient) MaterialsList(ctx context.Context, jwt string, orgID, ownerID uuid.UUID, sec materialSection) (MaterialList, error) {
 	var out MaterialList
-	err := c.do(ctx, http.MethodGet, materialsBase(orgID, eventID, sec), jwt, nil, &out)
+	err := c.do(ctx, http.MethodGet, materialsBase(orgID, ownerID, sec), jwt, nil, &out)
 	return out, err
 }
 
 // MaterialsAdd appends one entry (POST). The body is the section's own.
-func (c *ArenaClient) MaterialsAdd(ctx context.Context, jwt string, orgID, eventID uuid.UUID, sec materialSection, body map[string]any) (MaterialItem, error) {
+func (c *ArenaClient) MaterialsAdd(ctx context.Context, jwt string, orgID, ownerID uuid.UUID, sec materialSection, body map[string]any) (MaterialItem, error) {
 	var out MaterialItem
-	err := c.do(ctx, http.MethodPost, materialsBase(orgID, eventID, sec), jwt, body, &out)
+	err := c.do(ctx, http.MethodPost, materialsBase(orgID, ownerID, sec), jwt, body, &out)
 	return out, err
 }
 
 // MaterialsPatch changes one entry (caption of a photo, seller of a link).
-func (c *ArenaClient) MaterialsPatch(ctx context.Context, jwt string, orgID, eventID uuid.UUID, sec materialSection, id uuid.UUID, body map[string]any) (MaterialItem, error) {
+func (c *ArenaClient) MaterialsPatch(ctx context.Context, jwt string, orgID, ownerID uuid.UUID, sec materialSection, id uuid.UUID, body map[string]any) (MaterialItem, error) {
 	var out MaterialItem
-	err := c.do(ctx, http.MethodPatch, materialsBase(orgID, eventID, sec)+"/"+id.String(), jwt, body, &out)
+	err := c.do(ctx, http.MethodPatch, materialsBase(orgID, ownerID, sec)+"/"+id.String(), jwt, body, &out)
 	return out, err
 }
 
 // MaterialsDelete removes one entry; the API closes the gap in the order.
-func (c *ArenaClient) MaterialsDelete(ctx context.Context, jwt string, orgID, eventID uuid.UUID, sec materialSection, id uuid.UUID) error {
-	return c.do(ctx, http.MethodDelete, materialsBase(orgID, eventID, sec)+"/"+id.String(), jwt, nil, nil)
+func (c *ArenaClient) MaterialsDelete(ctx context.Context, jwt string, orgID, ownerID uuid.UUID, sec materialSection, id uuid.UUID) error {
+	return c.do(ctx, http.MethodDelete, materialsBase(orgID, ownerID, sec)+"/"+id.String(), jwt, nil, nil)
 }
 
 // MaterialsReorder sets the display order: every id of the section exactly
 // once, in the new order.
-func (c *ArenaClient) MaterialsReorder(ctx context.Context, jwt string, orgID, eventID uuid.UUID, sec materialSection, ids []uuid.UUID) (MaterialList, error) {
+func (c *ArenaClient) MaterialsReorder(ctx context.Context, jwt string, orgID, ownerID uuid.UUID, sec materialSection, ids []uuid.UUID) (MaterialList, error) {
 	var out MaterialList
 	list := make([]string, len(ids))
 	for i, id := range ids {
 		list[i] = id.String()
 	}
-	err := c.do(ctx, http.MethodPut, materialsBase(orgID, eventID, sec)+"/order", jwt, map[string]any{sec.OrderKey: list}, &out)
+	err := c.do(ctx, http.MethodPut, materialsBase(orgID, ownerID, sec)+"/order", jwt, map[string]any{sec.OrderKey: list}, &out)
 	return out, err
 }
 

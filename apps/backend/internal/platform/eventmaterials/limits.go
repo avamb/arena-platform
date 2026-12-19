@@ -18,6 +18,11 @@ const (
 	MaxPartnerLinks = 3
 	// MaxReportPhotos is the number of photo-report photos per event.
 	MaxReportPhotos = 30
+	// MaxSeriesPhotos is the number of photos one tour (event_series) may
+	// carry (migration 0253).
+	MaxSeriesPhotos = 30
+	// MaxSeriesVideos is the number of video links one tour may carry.
+	MaxSeriesVideos = 10
 
 	// MaxCaptionRunes bounds a photo caption.
 	MaxCaptionRunes = 200
@@ -35,6 +40,9 @@ const (
 const (
 	OwnerTypeGallery = "event_gallery"
 	OwnerTypeReport  = "event_report"
+	// OwnerTypeSeries is the owner type of every picture of a tour: poster,
+	// wide photo and the photos of migration 0253.
+	OwnerTypeSeries = "event_series"
 )
 
 // Video providers stored in event_videos.provider. A provider other than

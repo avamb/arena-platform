@@ -13,6 +13,9 @@ export const LIMITS = {
   videos: 4,
   partners: 3,
   report: 30,
+  /** A tour's photos and videos (series gallery): 30 and 10. */
+  seriesPhotos: 30,
+  seriesVideos: 10,
   caption: 200,
   url: 500,
   sellerName: 120,
@@ -35,6 +38,20 @@ export function checkHttpsUrl(raw: string): { ok: true; url: string } | { ok: fa
   if (parsed.protocol !== "https:") return { ok: false, problem: "notHttps" };
   if (parsed.username !== "" || parsed.password !== "" || parsed.hostname === "") return { ok: false, problem: "invalid" };
   return { ok: true, url: text };
+}
+
+/** The player the page will use for a link, by its host: a preview before the link is stored. */
+export function videoProviderOf(url: string): "youtube" | "vimeo" | "rutube" | null {
+  let host: string;
+  try {
+    host = new URL(url.trim()).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+  if (host === "youtu.be" || host === "youtube.com" || host === "m.youtube.com" || host === "youtube-nocookie.com") return "youtube";
+  if (host === "vimeo.com" || host === "player.vimeo.com") return "vimeo";
+  if (host === "rutube.ru") return "rutube";
+  return null;
 }
 
 export type CoordProblem = "incomplete" | "number" | "latRange" | "lngRange";

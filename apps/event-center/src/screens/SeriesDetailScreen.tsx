@@ -2,7 +2,7 @@
  * One tour (spec 63, L-2): name, page address, the description and the partners text in the shared rich editor,
  * the portrait poster 4:5 and the wide image, or a YouTube or Vimeo link for the top of the page, the "hide the
  * cities in the feed" flag and the position. ONE Save sends only what changed (one PATCH). Under the form: the
- * events of the tour with a link to each, and the archive. The API's refusals are shown in words.
+ * photos and videos (saved at once, outside the Save bar), the events of the tour with a link to each, and the archive. The API's refusals are shown in words.
  */
 import { useRef, useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
@@ -18,6 +18,7 @@ import { ErrorNotice } from "@/components/ErrorNotice";
 import { TextField } from "@/components/FormField";
 import { RichTextField } from "@/components/RichTextField";
 import { SaveBar } from "@/components/SaveBar";
+import { SeriesMaterials } from "@/components/materials/SeriesMaterials";
 import { SeriesImage } from "@/components/SeriesImage";
 import { UnsavedChangesGuard } from "@/components/UnsavedChangesGuard";
 import { useOrg } from "@/screens/OrgLayout";
@@ -379,6 +380,13 @@ export function SeriesDetailScreen() {
         key={series.id}
         orgId={orgId}
         series={series}
+        canEdit={canManage}
+        canView={access.can("media.read")}
+        canUpload={access.can("media.write")}
+      />
+      <SeriesMaterials
+        orgId={orgId}
+        seriesId={series.id}
         canEdit={canManage}
         canView={access.can("media.read")}
         canUpload={access.can("media.write")}

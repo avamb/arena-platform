@@ -472,6 +472,15 @@ const (
 	ShopDisabled       EventShopOfferUnsellableReason = "shop_disabled"
 )
 
+// Defines values for FeedSeriesVideoKind.
+const (
+	Link    FeedSeriesVideoKind = "link"
+	Mp4     FeedSeriesVideoKind = "mp4"
+	Rutube  FeedSeriesVideoKind = "rutube"
+	Vimeo   FeedSeriesVideoKind = "vimeo"
+	Youtube FeedSeriesVideoKind = "youtube"
+)
+
 // Defines values for GettingStartedStepKey.
 const (
 	GettingStartedStepKeyEvent     GettingStartedStepKey = "event"
@@ -10125,7 +10134,10 @@ type FeedSeries struct {
 	// EventIds UUIDs of the events of the tour visible in this feed, by first session.
 	EventIds []openapi_types.UUID `json:"event_ids"`
 
-	// HeroUrl URL of the wide photo. Null when none.
+	// Gallery URLs of the tour's photos in display order (at most 30), built like `poster_url`. Always an array, empty when the tour has no photos.
+	Gallery []string `json:"gallery"`
+
+	// HeroUrl URL of the wide photo. When the tour has no wide photo of its own, the URL of its first photo (the first entry of `gallery`). Null when there is neither.
 	HeroUrl *string `json:"hero_url"`
 
 	// HeroVideoUrl An https YouTube or Vimeo link. Null when none.
@@ -10157,6 +10169,9 @@ type FeedSeries struct {
 
 	// Translations Reserved for translated texts. Always an empty object for now.
 	Translations map[string]interface{} `json:"translations"`
+
+	// Videos The tour's video links in display order (at most 10). Always an array, empty when none.
+	Videos []FeedSeriesVideo `json:"videos"`
 }
 
 // FeedSeriesListEnvelope List-tours response of a feed.
@@ -10209,6 +10224,21 @@ type FeedSeriesSummary struct {
 	// PriceFrom The minimum open category price per currency, sorted by currency.
 	PriceFrom []FeedSeriesPrice `json:"price_from"`
 }
+
+// FeedSeriesVideo One video link of a tour as a page plays it.
+type FeedSeriesVideo struct {
+	// EmbedUrl Address to play the video from: the privacy-friendly player for `youtube`, `vimeo` and `rutube`, the link itself for `mp4`, null for `link`.
+	EmbedUrl *string `json:"embed_url"`
+
+	// Kind `youtube`, `vimeo` or `rutube`: embed `embed_url` in a frame; `mp4`: a direct video file (the path ends in .mp4, .webm or .m4v), play `embed_url` in a video element; `link`: any other page, show it as a plain link.
+	Kind FeedSeriesVideoKind `json:"kind"`
+
+	// Url The link as the organizer pasted it, always https.
+	Url string `json:"url"`
+}
+
+// FeedSeriesVideoKind `youtube`, `vimeo` or `rutube`: embed `embed_url` in a frame; `mp4`: a direct video file (the path ends in .mp4, .webm or .m4v), play `embed_url` in a video element; `link`: any other page, show it as a plain link.
+type FeedSeriesVideoKind string
 
 // FeedSiteSettings Public settings of a static site that sells through a feed token.
 type FeedSiteSettings struct {
@@ -22511,6 +22541,111 @@ type SeriesListEnvelope struct {
 	Items []Series `json:"items"`
 }
 
+// SeriesPhoto One photo of a tour.
+type SeriesPhoto struct {
+	// Caption Caption shown under the photo, up to 200 characters; null when there is none.
+	Caption *string `json:"caption"`
+
+	// CreatedAt ISO-8601 UTC timestamp of creation.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id UUIDv7 of the photo entry.
+	Id openapi_types.UUID `json:"id"`
+
+	// MediaId UUIDv7 of the media object (owner type `event_series`) that holds the picture.
+	MediaId openapi_types.UUID `json:"media_id"`
+
+	// Position Display position, 0-based. Positions are always 0..n-1 without gaps.
+	Position int `json:"position"`
+
+	// SeriesId UUIDv7 of the tour.
+	SeriesId openapi_types.UUID `json:"series_id"`
+
+	// UpdatedAt ISO-8601 UTC timestamp of the last change.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// Url Address of the picture, built like the tour's `poster_url` (signed when the server signs media links, else /v1/media-files/{id}).
+	Url string `json:"url"`
+}
+
+// SeriesPhotoAddRequest Body of POST .../series/{series_id}/photos.
+type SeriesPhotoAddRequest struct {
+	// Caption Optional caption, up to 200 characters; blank means none.
+	Caption *string `json:"caption"`
+
+	// MediaId UUIDv7 of a live media object of this organization with owner type `event_series`.
+	MediaId openapi_types.UUID `json:"media_id"`
+}
+
+// SeriesPhotoCaptionRequest Body of PATCH .../series/{series_id}/photos/{item_id}.
+type SeriesPhotoCaptionRequest struct {
+	// Caption The new caption, up to 200 characters. Null or a blank string clears it.
+	Caption *string `json:"caption"`
+}
+
+// SeriesPhotoList The photos of a tour in display order.
+type SeriesPhotoList struct {
+	// Items The photos, first to last.
+	Items []SeriesPhoto `json:"items"`
+
+	// MaxItems The most photos one tour may carry (30).
+	MaxItems int `json:"max_items"`
+}
+
+// SeriesPhotoOrderRequest Body of PUT .../series/{series_id}/photos/order.
+type SeriesPhotoOrderRequest struct {
+	// ItemIds Every photo id of the tour exactly once, in the new display order.
+	ItemIds []openapi_types.UUID `json:"item_ids"`
+}
+
+// SeriesVideo One video link of a tour. Only the link is stored, never the video.
+type SeriesVideo struct {
+	// CreatedAt ISO-8601 UTC timestamp of creation.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id UUIDv7 of the video entry.
+	Id openapi_types.UUID `json:"id"`
+
+	// Position Display position, 0-based. Positions are always 0..n-1 without gaps.
+	Position int `json:"position"`
+
+	// Provider One of `youtube`, `vimeo`, `rutube` (recognized, embeddable) or `https` (any other link, shown as a plain link or played as a video file).
+	Provider string `json:"provider"`
+
+	// SeriesId UUIDv7 of the tour.
+	SeriesId openapi_types.UUID `json:"series_id"`
+
+	// UpdatedAt ISO-8601 UTC timestamp of the last change.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// Url The link as pasted (trimmed), always https, up to 500 characters.
+	Url string `json:"url"`
+
+	// VideoId The id parsed out of the link; null for provider `https`.
+	VideoId *string `json:"video_id"`
+}
+
+// SeriesVideoAddRequest Body of POST .../series/{series_id}/videos.
+type SeriesVideoAddRequest struct {
+	// Url The video link, https only, no blanks, up to 500 characters.
+	Url string `json:"url"`
+}
+
+// SeriesVideoList The video links of a tour in display order.
+type SeriesVideoList struct {
+	// Items The videos, first to last.
+	Items []SeriesVideo `json:"items"`
+
+	// MaxItems The most videos one tour may carry (10).
+	MaxItems int `json:"max_items"`
+}
+
+// SeriesVideoOrderRequest Body of PUT .../series/{series_id}/videos/order.
+type SeriesVideoOrderRequest struct {
+	// VideoIds Every video id of the tour exactly once, in the new display order.
+	VideoIds []openapi_types.UUID `json:"video_ids"`
+}
+
 // ServerInfoResponse defines model for ServerInfoResponse.
 type ServerInfoResponse struct {
 	// BuildSha Git commit SHA embedded at build time via runtime/debug.ReadBuildInfo
@@ -32524,6 +32659,21 @@ type CreateSeriesJSONRequestBody = CreateSeriesRequest
 
 // UpdateSeriesJSONRequestBody defines body for UpdateSeries for application/json ContentType.
 type UpdateSeriesJSONRequestBody = UpdateSeriesRequest
+
+// AddSeriesPhotoJSONRequestBody defines body for AddSeriesPhoto for application/json ContentType.
+type AddSeriesPhotoJSONRequestBody = SeriesPhotoAddRequest
+
+// ReorderSeriesPhotosJSONRequestBody defines body for ReorderSeriesPhotos for application/json ContentType.
+type ReorderSeriesPhotosJSONRequestBody = SeriesPhotoOrderRequest
+
+// UpdateSeriesPhotoJSONRequestBody defines body for UpdateSeriesPhoto for application/json ContentType.
+type UpdateSeriesPhotoJSONRequestBody = SeriesPhotoCaptionRequest
+
+// AddSeriesVideoJSONRequestBody defines body for AddSeriesVideo for application/json ContentType.
+type AddSeriesVideoJSONRequestBody = SeriesVideoAddRequest
+
+// ReorderSeriesVideosJSONRequestBody defines body for ReorderSeriesVideos for application/json ContentType.
+type ReorderSeriesVideosJSONRequestBody = SeriesVideoOrderRequest
 
 // CreateInvitationBatchMultipartRequestBody defines body for CreateInvitationBatch for multipart/form-data ContentType.
 type CreateInvitationBatchMultipartRequestBody = InvitationBatchUploadRequest

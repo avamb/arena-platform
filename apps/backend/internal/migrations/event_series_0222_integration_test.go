@@ -25,7 +25,13 @@ import (
 
 func section0222(t *testing.T, which string) string {
 	t.Helper()
-	body, err := os.ReadFile("sql/0222_event_series.sql")
+	return migrationSection(t, "sql/0222_event_series.sql", which)
+}
+
+// migrationSection returns the Up ("up") or Down section of a migration file.
+func migrationSection(t *testing.T, file, which string) string {
+	t.Helper()
+	body, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +177,12 @@ func TestMigration0222_EventSeries(t *testing.T) {
 		t.Fatalf("after delete: series_id=%v org_id=%v, want NULL and %v", seriesID, orgID, orgA)
 	}
 
-	// Down, then Up again.
+	// Down, then Up again. Migration 0253 (tour photos and videos) points at
+	// event_series, so it goes down first and comes back last, as goose would
+	// order them.
+	if _, err := tx.Exec(ctx, migrationSection(t, "sql/0253_event_series_materials.sql", "down")); err != nil {
+		t.Fatalf("down 0253: %v", err)
+	}
 	if _, err := tx.Exec(ctx, section0222(t, "down")); err != nil {
 		t.Fatalf("down: %v", err)
 	}
@@ -182,6 +193,9 @@ func TestMigration0222_EventSeries(t *testing.T) {
 	}
 	if _, err := tx.Exec(ctx, section0222(t, "up")); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+	if _, err := tx.Exec(ctx, migrationSection(t, "sql/0253_event_series_materials.sql", "up")); err != nil {
+		t.Fatalf("up again 0253: %v", err)
 	}
 	if _, err := gen.New(tx).CreateEventSeries(ctx, orgA, gen.EventSeriesParams{Slug: "again", Name: "Again"}); err != nil {
 		t.Fatalf("create after up again: %v", err)

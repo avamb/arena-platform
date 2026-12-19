@@ -1,14 +1,15 @@
 /**
- * The gallery (up to 6) and the photo report (up to 30) of an event: upload
- * through the media API, caption, order, remove. The two lists differ only by
- * the owner type of the media, the limit and a note on when buyers see them.
+ * The gallery (up to 6) and the photo report (up to 30) of an event, and the photos of a tour (up to 30, kind
+ * "series"): upload through the media API, caption, order, remove. The lists differ only by the routes, the owner
+ * type of the media, the limit and a note on when buyers see them. Several files can be picked at once: they go up
+ * one by one and each refusal is shown by the name of its file.
  */
 import { HelpPopover } from "@/components/HelpPopover";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmPressDialog } from "@/components/ConfirmPressDialog";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
-import { ActionNotice, MoveButtons, PhotoThumb, useAction } from "@/components/materials/shared";
+import { ActionNotice, FailureText, MoveButtons, PhotoThumb, useAction, type ErrorWords } from "@/components/materials/shared";
 import {
   addPhoto,
   deletePhoto,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/api/materialsApi";
 import { useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/en";
-import { LIMITS, cleanText, moved } from "@/lib/materials";
+import { LIMITS, cleanText, isLimitError, moved } from "@/lib/materials";
 import { POSTER_ACCEPT, POSTER_MAX_BYTES, checkPosterFile, type PosterRejection } from "@/lib/posters";
 
 const REJECT_KEY: Record<PosterRejection, MessageKey> = {
@@ -32,6 +33,18 @@ const REJECT_KEY: Record<PosterRejection, MessageKey> = {
   corrupt: "poster.reject.corrupt",
   tooBig: "poster.reject.tooBig",
 };
+
+/** The most photos a list takes. */
+export function photoMax(kind: PhotoKind): number {
+  return kind === "gallery" ? LIMITS.gallery : kind === "report" ? LIMITS.report : LIMITS.seriesPhotos;
+}
+
+interface FileFailure {
+  name: string;
+  reject?: PosterRejection;
+  limit?: boolean;
+  error?: unknown;
+}
 
 function PhotoRow({
   kind,
@@ -106,54 +119,82 @@ function PhotoRow({
 export function PhotoListEditor({
   kind,
   orgId,
-  eventId,
+  ownerId,
   canWrite,
   canUpload,
   canView,
   note,
+  words,
 }: {
   kind: PhotoKind;
   orgId: string;
-  eventId: string;
+  /** The event's id, or the tour's id for kind "series". */
+  ownerId: string;
   canWrite: boolean;
   /** media.write and event.update: the upload and the attach. */
   canUpload: boolean;
   canView: boolean;
   /** A line under the hint, for example when the photo report goes public. */
   note?: string;
+  /** Words for the refusals of the owner's own API (the tour's codes). */
+  words?: ErrorWords;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
-  const max = kind === "gallery" ? LIMITS.gallery : LIMITS.report;
-  const queryKey = ["materials", kind, orgId, eventId] as const;
-  const list = useQuery({ queryKey, queryFn: ({ signal }) => listPhotos(kind, orgId, eventId, signal) });
+  const max = photoMax(kind);
+  const queryKey = ["materials", kind, orgId, ownerId] as const;
+  const list = useQuery({ queryKey, queryFn: ({ signal }) => listPhotos(kind, orgId, ownerId, signal) });
   const action = useAction();
-  const [reject, setReject] = useState<PosterRejection | null>(null);
+  const [failures, setFailures] = useState<FileFailure[]>([]);
   const [removing, setRemoving] = useState<PhotoItem | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const items = list.data?.items ?? [];
-  const title = t(kind === "gallery" ? "mat.gallery.title" : "mat.report.title");
-  const hint = t(kind === "gallery" ? "mat.gallery.hint" : "mat.report.hint", { max, mb: POSTER_MAX_BYTES / (1024 * 1024) });
+  const title = t(kind === "gallery" ? "mat.gallery.title" : kind === "report" ? "mat.report.title" : "mat.series.photos.title");
+  const hint = t(kind === "gallery" ? "mat.gallery.hint" : kind === "report" ? "mat.report.hint" : "mat.series.photos.hint", {
+    max,
+    mb: POSTER_MAX_BYTES / (1024 * 1024),
+  });
   const full = items.length >= max;
 
   const refresh = (data: ItemsResponse<PhotoItem>) => queryClient.setQueryData(queryKey, data);
   const reload = () => queryClient.invalidateQueries({ queryKey });
 
-  const onFile = async (file: File | undefined) => {
+  /** One action at a time; a new action wipes the file refusals of the last one. */
+  const run = (fn: () => Promise<void>) => {
+    setFailures([]);
+    return action.run(fn);
+  };
+
+  const onFiles = async (picked: FileList | null) => {
+    const files = picked === null ? [] : Array.from(picked);
     if (fileInput.current !== null) fileInput.current.value = "";
-    if (file === undefined) return;
-    setReject(null);
-    const checked = await checkPosterFile(file);
-    if (!checked.ok) {
-      setReject(checked.reason);
-      return;
-    }
-    await action.run(async () => {
-      const uploaded = await uploadEventPhoto(kind, orgId, file, checked.info.type);
+    if (files.length === 0) return;
+    await run(async () => {
+      const failed: FileFailure[] = [];
+      let free = max - items.length;
       try {
-        await addPhoto(kind, orgId, eventId, uploaded.media_object.id, null);
+        for (const file of files) {
+          if (free <= 0) {
+            failed.push({ name: file.name, limit: true });
+            continue;
+          }
+          const checked = await checkPosterFile(file);
+          if (!checked.ok) {
+            failed.push({ name: file.name, reject: checked.reason });
+            continue;
+          }
+          try {
+            const uploaded = await uploadEventPhoto(kind, orgId, file, checked.info.type);
+            await addPhoto(kind, orgId, ownerId, uploaded.media_object.id, null);
+            free -= 1;
+          } catch (err) {
+            failed.push({ name: file.name, error: err });
+            if (isLimitError(err)) free = 0;
+          }
+        }
       } finally {
         await reload();
+        setFailures(failed);
       }
     });
   };
@@ -187,14 +228,14 @@ export function PhotoListEditor({
             canView={canView}
             busy={action.busy}
             onCaption={(id, caption) =>
-              void action.run(async () => {
-                await patchPhotoCaption(kind, orgId, eventId, id, caption);
+              void run(async () => {
+                await patchPhotoCaption(kind, orgId, ownerId, id, caption);
                 await reload();
               })
             }
             onMove={(i, delta) =>
-              void action.run(async () => {
-                refresh(await orderPhotos(kind, orgId, eventId, moved(items, i, delta)));
+              void run(async () => {
+                refresh(await orderPhotos(kind, orgId, ownerId, moved(items, i, delta)));
               })
             }
             onRemove={setRemoving}
@@ -211,8 +252,9 @@ export function PhotoListEditor({
                 className="visually-hidden"
                 type="file"
                 accept={POSTER_ACCEPT}
+                multiple
                 disabled={action.busy}
-                onChange={(e) => void onFile(e.target.files?.[0])}
+                onChange={(e) => void onFiles(e.target.files)}
                 data-testid={`mat-${kind}-file`}
               />
               <label htmlFor={`mat-${kind}-file`} className={`btn btn-primary${action.busy ? " btn-disabled" : ""}`}>
@@ -221,14 +263,39 @@ export function PhotoListEditor({
             </>
           )}
           {full && <p className="field-hint">{t("mat.limit", { max })}</p>}
-          {reject !== null && (
-            <p className="field-error" role="alert" data-testid={`mat-${kind}-reject`}>
-              {t(REJECT_KEY[reject], { mb: POSTER_MAX_BYTES / (1024 * 1024) })}
-            </p>
+          {failures.some((f) => f.reject !== undefined) && (
+            <ul className="field-error" role="alert" data-testid={`mat-${kind}-reject`}>
+              {failures
+                .filter((f) => f.reject !== undefined)
+                .map((f) => (
+                  <li key={f.name}>
+                    {f.name}: {t(REJECT_KEY[f.reject as PosterRejection], { mb: POSTER_MAX_BYTES / (1024 * 1024) })}
+                  </li>
+                ))}
+            </ul>
           )}
         </div>
       )}
-      <ActionNotice action={action} max={max} testId={`mat-${kind}`} />
+      {failures
+        .filter((f) => f.reject === undefined)
+        .map((f) => (
+          <div key={f.name} data-testid={`mat-${kind}-failure`}>
+            <p className="field-hint">{f.name}</p>
+            {f.limit === true ? (
+              <p className="notice notice-bad" role="alert">
+                {t("mat.fail.limit", { max })}
+              </p>
+            ) : isLimitError(f.error) ? (
+              <p className="notice notice-bad" role="alert">
+                {t("mat.fail.limit", { max })}
+              </p>
+            ) : (
+              <FailureText error={f.error} words={words} testId={`mat-${kind}-failure-text`} />
+            )}
+          </div>
+        ))}
+      {/* "Saved" is never said over a refused file. */}
+      {(failures.length === 0 || action.busy || action.error !== null) && <ActionNotice action={action} max={max} testId={`mat-${kind}`} words={words} />}
       {removing !== null && (
         <ConfirmPressDialog
           title={t("mat.confirm.title")}
@@ -237,7 +304,7 @@ export function PhotoListEditor({
           testId={`mat-${kind}-confirm`}
           onCancel={() => setRemoving(null)}
           onConfirm={async () => {
-            await deletePhoto(kind, orgId, eventId, removing.id);
+            await deletePhoto(kind, orgId, ownerId, removing.id);
             await reload();
             setRemoving(null);
           }}

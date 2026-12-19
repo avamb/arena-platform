@@ -26,6 +26,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/seating/layoutgen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventmaterials"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/priceresolve"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesstate"
@@ -70,8 +71,65 @@ type feedSeriesResponse struct {
 	Position            int32             `json:"position"`
 	EventIDs            []string          `json:"event_ids"`
 	Summary             feedSeriesSummary `json:"summary"`
+	// Gallery is the photo URLs of the tour in display order (migration
+	// 0253); always an array, never null.
+	Gallery []string `json:"gallery"`
+	// Videos is the video links of the tour in display order; always an array.
+	Videos []feedSeriesVideo `json:"videos"`
 	// Translations is reserved for per-language texts; always {} for now.
 	Translations map[string]any `json:"translations"`
+}
+
+// feedSeriesVideo is one video link of a tour as a page plays it: kind is
+// youtube | vimeo | rutube (embed_url = the privacy-friendly player), mp4 (a
+// direct video file, embed_url = the link itself) or link (a plain link,
+// embed_url null).
+type feedSeriesVideo struct {
+	URL      string  `json:"url"`
+	EmbedURL *string `json:"embed_url"`
+	Kind     string  `json:"kind"`
+}
+
+// seriesMaterials is what the feed shows of a tour's photos and videos.
+type seriesMaterials struct {
+	photos []uuid.UUID
+	videos []gen.EventSeriesVideoRow
+}
+
+// loadSeriesMaterials reads the photos and videos of every given tour in two
+// batched reads (never one per tour).
+func (h *Handler) loadSeriesMaterials(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]seriesMaterials, error) {
+	photos, err := h.publicFeedQueries.ListPublicSeriesPhotoMedia(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	videos, err := h.publicFeedQueries.ListPublicSeriesVideos(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]seriesMaterials, len(ids))
+	for _, id := range ids {
+		out[id] = seriesMaterials{photos: photos[id], videos: videos[id]}
+	}
+	return out, nil
+}
+
+// applySeriesMaterials fills gallery and videos of a public tour and, when
+// the tour has no wide photo of its own, takes the first photo as hero_url.
+func (h *Handler) applySeriesMaterials(ctx context.Context, r *feedSeriesResponse, m seriesMaterials) {
+	r.Gallery = make([]string, 0, len(m.photos))
+	for _, id := range m.photos {
+		r.Gallery = append(r.Gallery, h.mediaFileURL(ctx, id))
+	}
+	if r.HeroURL == nil && len(r.Gallery) > 0 {
+		u := r.Gallery[0]
+		r.HeroURL = &u
+	}
+	r.Videos = make([]feedSeriesVideo, 0, len(m.videos))
+	for _, v := range m.videos {
+		kind, embed := eventmaterials.PublicVideo(v.Provider, v.VideoID, v.URL)
+		r.Videos = append(r.Videos, feedSeriesVideo{URL: v.URL, EmbedURL: embed, Kind: kind})
+	}
 }
 
 // hostedSeriesPageResponse is the envelope of GET
@@ -292,6 +350,8 @@ func (h *Handler) seriesResponse(ctx context.Context, s gen.EventSeriesRow, even
 		Position:            s.Position,
 		EventIDs:            make([]string, len(eventIDs)),
 		Summary:             sum,
+		Gallery:             []string{},
+		Videos:              []feedSeriesVideo{},
 		Translations:        map[string]any{},
 	}
 	for i, id := range eventIDs {
@@ -365,9 +425,15 @@ func (h *Handler) feedSeries(ctx context.Context, feedToken string, onlyID *uuid
 	if err != nil {
 		return nil, err
 	}
+	mats, err := h.loadSeriesMaterials(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]feedSeriesResponse, 0, len(series))
 	for _, s := range series {
-		out = append(out, h.seriesResponse(ctx, s, groups[s.ID], sums[s.ID]))
+		resp := h.seriesResponse(ctx, s, groups[s.ID], sums[s.ID])
+		h.applySeriesMaterials(ctx, &resp, mats[s.ID])
+		out = append(out, resp)
 	}
 	return out, nil
 }
@@ -507,10 +573,17 @@ func (h *Handler) HandlePublicSeriesPage(w http.ResponseWriter, r *http.Request)
 		fail(err)
 		return
 	}
+	mats, err := h.loadSeriesMaterials(ctx, []uuid.UUID{series.ID})
+	if err != nil {
+		fail(err)
+		return
+	}
+	seriesResp := h.seriesResponse(ctx, series, eventIDs, sums[series.ID])
+	h.applySeriesMaterials(ctx, &seriesResp, mats[series.ID])
 	resp := hostedSeriesPageResponse{
 		Org:           hostedPageOrgResponse{Slug: org.OrgSlug, Name: org.OrgName, TrackingEnabled: h.trackingEnabled(ctx, org.OrgID)},
 		DefaultLocale: org.OrgDefaultLocale,
-		Series:        h.seriesResponse(ctx, series, eventIDs, sums[series.ID]),
+		Series:        seriesResp,
 		Events:        h.hostedPageEventItems(ctx, orgSlug, events),
 	}
 	if org.OrgLogoMediaID != nil {

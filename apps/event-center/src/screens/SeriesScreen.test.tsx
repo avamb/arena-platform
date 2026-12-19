@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Series, SeriesEventCard } from "@/lib/api/types";
 import { draftOf } from "@/lib/series";
 import { renderInRouter } from "@/test-utils/renderInRouter";
+import { SeriesMaterials } from "@/components/materials/SeriesMaterials";
 import { SeriesFields, SeriesEvents } from "@/screens/SeriesDetailScreen";
 import { SeriesRow } from "@/screens/SeriesScreen";
 
@@ -112,5 +113,33 @@ describe("SeriesEvents", () => {
   it("says so when the tour has no event", async () => {
     const html = await renderInRouter(<SeriesEvents orgId="o1" events={[]} canOpen />);
     expect(html).toContain("No event is in this tour yet.");
+  });
+});
+
+describe("SeriesMaterials (photos and videos of the tour)", () => {
+  const media = (canEdit: boolean) => <SeriesMaterials orgId="o1" seriesId="s1" canEdit={canEdit} canView canUpload />;
+
+  it("has its own section with both lists and says changes are saved at once", async () => {
+    const html = await renderInRouter(media(true));
+    expect(html).toContain('data-testid="series-media"');
+    expect(html).toContain("Photos and videos");
+    expect(html).toContain("you do not need the Save button");
+    expect(html).toContain('data-testid="mat-series"');
+    expect(html).toContain('data-testid="mat-videos"');
+    expect(html).toContain("(0 of 30)");
+    expect(html).toContain("(0 of 10)");
+    expect(html).not.toContain('data-testid="series-media-read-only"');
+  });
+
+  it("says it is read-only for a person who cannot change the tour", async () => {
+    const html = await renderInRouter(media(false));
+    expect(html).toContain('data-testid="series-media-read-only"');
+    expect(html).toContain("You can view the photos and videos but not change them.");
+  });
+
+  it("speaks Russian, Spanish and Ukrainian", async () => {
+    expect(await renderInRouter(media(true), "ru")).toContain("Фото и видео");
+    expect(await renderInRouter(media(true), "es")).toContain("Fotos y vídeos");
+    expect(await renderInRouter(media(true), "uk")).toContain("Фото і відео");
   });
 });
