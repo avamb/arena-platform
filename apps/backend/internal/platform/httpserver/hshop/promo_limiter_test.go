@@ -25,3 +25,17 @@ func TestFailLimiter_BlocksAfterLimitUntilWindowEnds(t *testing.T) {
 		t.Fatal("still blocked after the window ended")
 	}
 }
+
+func TestCountsAsWrongPromo(t *testing.T) {
+	for code, want := range map[string]bool{
+		"promo.not_applicable":       true,
+		"promo.used":                 true,
+		"promo.below_minimum":        false,
+		"promo.not_better_than_sale": false,
+		"shop.invalid_items":         false,
+	} {
+		if got := countsAsWrongPromo(code); got != want {
+			t.Errorf("%s: counts = %v; want %v", code, got, want)
+		}
+	}
+}

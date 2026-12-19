@@ -328,7 +328,7 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 	placed, err := h.o.Service.PlaceOrder(ctx, in)
 	if err != nil {
-		if se, ok := shop.AsError(err); ok && b.PromoCode != "" && strings.HasPrefix(se.Code, "promo.") {
+		if se, ok := shop.AsError(err); ok && b.PromoCode != "" && countsAsWrongPromo(se.Code) {
 			h.promoFailed(promoKey)
 		}
 		h.fail(w, r, "checkout", err)

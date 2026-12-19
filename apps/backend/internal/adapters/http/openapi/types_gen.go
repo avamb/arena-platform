@@ -24407,7 +24407,7 @@ type ShopPromoBatchCreate struct {
 	// DiscountPct Percent off the goods subtotal, rounded down in minor units.
 	DiscountPct int32 `json:"discount_pct"`
 
-	// MinOrderAfterDiscountMinor Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the discount is taken from the price the buyer pays now (a running sale included) and the delivery fee is not counted. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
+	// MinOrderAfterDiscountMinor Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the delivery fee is not counted. The code's percent is taken from the regular price and does not add to a running sale (one discount applies, the bigger one), otherwise the order is refused with 422 `promo.not_better_than_sale` and the code stays free. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
 	MinOrderAfterDiscountMinor *int64 `json:"min_order_after_discount_minor"`
 
 	// Name Batch name for the organizer, 1 to 200 characters.

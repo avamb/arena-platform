@@ -29,9 +29,16 @@ package shop
 //
 // A batch may carry a loss guard (migration 0254):
 // min_order_after_discount_minor, the smallest goods subtotal an order may
-// have after the code's discount. The discount is taken from the price the
-// buyer pays now (a running sale's price), the delivery fee is not counted;
-// an order below the threshold is refused with 422 promo.below_minimum.
+// have after the code's discount; the delivery fee is not counted, and an
+// order below the threshold is refused with 422 promo.below_minimum.
+//
+// A code never adds to a running sale (owner decision 2026-12-20: of all the
+// discounts the buyer gets ONE, the bigger). The code's percent is taken from
+// the goods at their regular price; when that beats what the sale already
+// takes off, the order gets the difference on top of the sale price (so the
+// goods cost regular minus the code's discount), otherwise the sale wins and
+// the code is refused with 422 promo.not_better_than_sale and stays free.
+// Without a sale nothing changes: the percent of the subtotal.
 
 import (
 	"context"
@@ -121,6 +128,10 @@ const (
 	// PromoCodeBelowMinimum: the goods would cost less than the batch's loss
 	// guard after the discount.
 	PromoCodeBelowMinimum = "promo.below_minimum"
+	// PromoCodeNotBetterThanSale: a running sale already takes off at least
+	// as much as the code would; only one discount applies, the code stays
+	// free.
+	PromoCodeNotBetterThanSale = "promo.not_better_than_sale"
 )
 
 // ErrPromoBatchNotFound is the 404 of a batch id that is not the
@@ -649,8 +660,10 @@ type batchPromo struct {
 // transaction and LOCKS its row until the transaction ends: call it after the
 // variants are locked, and write the reservation (reserveBatchPromoTx) on the
 // same transaction. It answers a stable refusal code, "" when the code
-// applies. Validity and holds are judged on the database clock.
-func checkBatchPromoTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, raw string, subtotal int64) (batchPromo, string, error) {
+// applies. Validity and holds are judged on the database clock. subtotal is
+// the goods at the price the buyer pays now, regular the same goods at their
+// regular price (batchPromoDiscount).
+func checkBatchPromoTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, raw string, subtotal, regular int64) (batchPromo, string, error) {
 	code := NormalizePromoCode(raw)
 	if code == "" {
 		return batchPromo{}, "promo.not_applicable", nil
@@ -694,7 +707,7 @@ WHERE c.id = $1`, p.CodeID).Scan(&used, &reservedLive); err != nil {
 		return batchPromo{}, PromoCodeInUse, nil
 	}
 	p.Pct = int64(pct)
-	discount, refusal := batchPromoDiscount(subtotal, p.Pct, p.MinAfter)
+	discount, refusal := batchPromoDiscount(subtotal, regular, p.Pct, p.MinAfter)
 	if refusal != "" {
 		return batchPromo{MinAfter: p.MinAfter}, refusal, nil
 	}
@@ -702,17 +715,37 @@ WHERE c.id = $1`, p.CodeID).Scan(&used, &reservedLive); err != nil {
 	return p, "", nil
 }
 
-// batchPromoDiscount is the discount of a batch code on a goods subtotal
-// (already at the price the buyer pays now, a running sale's price
-// included) and the loss guard: when the goods would cost less than minAfter
-// after the discount, the code does not apply (promo.below_minimum). A
-// subtotal exactly at the threshold passes.
-func batchPromoDiscount(subtotal, pct int64, minAfter *int64) (int64, string) {
-	discount := promoDiscount(subtotal, pct)
-	if minAfter != nil && subtotal-discount < *minAfter {
+// batchPromoDiscount is what a batch code takes off a goods subtotal, on top
+// of the price the buyer pays now, and the loss guard.
+//
+// subtotal is the goods at the price the buyer pays now (a running sale's
+// price included), regular the same goods at their regular price. Only one
+// discount applies, the bigger one: the code's discount is pct of regular,
+// rounded down; when it is bigger than the sale's (regular - subtotal) the
+// answer is the difference, so the goods cost regular minus the code's
+// discount; otherwise the sale wins and the code does not apply
+// (promo.not_better_than_sale, also on a tie). Without a sale (regular not
+// above subtotal) it is pct of subtotal, as before.
+//
+// When the goods would cost less than minAfter after the code, the code does
+// not apply (promo.below_minimum); exactly at the threshold passes.
+func batchPromoDiscount(subtotal, regular, pct int64, minAfter *int64) (int64, string) {
+	if regular <= subtotal {
+		discount := promoDiscount(subtotal, pct)
+		if minAfter != nil && subtotal-discount < *minAfter {
+			return 0, PromoCodeBelowMinimum
+		}
+		return discount, ""
+	}
+	saleDiscount := regular - subtotal
+	codeDiscount := promoDiscount(regular, pct)
+	if codeDiscount <= saleDiscount {
+		return 0, PromoCodeNotBetterThanSale
+	}
+	if minAfter != nil && regular-codeDiscount < *minAfter {
 		return 0, PromoCodeBelowMinimum
 	}
-	return discount, ""
+	return codeDiscount - saleDiscount, ""
 }
 
 // promoBelowMinimum is the buyer's 422 for an order under a batch's loss
@@ -735,7 +768,8 @@ func promoDiscount(subtotal, pct int64) int64 {
 	if pct > 100 {
 		pct = 100
 	}
-	return subtotal * pct / 100
+	// subtotal * pct must not overflow: split the amount, as sale_price.go does.
+	return subtotal/100*pct + subtotal%100*pct/100
 }
 
 // reserveBatchPromoTx makes orderID the holder of the code (its row is locked
