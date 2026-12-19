@@ -31121,6 +31121,12 @@ type GetV1OrganizationsOrgIdSessionsSessionIdSalesCsvParams struct {
 	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
 }
 
+// GetV1OrganizationsOrgIdSessionsSessionIdSalesXlsxParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdSalesXlsx.
+type GetV1OrganizationsOrgIdSessionsSessionIdSalesXlsxParams struct {
+	// Locale Sheet and column language (`en`, `ru`, `es`), falling back to `lang`, Accept-Language, then English.
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // GetV1OrganizationsOrgIdSessionsSessionIdSampleTicketParams defines parameters for GetV1OrganizationsOrgIdSessionsSessionIdSampleTicket.
 type GetV1OrganizationsOrgIdSessionsSessionIdSampleTicketParams struct {
 	// Locale Language of the printed labels and the SAMPLE stamp (en, ru, cs).

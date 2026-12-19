@@ -599,6 +599,7 @@ var orgIsolationAuditedSafe = map[string]string{
 	"GET /v1/organizations/{org_id}/events/{event_id}/summary":                        "horders",
 	"GET /v1/organizations/{org_id}/orders/{id}":                                      "horders",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/sales.csv":                  "hexport",
+	"GET /v1/organizations/{org_id}/sessions/{session_id}/sales.xlsx":                 "hexport",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/summary":                    "horders",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/summary.csv":                "horders",
 	"GET /v1/organizations/{org_id}/sessions/{session_id}/guest-list.csv":             "hexport",

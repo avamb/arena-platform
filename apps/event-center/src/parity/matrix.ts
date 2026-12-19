@@ -370,11 +370,12 @@ export const PARITY: readonly ParityRow[] = [
   },
   {
     area: "Сеансы",
-    fn: "CSV продаж и сводки сеанса",
+    fn: "Выгрузка продаж и сводки сеанса",
     bot: "event_csv.go, `ec:cs:`, `ec:cm:`, `ses:csv`",
     web: "R1",
     ready: { twin: null, legacy: true },
-    routes: [`GET ${O}/sessions/{session_id}/sales.csv`, `GET ${O}/sessions/{session_id}/summary.csv`],
+    routes: [`GET ${O}/sessions/{session_id}/sales.csv`, `GET ${O}/sessions/{session_id}/summary.csv`, `GET ${O}/sessions/{session_id}/sales.xlsx`],
+    note: "Веб также скачивает продажи в XLSX. Проданные в старой системе места указаны в примечании CSV и на отдельном листе XLSX.",
   },
   {
     area: "Сеансы",

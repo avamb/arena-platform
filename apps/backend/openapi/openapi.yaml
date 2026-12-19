@@ -78646,6 +78646,9 @@ paths:
         (`en`, `ru`, `es`; default `en`); values stay as the API spells them.
         The file is streamed in batches; a session above 50 000 tickets is
         refused with 413 before any byte is sent.
+        When the session has places sold without an arena reservation, the
+        last record contains a localized note in the first field and the
+        number of those places in the second. The remaining fields are empty.
 
         Requires `order.read` AND `session.read`; a session of another
         organization is a 404. The file holds buyers' contacts, so an
@@ -78708,6 +78711,87 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "413":
           description: The export exceeds the row limit (`export.too_many_rows`, details `rows` and `max_rows`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`export.internal`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Export queries unavailable (`dependency.database_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/sessions/{session_id}/sales.xlsx:
+    get:
+      operationId: getV1OrganizationsOrgIdSessionsSessionIdSalesXlsx
+      summary: Sales of a session as an Excel workbook
+      description: |
+        The first sheet has the ticket rows of the session sales CSV.
+        If the session has places sold without an arena reservation,
+        a localized Legacy system sheet shows their counts by category.
+        Requires `order.read` and `session.read`. A platform superadmin
+        supplies `X-Admin-Reason`. The limit is 50 000 ticket rows.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: ID of the organization.
+          schema: { type: string, format: uuid }
+        - name: session_id
+          in: path
+          required: true
+          description: ID of the session.
+          schema: { type: string, format: uuid }
+        - name: locale
+          in: query
+          required: false
+          description: Sheet and column language (`en`, `ru`, `es`), falling back to `lang`, Accept-Language, then English.
+          schema: { type: string }
+      responses:
+        "200":
+          description: Excel workbook attachment with the sales of the session.
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+                description: Contents of the XLSX workbook.
+        "400":
+          description: Invalid organization or session UUID.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authorization header missing or JWT verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Actor lacks access to session sales.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Session not found in the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: The export exceeds the row limit (`export.too_many_rows`).
           content:
             application/json:
               schema:

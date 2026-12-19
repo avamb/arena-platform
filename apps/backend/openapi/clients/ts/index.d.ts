@@ -13316,12 +13316,39 @@ export interface paths {
          *     (`en`, `ru`, `es`; default `en`); values stay as the API spells them.
          *     The file is streamed in batches; a session above 50 000 tickets is
          *     refused with 413 before any byte is sent.
+         *     When the session has places sold without an arena reservation, the
+         *     last record contains a localized note in the first field and the
+         *     number of those places in the second. The remaining fields are empty.
          *
          *     Requires `order.read` AND `session.read`; a session of another
          *     organization is a 404. The file holds buyers' contacts, so an
          *     organization API key is refused (403 `guest_list.api_key_forbidden`).
          */
         get: operations["getV1OrganizationsOrgIdSessionsSessionIdSalesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/sessions/{session_id}/sales.xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sales of a session as an Excel workbook
+         * @description The first sheet has the ticket rows of the session sales CSV.
+         *     If the session has places sold without an arena reservation,
+         *     a localized Legacy system sheet shows their counts by category.
+         *     Requires `order.read` and `session.read`. A platform superadmin
+         *     supplies `X-Admin-Reason`. The limit is 50 000 ticket rows.
+         */
+        get: operations["getV1OrganizationsOrgIdSessionsSessionIdSalesXlsx"];
         put?: never;
         post?: never;
         delete?: never;
@@ -92384,6 +92411,97 @@ export interface operations {
                 };
             };
             /** @description The export exceeds the row limit (`export.too_many_rows`, details `rows` and `max_rows`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`export.internal`). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Export queries unavailable (`dependency.database_unavailable`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getV1OrganizationsOrgIdSessionsSessionIdSalesXlsx: {
+        parameters: {
+            query?: {
+                /** @description Sheet and column language (`en`, `ru`, `es`), falling back to `lang`, Accept-Language, then English. */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description ID of the organization. */
+                org_id: string;
+                /** @description ID of the session. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Excel workbook attachment with the sales of the session. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description Invalid organization or session UUID. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authorization header missing or JWT verification failed. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Actor lacks access to session sales. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Session not found in the organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The export exceeds the row limit (`export.too_many_rows`). */
             413: {
                 headers: {
                     [name: string]: unknown;

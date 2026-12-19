@@ -103,6 +103,7 @@ interface RawFetchOptions {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: unknown;
+  responseType?: "blob";
   authenticated: boolean;
   /** When true, a 401 does NOT trigger a refresh attempt. */
   noRefresh?: boolean;
@@ -117,7 +118,7 @@ interface RawFetchOptions {
 
 async function rawFetch<T>(opts: RawFetchOptions): Promise<T> {
   const headers: Record<string, string> = {
-    Accept: "application/json",
+    Accept: opts.responseType === "blob" ? "*/*" : "application/json",
     ...clientChannelHeaders,
   };
   if (opts.body !== undefined) {
@@ -190,6 +191,9 @@ async function rawFetch<T>(opts: RawFetchOptions): Promise<T> {
 
   if (response.status === 204) {
     return undefined as T;
+  }
+  if (response.ok && opts.responseType === "blob") {
+    return (await response.blob()) as T;
   }
 
   let parsed: unknown = null;
@@ -320,6 +324,7 @@ interface AuthedRequest {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: unknown;
+  responseType?: "blob";
   /**
    * The audit reason the person just wrote in a dialog of their own. When set it is sent as X-Admin-Reason
    * as it is, instead of the reason of the session (the module dialogs of an organization ask for one).
