@@ -395,7 +395,9 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 		var short []shortage
 		lines := make([]gen.ShopOrderItemRow, 0, len(in.Items))
 		prices := make([]checkoutPrice, 0, len(in.Items))
-		var subtotal int64
+		// regular is the same goods at their regular price (no sale): a
+		// one-time code is weighed against the sale on it (promo_batch.go).
+		var subtotal, regular int64
 		needsShipping := false
 		for i, it := range in.Items {
 			v, ok := byID[it.VariantID]
@@ -414,8 +416,12 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			if price.PriceMinor > (math.MaxInt64-subtotal)/int64(it.Qty) {
 				return invalid("shop.invalid_items", "The cart total is too large.")
 			}
+			if v.PriceMinor > (math.MaxInt64-regular)/int64(it.Qty) {
+				return invalid("shop.invalid_items", "The cart total is too large.")
+			}
 			total := price.PriceMinor * int64(it.Qty)
 			subtotal += total
+			regular += v.PriceMinor * int64(it.Qty)
 			kind := v.ProductKind
 			if kind == "" {
 				kind = KindPhysical
@@ -478,7 +484,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			case refusal == "":
 				discount, promoID = promo.Discount, &promo.PromoCodeID
 			case refusal == referral.ShopPromoNotApplicable && in.topUp == nil:
-				bp, batchRefusal, err := checkBatchPromoTx(ctx, tx, in.OrgID, in.PromoCode, subtotal)
+				bp, batchRefusal, err := checkBatchPromoTx(ctx, tx, in.OrgID, in.PromoCode, subtotal, regular)
 				if err != nil {
 					return err
 				}
@@ -569,6 +575,8 @@ func promoRefusal(code string) *Error {
 		msg = "this promo code has already been used"
 	case PromoCodeInUse:
 		msg = "an order waiting for its payment holds this promo code, finish that payment or try again after it expires"
+	case PromoCodeNotBetterThanSale:
+		msg = "The sale price already gives you a bigger discount than this promo code. Only one discount applies, so the code is not used and stays valid. Remove the code to pay the sale price."
 	}
 	return newErr(http.StatusUnprocessableEntity, code, msg)
 }

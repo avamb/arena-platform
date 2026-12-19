@@ -47031,7 +47031,7 @@ export interface components {
             codes?: string[];
             /**
              * Format: int64
-             * @description Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the discount is taken from the price the buyer pays now (a running sale included) and the delivery fee is not counted. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
+             * @description Loss guard in minor units of the shop currency. A code applies only when the goods subtotal after its discount is at least this amount; the delivery fee is not counted. The code's percent is taken from the regular price and does not add to a running sale (one discount applies, the bigger one), otherwise the order is refused with 422 `promo.not_better_than_sale` and the code stays free. A smaller order is refused with 422 `promo.below_minimum`. Null or absent means no threshold.
              */
             min_order_after_discount_minor?: number | null;
         };
@@ -106222,7 +106222,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`, or `promo.below_minimum` when the goods would cost less than the batch's `min_order_after_discount_minor` after the discount, named in details). */
+            /** @description The cart, buyer, expected subtotal or address is invalid (`shop.invalid_items`, `shop.invalid_item`, `shop.invalid_buyer`, `shop.invalid_subtotal`, `shop.invalid_address`, `shop.postal_required`, `shop.invalid_postal`, `shop.text_too_long`, `shop.age_confirmation_required`), the anti-robot test is missing or failed (`shop.captcha_required`, `shop.captcha_failed`), or online payment is not set up (`checkout.payment_not_configured`, `checkout.payment_provider_unsupported`), or the `promo_code` does not apply (`promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used`, `promo.in_use`, `promo.not_better_than_sale` when a running sale already gives a discount at least as big as the one-time code (only the bigger discount applies, the code stays free), or `promo.below_minimum` when the goods would cost less than the batch's `min_order_after_discount_minor` after the discount, named in details). */
             422: {
                 headers: {
                     [name: string]: unknown;

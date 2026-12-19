@@ -9,7 +9,8 @@ package httpserver
 // organization already has refuses the whole new batch (409, nothing
 // written, also when two batches race), one code pays one order (twelve
 // concurrent checkouts, one wins), and the threshold judges the goods after
-// the discount, the discount itself taken from a running sale's price.
+// the discount, and a code never adds to a running sale: the bigger of the
+// two discounts applies.
 //
 // Run against a FRESH migrated database (AGENTS.md CI-Integration recipe):
 //
@@ -242,8 +243,7 @@ func TestShopPromoBatchCodes_OneCodeOneOrderUnderRace(t *testing.T) {
 }
 
 // The loss guard: judged on the goods after the discount (delivery not
-// counted), equal passes, below is 422 and leaves the code free; the discount
-// is taken from a running sale's price.
+// counted), equal passes, below is 422 and leaves the code free.
 func TestShopPromoBatchCodes_MinimumAfterDiscount(t *testing.T) {
 	f := newShopFixture(t)
 	shopPromoCleanup(f)
@@ -286,21 +286,44 @@ func TestShopPromoBatchCodes_MinimumAfterDiscount(t *testing.T) {
 		t.Fatalf("order exactly at the threshold = %d %v; want 201 discount 450", status, body)
 	}
 
-	// A running 20 % sale: the unit costs 3600, the code takes 10 % of that
-	// (360, not 450) and the guard sees 3240.
+}
+
+// A code never adds to a running sale: of the two the buyer gets the bigger
+// discount. A running 20 % sale makes the 4500 unit cost 3600 (900 off). A
+// 10 % code (450) and a 20 % code (900, a tie) are refused with 422
+// promo.not_better_than_sale and stay free; a 30 % code (1350 of the regular
+// price) takes the 450 it beats the sale by, so the goods cost 3150, and the
+// loss guard is judged on that.
+func TestShopPromoBatchCodes_BiggerOfSaleAndCode(t *testing.T) {
+	f := newShopFixture(t)
+	shopPromoCleanup(f)
+	_, variant := f.openShop(4500, 50)
 	now := shopSaleNow(t, f)
-	sale := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), "promo-guard", `"discount_kind":"percent","percent":20,"scope":"all"`)
+	sale := createShopSale(t, f, now.Add(-time.Hour), now.Add(time.Hour), "promo-bigger", `"discount_kind":"percent","percent":20,"scope":"all"`)
 	publishShopSale(t, f, sale)
-	onSale, tooHigh := testPromoCode(), testPromoCode()
-	f.createPromoBatch(fmt.Sprintf(`{"name":"On sale","discount_pct":10,"count":1,"min_order_after_discount_minor":3240,"codes":%s}`, codesJSON(onSale)))
-	f.createPromoBatch(fmt.Sprintf(`{"name":"On sale high","discount_pct":10,"count":1,"min_order_after_discount_minor":3241,"codes":%s}`, codesJSON(tooHigh)))
-	e, p = randomShopContact()
-	status, body = f.buy(variant, 1, e, p, onSale)
-	if status != http.StatusCreated || body["subtotal"] != float64(3600) || body["discount"] != float64(360) || body["total"] != float64(3240+5000) {
-		t.Fatalf("code during a sale = %d %v; want subtotal 3600 discount 360 total 8240", status, body)
+
+	for _, pct := range []int{10, 20} {
+		weaker := testPromoCode()
+		b := f.createPromoBatch(fmt.Sprintf(`{"name":"Weaker %d","discount_pct":%d,"count":1,"codes":%s}`, pct, pct, codesJSON(weaker)))
+		e, p := randomShopContact()
+		status, body := f.buy(variant, 1, e, p, weaker)
+		if status != http.StatusUnprocessableEntity || shopErrCode(body) != "promo.not_better_than_sale" {
+			t.Fatalf("%d %% code against a 20 %% sale = %d %v; want 422 promo.not_better_than_sale", pct, status, body)
+		}
+		wantPromoCounts(t, f.promoBatch(b["id"].(string)), 0, 0, 1)
+	}
+
+	better, guarded := testPromoCode(), testPromoCode()
+	b := f.createPromoBatch(fmt.Sprintf(`{"name":"Better","discount_pct":30,"count":1,"min_order_after_discount_minor":3150,"codes":%s}`, codesJSON(better)))
+	f.createPromoBatch(fmt.Sprintf(`{"name":"Better guarded","discount_pct":30,"count":1,"min_order_after_discount_minor":3151,"codes":%s}`, codesJSON(guarded)))
+	e, p := randomShopContact()
+	if status, body := f.buy(variant, 1, e, p, guarded); status != http.StatusUnprocessableEntity || shopErrCode(body) != "promo.below_minimum" {
+		t.Fatalf("3150 after the code under a 3151 guard = %d %v; want 422 promo.below_minimum", status, body)
 	}
 	e, p = randomShopContact()
-	if status, body := f.buy(variant, 1, e, p, tooHigh); status != http.StatusUnprocessableEntity || shopErrCode(body) != "promo.below_minimum" {
-		t.Fatalf("3240 after sale and code under 3241 = %d %v; want 422 promo.below_minimum", status, body)
+	status, body := f.buy(variant, 1, e, p, better)
+	if status != http.StatusCreated || body["subtotal"] != float64(3600) || body["discount"] != float64(450) || body["total"] != float64(3150+5000) {
+		t.Fatalf("30 %% code against a 20 %% sale = %d %v; want subtotal 3600 discount 450 total 8150", status, body)
 	}
+	wantPromoCounts(t, f.promoBatch(b["id"].(string)), 0, 1, 0)
 }

@@ -230,17 +230,63 @@ func TestBatchPromoDiscount_LossGuard(t *testing.T) {
 		{"no threshold", 100, 50, nil, 50, ""},
 		{"100 percent under a threshold", 10000, 100, &minAfter, 0, PromoCodeBelowMinimum},
 	} {
-		d, refusal := batchPromoDiscount(c.subtotal, c.pct, c.min)
+		// No sale: the regular price is the subtotal.
+		d, refusal := batchPromoDiscount(c.subtotal, c.subtotal, c.pct, c.min)
 		if d != c.wantDiscount || refusal != c.wantRefusal {
 			t.Errorf("%s: discount %d refusal %q; want %d %q", c.name, d, refusal, c.wantDiscount, c.wantRefusal)
 		}
 	}
 }
 
-// The batch discount is taken from the price the buyer pays now: a running
-// sale's price is the subtotal the checkout hands in (PriceAt), and the loss
-// guard is judged on what remains after both.
-func TestBatchPromoDiscount_OnTopOfASalePrice(t *testing.T) {
+// Only one discount applies, the bigger: the code's percent of the regular
+// price against what the sale already takes off.
+func TestBatchPromoDiscount_BiggerOfSaleAndCode(t *testing.T) {
+	minAfter := int64(8000)
+	for _, c := range []struct {
+		name              string
+		subtotal, regular int64
+		pct               int64
+		min               *int64
+		wantDiscount      int64
+		wantRefusal       string
+	}{
+		// No sale: 15 % of 10000, as before.
+		{"no sale", 10000, 10000, 15, nil, 1500, ""},
+		// Sale 20 % (2000) beats a 15 % code (1500): the code is refused.
+		{"sale is better", 8000, 10000, 15, nil, 0, PromoCodeNotBetterThanSale},
+		// Sale 10 % (1000), code 15 % (1500): 500 on top, goods cost 8500.
+		{"code is better", 9000, 10000, 15, nil, 500, ""},
+		// Sale 15 % and code 15 %: a tie, the code is not applied.
+		{"exactly equal", 8500, 10000, 15, nil, 0, PromoCodeNotBetterThanSale},
+		// 15 % of 9999 is 1499.85, rounded down to 1499; sale 999: 500 on top.
+		{"rounded down", 9000, 9999, 15, nil, 500, ""},
+		// Code better, 8500 after the code passes an 8000 guard ...
+		{"above the threshold after the code", 9000, 10000, 15, &minAfter, 500, ""},
+		// ... and exactly 8000 after a 20 % code passes too ...
+		{"at the threshold after the code", 9000, 10000, 20, &minAfter, 1000, ""},
+		// ... but 7900 after a 21 % code is refused.
+		{"below the threshold after the code", 9000, 10000, 21, &minAfter, 0, PromoCodeBelowMinimum},
+	} {
+		d, refusal := batchPromoDiscount(c.subtotal, c.regular, c.pct, c.min)
+		if d != c.wantDiscount || refusal != c.wantRefusal {
+			t.Errorf("%s: discount %d refusal %q; want %d %q", c.name, d, refusal, c.wantDiscount, c.wantRefusal)
+		}
+		if refusal == "" && c.regular > c.subtotal && c.subtotal-d != c.regular-promoDiscount(c.regular, c.pct) {
+			t.Errorf("%s: goods cost %d; want regular minus the code's discount", c.name, c.subtotal-d)
+		}
+	}
+}
+
+func TestPromoRefusal_NotBetterThanSale(t *testing.T) {
+	e := promoRefusal(PromoCodeNotBetterThanSale)
+	if e.Status != 422 || e.Code != PromoCodeNotBetterThanSale || !strings.Contains(e.Message, "Only one discount applies") {
+		t.Fatalf("refusal = %+v", e)
+	}
+}
+
+// A code never adds to a running sale's price: the sale (PriceAt) gives the
+// subtotal the checkout hands in, the variant's own price the regular one.
+func TestBatchPromoDiscount_AgainstASalePrice(t *testing.T) {
 	v := gen.ShopVariantRow{ID: uuid.New(), ProductID: uuid.New(), PriceMinor: 5000}
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	start, end := now.Add(-time.Hour), now.Add(time.Hour)
@@ -254,14 +300,20 @@ func TestBatchPromoDiscount_OnTopOfASalePrice(t *testing.T) {
 		t.Fatalf("sale price = %d; want 4000 (20 %% off 5000)", price.PriceMinor)
 	}
 	subtotal := price.PriceMinor * 2 // two units at the sale price
-	minAfter := int64(7000)
-	d, refusal := batchPromoDiscount(subtotal, 10, &minAfter)
-	if refusal != "" || d != 800 {
-		t.Fatalf("discount on the sale subtotal = %d %q; want 800 (10 %% of 8000, not of 10000)", d, refusal)
+	regular := v.PriceMinor * 2
+	// A 10 % code (1000) loses to the 20 % sale (2000).
+	if d, refusal := batchPromoDiscount(subtotal, regular, 10, nil); refusal != PromoCodeNotBetterThanSale || d != 0 {
+		t.Fatalf("10 %% code against a 20 %% sale = %d %q; want %s", d, refusal, PromoCodeNotBetterThanSale)
 	}
-	minAfter = 7201
-	if _, refusal := batchPromoDiscount(subtotal, 10, &minAfter); refusal != PromoCodeBelowMinimum {
-		t.Fatalf("7200 after sale and code under a 7201 guard = %q; want %s", refusal, PromoCodeBelowMinimum)
+	// A 30 % code (3000) wins: 1000 on top of the sale, goods cost 7000.
+	minAfter := int64(7000)
+	d, refusal := batchPromoDiscount(subtotal, regular, 30, &minAfter)
+	if refusal != "" || d != 1000 {
+		t.Fatalf("30 %% code against a 20 %% sale = %d %q; want 1000 (3000 minus the sale's 2000)", d, refusal)
+	}
+	minAfter = 7001
+	if _, refusal := batchPromoDiscount(subtotal, regular, 30, &minAfter); refusal != PromoCodeBelowMinimum {
+		t.Fatalf("7000 after the code under a 7001 guard = %q; want %s", refusal, PromoCodeBelowMinimum)
 	}
 }
 
@@ -270,5 +322,48 @@ func TestPromoBelowMinimum_NamesTheThreshold(t *testing.T) {
 	e := promoBelowMinimum(&m)
 	if e.Status != 422 || e.Code != PromoCodeBelowMinimum || e.Details["min_order_after_discount_minor"] != int64(3000) || e.Message == "" {
 		t.Fatalf("refusal = %+v", e)
+	}
+}
+
+// A mixed cart is compared as a whole: one 10000 line on a 50 % sale and one
+// without make subtotal 15000 against regular 20000.
+func TestBatchPromoDiscount_MixedCartAndEdgeCases(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		subtotal, regular int64
+		pct               int64
+		want              int64
+		wantRefusal       string
+	}{
+		{"15 percent loses to the 5000 sale", 15000, 20000, 15, 0, PromoCodeNotBetterThanSale},
+		{"30 percent wins by 1000", 15000, 20000, 30, 1000, ""},
+		// Three units of 3333 with a 20 % sale (2666 each): 2999 against 2001.
+		{"remainders with several units", 7998, 9999, 30, 998, ""},
+		// A fixed-price sale of 7000 on 10000.
+		{"fixed price sale, tie", 7000, 10000, 30, 0, PromoCodeNotBetterThanSale},
+		{"fixed price sale, better", 7000, 10000, 40, 1000, ""},
+		// 100 % takes the goods to nothing.
+		{"full code under a sale", 2250, 4500, 100, 2250, ""},
+	} {
+		d, refusal := batchPromoDiscount(c.subtotal, c.regular, c.pct, nil)
+		if d != c.want || refusal != c.wantRefusal {
+			t.Errorf("%s: discount %d refusal %q; want %d %q", c.name, d, refusal, c.want, c.wantRefusal)
+		}
+	}
+}
+
+func TestPromoDiscount_HugeSubtotalDoesNotOverflow(t *testing.T) {
+	const huge = int64(9_000_000_000_000_000_000)
+	if d := promoDiscount(huge, 100); d != huge {
+		t.Fatalf("100 %% of %d = %d; want the whole amount", huge, d)
+	}
+	if d := promoDiscount(huge, 15); d <= 0 || d >= huge {
+		t.Fatalf("15 %% of %d = %d; want a positive part", huge, d)
+	}
+	if d := promoDiscount(10000, 15); d != 1500 {
+		t.Fatalf("15 %% of 10000 = %d; want 1500", d)
+	}
+	if d := promoDiscount(9999, 15); d != 1499 {
+		t.Fatalf("15 %% of 9999 = %d; want 1499 (rounded down)", d)
 	}
 }

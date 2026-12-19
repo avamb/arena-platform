@@ -3,8 +3,11 @@ package hshop
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // Wrong promo codes a client address may type in one shop per window before
@@ -85,4 +88,16 @@ func (h *Handler) promoFailed(key string) {
 	if h.promoFails != nil {
 		h.promoFails.fail(key, time.Now())
 	}
+}
+
+// countsAsWrongPromo says whether a refusal code is a wrong attempt at a code.
+// A valid code that merely does not fit this cart (below the batch's minimum,
+// not better than the running sale) is not a guess and must not lock the
+// buyer out for the window.
+func countsAsWrongPromo(code string) bool {
+	switch code {
+	case shop.PromoCodeBelowMinimum, shop.PromoCodeNotBetterThanSale:
+		return false
+	}
+	return strings.HasPrefix(code, "promo.")
 }
