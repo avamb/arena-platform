@@ -6,6 +6,7 @@
  * markup) so Dawn's own custom elements simply upgrade as they appear.
  */
 
+import { openCounterPromo } from './lib/counter_promo';
 import {
   ApiError,
   createCheckout,
@@ -877,6 +878,14 @@ function onClick(e: MouseEvent): void {
   if (target.closest('#denyButton')) {
     const popup = document.getElementById('popup');
     window.location.href = popup?.dataset.exitUrl || 'https://www.google.com/';
+    return;
+  }
+
+  // Counter promo: the badge opens the conditions window
+  const promoBtn = target.closest<HTMLElement>('[data-counter-promo]');
+  if (promoBtn) {
+    e.preventDefault();
+    openCounterPromo(promoBtn, state.shop.settings.counter_promo);
     return;
   }
 

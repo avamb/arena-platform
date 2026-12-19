@@ -90,6 +90,9 @@ var ErrCounterPromoTooManyCodes = func() *Error {
 
 var (
 	counterSciRe = regexp.MustCompile(`^[+-]?[0-9]+([.,][0-9]+)?[eE][+-]?[0-9]+$`)
+	// counterSciCommaRe is a scientific number with a decimal comma, which the
+	// comma separator must not cut.
+	counterSciCommaRe = regexp.MustCompile(`^\s*\d+,\d+[eE][+-]?\d+\s*$`)
 	// counterHeaders are the header cells of the code column, case-folded,
 	// with spaces, `-` and `_` removed.
 	counterHeaders = map[string]bool{
@@ -120,16 +123,34 @@ func cleanCounterText(s string) string {
 
 // counterLineCells splits one line into cells on `;`, `,` and tab, keeping
 // empty cells so the column index stays aligned.
+//
+// A piece between `;` or tab that is a whole number in scientific notation
+// with a decimal comma (1,23E+15, what Excel writes in a European locale) is
+// ONE cell: the comma inside it is not a separator.
 func counterLineCells(line string) []string {
 	out := []string{}
+	for _, part := range splitCounterRunes(line, ";\t") {
+		if counterSciCommaRe.MatchString(stripCounterQuotes(strings.TrimSpace(part))) {
+			out = append(out, part)
+			continue
+		}
+		out = append(out, splitCounterRunes(part, ",")...)
+	}
+	return out
+}
+
+// splitCounterRunes splits s on any of the separator runes, keeping empty
+// pieces.
+func splitCounterRunes(s, seps string) []string {
+	out := []string{}
 	start := 0
-	for i, r := range line {
-		if r == ';' || r == ',' || r == '\t' {
-			out = append(out, line[start:i])
+	for i, r := range s {
+		if strings.ContainsRune(seps, r) {
+			out = append(out, s[start:i])
 			start = i + utf8.RuneLen(r)
 		}
 	}
-	return append(out, line[start:])
+	return append(out, s[start:])
 }
 
 // counterHeaderKey is a cell as the header list compares it.

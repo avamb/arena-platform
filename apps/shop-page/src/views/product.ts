@@ -5,6 +5,7 @@
  * live storefront renders it (templates/product.json: medium media, stacked
  * gallery, thumbnails hidden on mobile, no zoom, dynamic checkout off here).
  */
+import { counterPromoBadge } from '../lib/counter_promo';
 import type { ShopProduct, ShopVariant } from '../lib/api';
 import { GALLERY_WIDTHS, sized, srcset } from '../lib/cdn';
 import { esc } from '../lib/html';
@@ -314,7 +315,7 @@ ${gallery(p)}
                 </a>
               </div><div class="no-js-hidden" id="price-${SID}" role="status" >
 ${priceBlock(ctx, p, { variant: selected, showBadges: true, large: true })}</div><div class="product__tax caption rte">${T.taxesIncluded}
-</div>
+</div>${counterPromoBadge(ctx.shop.settings.counter_promo)}
               ${variantPicker(p, selected)}<div
                 id="Quantity-Form-${SID}"
                 class="product-form__input product-form__quantity"

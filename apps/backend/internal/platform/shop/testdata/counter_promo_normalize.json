@@ -84,6 +84,40 @@
       ]
     },
     {
+      "name": "scientific notation with a decimal comma is one record",
+      "input": "1,23E+15\n9,8765e18\nABC123",
+      "accepted": ["ABC123"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"},
+        {"entry": "9,8765e18", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma, spaces around",
+      "input": "  1,23E+15  \n\t2,5E-3 \nXY99",
+      "accepted": ["XY99"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"},
+        {"entry": "2,5E-3", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma in a table with a header",
+      "input": "Code;Name\n1,23E+15;Anna\nAB-12;Boris\n",
+      "accepted": ["AB-12"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma in a table without a header keeps the columns",
+      "input": "1,23E+15;Anna\nAB12;Boris",
+      "accepted": ["AB12"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"}
+      ]
+    },
+    {
       "name": "Cyrillic codes",
       "input": "ПРОМО2025\nКод-77\nёлка_1",
       "accepted": ["ПРОМО2025", "Код-77", "ёлка_1"],

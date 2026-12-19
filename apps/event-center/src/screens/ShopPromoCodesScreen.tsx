@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmPressDialog } from "@/components/ConfirmPressDialog";
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { HowItWorks, ISSUE_NOTES, ISSUE_STEPS } from "@/components/HowItWorks";
 import { NoShopAccess, ShopNav, ShopReadOnlyNote } from "@/components/ShopNav";
 import { Badge, DownloadButton, Empty, ErrorBox, Loading } from "@/components/ui";
 import { ApiError } from "@/lib/api/http";
@@ -194,6 +195,7 @@ function ShopPromoCodesPage() {
       </div>
       <ShopNav orgId={orgId} />
       <p>{t("shop.promo.intro")}</p>
+      <HowItWorks title="shop.how.issue.title" intro="shop.how.issue.intro" steps={ISSUE_STEPS} notes={ISSUE_NOTES} testId="promo-how" />
       {!canManage && <ShopReadOnlyNote />}
       {batches.isError && <ErrorBox error={batches.error} onRetry={() => void batches.refetch()} />}
       {settings.isError && <ErrorBox error={settings.error} onRetry={() => void settings.refetch()} />}

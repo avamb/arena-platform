@@ -401,6 +401,13 @@ export const API = {
   shopPromoBatchCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/promo-batches" },
   shopPromoBatchDeactivate: { method: "POST", path: "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/deactivate" },
   shopPromoBatchCsv: { method: "GET", path: "/v1/organizations/{org_id}/shop/promo-batches/{batch_id}/codes.csv" },
+  // Counter promos (spec 74): a partner's codes handed out in the order letter.
+  shopCounterPromos: { method: "GET", path: "/v1/organizations/{org_id}/shop/counter-promos" },
+  shopCounterPromoCreate: { method: "POST", path: "/v1/organizations/{org_id}/shop/counter-promos" },
+  shopCounterPromoUpdate: { method: "PATCH", path: "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}" },
+  shopCounterPromoPreview: { method: "POST", path: "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes/preview" },
+  shopCounterPromoCodes: { method: "POST", path: "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes" },
+  shopCounterPromoIssuedCsv: { method: "GET", path: "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes/issued" },
   shopStorefront: { method: "PUT", path: "/v1/organizations/{org_id}/shop/storefront" },
   eventShopOffers: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },
   eventShopOffersPut: { method: "PUT", path: "/v1/organizations/{org_id}/events/{event_id}/shop-offers" },
