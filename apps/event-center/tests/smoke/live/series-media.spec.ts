@@ -60,6 +60,7 @@ test.describe("photos and videos of a tour (live)", () => {
   test("owner: several photos at once, caption, order, remove, video link", async ({ page, request }) => {
     tourId = await createTour(request);
     await signInAs(page, person(env, "org_admin"));
+    await page.waitForURL(/\/o\//);
     await page.goto(`/o/${env.org_id}/series/${tourId}`);
     const section = page.getByTestId("series-media");
     await expect(section).toBeVisible();
@@ -118,6 +119,7 @@ test.describe("photos and videos of a tour (live)", () => {
 
   test("manager (organizer) can add a video link to the tour", async ({ page, request }) => {
     await signInAs(page, person(env, "organizer"));
+    await page.waitForURL(/\/o\//);
     await page.goto(`/o/${env.org_id}/series/${tourId}`);
     await page.getByTestId("mat-video-url").fill("https://vimeo.com/76979871");
     await page.getByTestId("mat-video-add").click();
@@ -129,6 +131,7 @@ test.describe("photos and videos of a tour (live)", () => {
     const archived = await request.delete(`${base}/series/${tourId}`, { headers: auth("org_admin") });
     expect(archived.status()).toBeLessThan(300);
     await signInAs(page, person(env, "org_admin"));
+    await page.waitForURL(/\/o\//);
     await page.goto(`/o/${env.org_id}/series/${tourId}`);
     await expect(page.getByTestId("series-media-read-only")).toBeVisible();
     await expect(page.getByTestId("mat-series-file")).toHaveCount(0);
