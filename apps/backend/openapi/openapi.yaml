@@ -11739,7 +11739,7 @@ components:
 
     FeedSeries:
       type: object
-      required: [id, slug, name, description_html, partners_text_html, poster_url, hero_url, hero_video_url, hide_children_in_lists, position, event_ids, summary, translations]
+      required: [id, slug, name, description_html, partners_text_html, poster_url, hero_url, hero_video_url, hide_children_in_lists, position, event_ids, summary, gallery, videos, translations]
       description: A tour as the public feed and the hosted page show it.
       properties:
         id:
@@ -11763,10 +11763,20 @@ components:
           description: URL of the poster. Null when none.
         hero_url:
           type: [string, "null"]
-          description: URL of the wide photo. Null when none.
+          description: URL of the wide photo. When the tour has no wide photo of its own, the URL of its first photo (the first entry of `gallery`). Null when there is neither.
         hero_video_url:
           type: [string, "null"]
           description: An https YouTube or Vimeo link. Null when none.
+        gallery:
+          type: array
+          description: URLs of the tour's photos in display order (at most 30), built like `poster_url`. Always an array, empty when the tour has no photos.
+          items:
+            type: string
+        videos:
+          type: array
+          description: The tour's video links in display order (at most 10). Always an array, empty when none.
+          items:
+            $ref: "#/components/schemas/FeedSeriesVideo"
         hide_children_in_lists:
           type: boolean
           description: When true the events of the tour are left out of the page lists, the tour card stands for them.
@@ -11788,6 +11798,22 @@ components:
           type: object
           description: Reserved for translated texts. Always an empty object for now.
           additionalProperties: true
+
+    FeedSeriesVideo:
+      type: object
+      required: [url, embed_url, kind]
+      description: One video link of a tour as a page plays it.
+      properties:
+        url:
+          type: string
+          description: The link as the organizer pasted it, always https.
+        embed_url:
+          type: [string, "null"]
+          description: "Address to play the video from: the privacy-friendly player for `youtube`, `vimeo` and `rutube`, the link itself for `mp4`, null for `link`."
+        kind:
+          type: string
+          enum: [youtube, vimeo, rutube, mp4, link]
+          description: "`youtube`, `vimeo` or `rutube`: embed `embed_url` in a frame; `mp4`: a direct video file (the path ends in .mp4, .webm or .m4v), play `embed_url` in a video element; `link`: any other page, show it as a plain link."
 
     FeedSiteThankYou:
       type: object
@@ -14692,6 +14718,159 @@ components:
         video_ids:
           type: array
           description: Every video id of the event exactly once, in the new display order.
+          items:
+            type: string
+            format: uuid
+
+    # ── Tour page materials: photos and videos (migration 0253) ──
+    SeriesPhoto:
+      type: object
+      description: One photo of a tour.
+      required: [id, series_id, media_id, url, position, caption, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the photo entry.
+        series_id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the tour.
+        media_id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the media object (owner type `event_series`) that holds the picture.
+        url:
+          type: string
+          description: Address of the picture, built like the tour's `poster_url` (signed when the server signs media links, else /v1/media-files/{id}).
+        position:
+          type: integer
+          description: Display position, 0-based. Positions are always 0..n-1 without gaps.
+        caption:
+          type: [string, "null"]
+          description: Caption shown under the photo, up to 200 characters; null when there is none.
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp of creation.
+        updated_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp of the last change.
+
+    SeriesPhotoList:
+      type: object
+      description: The photos of a tour in display order.
+      required: [items, max_items]
+      properties:
+        items:
+          type: array
+          description: The photos, first to last.
+          items:
+            $ref: "#/components/schemas/SeriesPhoto"
+        max_items:
+          type: integer
+          description: The most photos one tour may carry (30).
+
+    SeriesPhotoAddRequest:
+      type: object
+      description: Body of POST .../series/{series_id}/photos.
+      required: [media_id]
+      properties:
+        media_id:
+          type: string
+          format: uuid
+          description: UUIDv7 of a live media object of this organization with owner type `event_series`.
+        caption:
+          type: [string, "null"]
+          description: Optional caption, up to 200 characters; blank means none.
+
+    SeriesPhotoCaptionRequest:
+      type: object
+      description: Body of PATCH .../series/{series_id}/photos/{item_id}.
+      required: [caption]
+      properties:
+        caption:
+          type: [string, "null"]
+          description: The new caption, up to 200 characters. Null or a blank string clears it.
+
+    SeriesPhotoOrderRequest:
+      type: object
+      description: Body of PUT .../series/{series_id}/photos/order.
+      required: [item_ids]
+      properties:
+        item_ids:
+          type: array
+          description: Every photo id of the tour exactly once, in the new display order.
+          items:
+            type: string
+            format: uuid
+
+    SeriesVideo:
+      type: object
+      description: One video link of a tour. Only the link is stored, never the video.
+      required: [id, series_id, provider, video_id, url, position, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the video entry.
+        series_id:
+          type: string
+          format: uuid
+          description: UUIDv7 of the tour.
+        provider:
+          type: string
+          description: One of `youtube`, `vimeo`, `rutube` (recognized, embeddable) or `https` (any other link, shown as a plain link or played as a video file).
+        video_id:
+          type: [string, "null"]
+          description: The id parsed out of the link; null for provider `https`.
+        url:
+          type: string
+          description: The link as pasted (trimmed), always https, up to 500 characters.
+        position:
+          type: integer
+          description: Display position, 0-based. Positions are always 0..n-1 without gaps.
+        created_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp of creation.
+        updated_at:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp of the last change.
+
+    SeriesVideoList:
+      type: object
+      description: The video links of a tour in display order.
+      required: [items, max_items]
+      properties:
+        items:
+          type: array
+          description: The videos, first to last.
+          items:
+            $ref: "#/components/schemas/SeriesVideo"
+        max_items:
+          type: integer
+          description: The most videos one tour may carry (10).
+
+    SeriesVideoAddRequest:
+      type: object
+      description: Body of POST .../series/{series_id}/videos.
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: The video link, https only, no blanks, up to 500 characters.
+
+    SeriesVideoOrderRequest:
+      type: object
+      description: Body of PUT .../series/{series_id}/videos/order.
+      required: [video_ids]
+      properties:
+        video_ids:
+          type: array
+          description: Every video id of the tour exactly once, in the new display order.
           items:
             type: string
             format: uuid
@@ -52811,6 +52990,685 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  # ── Tour page materials: photos and videos (migration 0253) ──
+
+  /v1/organizations/{org_id}/series/{series_id}/photos:
+    get:
+      operationId: listSeriesPhotos
+      summary: List the photos of a tour
+      description: |
+        The tour's photos in display order (migration 0253). At most `max_items` (30)
+        photos. Each item carries `url`, the address of the picture. Requires the
+        `event.read` permission in the organization. Writes nothing.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The photos.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesPhotoList"
+        "400":
+          description: Invalid path id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.read` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: addSeriesPhoto
+      summary: Add a photo to a tour
+      description: |
+        Adds a photo at the end of the list. `media_id` must be a live media object of
+        THIS organization uploaded with `owner_type=event_series` (422
+        `series.invalid_media` otherwise; the same answer for an unknown, deleted or
+        foreign id). A 31st photo is 409 `series.gallery_full`; the same photo twice is
+        409 `series.gallery_duplicate`. The caption is optional (up to 200 characters).
+        An archived tour is 409 `series.archived`. Requires the `event.update`
+        permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesPhotoAddRequest"
+      responses:
+        "201":
+          description: The photo was added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesPhoto"
+        "400":
+          description: Invalid path id or request body (`series.invalid_media_id`, `series.invalid_caption`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The tour is full (`series.gallery_full`), already holds this photo (`series.gallery_duplicate`) or is archived (`series.archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: "`media_id` is not a tour picture of this organization (`series.invalid_media`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/series/{series_id}/photos/order:
+    put:
+      operationId: reorderSeriesPhotos
+      summary: Reorder the photos of a tour
+      description: |
+        Sets the display order. `item_ids` must name every photo of the tour exactly
+        once, in the new order; a list that differs from the stored photos is 409
+        `series.photos_order_mismatch` (reload and retry). The whole reorder is one
+        statement, so it is all or nothing. Requires the `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesPhotoOrderRequest"
+      responses:
+        "200":
+          description: The photos in their new order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesPhotoList"
+        "400":
+          description: Invalid path id or request body (`series.invalid_order`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`item_ids` does not match the stored photos (`series.photos_order_mismatch`), or the tour is archived (`series.archived`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/series/{series_id}/photos/{item_id}:
+    patch:
+      operationId: updateSeriesPhoto
+      summary: Set or clear the caption of a tour photo
+      description: |
+        Only the caption changes. The body must carry `caption`: a string sets it
+        (up to 200 characters), `null` or a blank string clears it. Requires the
+        `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+        - name: item_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour photo.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesPhotoCaptionRequest"
+      responses:
+        "200":
+          description: The updated photo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesPhoto"
+        "400":
+          description: Invalid path id or request body (`series.invalid_caption`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Tour (`series.not_found`) or photo (`series.photo_not_found`) not found, or owned by a different organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The tour is archived (`series.archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    delete:
+      operationId: deleteSeriesPhoto
+      summary: Remove a photo from a tour
+      description: |
+        Removes the photo from the tour; the remaining photos keep their order and
+        close the gap. The media object itself is left in place. Requires the
+        `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+        - name: item_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour photo.
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: The photo was removed.
+        "400":
+          description: Invalid path id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Tour (`series.not_found`) or photo (`series.photo_not_found`) not found, or owned by a different organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The tour is archived (`series.archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/series/{series_id}/videos:
+    get:
+      operationId: listSeriesVideos
+      summary: List the video links of a tour
+      description: |
+        The tour's video links in display order (migration 0253). At most `max_items`
+        (10). Only the link and the id parsed out of it are stored, never the video
+        itself. Requires the `event.read` permission in the organization. Writes nothing.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The video links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesVideoList"
+        "400":
+          description: Invalid path id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.read` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: addSeriesVideo
+      summary: Add a video link to a tour
+      description: |
+        Adds a video link at the end of the list. The link is parsed, never fetched:
+        YouTube, Vimeo and Rutube links get a `provider` and a `video_id`; any other
+        https link is kept as it is (`provider` `https`, `video_id` null; the public
+        feed plays a link to an .mp4, .webm or .m4v file and shows any other one as a
+        plain link). A link that is not https, has blanks or credentials, or is longer
+        than 500 characters is 400 `series.invalid_video_url`. An 11th video is 409
+        `series.videos_full`. Requires the `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesVideoAddRequest"
+      responses:
+        "201":
+          description: The video link was added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesVideo"
+        "400":
+          description: Invalid path id or request body (`series.invalid_video_url`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The tour already holds the maximum number of videos (`series.videos_full`) or is archived (`series.archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/series/{series_id}/videos/order:
+    put:
+      operationId: reorderSeriesVideos
+      summary: Reorder the video links of a tour
+      description: |
+        Sets the display order. `video_ids` must name every video of the tour exactly
+        once, in the new order; a list that differs from the stored videos is 409
+        `series.videos_order_mismatch`. The whole reorder is one statement. Requires the
+        `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeriesVideoOrderRequest"
+      responses:
+        "200":
+          description: The videos in their new order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeriesVideoList"
+        "400":
+          description: Invalid path id or request body (`series.invalid_order`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: No such tour in this organization (`series.not_found`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`video_ids` does not match the stored videos (`series.videos_order_mismatch`), or the tour is archived (`series.archived`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /v1/organizations/{org_id}/series/{series_id}/videos/{video_id}:
+    delete:
+      operationId: deleteSeriesVideo
+      summary: Remove a video link from a tour
+      description: |
+        Removes the link; the remaining videos keep their order and close the gap.
+        Requires the `event.update` permission in the organization.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the owning organization.
+          schema: { type: string, format: uuid }
+        - name: series_id
+          in: path
+          required: true
+          description: UUIDv7 of the tour.
+          schema: { type: string, format: uuid }
+        - name: video_id
+          in: path
+          required: true
+          description: UUIDv7 of the video link.
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: The video link was removed.
+        "400":
+          description: Invalid path id.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid JWT or API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `event.update` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Tour (`series.not_found`) or video (`series.video_not_found`) not found, or owned by a different organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The tour is archived (`series.archived`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error.
           content:
             application/json:
               schema:

@@ -52,7 +52,7 @@ func (b *Bot) materialsInputContext(ctx context.Context, chatID int64, from *mod
 		b.leaveMaterials(ctx, from.ID)
 		return st, step, nil, "", sec, false, false
 	}
-	sec, okSec := materialSectionByCode(st.Section)
+	sec, okSec := st.section(st.Section)
 	if !okSec {
 		b.leaveMaterials(ctx, from.ID)
 		return st, step, nil, "", sec, false, false
@@ -86,7 +86,7 @@ func (b *Bot) materialsText(ctx context.Context, chatID int64, from *models.User
 			b.leaveMaterials(ctx, from.ID)
 			return false
 		}
-		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.EventID, sec, *st.OpenID, map[string]any{"caption": caption}); err != nil {
+		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.ownerID(), sec, *st.OpenID, map[string]any{"caption": caption}); err != nil {
 			b.materialsInputFail(ctx, chatID, edit, id, jwt, st, sec, step, "bot.mt.ask_caption", err)
 			return true
 		}
@@ -101,7 +101,7 @@ func (b *Bot) materialsText(ctx context.Context, chatID int64, from *models.User
 			b.leaveMaterials(ctx, from.ID)
 			return false
 		}
-		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.EventID, sec, *st.OpenID, map[string]any{"seller_name": seller}); err != nil {
+		if _, err := b.arena.MaterialsPatch(ctx, jwt, st.OrgID, st.ownerID(), sec, *st.OpenID, map[string]any{"seller_name": seller}); err != nil {
 			b.materialsInputFail(ctx, chatID, edit, id, jwt, st, sec, step, "bot.mt.ask_seller", err)
 			return true
 		}
@@ -120,7 +120,7 @@ func (b *Bot) materialsAddText(ctx context.Context, chatID int64, edit *int, id 
 	switch sec.Code {
 	case "v", "p":
 		link := normalizeMaterialLink(text)
-		if _, err := b.arena.MaterialsAdd(ctx, jwt, st.OrgID, st.EventID, sec, map[string]any{"url": link}); err != nil {
+		if _, err := b.arena.MaterialsAdd(ctx, jwt, st.OrgID, st.ownerID(), sec, map[string]any{"url": link}); err != nil {
 			b.materialsInputFail(ctx, chatID, edit, id, jwt, st, sec, mtStepAdd, askKey, err)
 			return
 		}
@@ -154,7 +154,7 @@ func (b *Bot) materialsInputFail(ctx context.Context, chatID int64, edit *int, i
 	switch key {
 	case "":
 		b.ecError(ctx, chatID, edit, id, err, "mt:m")
-	case "bot.mt.err_full", "bot.mt.err_gone", "bot.mt.err_changed":
+	case "bot.mt.err_full", "bot.mt.err_gone", "bot.mt.err_changed", "bot.mt.tr_err_gone":
 		b.materialsFail(ctx, chatID, edit, id, jwt, st, sec, err)
 	default:
 		b.materialsAskText(ctx, chatID, edit, id, st, sec, step, askKey, b.texts.T(id.Locale(), key, nil)+"\n\n")
@@ -223,9 +223,9 @@ func (b *Bot) materialsPhoto(ctx context.Context, chatID int64, from *models.Use
 		return true
 	}
 	// Check the part has room BEFORE the picture is downloaded and stored.
-	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.EventID, sec)
+	l, err := b.arena.MaterialsList(ctx, jwt, st.OrgID, st.ownerID(), sec)
 	if err != nil {
-		b.ecError(ctx, chatID, edit, id, err, "mt:m")
+		b.materialsLoadError(ctx, chatID, edit, id, st, err, "mt:m")
 		return true
 	}
 	if len(l.Items) >= materialsMax(l, sec) {
@@ -269,7 +269,7 @@ func (b *Bot) materialsPhoto(ctx context.Context, chatID int64, from *models.Use
 	if caption := cleanMaterialText(m.Caption); caption != "" && runeLen(caption) <= maxMaterialCaptionRunes {
 		body["caption"] = caption
 	}
-	if _, err := b.arena.MaterialsAdd(ctx, jwt, st.OrgID, st.EventID, sec, body); err != nil {
+	if _, err := b.arena.MaterialsAdd(ctx, jwt, st.OrgID, st.ownerID(), sec, body); err != nil {
 		b.materialsInputFail(ctx, chatID, edit, id, jwt, st, sec, mtStepAdd, askKey, err)
 		return true
 	}

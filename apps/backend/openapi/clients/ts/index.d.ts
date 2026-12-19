@@ -5236,6 +5236,165 @@ export interface paths {
         patch: operations["updateSeries"];
         trace?: never;
     };
+    "/v1/organizations/{org_id}/series/{series_id}/photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the photos of a tour
+         * @description The tour's photos in display order (migration 0253). At most `max_items` (30)
+         *     photos. Each item carries `url`, the address of the picture. Requires the
+         *     `event.read` permission in the organization. Writes nothing.
+         */
+        get: operations["listSeriesPhotos"];
+        put?: never;
+        /**
+         * Add a photo to a tour
+         * @description Adds a photo at the end of the list. `media_id` must be a live media object of
+         *     THIS organization uploaded with `owner_type=event_series` (422
+         *     `series.invalid_media` otherwise; the same answer for an unknown, deleted or
+         *     foreign id). A 31st photo is 409 `series.gallery_full`; the same photo twice is
+         *     409 `series.gallery_duplicate`. The caption is optional (up to 200 characters).
+         *     An archived tour is 409 `series.archived`. Requires the `event.update`
+         *     permission in the organization.
+         */
+        post: operations["addSeriesPhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/series/{series_id}/photos/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reorder the photos of a tour
+         * @description Sets the display order. `item_ids` must name every photo of the tour exactly
+         *     once, in the new order; a list that differs from the stored photos is 409
+         *     `series.photos_order_mismatch` (reload and retry). The whole reorder is one
+         *     statement, so it is all or nothing. Requires the `event.update` permission in the organization.
+         */
+        put: operations["reorderSeriesPhotos"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/series/{series_id}/photos/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a photo from a tour
+         * @description Removes the photo from the tour; the remaining photos keep their order and
+         *     close the gap. The media object itself is left in place. Requires the
+         *     `event.update` permission in the organization.
+         */
+        delete: operations["deleteSeriesPhoto"];
+        options?: never;
+        head?: never;
+        /**
+         * Set or clear the caption of a tour photo
+         * @description Only the caption changes. The body must carry `caption`: a string sets it
+         *     (up to 200 characters), `null` or a blank string clears it. Requires the
+         *     `event.update` permission in the organization.
+         */
+        patch: operations["updateSeriesPhoto"];
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/series/{series_id}/videos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the video links of a tour
+         * @description The tour's video links in display order (migration 0253). At most `max_items`
+         *     (10). Only the link and the id parsed out of it are stored, never the video
+         *     itself. Requires the `event.read` permission in the organization. Writes nothing.
+         */
+        get: operations["listSeriesVideos"];
+        put?: never;
+        /**
+         * Add a video link to a tour
+         * @description Adds a video link at the end of the list. The link is parsed, never fetched:
+         *     YouTube, Vimeo and Rutube links get a `provider` and a `video_id`; any other
+         *     https link is kept as it is (`provider` `https`, `video_id` null; the public
+         *     feed plays a link to an .mp4, .webm or .m4v file and shows any other one as a
+         *     plain link). A link that is not https, has blanks or credentials, or is longer
+         *     than 500 characters is 400 `series.invalid_video_url`. An 11th video is 409
+         *     `series.videos_full`. Requires the `event.update` permission in the organization.
+         */
+        post: operations["addSeriesVideo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/series/{series_id}/videos/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reorder the video links of a tour
+         * @description Sets the display order. `video_ids` must name every video of the tour exactly
+         *     once, in the new order; a list that differs from the stored videos is 409
+         *     `series.videos_order_mismatch`. The whole reorder is one statement. Requires the
+         *     `event.update` permission in the organization.
+         */
+        put: operations["reorderSeriesVideos"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/series/{series_id}/videos/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a video link from a tour
+         * @description Removes the link; the remaining videos keep their order and close the gap.
+         *     Requires the `event.update` permission in the organization.
+         */
+        delete: operations["deleteSeriesVideo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/conversion-settings": {
         parameters: {
             query?: never;
@@ -27867,10 +28026,14 @@ export interface components {
             partners_text_html: string | null;
             /** @description URL of the poster. Null when none. */
             poster_url: string | null;
-            /** @description URL of the wide photo. Null when none. */
+            /** @description URL of the wide photo. When the tour has no wide photo of its own, the URL of its first photo (the first entry of `gallery`). Null when there is neither. */
             hero_url: string | null;
             /** @description An https YouTube or Vimeo link. Null when none. */
             hero_video_url: string | null;
+            /** @description URLs of the tour's photos in display order (at most 30), built like `poster_url`. Always an array, empty when the tour has no photos. */
+            gallery: string[];
+            /** @description The tour's video links in display order (at most 10). Always an array, empty when none. */
+            videos: components["schemas"]["FeedSeriesVideo"][];
             /** @description When true the events of the tour are left out of the page lists, the tour card stands for them. */
             hide_children_in_lists: boolean;
             /**
@@ -27886,6 +28049,18 @@ export interface components {
             translations: {
                 [key: string]: unknown;
             };
+        };
+        /** @description One video link of a tour as a page plays it. */
+        FeedSeriesVideo: {
+            /** @description The link as the organizer pasted it, always https. */
+            url: string;
+            /** @description Address to play the video from: the privacy-friendly player for `youtube`, `vimeo` and `rutube`, the link itself for `mp4`, null for `link`. */
+            embed_url: string | null;
+            /**
+             * @description `youtube`, `vimeo` or `rutube`: embed `embed_url` in a frame; `mp4`: a direct video file (the path ends in .mp4, .webm or .m4v), play `embed_url` in a video element; `link`: any other page, show it as a plain link.
+             * @enum {string}
+             */
+            kind: "youtube" | "vimeo" | "rutube" | "mp4" | "link";
         };
         /** @description The organizer's block for the thank-you page of a static site, trimmed and length-capped by the server. */
         FeedSiteThankYou: {
@@ -30250,6 +30425,115 @@ export interface components {
         /** @description Body of PUT .../videos/order. */
         EventVideoOrderRequest: {
             /** @description Every video id of the event exactly once, in the new display order. */
+            video_ids: string[];
+        };
+        /** @description One photo of a tour. */
+        SeriesPhoto: {
+            /**
+             * Format: uuid
+             * @description UUIDv7 of the photo entry.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description UUIDv7 of the tour.
+             */
+            series_id: string;
+            /**
+             * Format: uuid
+             * @description UUIDv7 of the media object (owner type `event_series`) that holds the picture.
+             */
+            media_id: string;
+            /** @description Address of the picture, built like the tour's `poster_url` (signed when the server signs media links, else /v1/media-files/{id}). */
+            url: string;
+            /** @description Display position, 0-based. Positions are always 0..n-1 without gaps. */
+            position: number;
+            /** @description Caption shown under the photo, up to 200 characters; null when there is none. */
+            caption: string | null;
+            /**
+             * Format: date-time
+             * @description ISO-8601 UTC timestamp of creation.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description ISO-8601 UTC timestamp of the last change.
+             */
+            updated_at: string;
+        };
+        /** @description The photos of a tour in display order. */
+        SeriesPhotoList: {
+            /** @description The photos, first to last. */
+            items: components["schemas"]["SeriesPhoto"][];
+            /** @description The most photos one tour may carry (30). */
+            max_items: number;
+        };
+        /** @description Body of POST .../series/{series_id}/photos. */
+        SeriesPhotoAddRequest: {
+            /**
+             * Format: uuid
+             * @description UUIDv7 of a live media object of this organization with owner type `event_series`.
+             */
+            media_id: string;
+            /** @description Optional caption, up to 200 characters; blank means none. */
+            caption?: string | null;
+        };
+        /** @description Body of PATCH .../series/{series_id}/photos/{item_id}. */
+        SeriesPhotoCaptionRequest: {
+            /** @description The new caption, up to 200 characters. Null or a blank string clears it. */
+            caption: string | null;
+        };
+        /** @description Body of PUT .../series/{series_id}/photos/order. */
+        SeriesPhotoOrderRequest: {
+            /** @description Every photo id of the tour exactly once, in the new display order. */
+            item_ids: string[];
+        };
+        /** @description One video link of a tour. Only the link is stored, never the video. */
+        SeriesVideo: {
+            /**
+             * Format: uuid
+             * @description UUIDv7 of the video entry.
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description UUIDv7 of the tour.
+             */
+            series_id: string;
+            /** @description One of `youtube`, `vimeo`, `rutube` (recognized, embeddable) or `https` (any other link, shown as a plain link or played as a video file). */
+            provider: string;
+            /** @description The id parsed out of the link; null for provider `https`. */
+            video_id: string | null;
+            /** @description The link as pasted (trimmed), always https, up to 500 characters. */
+            url: string;
+            /** @description Display position, 0-based. Positions are always 0..n-1 without gaps. */
+            position: number;
+            /**
+             * Format: date-time
+             * @description ISO-8601 UTC timestamp of creation.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description ISO-8601 UTC timestamp of the last change.
+             */
+            updated_at: string;
+        };
+        /** @description The video links of a tour in display order. */
+        SeriesVideoList: {
+            /** @description The videos, first to last. */
+            items: components["schemas"]["SeriesVideo"][];
+            /** @description The most videos one tour may carry (10). */
+            max_items: number;
+        };
+        /** @description Body of POST .../series/{series_id}/videos. */
+        SeriesVideoAddRequest: {
+            /** @description The video link, https only, no blanks, up to 500 characters. */
+            url: string;
+        };
+        /** @description Body of PUT .../series/{series_id}/videos/order. */
+        SeriesVideoOrderRequest: {
+            /** @description Every video id of the tour exactly once, in the new display order. */
             video_ids: string[];
         };
         /** @description Single-artist response envelope. */
@@ -65797,6 +66081,811 @@ export interface operations {
             };
             /** @description Invalid field (`series.invalid`, `error.details.field` names it). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listSeriesPhotos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPhotoList"];
+                };
+            };
+            /** @description Invalid path id. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.read` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    addSeriesPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesPhotoAddRequest"];
+            };
+        };
+        responses: {
+            /** @description The photo was added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPhoto"];
+                };
+            };
+            /** @description Invalid path id or request body (`series.invalid_media_id`, `series.invalid_caption`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The tour is full (`series.gallery_full`), already holds this photo (`series.gallery_duplicate`) or is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `media_id` is not a tour picture of this organization (`series.invalid_media`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reorderSeriesPhotos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesPhotoOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description The photos in their new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPhotoList"];
+                };
+            };
+            /** @description Invalid path id or request body (`series.invalid_order`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `item_ids` does not match the stored photos (`series.photos_order_mismatch`), or the tour is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteSeriesPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+                /** @description UUIDv7 of the tour photo. */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photo was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid path id. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tour (`series.not_found`) or photo (`series.photo_not_found`) not found, or owned by a different organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The tour is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateSeriesPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+                /** @description UUIDv7 of the tour photo. */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesPhotoCaptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated photo. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPhoto"];
+                };
+            };
+            /** @description Invalid path id or request body (`series.invalid_caption`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tour (`series.not_found`) or photo (`series.photo_not_found`) not found, or owned by a different organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The tour is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listSeriesVideos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The video links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesVideoList"];
+                };
+            };
+            /** @description Invalid path id. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.read` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    addSeriesVideo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesVideoAddRequest"];
+            };
+        };
+        responses: {
+            /** @description The video link was added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesVideo"];
+                };
+            };
+            /** @description Invalid path id or request body (`series.invalid_video_url`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The tour already holds the maximum number of videos (`series.videos_full`) or is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reorderSeriesVideos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesVideoOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description The videos in their new order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesVideoList"];
+                };
+            };
+            /** @description Invalid path id or request body (`series.invalid_order`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No such tour in this organization (`series.not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description `video_ids` does not match the stored videos (`series.videos_order_mismatch`), or the tour is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    deleteSeriesVideo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the owning organization. */
+                org_id: string;
+                /** @description UUIDv7 of the tour. */
+                series_id: string;
+                /** @description UUIDv7 of the video link. */
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The video link was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid path id. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid JWT or API key. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `event.update` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tour (`series.not_found`) or video (`series.video_not_found`) not found, or owned by a different organization. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The tour is archived (`series.archived`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

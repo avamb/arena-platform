@@ -7,6 +7,7 @@ import { useCallback, useRef, useState } from "react";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { usePosterImage } from "@/components/EventPoster";
 import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n/en";
 import { isLimitError } from "@/lib/materials";
 
 export interface ActionState {
@@ -48,7 +49,24 @@ export function useAction(): ActionState {
   return { busy, error, ok, run, reset };
 }
 
-export function ActionNotice({ action, max, testId }: { action: ActionState; max?: number; testId: string }) {
+/** An API refusal with words of its own (the tour's codes), or null to fall back to the common text. */
+export type ErrorWords = (err: unknown) => MessageKey | null;
+
+/** One failure in words: the owner's own text when there is one, else the common one. */
+export function FailureText({ error, words, testId }: { error: unknown; words?: ErrorWords; testId: string }) {
+  const { t } = useI18n();
+  const key = words?.(error) ?? null;
+  if (key !== null) {
+    return (
+      <div className="notice notice-bad" role="alert" data-testid={testId}>
+        <p>{t(key)}</p>
+      </div>
+    );
+  }
+  return <ErrorNotice error={error} testId={testId} />;
+}
+
+export function ActionNotice({ action, max, testId, words }: { action: ActionState; max?: number; testId: string; words?: ErrorWords }) {
   const { t } = useI18n();
   if (action.busy) {
     return (
@@ -65,7 +83,7 @@ export function ActionNotice({ action, max, testId }: { action: ActionState; max
         </div>
       );
     }
-    return <ErrorNotice error={action.error} testId={`${testId}-error`} />;
+    return <FailureText error={action.error} words={words} testId={`${testId}-error`} />;
   }
   if (action.ok) {
     return (

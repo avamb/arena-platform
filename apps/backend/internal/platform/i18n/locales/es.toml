@@ -7654,6 +7654,39 @@ other = "Esta gira no está disponible: está archivada o eliminada. Aquí tiene
 ["bot.ser.gone"]
 other = "Esta gira ya no está en la lista. Aquí tiene la lista tal como es ahora."
 
+["bot.mt.tr_btn"]
+other = "📷 Fotos y vídeos de la gira"
+
+["bot.mt.tr_menu"]
+other = "📷 <b>Fotos y vídeos de la gira</b> · {{.Event}}\n\nLos compradores ven estas fotos y vídeos en la página de la gira. Elige una parte."
+
+["bot.mt.tr_menu_btn"]
+other = "Fotos y vídeos de la gira"
+
+["bot.mt.tr_back_btn"]
+other = "‹ A la gira"
+
+["bot.mt.tr_gone_dialog"]
+other = "Esta pantalla ya no está al día. Abre el evento, pulsa «✏️ Editar», luego «🧭 Gira» y pulsa otra vez «📷 Fotos y vídeos de la gira»."
+
+["bot.mt.tr_hint_g"]
+other = "Las fotos salen en la página de la gira en este orden."
+
+["bot.mt.tr_hint_v"]
+other = "Los vídeos salen en la página de la gira en este orden. Los enlaces de YouTube, Vimeo y Rutube se reproducen en la página."
+
+["bot.mt.tr_del_ask_g"]
+other = "¿Eliminar esta foto de la página de la gira?"
+
+["bot.mt.tr_del_ask_v"]
+other = "¿Eliminar este vídeo de la página de la gira?"
+
+["bot.mt.tr_err_gone"]
+other = "Esta gira no está disponible: está archivada o eliminada."
+
+["bot.mt.tr_no_tour"]
+other = "Este evento no está en ninguna gira ahora. Primero añádelo a una gira."
+
 ["bot.hp.i.ge.series"]
 other = "Añade el evento a una gira o lo quita de ella."
 

@@ -61,6 +61,7 @@ func (s *Server) mountV1Routes() {
 		s.mountHoldRoutes(r)
 		s.mountEventRoutes(r)
 		s.mountEventMaterialRoutes(r)
+		s.mountSeriesMaterialRoutes(r)
 		s.mountSessionRoutes(r)
 		s.mountSessionMediaRoutes(r)
 		s.mountMACSExportRoutes(r)

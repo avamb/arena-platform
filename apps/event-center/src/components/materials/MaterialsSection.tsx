@@ -88,12 +88,12 @@ export function MaterialsSection({
       <PhotoListEditor
         kind="gallery"
         orgId={orgId}
-        eventId={eventId}
+        ownerId={eventId}
         canWrite={canWrite}
         canUpload={canWrite && can("media.write")}
         canView={can("media.read")}
       />
-      <VideoEditor orgId={orgId} eventId={eventId} canWrite={canWrite} />
+      <VideoEditor orgId={orgId} ownerId={eventId} canWrite={canWrite} />
       <PartnerEditor orgId={orgId} eventId={eventId} canWrite={canWrite} />
       <WhereEditor
         orgId={orgId}
@@ -106,7 +106,7 @@ export function MaterialsSection({
       <PhotoListEditor
         kind="report"
         orgId={orgId}
-        eventId={eventId}
+        ownerId={eventId}
         canWrite={canWrite}
         canUpload={canWrite && can("media.write")}
         canView={can("media.read")}

@@ -7830,6 +7830,39 @@ other = "This tour is not available: it is archived or deleted. Here is the list
 ["bot.ser.gone"]
 other = "This tour is no longer in the list. Here is the list as it is now."
 
+["bot.mt.tr_btn"]
+other = "📷 Photos & videos of the tour"
+
+["bot.mt.tr_menu"]
+other = "📷 <b>Photos and videos of the tour</b> · {{.Event}}\n\nBuyers see these photos and videos on the tour page. Select a part."
+
+["bot.mt.tr_menu_btn"]
+other = "Tour photos and videos"
+
+["bot.mt.tr_back_btn"]
+other = "‹ To the tour"
+
+["bot.mt.tr_gone_dialog"]
+other = "This screen is out of date. Open the event, press “✏️ Edit”, then “🧭 Tour”, then press “📷 Photos & videos of the tour” again."
+
+["bot.mt.tr_hint_g"]
+other = "Photos show on the tour page in this order."
+
+["bot.mt.tr_hint_v"]
+other = "Videos show on the tour page in this order. Links to YouTube, Vimeo and Rutube play on the page."
+
+["bot.mt.tr_del_ask_g"]
+other = "Delete this photo from the tour page?"
+
+["bot.mt.tr_del_ask_v"]
+other = "Delete this video from the tour page?"
+
+["bot.mt.tr_err_gone"]
+other = "This tour is not available: it is archived or deleted."
+
+["bot.mt.tr_no_tour"]
+other = "This event is not in a tour now. Add it to a tour first."
+
 ["bot.hp.i.ge.series"]
 other = "Adds the event to a tour or removes it from a tour."
 
