@@ -23841,6 +23841,162 @@ type ShopCheckoutStatus struct {
 	Total int64 `json:"total"`
 }
 
+// ShopCounterPromo A counter promo of the shop (spec 74 part 2) with its code counts. A partner's codes are uploaded into it; every buyer who pays a shop order without a code of an excluded batch gets one free code in the order letter while the promo is active and inside its validity.
+type ShopCounterPromo struct {
+	// CodeCount Partner codes uploaded.
+	CodeCount int32 `json:"code_count"`
+
+	// ConditionsText Conditions in the organizer's own words (up to 1000 characters); the buyer sees them.
+	ConditionsText string `json:"conditions_text"`
+
+	// CreatedAt When the promo was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// EffectiveStatus Status at the server time. The stored status, except an active promo before `valid_from` (`scheduled`) or from `valid_until` (`expired`).
+	EffectiveStatus string `json:"effective_status"`
+
+	// ExcludedBatchIds Batches of one-time promo codes whose buyers get no counter code (they came through the partner).
+	ExcludedBatchIds []openapi_types.UUID `json:"excluded_batch_ids"`
+
+	// FreeCount Codes still free. At 0 the promo goes on and letters carry no code.
+	FreeCount int32 `json:"free_count"`
+
+	// Id Counter promo identifier.
+	Id openapi_types.UUID `json:"id"`
+
+	// IssuedCount Codes given to paid orders.
+	IssuedCount int32 `json:"issued_count"`
+
+	// Name Name for the organizer.
+	Name string `json:"name"`
+
+	// PartnerName Partner name the buyer sees in the letter and on the storefront.
+	PartnerName string `json:"partner_name"`
+
+	// Status Stored status, one of `draft`, `active`, `paused` or `ended`. At most one promo of a shop is active.
+	Status string `json:"status"`
+
+	// UpdatedAt When the promo or its codes last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// ValidFrom First instant codes are given out, or null for no start limit.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil First instant no code is given out any more, also printed in the letter as the end of the partner's codes; null for no end.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopCounterPromoCodeRejection A record of the partner's list that is not taken.
+type ShopCounterPromoCodeRejection struct {
+	// Entry The record as given, trimmed, at most 80 characters.
+	Entry string `json:"entry"`
+
+	// Reason Why: `empty`, `control` (control characters), `too_long` (more than 64 characters), `scientific` (a number spoiled by a spreadsheet, such as 1.23E+15), `charset` (only Latin letters, digits, Cyrillic letters and - _ . / + = are allowed) or `duplicate` (repeated in the list, case ignored, or already uploaded).
+	Reason string `json:"reason"`
+}
+
+// ShopCounterPromoCodesFile The partner's codes as a file upload.
+type ShopCounterPromoCodesFile struct {
+	// File A .csv or .txt file (UTF-8, UTF-16 or Windows-1251), at most 1 MiB and 20000 codes.
+	File openapi_types.File `json:"file"`
+}
+
+// ShopCounterPromoCodesInput The partner's codes: exactly one of `text` (pasted text or the file's text), `file_base64` (the bytes of a .csv or .txt in UTF-8, UTF-16 or Windows-1251) or, for a save only, `codes` (one code per element). At most 1 MiB and 20000 codes per upload.
+type ShopCounterPromoCodesInput struct {
+	// Codes One code per element (save only); normalized like text.
+	Codes *[]string `json:"codes,omitempty"`
+
+	// FileBase64 A whole uploaded file, base64-encoded.
+	FileBase64 *string `json:"file_base64,omitempty"`
+
+	// Text Pasted text; records are split on new lines, `;`, `,` and tabs, and a column named code or промокод is read from a table.
+	Text *string `json:"text,omitempty"`
+}
+
+// ShopCounterPromoCodesPreview What a save of these codes would take; nothing is written.
+type ShopCounterPromoCodesPreview struct {
+	// Accepted Codes that would be saved, normalized, in list order. Case and dashes are kept.
+	Accepted []string `json:"accepted"`
+
+	// AcceptedCount Number of accepted codes.
+	AcceptedCount int32 `json:"accepted_count"`
+
+	// Rejected Records that would be dropped, with the reason.
+	Rejected []ShopCounterPromoCodeRejection `json:"rejected"`
+
+	// RejectedCount Number of rejected records.
+	RejectedCount int32 `json:"rejected_count"`
+}
+
+// ShopCounterPromoCodesSaved The result of an upload.
+type ShopCounterPromoCodesSaved struct {
+	// Promo The promo after the upload.
+	Promo ShopCounterPromo `json:"promo"`
+
+	// Rejected Records dropped, with the reason; a code the promo already holds is `duplicate`.
+	Rejected []ShopCounterPromoCodeRejection `json:"rejected"`
+
+	// Saved Codes saved, normalized, in list order.
+	Saved []string `json:"saved"`
+
+	// SavedCount Number of codes saved.
+	SavedCount int32 `json:"saved_count"`
+}
+
+// ShopCounterPromoCreate A new counter promo. It is created as a draft; activate it with PATCH.
+type ShopCounterPromoCreate struct {
+	// ConditionsText Conditions in the organizer's own words, up to 1000 characters; the buyer sees them.
+	ConditionsText *string `json:"conditions_text,omitempty"`
+
+	// ExcludedBatchIds Batches of this shop whose buyers get no counter code.
+	ExcludedBatchIds *[]openapi_types.UUID `json:"excluded_batch_ids,omitempty"`
+
+	// Name Name for the organizer, 1 to 200 characters.
+	Name string `json:"name"`
+
+	// PartnerName Partner name the buyer sees, 1 to 200 characters.
+	PartnerName string `json:"partner_name"`
+
+	// ValidFrom First instant codes are given out, or null.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil End of the partner's codes, or null; must be after `valid_from`.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
+// ShopCounterPromoList The shop's counter promos, newest first.
+type ShopCounterPromoList struct {
+	// Items Counter promos.
+	Items []ShopCounterPromo `json:"items"`
+
+	// ServerNow Server time the effective statuses are computed at.
+	ServerNow time.Time `json:"server_now"`
+}
+
+// ShopCounterPromoPatch A change of a counter promo; an absent key keeps the value, null clears `valid_from` or `valid_until`. An ended promo cannot change.
+type ShopCounterPromoPatch struct {
+	// ConditionsText Conditions the buyer sees.
+	ConditionsText *string `json:"conditions_text,omitempty"`
+
+	// ExcludedBatchIds Replaces the excluded batches.
+	ExcludedBatchIds *[]openapi_types.UUID `json:"excluded_batch_ids,omitempty"`
+
+	// Name Name for the organizer.
+	Name *string `json:"name,omitempty"`
+
+	// PartnerName Partner name the buyer sees.
+	PartnerName *string `json:"partner_name,omitempty"`
+
+	// Status `active` (from draft or paused; 409 shop.counter_promo_active_exists when another promo is active), `paused` (from active), `ended` (final) or `draft` (only while still a draft). A promo may be active with no free code: letters then carry none.
+	Status *string `json:"status,omitempty"`
+
+	// ValidFrom First instant codes are given out, or null.
+	ValidFrom *time.Time `json:"valid_from"`
+
+	// ValidUntil End of the partner's codes, or null.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
 // ShopDownload One file a buyer bought.
 type ShopDownload struct {
 	// ExpiresAt When the order's download period ends (30 days after payment); after that `url` answers 410 `shop.download_expired`.
@@ -24513,6 +24669,18 @@ type ShopPublicCatalog struct {
 	Settings ShopPublicSettings `json:"settings"`
 }
 
+// ShopPublicCounterPromo The shop's running counter promo as the storefront shows it.
+type ShopPublicCounterPromo struct {
+	// Conditions Conditions in the organizer's words.
+	Conditions string `json:"conditions"`
+
+	// PartnerName Partner whose code the buyer gets in the order letter.
+	PartnerName string `json:"partner_name"`
+
+	// ValidUntil End of the partner's codes, or null.
+	ValidUntil *time.Time `json:"valid_until"`
+}
+
 // ShopPublicOrg The organization behind a storefront.
 type ShopPublicOrg struct {
 	// Name Organization name.
@@ -24640,6 +24808,9 @@ type ShopPublicSettings struct {
 
 	// ContactEmail Contact address, or null.
 	ContactEmail *string `json:"contact_email"`
+
+	// CounterPromo The shop's running counter promo (spec 74 section 7) while it is active, inside its validity and has a free partner code; null otherwise. The storefront marks the goods with "partner's ticket code as a gift" and shows the conditions and the end date. An older server leaves it out, read that as null.
+	CounterPromo *ShopPublicCounterPromo `json:"counter_promo"`
 
 	// CountryIso2 The shop's country.
 	CountryIso2 *string `json:"country_iso2"`
@@ -31256,6 +31427,12 @@ type GetV1OrganizationsOrgIdSharedVenuesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetShopCounterPromoIssuedCsvParams defines parameters for GetShopCounterPromoIssuedCsv.
+type GetShopCounterPromoIssuedCsvParams struct {
+	// Locale Header language (en, ru, es).
+	Locale *string `form:"locale,omitempty" json:"locale,omitempty"`
+}
+
 // ListShopOrdersParams defines parameters for ListShopOrders.
 type ListShopOrdersParams struct {
 	// Status Only orders of this status: `pending_payment`, `paid`, `shipped`, `cancelled`, `expired`, `refunded`, `partially_refunded` or `manual_review`.
@@ -32773,6 +32950,24 @@ type PostV1OrganizationsOrgIdSessionsSessionIdSmartPriceJSONRequestBody = SmartP
 
 // PostV1OrganizationsOrgIdSessionsSessionIdSmartPricePreviewJSONRequestBody defines body for PostV1OrganizationsOrgIdSessionsSessionIdSmartPricePreview for application/json ContentType.
 type PostV1OrganizationsOrgIdSessionsSessionIdSmartPricePreviewJSONRequestBody = SmartPriceRequest
+
+// CreateShopCounterPromoJSONRequestBody defines body for CreateShopCounterPromo for application/json ContentType.
+type CreateShopCounterPromoJSONRequestBody = ShopCounterPromoCreate
+
+// UpdateShopCounterPromoJSONRequestBody defines body for UpdateShopCounterPromo for application/json ContentType.
+type UpdateShopCounterPromoJSONRequestBody = ShopCounterPromoPatch
+
+// SaveShopCounterPromoCodesJSONRequestBody defines body for SaveShopCounterPromoCodes for application/json ContentType.
+type SaveShopCounterPromoCodesJSONRequestBody = ShopCounterPromoCodesInput
+
+// SaveShopCounterPromoCodesMultipartRequestBody defines body for SaveShopCounterPromoCodes for multipart/form-data ContentType.
+type SaveShopCounterPromoCodesMultipartRequestBody = ShopCounterPromoCodesFile
+
+// PreviewShopCounterPromoCodesJSONRequestBody defines body for PreviewShopCounterPromoCodes for application/json ContentType.
+type PreviewShopCounterPromoCodesJSONRequestBody = ShopCounterPromoCodesInput
+
+// PreviewShopCounterPromoCodesMultipartRequestBody defines body for PreviewShopCounterPromoCodes for multipart/form-data ContentType.
+type PreviewShopCounterPromoCodesMultipartRequestBody = ShopCounterPromoCodesFile
 
 // SearchShopOrdersJSONRequestBody defines body for SearchShopOrders for application/json ContentType.
 type SearchShopOrdersJSONRequestBody = ShopOrderSearchRequest
