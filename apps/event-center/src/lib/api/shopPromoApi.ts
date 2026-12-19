@@ -1,6 +1,6 @@
 import { call, download, type DownloadedFile } from "@/lib/api/http";
 import { API } from "@/lib/api/routes";
-import type { ShopPromoBatch, ShopPromoBatchCreate, ShopPromoBatchList } from "@/lib/api/types";
+import type { ShopPromoBatch, ShopPromoBatchCreate, ShopPromoBatchCreated, ShopPromoBatchList } from "@/lib/api/types";
 
 export const shopPromoKey = (orgId: string) => ["shopPromoBatches", orgId] as const;
 
@@ -8,7 +8,7 @@ export function listShopPromoBatches(orgId: string): Promise<ShopPromoBatchList>
   return call({ route: API.shopPromoBatches, params: { org_id: orgId } });
 }
 
-export function createShopPromoBatch(orgId: string, body: ShopPromoBatchCreate): Promise<ShopPromoBatch> {
+export function createShopPromoBatch(orgId: string, body: ShopPromoBatchCreate): Promise<ShopPromoBatchCreated> {
   return call({ route: API.shopPromoBatchCreate, params: { org_id: orgId }, body });
 }
 
