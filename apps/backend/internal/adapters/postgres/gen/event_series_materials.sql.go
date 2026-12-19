@@ -327,3 +327,39 @@ func (q *Queries) ListPublicSeriesVideos(ctx context.Context, seriesIDs []uuid.U
 	}
 	return out, rows.Err()
 }
+
+const listFeedMediaSeriesIDs = `-- name: ListFeedMediaSeriesIDs :many
+SELECT es.id
+FROM   agent_feed_tokens ft
+JOIN   sales_channels sc ON sc.id = ft.sales_channel_id
+JOIN   event_series es ON es.org_id = sc.org_id
+WHERE  ft.token = $1
+  AND  ft.is_active = true
+  AND  es.archived_at IS NULL
+  AND  ($2::uuid IS NULL OR es.id = $2::uuid)
+  AND  (EXISTS (SELECT 1 FROM event_series_photos p
+                JOIN media_objects m ON m.id = p.media_id AND m.deleted_at IS NULL
+                WHERE p.series_id = es.id)
+        OR EXISTS (SELECT 1 FROM event_series_videos v WHERE v.series_id = es.id))
+ORDER  BY es.id`
+
+// ListFeedMediaSeriesIDs returns the ids of the non-archived tours of the
+// organization that owns the feed token which have at least one photo or one
+// video, optionally one tour only. The caller drops the tours that already
+// appear through their events.
+func (q *Queries) ListFeedMediaSeriesIDs(ctx context.Context, token string, seriesID *uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listFeedMediaSeriesIDs, token, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
