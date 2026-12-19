@@ -109,3 +109,20 @@ SELECT id, org_id, series_id, provider, video_id, url, position, created_at, upd
 FROM   event_series_videos
 WHERE  series_id = ANY($1::uuid[])
 ORDER  BY series_id, position;
+
+-- name: ListFeedMediaSeriesIDs :many
+-- Non-archived tours of the organization of the feed token that have at least
+-- one photo (media not deleted) or one video, optionally one tour only.
+SELECT es.id
+FROM   agent_feed_tokens ft
+JOIN   sales_channels sc ON sc.id = ft.sales_channel_id
+JOIN   event_series es ON es.org_id = sc.org_id
+WHERE  ft.token = $1
+  AND  ft.is_active = true
+  AND  es.archived_at IS NULL
+  AND  ($2::uuid IS NULL OR es.id = $2::uuid)
+  AND  (EXISTS (SELECT 1 FROM event_series_photos p
+                JOIN media_objects m ON m.id = p.media_id AND m.deleted_at IS NULL
+                WHERE p.series_id = es.id)
+        OR EXISTS (SELECT 1 FROM event_series_videos v WHERE v.series_id = es.id))
+ORDER  BY es.id;

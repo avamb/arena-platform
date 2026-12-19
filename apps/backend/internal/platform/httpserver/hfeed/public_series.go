@@ -5,9 +5,10 @@
 //	GET /v1/public/feeds/{feed_token}/series/{series_id}
 //	GET /v1/public/pages/{org_slug}/series/{series_slug}
 //
-// A tour is shown to a feed only through the events of that feed: it appears
-// when at least one of its events is visible there by the same rule as
-// GET .../events (published, active token, not deleted). An archived tour is
+// A tour is shown to a feed when at least one of its events is visible there
+// by the same rule as GET .../events (published, active token, not deleted).
+// A tour of the token's organization with no visible event but with a photo
+// or a video is shown too, with no events. An archived tour is
 // hidden everywhere. The hosted page lists the tour's events by the rule of
 // the organization page (hosted-page channel, published, with a slug).
 package hfeed
@@ -413,6 +414,18 @@ func (h *Handler) feedSeries(ctx context.Context, feedToken string, onlyID *uuid
 			ids = append(ids, r.SeriesID)
 		}
 		groups[r.SeriesID] = append(groups[r.SeriesID], r.EventID)
+	}
+	// A tour of the token's organization with no visible event but with a
+	// photo or a video is shown too, with no events.
+	mediaIDs, err := h.publicFeedQueries.ListFeedMediaSeriesIDs(ctx, feedToken, onlyID)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range mediaIDs {
+		if _, ok := groups[id]; !ok {
+			groups[id] = nil
+			ids = append(ids, id)
+		}
 	}
 	if len(ids) == 0 {
 		return []feedSeriesResponse{}, nil

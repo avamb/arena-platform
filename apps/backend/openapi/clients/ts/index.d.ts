@@ -9434,7 +9434,9 @@ export interface paths {
         /**
          * List the tours visible in a feed
          * @description Returns the non-archived tours that have at least one event visible in
-         *     THIS feed (the same visibility as `/events`). No JWT required: the
+         *     THIS feed (the same visibility as `/events`), and the non-archived
+         *     tours of the feed's organization that have no visible event but at
+         *     least one photo or video (their `event_ids` is empty). No JWT required: the
          *     feed token in the path is the credential. Rate-limited per token and
          *     per IP.
          */
@@ -9457,7 +9459,8 @@ export interface paths {
         /**
          * Get one tour visible in a feed
          * @description Returns the tour. Answers 404 when it is archived, belongs to another
-         *     organization or has no event visible in this feed. No JWT required.
+         *     organization, or has neither an event visible in this feed nor a photo
+         *     or video. No JWT required.
          *     Rate-limited per token and per IP.
          */
         get: operations["getPublicFeedSeries"];

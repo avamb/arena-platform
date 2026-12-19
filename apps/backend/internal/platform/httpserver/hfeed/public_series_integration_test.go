@@ -485,3 +485,155 @@ func TestPublicSeries_PriceFromUsesEffectivePriceAndChain(t *testing.T) {
 		t.Errorf("price_from EUR with a hidden chain step = %v, want 25", got)
 	}
 }
+
+// mediaOnlyFixture adds tours without any event to the fixture's organization
+// (and one to another organization) and returns their ids.
+type mediaOnlyIDs struct {
+	bare, photo, video, archivedPhoto, foreignPhoto uuid.UUID
+}
+
+func (f *seriesFixture) addMediaOnlySeries(t *testing.T) mediaOnlyIDs {
+	t.Helper()
+	ctx := context.Background()
+	run := uuid.NewString()
+	mk := func(org uuid.UUID, name string) uuid.UUID {
+		s, err := f.q.CreateEventSeries(ctx, org, gen.EventSeriesParams{
+			Slug: "tour-" + uuid.NewString(), Name: name + " " + run,
+		})
+		if err != nil {
+			t.Fatalf("CreateEventSeries: %v", err)
+		}
+		return s.ID
+	}
+	other, err := f.q.InsertOrganization(ctx, "Series Other Org "+run, "series-other-"+run, "DE", "en", 1200)
+	if err != nil {
+		t.Fatalf("InsertOrganization: %v", err)
+	}
+	var mediaIDs, seriesIDs []uuid.UUID
+	photo := func(org, series uuid.UUID) {
+		mid := uuid.New()
+		if _, err := f.pool.Exec(ctx, `INSERT INTO media_objects (id, org_id, owner_type, storage_backend, storage_key, content_type, byte_size, checksum_sha256)
+		    VALUES ($1, $2, 'event_series', 'local', $3, 'image/jpeg', 4, repeat('0', 64))`, mid, org, "series-media/"+mid.String()); err != nil {
+			t.Fatalf("insert media: %v", err)
+		}
+		mediaIDs = append(mediaIDs, mid)
+		if _, err := f.q.InsertEventSeriesPhoto(ctx, org, series, mid, nil, 29); err != nil {
+			t.Fatalf("InsertEventSeriesPhoto: %v", err)
+		}
+	}
+	ids := mediaOnlyIDs{
+		bare:          mk(f.orgID, "Bare tour"),
+		photo:         mk(f.orgID, "Photo tour"),
+		video:         mk(f.orgID, "Video tour"),
+		archivedPhoto: mk(f.orgID, "Archived photo tour"),
+		foreignPhoto:  mk(other.ID, "Foreign photo tour"),
+	}
+	seriesIDs = append(seriesIDs, ids.bare, ids.photo, ids.video, ids.archivedPhoto, ids.foreignPhoto)
+	photo(f.orgID, ids.photo)
+	photo(f.orgID, ids.archivedPhoto)
+	photo(other.ID, ids.foreignPhoto)
+	vid := "dQw4w9WgXcQ"
+	if _, err := f.q.InsertEventSeriesVideo(ctx, f.orgID, ids.video, "youtube", &vid, "https://www.youtube.com/watch?v="+vid, 9); err != nil {
+		t.Fatalf("InsertEventSeriesVideo: %v", err)
+	}
+	if _, err := f.q.ArchiveEventSeries(ctx, ids.archivedPhoto, f.orgID); err != nil {
+		t.Fatalf("ArchiveEventSeries: %v", err)
+	}
+	t.Cleanup(func() {
+		c := context.Background()
+		_, _ = f.pool.Exec(c, `DELETE FROM event_series_photos WHERE series_id = ANY($1::uuid[])`, seriesIDs)
+		_, _ = f.pool.Exec(c, `DELETE FROM event_series_videos WHERE series_id = ANY($1::uuid[])`, seriesIDs)
+		_, _ = f.pool.Exec(c, `DELETE FROM media_objects WHERE id = ANY($1::uuid[])`, mediaIDs)
+		_, _ = f.pool.Exec(c, `DELETE FROM event_series WHERE org_id = $1`, other.ID)
+		_, _ = f.pool.Exec(c, `DELETE FROM organizations WHERE id = $1`, other.ID)
+	})
+	return ids
+}
+
+type mediaOnlyItem struct {
+	ID       string   `json:"id"`
+	EventIDs []string `json:"event_ids"`
+	Gallery  []string `json:"gallery"`
+	Videos   []struct {
+		Kind string `json:"kind"`
+	} `json:"videos"`
+	HeroURL *string `json:"hero_url"`
+}
+
+func (f *seriesFixture) listItems(t *testing.T, h *Handler, token string) map[string]mediaOnlyItem {
+	t.Helper()
+	code, body := f.get(t, h.HandlePublicFeedSeries, "/x", map[string]string{"feed_token": token})
+	if code != 200 {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	var out struct {
+		Items []mediaOnlyItem `json:"items"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]mediaOnlyItem{}
+	for _, it := range out.Items {
+		m[it.ID] = it
+	}
+	return m
+}
+
+func TestPublicSeries_MediaOnlyTourIsShownWithoutEvents(t *testing.T) {
+	f := newSeriesFixture(t)
+	ids := f.addMediaOnlySeries(t)
+	h := f.handler()
+	items := f.listItems(t, h, f.tokenA)
+
+	if _, ok := items[ids.bare.String()]; ok {
+		t.Errorf("a tour with no event and no media must stay hidden")
+	}
+	if _, ok := items[ids.archivedPhoto.String()]; ok {
+		t.Errorf("an archived tour with a photo must stay hidden")
+	}
+	if _, ok := items[ids.foreignPhoto.String()]; ok {
+		t.Errorf("a tour of another organization must stay hidden")
+	}
+	p, ok := items[ids.photo.String()]
+	if !ok {
+		t.Fatalf("a tour with a photo and no events must be shown")
+	}
+	if len(p.EventIDs) != 0 || len(p.Gallery) != 1 || p.HeroURL == nil {
+		t.Errorf("photo tour = %+v, want no events, one photo and a hero", p)
+	}
+	v, ok := items[ids.video.String()]
+	if !ok {
+		t.Fatalf("a tour with a video and no events must be shown")
+	}
+	if len(v.EventIDs) != 0 || len(v.Videos) != 1 || v.Videos[0].Kind != "youtube" {
+		t.Errorf("video tour = %+v, want no events and one youtube video", v)
+	}
+	// The existing tour with events is unchanged.
+	if it, ok := items[f.series.ID.String()]; !ok || len(it.EventIDs) != 1 || it.EventIDs[0] != f.evInA.String() {
+		t.Errorf("tour with events changed: %+v", it)
+	}
+	if _, ok := items[f.emptySeries.ID.String()]; ok {
+		t.Errorf("the fixture's empty tour must stay hidden")
+	}
+}
+
+func TestPublicSeries_MediaOnlyTourDetail(t *testing.T) {
+	f := newSeriesFixture(t)
+	ids := f.addMediaOnlySeries(t)
+	h := f.handler()
+	get := func(id uuid.UUID) int {
+		code, _ := f.get(t, h.HandlePublicFeedSeriesItem, "/x", map[string]string{"feed_token": f.tokenA, "series_id": id.String()})
+		return code
+	}
+	if c := get(ids.photo); c != 200 {
+		t.Errorf("photo tour detail = %d, want 200", c)
+	}
+	if c := get(ids.video); c != 200 {
+		t.Errorf("video tour detail = %d, want 200", c)
+	}
+	for name, id := range map[string]uuid.UUID{"bare": ids.bare, "archived": ids.archivedPhoto, "foreign": ids.foreignPhoto} {
+		if c := get(id); c != 404 {
+			t.Errorf("%s tour detail = %d, want 404", name, c)
+		}
+	}
+}
