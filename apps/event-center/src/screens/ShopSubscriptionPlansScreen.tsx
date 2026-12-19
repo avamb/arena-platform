@@ -15,6 +15,7 @@ import { createSubscriptionPlan, fetchSubscriptionPlan, listSubscriptionPlans, s
 import type { ShopProduct, ShopSubscriptionPlan } from "@/lib/api/types";
 import { useI18n, type MessageKey } from "@/lib/i18n";
 import { shopTimeZone } from "@/lib/shop";
+import { sellableVariants, type SellableVariant } from "@/lib/shopSellable";
 import { PLAN_CURRENCIES, isStale, planDraft, planRequest, valueText, type PlanDraft, type PlanField } from "@/lib/shopSubscriptions";
 import { useOrg } from "@/screens/OrgLayout";
 
@@ -36,9 +37,9 @@ export function PlanEditor({ orgId, plan, products, currency, timezone, onSaved,
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
   const set = <K extends keyof PlanDraft>(key: K) => (value: PlanDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const variants = products.flatMap((p) =>
-    p.variants.map((v) => ({ id: v.id, label: v.title === "" || v.title === "Default Title" ? p.title : `${p.title} (${v.title})` })),
-  );
+  const variants = sellableVariants(products, draft.variants);
+  const giftOptions = sellableVariants(products, draft.gift === "" ? [] : [draft.gift]);
+  const reasonText = (r: SellableVariant["reason"]) => (r === null ? "" : ` (${t(r === "archived" ? "shop.sellable.archived" : "shop.sellable.outOfStock")})`);
 
   const store = (next: ShopSubscriptionPlan) => {
     const d = planDraft(next, currency, timezone);
@@ -116,19 +117,19 @@ export function PlanEditor({ orgId, plan, products, currency, timezone, onSaved,
       </fieldset>
       <fieldset disabled={busy} className="check-list">
         <legend>{t("sub.plan.variants")}</legend>
-        {variants.length === 0 && <p className="muted">{t("sub.plan.noProducts")}</p>}
+        {variants.length === 0 && <p className="muted" data-testid="sub-plan-no-variants">{t("shop.sellable.empty")}</p>}
         {variants.map((v) => (
           <label key={v.id} className="check">
             <input type="checkbox" checked={draft.variants.includes(v.id)} data-testid={`sub-plan-variant-${v.id}`}
               onChange={(e) => set("variants")(e.target.checked ? [...draft.variants, v.id] : draft.variants.filter((x) => x !== v.id))} />
-            {v.label}
+            {v.label}{reasonText(v.reason)}
           </label>
         ))}
       </fieldset>
       <SelectField label={t("sub.plan.gift")} value={draft.gift} onChange={set("gift")} disabled={busy}>
         <option value="">{t("sub.plan.noGift")}</option>
-        {variants.map((v) => (
-          <option key={v.id} value={v.id}>{v.label}</option>
+        {giftOptions.map((v) => (
+          <option key={v.id} value={v.id}>{v.label}{reasonText(v.reason)}</option>
         ))}
       </SelectField>
       {problem !== null && <p className="notice notice-bad" role="alert">{t("sub.plan.invalidField", { field: t(`sub.plan.${problem}`) })}</p>}

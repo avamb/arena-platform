@@ -4812,6 +4812,9 @@ export const en = {
   "sub.plan.termsHint": "Write them with a lawyer. A change makes a new version for new subscribers.",
   "sub.plan.variants": "Products to choose from",
   "sub.plan.noProducts": "Add products to the shop first.",
+  "shop.sellable.outOfStock": "Not in stock",
+  "shop.sellable.archived": "Archived",
+  "shop.sellable.empty": "There are no products to choose from: only active products that are in stock can be offered.",
   "sub.plan.gift": "Gift in the first month",
   "sub.plan.noGift": "No gift",
 } as const;
