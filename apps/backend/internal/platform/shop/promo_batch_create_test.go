@@ -174,7 +174,7 @@ type lostInsertTx struct {
 	late []string
 }
 
-func (tx *lostInsertTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (tx *lostInsertTx) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 	tx.stmts = append(tx.stmts, sql)
 	if strings.Contains(sql, "FROM unnest") {
 		return &scriptRows{vals: tx.late}, nil
