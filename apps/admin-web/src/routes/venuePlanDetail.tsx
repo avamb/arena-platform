@@ -42,6 +42,7 @@ import {
 } from "@/lib/api/venuePlans";
 import { getUserId } from "@/lib/api/tokenStore";
 import { formatDateTime } from "@/lib/admin/supportConsole";
+import { downloadBlob } from "@/lib/downloadBlob";
 import { NAV_BY_PATH } from "@/lib/auth/navConfig";
 import { useAuth } from "@/lib/auth/useAuth";
 import { availableTabs, stateTone } from "./venuePlans";
@@ -151,17 +152,6 @@ export function escalationLabel(reason: string | null | undefined): string {
     default:
       return reason;
   }
-}
-
-export function downloadBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 // ---------------------------------------------------------------------------

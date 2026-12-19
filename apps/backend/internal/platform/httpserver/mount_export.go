@@ -34,7 +34,8 @@ func (s *Server) mountExportRoutes(r chi.Router) {
 		s.applyAuth(pr, "order.read", "orders")
 		pr.Use(s.orgScoped("session.read"))
 		pr.Use(permissions.RequirePermission(s.perms, "session.read", "sessions"))
-		pr.Get("/organizations/{org_id}/sessions/{session_id}/sales.csv", s.handleExportSessionSales)
+		pr.Get("/organizations/{org_id}/sessions/{session_id}/sales.csv", s.handleExportSessionSales(false))
+		pr.Get("/organizations/{org_id}/sessions/{session_id}/sales.xlsx", s.handleExportSessionSales(true))
 		pr.Get("/organizations/{org_id}/events/{event_id}/sales.csv", s.handleExportEventSales)
 		pr.Get("/organizations/{org_id}/sessions/{session_id}/summary.csv", s.handleExportSessionSummary)
 		pr.Get("/organizations/{org_id}/sessions/{session_id}/guest-list.xlsx", s.handleExportSessionGuestListXLSX)
@@ -87,11 +88,13 @@ func (s *Server) exportHandler() *hexport.Handler {
 	return h
 }
 
-func (s *Server) handleExportSessionSales(w http.ResponseWriter, r *http.Request) {
-	if !s.enforceOrgMembership(w, r, "org_id") {
-		return
+func (s *Server) handleExportSessionSales(xlsx bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.enforceOrgMembership(w, r, "org_id") {
+			return
+		}
+		s.exportHandler().HandleSessionSales(w, r, xlsx)
 	}
-	s.exportHandler().HandleSessionSales(w, r)
 }
 
 func (s *Server) handleExportEventSales(w http.ResponseWriter, r *http.Request) {

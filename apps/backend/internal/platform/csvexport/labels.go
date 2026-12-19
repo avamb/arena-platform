@@ -96,6 +96,9 @@ const (
 	ColProduct
 	ColVariant
 	ColLineTotal
+	ColLegacySystem
+	ColLegacySalesNote
+	ColUncategorized
 )
 
 // SupportedLocales are the header languages, in the order they are offered.
@@ -131,6 +134,7 @@ var labels = map[string]map[Column]string{
 		ColFromEvent: "From event", ColFulfillmentStep: "Fulfillment step", ColProducts: "Shop products", ColTickets: "Tickets",
 		ColCodeState: "Code status", ColUsedAt: "Used at",
 		ColPaidAt: "Payment date", ColProduct: "Product", ColVariant: "Variant", ColLineTotal: "Line total",
+		ColLegacySystem: "Legacy system", ColLegacySalesNote: "Sold in the legacy system", ColUncategorized: "No category",
 	},
 	"ru": {
 		ColOrder: "Заказ", ColOrderStatus: "Статус заказа", ColDate: "Дата",
@@ -158,6 +162,7 @@ var labels = map[string]map[Column]string{
 		ColFromEvent: "С мероприятия", ColFulfillmentStep: "Шаг выдачи", ColProducts: "Товары магазина", ColTickets: "Билеты",
 		ColCodeState: "Состояние кода", ColUsedAt: "Использован",
 		ColPaidAt: "Дата оплаты", ColProduct: "Товар", ColVariant: "Вариант", ColLineTotal: "Сумма позиции",
+		ColLegacySystem: "Старая система", ColLegacySalesNote: "Продано в старой системе", ColUncategorized: "Без категории",
 	},
 	"es": {
 		ColOrder: "Pedido", ColOrderStatus: "Estado del pedido", ColDate: "Fecha",
@@ -185,6 +190,7 @@ var labels = map[string]map[Column]string{
 		ColFromEvent: "Del evento", ColFulfillmentStep: "Paso de entrega", ColProducts: "Productos de la tienda", ColTickets: "Entradas",
 		ColCodeState: "Estado del código", ColUsedAt: "Usado el",
 		ColPaidAt: "Fecha de pago", ColProduct: "Producto", ColVariant: "Variante", ColLineTotal: "Importe de la línea",
+		ColLegacySystem: "Sistema anterior", ColLegacySalesNote: "Vendidas en el sistema anterior", ColUncategorized: "Sin categoría",
 	},
 }
 

@@ -53,6 +53,7 @@ export const API = {
   accountingXlsx: { method: "GET", path: "/v1/organizations/{org_id}/exports/accounting.xlsx" },
   eventSalesCsv: { method: "GET", path: "/v1/organizations/{org_id}/events/{event_id}/sales.csv" },
   sessionSalesCsv: { method: "GET", path: "/v1/organizations/{org_id}/sessions/{session_id}/sales.csv" },
+  sessionSalesXlsx: { method: "GET", path: "/v1/organizations/{org_id}/sessions/{session_id}/sales.xlsx" },
   sessionSummaryCsv: {
     method: "GET",
     path: "/v1/organizations/{org_id}/sessions/{session_id}/summary.csv",
