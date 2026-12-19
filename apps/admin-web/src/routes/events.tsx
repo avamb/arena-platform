@@ -57,7 +57,7 @@
  * No globalThis / devStore / mockDb.
  */
 import { createRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Fragment,
   useEffect,
@@ -79,6 +79,8 @@ import { RequirePermission } from "@/components/RequirePermission";
 import { useAuth } from "@/lib/auth/useAuth";
 import { useTranslation } from "@/lib/i18n/I18nContext";
 import { EventHoldProfile } from "./eventHoldProfile";
+import { PublicPageLink } from "./eventPublicLinks";
+import { channelSiteUrl, eventPublicUrls, hostedPageFailures, publicPageUrl } from "./eventPublicUrls";
 import { NAV_BY_PATH } from "@/lib/auth/navConfig";
 import {
   ResponsiveTable,
@@ -123,6 +125,8 @@ export interface EventItem {
   readonly display_number: number;
   readonly org_id: string;
   readonly name: string;
+  readonly slug?: string | null;
+  readonly promoter_id?: string | null;
   /** The raw stored description: "text Arena" HTML or the old marked-up text. */
   readonly description: string | null;
   /** How description is stored: "art" or "text" (RT-02). */
@@ -168,6 +172,95 @@ interface OrganizationSummary {
 
 interface OrganizationListEnvelope {
   readonly organizations: readonly OrganizationSummary[];
+}
+
+interface PromoterListEnvelope {
+  readonly promoters: readonly { readonly id: string; readonly slug: string | null }[];
+}
+
+const publicTicketsBase: string | undefined = import.meta.env.VITE_PUBLIC_TICKETS_URL;
+const hasPublicTicketsBase = publicPageUrl(publicTicketsBase) !== null;
+
+export function EventPageLink({
+  event,
+  orgSlug,
+}: {
+  event: Pick<EventItem, "id" | "org_id" | "slug" | "status">;
+  orgSlug: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const { permissions } = useAuth();
+  const href = publicPageUrl(publicTicketsBase, orgSlug, event.slug);
+  const unpublished = event.status === "draft" || !event.slug?.trim();
+  const canCheck = permissions.has("publication.read") &&
+    permissions.has("channel.read") && permissions.has("feed_token.read");
+
+  const publicationQuery = useQuery({
+    ...eventPublicationsQuery(event.id),
+    enabled: href !== null && canCheck,
+  });
+  const publications = publicationQuery.data?.publications ?? [];
+  const needsChannels = canCheck && href !== null && publications.length > 0;
+  const channelsQuery = useQuery({
+    ...organizationChannelsQuery(event.org_id),
+    enabled: needsChannels,
+  });
+  const channels = needsChannels
+    ? channelsQuery.data?.channels.filter(({ org_id }) => org_id === event.org_id) ?? []
+    : [];
+  const feedQueries = useQueries({
+    queries: channels.map(({ id }) => channelFeedTokensQuery(event.org_id, id)),
+  });
+
+  if (!href && !unpublished) return null;
+
+  const label = t("events.public.open");
+  const failures = hostedPageFailures(
+    event.status,
+    event.org_id,
+    publications,
+    channels.map((channel, index) => ({
+      ...channel,
+      feedTokens: feedQueries[index]?.data?.feed_tokens ?? [],
+    })),
+  );
+  if (href !== null && failures.length === 0) {
+    return <PublicPageLink href={href} label={label} iconOnly />;
+  }
+
+  const checkFailed = href !== null && (!canCheck || publicationQuery.isError ||
+    (needsChannels && (channelsQuery.isError || feedQueries.some((query) => query.isError))));
+  const checking = href !== null && !checkFailed && (publicationQuery.isPending ||
+    (needsChannels && (channelsQuery.isPending || feedQueries.some((query) => query.isPending))));
+  const checksComplete = href !== null && !checking && !checkFailed;
+  const reasons = checksComplete ? failures : failures.filter((reason) => reason === "notPublished");
+  return (
+    <span style={mutedHintStyle}>
+      <button type="button" disabled aria-label={label} title={label}>↗</button>
+      {" "}
+      <span>
+        {[
+          ...(unpublished ? [t("events.public.unpublished")] : []),
+          ...reasons.map((reason) => t(`events.public.${reason}`)),
+          ...(checking ? [t("events.public.checking")] : []),
+          ...(checkFailed ? [t("events.public.checkFailed")] : []),
+        ].join(" · ")}
+      </span>
+    </span>
+  );
+}
+
+function RelatedPublicPages({ organization, promoter }: {
+  organization: string | null;
+  promoter?: string | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {organization ? <PublicPageLink href={organization} label={t("events.public.organization")} /> : null}
+      {promoter ? <PublicPageLink href={promoter} label={t("events.public.promoter")} /> : null}
+    </>
+  );
 }
 
 interface VenueSummary {
@@ -423,18 +516,46 @@ export interface PublicationRequestBody {
 // AB-43: sales channel + feed token shapes.
 export interface SalesChannelSummary {
   readonly id: string;
+  readonly org_id: string;
   readonly display_number: number;
   readonly name: string;
+  readonly settings?: {
+    readonly hosted_page?: { readonly enabled?: boolean | string };
+  };
 }
 
 interface SalesChannelListEnvelope {
   readonly channels: readonly SalesChannelSummary[];
 }
 
+function eventPublicationsQuery(eventId: string) {
+  return {
+    queryKey: ["events", "detail", eventId, "publications"],
+    queryFn: () =>
+      authedFetch<EventPublicationListEnvelope>({
+        method: "GET",
+        path: `/v1/events/${eventId}/publications`,
+      }),
+    retry: false,
+    refetchOnWindowFocus: false,
+  };
+}
+
+function organizationChannelsQuery(orgId: string) {
+  return {
+    queryKey: ["organizations", orgId, "channels"],
+    queryFn: () =>
+      authedFetch<SalesChannelListEnvelope>({
+        method: "GET",
+        path: `/v1/organizations/${orgId}/channels`,
+      }),
+    retry: false,
+    refetchOnWindowFocus: false,
+  };
+}
+
 export interface FeedTokenSummary {
   readonly id: string;
-  readonly token: string;
-  readonly sales_channel_id: string;
   readonly label: string;
   readonly is_active: boolean;
   readonly revoked_at: string | null;
@@ -443,6 +564,25 @@ export interface FeedTokenSummary {
 
 interface FeedTokenListEnvelope {
   readonly feed_tokens: readonly FeedTokenSummary[];
+}
+
+function channelFeedTokensQuery(orgId: string, channelId: string) {
+  return {
+    queryKey: ["organizations", orgId, "channels", channelId, "feed-tokens"],
+    queryFn: async () => {
+      const { feed_tokens } = await authedFetch<FeedTokenListEnvelope>({
+        method: "GET",
+        path: `/v1/organizations/${orgId}/channels/${channelId}/feed-tokens`,
+      });
+      return {
+        feed_tokens: feed_tokens.map(({ id, label, is_active, revoked_at, created_at }) => ({
+          id, label, is_active, revoked_at, created_at,
+        })),
+      };
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  };
 }
 
 interface FeedTokenEnvelope {
@@ -1870,30 +2010,36 @@ function EventsBody({
       id: "name",
       header: "Name",
       primary: true,
-      renderCell: (ev) => (
-        <span data-testid={`events-row-${ev.id}`}>
-          <button
-            type="button"
-            style={linkButtonStyle}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect(ev.id);
-            }}
-            data-testid={`events-open-${ev.id}`}
-          >
-            {ev.name} · #{ev.display_number}
-          </button>
-          <div style={mutedHintStyle} title={ev.org_id}>
-            {(() => {
-              const org = orgsByID.get(ev.org_id);
-              if (org === undefined) return shortenUUID(ev.org_id);
-              return org.display_number !== undefined
-                ? `${org.name} · #${org.display_number}`
-                : org.name;
-            })()}
+      renderCell: (ev) => {
+        const org = orgsByID.get(ev.org_id);
+        const links = eventPublicUrls(publicTicketsBase, ev.status, org?.slug, ev.slug);
+        return (
+          <div data-testid={`events-row-${ev.id}`}>
+            <button
+              type="button"
+              style={linkButtonStyle}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(ev.id);
+              }}
+              data-testid={`events-open-${ev.id}`}
+            >
+              {ev.name} · #{ev.display_number}
+            </button>
+            {" "}
+            <EventPageLink event={ev} orgSlug={org?.slug} />
+            <div style={mutedHintStyle} title={ev.org_id}>
+              {(() => {
+                if (org === undefined) return shortenUUID(ev.org_id);
+                return org.display_number !== undefined
+                  ? `${org.name} · #${org.display_number}`
+                  : org.name;
+              })()}
+            </div>
+            <RelatedPublicPages organization={links.organization} />
           </div>
-        </span>
-      ),
+        );
+      },
     },
     {
       id: "venue",
@@ -2156,10 +2302,25 @@ function EventDrawer({
   onUpdated,
   onResume,
 }: DrawerProps) {
+  const { permissions } = useAuth();
   const [tab, setTab] = useState<DrawerTab>("overview");
   const [widthChoice, setWidthChoice] = useState<DrawerWidthChoice>(null);
   const width = drawerWidth(tab, widthChoice);
   const isWide = width === DRAWER_WIDTH_WIDE;
+  const promotersQuery = useQuery<PromoterListEnvelope, ApiError>({
+    queryKey: ["organizations", event.org_id, "promoters"],
+    queryFn: () =>
+      authedFetch<PromoterListEnvelope>({
+        method: "GET",
+        path: `/v1/organizations/${event.org_id}/promoters`,
+      }),
+    enabled: hasPublicTicketsBase && Boolean(event.promoter_id) && permissions.has("promoter.read"),
+    retry: false,
+  });
+  const promoter = promotersQuery.data?.promoters.find(({ id }) => id === event.promoter_id);
+  const links = eventPublicUrls(
+    publicTicketsBase, event.status, orgsByID.get(event.org_id)?.slug, event.slug, promoter?.slug,
+  );
   // AB-44: the event drawer must NOT close on an outside click — the
   // operator is deep in a detail view and a stray backdrop click loses
   // context. Escape and the explicit × button remain the only dismissal
@@ -2187,6 +2348,7 @@ function EventDrawer({
             <h2 id="events-drawer-title" style={drawerTitleStyle}>
               {event.name}
             </h2>
+            <EventPageLink event={event} orgSlug={orgsByID.get(event.org_id)?.slug} />
             <div style={mutedHintStyle}>
               <code style={monoStyle}>{event.id}</code>
             </div>
@@ -2227,6 +2389,13 @@ function EventDrawer({
           ))}
         </nav>
         <div style={drawerContentStyle}>
+          {(tab === "overview" || tab === "publications") &&
+            (links.event || links.unpublished || links.organization || links.promoter) ? (
+            <div style={{ ...tabBodyStyle, gap: 8 }}>
+              <EventPageLink event={event} orgSlug={orgsByID.get(event.org_id)?.slug} />
+              <RelatedPublicPages organization={links.organization} promoter={links.promoter} />
+            </div>
+          ) : null}
           {tab === "overview" ? (
             <OverviewTab
               event={event}
@@ -2335,6 +2504,11 @@ function OverviewTab({
       void queryClient.invalidateQueries({
         queryKey: ["events", "detail", data.event.id],
       });
+      if (target === "published") {
+        void queryClient.invalidateQueries({
+          queryKey: organizationChannelsQuery(event.org_id).queryKey,
+        });
+      }
     },
     onError: (err) => {
       setOkMsg(null);
@@ -6607,6 +6781,8 @@ function PublicationsTab({
   canCreate: boolean;
   canDelete: boolean;
 }) {
+  const { t } = useTranslation();
+  const { permissions } = useAuth();
   const queryClient = useQueryClient();
   const [form, setForm] = useState<PublicationFormValues>(emptyPublicationForm);
   const [formErrors, setFormErrors] = useState<PublicationFormErrors>({});
@@ -6615,15 +6791,8 @@ function PublicationsTab({
   const [confirmDeleteID, setConfirmDeleteID] = useState<string | null>(null);
 
   const query = useQuery<EventPublicationListEnvelope, ApiError>({
-    queryKey: ["events", "detail", event.id, "publications"],
-    queryFn: () =>
-      authedFetch<EventPublicationListEnvelope>({
-        method: "GET",
-        path: `/v1/events/${event.id}/publications`,
-      }),
+    ...eventPublicationsQuery(event.id),
     enabled: canRead,
-    retry: false,
-    refetchOnWindowFocus: false,
   });
 
   const citiesQuery = useQuery<CityListEnvelope, ApiError>({
@@ -6640,16 +6809,16 @@ function PublicationsTab({
 
   // AB-43: fetch the org's sales channels so the operator picks one from a
   // dropdown instead of pasting a feed-token UUID.
+  const canReadSites =
+    hasPublicTicketsBase &&
+    canRead &&
+    permissions.has("channel.read") &&
+    permissions.has("channel.update") &&
+    permissions.has("feed_token.read");
+  const publications = query.data?.publications ?? [];
   const channelsQuery = useQuery<SalesChannelListEnvelope, ApiError>({
-    queryKey: ["organizations", event.org_id, "channels"],
-    queryFn: () =>
-      authedFetch<SalesChannelListEnvelope>({
-        method: "GET",
-        path: `/v1/organizations/${event.org_id}/channels`,
-      }),
-    enabled: canRead && canCreate,
-    retry: false,
-    refetchOnWindowFocus: false,
+    ...organizationChannelsQuery(event.org_id),
+    enabled: (canRead && canCreate) || (canReadSites && publications.length > 0),
   });
 
   // AB-43: sessions + venues let us derive the default city scope from
@@ -6687,21 +6856,43 @@ function PublicationsTab({
   // mutation can pick the newest active one — or issue a fresh one when
   // the channel has none.
   const feedTokensQuery = useQuery<FeedTokenListEnvelope, ApiError>({
-    queryKey: [
-      "organizations",
-      event.org_id,
-      "channels",
-      form.sales_channel_id,
-      "feed-tokens",
-    ],
-    queryFn: () =>
-      authedFetch<FeedTokenListEnvelope>({
-        method: "GET",
-        path: `/v1/organizations/${event.org_id}/channels/${form.sales_channel_id}/feed-tokens`,
-      }),
+    ...channelFeedTokensQuery(event.org_id, form.sales_channel_id),
     enabled: canRead && canCreate && isUUID(form.sales_channel_id),
-    retry: false,
-    refetchOnWindowFocus: false,
+  });
+
+  // Publications identify the feed token. Only show domains of channels
+  // whose active tokens appear in this event's publications.
+  const channelsForSites = canReadSites && publications.length > 0
+    ? channelsQuery.data?.channels ?? []
+    : [];
+  const siteDomainQueries = useQueries({
+    queries: channelsForSites.map(({ id }) => ({
+      queryKey: ["site-domains", event.org_id, id],
+      queryFn: () =>
+        authedFetch<{ domains: string[] }>({
+          method: "GET",
+          path: `/v1/organizations/${event.org_id}/channels/${id}/site-domains`,
+        }),
+      retry: false,
+    })),
+  });
+  const channelsWithDomains = channelsForSites.flatMap(({ id }, index) => {
+    const domains = siteDomainQueries[index]?.data?.domains;
+    return domains?.length ? [{ id, domains }] : [];
+  });
+  const siteFeedQueries = useQueries({
+    queries: channelsWithDomains.map(({ id }) => channelFeedTokensQuery(event.org_id, id)),
+  });
+  const publicationTokenIds = new Set(publications.map(({ feed_token_id }) => feed_token_id));
+  const publishedDomainNames = new Set(channelsWithDomains.flatMap(({ domains }, index) => {
+    const tokens = siteFeedQueries[index]?.data?.feed_tokens ?? [];
+    return tokens.some((token) =>
+      token.is_active && token.revoked_at === null && publicationTokenIds.has(token.id)
+    ) ? domains : [];
+  }));
+  const siteLinks = [...publishedDomainNames].sort().flatMap((domain) => {
+    const href = channelSiteUrl(domain);
+    return href ? [{ domain, href }] : [];
   });
 
   const invalidate = () =>
@@ -6805,7 +6996,7 @@ function PublicationsTab({
       </div>
     );
   }
-  const pubs = query.data?.publications ?? [];
+  const pubs = publications;
   const cities = citiesQuery.data?.cities ?? [];
   // The city scope is shown by name, never by UUID (F-15).
   const cityLabel = (id: string): string =>
@@ -6842,6 +7033,15 @@ function PublicationsTab({
 
   return (
     <div style={tabBodyStyle}>
+      {siteLinks.length > 0 ? (
+        <ul aria-label={t("events.public.sites")} style={{ margin: 0, paddingInlineStart: 20 }}>
+          {siteLinks.map(({ domain, href }) => (
+            <li key={href}>
+              <PublicPageLink href={href} label={domain} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {okMsg !== null ? (
         <div style={successBoxStyle} data-testid="events-publications-ok">
           {okMsg}

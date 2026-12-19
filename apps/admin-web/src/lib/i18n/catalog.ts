@@ -41,6 +41,21 @@ export type Catalog = Readonly<Record<string, string>>;
 
 /** Russian catalog (default for SuperAdmin UI). */
 export const ruCatalog: Catalog = {
+  "events.public.open": "Открыть страницу мероприятия",
+  "events.public.unpublished": "Не опубликовано",
+  "events.public.notPublished": "Мероприятие не в статусе «Опубликовано»",
+  "events.public.noPublication": "Не опубликовано в канале",
+  "events.public.hostedPageDisabled": "Страница канала выключена",
+  "events.public.inactiveFeed": "Токен канала не активен",
+  "events.public.checking": "Проверяем публикацию",
+  "events.public.checkFailed": "Не удалось проверить публикацию",
+  "events.public.organization": "Страница организации",
+  "events.public.promoter": "Страница бренда",
+  "events.public.sites": "Сайты каналов продаж",
+  "events.public.copy": "Копировать ссылку",
+  "events.public.copyLabel": "Копировать ссылку ({label})",
+  "events.public.copied": "Ссылка скопирована",
+  "events.public.copyFailed": "Не удалось скопировать ссылку",
   // Brand / shell
   "shell.brand": "Arena Admin",
   "shell.signIn": "Войти",
@@ -154,6 +169,21 @@ export const ruCatalog: Catalog = {
 
 /** English catalog (fallback / switchable). */
 export const enCatalog: Catalog = {
+  "events.public.open": "Open event page",
+  "events.public.unpublished": "Not published",
+  "events.public.notPublished": "Event status is not Published",
+  "events.public.noPublication": "No channel publication",
+  "events.public.hostedPageDisabled": "Channel page is off",
+  "events.public.inactiveFeed": "Channel token is inactive",
+  "events.public.checking": "Checking publication",
+  "events.public.checkFailed": "Could not check publication",
+  "events.public.organization": "Organization page",
+  "events.public.promoter": "Brand page",
+  "events.public.sites": "Channel sites",
+  "events.public.copy": "Copy link",
+  "events.public.copyLabel": "Copy link ({label})",
+  "events.public.copied": "Copied",
+  "events.public.copyFailed": "Could not copy link",
   // Brand / shell
   "shell.brand": "Arena Admin",
   "shell.signIn": "Sign in",

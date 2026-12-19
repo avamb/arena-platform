@@ -23,6 +23,7 @@
 #
 # § Build arguments
 #   VITE_API_BASE_URL  — backend API base URL (required; no trailing slash)
+#   VITE_PUBLIC_TICKETS_URL — public tickets site base URL (optional)
 #   VITE_ENABLE_SOURCEMAPS — set to "true" to generate .map files (CI only)
 #
 # § Bundle size budget (documented per PR-07 spec)
@@ -37,6 +38,7 @@
 # ============================================================
 
 ARG VITE_API_BASE_URL
+ARG VITE_PUBLIC_TICKETS_URL
 ARG VITE_ENABLE_SOURCEMAPS=false
 
 # ---- Stage 1: build ----
@@ -65,8 +67,10 @@ RUN mkdir -p ../backend/openapi/clients && \
     ln -s /openapi-clients/ts ../backend/openapi/clients/ts
 
 ARG VITE_API_BASE_URL
+ARG VITE_PUBLIC_TICKETS_URL
 ARG VITE_ENABLE_SOURCEMAPS=false
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
+ENV VITE_PUBLIC_TICKETS_URL=${VITE_PUBLIC_TICKETS_URL}
 ENV VITE_ENABLE_SOURCEMAPS=${VITE_ENABLE_SOURCEMAPS}
 
 RUN npm run build
