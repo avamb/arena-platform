@@ -151,6 +151,8 @@ describe("screen help: lines follow what the person sees", () => {
   it("shop home needs a shop, and entrance hides the guest list from a role without order.read", () => {
     expect(screenHelp("shop", { ...owner, shopMode: "none" })).toBeNull();
     expect(helpLineIds(screenHelp("shop", owner)!)).toEqual(["nav-shop"]);
+    expect(helpLineIds(screenHelp("adsOverview", owner)!)).toEqual(["nav-ads-overview"]);
+    expect(screenHelp("adsOverview", manager)).toBeNull();
     expect(helpLineIds(screenHelp("adsMeta", owner)!)).toEqual(["nav-ads-meta"]);
     expect(screenHelp("adsMeta", manager)).toBeNull();
     expect(helpLineIds(screenHelp("entrance", noOrders)!)).toEqual(["nav-scanner"]);

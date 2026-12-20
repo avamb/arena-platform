@@ -304,6 +304,12 @@ function NavSheet({ mode, orgId, access, shopMode, orgCount, onLogout, onClose }
             {label}
           </Link>
         );
+      case "nav-ads-overview":
+        return (
+          <Link to="/o/$orgId/ads/overview" params={{ orgId }} {...item} data-testid={id}>
+            {label}
+          </Link>
+        );
       case "nav-ads-meta":
         return (
           <Link to="/o/$orgId/ads/meta" params={{ orgId }} search={{}} {...item} data-testid={id}>

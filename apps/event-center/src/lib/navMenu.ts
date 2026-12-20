@@ -73,7 +73,12 @@ export function navGroups(access: NavPerson, shopMode: ShopMode, orgCount: numbe
     {
       id: "ads",
       titleKey: "nav.section.ads",
-      items: can("org.update") ? [{ id: "nav-ads-meta", labelKey: "nav.adsMeta" }] : [],
+      items: can("org.update")
+        ? [
+            { id: "nav-ads-overview", labelKey: "nav.adsOverview" },
+            { id: "nav-ads-meta", labelKey: "nav.adsMeta" },
+          ]
+        : [],
     },
     {
       id: "settings",
