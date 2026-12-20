@@ -85,16 +85,27 @@ export function sendTrack(ctx: TrackContext, kind: TrackKind, fetchImpl: typeof 
  */
 export type FunnelSurface = 'hosted_page' | 'tickets_page';
 
-export function funnelViewBody(
+export type FunnelStep = 'view' | 'tickets_click' | 'session_open' | 'seats_chosen';
+
+/** The body of one funnel step for this event page (same shape for every step). */
+export function funnelBody(
+  step: FunnelStep,
   ctx: Pick<TrackContext, 'slug' | 'eventSlug' | 'search'>,
   surface: FunnelSurface = 'hosted_page',
 ): string {
   return JSON.stringify({
     page: { slug: ctx.slug, event_slug: ctx.eventSlug },
-    step: 'view',
+    step,
     surface,
     ...utmFromSearch(ctx.search),
   });
+}
+
+export function funnelViewBody(
+  ctx: Pick<TrackContext, 'slug' | 'eventSlug' | 'search'>,
+  surface: FunnelSurface = 'hosted_page',
+): string {
+  return funnelBody('view', ctx, surface);
 }
 
 /** The funnel beacon URL. */
@@ -102,9 +113,10 @@ export function funnelURL(ctx: Pick<TrackContext, 'apiBase'>): string {
   return `${ctx.apiBase.replace(/\/+$/, '')}/v1/public/funnel`;
 }
 
-/** Sends the funnel's `view` step. Silent on any failure, like every beacon here. */
-export function trackFunnelView(
+/** Sends one funnel step. Silent on any failure, like every beacon here. */
+export function sendFunnelStep(
   ctx: TrackContext,
+  step: FunnelStep,
   surface: FunnelSurface = 'hosted_page',
   fetchImpl: typeof fetch = fetch,
 ): void {
@@ -112,7 +124,7 @@ export function trackFunnelView(
     void fetchImpl(funnelURL(ctx), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: funnelViewBody(ctx, surface),
+      body: funnelBody(step, ctx, surface),
       keepalive: true,
       credentials: 'omit',
       mode: 'cors',
@@ -122,6 +134,36 @@ export function trackFunnelView(
   } catch {
     /* an old browser without fetch, a blocked request: nothing to do */
   }
+}
+
+/** Sends the funnel's `view` step. Silent on any failure, like every beacon here. */
+export function trackFunnelView(
+  ctx: TrackContext,
+  surface: FunnelSurface = 'hosted_page',
+  fetchImpl: typeof fetch = fetch,
+): void {
+  sendFunnelStep(ctx, 'view', surface, fetchImpl);
+}
+
+/**
+ * The same elements that carry the Meta TicketsClick (conversion.ts): the
+ * "Tickets" buttons and anchors that lead to the widget. Partner links are
+ * reported through onPartnerClick instead.
+ */
+export const TICKETS_CLICK_SELECTOR = '[data-asa-tickets-click], a[href="#asa-widget"]';
+
+/** True when a click landed on (or inside) a ticket-selection element. */
+export function isTicketsClickTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(TICKETS_CLICK_SELECTOR) !== null;
+}
+
+/** The visitor went towards ticket selection or an outside box office: the funnel's `tickets_click` step. */
+export function trackFunnelTicketsClick(
+  ctx: TrackContext,
+  surface: FunnelSurface = 'hosted_page',
+  fetchImpl: typeof fetch = fetch,
+): void {
+  sendFunnelStep(ctx, 'tickets_click', surface, fetchImpl);
 }
 
 /** The event page was shown. Called once from main.ts. */

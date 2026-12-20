@@ -42,7 +42,7 @@ export function navSectionOf(pathname: string, _search?: unknown): NavSection {
   const first = rest.split("/")[1] ?? "";
   if (first === "") return "events";
   if (first === "events") return rest.startsWith("/events/new") ? "menu" : "events";
-  if (first === "summary") return "events";
+  if (first === "summary" || first === "funnel") return "events";
   // Orders, the refund queue and the "refunds" tab of the orders list are all one item.
   if (first === "refunds" || first === "orders") return "orders";
   if (first === "promo" || first === "invitations" || first === "links" || first === "growth") return "promotion";
@@ -325,6 +325,12 @@ function NavSheet({ mode, orgId, access, shopMode, orgCount, onLogout, onClose }
       case "nav-team":
         return (
           <Link to="/o/$orgId/team" params={{ orgId }} {...item} data-testid={id}>
+            {label}
+          </Link>
+        );
+      case "nav-org-funnel":
+        return (
+          <Link to="/o/$orgId/funnel" params={{ orgId }} {...item} data-testid={id}>
             {label}
           </Link>
         );

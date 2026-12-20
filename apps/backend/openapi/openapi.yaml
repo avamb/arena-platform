@@ -13891,8 +13891,11 @@ components:
         step:
           type: string
           description: |
-            `view`, `session_open`, `seats_chosen` (counted by the beacon),
-            `checkout_start`, `payment_open` or `paid` (counted from the orders).
+            One of nine values, in funnel order: `view`, `tickets_click`,
+            `session_open`, `seats_chosen`, `checkout_start`, `accept_terms`,
+            `payment_open`, `add_payment_info`, `paid`. The beacon counts the
+            client steps; `checkout_start`, `payment_open` and `paid` are
+            counted from the orders.
         count:
           type: [integer, "null"]
           format: int64
@@ -13912,6 +13915,34 @@ components:
           type: [number, "null"]
           format: double
           description: The count divided by the previous step's count, 0 to 1 and sometimes above 1 (the view counters are a guide). Null for the first step, and when either count is unknown or the previous one is 0.
+
+    SalesFunnelDelivery:
+      type: object
+      required: [kind, provider, sent, failed, pending, skipped]
+      description: How many funnel events of one kind were sent to one advertising provider, by delivery status.
+      properties:
+        kind:
+          type: string
+          description: The event kind, such as `view_content`, `tickets_click`, `add_to_cart`, `initiate_checkout`, `accept_terms`, `add_payment_info` or `purchase`.
+        provider:
+          type: string
+          description: The receiving provider, `meta` or `ga4`.
+        sent:
+          type: integer
+          format: int64
+          description: Events the provider accepted.
+        failed:
+          type: integer
+          format: int64
+          description: Events whose delivery failed.
+        pending:
+          type: integer
+          format: int64
+          description: Events still waiting to be sent.
+        skipped:
+          type: integer
+          format: int64
+          description: Events deliberately not sent, for example without the buyer's consent.
 
     SalesFunnelMoney:
       type: object
@@ -14025,18 +14056,25 @@ components:
 
     SalesFunnelResponse:
       type: object
-      required: [event_id, session_id, from, to, timezone, sessions, steps, revenue, sources, sales_links, gateway]
+      required: [event_id, session_id, from, to, timezone, sessions, steps, revenue, sources, sales_links, gateway, deliveries]
       description: |
-        The sales funnel of an event for a window of days: view, session_open,
-        seats_chosen, checkout_start, payment_open, paid. The first three come
-        from the anonymous beacon of the widget and the pages, the last three
-        from the orders. A guide for the organizer, not proof for an advertising
-        account: a bot may look like a person and a person may block the beacon.
+        The sales funnel of an event, or of a whole organization, for a window
+        of days: view, tickets_click, session_open, seats_chosen,
+        checkout_start, accept_terms, payment_open, add_payment_info, paid.
+        The client steps come from the anonymous beacon of the widget and the
+        pages, the order steps from the orders. A guide for the organizer, not
+        proof for an advertising account: a bot may look like a person and a
+        person may block the beacon.
       properties:
         event_id:
-          type: string
+          type: [string, "null"]
           format: uuid
-          description: The event.
+          description: The event, null for the funnel of the whole organization.
+        deliveries:
+          type: array
+          description: The funnel events sent to Meta and GA4 in the window (table conversion_deliveries), counted by kind, provider and status.
+          items:
+            $ref: "#/components/schemas/SalesFunnelDelivery"
         session_id:
           type: [string, "null"]
           format: uuid
@@ -80320,6 +80358,71 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "503":
           description: The database is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/funnel:
+    get:
+      operationId: getV1OrganizationsOrgIdFunnel
+      summary: Sales funnel of the whole organization
+      description: |
+        The same funnel as `GET /v1/organizations/{org_id}/events/{event_id}/funnel`,
+        summed over every event of the organization: nine steps, revenue per
+        currency, utm sources, tracked sales links, the gateway sites and the
+        deliveries to Meta and GA4. `event_id` and `session_id` in the answer
+        are null and `sessions` is empty. By default the window is the last 30
+        days ending today; `from` and `to` (`YYYY-MM-DD`, inclusive, at most
+        366 days) set it, and the days are counted in UTC.
+
+        Requires `report.read` (the owner and the manager hold it).
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUIDv7 of the organization
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          required: false
+          description: First day, `YYYY-MM-DD`, in UTC. Default 29 days before `to`.
+          schema: { type: string }
+        - name: to
+          in: query
+          required: false
+          description: Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The funnel of the window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SalesFunnelResponse"
+        "400":
+          description: The window is wrong (`funnel.invalid_date`, `funnel.invalid_range`, `funnel.range_too_long`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authorization header missing or JWT verification failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Actor lacks `report.read` or is not a member of the organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Internal server error (`funnel.failed`).
           content:
             application/json:
               schema:

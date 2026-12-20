@@ -35,6 +35,7 @@ export const ITEM_HELP: Record<string, MessageKey> = {
   "nav-payments": "screenHelp.item.payments",
   "nav-team": "screenHelp.item.team",
   "nav-series": "screenHelp.item.series",
+  "nav-org-funnel": "screenHelp.item.orgFunnel",
   "nav-promoters": "screenHelp.item.promoters",
   "nav-venues": "screenHelp.item.venues",
   "nav-notifications": "screenHelp.item.notifications",

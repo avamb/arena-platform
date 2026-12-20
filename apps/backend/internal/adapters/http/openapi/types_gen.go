@@ -19759,6 +19759,27 @@ type SalesChatPatchRequest struct {
 	OnVipScan *bool `json:"on_vip_scan,omitempty"`
 }
 
+// SalesFunnelDelivery How many funnel events of one kind were sent to one advertising provider, by delivery status.
+type SalesFunnelDelivery struct {
+	// Failed Events whose delivery failed.
+	Failed int64 `json:"failed"`
+
+	// Kind The event kind, such as `view_content`, `tickets_click`, `add_to_cart`, `initiate_checkout`, `accept_terms`, `add_payment_info` or `purchase`.
+	Kind string `json:"kind"`
+
+	// Pending Events still waiting to be sent.
+	Pending int64 `json:"pending"`
+
+	// Provider The receiving provider, `meta` or `ga4`.
+	Provider string `json:"provider"`
+
+	// Sent Events the provider accepted.
+	Sent int64 `json:"sent"`
+
+	// Skipped Events deliberately not sent, for example without the buyer's consent.
+	Skipped int64 `json:"skipped"`
+}
+
 // SalesFunnelGateway The sites that sell through the Bil24 gateway protocol (WordPress
 // plugins, channels with a gateway credential). They have no client
 // steps, so their funnel starts at the cart: `seats_chosen` (carts taken),
@@ -19836,14 +19857,19 @@ type SalesFunnelRequest struct {
 	UtmSource *string `json:"utm_source,omitempty"`
 }
 
-// SalesFunnelResponse The sales funnel of an event for a window of days: view, session_open,
-// seats_chosen, checkout_start, payment_open, paid. The first three come
-// from the anonymous beacon of the widget and the pages, the last three
-// from the orders. A guide for the organizer, not proof for an advertising
-// account: a bot may look like a person and a person may block the beacon.
+// SalesFunnelResponse The sales funnel of an event, or of a whole organization, for a window
+// of days: view, tickets_click, session_open, seats_chosen,
+// checkout_start, accept_terms, payment_open, add_payment_info, paid.
+// The client steps come from the anonymous beacon of the widget and the
+// pages, the order steps from the orders. A guide for the organizer, not
+// proof for an advertising account: a bot may look like a person and a
+// person may block the beacon.
 type SalesFunnelResponse struct {
-	// EventId The event.
-	EventId openapi_types.UUID `json:"event_id"`
+	// Deliveries The funnel events sent to Meta and GA4 in the window (table conversion_deliveries), counted by kind, provider and status.
+	Deliveries []SalesFunnelDelivery `json:"deliveries"`
+
+	// EventId The event, null for the funnel of the whole organization.
+	EventId *openapi_types.UUID `json:"event_id"`
 
 	// From First day of the window, `YYYY-MM-DD`.
 	From string `json:"from"`
@@ -19943,8 +19969,11 @@ type SalesFunnelStep struct {
 	// ShareOfPrevious The count divided by the previous step's count, 0 to 1 and sometimes above 1 (the view counters are a guide). Null for the first step, and when either count is unknown or the previous one is 0.
 	ShareOfPrevious *float64 `json:"share_of_previous"`
 
-	// Step `view`, `session_open`, `seats_chosen` (counted by the beacon),
-	// `checkout_start`, `payment_open` or `paid` (counted from the orders).
+	// Step One of nine values, in funnel order: `view`, `tickets_click`,
+	// `session_open`, `seats_chosen`, `checkout_start`, `accept_terms`,
+	// `payment_open`, `add_payment_info`, `paid`. The beacon counts the
+	// client steps; `checkout_start`, `payment_open` and `paid` are
+	// counted from the orders.
 	Step string `json:"step"`
 
 	// SuspectCount Hits of the beacon counted apart because the browser looked like a bot. Always 0 for the steps counted from the orders.
@@ -30981,6 +31010,15 @@ type CreateExternalAllocationJSONBody struct {
 // UpdateExternalAllocationJSONBody defines parameters for UpdateExternalAllocation.
 type UpdateExternalAllocationJSONBody struct {
 	Quantity *int `json:"quantity,omitempty"`
+}
+
+// GetV1OrganizationsOrgIdFunnelParams defines parameters for GetV1OrganizationsOrgIdFunnel.
+type GetV1OrganizationsOrgIdFunnelParams struct {
+	// From First day, `YYYY-MM-DD`, in UTC. Default 29 days before `to`.
+	From *string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // ImportEventBundleParams defines parameters for ImportEventBundle.

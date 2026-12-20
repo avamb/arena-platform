@@ -200,7 +200,16 @@ export type EventEmailNoteTestResponse = S["EventEmailNoteTestResponse"];
 // 2-3: statistics of the hosted page (beacon counters).
 export type PageStatsResponse = S["PageStatsResponse"];
 // A7: the buyer sales funnel of an event (spec 50).
-export type SalesFunnelResponse = S["SalesFunnelResponse"];
+/** Sends of events to Meta and GA4 by status, one row per event kind and provider. */
+export interface SalesFunnelDelivery {
+  kind: string;
+  provider: "meta" | "ga4";
+  sent: number;
+  failed: number;
+  pending: number;
+  skipped: number;
+}
+export type SalesFunnelResponse = S["SalesFunnelResponse"] & { deliveries?: SalesFunnelDelivery[] };
 export type SalesFunnelStep = S["SalesFunnelStep"];
 export type SalesFunnelMoney = S["SalesFunnelMoney"];
 export type SalesFunnelSource = S["SalesFunnelSource"];

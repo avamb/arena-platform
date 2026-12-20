@@ -8,7 +8,7 @@ import { renderSellerFooter } from './lib/seller.ts';
 import { contactFallbackURL, openContactFromHash, renderContactFooter } from './lib/contact.ts';
 import { initTracking } from './lib/tracking.ts';
 import { initConversion, trackTicketsClick } from './lib/conversion.ts';
-import { trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay } from './lib/track.ts';
+import { isTicketsClickTarget, trackFunnelTicketsClick, trackFunnelView, trackPageView, trackPartnerClick, trackVideoPlay, type TrackContext } from './lib/track.ts';
 import { mountMyTickets, renderMyTicketsFooter, setNoIndex, takeLinkToken, takeTopUpReturnToken } from './lib/my-tickets.ts';
 import { t } from './lib/i18n.ts';
 import { LANG_STORAGE_KEY } from './lib/lang-switcher.ts';
@@ -35,9 +35,18 @@ function loadWidgetScript(): void {
   document.head.appendChild(script);
 }
 
+/** The event page being shown, for the funnel's tickets_click step; null on every other page. */
+let funnelPageCtx: TrackContext | null = null;
+
+/** One listener for the whole load: a click on a ticket-selection element of the event page is one tickets_click step. */
+function onFunnelTicketsClick(e: Event): void {
+  if (funnelPageCtx && isTicketsClickTarget(e.target)) trackFunnelTicketsClick(funnelPageCtx);
+}
+
 async function main(): Promise<void> {
   const mainEl = document.getElementById('asa-main');
   if (!mainEl) return;
+  document.addEventListener('click', onFunnelTicketsClick);
 
   const locale = resolveLocale(
     window.location.search,
@@ -194,6 +203,7 @@ async function main(): Promise<void> {
       // Page statistics (HP-2a): the video and partner-link hooks of the
       // materials block count anonymous hits for this event.
       const trackCtx = { apiBase: API_BASE, slug: route.orgSlug, eventSlug: route.eventSlug, search: window.location.search };
+      funnelPageCtx = trackCtx;
       renderEvent(mainEl, data, pageLocale, {
         apiBase: API_BASE,
         resumingCheckout,
@@ -201,6 +211,7 @@ async function main(): Promise<void> {
         onPartnerClick: () => {
           trackPartnerClick(trackCtx);
           trackTicketsClick();
+          trackFunnelTicketsClick(trackCtx);
         },
       });
       // No footer seller line here: the event page has the full seller block.

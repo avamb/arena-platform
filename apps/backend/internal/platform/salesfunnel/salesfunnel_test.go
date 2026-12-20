@@ -6,14 +6,14 @@ import (
 	"time"
 )
 
-func TestParseStep_OnlyTheThreeClientSteps(t *testing.T) {
-	for _, s := range []string{"view", "session_open", "seats_chosen"} {
+func TestParseStep_OnlyTheFourClientSteps(t *testing.T) {
+	for _, s := range []string{"view", "tickets_click", "session_open", "seats_chosen"} {
 		if got, ok := ParseStep(s); !ok || got != s {
 			t.Errorf("ParseStep(%q) = %q, %v; want accepted", s, got, ok)
 		}
 	}
 	// The server steps are counted from the orders: a beacon must not write them.
-	for _, s := range []string{"", "checkout_start", "payment_open", "paid", "View", "page_view", " view"} {
+	for _, s := range []string{"", "checkout_start", "accept_terms", "add_payment_info", "payment_open", "paid", "outbound_click", "View", "page_view", " view"} {
 		if _, ok := ParseStep(s); ok {
 			t.Errorf("ParseStep(%q) accepted; want refused", s)
 		}
@@ -33,8 +33,8 @@ func TestParseSurface(t *testing.T) {
 	}
 }
 
-func TestSteps_AreTheSixInFunnelOrder(t *testing.T) {
-	want := "view,session_open,seats_chosen,checkout_start,payment_open,paid"
+func TestSteps_AreTheNineInFunnelOrder(t *testing.T) {
+	want := "view,tickets_click,session_open,seats_chosen,checkout_start,accept_terms,payment_open,add_payment_info,paid"
 	if got := strings.Join(Steps, ","); got != want {
 		t.Errorf("Steps = %s; want %s", got, want)
 	}

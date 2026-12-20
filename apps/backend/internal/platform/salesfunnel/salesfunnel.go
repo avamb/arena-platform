@@ -1,6 +1,6 @@
 // Package salesfunnel holds the pure rules of the buyer sales funnel (spec 50,
-// stage A7): the three client steps a widget or a page may report, the three
-// surfaces they come from, the order of all six steps the organizer reads, and
+// stage A7): the four client steps a widget or a page may report, the three
+// surfaces they come from, the order of all nine steps the organizer reads, and
 // the in-memory duplicate filter of the public beacon
 // (POST /v1/public/funnel).
 //
@@ -26,10 +26,20 @@ import (
 // The client steps the beacon accepts. They are also the values of the table
 // CHECK in migration 0193.
 const (
-	StepView        = "view"
-	StepSessionOpen = "session_open"
-	StepSeatsChosen = "seats_chosen"
+	StepView         = "view"
+	StepTicketsClick = "tickets_click"
+	StepSessionOpen  = "session_open"
+	StepSeatsChosen  = "seats_chosen"
 )
+
+// StepAddPaymentInfo is written by the server when the buyer's payment form is
+// complete (migration 0259, hfeed payment-info route). It is stored in
+// sales_funnel_daily but the public beacon refuses it: it is not a ClientStep.
+const StepAddPaymentInfo = "add_payment_info"
+
+// StepAcceptTerms is the buyer's tick of the sale terms. It is never stored in
+// sales_funnel_daily: the read counts it from checkout_consents.
+const StepAcceptTerms = "accept_terms"
 
 // StepOutboundClick is a click on a partner box office (migration 0219). Only
 // POST /v1/public/feeds/{token}/track writes it: it is not one of ClientSteps
@@ -55,10 +65,13 @@ const (
 )
 
 // ClientSteps are the steps the beacon counts, in funnel order.
-var ClientSteps = []string{StepView, StepSessionOpen, StepSeatsChosen}
+var ClientSteps = []string{StepView, StepTicketsClick, StepSessionOpen, StepSeatsChosen}
 
-// Steps are all six steps of the funnel an organizer reads, in order.
-var Steps = []string{StepView, StepSessionOpen, StepSeatsChosen, StepCheckoutStart, StepPaymentOpen, StepPaid}
+// Steps are all nine steps of the funnel an organizer reads, in order.
+var Steps = []string{
+	StepView, StepTicketsClick, StepSessionOpen, StepSeatsChosen, StepCheckoutStart,
+	StepAcceptTerms, StepPaymentOpen, StepAddPaymentInfo, StepPaid,
+}
 
 // Surfaces are the accepted beacon surfaces.
 var Surfaces = []string{SurfaceWidget, SurfaceHostedPage, SurfaceTicketsPage, SurfaceExternalSite}
