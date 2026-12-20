@@ -17,7 +17,7 @@ const trackingEnabledSQL = `
 SELECT EXISTS (
          SELECT 1
            FROM org_meta_connections c
-           JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected
+           JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected AND NOT a.hidden
           WHERE c.org_id = $1 AND c.status = 'active' AND c.access_token_enc IS NOT NULL)
     OR EXISTS (
          SELECT 1

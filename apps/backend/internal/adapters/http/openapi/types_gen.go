@@ -12972,6 +12972,9 @@ type MetaAsset struct {
 	// Currency Currency of an ad account, null for other kinds.
 	Currency *string `json:"currency"`
 
+	// Hidden The owner hid this object because it does not belong to the organization. A hidden object is never offered, selected or used.
+	Hidden bool `json:"hidden"`
+
 	// Kind The kind of the Meta object.
 	Kind MetaAssetKind `json:"kind"`
 
@@ -13080,6 +13083,18 @@ type MetaFinishRequest struct {
 
 	// State The signed state from the same fragment. Opaque.
 	State string `json:"state"`
+}
+
+// MetaHideAssetRequest Hides or shows one shared Meta object. Hiding the selected object of its kind also clears the selection.
+type MetaHideAssetRequest struct {
+	// Hidden true hides the object, false shows it again.
+	Hidden bool `json:"hidden"`
+
+	// Kind The kind of the object, one of dataset, ad_account or page.
+	Kind string `json:"kind"`
+
+	// MetaId The Meta id of the object.
+	MetaId string `json:"meta_id"`
 }
 
 // MetaIntegration The Meta connection of an organization.
@@ -28162,13 +28177,16 @@ type UpdateEventStatusRequest struct {
 // `error.code = "event.invalid_transition"`.
 type UpdateEventStatusRequestStatus string
 
-// UpdateMetaIntegrationRequest At least one key. Each value must be the meta_id of a shared object of that kind (dataset, ad account or page).
+// UpdateMetaIntegrationRequest At least one key. Each of dataset_id, ad_account_id and page_id must be the meta_id of a shared, not hidden object of that kind (dataset, ad account or page). hide_asset is a request of its own and cannot be combined with the other keys.
 type UpdateMetaIntegrationRequest struct {
 	// AdAccountId The ad account the platform reads spend from.
 	AdAccountId *string `json:"ad_account_id,omitempty"`
 
 	// DatasetId The dataset (pixel) the server-side purchases go to.
 	DatasetId *string `json:"dataset_id,omitempty"`
+
+	// HideAsset Hide or show one shared object.
+	HideAsset *MetaHideAssetRequest `json:"hide_asset,omitempty"`
 
 	// PageId The Facebook Page whose preview the event center shows.
 	PageId *string `json:"page_id,omitempty"`

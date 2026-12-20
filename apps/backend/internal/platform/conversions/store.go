@@ -170,7 +170,7 @@ func (s *PGStore) Enqueue(ctx context.Context, orderID uuid.UUID) error {
 		                       OR ($2::boolean AND EXISTS (
 		                             SELECT 1
 		                               FROM org_meta_connections c
-		                               JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected
+		                               JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected AND NOT a.hidden
 		                              WHERE c.org_id = o.org_id AND c.status = 'active' AND c.access_token_enc IS NOT NULL))),
 		        ('ga4'::text,  COALESCE(st.ga4_measurement_id, '') <> '' AND COALESCE(st.ga4_api_secret, '') <> '')
 		       ) AS p(provider, ready)

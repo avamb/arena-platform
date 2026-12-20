@@ -22,6 +22,7 @@ import {
   fetchMetaIntegration,
   fetchMetaPage,
   finishMetaConnect,
+  hideMetaAsset,
   selectMetaAssets,
   startMetaConnect,
   type MetaAsset,
@@ -60,6 +61,8 @@ export interface MetaAdsViewProps {
   confirming: boolean;
   onConnect: () => void;
   onSelect: (change: MetaSelectChange) => void;
+  /** Hides (true) or shows again (false) one shared object. */
+  onHideAsset: (asset: MetaAsset, hidden: boolean) => Promise<void>;
   /** The preview of the selected Page (read live from Meta); shown only for an active connection with a page. */
   renderPage?: (pageId: string) => ReactNode;
   onAskDisconnect: () => void;
@@ -76,6 +79,7 @@ export function MetaAdsView(p: MetaAdsViewProps) {
   const { t, locale } = useI18n();
   const { data } = p;
   const conn = data.connection;
+  const [hiding, setHiding] = useState<MetaAsset | null>(null);
   const messages = (
     <>
       {p.returned?.kind === "connected" && (
@@ -125,7 +129,8 @@ export function MetaAdsView(p: MetaAdsViewProps) {
     );
   }
 
-  const assetsOf = (kind: MetaAsset["kind"]) => conn.assets.filter((a) => a.kind === kind);
+  const assetsOf = (kind: MetaAsset["kind"]) => conn.assets.filter((a) => a.kind === kind && !a.hidden);
+  const hiddenAssets = conn.assets.filter((a) => a.hidden);
   const name = (a: MetaAsset) => (a.name !== "" ? a.name : t("meta.assetUnnamed"));
   const usable = conn.status === "active";
   const zone = browserZone();
@@ -228,7 +233,10 @@ export function MetaAdsView(p: MetaAdsViewProps) {
                   {list.map((a) => (
                     <li key={a.meta_id} data-selected={a.selected ? "true" : undefined}>
                       {name(a)} ({a.meta_id}){a.currency !== null && a.currency !== "" ? `, ${a.currency}` : ""}
-                      {a.selected ? " ✓" : ""}
+                      {a.selected ? " ✓" : ""}{" "}
+                      <button type="button" className="btn btn-small" disabled={p.saving} onClick={() => setHiding(a)} data-testid={`meta-hide-${a.meta_id}`}>
+                        {t("meta.hide")}
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -236,6 +244,36 @@ export function MetaAdsView(p: MetaAdsViewProps) {
             </section>
           );
         })}
+      {usable && hiddenAssets.length > 0 && (
+        <details data-testid="meta-hidden">
+          <summary data-testid="meta-hidden-summary">{t("meta.hidden.summary", { count: String(hiddenAssets.length) })}</summary>
+          <p>{t("meta.hidden.note")}</p>
+          <ul>
+            {hiddenAssets.map((a) => (
+              <li key={`${a.kind}:${a.meta_id}`}>
+                {name(a)} ({a.meta_id}){" "}
+                <button type="button" className="btn btn-small" disabled={p.saving} onClick={() => void p.onHideAsset(a, false)} data-testid={`meta-show-${a.meta_id}`}>
+                  {t("meta.hidden.show")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {hiding !== null && (
+        <ConfirmPressDialog
+          title={t("meta.hide.title")}
+          subject={`${name(hiding)} (${hiding.meta_id})`}
+          explain={t("meta.hide.explain")}
+          confirmLabel={t("meta.hide.confirm")}
+          testId="meta-hide-confirm"
+          onConfirm={async () => {
+            await p.onHideAsset(hiding, true);
+            setHiding(null);
+          }}
+          onCancel={() => setHiding(null)}
+        />
+      )}
       {usable ? (
         <p className="actions">
           <button type="button" className="btn" disabled={p.connecting} onClick={p.onAskDisconnect} data-testid="meta-disconnect">
@@ -398,6 +436,21 @@ export function MetaAdsBody({ orgId, returned, meId, navigate }: MetaAdsBodyProp
     }
   };
 
+  const hideAsset = async (asset: MetaAsset, hidden: boolean) => {
+    setSaving(true);
+    setNotice(null);
+    setFailure(null);
+    try {
+      const stored = await hideMetaAsset(orgId, { kind: asset.kind, meta_id: asset.meta_id, hidden });
+      queryClient.setQueryData(key, stored);
+      if (asset.kind === "page") queryClient.removeQueries({ queryKey: ["metaPage", orgId] });
+    } catch (error) {
+      setFailure(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const disconnect = async () => {
     try {
       const stored = await disconnectMeta(orgId);
@@ -442,6 +495,7 @@ export function MetaAdsBody({ orgId, returned, meId, navigate }: MetaAdsBodyProp
           confirming={confirming}
           onConnect={() => void connect()}
           onSelect={(c) => void select(c)}
+          onHideAsset={hideAsset}
           renderPage={(pageId) => <MetaPageCard orgId={orgId} pageId={pageId} />}
           onAskDisconnect={() => setConfirming(true)}
           onDisconnect={disconnect}
