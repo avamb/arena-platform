@@ -26,7 +26,7 @@ func TestNormalizePartnerURL(t *testing.T) {
 	bad := []string{
 		"partner.example", "//partner.example", "ftp://partner.example", "javascript:alert(1)",
 		"https://", "https:///path", "https://user:pw@partner.example", "https://user@partner.example",
-		"mailto:a@b.example", "https://partner .example", "https://partner.example/a b",
+		"mailto:a@b.example", "https://partner .example", "https://partner.example/a b", "https://partner.example/\u202egnp.exe", "https://partner.example/a\u00a0b",
 		"https://partner.example/" + strings.Repeat("a", 500),
 	}
 	for _, in := range bad {
