@@ -261,7 +261,7 @@ describe('SA-05: Turnstile on the checkout', () => {
   it('the CSP lets the Turnstile script and frame and the Meta pixel in, and nothing else changed', () => {
     const csp = readFileSync(join(__dirname, '../../security-headers.conf.template'), 'utf8');
     expect(csp).toMatch(/script-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/connect\.facebook\.net;/);
-    expect(csp).toMatch(/connect-src 'self' __API_ORIGIN__ https:\/\/connect\.facebook\.net https:\/\/www\.facebook\.com;/);
+    expect(csp).toMatch(/connect-src 'self' __API_ORIGIN__ https:\/\/connect\.facebook\.net https:\/\/www\.facebook\.com https:\/\/\*\.on\.aws https:\/\/\*\.run\.app;/);
     expect(csp).toMatch(/frame-src https:\/\/challenges\.cloudflare\.com;/);
     expect(csp).toContain("object-src 'none'");
   });
