@@ -29,3 +29,10 @@
    photo is fitted whole inside the square instead of cropped: a tall bottle lost
    its neck and label, the landscape gift-set photo lost its sides. */
 .card[data-square] .card__media .media > img { object-fit: contain; }
+
+/* counter promo: the badge sits above the card's full-size link, the window covers the page */
+.counter-promo-badge { position: relative; z-index: 2; display: inline-block; margin: 0.6rem 0 0; padding: 0.3rem 0.8rem; border: 1px solid currentColor; border-radius: 2rem; background: transparent; color: inherit; font: inherit; font-size: 1.2rem; cursor: pointer; text-align: left; }
+.counter-promo-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 2rem; background: rgba(0, 0, 0, 0.55); }
+.counter-promo-dialog { position: relative; box-sizing: border-box; max-width: 46rem; width: 100%; max-height: 90vh; overflow: auto; padding: 2.4rem; background: #fff; color: #121212; }
+.counter-promo-dialog__close { position: absolute; top: 0.6rem; right: 0.8rem; border: 0; background: transparent; font-size: 2.4rem; line-height: 1; cursor: pointer; color: inherit; }
+.counter-promo-dialog__conditions { white-space: pre-wrap; }

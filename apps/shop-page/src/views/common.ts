@@ -13,6 +13,7 @@ import { T } from '../lib/i18n';
 import { ICONS } from '../lib/icons';
 import { formatMoney } from '../lib/money';
 import { href } from '../lib/route';
+import { counterPromoBadge } from '../lib/counter_promo';
 import type { ThemeConfig } from '../lib/theme';
 
 export interface Ctx {
@@ -288,7 +289,7 @@ export function productCard(ctx: Ctx, p: ShopProduct, o: CardOpts): string {
           </h3>
           <div class="card-information"><span class="caption-large light"></span>
 ${priceBlock(ctx, p)}
-</div>
+</div>${counterPromoBadge(ctx.shop.settings.counter_promo)}
         </div>${o.quickAdd && p.variants.length > 0 ? quickAdd(ctx, p, sid) : ''}<div class="card__badge bottom left">${badge('Badge')}</div>
       </div>
     </div>

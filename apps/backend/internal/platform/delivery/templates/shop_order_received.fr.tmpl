@@ -24,6 +24,7 @@
   {{if .Shop.Digital}}<p style="margin:16px 0 6px 0;font-weight:bold;color:#22333D;">Vos fichiers</p><p style="margin:0 0 4px 0;">{{range .Shop.Digital}}{{if $.Shop.StatusURL}}<a href="{{$.Shop.StatusURL}}" style="color:{{$.Accent}};">{{.Title}}</a>{{else}}{{.Title}}{{end}}<br>{{end}}</p><p style="margin:0 0 12px 0;color:#93a0a8;font-size:12px;">Téléchargez-les depuis la page de votre commande.</p>{{end}}
   {{with .Shop.LetterLines}}<p dir="auto" style="margin:16px 0 12px 0;">{{range $i, $l := .}}{{if $i}}<br>{{end}}{{$l}}{{end}}</p>{{end}}{{with .Shop.Note}}<p style="margin:16px 0 6px 0;font-weight:bold;color:#22333D;">Votre remarque</p><p style="margin:0 0 12px 0;white-space:pre-line;">{{.}}</p>{{end}}
   {{with .Shop.StatusURL}}<p style="margin:16px 0 12px 0;"><a href="{{.}}" style="color:{{$.Accent}};font-weight:bold;">Suivre l’état de la commande</a></p>{{end}}
+  {{with .Shop.CounterPromo}}{{if .Code}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:16px 0 12px 0;border:1px solid #eceff1;border-radius:6px;"><tr><td style="padding:14px 16px;"><p style="margin:0 0 8px 0;font-weight:bold;color:#22333D;">Cadeau de {{.PartnerName}}</p><p dir="ltr" style="margin:0 0 8px 0;padding:10px 12px;background:#f2f4f5;border:1px dashed #93a0a8;border-radius:4px;font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;letter-spacing:1px;color:#22333D;text-align:center;">{{.Code}}</p>{{with .ValidUntil}}<p style="margin:0 0 8px 0;">Valable jusqu'au <strong dir="ltr">{{.}}</strong></p>{{end}}{{with .Conditions}}<p dir="auto" style="margin:0;font-size:12px;color:#93a0a8;white-space:pre-line;">Conditions: {{.}}</p>{{end}}</td></tr></table>{{end}}{{end}}
   <p style="font-size:12px;color:#666">Envoyé à : {{.RecipientEmail}}</p>
   </td></tr>
   {{template "contact_html" .}}<tr><td style="padding:16px 32px 28px 32px;color:#93a0a8;font-size:12px;line-height:1.6;border-top:1px solid #eceff1;">
@@ -78,7 +79,11 @@ Votre commande:
 {{end}}{{with .Shop.StatusURL}}Suivre l’état de la commande: {{.}}
 
 {{end}}
-{{template "contact_text" .}}Envoyé à : {{.RecipientEmail}}
+{{with .Shop.CounterPromo}}{{if .Code}}Cadeau de {{.PartnerName}}: {{.Code}}
+{{with .ValidUntil}}Valable jusqu'au {{.}}
+{{end}}{{with .Conditions}}Conditions: {{.}}
+{{end}}
+{{end}}{{end}}{{template "contact_text" .}}Envoyé à : {{.RecipientEmail}}
 
 --
 {{.Branding.SellerLabel}} {{.Branding.LegalName}}

@@ -280,6 +280,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Post(base+"/promo-batches", s.orgGated(s.shopFull(h.HandleCreatePromoBatch)))
 		pr.Post(base+"/promo-batches/{batch_id}/deactivate", s.orgGated(s.shopFull(h.HandleDeactivatePromoBatch)))
 		pr.Get(base+"/promo-batches/{batch_id}/codes.csv", s.orgGated(s.shopFull(h.HandlePromoBatchCSV)))
+		s.mountCounterPromoRoutes(pr, h, base)
 		pr.Post(base+"/orders/{order_id}/ship", s.orgGated(s.shopOrders(h.HandleShipOrder)))
 		// The delivery steps (spec 61 section 7b): the same writer as the
 		// delivery group's buttons and the bot.

@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -457,6 +458,32 @@ func shopLetterLines(ctx context.Context, q *gen.Queries, orgID uuid.UUID) ([]st
 	return strings.Split(text, "\n"), nil
 }
 
+// shopCounterPromo is the partner's gift code the order got (spec
+// 08_architecture/74 section 6), read on every send so a resend prints the
+// same code; nil when the order got none. The end date is printed in the
+// shop's time zone.
+func shopCounterPromo(ctx context.Context, db gen.DBTX, q *gen.Queries, orgID, orderID uuid.UUID) (*templates.ShopCounterPromo, error) {
+	cp, err := shop.CounterPromoForOrder(ctx, db, orgID, orderID)
+	if err != nil || cp == nil {
+		return nil, err
+	}
+	out := &templates.ShopCounterPromo{
+		PartnerName: strings.TrimSpace(cp.PartnerName),
+		Code:        cp.Code,
+		Conditions:  strings.TrimSpace(cp.Conditions),
+	}
+	if cp.ValidUntil != nil {
+		loc := time.UTC
+		if st, err := q.GetShopSettings(ctx, orgID); err == nil {
+			if l, err := time.LoadLocation(shop.Timezone(st)); err == nil {
+				loc = l
+			}
+		}
+		out.ValidUntil = cp.ValidUntil.In(loc).Format("02.01.2006 15:04") // allow:timeformat
+	}
+	return out, nil
+}
+
 func (h *shopEmail) buildMessage(ctx context.Context, o gen.ShopOrderRow, kind string, refund *shopRefund) (email.Message, error) {
 	items, err := h.q.ListShopOrderItems(ctx, []uuid.UUID{o.ID})
 	if err != nil {
@@ -485,6 +512,9 @@ func (h *shopEmail) buildMessage(ctx context.Context, o gen.ShopOrderRow, kind s
 	}
 	if kind == templates.TemplateKindShopOrderReceived {
 		if data.Shop.LetterLines, err = shopLetterLines(ctx, h.q, o.OrgID); err != nil {
+			return email.Message{}, err
+		}
+		if data.Shop.CounterPromo, err = shopCounterPromo(ctx, h.opts.DB, h.q, o.OrgID, o.ID); err != nil {
 			return email.Message{}, err
 		}
 	}

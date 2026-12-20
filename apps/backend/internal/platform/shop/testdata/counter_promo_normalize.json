@@ -1,0 +1,211 @@
+{
+  "description": "Shared vectors of the counter promo code normalization (spec 08_architecture/74 section 5). The server (shop/counter_promo_codes_test.go) and the event center check the same file. A case has `input` (text) or `generate` (count codes named prefix+index, one per line); it expects `accepted` and `rejected` (entry, reason), or `error`. `files` decode the hex bytes of an uploaded file to `text`.",
+  "max_codes": 20000,
+  "max_code_length": 64,
+  "reasons": ["empty", "control", "too_long", "scientific", "charset", "duplicate"],
+  "cases": [
+    {
+      "name": "plain lines, CRLF and LF",
+      "input": "ABC123\nDEF456\r\nghi789\rJKL012",
+      "accepted": ["ABC123", "DEF456", "ghi789", "JKL012"],
+      "rejected": []
+    },
+    {
+      "name": "byte order mark at the start",
+      "input": "\uFEFFABC123\nDEF456",
+      "accepted": ["ABC123", "DEF456"],
+      "rejected": []
+    },
+    {
+      "name": "paired quotes are stripped",
+      "input": "\"ABC123\"\n'DEF456'\n«GHI789»\n“JKL012”\n\"'MNO345'\"",
+      "accepted": ["ABC123", "DEF456", "GHI789", "JKL012", "MNO345"],
+      "rejected": []
+    },
+    {
+      "name": "Excel paste with tabs and an English header",
+      "input": "Code\tName\nAB-12\tAnna\nCD-34\tBoris\n",
+      "accepted": ["AB-12", "CD-34"],
+      "rejected": []
+    },
+    {
+      "name": "Excel paste with tabs and no header takes the first column",
+      "input": "AB12\tAnna\nCD34\tBoris",
+      "accepted": ["AB12", "CD34"],
+      "rejected": []
+    },
+    {
+      "name": "semicolon CSV with a Russian header in the second column",
+      "input": "Номер;Промокод;Сумма\n1;SPRING-1;100\n2;SPRING-2;100",
+      "accepted": ["SPRING-1", "SPRING-2"],
+      "rejected": []
+    },
+    {
+      "name": "quoted CSV header",
+      "input": "\"code\",\"comment\"\n\"X1-AAA\",\"first\"\n\"X1-BBB\",\"second\"",
+      "accepted": ["X1-AAA", "X1-BBB"],
+      "rejected": []
+    },
+    {
+      "name": "header promo code with a space and a dash",
+      "input": "Promo-Code\nQQ11\nQQ22",
+      "accepted": ["QQ11", "QQ22"],
+      "rejected": []
+    },
+    {
+      "name": "one line with commas and semicolons is a list",
+      "input": "AAA111, BBB222; CCC333",
+      "accepted": ["AAA111", "BBB222", "CCC333"],
+      "rejected": []
+    },
+    {
+      "name": "case is kept, a repeat is judged without case",
+      "input": "AbC123\nabc123\nABC123",
+      "accepted": ["AbC123"],
+      "rejected": [
+        {"entry": "abc123", "reason": "duplicate"},
+        {"entry": "ABC123", "reason": "duplicate"}
+      ]
+    },
+    {
+      "name": "dashes are kept, inner spaces removed",
+      "input": "AB-CD-12\nAB CD 13",
+      "accepted": ["AB-CD-12", "ABCD13"],
+      "rejected": []
+    },
+    {
+      "name": "scientific notation is rejected, a long number is kept",
+      "input": "1.23E+15\n9.8765E+18\n1234567890123456\n5e10",
+      "accepted": ["1234567890123456"],
+      "rejected": [
+        {"entry": "1.23E+15", "reason": "scientific"},
+        {"entry": "9.8765E+18", "reason": "scientific"},
+        {"entry": "5e10", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma is one record",
+      "input": "1,23E+15\n9,8765e18\nABC123",
+      "accepted": ["ABC123"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"},
+        {"entry": "9,8765e18", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma, spaces around",
+      "input": "  1,23E+15  \n\t2,5E-3 \nXY99",
+      "accepted": ["XY99"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"},
+        {"entry": "2,5E-3", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma in a table with a header",
+      "input": "Code;Name\n1,23E+15;Anna\nAB-12;Boris\n",
+      "accepted": ["AB-12"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "scientific notation with a decimal comma in a table without a header keeps the columns",
+      "input": "1,23E+15;Anna\nAB12;Boris",
+      "accepted": ["AB12"],
+      "rejected": [
+        {"entry": "1,23E+15", "reason": "scientific"}
+      ]
+    },
+    {
+      "name": "Cyrillic codes",
+      "input": "ПРОМО2025\nКод-77\nёлка_1",
+      "accepted": ["ПРОМО2025", "Код-77", "ёлка_1"],
+      "rejected": []
+    },
+    {
+      "name": "invisible characters and soft hyphens are removed",
+      "input": "AB\u200BC12\u00AD3\nDE\u2060F456\u200D",
+      "accepted": ["ABC123", "DEF456"],
+      "rejected": []
+    },
+    {
+      "name": "no-break spaces become spaces and are removed inside",
+      "input": "\u00A0AB\u00A0CD12\u202F\nEF\u2007GH34",
+      "accepted": ["ABCD12", "EFGH34"],
+      "rejected": []
+    },
+    {
+      "name": "full-width characters become plain (NFKC)",
+      "input": "ＡＢＣ１２３\nＸ－９",
+      "accepted": ["ABC123", "X-9"],
+      "rejected": []
+    },
+    {
+      "name": "64 characters pass, 65 are too long",
+      "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "accepted": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+      "rejected": [
+        {"entry": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "reason": "too_long"}
+      ]
+    },
+    {
+      "name": "allowed punctuation and refused characters",
+      "input": "A.B/C+D=E_F-1\nAB$12\nAB#CD\nCODÉ1\n日本1",
+      "accepted": ["A.B/C+D=E_F-1"],
+      "rejected": [
+        {"entry": "AB$12", "reason": "charset"},
+        {"entry": "AB#CD", "reason": "charset"},
+        {"entry": "CODÉ1", "reason": "charset"},
+        {"entry": "日本1", "reason": "charset"}
+      ]
+    },
+    {
+      "name": "control characters",
+      "input": "AB\u0001CD\nOK1",
+      "accepted": ["OK1"],
+      "rejected": [
+        {"entry": "AB\uFFFDCD", "reason": "control"}
+      ]
+    },
+    {
+      "name": "blank cells are skipped, empty quotes are rejected",
+      "input": "AAA111,,\"\" ,BBB222,",
+      "accepted": ["AAA111", "BBB222"],
+      "rejected": [
+        {"entry": "\"\"", "reason": "empty"}
+      ]
+    },
+    {
+      "name": "blank lines are skipped",
+      "input": "\n\n  \nAAA111\n\n",
+      "accepted": ["AAA111"],
+      "rejected": []
+    },
+    {
+      "name": "nothing at all",
+      "input": "",
+      "accepted": [],
+      "rejected": []
+    },
+    {
+      "name": "exactly the limit",
+      "generate": {"count": 20000, "prefix": "C"},
+      "accepted_count": 20000,
+      "rejected": []
+    },
+    {
+      "name": "over the limit",
+      "generate": {"count": 20001, "prefix": "C"},
+      "error": "shop.counter_promo_too_many_codes"
+    }
+  ],
+  "files": [
+    {"name": "UTF-8 with BOM", "hex": "efbbbf414243310a", "text": "ABC1\n"},
+    {"name": "UTF-8 without BOM", "hex": "d09ad0bed0b4", "text": "Код"},
+    {"name": "UTF-16 LE with BOM", "hex": "fffe1f0420043100", "text": "ПР1"},
+    {"name": "UTF-16 BE with BOM", "hex": "feff00410042", "text": "AB"},
+    {"name": "UTF-16 LE without BOM", "hex": "4100420031003200", "text": "AB12"},
+    {"name": "Windows-1251", "hex": "caeee431", "text": "Код1"}
+  ]
+}

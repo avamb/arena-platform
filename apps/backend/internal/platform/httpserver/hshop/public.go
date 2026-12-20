@@ -48,6 +48,10 @@ type publicSettingsJSON struct {
 	// shows its promo-code field. The percent is not published (batches
 	// differ); the server prices the order.
 	PromoCodesActive bool `json:"promo_codes_active"`
+	// CounterPromo is the shop's running counter promo (spec 08_architecture/74
+	// section 7): the partner's gift code every buyer gets in the order
+	// letter. null while no promo runs or no partner code is left.
+	CounterPromo *shop.CounterPromoPublic `json:"counter_promo"`
 	// WhiteLabel is true when the organization has white label today: the
 	// storefront hides its "on the Arena Sold Out platform" footer.
 	WhiteLabel bool `json:"white_label"`
@@ -124,6 +128,7 @@ func (h *Handler) HandlePublicCatalog(w http.ResponseWriter, r *http.Request) {
 			ShopName:       optStr(st.ShopName),
 			ReferralActive: referralActive, ReferralFriendDiscountPct: referralPct,
 			PromoCodesActive: h.o.Service.PromoCodesActive(r.Context(), sf.Org.ID),
+			CounterPromo:     h.o.Service.ActiveCounterPromo(r.Context(), sf.Org.ID),
 			WhiteLabel:       h.whiteLabel(r.Context(), sf.Org.ID),
 		},
 		"products":             products,

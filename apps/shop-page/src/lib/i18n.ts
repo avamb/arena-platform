@@ -5,6 +5,13 @@
  */
 
 export const T = {
+  counterPromoBadge: 'Код партнёра на билеты в подарок',
+  counterPromoBadgeFrom: 'Код партнёра «{partner}» на билеты в подарок',
+  counterPromoTitle: 'Код партнёра в подарок',
+  counterPromoIntro: 'Партнёр: {partner}.',
+  counterPromoConditionsTitle: 'Условия',
+  counterPromoUntil: 'Действует до {date}.',
+  counterPromoLetter: 'Код придёт в письме о заказе.',
   skipToContent: 'Перейти к контенту',
   skipToProductInfo: 'Перейти к информации о продукте',
   announcement: 'Объявление',

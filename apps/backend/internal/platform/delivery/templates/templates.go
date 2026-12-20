@@ -229,6 +229,20 @@ type ShopOrderData struct {
 	RefundAmount  string
 	RefundedTotal string
 	RefundFull    bool
+	// CounterPromo is the partner's gift code the order got (spec
+	// 08_architecture/74 section 6, "received" letter only); nil prints no
+	// block.
+	CounterPromo *ShopCounterPromo
+}
+
+// ShopCounterPromo is the "Gift from <partner>" block of a shop order letter.
+// Every field is pre-formatted; an empty ValidUntil (no end date) or
+// Conditions prints nothing for that line.
+type ShopCounterPromo struct {
+	PartnerName string
+	Code        string
+	ValidUntil  string
+	Conditions  string
 }
 
 // Data is the value passed to every template. Fields are intentionally

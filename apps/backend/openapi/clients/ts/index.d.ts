@@ -16674,6 +16674,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/shop/counter-promos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the shop's counter promos
+         * @description Lists the counter promos with uploaded, issued and free code counts. Requires shop.manage (the partner's codes are money) and the connected shop module.
+         */
+        get: operations["listShopCounterPromos"];
+        put?: never;
+        /**
+         * Create a counter promo
+         * @description Creates a counter promo as a draft: partner, conditions the buyer sees, validity of the partner's codes and the batches whose buyers get no code. Requires shop.manage and the connected shop module.
+         */
+        post: operations["createShopCounterPromo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a counter promo
+         * @description Reads one counter promo with its code counts. Requires shop.manage and the connected shop module.
+         */
+        get: operations["getShopCounterPromo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a counter promo
+         * @description Changes the promo's texts, validity, excluded batches or status. Requires shop.manage and the connected shop module.
+         */
+        patch: operations["updateShopCounterPromo"];
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the partner's codes before saving
+         * @description Normalizes the codes exactly as a save would (spec 74 section 5) and answers what would be accepted and what rejected, with the reason; codes the promo already holds are duplicates. Nothing is written. Send JSON `text` or `file_base64`, or a multipart `file`. Requires shop.manage and the connected shop module.
+         */
+        post: operations["previewShopCounterPromoCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload the partner's codes
+         * @description Normalizes the codes again on the server and stores the accepted ones; rejected records and codes already uploaded are answered with their reason. Send JSON `text`, `file_base64` or `codes`, or a multipart `file`. Requires shop.manage and the connected shop module.
+         */
+        post: operations["saveShopCounterPromoCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/organizations/{org_id}/shop/counter-promos/{counter_promo_id}/codes/issued": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the issued partner codes as CSV
+         * @description One row per issued code, oldest first: the order number, the code and
+         *     when it was issued, in the shop's time zone. The file uses the platform
+         *     CSV rules (UTF-8 with a BOM, `;` separator, spreadsheet-formula
+         *     protection). Requires shop.manage and the connected shop module.
+         */
+        get: operations["getShopCounterPromoIssuedCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/shop/sales.csv": {
         parameters: {
             query?: never;
@@ -46664,6 +46775,8 @@ export interface components {
             referral_friend_discount_pct?: number;
             /** @description True while the shop has a batch of one-time promo codes for goods that applies now and still has a free code; the checkout then offers a promo-code field. The percent is not published because batches differ; the server prices the order. An older server leaves it out, read that as false. */
             promo_codes_active?: boolean;
+            /** @description The shop's running counter promo (spec 74 section 7) while it is active, inside its validity and has a free partner code; null otherwise. The storefront marks the goods with "partner's ticket code as a gift" and shows the conditions and the end date. An older server leaves it out, read that as null. */
+            counter_promo?: components["schemas"]["ShopPublicCounterPromo"] | null;
             /** @description True when the organization has white label today; the storefront then hides its "on the Arena Sold Out platform" footer. */
             white_label?: boolean;
         };
@@ -47122,6 +47235,182 @@ export interface components {
              * @description Server time used to compute each effective status and count.
              */
             server_now: string;
+        };
+        /** @description A counter promo of the shop (spec 74 part 2) with its code counts. A partner's codes are uploaded into it; every buyer who pays a shop order without a code of an excluded batch gets one free code in the order letter while the promo is active and inside its validity. */
+        ShopCounterPromo: {
+            /**
+             * Format: uuid
+             * @description Counter promo identifier.
+             */
+            id: string;
+            /** @description Name for the organizer. */
+            name: string;
+            /** @description Partner name the buyer sees in the letter and on the storefront. */
+            partner_name: string;
+            /** @description Conditions in the organizer's own words (up to 1000 characters); the buyer sees them. */
+            conditions_text: string;
+            /**
+             * Format: date-time
+             * @description First instant codes are given out, or null for no start limit.
+             */
+            valid_from: string | null;
+            /**
+             * Format: date-time
+             * @description First instant no code is given out any more, also printed in the letter as the end of the partner's codes; null for no end.
+             */
+            valid_until: string | null;
+            /** @description Stored status, one of `draft`, `active`, `paused` or `ended`. At most one promo of a shop is active. */
+            status: string;
+            /** @description Status at the server time. The stored status, except an active promo before `valid_from` (`scheduled`) or from `valid_until` (`expired`). */
+            effective_status: string;
+            /** @description Batches of one-time promo codes whose buyers get no counter code (they came through the partner). */
+            excluded_batch_ids: string[];
+            /**
+             * Format: int32
+             * @description Partner codes uploaded.
+             */
+            code_count: number;
+            /**
+             * Format: int32
+             * @description Codes given to paid orders.
+             */
+            issued_count: number;
+            /**
+             * Format: int32
+             * @description Codes still free. At 0 the promo goes on and letters carry no code.
+             */
+            free_count: number;
+            /**
+             * Format: date-time
+             * @description When the promo was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the promo or its codes last changed.
+             */
+            updated_at: string;
+        };
+        /** @description The shop's counter promos, newest first. */
+        ShopCounterPromoList: {
+            /** @description Counter promos. */
+            items: components["schemas"]["ShopCounterPromo"][];
+            /**
+             * Format: date-time
+             * @description Server time the effective statuses are computed at.
+             */
+            server_now: string;
+        };
+        /** @description A new counter promo. It is created as a draft; activate it with PATCH. */
+        ShopCounterPromoCreate: {
+            /** @description Name for the organizer, 1 to 200 characters. */
+            name: string;
+            /** @description Partner name the buyer sees, 1 to 200 characters. */
+            partner_name: string;
+            /** @description Conditions in the organizer's own words, up to 1000 characters; the buyer sees them. */
+            conditions_text?: string;
+            /**
+             * Format: date-time
+             * @description First instant codes are given out, or null.
+             */
+            valid_from?: string | null;
+            /**
+             * Format: date-time
+             * @description End of the partner's codes, or null; must be after `valid_from`.
+             */
+            valid_until?: string | null;
+            /** @description Batches of this shop whose buyers get no counter code. */
+            excluded_batch_ids?: string[];
+        };
+        /** @description A change of a counter promo; an absent key keeps the value, null clears `valid_from` or `valid_until`. An ended promo cannot change. */
+        ShopCounterPromoPatch: {
+            /** @description Name for the organizer. */
+            name?: string;
+            /** @description Partner name the buyer sees. */
+            partner_name?: string;
+            /** @description Conditions the buyer sees. */
+            conditions_text?: string;
+            /**
+             * Format: date-time
+             * @description First instant codes are given out, or null.
+             */
+            valid_from?: string | null;
+            /**
+             * Format: date-time
+             * @description End of the partner's codes, or null.
+             */
+            valid_until?: string | null;
+            /** @description `active` (from draft or paused; 409 shop.counter_promo_active_exists when another promo is active), `paused` (from active), `ended` (final) or `draft` (only while still a draft). A promo may be active with no free code: letters then carry none. */
+            status?: string;
+            /** @description Replaces the excluded batches. */
+            excluded_batch_ids?: string[];
+        };
+        /** @description The partner's codes: exactly one of `text` (pasted text or the file's text), `file_base64` (the bytes of a .csv or .txt in UTF-8, UTF-16 or Windows-1251) or, for a save only, `codes` (one code per element). At most 1 MiB and 20000 codes per upload. */
+        ShopCounterPromoCodesInput: {
+            /** @description Pasted text; records are split on new lines, `;`, `,` and tabs, and a column named code or промокод is read from a table. */
+            text?: string;
+            /** @description A whole uploaded file, base64-encoded. */
+            file_base64?: string;
+            /** @description One code per element (save only); normalized like text. */
+            codes?: string[];
+        };
+        /** @description The partner's codes as a file upload. */
+        ShopCounterPromoCodesFile: {
+            /**
+             * Format: binary
+             * @description A .csv or .txt file (UTF-8, UTF-16 or Windows-1251), at most 1 MiB and 20000 codes.
+             */
+            file: string;
+        };
+        /** @description A record of the partner's list that is not taken. */
+        ShopCounterPromoCodeRejection: {
+            /** @description The record as given, trimmed, at most 80 characters. */
+            entry: string;
+            /** @description Why: `empty`, `control` (control characters), `too_long` (more than 64 characters), `scientific` (a number spoiled by a spreadsheet, such as 1.23E+15), `charset` (only Latin letters, digits, Cyrillic letters and - _ . / + = are allowed) or `duplicate` (repeated in the list, case ignored, or already uploaded). */
+            reason: string;
+        };
+        /** @description What a save of these codes would take; nothing is written. */
+        ShopCounterPromoCodesPreview: {
+            /** @description Codes that would be saved, normalized, in list order. Case and dashes are kept. */
+            accepted: string[];
+            /** @description Records that would be dropped, with the reason. */
+            rejected: components["schemas"]["ShopCounterPromoCodeRejection"][];
+            /**
+             * Format: int32
+             * @description Number of accepted codes.
+             */
+            accepted_count: number;
+            /**
+             * Format: int32
+             * @description Number of rejected records.
+             */
+            rejected_count: number;
+        };
+        /** @description The result of an upload. */
+        ShopCounterPromoCodesSaved: {
+            /** @description Codes saved, normalized, in list order. */
+            saved: string[];
+            /**
+             * Format: int32
+             * @description Number of codes saved.
+             */
+            saved_count: number;
+            /** @description Records dropped, with the reason; a code the promo already holds is `duplicate`. */
+            rejected: components["schemas"]["ShopCounterPromoCodeRejection"][];
+            /** @description The promo after the upload. */
+            promo: components["schemas"]["ShopCounterPromo"];
+        };
+        /** @description The shop's running counter promo as the storefront shows it. */
+        ShopPublicCounterPromo: {
+            /** @description Partner whose code the buyer gets in the order letter. */
+            partner_name: string;
+            /** @description Conditions in the organizer's words. */
+            conditions: string;
+            /**
+             * Format: date-time
+             * @description End of the partner's codes, or null.
+             */
+            valid_until: string | null;
         };
         /** @description Price preview for one selected variant. */
         ShopSalePreviewLine: {
@@ -104139,6 +104428,621 @@ export interface operations {
                 };
             };
             /** @description The organization, shop module or batch is unavailable (shop.promo_batch_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listShopCounterPromos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromoList"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization or shop module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createShopCounterPromo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopCounterPromoCreate"];
+            };
+        };
+        responses: {
+            /** @description The created promo. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromo"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization or shop module is unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the field named in details.field (shop.counter_promo_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopCounterPromo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Counter promo identifier. */
+                counter_promo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requested result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromo"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or counter promo is unavailable (shop.counter_promo_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    updateShopCounterPromo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Counter promo identifier. */
+                counter_promo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopCounterPromoPatch"];
+            };
+        };
+        responses: {
+            /** @description The promo after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromo"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or counter promo is unavailable (shop.counter_promo_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Another promo of the shop is active (shop.counter_promo_active_exists), or the promo has ended (shop.counter_promo_ended). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Check the field named in details.field (shop.counter_promo_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewShopCounterPromoCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Counter promo identifier. */
+                counter_promo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopCounterPromoCodesInput"];
+                "multipart/form-data": components["schemas"]["ShopCounterPromoCodesFile"];
+            };
+        };
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromoCodesPreview"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or counter promo is unavailable (shop.counter_promo_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The codes are larger than 1 MiB (shop.codes_too_large); split the file. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 20000 codes in one upload, or more than 100000 in the promo (shop.counter_promo_too_many_codes, details.max_codes). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveShopCounterPromoCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Counter promo identifier. */
+                counter_promo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShopCounterPromoCodesInput"];
+                "multipart/form-data": components["schemas"]["ShopCounterPromoCodesFile"];
+            };
+        };
+        responses: {
+            /** @description The saved codes and the promo after the upload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopCounterPromoCodesSaved"];
+                };
+            };
+            /** @description Check the request body (shop.invalid_body). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or counter promo is unavailable (shop.counter_promo_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The promo has ended and takes no codes (shop.counter_promo_ended). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The codes are larger than 1 MiB (shop.codes_too_large); split the file. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description More than 20000 codes in one upload, or more than 100000 in the promo (shop.counter_promo_too_many_codes, details.max_codes). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (shop.failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The database is unavailable (dependency.database_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getShopCounterPromoIssuedCsv: {
+        parameters: {
+            query?: {
+                /** @description Header language (en, ru, es). */
+                locale?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Organization that owns the shop. */
+                org_id: string;
+                /** @description Counter promo identifier. */
+                counter_promo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issued codes attachment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Sign in to continue. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller needs access to this organization and the shop.manage permission. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization, shop module or counter promo is unavailable (shop.counter_promo_not_found). */
             404: {
                 headers: {
                     [name: string]: unknown;

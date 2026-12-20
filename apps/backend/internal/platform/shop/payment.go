@@ -205,6 +205,9 @@ func (s *Service) markPaidTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, o g
 	if err := s.appendEvent(ctx, tx, EventOrderPaid, paid, extra); err != nil {
 		return gen.ShopOrderRow{}, err
 	}
+	// The partner's code of a running counter promo (counter_promo.go), behind
+	// its own SAVEPOINT: before the letter is queued, so the letter prints it.
+	s.issueCounterPromoTx(ctx, tx, paid)
 	if paid.Origin != linkedOrderOrigin {
 		s.enqueueOrderEmailTx(ctx, tx, EmailReceived, paid)
 	}
