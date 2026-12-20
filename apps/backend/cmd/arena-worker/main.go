@@ -318,6 +318,7 @@ func run() error {
 	registerRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerAllPayRefundSweepHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerAllPayReconcileHandler(registry, pool.Pool, cfg, opsNotifier, logger)
+	registerAllPayCancelLinksHandler(registry, pool.Pool, cfg, logger)
 	// shop_subscription.capture_card saves the card of a paid first payment of
 	// a shop subscription (spec 73 §8.1, stage S2); shop_subscription.cycle_sweep
 	// creates the cycles and charges the saved cards of the due ones (§5.2, S4),
@@ -384,6 +385,7 @@ func run() error {
 	scheduleRefundSweep(rootCtx, pool.Pool, logger)
 	scheduleAllPayRefundSweep(rootCtx, pool.Pool, logger)
 	scheduleAllPayReconcile(rootCtx, pool.Pool, logger)
+	scheduleAllPayCancelLinks(rootCtx, pool.Pool, logger)
 	schedulePaymentRecover(rootCtx, pool.Pool, logger)
 	scheduleHoldClose(rootCtx, pool.Pool, logger)
 	scheduleAnalyticsJobs(rootCtx, pool.Pool, logger)

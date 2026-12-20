@@ -1,9 +1,8 @@
 // token.go — AllPay card tokens for the shop subscription (spec
 // 08_architecture/73_shop_subscription_execution_ru.md §4, stage S3):
 // gettoken, a charge by allpay_token (getpayment), capturetoken, deletetoken,
-// cancelpayment and paymentstatus, all on mode=api16. Every other method of
-// the adapter stays on api15 (APIVersion); moving the whole adapter is a
-// separate decision (spec 73 О-10).
+// cancelpayment and paymentstatus. CancelPayment also closes the unpaid links
+// of ticket and shop orders (internal/platform/allpaylinkcancel).
 //
 // The API reference read is https://allpay.to/docs/api-reference.htm, v16.
 // Gate G0 (the live sandbox, spec 73 §4.5) has NOT run yet: everything here is
@@ -21,8 +20,6 @@
 //   - No token reaches an error, a log line or an event's Raw. Errors are
 //     built from our own words and AllPay's error_msg with every secret this
 //     call carried scrubbed out; a response body is never quoted.
-//   - Nothing here is wired into a running path: no route, no worker job
-//     calls it yet (S2/S4 will).
 package allpay
 
 import (
@@ -40,12 +37,9 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
-// APIVersionToken is the `mode` of every token method and of the status read
-// of a subscription attempt (spec 73 §4.3).
-//
-// VERIFY-8: a token from gettoken (api16) of a payment created on api15 can
-// be charged, and paymentstatus on api16 reads orders created on api15.
-const APIVersionToken = "api16"
+// VERIFY-8: a token from gettoken of a payment created on api15 (before arena
+// moved to api16) can be charged, and paymentstatus on api16 reads orders
+// created on api15.
 
 // Token methods (the `show` query value).
 const (
@@ -55,13 +49,11 @@ const (
 	methodCancelPayment = "cancelpayment"
 )
 
-// More AllPay error codes (API reference, "Errors").
+// Error codes of the token methods (API reference, "Errors").
 const (
 	ErrCodeIncorrectToken   = 9
 	ErrCodeProcessorDecline = 12
 	ErrCodeTokenCreation    = 13
-	ErrCodeCannotCancel     = 27
-	ErrCodeOrderCancelled   = 28
 )
 
 // tokenField is the request/response/webhook field that holds the token.
@@ -126,11 +118,11 @@ func DeclineAction(code string) (action string, cardInvalid bool) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// HTTP on api16
+// HTTP of the token methods
 // ─────────────────────────────────────────────────────────────────────────────
 
-// v16Answer is one HTTP exchange as received. Nothing in it quotes the body.
-type v16Answer struct {
+// apiAnswer is one HTTP exchange as received. Nothing in it quotes the body.
+type apiAnswer struct {
 	// httpStatus is the HTTP status; retryAfter the 429 back-off.
 	httpStatus int
 	retryAfter time.Duration
@@ -141,25 +133,21 @@ type v16Answer struct {
 	apiErr *APIError
 }
 
-func (a *Adapter) endpointV16(method string) string {
-	return a.cfg.BaseURL + "/?show=" + method + "&mode=" + APIVersionToken
-}
-
-// callV16 signs params, posts them and reads the answer. The error is
+// call signs params, posts them and reads the answer. The error is
 // non-nil only when no HTTP answer arrived (transport, timeout, a body that
 // could not be read off the wire): the request may or may not have reached
 // AllPay. secrets are scrubbed from every text this returns.
-func (a *Adapter) callV16(ctx context.Context, method string, params map[string]any, secrets ...string) (v16Answer, error) {
+func (a *Adapter) call(ctx context.Context, method string, params map[string]any, secrets ...string) (apiAnswer, error) {
 	params["login"] = a.cfg.Login
 	params[signField] = Sign(a.cfg.APIKey, params)
 	payload, err := json.Marshal(params)
 	if err != nil {
 		// Not sent: nothing about the payload is quoted (it holds the token).
-		return v16Answer{}, errNotSent{reason: "the request could not be encoded"}
+		return apiAnswer{}, errNotSent{reason: "the request could not be encoded"}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpointV16(method), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.endpoint(method), bytes.NewReader(payload))
 	if err != nil {
-		return v16Answer{}, errNotSent{reason: "the request could not be built"}
+		return apiAnswer{}, errNotSent{reason: "the request could not be built"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -171,14 +159,14 @@ func (a *Adapter) callV16(ctx context.Context, method string, params map[string]
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return v16Answer{}, fmt.Errorf("allpay: %s: no answer: %s", method, scrub(err.Error(), secrets, a.cfg.APIKey))
+		return apiAnswer{}, fmt.Errorf("allpay: %s: no answer: %s", method, scrub(err.Error(), secrets, a.cfg.APIKey))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return v16Answer{}, fmt.Errorf("allpay: %s: the answer could not be read: %s", method, scrub(err.Error(), secrets, a.cfg.APIKey))
+		return apiAnswer{}, fmt.Errorf("allpay: %s: the answer could not be read: %s", method, scrub(err.Error(), secrets, a.cfg.APIKey))
 	}
-	ans := v16Answer{httpStatus: resp.StatusCode}
+	ans := apiAnswer{httpStatus: resp.StatusCode}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		ans.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), a.now())
 	}
@@ -236,7 +224,7 @@ func parseRetryAfter(h string, now time.Time) time.Duration {
 
 // answerError turns a non-charge answer that is not a success into an error.
 // notFound is returned for AllPay error 6.
-func answerError(method string, ans v16Answer, err error) error {
+func answerError(method string, ans apiAnswer, err error) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: %s", payments.ErrProviderUnreachable, err.Error())
@@ -297,8 +285,8 @@ func strOf(m map[string]any, k string) string { s, _ := scalarValue(m[k]); retur
 // ChargeToken
 // ─────────────────────────────────────────────────────────────────────────────
 
-// ChargeToken charges a saved card once (getpayment with allpay_token,
-// api16). "The payment is processed immediately and the result is returned
+// ChargeToken charges a saved card once (getpayment with allpay_token).
+// "The payment is processed immediately and the result is returned
 // synchronously ... On success: {"order_id","status":1}. On failure:
 // {"error_code","error_msg"}" (API reference, Create Payment).
 //
@@ -315,7 +303,7 @@ func strOf(m map[string]any, k string) string { s, _ := scalarValue(m[k]); retur
 //     unreadable body, a 2xx body that does not say "status 1 for this
 //     order", a transport failure or a timeout: UNKNOWN, reconcile.
 //
-// VERIFY-4: the api16 answer has exactly this shape (including decline_code /
+// VERIFY-4: the answer has exactly this shape (including decline_code /
 // decline_reason beside error 12) and whether a webhook follows a declined
 // token charge.
 func (a *Adapter) ChargeToken(ctx context.Context, req payments.TokenChargeRequest) (payments.TokenChargeResult, error) {
@@ -335,7 +323,7 @@ func (a *Adapter) ChargeToken(ctx context.Context, req payments.TokenChargeReque
 		return payments.TokenChargeResult{}, fmt.Errorf("%w: allpay: the context ended before the call", payments.ErrTokenChargeNotSent)
 	}
 
-	ans, err := a.callV16(ctx, methodGetPayment, params, req.Token.Reveal())
+	ans, err := a.call(ctx, methodGetPayment, params, req.Token.Reveal())
 	var notSent errNotSent
 	if errors.As(err, &notSent) {
 		return payments.TokenChargeResult{}, fmt.Errorf("%w: %s", payments.ErrTokenChargeNotSent, notSent.Error())
@@ -376,7 +364,7 @@ func (a *Adapter) tokenChargeParams(req payments.TokenChargeRequest) (map[string
 		"order_id": ref,
 		"items":    checkoutItems(name, req.Amount, req.Lines, vat),
 		// Same rule as CreateCheckoutSession: display = charge currency, no
-		// conversion; a non-empty `currency` answers error 2 on api16.
+		// conversion; a non-empty `currency` answers error 2.
 		"currency_display": currency,
 		"currency_payment": currency,
 		tokenField:         req.Token.Reveal(),
@@ -406,8 +394,8 @@ func (a *Adapter) tokenChargeParams(req payments.TokenChargeRequest) (map[string
 		params["lang"] = lang
 	}
 	if a.cfg.TestMode {
-		// api16: test_mode can only turn test on; 0 is "the integration's
-		// setting", so a live config sends nothing and the status read-back
+		// test_mode can only turn test on; 0 is "the integration's setting",
+		// so a live config sends nothing and the status read-back
 		// proves the mode (spec 73 §4.1 "Тестовый режим").
 		params["test_mode"] = json.Number("1")
 	}
@@ -416,7 +404,7 @@ func (a *Adapter) tokenChargeParams(req payments.TokenChargeRequest) (map[string
 
 // classifyCharge reads one charge answer. It never returns "declined" for an
 // answer it does not fully understand.
-func classifyCharge(ref string, ans v16Answer, callErr error) payments.TokenChargeResult {
+func classifyCharge(ref string, ans apiAnswer, callErr error) payments.TokenChargeResult {
 	unknown := func(detail string) payments.TokenChargeResult {
 		r := payments.TokenChargeResult{
 			Outcome:    payments.TokenChargeUnknown,
@@ -495,8 +483,8 @@ func classifyCharge(ref string, ans v16Answer, callErr error) payments.TokenChar
 // PaymentStatusV16
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PaymentStatusV16 reads one order back on api16 (the answer carries
-// test_mode). AllPay error 6 is NotFound with a nil error; everything else
+// PaymentStatusV16 reads one order back for a token charge (the answer
+// carries test_mode). AllPay error 6 is NotFound with a nil error; everything else
 // that is not an answer is an error (ErrProviderUnreachable or
 // *payments.RateLimitedError) and the caller asks again later.
 //
@@ -516,7 +504,7 @@ func (a *Adapter) PaymentStatusV16(ctx context.Context, orderRef string) (paymen
 	if err != nil {
 		return payments.TokenPaymentStatus{}, err
 	}
-	ans, callErr := a.callV16(ctx, methodPaymentStatus, map[string]any{"order_id": ref})
+	ans, callErr := a.call(ctx, methodPaymentStatus, map[string]any{"order_id": ref})
 	if err := answerError(methodPaymentStatus, ans, callErr); err != nil {
 		if errors.Is(err, payments.ErrPaymentOrderNotFound) {
 			return payments.TokenPaymentStatus{NotFound: true}, nil
@@ -586,7 +574,7 @@ func (a *Adapter) PaymentStatusV16(ctx context.Context, orderRef string) (paymen
 // GetToken
 // ─────────────────────────────────────────────────────────────────────────────
 
-// GetToken reads the token of a paid order (gettoken, api16). Error 13 is
+// GetToken reads the token of a paid order (gettoken). Error 13 is
 // payments.ErrTokenNotIssued, error 6 payments.ErrPaymentOrderNotFound.
 //
 // VERIFY-2: whether the token module must be switched on in the AllPay
@@ -599,7 +587,7 @@ func (a *Adapter) GetToken(ctx context.Context, orderRef string) (payments.Saved
 	if err != nil {
 		return payments.SavedCard{}, err
 	}
-	ans, callErr := a.callV16(ctx, methodGetToken, map[string]any{"order_id": ref})
+	ans, callErr := a.call(ctx, methodGetToken, map[string]any{"order_id": ref})
 	if ans.apiErr != nil {
 		// The token is not known before this answer, so it cannot be
 		// scrubbed out of AllPay's text: a gettoken error keeps its code only.
@@ -689,7 +677,7 @@ func savedCardFrom(m map[string]any) (payments.SavedCard, bool) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // CaptureToken opens a page where the buyer saves a card without a charge
-// (capturetoken, api16). The token arrives later by webhook (EventCardSaved).
+// (capturetoken). The token arrives later by webhook (EventCardSaved).
 // "this endpoint cannot verify that the card is valid" — the card is
 // `pending` until its first charge (spec 73 §3.3).
 //
@@ -750,7 +738,7 @@ func (a *Adapter) CaptureToken(ctx context.Context, req payments.CaptureTokenReq
 		}
 		params["expire"] = json.Number(strconv.FormatInt(exp, 10))
 	}
-	ans, callErr := a.callV16(ctx, methodCaptureToken, params)
+	ans, callErr := a.call(ctx, methodCaptureToken, params)
 	if err := answerError(methodCaptureToken, ans, callErr); err != nil {
 		return nil, err
 	}
@@ -784,21 +772,23 @@ func capturedCard(cb *Callback) (payments.SavedCard, bool) {
 	return card, true
 }
 
-// stripCardToken returns body without any card token. The body is DECODED
+// stripCardData returns body without any card token or card expiry date. The
+// signature is checked on the original body; this is what may be stored. The
+// body is DECODED
 // (never searched as bytes, which a JSON escape such as token would
 // defeat): every key whose name, folded to lower-case letters and digits,
-// contains "token" is removed at any depth (objects inside objects and
-// arrays), and every string value equal to a token so removed is replaced
+// contains "token" or is "cardexp" is removed at any depth (objects inside
+// objects and arrays), and every string value equal to a token so removed is replaced
 // with a placeholder wherever it appears. A body that carries no such key is
 // returned unchanged, byte for byte. A body that does not decode as an
 // object yields {} rather than risk keeping a token.
-func stripCardToken(body []byte) json.RawMessage {
+func stripCardData(body []byte) json.RawMessage {
 	m, err := decodeObject(body)
 	if err != nil {
 		return json.RawMessage(`{}`)
 	}
 	tokens := map[string]bool{}
-	if !dropTokenKeys(m, tokens) {
+	if !dropCardKeys(m, tokens) {
 		return json.RawMessage(body)
 	}
 	cleaned := redactTokenValues(m, tokens)
@@ -809,40 +799,40 @@ func stripCardToken(body []byte) json.RawMessage {
 	return json.RawMessage(out)
 }
 
-// isTokenKey folds a key to lower-case letters and digits and looks for
-// "token" in it (allpay_token, AllPayToken, card-token, …).
-func isTokenKey(k string) bool {
+// cardKey folds a key to lower-case letters and digits: token when it holds
+// "token" (allpay_token, AllPayToken, card-token, …), expiry for card_exp.
+func cardKey(k string) (token, expiry bool) {
 	var b strings.Builder
 	for _, r := range strings.ToLower(k) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
 			b.WriteRune(r)
 		}
 	}
-	return strings.Contains(b.String(), "token")
+	return strings.Contains(b.String(), "token"), b.String() == "cardexp"
 }
 
-// dropTokenKeys deletes token keys at every depth, collecting their string
-// values. It reports whether anything was removed.
-func dropTokenKeys(v any, tokens map[string]bool) bool {
+// dropCardKeys deletes token and expiry keys at every depth, collecting the
+// tokens' string values. It reports whether anything was removed.
+func dropCardKeys(v any, tokens map[string]bool) bool {
 	removed := false
 	switch t := v.(type) {
 	case map[string]any:
 		for k, val := range t {
-			if isTokenKey(k) {
-				if s, ok := val.(string); ok && s != "" {
+			if token, expiry := cardKey(k); token || expiry {
+				if s, ok := val.(string); ok && token && s != "" {
 					tokens[s] = true
 				}
 				delete(t, k)
 				removed = true
 				continue
 			}
-			if dropTokenKeys(val, tokens) {
+			if dropCardKeys(val, tokens) {
 				removed = true
 			}
 		}
 	case []any:
 		for _, item := range t {
-			if dropTokenKeys(item, tokens) {
+			if dropCardKeys(item, tokens) {
 				removed = true
 			}
 		}
@@ -875,7 +865,7 @@ func redactTokenValues(v any, tokens map[string]bool) any {
 // DeleteToken
 // ─────────────────────────────────────────────────────────────────────────────
 
-// DeleteToken deletes a token at AllPay (deletetoken, api16). Error 9 ("A
+// DeleteToken deletes a token at AllPay (deletetoken). Error 9 ("A
 // token that does not exist or was already deleted") counts as deleted.
 // Whether to call it at all (another card with the same fingerprint) is the
 // caller's rule (spec 73 §3.3).
@@ -886,7 +876,7 @@ func (a *Adapter) DeleteToken(ctx context.Context, token payments.CardToken) err
 	if strings.TrimSpace(token.Reveal()) == "" {
 		return errors.New("allpay: DeleteToken: the card token is empty")
 	}
-	ans, callErr := a.callV16(ctx, methodDeleteToken, map[string]any{tokenField: token.Reveal()}, token.Reveal())
+	ans, callErr := a.call(ctx, methodDeleteToken, map[string]any{tokenField: token.Reveal()}, token.Reveal())
 	if ans.apiErr != nil && ans.apiErr.Code == ErrCodeIncorrectToken {
 		return nil
 	}
@@ -903,7 +893,7 @@ func (a *Adapter) DeleteToken(ctx context.Context, token payments.CardToken) err
 // CancelPayment
 // ─────────────────────────────────────────────────────────────────────────────
 
-// CancelPayment closes an unpaid payment link (cancelpayment, api16):
+// CancelPayment closes an unpaid payment link (cancelpayment):
 // cancelled 1 → closed (a repeat call answers the same), error 15 →
 // already_paid, 27 → in_progress (ask again in a while), 28 → already_closed.
 // Error 6 is an error wrapping payments.ErrPaymentOrderNotFound.
@@ -918,7 +908,7 @@ func (a *Adapter) CancelPayment(ctx context.Context, orderRef string) (payments.
 	if err != nil {
 		return "", err
 	}
-	ans, callErr := a.callV16(ctx, methodCancelPayment, map[string]any{"order_id": ref})
+	ans, callErr := a.call(ctx, methodCancelPayment, map[string]any{"order_id": ref})
 	if ans.apiErr != nil {
 		switch ans.apiErr.Code {
 		case ErrCodeAlreadyPaid:

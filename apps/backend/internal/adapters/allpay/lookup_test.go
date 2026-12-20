@@ -21,6 +21,7 @@ func TestLookupHostedPayment(t *testing.T) {
 		{"authorized only", `{"order_id":"o-1","status":0,"preauth":"authorized","amount":10,"currency_display":"ILS"}`, payments.HostedPaymentPending, "", 0},
 		{"paid", `{"order_id":"o-1","status":1,"amount":120.50,"currency_display":"ILS","currency_payment":"ILS"}`, payments.HostedPaymentSettled, payments.EventPaymentSucceeded, 12050},
 		{"paid without amount", `{"order_id":"o-1","status":1,"currency_display":"ILS"}`, payments.HostedPaymentPending, "", 0},
+		{"unpaid and cancelled", `{"order_id":"o-1","status":0,"cancelled":1,"amount":10,"currency_display":"ILS"}`, payments.HostedPaymentUnpaid, "", 0},
 		{"refunded before confirmed", `{"order_id":"o-1","status":3,"amount":10,"currency_display":"ILS"}`, payments.HostedPaymentSettled, payments.EventPaymentManualReview, 1000},
 	}
 	for _, tc := range cases {

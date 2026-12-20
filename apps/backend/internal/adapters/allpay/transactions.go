@@ -1,5 +1,5 @@
-// transactions.go — AllPay's own list of money movements (gettransactions on
-// api16, API reference "List Transactions"): payments, refunds, chargebacks
+// transactions.go — AllPay's own list of money movements (gettransactions, API
+// reference "List Transactions"): payments, refunds, chargebacks
 // and chargeback reversals of one API login. Read-only: this file sends no
 // other method.
 //
@@ -138,7 +138,7 @@ func (a *Adapter) ListTransactions(ctx context.Context, from, to time.Time, page
 	}
 	dateFrom := first.Format(allpayDateLayout) // allow:timeformat — AllPay's date parameter
 	dateTo := last.Format(allpayDateLayout)    // allow:timeformat — AllPay's date parameter
-	ans, callErr := a.callV16(ctx, methodGetTransactions, map[string]any{
+	ans, callErr := a.call(ctx, methodGetTransactions, map[string]any{
 		"date_from": dateFrom,
 		"date_to":   dateTo,
 		"page":      page,

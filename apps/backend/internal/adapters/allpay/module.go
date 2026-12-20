@@ -131,8 +131,8 @@ func ProviderDescriptor() payments.Descriptor {
 			// refunded total (dashboard_refund.go); AllPay has no refund ids.
 			RefundLookup: true,
 			// Spec 73 §4.2 (S3): gettoken / getpayment+allpay_token /
-			// capturetoken / deletetoken / cancelpayment / paymentstatus on
-			// api16 (token.go). Nothing in a running path asks for it yet.
+			// capturetoken / deletetoken / cancelpayment / paymentstatus
+			// (token.go), used by the shop subscriptions.
 			TokenCharge: true,
 			// ILS, USD or EUR only: an account without USD/EUR permission
 			// would silently charge ILS, so the adapter refuses anything
@@ -196,7 +196,7 @@ func (a *Adapter) VerifyAndParse(ctx context.Context, in payments.WebhookInput) 
 	}
 	ev := a.refuseCardOfOtherMode(NormalizeCallback(cb, in.Body))
 	if ev.Kind == payments.EventPaymentSucceeded {
-		return a.confirmPaid(ctx, ev)
+		return a.confirmPaid(ctx, ev, testModeOf(cb.Raw))
 	}
 	return ev, nil
 }
@@ -222,7 +222,10 @@ func (a *Adapter) VerifyAndParse(ctx context.Context, in payments.WebhookInput) 
 //     organization's order id). EventPaymentManualReview as well; the core's
 //     organization check answers "not ours" first when the order is not
 //     this organization's, so it can only park an order of its own.
-func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent) (payments.NormalizedEvent, error) {
+//   - A live config and an order paid in test mode (webhookTest is what the
+//     signed webhook itself said, used when the status answer is silent): no
+//     money was charged. EventPaymentManualReview, no tickets.
+func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent, webhookTest *bool) (payments.NormalizedEvent, error) {
 	st, err := a.PaymentStatus(ctx, ev.ProviderPaymentID)
 	if errors.Is(err, ErrOrderNotFound) {
 		ev.Kind = payments.EventPaymentManualReview
@@ -236,13 +239,16 @@ func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent) 
 		return payments.NormalizedEvent{}, fmt.Errorf("%w: allpay: confirm the paid order %s: %s",
 			payments.ErrProviderUnreachable, ev.ProviderPaymentID, err.Error())
 	}
-	return confirmedEvent(ev, st)
+	if st.TestMode == nil {
+		st.TestMode = webhookTest
+	}
+	return a.confirmedEvent(ev, st)
 }
 
 // confirmedEvent decides a paid webhook from AllPay's own status answer
 // (confirmPaid). LookupHostedPayment uses the same decision, so an order
 // read back by the recovery job is confirmed exactly as its webhook would be.
-func confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.NormalizedEvent, error) {
+func (a *Adapter) confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.NormalizedEvent, error) {
 	// Every event returned below without an error is a paid one.
 	ev.Attempt = st.paidAttempt(ev.Attempt)
 	switch {
@@ -254,6 +260,13 @@ func confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.No
 		// with the payment: it confirms nothing.
 		return payments.NormalizedEvent{}, fmt.Errorf("%w: allpay: order %s is reported paid without an amount or currency",
 			payments.ErrProviderUnreachable, ev.ProviderPaymentID)
+	case a.testOnLive(st.TestMode) && (st.Status == StatusPaid || st.Status == StatusRefunded || st.Status == StatusPartiallyRefunded):
+		// A test card "paid" a real order: no money exists behind it.
+		ev.Kind = payments.EventPaymentManualReview
+		ev.AmountMinor, ev.Currency = st.ChargedMinor(), st.Currency
+		ev.FailureCode = FailureTestPayment
+		ev.FailureMessage = "AllPay took this payment in test mode, no money was charged: " + testModeHint
+		return ev, nil
 	case st.Status == StatusPaid && chargeCurrencyDiffers(st.Currency, st.ChargeCurrency):
 		// Arena asked for no conversion (currency_payment = currency_display);
 		// AllPay charged in another currency, so ChargedMinor is not what
@@ -291,7 +304,7 @@ func confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.No
 //   - A chargeback is a dispute (PAY-16); its revert moves nothing.
 //   - A Capture Token webhook (spec 73 §4.4) is EventCardSaved: the card goes
 //     to ev.Card and the token is removed from Raw. No webhook's Raw ever
-//     carries an allpay_token (token.go, stripCardToken).
+//     carries an allpay_token or a card_exp (token.go, stripCardData).
 func NormalizeCallback(cb *Callback, body []byte) payments.NormalizedEvent {
 	ev := payments.NormalizedEvent{
 		Kind:              payments.EventUnknown,
@@ -300,7 +313,7 @@ func NormalizeCallback(cb *Callback, body []byte) payments.NormalizedEvent {
 		Status:            strconv.Itoa(cb.Status),
 		AmountMinor:       cb.AmountMinor,
 		Currency:          cb.Currency,
-		Raw:               stripCardToken(body),
+		Raw:               stripCardData(body),
 	}
 	if card, ok := capturedCard(cb); ok {
 		ev.Kind = payments.EventCardSaved
@@ -396,7 +409,7 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 		Status:            strconv.Itoa(st.Status),
 		Raw:               json.RawMessage(raw),
 	}
-	ev, err := confirmedEvent(base, st)
+	ev, err := a.confirmedEvent(base, st)
 	if errors.Is(err, payments.ErrProviderUnreachable) {
 		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentPending}, nil
 	}

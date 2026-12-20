@@ -18,7 +18,7 @@
 //     needs no separate webhook secret.
 //   - The webhook carries its signature in the BODY and names no merchant, so
 //     only the per-config webhook route can verify it.
-//   - Every method is POST https://allpay.to/app/?show=<method>&mode=api15
+//   - Every method is POST https://allpay.to/app/?show=<method>&mode=api16
 //     with a JSON body. Errors come back with HTTP 200 and
 //     {"error_code", "error_msg"}.
 //   - order_id is chosen by the merchant. arena uses the checkout_sessions row
@@ -31,9 +31,13 @@
 //   - There is no fail URL and no expiry webhook. The page shows the error
 //     and lets the buyer retry; an unpaid page simply stops at `expire`, and
 //     arena's own sweeps release the hold.
-//   - Test and live use the SAME endpoint. The integration's test mode in the
-//     AllPay dashboard decides, and a request's test_mode=1 forces a test
-//     payment; arena sends it for every config filed as `test`.
+//   - Test and live use the SAME endpoint. The Test mode switch of the
+//     integration in the AllPay app decides; a request's test_mode=1 makes one
+//     payment a test one, and nothing a request sends can make it live while
+//     the switch is on. So arena sends test_mode=1 for a config filed as
+//     `test`, nothing for a live one, and refuses a page, a paid order or a
+//     credential AllPay reports as test on a live config: otherwise a
+//     forgotten switch would issue real tickets for a test card.
 //   - The billing currency is ILS, USD or EUR. An account without USD/EUR
 //     permission would silently charge ILS at the day's rate, so the adapter
 //     refuses anything else rather than let arena record one currency while
@@ -65,12 +69,16 @@ var (
 const (
 	// DefaultBaseURL is AllPay's API root; test and live share it.
 	DefaultBaseURL = "https://allpay.to/app"
-	// APIVersion is the `mode` query value of every call (API v15, the one
-	// the reference documents in October 2026).
-	APIVersion = "api15"
+	// APIVersion is the `mode` query value of every call.
+	APIVersion = "api16"
 
 	// minLifetimeSeconds is the shortest page lifetime arena will ask for.
 	minLifetimeSeconds = 60
+	// statusReadTimeout bounds one paymentstatus read. The buyer's cancel asks
+	// for the status before it gives the seats back, inside a request of 30
+	// seconds: an AllPay that hangs must end the question, not the request.
+	// Every other caller asks again later.
+	statusReadTimeout = 8 * time.Second
 	// maxItemNameRunes keeps the line item name short enough for receipts.
 	maxItemNameRunes = 200
 )
@@ -82,17 +90,39 @@ const (
 	methodCheckKeys     = "checkkeys"
 )
 
-// AllPay error codes the adapter reacts to (API reference, "Errors").
+// AllPay error codes the adapter reacts to (API reference, "Errors"). The
+// codes of the refund method are in refund.go, those of the token methods in
+// token.go.
 const (
 	ErrCodeInvalidParam   = 2
 	ErrCodeBadSignature   = 3
 	ErrCodeUnknownLogin   = 5
 	ErrCodeOrderNotFound  = 6
 	ErrCodeAlreadyPaid    = 15
-	ErrCodeBelowMinimum   = 21
 	ErrCodeUnknownMethod  = 20
+	ErrCodeBelowMinimum   = 21
 	ErrCodePaymentAttempt = 26
+	// ErrCodeCannotCancel: cancelpayment cannot close the link. The buyer is
+	// completing the payment right now (or it is a token charge); ask again
+	// a little later.
+	ErrCodeCannotCancel = 27
+	// ErrCodeOrderCancelled: the order_id belongs to a link closed with
+	// cancelpayment. getpayment and capturetoken never take it again.
+	ErrCodeOrderCancelled = 28
 )
+
+// Failure codes of a payment AllPay took in test mode on a live config, and of
+// a page asked for under a cancelled order_id.
+const (
+	FailureTestPayment    = "allpay_test_payment_on_live_config"
+	failureTestPage       = "allpay_test_mode_on_live_config"
+	failureOrderCancelled = "allpay_order_cancelled"
+)
+
+// testModeHint is what the organizer has to do about a test integration filed
+// as live.
+const testModeHint = "this API login is in test mode at AllPay: no real card can be charged. " +
+	"Open the AllPay app, Settings → Integrations → My sites, switch Test mode off for this integration, then check again"
 
 // VAT codes of a line item: what the price already includes.
 const (
@@ -128,15 +158,13 @@ type Config struct {
 	// InstallmentsMinMinor is the smallest order total (ILS minor units)
 	// that offers installments; 0 offers them on every ILS order.
 	InstallmentsMinMinor int64
-	// TestMode forces test_mode=1 on every payment page: real cards are not
+	// TestMode sends test_mode=1 with every payment page: real cards are not
 	// charged whatever the integration's own setting says.
 	TestMode bool
-	// LiveMode forces test_mode=0: the page charges real cards even when the
-	// integration was left in test mode in the AllPay dashboard (checked on
-	// the test integration 2026-10-13: test_mode=0 is accepted and the page
-	// shows no test banner). Otherwise a live config on a forgotten test
-	// integration would issue real tickets for test cards. Neither set: the
-	// field is not sent and the dashboard decides.
+	// LiveMode says the config is filed as live. Nothing is sent for it
+	// (AllPay ignores test_mode=0 while the integration's Test mode switch is
+	// on); instead a page, a paid order or a credential AllPay reports as
+	// test is refused. Neither set: the mode is not judged.
 	LiveMode bool
 	// BaseURL overrides DefaultBaseURL. Tests only.
 	BaseURL string
@@ -358,7 +386,7 @@ func (a *Adapter) CreateCheckoutSession(ctx context.Context, req payments.Create
 	params := map[string]any{
 		"order_id": orderID,
 		"items":    checkoutItems(name, req.Amount, req.Lines, vat),
-		// mode=api15 (AllPay API reference, getpayment): `currency_display` is
+		// AllPay API reference, getpayment: `currency_display` is
 		// REQUIRED and is "the currency of all amounts in the request"; the
 		// optional `currency_payment` is "the currency the card is charged in
 		// and your account is settled in" (ILS/USD/EUR, default ILS). A
@@ -409,11 +437,8 @@ func (a *Adapter) CreateCheckoutSession(ctx context.Context, req payments.Create
 		}
 		params["inst"] = json.Number(strconv.Itoa(inst))
 	}
-	switch {
-	case a.cfg.TestMode:
+	if a.cfg.TestMode {
 		params["test_mode"] = json.Number("1")
-	case a.cfg.LiveMode:
-		params["test_mode"] = json.Number("0")
 	}
 	if req.HideWallets {
 		// API reference, getpayment: "If the parameter is sent, any value
@@ -429,7 +454,19 @@ func (a *Adapter) CreateCheckoutSession(ctx context.Context, req payments.Create
 
 	out, err := a.post(ctx, methodGetPayment, params)
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == ErrCodeOrderCancelled {
+			// The order_id was cancelled: asking again can never succeed.
+			return nil, fmt.Errorf("allpay: CreateCheckoutSession: %w: %w",
+				&payments.HostedCheckoutRefusedError{Code: failureOrderCancelled, Message: apiErr.Message}, err)
+		}
 		return nil, fmt.Errorf("allpay: CreateCheckoutSession: %w", err)
+	}
+	if a.testOnLive(testModeOf(out)) {
+		// The page AllPay made takes test cards only, for a real ticket. Its
+		// URL is never handed out.
+		return nil, fmt.Errorf("allpay: CreateCheckoutSession: %w",
+			&payments.HostedCheckoutRefusedError{Code: failureTestPage, Message: testModeHint})
 	}
 	pageURL, _ := scalarValue(out["payment_url"])
 	if pageURL == "" {
@@ -452,14 +489,20 @@ func (a *Adapter) CreateCheckoutSession(ctx context.Context, req payments.Create
 //   - An answer without error_code means AllPay accepted the pair.
 //   - error_code 3 (bad signature = wrong key) and 5 (unknown login) are
 //     verdicts on the credential.
+//   - A live config whose login AllPay reports in test mode is refused with
+//     what the organizer must switch off (testModeHint): no payment page can
+//     open on it. An answer without test_mode passes.
 //   - Anything else (transport, 5xx, another code) says nothing about the key
 //     and is reported as unreachable, never as refused.
 func (a *Adapter) VerifyCredentials(ctx context.Context) error {
 	if a.cfg.Login == "" || a.cfg.APIKey == "" {
 		return fmt.Errorf("%w: the config has no API login or API key", payments.ErrCredentialRefused)
 	}
-	_, err := a.post(ctx, methodCheckKeys, map[string]any{})
+	out, err := a.post(ctx, methodCheckKeys, map[string]any{})
 	if err == nil {
+		if a.testOnLive(testModeOf(out)) {
+			return fmt.Errorf("%w: %s", payments.ErrCredentialRefused, testModeHint)
+		}
 		return nil
 	}
 	var apiErr *APIError
@@ -467,6 +510,12 @@ func (a *Adapter) VerifyCredentials(ctx context.Context) error {
 		return fmt.Errorf("%w: %s", payments.ErrCredentialRefused, apiErr.Error())
 	}
 	return fmt.Errorf("%w: %s", payments.ErrProviderUnreachable, err.Error())
+}
+
+// testOnLive reports a config filed as live whose login or payment AllPay
+// states to be a test one. A missing test_mode is not a statement.
+func (a *Adapter) testOnLive(testMode *bool) bool {
+	return a.cfg.LiveMode && testMode != nil && *testMode
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -517,6 +566,9 @@ type PaymentStatus struct {
 	ForeignCard   *bool
 	// CardLast4 is the end of card_mask; the mask itself is not kept.
 	CardLast4 string
+	// TestMode: whether AllPay took this order in test mode; nil when the
+	// answer does not say.
+	TestMode *bool
 }
 
 // PaymentStatus reads one order back (method paymentstatus). AllPay asks to
@@ -526,6 +578,8 @@ func (a *Adapter) PaymentStatus(ctx context.Context, orderID string) (*PaymentSt
 	if orderID == "" {
 		return nil, errors.New("allpay: PaymentStatus: order_id is required")
 	}
+	ctx, cancel := context.WithTimeout(ctx, statusReadTimeout)
+	defer cancel()
 	out, err := a.post(ctx, methodPaymentStatus, map[string]any{"order_id": orderID})
 	if err != nil {
 		var apiErr *APIError
@@ -554,6 +608,7 @@ func (a *Adapter) PaymentStatus(ctx context.Context, orderID string) (*PaymentSt
 	st.RefundedMinor, _ = MajorToMinor(str("refunded"))
 	st.DiscountMinor, _ = MajorToMinor(str("discount"))
 	st.Preauth = str("preauth")
+	st.TestMode = testModeOf(out)
 	at := attemptDetails(out)
 	st.DeclineReason, st.Method, st.CardBrand = at.DeclineReason, at.Method, at.CardBrand
 	st.Installments, st.ForeignCard, st.CardLast4 = at.Installments, at.ForeignCard, at.CardLast4
