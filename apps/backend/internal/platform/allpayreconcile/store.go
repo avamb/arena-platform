@@ -27,7 +27,8 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 func (s *PGStore) Configs(ctx context.Context) ([]Config, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.org_id, c.mode, c.secrets, k.synced_through, k.window_from, k.window_to,
-		       COALESCE(k.next_page, 1), COALESCE(k.window_rows, 0)
+		       COALESCE(k.next_page, 1), COALESCE(k.window_rows, 0),
+		       COALESCE(k.completed_at, k.first_run_at), COALESCE(k.last_error, '')
 		FROM payment_provider_configs c
 		LEFT JOIN provider_transaction_cursors k ON k.config_id = c.id
 		WHERE c.provider = $1 AND c.is_active AND c.status = 'configured' AND c.deleted_at IS NULL
@@ -37,13 +38,15 @@ func (s *PGStore) Configs(ctx context.Context) ([]Config, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Config, error) {
 		var (
-			c                Config
-			secrets          json.RawMessage
-			synced, from, to *time.Time
+			c                          Config
+			secrets                    json.RawMessage
+			synced, from, to, complete *time.Time
 		)
-		err := row.Scan(&c.ID, &c.OrgID, &c.Mode, &secrets, &synced, &from, &to, &c.Cursor.NextPage, &c.Cursor.WindowRows)
+		err := row.Scan(&c.ID, &c.OrgID, &c.Mode, &secrets, &synced, &from, &to, &c.Cursor.NextPage, &c.Cursor.WindowRows,
+			&complete, &c.LastError)
 		c.Secrets = payments.SecretsFromJSON(secrets)
 		c.Cursor.SyncedThrough, c.Cursor.WindowFrom, c.Cursor.WindowTo = orZero(synced), orZero(from), orZero(to)
+		c.CompleteAt = orZero(complete)
 		return c, err
 	})
 }
@@ -107,27 +110,61 @@ func (s *PGStore) SaveRows(ctx context.Context, cfg Config, txs []allpay.Transac
 	return int(tag.RowsAffected()), nil
 }
 
+// OwnOrders implements Store.
+func (s *PGStore) OwnOrders(ctx context.Context, cfg Config, refs []string) (map[string]bool, error) {
+	asked := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if ref != "" && !strings.ContainsRune(ref, 0) {
+			asked = append(asked, ref)
+		}
+	}
+	own := map[string]bool{}
+	if len(asked) == 0 {
+		return own, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT provider_payment_id FROM payment_intents
+		WHERE provider_payment_id = ANY($1) AND org_id = $2 AND provider = $3`, asked, cfg.OrgID, allpay.Name)
+	if err != nil {
+		return nil, fmt.Errorf("allpayreconcile: look up orders: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("allpayreconcile: look up orders: %w", err)
+	}
+	for _, ref := range found {
+		own[ref] = true
+	}
+	return own, nil
+}
+
 // SaveCursor implements Store.
-func (s *PGStore) SaveCursor(ctx context.Context, configID uuid.UUID, c Cursor, at time.Time, lastErr string) error {
+func (s *PGStore) SaveCursor(ctx context.Context, configID uuid.UUID, c Cursor, at time.Time, complete bool, lastErr string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO provider_transaction_cursors (config_id, synced_through, window_from, window_to, next_page,
-			window_rows, last_run_at, last_error)
-		VALUES ($1, $2::date, $3::date, $4::date, $5, $6, $7, NULLIF($8, ''))
+		INSERT INTO provider_transaction_cursors AS k (config_id, synced_through, window_from, window_to, next_page,
+			window_rows, first_run_at, last_run_at, last_error, completed_at)
+		VALUES ($1, $2::date, $3::date, $4::date, $5, $6, $7::timestamptz, $7::timestamptz, NULLIF($8, ''),
+			CASE WHEN $9::boolean THEN $7::timestamptz END)
 		ON CONFLICT (config_id) DO UPDATE SET synced_through = EXCLUDED.synced_through,
 			window_from = EXCLUDED.window_from, window_to = EXCLUDED.window_to, next_page = EXCLUDED.next_page,
-			window_rows = EXCLUDED.window_rows, last_run_at = EXCLUDED.last_run_at, last_error = EXCLUDED.last_error`,
-		configID, orNil(c.SyncedThrough), orNil(c.WindowFrom), orNil(c.WindowTo), max(c.NextPage, 1), c.WindowRows, at, lastErr)
+			window_rows = EXCLUDED.window_rows, last_run_at = EXCLUDED.last_run_at, last_error = EXCLUDED.last_error,
+			completed_at = COALESCE(EXCLUDED.completed_at, k.completed_at)`,
+		configID, orNil(c.SyncedThrough), orNil(c.WindowFrom), orNil(c.WindowTo), max(c.NextPage, 1), c.WindowRows, at, lastErr, complete)
 	if err != nil {
 		return fmt.Errorf("allpayreconcile: store cursor: %w", err)
 	}
 	return nil
 }
 
+// finalSQL: the row t of configuration c is not judged again (Row.Alerted). A
+// configuration never changes its mode.
+const finalSQL = `(t.alerted_at IS NOT NULL OR (c.mode <> 'live' AND t.finding IN ('unexplained', 'chargeback')))`
+
 // OpenPayments implements Store.
 func (s *PGStore) OpenPayments(ctx context.Context, configID, after uuid.UUID, limit int) ([]uuid.UUID, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT payment_intent_id FROM provider_transactions
-		WHERE config_id = $1 AND finding <> 'ok' AND alerted_at IS NULL AND payment_intent_id > $2
-		ORDER BY payment_intent_id LIMIT $3`, configID, after, limit)
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT t.payment_intent_id
+		FROM provider_transactions t JOIN payment_provider_configs c ON c.id = t.config_id
+		WHERE t.config_id = $1 AND t.finding <> 'ok' AND t.alerted_at IS NULL AND NOT `+finalSQL+` AND t.payment_intent_id > $2
+		ORDER BY t.payment_intent_id LIMIT $3`, configID, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("allpayreconcile: list open payments: %w", err)
 	}
@@ -193,10 +230,11 @@ func (s *PGStore) Payments(ctx context.Context, configID uuid.UUID, ids []uuid.U
 
 func (s *PGStore) loadRows(ctx context.Context, configID uuid.UUID, ids []uuid.UUID, index map[uuid.UUID]*Payment) error {
 	rows, err := s.pool.Query(ctx, `
-		SELECT payment_intent_id, id, provider_transaction_id, type, amount_minor, currency, occurred_at, test_mode,
-		       finding, COALESCE(finding_reason, ''), alerted_at IS NOT NULL
-		FROM provider_transactions WHERE config_id = $1 AND payment_intent_id = ANY($2)
-		ORDER BY occurred_at, provider_transaction_id`, configID, ids)
+		SELECT t.payment_intent_id, t.id, t.provider_transaction_id, t.type, t.amount_minor, t.currency, t.occurred_at,
+		       t.test_mode, t.finding, COALESCE(t.finding_reason, ''), `+finalSQL+`
+		FROM provider_transactions t JOIN payment_provider_configs c ON c.id = t.config_id
+		WHERE t.config_id = $1 AND t.payment_intent_id = ANY($2)
+		ORDER BY t.occurred_at, t.provider_transaction_id`, configID, ids)
 	if err != nil {
 		return fmt.Errorf("allpayreconcile: load transactions: %w", err)
 	}

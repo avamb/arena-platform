@@ -34,8 +34,12 @@
 //
 // # Answers
 //
-// Closed, already closed, already paid and "no such order" are final. "The
-// buyer is paying right now" (error 27) is normal and asked again. So is a
+// Closed, already closed, already paid and "no such order" are final.
+// A paid ticket order is settled as a late payment by its webhook or, if that is
+// lost, by checkout.payment_recover; a paid shop order without tickets only by
+// its webhook, so that one is logged as a warning.
+//
+// "The buyer is paying right now" (error 27) is normal and asked again. So is a
 // failed call, with a warning in the log. Both stop after MaxAttempts: by then
 // the page's own expiry time is long past.
 package allpaylinkcancel
@@ -60,11 +64,11 @@ const JobType = "payment.allpay_cancel_links"
 const (
 	// DefaultInterval is the pause between passes.
 	DefaultInterval = 30 * time.Second
-	// DefaultPassTimeout keeps a pass well under the worker's 5-minute
-	// stale-claim timeout, so a pass is never run twice at once.
-	DefaultPassTimeout = 2 * time.Minute
+	// DefaultPassTimeout bounds a pass: the worker runs one job at a time, so
+	// it does nothing else meanwhile, not even issuing tickets.
+	DefaultPassTimeout = 30 * time.Second
 	// DefaultCallTimeout bounds one AllPay call.
-	DefaultCallTimeout = 10 * time.Second
+	DefaultCallTimeout = 5 * time.Second
 	// MaxAttempts is how often AllPay is asked about one link (about two
 	// hours with the back-off below).
 	MaxAttempts = 12
@@ -77,7 +81,7 @@ const (
 	perOrgLimit = 20
 	// downAfter organizations in a row without an answer mean AllPay itself
 	// is down: the pass ends instead of waiting for every one of them.
-	downAfter = 3
+	downAfter = 2
 
 	maxLastError = 480 // runes; the column allows 500
 )
@@ -98,6 +102,8 @@ type Link struct {
 	OrgID     uuid.UUID
 	// OrderRef is AllPay's order_id.
 	OrderRef string
+	// ShopOnly: a payment of a shop order without tickets.
+	ShopOnly bool
 	// Attempts is how often AllPay was already asked.
 	Attempts int
 }
@@ -262,8 +268,18 @@ func (j *Job) result(link Link, outcome payments.CancelOutcome, callErr error, r
 		rep.Closed++
 		return Result{Outcome: OutcomeAlreadyCancelled}
 	case callErr == nil && outcome == payments.CancelAlreadyPaid:
-		// Its webhook or checkout.payment_recover settles it as a late payment.
 		rep.Paid++
+		if link.ShopOnly {
+			// checkout.payment_recover reads back payments of a checkout
+			// session only, so for a shop order without tickets the webhook is
+			// the one thing that brings the money into arena's books. If it was
+			// lost, payment.allpay_reconcile reports "paid at AllPay, not paid
+			// in arena".
+			log.Warn("allpay link cancel: AllPay reports a closed shop order paid; only its webhook settles it, nothing reads it back",
+				"event", "allpay_closed_shop_order_paid")
+			return Result{Outcome: OutcomeAlreadyPaid}
+		}
+		// Its webhook or checkout.payment_recover settles it as a late payment.
 		log.Info("allpay link cancel: AllPay reports the order paid; the payment's own path settles it")
 		return Result{Outcome: OutcomeAlreadyPaid}
 	case callErr == nil && outcome != payments.CancelInProgress:

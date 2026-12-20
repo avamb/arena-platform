@@ -53,7 +53,9 @@ type Row struct {
 	TestMode    *bool
 	Finding     string
 	Reason      string
-	Alerted     bool
+	// Alerted: the row is final. An operator was told about it, or it belongs
+	// to a test configuration, where nobody is told.
+	Alerted bool
 }
 
 // Dispute is arena's payment_disputes row of a payment.
@@ -87,15 +89,14 @@ type Finding struct {
 	Reason  string
 }
 
-// needsAlert: an operator must be told, once.
+// needsAlert: an operator must be told, once (for a live configuration).
 func (f Finding) needsAlert() bool {
 	return f.Finding == FindingUnexplained || f.Finding == FindingChargeback
 }
 
 // judge compares the payment's transactions with arena's books. It is pure.
-// A row an operator was already told about is final and left out; a row found
-// ok stays ok (it only keeps its arena refund taken). mode is the mode of the
-// configuration.
+// A final row (Row.Alerted) is left out; a row found ok stays ok (it only keeps
+// its arena refund taken). mode is the mode of the configuration.
 func judge(p Payment, mode string, grace time.Duration, now time.Time) []Finding {
 	var out []Finding
 	for _, r := range p.Rows {
@@ -137,10 +138,16 @@ func judgePayment(p Payment, r Row, mode string, fresh bool) Finding {
 	return Finding{Row: r, Finding: FindingUnexplained, Reason: strings.Join(reasons, ",")}
 }
 
-// judgeChargeback always ends in an alert. A minutes-old chargeback without a
-// dispute waits: its webhook may still be on the way.
+// judgeChargeback: a chargeback arena has a dispute for is fine here, because
+// the dispute.watch job tells the operator about every new dispute
+// (disputes/watch.go, notice "opened"). It does not tell him about a closed
+// one, so a reversal always ends in an alert, and so does a chargeback without
+// a dispute. A minutes-old one without a dispute waits: its webhook may still
+// be on the way.
 func judgeChargeback(p Payment, r Row, fresh bool) Finding {
 	switch {
+	case disputeCovers(p.Dispute, r.Type) && r.Type == allpay.TransactionChargeback:
+		return Finding{Row: r, Finding: FindingOK, Reason: ReasonDisputeRecorded}
 	case disputeCovers(p.Dispute, r.Type):
 		return Finding{Row: r, Finding: FindingChargeback, Reason: ReasonDisputeRecorded}
 	case fresh:

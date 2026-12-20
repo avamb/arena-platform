@@ -12,11 +12,17 @@
 //     organization: a movement whose order is not a payment of the
 //     configuration's organization is counted, never stored.
 //  2. Compares each one with arena (judge.go).
-//  3. Alerts the ops chat ONCE about each movement arena cannot explain and
-//     about each chargeback.
+//  3. Alerts the ops chat ONCE about each movement arena cannot explain. The
+//     movements of a test configuration are stored and compared without an
+//     alert.
+//  4. Alerts the ops chat, at most daily, while something stands in the way
+//     (standing.go): a live configuration whose login is in test mode at
+//     AllPay (no buyer can pay), and a configuration no window of which was
+//     read completely for StalledAfter.
 //
-// The job is READ-ONLY towards AllPay (gettransactions is the only method it
-// can call, see Lister) and informational in arena: it writes its own two
+// The job is READ-ONLY towards AllPay (gettransactions, and checkkeys once per
+// live configuration and pass, are the only methods it can call, see Lister)
+// and informational in arena: it writes its own two
 // tables and ops_alerts, never a refund, dispute, payment, order or ticket,
 // and takes no payment lock. Recording a dashboard refund is the work of
 // refund.allpay_dashboard_sweep (internal/platform/allpayrefundsweep).
@@ -32,9 +38,18 @@
 //
 // At most RequestsPerMinute requests a minute go out per API LOGIN (two
 // configurations may share one; AllPay allows 30). The job never waits for the
-// limit, so it never holds a worker slot idle: what does not fit is left for
-// the next pass, and the configuration read longest ago goes first, so none is
-// starved.
+// limit, so it never holds the worker idle: what does not fit is left for the
+// next pass.
+//
+// The worker runs one job at a time, so an AllPay that hangs must not keep it:
+// a pass takes at most PassTimeout, and after silentLimit configurations in a
+// row without an answer no other one is read in that pass. The configuration
+// read (or tried) longest ago goes first, so the next pass starts with the
+// ones this pass left out.
+//
+// A row of another site that cannot be read is counted and skipped. A row of
+// arena's own payment whose id, type, time, amount or currency cannot be read
+// stops the window: it is never stored as something else.
 package allpayreconcile
 
 import (
@@ -43,6 +58,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -62,14 +78,17 @@ const AlertPrefix = "allpay_reconcile"
 const (
 	// DefaultInterval is the pause between passes.
 	DefaultInterval = time.Hour
-	// DefaultPassTimeout keeps a pass under the worker's 5-minute stale-claim
-	// timeout, so a pass is never run twice at once.
-	DefaultPassTimeout = 4 * time.Minute
+	// DefaultPassTimeout bounds a pass: the worker does nothing else
+	// meanwhile, not even issuing tickets.
+	DefaultPassTimeout = time.Minute
 	// DefaultReadTimeout bounds the reading of one configuration, so a slow
 	// one cannot use up the pass.
-	DefaultReadTimeout = time.Minute
-	// DefaultCallTimeout bounds one AllPay read.
-	DefaultCallTimeout = 15 * time.Second
+	DefaultReadTimeout = 20 * time.Second
+	// DefaultCallTimeout bounds one AllPay call.
+	DefaultCallTimeout = 8 * time.Second
+	// silentLimit configurations in a row without an answer end the reading
+	// of a pass: AllPay is down, not one login.
+	silentLimit = 2
 	// RequestsPerMinute per API login; AllPay allows 30.
 	RequestsPerMinute = 25
 	// OverlapDays are read again before the last complete day.
@@ -84,6 +103,10 @@ const (
 
 	judgeBatch   = 200
 	maxLastError = 480 // runes; the column allows 500
+	// saveTimeout bounds storing the progress, also when the pass has just
+	// run out of time: without it the configuration would keep its place at
+	// the head of the queue.
+	saveTimeout = 5 * time.Second
 )
 
 // Config is one usable AllPay configuration with its cursor.
@@ -93,6 +116,11 @@ type Config struct {
 	Mode    string
 	Secrets map[string]string
 	Cursor  Cursor
+	// CompleteAt is when a window was last read completely, or when the
+	// configuration was first read if none ever was; zero before that.
+	CompleteAt time.Time
+	// LastError is why the last read stopped; "" when it did not fail.
+	LastError string
 }
 
 // Cursor is how far a configuration was read. Days are midnight UTC of the
@@ -120,8 +148,12 @@ type Store interface {
 	// SaveRows stores the rows whose order is an AllPay payment of the
 	// configuration's organization and returns how many those were.
 	SaveRows(ctx context.Context, cfg Config, rows []allpay.Transaction, at time.Time) (int, error)
-	// SaveCursor stores the progress; lastErr "" clears the last error.
-	SaveCursor(ctx context.Context, configID uuid.UUID, c Cursor, at time.Time, lastErr string) error
+	// OwnOrders returns those of refs that are AllPay payments of the
+	// configuration's organization.
+	OwnOrders(ctx context.Context, cfg Config, refs []string) (map[string]bool, error)
+	// SaveCursor stores the progress; lastErr "" clears the last error,
+	// complete says that a window was just read completely.
+	SaveCursor(ctx context.Context, configID uuid.UUID, c Cursor, at time.Time, complete bool, lastErr string) error
 	// OpenPayments lists, in id order after `after`, the payments with a row
 	// still to be judged or reported.
 	OpenPayments(ctx context.Context, configID, after uuid.UUID, limit int) ([]uuid.UUID, error)
@@ -132,8 +164,11 @@ type Store interface {
 	MarkAlerted(ctx context.Context, rowID uuid.UUID, at time.Time) error
 }
 
-// Lister is the ONLY thing the job can do with AllPay.
+// Lister is the ONLY thing the job can do with AllPay; both methods read.
 type Lister interface {
+	// LoginInTestMode is checkkeys: whether the login's Test mode switch is on.
+	LoginInTestMode(ctx context.Context) (bool, error)
+	// ListTransactions is gettransactions.
 	ListTransactions(ctx context.Context, from, to time.Time, page int) (allpay.TransactionPage, error)
 }
 
@@ -170,9 +205,11 @@ type Scheduler interface {
 
 // Options wires the job.
 type Options struct {
-	Store     Store
-	Lister    func(cfg Config) Lister
-	Alerts    Alerter
+	Store  Store
+	Lister func(cfg Config) Lister
+	Alerts Alerter
+	// Standing raises and resolves the alerts about a configuration.
+	Standing  StandingAlerter
 	Scheduler Scheduler
 	Logger    *slog.Logger
 	Interval  time.Duration
@@ -192,7 +229,9 @@ type Report struct {
 	Stored      int // rows of arena's payments received
 	Foreign     int // rows that are not a payment of the organization
 	UnknownType int // rows of a type arena does not know; not stored
+	Unreadable  int // rows of other sites that cannot be read; not stored
 	Limited     int // configurations left for the next pass by the request limit
+	Unread      int // configurations left for the next pass because AllPay is silent
 	Failed      int // configurations whose reading or judging failed
 	Pending     int // rows to be judged again
 	Found       int // rows an operator must be told about
@@ -236,29 +275,49 @@ func New(o Options) *Reconciler {
 // Run is one pass. Only a failure to list the configurations is an error; a
 // configuration that fails is counted, logged and tried again next time.
 func (r *Reconciler) Run(ctx context.Context) (rep Report, err error) {
-	if r.o.Store == nil || r.o.Lister == nil || r.o.Alerts == nil {
+	if r.o.Store == nil || r.o.Lister == nil || r.o.Alerts == nil || r.o.Standing == nil {
 		return rep, errors.New("allpayreconcile: store, lister and alerts are required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.o.PassTimeout)
 	defer cancel()
 	r.o.Alerts.BeginPass()
+	r.o.Standing.BeginPass()
 	configs, err := r.o.Store.Configs(ctx)
 	if err != nil {
 		return rep, fmt.Errorf("allpayreconcile: list configurations: %w", err)
 	}
 	blocked := map[string]bool{} // logins AllPay answered 429 for in this pass
+	silent := 0                  // configurations in a row without an answer
 	for _, cfg := range configs {
 		if ctx.Err() != nil {
 			break
 		}
 		log := r.o.Logger.With("config_id", cfg.ID.String(), "org_id", cfg.OrgID.String())
-		readErr := r.read(ctx, cfg, blocked, &rep, log)
+		var (
+			got     readResult
+			readErr error
+		)
+		if silent < silentLimit {
+			got, readErr = r.read(ctx, cfg, blocked, &rep, log)
+			if got.silent {
+				silent++
+			} else {
+				silent = 0
+			}
+			if silent == silentLimit {
+				log.Warn("allpay reconcile: AllPay does not answer; the other configurations are read in the next pass")
+			}
+		} else {
+			rep.Unread++
+		}
 		// What is already stored is judged even when the reading failed: a
 		// pending row and an undelivered alert must not wait for AllPay.
 		judgeErr := r.judge(ctx, cfg, &rep, log)
 		if judgeErr != nil {
 			log.Error("allpay reconcile: comparing the stored transactions failed; the next pass tries again", "error", judgeErr.Error())
 		}
+		r.reportMode(ctx, cfg, got.testMode, log)
+		r.reportStalled(ctx, cfg, got, readErr, log)
 		if readErr != nil || judgeErr != nil {
 			rep.Failed++
 		} else {
@@ -268,26 +327,76 @@ func (r *Reconciler) Run(ctx context.Context) (rep Report, err error) {
 	return rep, nil
 }
 
+// readResult is what one configuration's reading learned besides its error.
+type readResult struct {
+	// complete: at least one window was read completely.
+	complete bool
+	// silent: the last call got no answer (network, timeout, 5xx).
+	silent bool
+	// testMode is what AllPay said about the login of a live configuration;
+	// nil when it was not asked or did not say.
+	testMode *bool
+}
+
+// unanswered reports a call that says nothing about the login: no usable
+// answer arrived. A 429 and an AllPay error code are answers.
+func unanswered(err error) bool {
+	return errors.Is(err, payments.ErrProviderUnreachable) && !isRateLimited(err)
+}
+
+func isRateLimited(err error) bool {
+	var limited *payments.RateLimitedError
+	return errors.As(err, &limited)
+}
+
+// cleanError is the text the column and a message take: no e-mail address,
+// valid UTF-8, no NUL, bounded.
+func cleanError(err error) string {
+	s := strings.ReplaceAll(strings.ToValidUTF8(err.Error(), "?"), "\x00", " ")
+	return opsalert.Truncate(strings.TrimSpace(opsalert.ScrubEmails(s)), maxLastError)
+}
+
 // read reads the configuration's windows up to today, as far as the request
 // limit and the time allow. A returned error was already logged and stored.
-func (r *Reconciler) read(ctx context.Context, cfg Config, blocked map[string]bool, rep *Report, log *slog.Logger) error {
+func (r *Reconciler) read(ctx context.Context, cfg Config, blocked map[string]bool, rep *Report, log *slog.Logger) (res readResult, err error) {
 	readCtx, cancel := context.WithTimeout(ctx, r.o.ReadTimeout)
 	defer cancel()
 	login := cfg.Secrets[allpay.SecretMerchantID]
 	lister := r.o.Lister(cfg)
 	today := allpay.IsraelDay(r.o.Now())
 	cur := cfg.Cursor
-	save := func(lastErr string) error {
-		err := r.o.Store.SaveCursor(ctx, cfg.ID, cur, r.o.Now(), lastErr)
+	save := func(complete bool, lastErr string) error {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+		defer cancel()
+		err := r.o.Store.SaveCursor(saveCtx, cfg.ID, cur, r.o.Now(), complete, lastErr)
 		if err != nil {
 			log.Warn("allpay reconcile: storing the cursor failed; the next pass reads the window again", "error", err.Error())
 		}
 		return err
 	}
-	fail := func(cause error) error {
-		log.Warn("allpay reconcile: reading AllPay's transactions stopped; the next pass continues", "error", cause.Error())
-		_ = save(opsalert.Truncate(cause.Error(), maxLastError))
-		return cause
+	fail := func(cause error) (readResult, error) {
+		text := cleanError(cause)
+		log.Warn("allpay reconcile: reading AllPay's transactions stopped; the next pass continues", "error", text)
+		_ = save(false, text)
+		if isRateLimited(cause) {
+			blocked[login] = true
+		}
+		// A configuration that used up its own time was being answered.
+		res.silent = unanswered(cause) && readCtx.Err() == nil
+		return res, cause
+	}
+	if cfg.Mode == configModeLive && !blocked[login] {
+		test, err := r.askMode(readCtx, lister)
+		switch {
+		case err == nil:
+			res.testMode = &test
+		case errors.Is(err, payments.ErrProviderUnreachable): // a 429 too
+			return fail(err)
+		default:
+			// A refusal says nothing about the mode; the reading below meets
+			// and stores its own.
+			log.Warn("allpay reconcile: AllPay refused to tell the mode of the login", "error", cleanError(err))
+		}
 	}
 	// Ids of the window received in this pass: a row that moved to another
 	// page between two requests must not be counted twice.
@@ -299,36 +408,33 @@ func (r *Reconciler) read(ctx context.Context, cfg Config, blocked map[string]bo
 			clear(seen)
 		}
 		if readCtx.Err() != nil {
-			return nil // out of time: the stored cursor continues next pass
+			return res, nil // out of time: the stored cursor continues next pass
 		}
 		if blocked[login] || !r.limiter.allow(login, r.o.Now()) {
 			rep.Limited++
 			log.Info("allpay reconcile: the request limit of the API login is used up; the next pass continues",
 				"window_from", day(cur.WindowFrom), "window_to", day(cur.WindowTo), "page", cur.NextPage)
-			return nil
+			return res, nil
 		}
 		page, err := r.request(readCtx, lister, cur)
 		rep.Requests++
 		if err != nil {
-			var limited *payments.RateLimitedError
-			if errors.As(err, &limited) {
-				blocked[login] = true
-			}
 			return fail(err)
 		}
 		if err := r.store(ctx, cfg, page.Transactions, rep, log); err != nil {
 			return fail(err)
 		}
 		for _, tx := range page.Transactions {
-			if !seen[tx.ID] {
+			// A row without a readable id cannot be recognised again: counted.
+			if tx.ID == "" || !seen[tx.ID] {
 				seen[tx.ID] = true
 				cur.WindowRows++
 			}
 		}
 		if page.NextPage != 0 {
 			cur.NextPage = page.NextPage
-			if err := save(""); err != nil {
-				return err
+			if err := save(false, ""); err != nil {
+				return res, err
 			}
 			continue
 		}
@@ -342,13 +448,20 @@ func (r *Reconciler) read(ctx context.Context, cfg Config, blocked map[string]bo
 		if to.After(cur.SyncedThrough) {
 			cur.SyncedThrough = to
 		}
-		if err := save(""); err != nil {
-			return err
+		if err := save(true, ""); err != nil {
+			return res, err
 		}
+		res.complete = true
 		if !to.Before(today) {
-			return nil
+			return res, nil
 		}
 	}
+}
+
+func (r *Reconciler) askMode(ctx context.Context, lister Lister) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.o.CallTimeout)
+	defer cancel()
+	return lister.LoginInTestMode(ctx)
 }
 
 func (r *Reconciler) request(ctx context.Context, lister Lister, cur Cursor) (allpay.TransactionPage, error) {
@@ -358,8 +471,14 @@ func (r *Reconciler) request(ctx context.Context, lister Lister, cur Cursor) (al
 }
 
 func (r *Reconciler) store(ctx context.Context, cfg Config, txs []allpay.Transaction, rep *Report, log *slog.Logger) error {
+	if err := r.refuseUnreadable(ctx, cfg, txs, rep, log); err != nil {
+		return err
+	}
 	known := make([]allpay.Transaction, 0, len(txs))
 	for _, tx := range txs {
+		if tx.Problem != "" {
+			continue
+		}
 		switch tx.Type {
 		case allpay.TransactionPayment, allpay.TransactionRefund, allpay.TransactionChargeback, allpay.TransactionChargebackRevert:
 			known = append(known, tx)
@@ -378,6 +497,36 @@ func (r *Reconciler) store(ctx context.Context, cfg Config, txs []allpay.Transac
 	}
 	rep.Stored += stored
 	rep.Foreign += len(known) - stored
+	return nil
+}
+
+// refuseUnreadable is an error when a row of arena's own payment cannot be read
+// exactly. The other unreadable rows belong to another site on the same login
+// and are only counted; a row that names no order is one of them, because
+// arena gives every payment its order id.
+func (r *Reconciler) refuseUnreadable(ctx context.Context, cfg Config, txs []allpay.Transaction, rep *Report, log *slog.Logger) error {
+	var refs []string
+	bad := 0
+	for _, tx := range txs {
+		if tx.Problem != "" {
+			bad++
+			refs = append(refs, tx.OrderID)
+		}
+	}
+	if bad == 0 {
+		return nil
+	}
+	own, err := r.o.Store.OwnOrders(ctx, cfg, refs)
+	if err != nil {
+		return err
+	}
+	for _, tx := range txs {
+		if tx.Problem != "" && own[tx.OrderID] {
+			return fmt.Errorf("%w: transaction %q of order %s: %s", allpay.ErrTransactionsUnreadable, tx.ID, tx.OrderID, tx.Problem)
+		}
+	}
+	rep.Unreadable += bad
+	log.Warn("allpay reconcile: rows that are not arena's cannot be read; they are skipped", "rows", bad)
 	return nil
 }
 
@@ -436,7 +585,7 @@ func (r *Reconciler) judge(ctx context.Context, cfg Config, rep *Report, log *sl
 		}
 		for i, p := range list {
 			for _, f := range findings[i] {
-				if f.needsAlert() {
+				if f.needsAlert() && cfg.Mode == configModeLive {
 					rep.Found++
 					r.alert(ctx, p, f, findings[i], rep, log)
 				}
@@ -471,8 +620,8 @@ func (r *Reconciler) alert(ctx context.Context, p Payment, f Finding, all []Find
 
 // alertFor is the message: ids, order number, amounts, type and date. Never
 // buyer data. The fingerprint names the organization and AllPay's transaction,
-// not the configuration: a test and a live configuration that share a login
-// list the same movement, and it is still one message.
+// not the configuration: a movement is one message, also when the organization
+// files the same login again under a new configuration.
 func alertFor(p Payment, f Finding, all []Finding) opswatchdog.AlertInput {
 	d := map[string]any{
 		"type":                  f.Row.Type,
@@ -534,7 +683,8 @@ func NewHandler(o Options) func(ctx context.Context, payload []byte) error {
 			r.o.Logger.Error("allpay reconcile pass failed", "error", err.Error())
 		} else if rep != (Report{}) {
 			r.o.Logger.Info("allpay reconcile complete", "configs", rep.Configs, "requests", rep.Requests,
-				"stored", rep.Stored, "foreign", rep.Foreign, "unknown_type", rep.UnknownType, "limited", rep.Limited,
+				"stored", rep.Stored, "foreign", rep.Foreign, "unknown_type", rep.UnknownType, "unreadable", rep.Unreadable,
+				"limited", rep.Limited, "unread", rep.Unread,
 				"failed", rep.Failed, "pending", rep.Pending, "found", rep.Found, "alerted", rep.Alerted,
 				"alert_failed", rep.AlertFailed)
 		}

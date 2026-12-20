@@ -35,7 +35,7 @@ COMMENT ON TABLE payment_link_cancellations IS
 COMMENT ON COLUMN payment_link_cancellations.payment_intent_id IS
     'The payment whose link is closed. Its own state is not changed by the cancellation.';
 COMMENT ON COLUMN payment_link_cancellations.outcome IS
-    'pending: not closed yet, asked again at next_attempt_at while the payment is still unpaid and its order still over. cancelled / already_cancelled: AllPay confirms the link is closed. already_paid: AllPay reports it paid, the webhook or the payment check settles it. not_found: AllPay has no such order. gave_up: not confirmed after the last attempt, the link ends at its own expiry time.';
+    'pending: not closed yet, asked again at next_attempt_at while the payment is still unpaid and its order still over. cancelled / already_cancelled: AllPay confirms the link is closed. already_paid: AllPay reports it paid, the webhook settles it (for an order with tickets the payment check too). not_found: AllPay has no such order. gave_up: not confirmed after the last attempt, the link ends at its own expiry time.';
 COMMENT ON COLUMN payment_link_cancellations.attempts IS
     'How many times AllPay was asked.';
 COMMENT ON COLUMN payment_link_cancellations.next_attempt_at IS

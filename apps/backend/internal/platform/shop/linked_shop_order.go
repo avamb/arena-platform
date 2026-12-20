@@ -197,7 +197,7 @@ func changeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutID, o
 	}
 	var replaced []linkedShopRelease
 	if previousCheckout != uuid.Nil {
-		replaced, err = lockLinkedShopReleases(ctx, q, []uuid.UUID{previousCheckout})
+		replaced, err = lockLinkedShopReleases(ctx, q, []uuid.UUID{previousCheckout}, uuid.Nil)
 		if err != nil {
 			return nil, err
 		}

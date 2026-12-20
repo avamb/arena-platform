@@ -14,10 +14,12 @@ type linkedShopRelease struct {
 	id, orgID uuid.UUID
 }
 
-const linkedPaymentOwnsStockSQL = `EXISTS (
+const linkedPaymentsOfStockSQL = `
 	SELECT 1 FROM payment_intents pi
 	WHERE pi.checkout_session_id = %s
-	  AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')
+	  AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')`
+
+const linkedPaymentOwnsStockSQL = `EXISTS (` + linkedPaymentsOfStockSQL + `
 )`
 
 // LinkedCheckoutPaymentOwnsStock reports whether an in-flight or accepted
@@ -52,7 +54,19 @@ func CloseLinkedShopOrderTx(ctx context.Context, q *gen.Queries, checkoutID uuid
 	if checkoutID == uuid.Nil {
 		return nil
 	}
-	_, err := closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{checkoutID}, status)
+	_, err := closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{checkoutID}, uuid.Nil, status)
+	return err
+}
+
+// CloseRefusedLinkedShopOrderTx is CloseLinkedShopOrderTx for a checkout whose
+// payment page the provider definitively refused: the attempt refusedPayment,
+// while it is still 'created', does not keep the goods. Any other payment of
+// the checkout does.
+func CloseRefusedLinkedShopOrderTx(ctx context.Context, q *gen.Queries, checkoutID, refusedPayment uuid.UUID, status string) error {
+	if checkoutID == uuid.Nil {
+		return nil
+	}
+	_, err := closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{checkoutID}, refusedPayment, status)
 	return err
 }
 
@@ -67,12 +81,12 @@ func CloseLinkedShopOrdersOfHoldTx(ctx context.Context, q *gen.Queries, reservat
 	if err != nil {
 		return err
 	}
-	_, err = closeLinkedShopOrdersTx(ctx, q, ids, status)
+	_, err = closeLinkedShopOrdersTx(ctx, q, ids, uuid.Nil, status)
 	return err
 }
 
-func closeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutIDs []uuid.UUID, status string) (int, error) {
-	orders, err := lockLinkedShopReleases(ctx, q, checkoutIDs)
+func closeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutIDs []uuid.UUID, refusedPayment uuid.UUID, status string) (int, error) {
+	orders, err := lockLinkedShopReleases(ctx, q, checkoutIDs, refusedPayment)
 	if err != nil || len(orders) == 0 {
 		return 0, err
 	}
@@ -86,7 +100,7 @@ func closeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutIDs []
 	return len(orders), writeLinkedShopReleases(ctx, q, orders, status)
 }
 
-func lockLinkedShopReleases(ctx context.Context, q *gen.Queries, checkoutIDs []uuid.UUID) ([]linkedShopRelease, error) {
+func lockLinkedShopReleases(ctx context.Context, q *gen.Queries, checkoutIDs []uuid.UUID, refusedPayment uuid.UUID) ([]linkedShopRelease, error) {
 	if len(checkoutIDs) == 0 {
 		return nil, nil
 	}
@@ -95,8 +109,10 @@ func lockLinkedShopReleases(ctx context.Context, q *gen.Queries, checkoutIDs []u
 		FROM shop_orders o
 		WHERE o.checkout_session_id = ANY($1::uuid[])
 		  AND o.origin = 'ticket_cart' AND o.status = 'pending_payment'
-		  AND NOT `+fmt.Sprintf(linkedPaymentOwnsStockSQL, "o.checkout_session_id")+`
-		ORDER BY o.id FOR UPDATE OF o`, checkoutIDs)
+		  AND NOT EXISTS (`+fmt.Sprintf(linkedPaymentsOfStockSQL, "o.checkout_session_id")+`
+	  AND NOT (pi.id = $2 AND pi.state = 'created')
+)
+		ORDER BY o.id FOR UPDATE OF o`, checkoutIDs, refusedPayment)
 	if err != nil {
 		return nil, err
 	}

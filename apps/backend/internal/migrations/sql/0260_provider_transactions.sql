@@ -51,7 +51,9 @@ CREATE TABLE provider_transaction_cursors (
     window_to      date,
     next_page      integer     NOT NULL DEFAULT 1 CHECK (next_page >= 1),
     window_rows    integer     NOT NULL DEFAULT 0 CHECK (window_rows >= 0),
+    first_run_at   timestamptz NOT NULL DEFAULT now(),
     last_run_at    timestamptz,
+    completed_at   timestamptz,
     last_error     text        CHECK (char_length(last_error) BETWEEN 1 AND 500),
     CONSTRAINT provider_transaction_cursors_window_check
         CHECK ((window_from IS NULL) = (window_to IS NULL) AND (window_from IS NULL OR window_from <= window_to))
@@ -90,11 +92,11 @@ COMMENT ON COLUMN provider_transactions.foreign_card IS
 COMMENT ON COLUMN provider_transactions.test_mode IS
     'true for a test movement. NULL when the provider did not say.';
 COMMENT ON COLUMN provider_transactions.finding IS
-    'pending: not judged yet, or arena''s side is still open (a refund call without an answer, a payment minutes old); judged again every pass. ok: arena knows it. unexplained: arena does not know it or disagrees, see finding_reason. chargeback: a chargeback or its reversal, always reported.';
+    'pending: not judged yet, or arena''s side is still open (a refund call without an answer, a payment minutes old); judged again every pass. ok: arena knows it. unexplained: arena does not know it or disagrees, see finding_reason. chargeback: a chargeback arena has no dispute for, or a chargeback reversal. ok is also a chargeback with a dispute: the dispute watch tells the operator about it. Findings of a test configuration are stored and never reported.';
 COMMENT ON COLUMN provider_transactions.finding_reason IS
     'Why, as comma-separated codes of the reconcile job.';
 COMMENT ON COLUMN provider_transactions.alerted_at IS
-    'When the operator alert about this movement was really delivered. NULL on an unexplained or chargeback row means the next pass sends it again. A row is reported once and not judged again after that.';
+    'When the operator alert about this movement was really delivered. NULL on an unexplained or chargeback row of a live configuration means the next pass sends it again. A row is reported once and not judged again after that.';
 COMMENT ON COLUMN provider_transactions.first_seen_at IS
     'When arena first read the movement.';
 COMMENT ON COLUMN provider_transactions.last_seen_at IS
@@ -112,7 +114,11 @@ COMMENT ON COLUMN provider_transaction_cursors.next_page IS
 COMMENT ON COLUMN provider_transaction_cursors.window_rows IS
     'Movements received from the window so far, compared with the provider''s total at its end.';
 COMMENT ON COLUMN provider_transaction_cursors.last_run_at IS
-    'When this configuration was last read; the one read longest ago goes first.';
+    'When this configuration was last read or tried; the one read longest ago goes first.';
+COMMENT ON COLUMN provider_transaction_cursors.first_run_at IS
+    'When this configuration was first read or tried.';
+COMMENT ON COLUMN provider_transaction_cursors.completed_at IS
+    'When a window was last read completely, NULL if none ever was. An operator is told when that is more than a day ago (counted from first_run_at while it is NULL).';
 COMMENT ON COLUMN provider_transaction_cursors.last_error IS
     'Why the last read stopped, at most 500 characters. NULL when it did not fail.';
 

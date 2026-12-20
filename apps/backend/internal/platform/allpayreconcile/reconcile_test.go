@@ -60,10 +60,24 @@ func (m *memStore) SaveRows(_ context.Context, _ Config, txs []allpay.Transactio
 	return n, nil
 }
 
-func (m *memStore) SaveCursor(_ context.Context, id uuid.UUID, c Cursor, at time.Time, lastErr string) error {
+func (m *memStore) OwnOrders(_ context.Context, _ Config, refs []string) (map[string]bool, error) {
+	own := map[string]bool{}
+	for _, ref := range refs {
+		own[ref] = strings.HasPrefix(ref, "ours")
+	}
+	return own, nil
+}
+
+func (m *memStore) SaveCursor(ctx context.Context, id uuid.UUID, c Cursor, at time.Time, complete bool, lastErr string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	for i := range m.configs {
 		if m.configs[i].ID == id {
-			m.configs[i].Cursor = c
+			m.configs[i].Cursor, m.configs[i].LastError = c, lastErr
+			if complete || m.configs[i].CompleteAt.IsZero() {
+				m.configs[i].CompleteAt = at
+			}
 		}
 	}
 	m.lastRun[id], m.errs[id] = at, lastErr
@@ -123,6 +137,14 @@ type fakeAllPay struct {
 	requests []request
 	pages    int
 	answer   func(n int, r request) (allpay.TransactionPage, error)
+	testMode bool
+	modeErr  error
+	modeAsks int
+}
+
+func (f *fakeAllPay) LoginInTestMode(context.Context) (bool, error) {
+	f.modeAsks++
+	return f.testMode, f.modeErr
 }
 
 func (f *fakeAllPay) ListTransactions(_ context.Context, from, to time.Time, page int) (allpay.TransactionPage, error) {
@@ -159,6 +181,27 @@ func (a *fakeAlerts) Deliver(_ context.Context, in opswatchdog.AlertInput) (bool
 	return true, nil
 }
 
+// fakeStanding is the alert engine: which alerts are open, and every message.
+type fakeStanding struct {
+	open     map[string]opswatchdog.AlertInput
+	raised   int
+	resolved []string
+}
+
+func (s *fakeStanding) BeginPass() {}
+func (s *fakeStanding) Raise(_ context.Context, in opswatchdog.AlertInput) error {
+	s.open[in.Fingerprint] = in
+	s.raised++
+	return nil
+}
+func (s *fakeStanding) Resolve(_ context.Context, fingerprint, _ string) error {
+	if _, ok := s.open[fingerprint]; ok {
+		delete(s.open, fingerprint)
+		s.resolved = append(s.resolved, fingerprint)
+	}
+	return nil
+}
+
 type schedule struct {
 	at  []time.Time
 	err error
@@ -172,6 +215,7 @@ func (s *schedule) ScheduleNext(_ context.Context, at time.Time) error {
 type harness struct {
 	store  *memStore
 	alerts *fakeAlerts
+	stands *fakeStanding
 	apis   map[uuid.UUID]*fakeAllPay
 	now    time.Time
 	rec    *Reconciler
@@ -182,7 +226,7 @@ func config(login string) Config {
 }
 
 func newHarness(configs ...Config) *harness {
-	h := &harness{store: newMemStore(configs...), alerts: &fakeAlerts{}, apis: map[uuid.UUID]*fakeAllPay{},
+	h := &harness{store: newMemStore(configs...), alerts: &fakeAlerts{}, stands: &fakeStanding{open: map[string]opswatchdog.AlertInput{}}, apis: map[uuid.UUID]*fakeAllPay{},
 		now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
 	for _, c := range configs {
 		h.apis[c.ID] = &fakeAllPay{}
@@ -192,7 +236,7 @@ func newHarness(configs ...Config) *harness {
 }
 
 func (h *harness) options() Options {
-	return Options{Store: h.store, Alerts: h.alerts, Lister: func(c Config) Lister { return h.apis[c.ID] },
+	return Options{Store: h.store, Alerts: h.alerts, Standing: h.stands, Lister: func(c Config) Lister { return h.apis[c.ID] },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return h.now }}
 }
 
@@ -425,9 +469,220 @@ func TestHandler_AlwaysSchedulesTheNextPass(t *testing.T) {
 	}
 }
 
-// The pass must end before the worker takes the job for dead (5 minutes).
+var errSilent = fmt.Errorf("%w: no answer", payments.ErrProviderUnreachable)
+
+func silentAPI(int, request) (allpay.TransactionPage, error) {
+	return allpay.TransactionPage{}, errSilent
+}
+
+// AllPay does not answer: the pass ends after two configurations, and the next
+// one starts with those it left out.
+func TestRun_TwoSilentConfigurationsEndTheReading(t *testing.T) {
+	var cs []Config
+	for i := range 5 {
+		cs = append(cs, config(fmt.Sprint(i)))
+	}
+	h := newHarness(cs...)
+	asked := func() (out string) {
+		for _, c := range cs {
+			out += fmt.Sprint(len(h.apis[c.ID].requests) + h.apis[c.ID].modeAsks)
+		}
+		return out
+	}
+	h.apis[cs[0].ID].answer = silentAPI  // gettransactions hangs
+	h.apis[cs[1].ID].modeErr = errSilent // checkkeys already hangs
+	// What is stored of a configuration left out is still reported.
+	h.store.payments = []Payment{{ID: uuid.New(), OrgID: cs[4].OrgID, State: "succeeded", Amount: 100, Currency: "ILS",
+		Rows: []Row{{ID: uuid.New(), TxID: "5", Type: allpay.TransactionRefund, AmountMinor: -100, Currency: "ILS",
+			OccurredAt: h.now, Finding: FindingPending}}}}
+	rep := h.run(t)
+	if got := asked(); got != "21000" || rep.Unread != 3 || rep.Failed != 2 || len(h.alerts.sent) != 1 {
+		t.Fatalf("calls per configuration %s, report %+v, %d alerts", got, rep, len(h.alerts.sent))
+	}
+	h.now = h.now.Add(time.Hour)
+	if rep = h.run(t); asked() != "42222" || rep.Unread != 0 {
+		t.Errorf("the next pass: calls %s, report %+v", asked(), rep)
+	}
+	for _, c := range cs[2:] {
+		if h.store.cursor(c.ID).SyncedThrough.IsZero() {
+			t.Errorf("configuration %s was not read in the next pass", c.Secrets[allpay.SecretMerchantID])
+		}
+	}
+}
+
+// A refusal, a rate limit and a good answer show that AllPay is there.
+func TestRun_OnlySilenceInARowEndsTheReading(t *testing.T) {
+	for name, between := range map[string]error{
+		"good answer": nil, "refused": &allpay.APIError{Code: 3, Message: "Incorrect signature"}, "429": &payments.RateLimitedError{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b, c, d := config("a"), config("b"), config("c"), config("d")
+			h := newHarness(a, b, c, d)
+			h.apis[a.ID].answer, h.apis[c.ID].answer = silentAPI, silentAPI
+			h.apis[b.ID].answer = func(int, request) (allpay.TransactionPage, error) { return allpay.TransactionPage{}, between }
+			if rep := h.run(t); rep.Unread != 0 || len(h.apis[d.ID].requests) != 1 {
+				t.Errorf("report %+v, the last configuration has %d requests", rep, len(h.apis[d.ID].requests))
+			}
+		})
+	}
+}
+
+// hangingAllPay answers nothing until the call is cut off.
+type hangingAllPay struct{ calls *int }
+
+func (f hangingAllPay) LoginInTestMode(ctx context.Context) (bool, error) {
+	*f.calls++
+	<-ctx.Done()
+	return false, errSilent
+}
+
+func (f hangingAllPay) ListTransactions(ctx context.Context, _, _ time.Time, _ int) (allpay.TransactionPage, error) {
+	_, err := f.LoginInTestMode(ctx)
+	return allpay.TransactionPage{}, err
+}
+
+// Calls and passes are cut off; a configuration the pass itself cut off still
+// goes to the end of the queue.
+func TestRun_IsBoundedInTime(t *testing.T) {
+	c := config("pp1")
+	h := newHarness(c)
+	calls := 0
+	o := h.options()
+	o.Lister = func(Config) Lister { return hangingAllPay{&calls} }
+	o.CallTimeout = 10 * time.Millisecond
+	if rep, err := New(o).Run(t.Context()); err != nil || rep.Failed != 1 || calls != 1 {
+		t.Errorf("call timeout: %+v, %v, %d calls", rep, err, calls)
+	}
+	h.store.lastRun = map[uuid.UUID]time.Time{}
+	o.CallTimeout, o.PassTimeout = time.Hour, 10*time.Millisecond
+	if rep, err := New(o).Run(t.Context()); err != nil || rep.Failed != 1 || h.store.lastRun[c.ID].IsZero() {
+		t.Errorf("pass timeout: %+v, %v, last run %v", rep, err, h.store.lastRun)
+	}
+}
+
+// A row of another site that cannot be read does not stop the window; a row of
+// arena's own payment does, and nothing of its page is stored.
+func TestRun_UnreadableRows(t *testing.T) {
+	good := allpay.Transaction{ID: "1", Type: allpay.TransactionPayment, OrderID: "ours-1"}
+	page := func(order string) func(int, request) (allpay.TransactionPage, error) {
+		return func(int, request) (allpay.TransactionPage, error) {
+			return allpay.TransactionPage{Total: 3, Transactions: []allpay.Transaction{good,
+				{Problem: "transaction_id is missing or not a number", OrderID: "WC-1"},
+				{ID: "3", Problem: "amount is missing or not an exact amount", OrderID: order}}}, nil
+		}
+	}
+	for order, ok := range map[string]bool{"WC-2": true, "": true, "ours-3": false} {
+		t.Run("order "+order, func(t *testing.T) {
+			c := config("pp1")
+			h := newHarness(c)
+			h.apis[c.ID].answer = page(order)
+			rep := h.run(t)
+			if complete := !h.store.cursor(c.ID).SyncedThrough.IsZero(); complete != ok || h.store.rows["1"] != ok || h.store.rows["3"] {
+				t.Errorf("window complete %v, stored %v, want complete %v", complete, h.store.rows, ok)
+			}
+			if ok && (rep.Unreadable != 2 || rep.Failed != 0) || !ok && rep.Failed != 1 {
+				t.Errorf("report %+v", rep)
+			}
+			if text := h.store.errs[c.ID]; !ok && (!strings.Contains(text, "ours-3") || !strings.Contains(text, "amount")) {
+				t.Errorf("last error %q", text)
+			}
+		})
+	}
+}
+
+// A test configuration: compared and stored, nobody is told.
+func TestRun_TestConfigurationRaisesNoMovementAlert(t *testing.T) {
+	c := config("pp1")
+	c.Mode = "test"
+	h := newHarness(c)
+	h.apis[c.ID].testMode = true
+	h.store.payments = []Payment{{ID: uuid.New(), OrgID: c.OrgID, State: "succeeded", Amount: 100, Currency: "ILS",
+		Rows: []Row{{ID: uuid.New(), TxID: "5", Type: allpay.TransactionRefund, AmountMinor: -100, Currency: "ILS",
+			OccurredAt: h.now, Finding: FindingPending}}}}
+	rep := h.run(t)
+	if len(h.alerts.sent) != 0 || rep.Found != 0 || len(h.store.saved) != 1 || h.store.saved[0].Finding != FindingUnexplained {
+		t.Errorf("alerts %v, report %+v, saved %+v", h.alerts.sent, rep, h.store.saved)
+	}
+	if h.stands.raised != 0 || h.apis[c.ID].modeAsks != 0 {
+		t.Errorf("a test configuration was asked for its mode %d times, %d alerts", h.apis[c.ID].modeAsks, h.stands.raised)
+	}
+}
+
+// The live login is in test mode: one open alert, closed when the switch is
+// off. No answer and a refusal change nothing.
+func TestRun_LiveLoginInTestMode(t *testing.T) {
+	c := config("pp1")
+	h := newHarness(c)
+	api := h.apis[c.ID]
+	key := "allpay_live_in_test_mode:" + c.OrgID.String() + ":" + c.ID.String()
+	step := func(test bool, err error, open bool) {
+		t.Helper()
+		api.testMode, api.modeErr = test, err
+		h.now = h.now.Add(time.Hour)
+		asked := api.modeAsks
+		h.run(t)
+		if _, got := h.stands.open[key]; got != open || api.modeAsks != asked+1 {
+			t.Fatalf("test mode %v, error %v: alert open %v, want %v; %d questions", test, err, got, open, api.modeAsks-asked)
+		}
+	}
+	step(false, nil, false)
+	step(true, nil, true)
+	if in := h.stands.open[key]; in.Title != "Live AllPay configuration is in test mode, sales are blocked" ||
+		in.Details["config_id"] != c.ID.String() || in.Details["org_id"] != c.OrgID.String() {
+		t.Errorf("alert %+v", in)
+	}
+	step(false, errSilent, true)
+	step(false, &allpay.APIError{Code: 3}, true)
+	if n := len(api.requests); n != 3 {
+		t.Errorf("%d readings; a refused question must not stop the reading, silence must", n)
+	}
+	step(false, nil, false)
+	if len(h.stands.resolved) != 1 {
+		t.Errorf("resolved %v", h.stands.resolved)
+	}
+}
+
+// No complete window for over a day, for whatever reason, also when there
+// never was one: one open alert with the cleaned error, closed on recovery.
+func TestRun_StalledConfigurationIsReported(t *testing.T) {
+	c := config("pp1")
+	h := newHarness(c)
+	api := h.apis[c.ID]
+	key := "allpay_reconcile_stalled:" + c.OrgID.String() + ":" + c.ID.String()
+	refused := func(int, request) (allpay.TransactionPage, error) {
+		return allpay.TransactionPage{}, &allpay.APIError{Code: 5, Message: "Login incorrect\x00 for dana@example.test"}
+	}
+	pass := func(after time.Duration) bool {
+		h.now = h.now.Add(after)
+		h.run(t)
+		_, open := h.stands.open[key]
+		return open
+	}
+	api.answer = refused
+	if pass(0) || pass(StalledAfter) {
+		t.Fatal("a day has not passed yet")
+	}
+	if !pass(time.Minute) {
+		t.Fatal("a configuration that never completed a window is not reported")
+	}
+	d := h.stands.open[key].Details
+	if text, _ := d["last_error"].(string); !strings.Contains(text, "Login incorrect") || strings.ContainsAny(text, "\x00@") ||
+		d["config_id"] != c.ID.String() || d["org_id"] != c.OrgID.String() {
+		t.Errorf("details %+v", d)
+	}
+	api.answer = nil
+	if pass(time.Hour) || len(h.stands.resolved) != 1 {
+		t.Fatalf("recovered: open %v, resolved %v", h.stands.open, h.stands.resolved)
+	}
+	api.answer = silentAPI
+	if pass(StalledAfter) || !pass(time.Minute) {
+		t.Error("stalled after a complete window is not reported")
+	}
+}
+
+// The worker runs nothing else during a pass.
 func TestDefaults_StayBelowTheLimits(t *testing.T) {
-	if DefaultPassTimeout >= 5*time.Minute || DefaultReadTimeout >= DefaultPassTimeout || DefaultCallTimeout >= DefaultReadTimeout {
+	if DefaultPassTimeout > time.Minute || DefaultCallTimeout > 8*time.Second || DefaultReadTimeout >= DefaultPassTimeout || DefaultCallTimeout >= DefaultReadTimeout {
 		t.Error("timeouts out of order")
 	}
 	if RequestsPerMinute >= 30 {

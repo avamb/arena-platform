@@ -92,6 +92,11 @@ type BuyerCancelInput struct {
 	// step. A reservation without a hold key (the old path, the gateway) is
 	// released as before whatever this says.
 	KeepHold bool
+	// RefusedPaymentID, when set, is the payment attempt whose page the
+	// provider definitively refused: nobody holds its address. It does not
+	// keep the goods of this checkout reserved, as an open attempt otherwise
+	// does (a payment may still be arriving on its page).
+	RefusedPaymentID uuid.UUID
 	// DeferShopClose requires the caller to close this checkout's shop order
 	// after it finishes the ticket writes of the replacement checkout.
 	DeferShopClose bool
@@ -304,7 +309,12 @@ func CancelUnpaidCheckoutTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, au
 		}
 	}
 	if !in.DeferShopClose {
-		if err := shop.CloseLinkedShopOrderTx(ctx, txq, in.CheckoutSessionID, shop.StatusCancelled); err != nil {
+		if in.RefusedPaymentID != uuid.Nil {
+			err = shop.CloseRefusedLinkedShopOrderTx(ctx, txq, in.CheckoutSessionID, in.RefusedPaymentID, shop.StatusCancelled)
+		} else {
+			err = shop.CloseLinkedShopOrderTx(ctx, txq, in.CheckoutSessionID, shop.StatusCancelled)
+		}
+		if err != nil {
 			return BuyerCancelResult{}, false, fmt.Errorf("hcheckout: close linked shop order: %w", err)
 		}
 	}

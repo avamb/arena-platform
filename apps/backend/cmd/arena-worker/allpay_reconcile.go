@@ -1,7 +1,8 @@
 // allpay_reconcile.go — payment.allpay_reconcile
 // (internal/platform/allpayreconcile, spec 39 §8): the hourly job that reads
 // AllPay's own list of money movements and tells the operator what arena does
-// not know. It only reads from AllPay and changes no payment, refund, dispute,
+// not know, that a live login is in test mode, or that a configuration is not
+// read any more. It only reads from AllPay and changes no payment, refund, dispute,
 // order or ticket.
 package main
 
@@ -41,6 +42,14 @@ func allPayReconcileOptions(pool *pgxpool.Pool, cfg *config.Config, notifier ops
 			RenotifyInterval: allpayreconcile.AlertRenotify,
 			Logger:           logger,
 		}},
+		// One open alert per configuration and cause, repeated at most daily.
+		Standing: &opswatchdog.AlertEngine{
+			Store:            opswatchdog.NewPGAlertStore(pool),
+			Notifier:         notifier,
+			Clock:            clock.New(),
+			RenotifyInterval: allpayreconcile.StandingRenotify,
+			Logger:           logger,
+		},
 		Scheduler: allpayreconcile.NewPGScheduler(pool),
 		Logger:    logger,
 	}

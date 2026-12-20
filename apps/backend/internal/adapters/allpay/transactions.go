@@ -1,15 +1,18 @@
 // transactions.go — AllPay's own list of money movements (gettransactions, API
 // reference "List Transactions"): payments, refunds, chargebacks
-// and chargeback reversals of one API login. Read-only: this file sends no
-// other method.
+// and chargeback reversals of one API login, and the mode of that login
+// (checkkeys). Read-only: this file sends no other method.
 //
 // AllPay returns the customer's name, e-mail, phone, ID number and card mask
 // with every row. None of them is ever copied out of the decoded answer, and
 // no error text quotes a value of a row except AllPay's transaction id.
 //
-// The answer is money, so nothing in it is guessed at: a row whose id, time,
-// amount or currency cannot be read exactly fails the whole page. It is never
-// read as zero and never skipped silently.
+// The answer is money, so nothing in it is guessed at: a page whose counters
+// cannot be read fails, and a row whose id, type, time, amount or currency
+// cannot be read exactly says so (Transaction.Problem) and carries none of
+// them. The caller decides by the row's order: such a row of another site is
+// not its business, one of its own must not be read as anything. Fields that
+// only describe a movement are left empty when they cannot be read.
 package allpay
 
 import (
@@ -49,12 +52,15 @@ const (
 // days. Nothing was sent.
 var ErrTransactionPeriod = errors.New("allpay: the transaction period must be 1 to 31 days")
 
-// ErrTransactionsUnreadable: AllPay answered, but the page cannot be read
-// exactly. Nothing of the page may be used.
+// ErrTransactionsUnreadable: AllPay answered, but the page (or a row the caller
+// needs) cannot be read exactly. Nothing of the page may be used.
 var ErrTransactionsUnreadable = errors.New("allpay: the transaction list cannot be read exactly")
 
 // Transaction is one money movement. It carries no customer data.
 type Transaction struct {
+	// Problem names the first field that cannot be read exactly, never its
+	// value. When it is set, only ID (may be empty) and OrderID may be used.
+	Problem string
 	// ID is AllPay's transaction id, unique.
 	ID string
 	// Type is one of the Transaction* constants, or whatever new type AllPay
@@ -75,7 +81,7 @@ type Transaction struct {
 	Currency string
 	// OrderAmountMinor and DisplayCurrency are the order's price in the
 	// display currency. The amount is stated for payments only; nil when
-	// absent.
+	// absent or unreadable.
 	OrderAmountMinor *int64
 	DisplayCurrency  string
 	// Course is the exchange rate display → charge currency, as AllPay wrote
@@ -83,7 +89,8 @@ type Transaction struct {
 	Course string
 	// Status is the payment's state now (1, 3, 4), 0 when absent.
 	Status int
-	// RefundedMinor is what went back on the payment so far; nil when absent.
+	// RefundedMinor is what went back on the payment so far; nil when absent
+	// or unreadable.
 	RefundedMinor *int64
 	// Method, CardBrand, Installments and ForeignCard are empty / 0 / nil when
 	// unknown.
@@ -149,6 +156,21 @@ func (a *Adapter) ListTransactions(ctx context.Context, from, to time.Time, page
 	return readTransactionPage(ans.body, dateFrom, dateTo, page)
 }
 
+// LoginInTestMode asks AllPay (checkkeys) whether the Test mode switch of this
+// API login is on: then no real card can be charged through it. An answer that
+// does not say is false. Nothing is created and no money moves.
+func (a *Adapter) LoginInTestMode(ctx context.Context) (bool, error) {
+	if err := a.requireCredentials("LoginInTestMode"); err != nil {
+		return false, err
+	}
+	ans, callErr := a.call(ctx, methodCheckKeys, map[string]any{})
+	if err := answerError(methodCheckKeys, ans, callErr); err != nil {
+		return false, err
+	}
+	test := testModeOf(ans.body)
+	return test != nil && *test, nil
+}
+
 func civilDay(t time.Time) time.Time {
 	y, m, d := t.Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
@@ -190,11 +212,8 @@ func readTransactionPage(body map[string]any, dateFrom, dateTo string, page int)
 		if !isObject {
 			return TransactionPage{}, unreadable("row %d of page %d is not an object", i+1, page)
 		}
-		tx, problem := transactionOf(m)
-		if problem != "" {
-			return TransactionPage{}, unreadable("row %d of page %d (transaction %q): %s", i+1, page, tx.ID, problem)
-		}
-		if seen[tx.ID] {
+		tx := transactionOf(m)
+		if tx.ID != "" && seen[tx.ID] {
 			return TransactionPage{}, unreadable("page %d lists transaction %s twice", page, tx.ID)
 		}
 		seen[tx.ID] = true
@@ -203,9 +222,17 @@ func readTransactionPage(body map[string]any, dateFrom, dateTo string, page int)
 	return out, nil
 }
 
-// transactionOf reads one row. problem names the field that cannot be read
-// exactly, never its value.
-func transactionOf(m map[string]any) (tx Transaction, problem string) {
+// transactionOf reads one row.
+func transactionOf(m map[string]any) Transaction {
+	tx, problem := readTransaction(m)
+	if problem != "" {
+		return Transaction{Problem: problem, ID: tx.ID, OrderID: tx.OrderID}
+	}
+	return tx
+}
+
+func readTransaction(m map[string]any) (tx Transaction, problem string) {
+	tx.OrderID = strings.TrimSpace(strOf(m, "order_id"))
 	if tx.ID = positiveIntText(m, "transaction_id"); tx.ID == "" {
 		return tx, "transaction_id is missing or not a number"
 	}
@@ -213,12 +240,7 @@ func transactionOf(m map[string]any) (tx Transaction, problem string) {
 	if tx.Type = cleanText(strings.ToLower(typeText), 40); tx.Type == "" {
 		return tx, "type is missing"
 	}
-	if parent := strOf(m, "parent_transaction_id"); parent != "" && parent != "0" {
-		if tx.ParentID = positiveIntText(m, "parent_transaction_id"); tx.ParentID == "" {
-			return tx, "parent_transaction_id is not a number"
-		}
-	}
-	tx.OrderID = strings.TrimSpace(strOf(m, "order_id"))
+	tx.ParentID = positiveIntText(m, "parent_transaction_id")
 	ts, err := strconv.ParseInt(strOf(m, "ts"), 10, 64)
 	// Seconds, between 2001 and 2286: a value in milliseconds is refused.
 	if err != nil || ts < 1e9 || ts >= 1e10 {
@@ -239,12 +261,8 @@ func transactionOf(m map[string]any) (tx Transaction, problem string) {
 		return tx, "currency_payment is missing or not a currency"
 	}
 	tx.DisplayCurrency = currencyOf(m, "currency_display")
-	if tx.OrderAmountMinor, ok = optionalMinor(m, "order_amount"); !ok {
-		return tx, "order_amount is not an exact amount"
-	}
-	if tx.RefundedMinor, ok = optionalMinor(m, "refunded"); !ok {
-		return tx, "refunded is not an exact amount"
-	}
+	tx.OrderAmountMinor = optionalMinor(m, "order_amount")
+	tx.RefundedMinor = optionalMinor(m, "refunded")
 	course := strOf(m, "currency_course")
 	if f, err := strconv.ParseFloat(course, 64); err == nil && f > 0 && !math.IsInf(f, 0) {
 		tx.Course = course
@@ -273,18 +291,13 @@ func exactMinor(major string) (int64, bool) {
 	return minor, true
 }
 
-// optionalMinor is nil for an absent amount; ok is false for one that is there
-// and cannot be read.
-func optionalMinor(m map[string]any, key string) (v *int64, ok bool) {
-	s := strOf(m, key)
-	if s == "" {
-		return nil, true
-	}
-	minor, ok := exactMinor(s)
+// optionalMinor is nil for an amount that is absent or cannot be read.
+func optionalMinor(m map[string]any, key string) *int64 {
+	minor, ok := exactMinor(strOf(m, key))
 	if !ok {
-		return nil, false
+		return nil
 	}
-	return &minor, true
+	return &minor
 }
 
 // currencyOf is a three-letter currency code in upper case, or "".

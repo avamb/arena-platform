@@ -135,44 +135,93 @@ func TestListTransactions_EmptyPeriod(t *testing.T) {
 	}
 }
 
-func TestListTransactions_BadRowFailsThePage(t *testing.T) {
+// A row that cannot be read exactly names the field and carries none of its
+// values; it does not take the good rows of the page with it.
+func TestListTransactions_BadRowSaysSo(t *testing.T) {
 	for name, over := range map[string]map[string]any{
-		"no id":                  {"transaction_id": nil},
-		"text id":                {"transaction_id": "Dana Private"},
-		"zero id":                {"transaction_id": json.Number("0")},
-		"no type":                {"type": nil},
-		"no ts":                  {"ts": nil},
-		"date as ts":             {"ts": "2026-10-12 13:05:41"},
-		"ts in milliseconds":     {"ts": json.Number("1791799541000")},
-		"no amount":              {"amount": nil},
-		"empty amount":           {"amount": ""},
-		"text amount":            {"amount": "dana.private@example.test"},
-		"thousands separator":    {"amount": "1,240.00"},
-		"half an agora":          {"amount": json.Number("12.345")},
-		"not a number":           {"amount": "NaN"},
-		"absurd amount":          {"amount": json.Number("1e300")},
-		"negative payment":       {"amount": json.Number("-240")},
-		"positive refund":        {"type": "refund"},
-		"positive chargeback":    {"type": "chargeback"},
-		"negative revert":        {"type": "chargeback_revert", "amount": json.Number("-1")},
-		"no currency":            {"currency_payment": nil},
-		"not a currency":         {"currency_payment": "Dana Private"},
-		"bad parent":             {"parent_transaction_id": "0501234567x"},
-		"unreadable refunded":    {"refunded": "some"},
-		"unreadable order total": {"order_amount": "some"},
+		"no id":               {"transaction_id": nil},
+		"text id":             {"transaction_id": "Dana Private"},
+		"zero id":             {"transaction_id": json.Number("0")},
+		"no type":             {"type": nil},
+		"no ts":               {"ts": nil},
+		"date as ts":          {"ts": "2026-10-12 13:05:41"},
+		"ts in milliseconds":  {"ts": json.Number("1791799541000")},
+		"no amount":           {"amount": nil},
+		"empty amount":        {"amount": ""},
+		"text amount":         {"amount": "dana.private@example.test"},
+		"thousands separator": {"amount": "1,240.00"},
+		"half an agora":       {"amount": json.Number("12.345")},
+		"not a number":        {"amount": "NaN"},
+		"absurd amount":       {"amount": json.Number("1e300")},
+		"negative payment":    {"amount": json.Number("-240")},
+		"positive refund":     {"type": "refund"},
+		"positive chargeback": {"type": "chargeback"},
+		"negative revert":     {"type": "chargeback_revert", "amount": json.Number("-1")},
+		"no currency":         {"currency_payment": nil},
+		"not a currency":      {"currency_payment": "Dana Private"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stub, a := tokenStub(t)
 			stub.Enqueue("gettransactions", txPage(1, 0, 2, txRow(map[string]any{"transaction_id": json.Number("1")}), txRow(over)))
 			got, err := a.ListTransactions(t.Context(), txFrom, txTo, 1)
-			if !errors.Is(err, ErrTransactionsUnreadable) {
-				t.Fatalf("err = %v", err)
+			if err != nil || len(got.Transactions) != 2 {
+				t.Fatalf("%+v, %v", got, err)
 			}
-			if len(got.Transactions) != 0 {
-				t.Errorf("a failed page must return no rows: %+v", got)
+			good, bad := got.Transactions[0], got.Transactions[1]
+			if good.Problem != "" || good.AmountMinor != 24000 {
+				t.Errorf("the good row: %+v", good)
 			}
-			noPrivateData(t, "the error", err.Error())
+			if bad.Problem == "" || bad.OrderID != tokRef ||
+				!reflect.DeepEqual(bad, Transaction{Problem: bad.Problem, ID: bad.ID, OrderID: tokRef}) {
+				t.Errorf("the bad row must carry its problem, id and order only: %+v", bad)
+			}
+			noPrivateData(t, "the row", fmt.Sprintf("%+v", bad))
 		})
+	}
+}
+
+// Fields nobody compares never cost a row.
+func TestListTransactions_DescriptiveFieldsMayBeUnreadable(t *testing.T) {
+	stub, a := tokenStub(t)
+	stub.Enqueue("gettransactions", txPage(1, 0, 1, txRow(map[string]any{
+		"parent_transaction_id": "0501234567x", "refunded": "some", "order_amount": json.Number("12.345"),
+		"currency_course": "n/a", "currency_display": "shekels", "status": "paid",
+	})))
+	got, err := a.ListTransactions(t.Context(), txFrom, txTo, 1)
+	if err != nil || len(got.Transactions) != 1 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	tx := got.Transactions[0]
+	if tx.Problem != "" || tx.AmountMinor != 24000 || tx.Currency != "ILS" {
+		t.Errorf("the money must stay readable: %+v", tx)
+	}
+	if tx.ParentID != "" || tx.RefundedMinor != nil || tx.OrderAmountMinor != nil || tx.Course != "" || tx.DisplayCurrency != "" || tx.Status != 0 {
+		t.Errorf("unreadable fields must be empty: %+v", tx)
+	}
+}
+
+func TestLoginInTestMode(t *testing.T) {
+	stub, a := tokenStub(t)
+	stub.Enqueue("checkkeys", allpaytest.JSON(map[string]any{"test_mode": 1}), allpaytest.JSON(map[string]any{"test_mode": "0"}),
+		allpaytest.JSON(map[string]any{"last_paid_order_id": "-1"}), allpaytest.APIError(3, "Incorrect signature"),
+		allpaytest.HTTPFailure(http.StatusBadGateway, "x"), allpaytest.TooManyRequests(5))
+	for i, want := range []bool{true, false, false} {
+		if got, err := a.LoginInTestMode(t.Context()); err != nil || got != want {
+			t.Errorf("answer %d = %v, %v; want %v", i+1, got, err, want)
+		}
+	}
+	if _, err := a.LoginInTestMode(t.Context()); err == nil || errors.Is(err, payments.ErrProviderUnreachable) {
+		t.Errorf("a refusal: %v", err)
+	}
+	if _, err := a.LoginInTestMode(t.Context()); !errors.Is(err, payments.ErrProviderUnreachable) {
+		t.Errorf("HTTP 502: %v", err)
+	}
+	var limited *payments.RateLimitedError
+	if _, err := a.LoginInTestMode(t.Context()); !errors.As(err, &limited) {
+		t.Errorf("429: %v", err)
+	}
+	if _, err := New(Config{BaseURL: stub.URL}).LoginInTestMode(t.Context()); err == nil || stub.Count("") != 6 {
+		t.Errorf("no credentials must be refused without a call: %v, %d calls", err, stub.Count(""))
 	}
 }
 

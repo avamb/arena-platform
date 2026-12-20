@@ -61,6 +61,8 @@ type stubAllPayServer struct {
 	// loseCreateAnswers > 0 makes the next getpayment calls create the order
 	// and then answer HTTP 502: AllPay has the page, arena never hears of it.
 	loseCreateAnswers int
+	// createError, when set, is the error code of every getpayment answer.
+	createError int
 	// testMode, when set ("0"/"1"), is the test_mode of every getpayment,
 	// checkkeys and paymentstatus answer.
 	testMode string
@@ -132,6 +134,10 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 		oid, _ := body["order_id"].(string)
 		switch r.URL.Query().Get("show") {
 		case "getpayment":
+			if s.createError != 0 {
+				_, _ = fmt.Fprintf(w, `{"error_code":%d,"error_msg":"stub"}`, s.createError)
+				return
+			}
 			// mode=api16 is strict about the currency: currency_display is
 			// required and a non-empty v14 `currency` is error 2.
 			if c, _ := body["currency"].(string); c != "" {

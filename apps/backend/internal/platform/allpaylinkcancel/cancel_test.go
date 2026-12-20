@@ -185,7 +185,7 @@ func TestRun_StopsWhenAllPayIsDown(t *testing.T) {
 		err   error
 		calls int
 	}{
-		"down":    {payments.ErrProviderUnreachable, downAfter},
+		"down":    {payments.ErrProviderUnreachable, 2},
 		"limited": {&payments.RateLimitedError{}, 6},
 	} {
 		var links []Link
@@ -215,6 +215,31 @@ func TestRun_IsBoundedInTime(t *testing.T) {
 	j, st = newJob([]Link{l}, hang, func(o *Options) { o.PassTimeout = 10 * time.Millisecond })
 	if rep := run(t, j); rep.Skipped != 1 || len(st.recorded) != 0 {
 		t.Errorf("pass timeout: report %+v, recorded %+v", rep, st.recorded)
+	}
+}
+
+// The worker runs nothing else during a pass.
+func TestDefaults_KeepThePassShort(t *testing.T) {
+	if DefaultPassTimeout > 30*time.Second || DefaultCallTimeout > 5*time.Second {
+		t.Errorf("pass %v, call %v", DefaultPassTimeout, DefaultCallTimeout)
+	}
+}
+
+// Nothing reads back a paid shop order without tickets, so it is a warning; a
+// ticket order is settled by checkout.payment_recover.
+func TestRun_PaidShopOrderIsAWarning(t *testing.T) {
+	for shopOnly, want := range map[bool]string{true: "level=WARN", false: "level=INFO"} {
+		var out strings.Builder
+		l := link(uuid.New(), "o", 0)
+		l.ShopOnly = shopOnly
+		fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return payments.CancelAlreadyPaid, nil }}
+		j, st := newJob([]Link{l}, fake, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&out, nil)) })
+		if rep := run(t, j); rep.Paid != 1 || st.recorded[l.PaymentID].Outcome != OutcomeAlreadyPaid {
+			t.Errorf("report %+v, recorded %+v", rep, st.recorded)
+		}
+		if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), l.PaymentID.String()) {
+			t.Errorf("shop only %v: log %q; want %s", shopOnly, out.String(), want)
+		}
 	}
 }
 

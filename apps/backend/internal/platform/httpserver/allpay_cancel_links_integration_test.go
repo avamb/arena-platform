@@ -262,6 +262,10 @@ func TestAllPayCancelLinks_ShopOrder(t *testing.T) {
 	if got, _ := f.q.GetShopOrder(t.Context(), o.ID, f.orgA); got.Status != shop.StatusCancelled {
 		t.Fatalf("shop order = %s", got.Status)
 	}
+	due, err := linksOfOrg{allpaylinkcancel.NewPGStore(f.pool), f.orgA}.Due(t.Context(), 0, 0)
+	if err != nil || len(due) != 1 || !due[0].ShopOnly {
+		t.Fatalf("due = %+v, %v; want one payment without a checkout", due, err)
+	}
 	cancelLinks(t, f.pool, f.orgA, f.stub)
 	wantLink(t, f.pool, o.ID.String(), "cancelled", 1)
 }
@@ -278,7 +282,43 @@ func liveAllPay(t *testing.T, pool *pgxpool.Pool, label string) (*allpayFixture,
 	return f, stub, allpayServer(t, pool, stub), done
 }
 
-// The integration was left in test mode: the buyer never gets its page.
+// wantRefusedStart checks what a definitively refused payment start leaves:
+// the checkout closed, its order cancelled with the refusal as the reason, the
+// payment open and without a page (a page address never left arena).
+func wantRefusedStart(t *testing.T, pool *pgxpool.Pool, org uuid.UUID) (checkout uuid.UUID, ref string) {
+	t.Helper()
+	var state, order, payment, reason string
+	var page *string
+	if err := pool.QueryRow(t.Context(), `SELECT cs.id, pi.provider_payment_id, cs.state, o.status, pi.state, pi.hosted_checkout_url,
+			COALESCE((SELECT e.payload->>'reason' FROM order_events e WHERE e.order_id = o.id AND e.payload->>'reason' IS NOT NULL LIMIT 1), '')
+		FROM payment_intents pi JOIN checkout_sessions cs ON cs.id = pi.checkout_session_id JOIN orders o ON o.checkout_session_id = cs.id
+		WHERE pi.org_id = $1`, org).Scan(&checkout, &ref, &state, &order, &payment, &page, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if state != "abandoned" || order != "cancelled" || reason != hcheckout.PaymentStartRefusedReason || payment != "created" || page != nil {
+		t.Fatalf("checkout %s, order %s (%s), payment %s with page %v", state, order, reason, payment, page)
+	}
+	return checkout, ref
+}
+
+// wantRefusedLinkClosed: the page AllPay made for the refused start is closed
+// by the job, as soon as no request can still be creating it.
+func wantRefusedLinkClosed(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, stub *stubAllPayServer, ref string) {
+	t.Helper()
+	if rep := cancelLinks(t, pool, org, stub); rep != (allpaylinkcancel.Report{}) {
+		t.Fatalf("closed while the request may still run: %+v", rep)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE payment_intents SET created_at = now() - interval '3 minutes' WHERE provider_payment_id = $1`, ref); err != nil {
+		t.Fatal(err)
+	}
+	if rep := cancelLinks(t, pool, org, stub); rep.Closed != 1 {
+		t.Fatalf("report %+v; want the page closed", rep)
+	}
+	wantLink(t, pool, ref, "cancelled", 1)
+}
+
+// The integration was left in test mode: the buyer never gets its page, the
+// places go back at once, and the page AllPay made is closed.
 func TestAllPay_LiveConfigInTestModeOpensNoPage(t *testing.T) {
 	pool := integrationPool(t)
 	f, stub, srv, done := liveAllPay(t, pool, "altp")
@@ -289,10 +329,74 @@ func TestAllPay_LiveConfigInTestModeOpensNoPage(t *testing.T) {
 		strings.Contains(string(body), "allpay.test") {
 		t.Fatalf("checkout/start = %d %s; want 503 without the page", code, body)
 	}
-	var page *string
-	if err := pool.QueryRow(t.Context(), `SELECT hosted_checkout_url FROM payment_intents WHERE org_id = $1`, f.orgID).Scan(&page); err != nil || page != nil {
-		t.Errorf("stored page = %v, %v; want none", page, err)
+	if held := heldOf(t, t.Context(), pool, f.sessionID); held != 0 {
+		t.Errorf("held = %d; a refused payment start must not keep places", held)
 	}
+	_, ref := wantRefusedStart(t, pool, f.orgID)
+	wantRefusedLinkClosed(t, pool, f.orgID, stub, ref)
+}
+
+// An error 28 is as final as test mode. A lost answer and another AllPay error
+// are not: the page may exist, the places stay held.
+func TestAllPay_OnlyADefinitiveRefusalFreesThePlaces(t *testing.T) {
+	for name, c := range map[string]struct {
+		broken func(*stubAllPayServer)
+		held   bool
+	}{
+		"order id already cancelled (28)": {func(s *stubAllPayServer) { s.createError = allpay.ErrCodeOrderCancelled }, false},
+		"another error":                   {func(s *stubAllPayServer) { s.createError = allpay.ErrCodeInvalidParam }, true},
+		"the answer is lost":              {func(s *stubAllPayServer) { s.loseCreateAnswers = 1 }, true},
+		"http 500":                        {func(s *stubAllPayServer) { s.down = true }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := integrationPool(t)
+			f, stub, srv, done := liveAllPay(t, pool, "aldr")
+			defer done()
+			stub.set(c.broken)
+			if code, body := f.startCheckout(t, srv, hostedTicketsBaseURL+"/live"); code != http.StatusServiceUnavailable {
+				t.Fatalf("checkout/start = %d %s", code, body)
+			}
+			if held := heldOf(t, t.Context(), pool, f.sessionID); (held > 0) != c.held {
+				t.Errorf("held = %d; want places held: %v", held, c.held)
+			}
+			if !c.held {
+				wantRefusedStart(t, pool, f.orgID)
+				return
+			}
+			var state, order string
+			if err := pool.QueryRow(t.Context(), `SELECT cs.state, o.status FROM checkout_sessions cs JOIN orders o ON o.checkout_session_id = cs.id
+				WHERE cs.org_id = $1`, f.orgID).Scan(&state, &order); err != nil || state != "pricing_confirmed" || order != "pending_payment" {
+				t.Errorf("checkout %s, order %s, %v; want both open", state, order, err)
+			}
+		})
+	}
+}
+
+// Tickets and goods in one cart: the goods go back on sale with the places,
+// although the recorded payment is still open.
+func TestAllPay_RefusedSharedCartFreesTheGoodsToo(t *testing.T) {
+	pool := integrationPool(t)
+	f, variant, _ := newCheckoutShopItemsFixture(t, pool)
+	shopCartExec(t, pool, `UPDATE payment_provider_configs SET mode = 'live' WHERE id = $1`, f.configID)
+	stub := newStubAllPayServer(t, f)
+	stub.set(func(s *stubAllPayServer) { s.testMode = "1" })
+	srv := allpayServer(t, pool, stub)
+	body := f.gaCart(1, "", "")
+	body["shop_items"] = []any{checkoutShopItem(f.sessionID, variant, 1)}
+	body["age_confirmed"] = true
+	body["buyer"] = map[string]any{"email": f.buyerMail, "name": "Cart Buyer", "phone": f.buyerPhone}
+	body["consent"] = map[string]any{"accepted": true}
+	body["return_url"] = hostedTicketsBaseURL + "/embed"
+	if code, raw := f.postJSON(t, srv, f.feedToken, "/checkout/start", body); code != http.StatusServiceUnavailable {
+		t.Fatalf("checkout start = %d %s; want 503", code, raw)
+	}
+	if held := heldOf(t, t.Context(), pool, f.sessionID); held != 0 {
+		t.Errorf("held = %d", held)
+	}
+	checkout, ref := wantRefusedStart(t, pool, f.orgID)
+	assertLinkedShopHold(t, pool, checkout, shop.StatusCancelled, 1)
+	assertLinkedAvailable(t, gen.New(pool), f, variant, 4)
+	wantRefusedLinkClosed(t, pool, f.orgID, stub, ref)
 }
 
 // The switch was turned on after the page was made, and a test card paid: the

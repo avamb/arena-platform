@@ -14,6 +14,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -364,7 +365,10 @@ func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf 
 	}
 	res, err := h.o.Payments.StartHostedCheckout(ctx, req)
 	if err != nil {
-		if recorded.ID == uuid.Nil {
+		// An attempt recorded before the call may have a page the buyer can
+		// still pay on, unless the provider itself refused for good.
+		var refused *payments.HostedCheckoutRefusedError
+		if recorded.ID == uuid.Nil || errors.As(err, &refused) {
 			h.abandon(r, o.ID, o.OrgID, err)
 		}
 		if pse, typed := hfeed.AsPaymentStartError(err); typed {

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -136,7 +137,8 @@ func TestAllPayAttempts_DeclinesThenPaid(t *testing.T) {
 	// Another reason is another attempt.
 	post(f.attemptWebhook(t, orderID, 0, pi.Amount, map[string]any{
 		"error": "Card is expired", "decline_code": json.Number("21004"), "decline_reason": "Card is expired"}))
-	if rows = listAttempts(t, ctx, q, pi.ID); len(rows) != 2 || deref(rows[1].DeclineCode) != "21004" {
+	if rows = listAttempts(t, ctx, q, pi.ID); len(rows) != 2 ||
+		!slices.ContainsFunc(rows, func(r gen.PaymentAttemptOutcomeRow) bool { return deref(r.DeclineCode) == "21004" }) {
 		t.Fatalf("after another reason: %+v; want two rows", rows)
 	}
 	assertDeclineMovedNothing(t, ctx, pool, pi)
@@ -157,14 +159,21 @@ func TestAllPayAttempts_DeclinesThenPaid(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("attempts = %+v; want two declined and one paid", rows)
 	}
-	if p := rows[2]; p.Outcome != "paid" || p.Source != "webhook" || deref(p.Method) != "bit" || deref(p.CardLast4) != "3431" ||
+	// Found by its outcome: the list is in the database clock's order, which may
+	// step back between two webhooks.
+	paidAt := slices.IndexFunc(rows, func(r gen.PaymentAttemptOutcomeRow) bool { return r.Outcome == "paid" })
+	if paidAt < 0 {
+		t.Fatalf("attempts = %+v; want a paid one", rows)
+	}
+	if p := rows[paidAt]; p.Outcome != "paid" || p.Source != "webhook" || deref(p.Method) != "bit" || deref(p.CardLast4) != "3431" ||
 		p.DeclineCode != nil || p.DeclineReason != nil || p.SeenCount != 2 {
 		t.Fatalf("paid row = %+v", p)
 	}
 
-	// No buyer data and no full mask or expiry in any column.
+	// No buyer data and no full mask or expiry in any column. Generated ids,
+	// hashes and timestamps are left out: they may contain any digits.
 	var dump string
-	if err := pool.QueryRow(ctx, `SELECT string_agg(to_jsonb(p)::text, ' ') FROM payment_attempt_outcomes p WHERE payment_intent_id = $1`, pi.ID).Scan(&dump); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT string_agg((to_jsonb(p) - '{id,payment_intent_id,org_id,dedup_key,first_seen_at,last_seen_at}'::text[])::text, ' ') FROM payment_attempt_outcomes p WHERE payment_intent_id = $1`, pi.ID).Scan(&dump); err != nil {
 		t.Fatal(err)
 	}
 	for _, secret := range []string{f.buyerMail, "Buyer Surname", f.buyerPhone, "123456789", "455743", "0829"} {

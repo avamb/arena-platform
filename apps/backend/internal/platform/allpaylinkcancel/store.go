@@ -55,15 +55,15 @@ const overSQL = `pi.provider = 'allpay'
 // organization never fills a pass.
 func (s *PGStore) Due(ctx context.Context, limit, perOrg int) ([]Link, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, org_id, provider_payment_id, attempts FROM (
+		SELECT id, org_id, provider_payment_id, checkout_session_id IS NULL, attempts FROM (
 			SELECT l.*, row_number() OVER (PARTITION BY org_id ORDER BY due_at, id) AS turn FROM (
-				SELECT pi.id, pi.org_id, pi.provider_payment_id, 0 AS attempts, pi.created_at AS due_at
+				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, 0 AS attempts, pi.created_at AS due_at
 				FROM payment_intents pi
 				WHERE pi.created_at > now() - interval '24 hours'
 				  AND NOT EXISTS (SELECT 1 FROM payment_link_cancellations k WHERE k.payment_intent_id = pi.id)
 				  AND `+overSQL+`
 				UNION ALL
-				SELECT pi.id, pi.org_id, pi.provider_payment_id, k.attempts, k.next_attempt_at
+				SELECT pi.id, pi.org_id, pi.provider_payment_id, pi.checkout_session_id, k.attempts, k.next_attempt_at
 				FROM payment_link_cancellations k JOIN payment_intents pi ON pi.id = k.payment_intent_id
 				WHERE k.outcome = 'pending' AND k.next_attempt_at <= now()
 				  AND `+overSQL+`
@@ -74,7 +74,7 @@ func (s *PGStore) Due(ctx context.Context, limit, perOrg int) ([]Link, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Link, error) {
 		var l Link
-		err := row.Scan(&l.PaymentID, &l.OrgID, &l.OrderRef, &l.Attempts)
+		err := row.Scan(&l.PaymentID, &l.OrgID, &l.OrderRef, &l.ShopOnly, &l.Attempts)
 		return l, err
 	})
 }

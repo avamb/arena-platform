@@ -35,6 +35,10 @@ type stubAllPay struct {
 	methods map[string]int
 	nextID  int64
 	server  *httptest.Server
+	// testMode is the test_mode checkkeys answers; refuse makes every answer
+	// "Login incorrect".
+	testMode int
+	refuse   bool
 }
 
 const (
@@ -60,6 +64,15 @@ func newStub(t *testing.T) *stubAllPay {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.methods[r.URL.Query().Get("show")]++
+		w.Header().Set("Content-Type", "application/json")
+		if s.refuse {
+			_, _ = w.Write([]byte(`{"error_code":5,"error_msg":"Login incorrect"}`))
+			return
+		}
+		if r.URL.Query().Get("show") == "checkkeys" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"last_paid_order_id": "-1", "test_mode": s.testMode})
+			return
+		}
 		list := []any{}
 		for _, row := range s.rows[body.Login] {
 			day := allpay.IsraelDay(time.Unix(row["ts"].(int64), 0)).Format("2006-01-02")
@@ -67,7 +80,6 @@ func newStub(t *testing.T) *stubAllPay {
 				list = append(list, row)
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"date_from": body.DateFrom, "date_to": body.DateTo,
 			"total_n": len(list), "page": 1, "next_page": 0, "transactions": list})
 	}))
@@ -110,6 +122,18 @@ func (n *notifier) SendConfirmed(_ context.Context, text string) error {
 	}
 	n.sent = append(n.sent, text)
 	return nil
+}
+
+// with lists the messages that contain text.
+func (n *notifier) with(text string) (out []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, m := range n.sent {
+		if strings.Contains(m, text) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // about lists the messages that name a transaction.
@@ -181,7 +205,7 @@ func (f *fixture) exec(sql string, args ...any) {
 func (f *fixture) cleanup() {
 	ctx := context.Background()
 	for _, sql := range []string{
-		`DELETE FROM ops_alerts WHERE fingerprint LIKE 'allpay_reconcile:' || $1::uuid::text || ':%'`,
+		`DELETE FROM ops_alerts WHERE fingerprint LIKE 'allpay\_%:' || $1::uuid::text || ':%'`,
 		`DELETE FROM payment_disputes WHERE org_id = $1`,
 		`UPDATE tickets SET refund_id = NULL WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`,
 		`DELETE FROM refunds WHERE org_id = $1`,
@@ -260,6 +284,9 @@ func (f *fixture) reconciler() *allpayreconcile.Reconciler {
 		Alerts: allpayreconcile.EngineAlerts{Engine: &opswatchdog.AlertEngine{
 			Store: opswatchdog.NewPGAlertStore(f.pool), Notifier: f.chat, Clock: clock.New(),
 			RenotifyInterval: allpayreconcile.AlertRenotify, Logger: slog.New(slog.DiscardHandler)}},
+		Standing: &opswatchdog.AlertEngine{
+			Store: opswatchdog.NewPGAlertStore(f.pool), Notifier: f.chat, Clock: clock.New(),
+			RenotifyInterval: allpayreconcile.StandingRenotify, Logger: slog.New(slog.DiscardHandler)},
 		Logger: slog.New(slog.DiscardHandler),
 	})
 }
@@ -386,10 +413,16 @@ func TestReconcile_WholePass(t *testing.T) {
 	txTheirs := stub.add(f.login, "payment", theirs.ref, 10000, hour, nil)
 	txSite := stub.add(f.login, "refund", "WC-1042 "+buyerEmail, -700, hour, nil)
 	txNoOrder := stub.add(f.login, "payment", "", 700, hour, nil)
+	// Rows of the other site that cannot be read do not stop arena's.
+	stub.add(f.login, "payment", "WC-1043", 700, hour, map[string]any{"amount": "seven"})
+	stub.add(f.login, "payment", theirs.ref, 700, hour, map[string]any{"currency_payment": "shekel"})
+	// A field arena neither stores nor compares cannot be read.
+	stub.add(f.login, "payment", external.ref, 10000, 60*hour, map[string]any{"order_amount": "ten", "refunded": "x",
+		"currency_display": "shekel", "currency_course": "x", "parent_transaction_id": "x"})
 
 	before, theirsBefore := f.books(), foreign.books()
 	rep := f.run()
-	if rep.Foreign != 3 || rep.Stored != 15 || rep.Pending != 3 || rep.Found != 9 || rep.Alerted != 9 || rep.Requests != 1 {
+	if rep.Foreign != 3 || rep.Stored != 16 || rep.Unreadable != 2 || rep.Pending != 3 || rep.Found != 8 || rep.Alerted != 8 || rep.Requests != 1 {
 		t.Errorf("report %+v", rep)
 	}
 	check := func(pass string) {
@@ -402,7 +435,7 @@ func TestReconcile_WholePass(t *testing.T) {
 		f.want(txDashSwept, "unexplained", "refund_made_in_dashboard", 1)
 		f.want(txRefused, "unexplained", "refund_made_in_dashboard", 1)
 		f.want(txOpenParked, "pending", "arena_refund_unsettled", 0)
-		f.want(txCbKnown, "chargeback", "dispute_recorded", 1)
+		f.want(txCbKnown, "ok", "dispute_recorded", 0) // dispute.watch tells the operator
 		f.want(txCbLost, "chargeback", "no_dispute_in_arena", 1)
 		f.want(txRevert, "chargeback", "no_dispute_in_arena", 1)
 		f.want(txUnpaid, "unexplained", "not_paid_in_arena", 1)
@@ -430,7 +463,6 @@ func TestReconcile_WholePass(t *testing.T) {
 	for tx, want := range map[string][]string{
 		txDash:      {"Refund made in the AllPay dashboard", "recorded_in_arena: no", "amount: -25.00 ILS", "arena_order: " + strconv.FormatInt(dash.number, 10)},
 		txDashSwept: {"recorded_in_arena: yes"},
-		txCbKnown:   {"AllPay chargeback", "dispute_in_arena: yes"},
 		txCbLost:    {"dispute_in_arena: no, the chargeback webhook did not arrive"},
 		txRevert:    {"AllPay chargeback reversed"},
 		txUnpaid:    {"Paid at AllPay, not paid in arena", "arena_payment: created, 100.00 ILS", unpaid.ref},
@@ -472,8 +504,8 @@ func TestReconcile_WholePass(t *testing.T) {
 
 	stub.mu.Lock()
 	defer stub.mu.Unlock()
-	if len(stub.methods) != 1 || stub.methods["gettransactions"] == 0 {
-		t.Errorf("AllPay was asked for %v; only gettransactions is allowed", stub.methods)
+	if len(stub.methods) != 2 || stub.methods["gettransactions"] != 3 || stub.methods["checkkeys"] != 3 {
+		t.Errorf("AllPay was asked for %v; only gettransactions and one checkkeys a pass are allowed", stub.methods)
 	}
 }
 
@@ -495,6 +527,105 @@ func TestReconcile_UndeliveredAlertIsSentAgainOnce(t *testing.T) {
 	}
 	for _, tx := range []string{first, second} {
 		f.want(tx, "unexplained", "refund_made_in_dashboard", 1)
+	}
+}
+
+// A row of arena's own payment whose amount cannot be read: the window stays
+// open and nothing is stored in its place.
+func TestReconcile_UnreadableOwnAmountStopsTheWindow(t *testing.T) {
+	f := newFixture(t, testPool(t), newStub(t))
+	s := f.sale("succeeded")
+	tx := f.stub.add(f.login, "refund", s.ref, -100, time.Hour, map[string]any{"amount": "-1 shekel"})
+	rep, err := f.reconciler().Run(t.Context())
+	if err != nil || rep.Failed != 1 || rep.Stored != 0 {
+		t.Fatalf("report %+v, %v", rep, err)
+	}
+	f.want(tx, "", "", 0)
+	var lastErr string
+	var complete bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT last_error, completed_at IS NOT NULL FROM provider_transaction_cursors WHERE config_id = $1`,
+		f.cfg).Scan(&lastErr, &complete); err != nil || complete || !strings.Contains(lastErr, tx) || strings.Contains(lastErr, "shekel") {
+		t.Errorf("complete %v, last error %q, %v", complete, lastErr, err)
+	}
+}
+
+// A configuration filed as test: its movements are stored with their finding,
+// nobody is told, and they are not judged for ever.
+func TestReconcile_TestConfigurationIsSilent(t *testing.T) {
+	f := newFixture(t, testPool(t), newStub(t))
+	f.exec(`UPDATE payment_provider_configs SET mode = 'test' WHERE id = $1`, f.cfg)
+	f.stub.testMode = 1
+	paid := f.sale("succeeded")
+	f.stub.add(f.login, "payment", paid.ref, 10000, time.Hour, map[string]any{"test_mode": 1})
+	refund := f.stub.add(f.login, "refund", paid.ref, -100, time.Hour, map[string]any{"test_mode": 1})
+	lost := f.stub.add(f.login, "chargeback", paid.ref, -10000, time.Hour, nil)
+	f.run()
+	f.want(refund, "unexplained", "refund_made_in_dashboard", 0)
+	f.want(lost, "chargeback", "no_dispute_in_arena", 0)
+	if len(f.chat.sent) != 0 {
+		t.Errorf("messages %q", f.chat.sent)
+	}
+	if ids, err := allpayreconcile.NewPGStore(f.pool).OpenPayments(t.Context(), f.cfg, uuid.Nil, 10); err != nil || len(ids) != 0 {
+		t.Errorf("still judged every pass: %v, %v", ids, err)
+	}
+}
+
+// The live login is in test mode: one message however many passes, and one
+// more when it is over.
+func TestReconcile_LiveLoginInTestMode(t *testing.T) {
+	f := newFixture(t, testPool(t), newStub(t))
+	f.stub.testMode = 1
+	f.run()
+	f.run()
+	const title = "Live AllPay configuration is in test mode, sales are blocked"
+	if got := f.chat.with(title); len(got) != 1 || !strings.Contains(got[0], f.cfg.String()) || !strings.Contains(got[0], f.org.String()) {
+		t.Fatalf("messages %q", f.chat.sent)
+	}
+	f.exec(`UPDATE ops_alerts SET last_notified_at = now() - interval '25 hours' WHERE fingerprint LIKE '%' || $1::uuid::text`, f.cfg)
+	f.run() // a day later it is still so
+	if got := f.chat.with(title); len(got) != 2 {
+		t.Errorf("after a day: %q", f.chat.sent)
+	}
+	f.stub.testMode = 0
+	f.run()
+	f.run()
+	if len(f.chat.sent) != 3 || !strings.Contains(f.chat.sent[2], "resolved") {
+		t.Errorf("messages %q", f.chat.sent)
+	}
+}
+
+// Refused credentials: after a day without a complete window one message with
+// the reason, and one when the reading works again.
+func TestReconcile_StalledConfiguration(t *testing.T) {
+	f := newFixture(t, testPool(t), newStub(t))
+	pass := func() {
+		t.Helper()
+		if _, err := f.reconciler().Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.stub.refuse = true
+	pass()
+	if len(f.chat.sent) != 0 {
+		t.Fatalf("told on the first failure: %q", f.chat.sent)
+	}
+	f.exec(`UPDATE provider_transaction_cursors SET first_run_at = now() - interval '25 hours' WHERE config_id = $1`, f.cfg)
+	pass()
+	pass()
+	if len(f.chat.sent) != 1 || !strings.Contains(f.chat.sent[0], "not read for more than a day") ||
+		!strings.Contains(f.chat.sent[0], "Login incorrect") || !strings.Contains(f.chat.sent[0], f.cfg.String()) {
+		t.Fatalf("messages %q", f.chat.sent)
+	}
+	f.stub.refuse = false
+	pass()
+	pass()
+	if len(f.chat.sent) != 2 || !strings.Contains(f.chat.sent[1], "resolved") {
+		t.Errorf("messages %q", f.chat.sent)
+	}
+	var fresh bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT completed_at > now() - interval '1 minute' AND first_run_at < now() - interval '1 day'
+		FROM provider_transaction_cursors WHERE config_id = $1`, f.cfg).Scan(&fresh); err != nil || !fresh {
+		t.Errorf("completed now, first read a day ago: %v, %v", fresh, err)
 	}
 }
 
@@ -538,14 +669,14 @@ func TestStore_ConfigsAndCursor(t *testing.T) {
 	}
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 	want := allpayreconcile.Cursor{SyncedThrough: day(10), WindowFrom: day(7), WindowTo: day(20), NextPage: 4, WindowRows: 300}
-	if err := store.SaveCursor(ctx, f.cfg, want, time.Now(), strings.Repeat("e", 480)); err != nil {
+	if err := store.SaveCursor(ctx, f.cfg, want, time.Now(), false, strings.Repeat("e", 480)); err != nil {
 		t.Fatal(err)
 	}
 	list, err := store.Configs(ctx)
 	if err != nil || len(list) != 1 || list[0].Cursor != want {
 		t.Errorf("cursor %+v, want %+v (%v)", list, want, err)
 	}
-	if err := store.SaveCursor(ctx, f.cfg, allpayreconcile.Cursor{}, time.Now(), ""); err != nil {
+	if err := store.SaveCursor(ctx, f.cfg, allpayreconcile.Cursor{}, time.Now(), true, ""); err != nil {
 		t.Errorf("an empty cursor: %v", err)
 	}
 }
