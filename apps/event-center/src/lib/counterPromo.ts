@@ -9,12 +9,15 @@ import { wallToInstant } from "@/lib/saleTimes";
 
 export const MAX_CONDITIONS = 1000;
 export const MAX_NAME = 200;
+export const MAX_URL = 500;
 /** The largest upload the API takes. */
 export const MAX_UPLOAD_BYTES = 1024 * 1024;
 
 export interface CounterPromoDraft {
   name: string;
   partner: string;
+  /** The partner's site, "" for none. */
+  partnerUrl: string;
   conditions: string;
   /** "YYYY-MM-DDTHH:MM" on the shop's wall clock, "" for none. */
   from: string;
@@ -22,18 +25,25 @@ export interface CounterPromoDraft {
   excluded: string[];
 }
 
-export const emptyCounterDraft = (): CounterPromoDraft => ({ name: "", partner: "", conditions: "", from: "", until: "", excluded: [] });
+export const emptyCounterDraft = (): CounterPromoDraft => ({ name: "", partner: "", partnerUrl: "", conditions: "", from: "", until: "", excluded: [] });
 
 export const counterDraftOf = (p: ShopCounterPromo, zone: string): CounterPromoDraft => ({
   name: p.name,
   partner: p.partner_name,
+  partnerUrl: p.partner_url ?? "",
   conditions: p.conditions_text,
   from: saleWall(p.valid_from, zone),
   until: saleWall(p.valid_until, zone),
   excluded: [...p.excluded_batch_ids],
 });
 
-export type CounterProblem = "nameError" | "partnerError" | "conditionsError" | "dateError";
+export type CounterProblem = "nameError" | "partnerError" | "partnerUrlError" | "conditionsError" | "dateError";
+
+/** Only a first check (the server decides): empty, or an http(s):// link of at most 500 characters. */
+export function validPartnerUrl(value: string): boolean {
+  const url = value.trim();
+  return url === "" || (/^https?:\/\/\S+$/i.test(url) && url.length <= MAX_URL);
+}
 
 function instant(value: string, zone: string): string | null | undefined {
   if (value === "") return undefined;
@@ -48,6 +58,7 @@ function check(draft: CounterPromoDraft, zone: string): { problem: CounterProble
   const partner = draft.partner.trim();
   if (!name || name.length > MAX_NAME) return { problem: "nameError" };
   if (!partner || partner.length > MAX_NAME) return { problem: "partnerError" };
+  if (!validPartnerUrl(draft.partnerUrl)) return { problem: "partnerUrlError" };
   if (draft.conditions.length > MAX_CONDITIONS) return { problem: "conditionsError" };
   const from = instant(draft.from, zone);
   const until = instant(draft.until, zone);
@@ -61,6 +72,7 @@ export function counterCreateRequest(draft: CounterPromoDraft, zone: string): Bu
   const checked = check(draft, zone);
   if ("problem" in checked) return { problem: checked.problem };
   const body: ShopCounterPromoCreate = { name: draft.name.trim(), partner_name: draft.partner.trim(), conditions_text: draft.conditions.trim() };
+  if (draft.partnerUrl.trim()) body.partner_url = draft.partnerUrl.trim();
   if (checked.from !== undefined) body.valid_from = checked.from;
   if (checked.until !== undefined) body.valid_until = checked.until;
   if (draft.excluded.length > 0) body.excluded_batch_ids = draft.excluded;
@@ -75,6 +87,7 @@ export function counterPatchRequest(draft: CounterPromoDraft, zone: string): Bui
     body: {
       name: draft.name.trim(),
       partner_name: draft.partner.trim(),
+      partner_url: draft.partnerUrl.trim() || null,
       conditions_text: draft.conditions.trim(),
       valid_from: checked.from ?? null,
       valid_until: checked.until ?? null,

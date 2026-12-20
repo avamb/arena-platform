@@ -61,6 +61,8 @@ export interface ShopSettings {
 /** A counter promo as the storefront shows it. */
 export interface CounterPromo {
   partner_name: string;
+  /** The partner's site (absolute http or https link), or null. */
+  partner_url?: string | null;
   /** The organizer's words, plain text. */
   conditions: string;
   /** End of the partner's codes (ISO date-time), or null. */
@@ -296,7 +298,7 @@ interface WireSettings {
   referral_friend_discount_pct?: number;
   promo_codes_active?: boolean;
   white_label?: boolean;
-  counter_promo?: { partner_name?: string; conditions?: string; valid_until?: string | null } | null;
+  counter_promo?: { partner_name?: string; partner_url?: string | null; conditions?: string; valid_until?: string | null } | null;
 }
 interface WireCatalog {
   server_now?: string;
@@ -489,6 +491,7 @@ export function normalizeCatalog(c: WireCatalog, receivedAt?: number): ShopData 
       counter_promo: s.counter_promo && typeof s.counter_promo === 'object'
         ? {
             partner_name: String(s.counter_promo.partner_name ?? ''),
+            partner_url: typeof s.counter_promo.partner_url === 'string' && s.counter_promo.partner_url ? s.counter_promo.partner_url : null,
             conditions: String(s.counter_promo.conditions ?? ''),
             valid_until: s.counter_promo.valid_until || null,
           }

@@ -35001,7 +35001,7 @@ components:
     ShopCounterPromo:
       type: object
       description: A counter promo of the shop (spec 74 part 2) with its code counts. A partner's codes are uploaded into it; every buyer who pays a shop order without a code of an excluded batch gets one free code in the order letter while the promo is active and inside its validity.
-      required: [id, name, partner_name, conditions_text, valid_from, valid_until, status, effective_status, excluded_batch_ids, code_count, issued_count, free_count, created_at, updated_at]
+      required: [id, name, partner_name, partner_url, conditions_text, valid_from, valid_until, status, effective_status, excluded_batch_ids, code_count, issued_count, free_count, created_at, updated_at]
       properties:
         id:
           type: string
@@ -35013,6 +35013,9 @@ components:
         partner_name:
           type: string
           description: Partner name the buyer sees in the letter and on the storefront.
+        partner_url:
+          type: [string, "null"]
+          description: The partner's site, an absolute http or https link; the letter and the storefront show the partner as a link to it. Null when none is set.
         conditions_text:
           type: string
           description: Conditions in the organizer's own words (up to 1000 characters); the buyer sees them.
@@ -35086,6 +35089,10 @@ components:
           type: string
           maxLength: 200
           description: Partner name the buyer sees, 1 to 200 characters.
+        partner_url:
+          type: [string, "null"]
+          maxLength: 500
+          description: The partner's site, an absolute http or https link without user info, up to 500 characters. Null or an empty string means no link. Any other value is refused with 422 `counter_promo.invalid_partner_url`.
         conditions_text:
           type: string
           maxLength: 1000
@@ -35109,7 +35116,7 @@ components:
 
     ShopCounterPromoPatch:
       type: object
-      description: A change of a counter promo; an absent key keeps the value, null clears `valid_from` or `valid_until`. An ended promo cannot change.
+      description: A change of a counter promo; an absent key keeps the value, null clears `valid_from`, `valid_until` or `partner_url`. An ended promo cannot change.
       properties:
         name:
           type: string
@@ -35119,6 +35126,10 @@ components:
           type: string
           maxLength: 200
           description: Partner name the buyer sees.
+        partner_url:
+          type: [string, "null"]
+          maxLength: 500
+          description: The partner's site, an absolute http or https link. An absent key keeps it, null or an empty string clears it. Any other invalid value is refused with 422 `counter_promo.invalid_partner_url`.
         conditions_text:
           type: string
           maxLength: 1000
@@ -35236,11 +35247,14 @@ components:
     ShopPublicCounterPromo:
       type: object
       description: The shop's running counter promo as the storefront shows it.
-      required: [partner_name, conditions, valid_until]
+      required: [partner_name, partner_url, conditions, valid_until]
       properties:
         partner_name:
           type: string
           description: Partner whose code the buyer gets in the order letter.
+        partner_url:
+          type: [string, "null"]
+          description: The partner's site (absolute http or https link) the storefront links the partner name to, or null.
         conditions:
           type: string
           description: Conditions in the organizer's words.

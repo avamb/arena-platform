@@ -70,6 +70,35 @@ describe('counter promo window', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(b);
   });
+  it('prints no doubled full stops after the partner name and the date', () => {
+    document.body.innerHTML = '<button id="b"></button>';
+    openCounterPromo(document.getElementById('b') as HTMLElement, { ...promo, partner_name: 'Test Partner.' });
+    const text = document.querySelector('[role="dialog"]')?.textContent ?? '';
+    expect(text).toContain('Партнёр: Test Partner.');
+    expect(text).toContain('Действует до 31 марта 2027 г.');
+    expect(text).not.toContain('..');
+  });
+  it('shows the partner as a safe link only when the promo has a site', () => {
+    document.body.innerHTML = '<button id="b"></button>';
+    const b = document.getElementById('b') as HTMLElement;
+    openCounterPromo(b, promo);
+    expect(document.querySelector('[role="dialog"] a')).toBeNull();
+    closeCounterPromo();
+    openCounterPromo(b, { ...promo, partner_url: 'https://partner.example/a?x=1&y="2"' });
+    const a = document.querySelector('[role="dialog"] a') as HTMLAnchorElement;
+    expect(a.getAttribute('href')).toBe('https://partner.example/a?x=1&y="2"');
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(a.textContent).toBe('Концертный зал');
+    closeCounterPromo();
+    openCounterPromo(b, { ...promo, partner_url: 'javascript:alert(1)' });
+    expect(document.querySelector('[role="dialog"] a')).toBeNull();
+  });
+  it('normalizes partner_url from the settings answer', () => {
+    expect(ctx({ ...promo, partner_url: 'https://partner.example' }).shop.settings.counter_promo?.partner_url).toBe('https://partner.example');
+    expect(ctx({ ...promo, partner_url: '' }).shop.settings.counter_promo?.partner_url).toBeNull();
+    expect(ctx(promo).shop.settings.counter_promo?.partner_url).toBeNull();
+  });
   it('omits the date when valid_until is null', () => {
     document.body.innerHTML = '<button id="b"></button>';
     openCounterPromo(document.getElementById('b') as HTMLElement, { ...promo, valid_until: null });

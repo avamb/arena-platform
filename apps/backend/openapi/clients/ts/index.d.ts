@@ -47247,6 +47247,8 @@ export interface components {
             name: string;
             /** @description Partner name the buyer sees in the letter and on the storefront. */
             partner_name: string;
+            /** @description The partner's site, an absolute http or https link; the letter and the storefront show the partner as a link to it. Null when none is set. */
+            partner_url: string | null;
             /** @description Conditions in the organizer's own words (up to 1000 characters); the buyer sees them. */
             conditions_text: string;
             /**
@@ -47307,6 +47309,8 @@ export interface components {
             name: string;
             /** @description Partner name the buyer sees, 1 to 200 characters. */
             partner_name: string;
+            /** @description The partner's site, an absolute http or https link without user info, up to 500 characters. Null or an empty string means no link. Any other value is refused with 422 `counter_promo.invalid_partner_url`. */
+            partner_url?: string | null;
             /** @description Conditions in the organizer's own words, up to 1000 characters; the buyer sees them. */
             conditions_text?: string;
             /**
@@ -47322,12 +47326,14 @@ export interface components {
             /** @description Batches of this shop whose buyers get no counter code. */
             excluded_batch_ids?: string[];
         };
-        /** @description A change of a counter promo; an absent key keeps the value, null clears `valid_from` or `valid_until`. An ended promo cannot change. */
+        /** @description A change of a counter promo; an absent key keeps the value, null clears `valid_from`, `valid_until` or `partner_url`. An ended promo cannot change. */
         ShopCounterPromoPatch: {
             /** @description Name for the organizer. */
             name?: string;
             /** @description Partner name the buyer sees. */
             partner_name?: string;
+            /** @description The partner's site, an absolute http or https link. An absent key keeps it, null or an empty string clears it. Any other invalid value is refused with 422 `counter_promo.invalid_partner_url`. */
+            partner_url?: string | null;
             /** @description Conditions the buyer sees. */
             conditions_text?: string;
             /**
@@ -47404,6 +47410,8 @@ export interface components {
         ShopPublicCounterPromo: {
             /** @description Partner whose code the buyer gets in the order letter. */
             partner_name: string;
+            /** @description The partner's site (absolute http or https link) the storefront links the partner name to, or null. */
+            partner_url: string | null;
             /** @description Conditions in the organizer's words. */
             conditions: string;
             /**

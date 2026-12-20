@@ -43,6 +43,26 @@ func TestRender_ShopReceived_CounterPromoBlock(t *testing.T) {
 				t.Errorf("%s %s printed a date it was not given", loc, part)
 			}
 		}
+		// No partner link: no anchor to the partner and no visible link.
+		if strings.Contains(noEnd.HTMLBody, "partner.example") || strings.Contains(noEnd.TextBody, "partner.example") {
+			t.Errorf("%s: a partner link appeared without a PartnerURL", loc)
+		}
+		withURL := render(&ShopCounterPromo{PartnerName: "Jazz Club", Code: "GIFT-4821", PartnerURL: "https://partner.example/shop?a=1&b=2"})
+		if !strings.Contains(withURL.HTMLBody, `href="https://partner.example/shop?a=1&amp;b=2"`) ||
+			!strings.Contains(withURL.HTMLBody, `rel="noopener noreferrer"`) {
+			t.Errorf("%s: html lacks the escaped partner link", loc)
+		}
+		if n := strings.Count(withURL.HTMLBody, "partner.example"); n != 2 {
+			t.Errorf("%s: want the name link and the button, got %d links", loc, n)
+		}
+		if !strings.Contains(withURL.TextBody, "https://partner.example/shop?a=1&b=2") {
+			t.Errorf("%s: text lacks the partner link", loc)
+		}
+		// A hostile scheme never becomes a live href.
+		bad := render(&ShopCounterPromo{PartnerName: "Jazz Club", Code: "GIFT-4821", PartnerURL: "javascript:alert(1)"})
+		if strings.Contains(bad.HTMLBody, `href="javascript:`) {
+			t.Errorf("%s: javascript: href survived", loc)
+		}
 		// The validity line carries one more label than the no-end letter.
 		if len(full.HTMLBody) <= len(noEnd.HTMLBody) || len(full.TextBody) <= len(noEnd.TextBody) {
 			t.Errorf("%s: validity/conditions lines missing", loc)

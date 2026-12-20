@@ -15,12 +15,29 @@ export function counterPromoBadge(promo: CounterPromo | null | undefined): strin
   return `<div class="counter-promo"><button type="button" class="counter-promo-badge" data-counter-promo aria-haspopup="dialog">${esc(label)}</button></div>`;
 }
 
+/** A sentence part ends with its own full stop: a value that already ends with one (a name, "2027 г.") loses it. */
+const noDot = (s: string): string => s.trim().replace(/\.+$/, '');
+
+/** The partner's link, only when it is an absolute http(s) address. */
+function safeUrl(url: string | null | undefined): string {
+  return url && /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
+}
+
+/** The intro sentence; the partner is a link when the promo has a site. */
+function introHtml(promo: CounterPromo): string {
+  const [before, after = ''] = T.counterPromoIntro.split('{partner}');
+  const name = esc(noDot(promo.partner_name));
+  const url = safeUrl(promo.partner_url);
+  const partner = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name;
+  return `${esc(before)}${partner}${esc(after)}`;
+}
+
 function untilText(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return fill(T.counterPromoUntil, {
-    date: d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    date: noDot(d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })),
   });
 }
 
@@ -35,7 +52,7 @@ export function openCounterPromo(opener: HTMLElement, promo: CounterPromo | null
   overlay.innerHTML = `<div class="counter-promo-dialog" role="dialog" aria-modal="true" aria-labelledby="counter-promo-title" tabindex="-1">
     <button type="button" class="counter-promo-dialog__close" data-counter-promo-close aria-label="${esc(T.close)}">&times;</button>
     <h2 id="counter-promo-title" class="h3">${esc(T.counterPromoTitle)}</h2>
-    ${promo.partner_name ? `<p>${esc(fill(T.counterPromoIntro, { partner: promo.partner_name }))}</p>` : ''}
+    ${promo.partner_name ? `<p>${introHtml(promo)}</p>` : ''}
     ${promo.conditions ? `<p><strong>${esc(T.counterPromoConditionsTitle)}</strong></p><p class="counter-promo-dialog__conditions">${esc(promo.conditions)}</p>` : ''}
     ${until ? `<p>${esc(until)}</p>` : ''}
     <p>${esc(T.counterPromoLetter)}</p>

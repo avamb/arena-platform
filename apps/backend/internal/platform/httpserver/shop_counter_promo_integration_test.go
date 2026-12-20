@@ -190,11 +190,35 @@ func TestShopCounterPromo_RoutesRightsNormalizationAndCSV(t *testing.T) {
 		}
 	}
 
-	id := f.createCounterPromo(`{"name":"Concert friends","partner_name":"Jazz Club","conditions_text":"15% off tickets","valid_until":"2099-01-31T22:00:00Z"}`)
+	for _, badURL := range []string{"jazz.example", "javascript:alert(1)", "https://u:p@jazz.example", "ftp://jazz.example", "https://"} {
+		body := fmt.Sprintf(`{"name":"x","partner_name":"y","partner_url":%q}`, badURL)
+		if code, resp, _ := f.do(http.MethodPost, f.counterPath(""), f.ownerA, body); code != http.StatusUnprocessableEntity || shopErrCode(resp) != "counter_promo.invalid_partner_url" {
+			t.Fatalf("POST %s = %d %v; want 422 counter_promo.invalid_partner_url", body, code, resp)
+		}
+	}
+
+	id := f.createCounterPromo(`{"name":"Concert friends","partner_name":"Jazz Club","partner_url":" https://jazz.example/tickets ","conditions_text":"15% off tickets","valid_until":"2099-01-31T22:00:00Z"}`)
 	code, got, _ := f.do(http.MethodGet, f.counterPath("/"+id), f.ownerA, "")
-	if code != http.StatusOK || got["status"] != "draft" || got["code_count"] != float64(0) {
+	if code != http.StatusOK || got["status"] != "draft" || got["code_count"] != float64(0) || got["partner_url"] != "https://jazz.example/tickets" {
 		t.Fatalf("GET promo = %d %v", code, got)
 	}
+	// PATCH: an absent key keeps the link, a bad one is refused, null clears.
+	if p := f.patchCounterPromo(id, `{"name":"Concert friends 2"}`); p["partner_url"] != "https://jazz.example/tickets" {
+		t.Fatalf("an absent partner_url changed the link: %v", p)
+	}
+	if code, resp, _ := f.do(http.MethodPatch, f.counterPath("/"+id), f.ownerA, `{"partner_url":"not a url"}`); code != http.StatusUnprocessableEntity || shopErrCode(resp) != "counter_promo.invalid_partner_url" {
+		t.Fatalf("PATCH bad partner_url = %d %v; want 422", code, resp)
+	}
+	if p := f.patchCounterPromo(id, `{"partner_url":null}`); p["partner_url"] != nil {
+		t.Fatalf("null did not clear the link: %v", p)
+	}
+	if p := f.patchCounterPromo(id, `{"partner_url":"http://jazz.example"}`); p["partner_url"] != "http://jazz.example" {
+		t.Fatalf("PATCH did not set the link: %v", p)
+	}
+	if p := f.patchCounterPromo(id, `{"partner_url":""}`); p["partner_url"] != nil {
+		t.Fatalf("an empty string did not clear the link: %v", p)
+	}
+	f.patchCounterPromo(id, `{"partner_url":"https://jazz.example/tickets"}`)
 	// Another organization's id reads as missing.
 	if code, body, _ := f.do(http.MethodGet, f.orgPath(f.orgB, "/counter-promos/"+id), f.ownerB, ""); code != http.StatusNotFound || shopErrCode(body) != "shop.counter_promo_not_found" {
 		t.Fatalf("foreign GET = %d %v; want 404", code, body)
@@ -262,7 +286,7 @@ func TestShopCounterPromo_RoutesRightsNormalizationAndCSV(t *testing.T) {
 	}
 	f.patchCounterPromo(id, `{"status":"active"}`)
 	sf, ok := f.storefrontCounterPromo().(map[string]any)
-	if !ok || sf["partner_name"] != "Jazz Club" || sf["conditions"] != "15% off tickets" || sf["valid_until"] == nil {
+	if !ok || sf["partner_name"] != "Jazz Club" || sf["conditions"] != "15% off tickets" || sf["valid_until"] == nil || sf["partner_url"] != "https://jazz.example/tickets" {
 		t.Fatalf("storefront counter_promo = %v", f.storefrontCounterPromo())
 	}
 	other := f.createCounterPromo(`{"name":"Other","partner_name":"Theatre"}`)

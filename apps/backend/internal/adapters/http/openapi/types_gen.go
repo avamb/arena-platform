@@ -23873,6 +23873,9 @@ type ShopCounterPromo struct {
 	// PartnerName Partner name the buyer sees in the letter and on the storefront.
 	PartnerName string `json:"partner_name"`
 
+	// PartnerUrl The partner's site, an absolute http or https link; the letter and the storefront show the partner as a link to it. Null when none is set.
+	PartnerUrl *string `json:"partner_url"`
+
 	// Status Stored status, one of `draft`, `active`, `paused` or `ended`. At most one promo of a shop is active.
 	Status string `json:"status"`
 
@@ -23957,6 +23960,9 @@ type ShopCounterPromoCreate struct {
 	// PartnerName Partner name the buyer sees, 1 to 200 characters.
 	PartnerName string `json:"partner_name"`
 
+	// PartnerUrl The partner's site, an absolute http or https link without user info, up to 500 characters. Null or an empty string means no link. Any other value is refused with 422 `counter_promo.invalid_partner_url`.
+	PartnerUrl *string `json:"partner_url"`
+
 	// ValidFrom First instant codes are given out, or null.
 	ValidFrom *time.Time `json:"valid_from"`
 
@@ -23973,7 +23979,7 @@ type ShopCounterPromoList struct {
 	ServerNow time.Time `json:"server_now"`
 }
 
-// ShopCounterPromoPatch A change of a counter promo; an absent key keeps the value, null clears `valid_from` or `valid_until`. An ended promo cannot change.
+// ShopCounterPromoPatch A change of a counter promo; an absent key keeps the value, null clears `valid_from`, `valid_until` or `partner_url`. An ended promo cannot change.
 type ShopCounterPromoPatch struct {
 	// ConditionsText Conditions the buyer sees.
 	ConditionsText *string `json:"conditions_text,omitempty"`
@@ -23986,6 +23992,9 @@ type ShopCounterPromoPatch struct {
 
 	// PartnerName Partner name the buyer sees.
 	PartnerName *string `json:"partner_name,omitempty"`
+
+	// PartnerUrl The partner's site, an absolute http or https link. An absent key keeps it, null or an empty string clears it. Any other invalid value is refused with 422 `counter_promo.invalid_partner_url`.
+	PartnerUrl *string `json:"partner_url"`
 
 	// Status `active` (from draft or paused; 409 shop.counter_promo_active_exists when another promo is active), `paused` (from active), `ended` (final) or `draft` (only while still a draft). A promo may be active with no free code: letters then carry none.
 	Status *string `json:"status,omitempty"`
@@ -24676,6 +24685,9 @@ type ShopPublicCounterPromo struct {
 
 	// PartnerName Partner whose code the buyer gets in the order letter.
 	PartnerName string `json:"partner_name"`
+
+	// PartnerUrl The partner's site (absolute http or https link) the storefront links the partner name to, or null.
+	PartnerUrl *string `json:"partner_url"`
 
 	// ValidUntil End of the partner's codes, or null.
 	ValidUntil *time.Time `json:"valid_until"`
