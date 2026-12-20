@@ -9,6 +9,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
+	"github.com/google/uuid"
 )
 
 // HandleAds reads the selected ad account live with the connection token
@@ -34,68 +35,18 @@ func (h *Handler) HandleAds(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	ctx := r.Context()
-	conn, assets, err := metaconnect.Load(ctx, h.pool, orgID)
-	if errors.Is(err, metaconnect.ErrNotConnected) {
-		writeErr(w, r, http.StatusNotFound, "meta.not_connected", "the organization has no Meta connection")
+	acc, ok := h.openAdsAccess(w, r, orgID)
+	if !ok {
 		return
 	}
-	if err != nil {
-		h.unavailable(w, r)
-		return
-	}
-	sealed, _, err := metaconnect.SealedToken(ctx, h.pool, orgID)
-	if err != nil {
-		h.unavailable(w, r)
-		return
-	}
-	if conn.Status != metaconnect.StatusActive || sealed == "" {
-		writeErr(w, r, http.StatusConflict, "meta.not_active", "the Meta connection is not active, connect again")
-		return
-	}
-	hasAdsRead := false
-	for _, s := range conn.Scopes {
-		if s == "ads_read" {
-			hasAdsRead = true
-		}
-	}
-	if !hasAdsRead {
-		writeErr(w, r, http.StatusConflict, "meta.ads_read_missing", "the connection does not allow reading ads, connect again and allow ads_read")
-		return
-	}
-	var acct *metaconnect.Asset
-	for i := range assets {
-		if assets[i].Kind == metaconnect.KindAdAccount && assets[i].Selected && !assets[i].Hidden {
-			acct = &assets[i].Asset
-			break
-		}
-	}
-	if acct == nil {
-		writeErr(w, r, http.StatusNotFound, "meta.no_ad_account", "no Meta ad account is selected")
-		return
-	}
-	actID, err := metaconnect.NormalizeAdAccountID(acct.MetaID)
-	if err != nil {
-		writeErr(w, r, http.StatusNotFound, "meta.no_ad_account", "no Meta ad account is selected")
-		return
-	}
-	tok, err := metaconnect.OpenToken(h.box, orgID, sealed)
-	if err != nil {
-		h.logger.Error("metaconnect: stored token does not open for the ads report", "org_id", orgID.String())
-		h.unavailable(w, r)
-		return
-	}
+	tok, actID, acct := acc.token, acc.actID, acc.acct
 	now := h.now()
 	period := metaconnect.AdsPeriodFor(now, acct.Timezone, days)
 	gctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	data, err := h.graph.FetchAds(gctx, tok, actID, period.Since, period.Until)
 	if err != nil {
-		reason := metaconnect.ErrorCode(err)
-		h.logger.Warn("metaconnect: ads report failed", "org_id", orgID.String(), "reason", reason)
-		if metaconnect.IsTokenInvalid(err) {
-			h.markTokenInvalid(context.WithoutCancel(ctx), orgID, reason)
-		}
-		writeErr(w, r, http.StatusBadGateway, "meta.graph_error", "Meta did not show the ads, try again later")
+		h.adsGraphFailed(w, r, orgID, err)
 		return
 	}
 	acct.MetaID = actID
@@ -108,4 +59,81 @@ func (h *Handler) HandleAds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, metaconnect.Reconcile(rep, groups))
+}
+
+// adsAccess is what an ads route needs after the connection checks: the opened
+// token, the normalized ad account id and the selected ad account.
+type adsAccess struct {
+	token string
+	actID string
+	acct  *metaconnect.Asset
+}
+
+// openAdsAccess runs the checks both ads routes share (connection exists and is
+// active, ads_read granted, an ad account selected, token opens) and answers
+// the error itself; ok is false then.
+func (h *Handler) openAdsAccess(w http.ResponseWriter, r *http.Request, orgID uuid.UUID) (adsAccess, bool) {
+	ctx := r.Context()
+	conn, assets, err := metaconnect.Load(ctx, h.pool, orgID)
+	if errors.Is(err, metaconnect.ErrNotConnected) {
+		writeErr(w, r, http.StatusNotFound, "meta.not_connected", "the organization has no Meta connection")
+		return adsAccess{}, false
+	}
+	if err != nil {
+		h.unavailable(w, r)
+		return adsAccess{}, false
+	}
+	sealed, _, err := metaconnect.SealedToken(ctx, h.pool, orgID)
+	if err != nil {
+		h.unavailable(w, r)
+		return adsAccess{}, false
+	}
+	if conn.Status != metaconnect.StatusActive || sealed == "" {
+		writeErr(w, r, http.StatusConflict, "meta.not_active", "the Meta connection is not active, connect again")
+		return adsAccess{}, false
+	}
+	hasAdsRead := false
+	for _, s := range conn.Scopes {
+		if s == "ads_read" {
+			hasAdsRead = true
+		}
+	}
+	if !hasAdsRead {
+		writeErr(w, r, http.StatusConflict, "meta.ads_read_missing", "the connection does not allow reading ads, connect again and allow ads_read")
+		return adsAccess{}, false
+	}
+	var acct *metaconnect.Asset
+	for i := range assets {
+		if assets[i].Kind == metaconnect.KindAdAccount && assets[i].Selected && !assets[i].Hidden {
+			acct = &assets[i].Asset
+			break
+		}
+	}
+	if acct == nil {
+		writeErr(w, r, http.StatusNotFound, "meta.no_ad_account", "no Meta ad account is selected")
+		return adsAccess{}, false
+	}
+	actID, err := metaconnect.NormalizeAdAccountID(acct.MetaID)
+	if err != nil {
+		writeErr(w, r, http.StatusNotFound, "meta.no_ad_account", "no Meta ad account is selected")
+		return adsAccess{}, false
+	}
+	tok, err := metaconnect.OpenToken(h.box, orgID, sealed)
+	if err != nil {
+		h.logger.Error("metaconnect: stored token does not open for the ads report", "org_id", orgID.String())
+		h.unavailable(w, r)
+		return adsAccess{}, false
+	}
+	return adsAccess{token: tok, actID: actID, acct: acct}, true
+}
+
+// adsGraphFailed answers a Graph error of an ads route: 502 without Meta's
+// text, and a 190 moves the connection to error.
+func (h *Handler) adsGraphFailed(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, err error) {
+	reason := metaconnect.ErrorCode(err)
+	h.logger.Warn("metaconnect: ads report failed", "org_id", orgID.String(), "reason", reason)
+	if metaconnect.IsTokenInvalid(err) {
+		h.markTokenInvalid(context.WithoutCancel(r.Context()), orgID, reason)
+	}
+	writeErr(w, r, http.StatusBadGateway, "meta.graph_error", "Meta did not show the ads, try again later")
 }

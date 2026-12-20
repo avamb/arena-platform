@@ -21,6 +21,9 @@ export type MetaAdsAd = S["MetaAdsAd"];
 export type MetaAdsOurs = S["MetaAdsOurs"];
 export type MetaAdsReconciliation = S["MetaAdsReconciliation"];
 export type MetaAdsCurrencyTotal = S["MetaAdsCurrencyTotal"];
+export type MetaAdsSummary = S["MetaAdsSummary"];
+export type MetaAdsFinding = S["MetaAdsFinding"];
+export type MetaAdsSummaryCampaign = S["MetaAdsSummaryCampaign"];
 /** The periods the ads report accepts, in days. */
 export type MetaAdsDays = 7 | 14 | 30 | 90;
 
@@ -38,6 +41,11 @@ export function fetchMetaPage(orgId: string): Promise<MetaPagePreview> {
 /** Campaigns, ad sets and ads of the selected ad account as Meta shows them now (read live, nothing stored). */
 export function fetchMetaAds(orgId: string, days: MetaAdsDays = 30): Promise<MetaAdsReport> {
   return call<MetaAdsReport>({ route: API.metaAds, params: org(orgId), query: { days } });
+}
+
+/** The last seven days ending yesterday against the seven before, with structured findings (read live, nothing stored). */
+export function fetchMetaAdsSummary(orgId: string): Promise<MetaAdsSummary> {
+  return call<MetaAdsSummary>({ route: API.metaAdsSummary, params: org(orgId) });
 }
 
 /** Chooses the dataset, the ad account and/or the page (each value is the meta_id of a shared object). */

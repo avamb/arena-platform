@@ -21543,6 +21543,154 @@ components:
           type: boolean
           description: true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads).
 
+    MetaAdsSummaryTotals:
+      type: object
+      required: [spend_minor, meta_purchases, meta_purchase_value_minor, our_orders_by_currency, running_campaigns, paused_campaigns]
+      description: The numbers of the current week.
+      properties:
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent in the week, in minor units of the account currency.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them in the week.
+        meta_purchase_value_minor:
+          type: integer
+          format: int64
+          description: Value of those purchases as Meta counts it, in minor units of the account currency.
+        our_orders_by_currency:
+          type: array
+          description: The platform's own paid orders of the organization in the week, per currency, tagged or not; never converted.
+          items:
+            $ref: "#/components/schemas/MetaAdsCurrencyTotal"
+        running_campaigns:
+          type: integer
+          format: int64
+          description: Campaigns whose status is `running`.
+        paused_campaigns:
+          type: integer
+          format: int64
+          description: Campaigns whose status is `paused`.
+
+    MetaAdsSummaryPreviousTotals:
+      type: object
+      required: [spend_minor, meta_purchases]
+      description: The numbers of the week before the current one.
+      properties:
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent in the previous week, in minor units of the account currency.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them in the previous week.
+
+    MetaAdsSummaryCampaign:
+      type: object
+      required: [id, name, status, spend_minor, meta_purchases, ours]
+      description: One of the campaigns that spent most in the week.
+      properties:
+        id:
+          type: string
+          description: The Meta id of the campaign.
+        name:
+          type: string
+          description: The name of the campaign.
+        status:
+          type: string
+          description: "Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other."
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent in the week, in minor units of the account currency.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them in the week.
+        ours:
+          type: array
+          description: The platform's own paid orders of this campaign in the week, per currency.
+          items:
+            $ref: "#/components/schemas/MetaAdsOurs"
+
+    MetaAdsFinding:
+      type: object
+      required: [code, severity, values]
+      description: |
+        One thing worth the owner's eye. Only codes and whole numbers, no text
+        in a language; the client translates. Codes: `nothing_running`,
+        `spend_no_sales`, `rejected_ad`, `no_budget`, `price_jump`,
+        `pixel_drop`, `purchases_mismatch`, `untagged_share`, `unmatched_meta`.
+      properties:
+        code:
+          type: string
+          description: What was found.
+        severity:
+          type: string
+          description: "How much it matters: info, warn or alert."
+        campaign_id:
+          type: string
+          description: The Meta id of the campaign it is about; absent for an account-level finding.
+        campaign_name:
+          type: string
+          description: The name of that campaign.
+        ad_id:
+          type: string
+          description: The Meta id of the ad it is about (`rejected_ad`).
+        ad_name:
+          type: string
+          description: The name of that ad.
+        values:
+          type: object
+          description: The numbers behind the finding, by name (for example `spend_minor`, `change_pct`, `orders`). Money is in minor units of the account currency.
+          additionalProperties:
+            type: integer
+            format: int64
+
+    MetaAdsSummary:
+      type: object
+      required: [period, previous_period, ad_account, totals, previous_totals, top_campaigns, findings]
+      description: |
+        The weekly summary of the selected ad account, read live with the
+        connection token; nothing of it is stored. The current week is the seven
+        days ending yesterday in the account's timezone, compared with the seven
+        days before it. Findings are sorted alert, warn, info, and inside a
+        severity by the money involved.
+      properties:
+        period:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsPeriod"
+          description: The current week.
+        previous_period:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsPeriod"
+          description: The seven days before the current week.
+        ad_account:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsAccount"
+          description: The ad account the summary was read from.
+        totals:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsSummaryTotals"
+          description: The numbers of the current week.
+        previous_totals:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsSummaryPreviousTotals"
+          description: The numbers of the previous week.
+        top_campaigns:
+          type: array
+          description: Up to five campaigns that spent most in the current week.
+          items:
+            $ref: "#/components/schemas/MetaAdsSummaryCampaign"
+        findings:
+          type: array
+          description: What looks strange, most important first.
+          items:
+            $ref: "#/components/schemas/MetaAdsFinding"
+
     MetaSignedRequestForm:
       type: object
       required: [signed_request]
@@ -54929,6 +55077,80 @@ paths:
                 $ref: "#/components/schemas/MetaAdsReport"
         "400":
           description: org_id is not a UUID, or days is not 7, 14, 30 or 90 (`meta.invalid_days`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `org.update` in the organization, or is an API key (`meta.api_key_forbidden`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The organization has no Meta connection (`meta.not_connected`) or no ad account is selected (`meta.no_ad_account`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The connection is not active, connect again (`meta.not_active`), or it was made without the `ads_read` permission (`meta.ads_read_missing`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: Meta did not answer or refused (`meta.graph_error`); Meta's own message is never passed on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The Meta connection is switched off (`meta.disabled`) or the database is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/integrations/meta/ads/summary:
+    get:
+      operationId: getMetaAdsSummary
+      summary: Show the weekly summary of the selected ad account and what looks strange
+      description: |
+        Reads the last seven days (ending yesterday, in the account's
+        timezone) and the seven before them from the Graph API with the
+        connection token (permission `ads_read`), sets the platform's own paid
+        orders beside Meta's numbers and returns totals, the top campaigns and
+        structured findings (codes and numbers only). Read only, nothing is
+        stored, and the answer is sent with `Cache-Control: no-store`. A Graph
+        error 190 moves the connection to error. Requires `org.update` (the
+        owner); an organization API key is refused.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The weekly summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetaAdsSummary"
+        "400":
+          description: org_id is not a UUID.
           content:
             application/json:
               schema:

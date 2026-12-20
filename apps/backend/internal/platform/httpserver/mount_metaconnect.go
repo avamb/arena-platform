@@ -76,6 +76,7 @@ func (s *Server) mountMetaConnectRoutes(r chi.Router) {
 		pr.Delete("/organizations/{org_id}/integrations/meta", s.handleDeleteMetaIntegration)
 		pr.Get("/organizations/{org_id}/integrations/meta/page", s.handleGetMetaPage)
 		pr.Get("/organizations/{org_id}/integrations/meta/ads", s.handleGetMetaAds)
+		pr.Get("/organizations/{org_id}/integrations/meta/ads/summary", s.handleGetMetaAdsSummary)
 	})
 }
 
@@ -91,6 +92,13 @@ func (s *Server) handleGetMetaAds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.metaConnectHandler().HandleAds(w, r)
+}
+
+func (s *Server) handleGetMetaAdsSummary(w http.ResponseWriter, r *http.Request) {
+	if !s.enforceOrgMembership(w, r, "org_id") {
+		return
+	}
+	s.metaConnectHandler().HandleAdsSummary(w, r)
 }
 
 func (s *Server) handleMetaCallback(w http.ResponseWriter, r *http.Request) {

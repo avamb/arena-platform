@@ -8,6 +8,7 @@
 //	DELETE /v1/organizations/{org_id}/integrations/meta
 //	GET    /v1/organizations/{org_id}/integrations/meta/page   (live Page preview, not stored)
 //	GET    /v1/organizations/{org_id}/integrations/meta/ads    (live ads report, not stored)
+//	GET    /v1/organizations/{org_id}/integrations/meta/ads/summary (weekly summary and findings, not stored)
 //	GET    /v1/integrations/meta/callback         (public, signed state, no exchange)
 //	POST   /v1/integrations/meta/deauthorize       (public, Meta signed_request)
 //	POST   /v1/integrations/meta/data-deletion     (public, Meta signed_request)
