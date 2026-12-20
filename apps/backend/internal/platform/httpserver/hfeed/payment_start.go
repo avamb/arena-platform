@@ -22,9 +22,9 @@
 //     redirect_url the widget navigates to.
 //
 // Failure never leaves a dead redirect: the handler answers a specific error
-// code. When the provider refused for good and no payment attempt was
-// recorded, the hold goes back at once through the buyer-cancel path;
-// otherwise it expires through the existing sweeps.
+// code. When the provider refused for good, the hold goes back at once
+// through the buyer-cancel path; otherwise it expires through the existing
+// sweeps.
 package hfeed
 
 import (
@@ -859,6 +859,9 @@ type hostedPaymentInput struct {
 	// KeepHold: the checkout is of a seat hold of the click, so a refused
 	// payment start closes the order but keeps the seats in the hold.
 	KeepHold bool
+	// RefusedPaymentID is the attempt recorded before a provider call that
+	// was refused for good (releaseRefusedCheckout); uuid.Nil without one.
+	RefusedPaymentID uuid.UUID
 }
 
 func (in hostedPaymentInput) amount() int64 {
@@ -1039,14 +1042,15 @@ const hostedPaymentStartTimeout = 45 * time.Second
 //
 // When the refusal is DEFINITIVE (a typed PaymentStartError, so nothing was
 // sent to the provider, or a payments.HostedCheckoutRefusedError, so the
-// provider answered and created nothing) and no payment attempt was recorded
-// first, the hold is released and the order closed at once through the
-// buyer-cancel path (hcheckout.CancelUnpaidCheckout, reason
-// payment_start_refused) — the one existing write path for "close an unpaid
-// checkout", never a hand-written rollback. Any other failure (a timeout, a
-// 5xx, a lost answer: the provider MAY have created a page) and any failure
-// after a recorded attempt (AllPay) leave the hold to the reservation /
-// order sweeps, exactly as an abandoned cart.
+// provider answered and no page the buyer could pay on was handed out)
+// the hold is released and the order closed at once through the buyer-cancel
+// path (hcheckout.CancelUnpaidCheckout, reason payment_start_refused) — the
+// one existing write path for "close an unpaid checkout", never a
+// hand-written rollback. A payment attempt recorded before the call (AllPay)
+// stays open without a page: payment.allpay_cancel_links closes the order at
+// AllPay. Any other failure (a timeout, a 5xx, a lost answer: the provider
+// MAY have created a page) leaves the hold to the reservation / order
+// sweeps, exactly as an abandoned cart.
 func (h *Handler) startHostedPayment(
 	ctx context.Context,
 	w http.ResponseWriter,
@@ -1134,10 +1138,12 @@ func (h *Handler) startHostedPayment(
 		// A typed refusal (nothing was sent to the provider) or the
 		// provider's definitive refusal leaves nothing the buyer could pay
 		// on, so the places go back NOW instead of after the payment window
-		// (F-BR-03: ~33 minutes, and the cheap price step used up). A recorded
-		// attempt (AllPay) keeps today's behaviour: the recovery job asks
-		// the provider about it and the sweeps release the hold.
-		if (isTyped || isRefused) && attemptID == uuid.Nil {
+		// (F-BR-03: ~33 minutes, and the cheap price step used up). The
+		// provider's own refusal does so after a recorded attempt too
+		// (AllPay in test mode on a live config): the page address never
+		// left arena.
+		if isRefused || (isTyped && attemptID == uuid.Nil) {
+			in.RefusedPaymentID = attemptID
 			h.releaseRefusedCheckout(ctx, r, in)
 		}
 		if isRefused && refused.Reason == payments.HostedCheckoutRefusalInvalidEmail {
@@ -1260,6 +1266,7 @@ func (h *Handler) releaseRefusedCheckout(ctx context.Context, r *http.Request, i
 		CheckoutSessionID: in.Session.ID,
 		ActorLabel:        paymentStartRefusedActor,
 		Reason:            hcheckout.PaymentStartRefusedReason,
+		RefusedPaymentID:  in.RefusedPaymentID,
 		KeepHold:          in.KeepHold,
 		Via:               via,
 		IP:                h.clientIP(r),

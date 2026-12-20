@@ -120,7 +120,7 @@ func TestAllPayModule_ConfigModeDrivesTestMode(t *testing.T) {
 	}
 	live := allpayModule(t, "k", payments.Options{Mode: "live"}).(*Adapter).cfg
 	if live.TestMode || !live.LiveMode {
-		t.Error("a live config must force test_mode=0, whatever the dashboard says")
+		t.Error("a live config must be judged as live")
 	}
 	if c := allpayModule(t, "k", payments.Options{}).(*Adapter).cfg; c.TestMode || c.LiveMode {
 		t.Error("an unknown mode must leave test_mode to the integration")

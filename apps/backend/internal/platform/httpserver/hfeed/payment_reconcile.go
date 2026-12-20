@@ -11,7 +11,9 @@
 // through the webhook's own state machine (the same Apply the first pass
 // uses), which also covers the late cases: an order the buyer cancelled or
 // that expired meanwhile is re-acquired or refunded there (hcheckout
-// late_payment.go). Anything else only stamps provider_checked_at.
+// late_payment.go). Anything else only stamps provider_checked_at; an unpaid
+// answer that names a declined attempt also records it for the sales funnel
+// (hcheckout payment_attempts.go).
 package hfeed
 
 import (
@@ -114,6 +116,15 @@ func (p *PaymentRecoverer) reconcileOne(ctx context.Context, logger *slog.Logger
 		stats.Failed++
 		log.Warn("payment_reconcile: the provider could not be asked", slog.String("error", err.Error()))
 		return
+	}
+	if lk.Result.State == payments.HostedPaymentUnpaid && lk.Result.Attempt != nil {
+		// The last declined card, in case its notification was lost. A failure
+		// here changes nothing below.
+		if attempts, ok := store.(hcheckout.PolledDeclineStore); ok {
+			if err := hcheckout.RecordPolledDecline(ctx, attempts, row.PaymentIntentID, row.OrgID, row.Provider, lk.Result.Attempt); err != nil {
+				log.Warn("payment_reconcile: recording the declined attempt failed", slog.String("error", err.Error()))
+			}
+		}
 	}
 	// An unpaid status alone does not close an AllPay page. Wait past the
 	// recorded deadline and the margin for provider timing and delayed events.

@@ -59,6 +59,7 @@ func (h *Handler) ApplyProviderConfirmedPayment(ctx context.Context, src Confirm
 		ConfigID:         &configID,
 		Event:            &ev,
 		Provider:         src.Provider,
+		readBack:         true,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/internal/payment-recover", bytes.NewReader(body))
 	if err != nil {

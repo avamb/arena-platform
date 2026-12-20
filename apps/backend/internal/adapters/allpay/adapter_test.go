@@ -151,9 +151,9 @@ func TestCreateCheckoutSession_WhatAllPayIsAskedFor(t *testing.T) {
 			t.Errorf("%s = %q; want %q", k, got, v)
 		}
 	}
-	// mode=api15 refuses a non-empty `currency` with error 2.
+	// mode=api16 refuses a non-empty `currency` with error 2.
 	if _, sent := b["currency"]; sent {
-		t.Errorf("currency was sent (%v); api15 takes currency_display and currency_payment", b["currency"])
+		t.Errorf("currency was sent (%v); api16 takes currency_display and currency_payment", b["currency"])
 	}
 	items, _ := b["items"].([]any)
 	if len(items) != 1 {
@@ -390,7 +390,9 @@ func TestCreateCheckoutSession_BuyerDetailsAndForeignID(t *testing.T) {
 	}
 }
 
-func TestCreateCheckoutSession_LiveConfigSendsTestModeZero(t *testing.T) {
+// A live config sends no test_mode: AllPay ignores 0 while the integration's
+// Test mode switch is on, and arena reads the mode back instead.
+func TestCreateCheckoutSession_LiveConfigSendsNoTestMode(t *testing.T) {
 	stub := newStubAllPay(t, "pp100", "KEY")
 	a := newTestAdapter(stub, Config{LiveMode: true})
 	if _, err := a.CreateCheckoutSession(t.Context(), payments.CreateHostedCheckoutRequest{
@@ -398,8 +400,8 @@ func TestCreateCheckoutSession_LiveConfigSendsTestModeZero(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateCheckoutSession: %v", err)
 	}
-	if got, _ := scalarValue(stub.last(t).Body["test_mode"]); got != "0" {
-		t.Errorf("test_mode = %q; a live config must send 0", got)
+	if got, sent := stub.last(t).Body["test_mode"]; sent {
+		t.Errorf("test_mode = %v was sent; a live config must leave it out", got)
 	}
 }
 

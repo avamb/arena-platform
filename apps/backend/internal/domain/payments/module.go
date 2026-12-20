@@ -379,6 +379,9 @@ type NormalizedEvent struct {
 	// Card is set on EventCardSaved only: the saved card. Its token prints
 	// redacted (CardToken).
 	Card *SavedCard
+	// Attempt, when set, is the attempt to pay this delivery reports, for the
+	// sales funnel only. Nil when the provider's adapter states none.
+	Attempt *PaymentAttempt
 	// Raw is the body as received, for the audit trail. A provider removes
 	// any card token from it before it gets here.
 	Raw json.RawMessage

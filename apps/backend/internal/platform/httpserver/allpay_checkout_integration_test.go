@@ -61,6 +61,18 @@ type stubAllPayServer struct {
 	// loseCreateAnswers > 0 makes the next getpayment calls create the order
 	// and then answer HTTP 502: AllPay has the page, arena never hears of it.
 	loseCreateAnswers int
+	// createError, when set, is the error code of every getpayment answer.
+	createError int
+	// testMode, when set ("0"/"1"), is the test_mode of every getpayment,
+	// checkkeys and paymentstatus answer.
+	testMode string
+	// down makes every call answer HTTP 500; hang makes every call answer
+	// nothing until the client gives up.
+	down, hang bool
+	// cancelErrors are the error codes of the next cancelpayment calls, in
+	// order; 0 is a normal answer. cancelCalls lists the order ids asked for.
+	cancelErrors []int
+	cancelCalls  []string
 }
 
 // allpayLedgerOrder is one AllPay order, amounts in minor units.
@@ -71,6 +83,11 @@ type allpayLedgerOrder struct {
 	status   int // 0 unpaid, 1 paid; 3/4 follow from refunded
 	refunded int64
 	refunds  []int64
+	// cancelled: the link was closed with cancelpayment.
+	cancelled bool
+	// last holds the fields paymentstatus adds about the last attempt
+	// (method, decline_code, card_mask...).
+	last map[string]any
 }
 
 func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPayServer {
@@ -89,8 +106,22 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 		}
 		w.Header().Set("Content-Type", "application/json")
 		login, _ := body["login"].(string)
+		if mode := r.URL.Query().Get("mode"); mode != allpay.APIVersion {
+			t.Errorf("stub allpay: mode = %q; want %s", mode, allpay.APIVersion)
+		}
+		s.mu.Lock()
+		hang := s.hang
+		s.mu.Unlock()
+		if hang {
+			<-r.Context().Done()
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.down {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		key, known := s.keys[login]
 		if !known {
 			_, _ = w.Write([]byte(`{"error_code":5,"error_msg":"Login incorrect"}`))
@@ -103,7 +134,11 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 		oid, _ := body["order_id"].(string)
 		switch r.URL.Query().Get("show") {
 		case "getpayment":
-			// mode=api15 is strict about the currency: currency_display is
+			if s.createError != 0 {
+				_, _ = fmt.Fprintf(w, `{"error_code":%d,"error_msg":"stub"}`, s.createError)
+				return
+			}
+			// mode=api16 is strict about the currency: currency_display is
 			// required and a non-empty v14 `currency` is error 2.
 			if c, _ := body["currency"].(string); c != "" {
 				_, _ = w.Write([]byte(`{"error_code":2,"error_msg":"API error 2: unexpected parameter: currency"}`))
@@ -122,6 +157,10 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 				total += price * qty
 			}
 			cur, _ := body["currency_display"].(string)
+			if prev := s.ledger[oid]; prev != nil && prev.cancelled {
+				_, _ = fmt.Fprintf(w, `{"error_code":28,"error_msg":"Order ID %s was cancelled, use a new order_id"}`, oid)
+				return
+			}
 			if prev := s.ledger[oid]; prev == nil || prev.status == 0 {
 				s.ledger[oid] = &allpayLedgerOrder{login: login, amount: total, currency: cur}
 			}
@@ -130,9 +169,29 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"payment_url":"https://allpay.test/~login/pay/?payment_id=%s&code=xyz"}`, oid)
+			_, _ = fmt.Fprintf(w, `{"payment_url":"https://allpay.test/~login/pay/?payment_id=%s&code=xyz"%s}`, oid, s.testModeField())
 		case "checkkeys":
-			_, _ = w.Write([]byte(`{"last_paid_order_id":"-1","last_paid_order_date":"-1"}`))
+			_, _ = fmt.Fprintf(w, `{"last_paid_order_id":"-1","last_paid_order_date":"-1"%s}`, s.testModeField())
+		case "cancelpayment":
+			s.cancelCalls = append(s.cancelCalls, oid)
+			if len(s.cancelErrors) > 0 {
+				code := s.cancelErrors[0]
+				s.cancelErrors = s.cancelErrors[1:]
+				if code != 0 {
+					_, _ = fmt.Fprintf(w, `{"error_code":%d,"error_msg":"stub"}`, code)
+					return
+				}
+			}
+			o := s.ledger[oid]
+			switch {
+			case o == nil || o.login != login:
+				_, _ = w.Write([]byte(`{"error_code":6,"error_msg":"Order not found"}`))
+			case o.status == allpay.StatusPaid:
+				_, _ = w.Write([]byte(`{"error_code":15,"error_msg":"Order ID has already been paid"}`))
+			default:
+				o.cancelled = true
+				_, _ = fmt.Fprintf(w, `{"order_id":%q,"status":0,"cancelled":1}`, oid)
+			}
 		case "paymentstatus":
 			o := s.ledger[oid]
 			if o == nil || o.login != login {
@@ -143,6 +202,15 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 				"currency_display": o.currency, "currency_payment": o.currency, "currency_course": json.Number("1")}
 			if o.currentStatus() == allpay.StatusPartiallyRefunded {
 				ans["refunded"] = json.Number(allpay.MinorToMajor(o.refunded))
+			}
+			if o.cancelled {
+				ans["cancelled"] = 1
+			}
+			if s.testMode != "" {
+				ans["test_mode"] = json.Number(s.testMode)
+			}
+			for k, v := range o.last {
+				ans[k] = v
 			}
 			out, _ := json.Marshal(ans)
 			_, _ = w.Write(out)
@@ -186,6 +254,28 @@ func (o *allpayLedgerOrder) currentStatus() int {
 		return allpay.StatusRefunded
 	}
 	return allpay.StatusPartiallyRefunded
+}
+
+// testModeField is the test_mode part of a JSON answer, "" when not set.
+func (s *stubAllPayServer) testModeField() string {
+	if s.testMode == "" {
+		return ""
+	}
+	return `,"test_mode":` + s.testMode
+}
+
+// set changes the stub's behaviour between calls.
+func (s *stubAllPayServer) set(change func(*stubAllPayServer)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(s)
+}
+
+// cancelledOrders lists the order ids cancelpayment was asked for.
+func (s *stubAllPayServer) cancelledOrders() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.cancelCalls...)
 }
 
 // account lets the stub answer one more API login.
@@ -379,7 +469,7 @@ func TestAllPay_StartAndWebhookPayTheOrder(t *testing.T) {
 		t.Errorf("currency_payment = %v; want ILS", got)
 	}
 	if _, sent := ord["currency"]; sent {
-		t.Errorf("currency was sent; mode=api15 refuses it")
+		t.Errorf("currency was sent; mode=api16 refuses it")
 	}
 	items, _ := ord["items"].([]any)
 	if len(items) != 1 {
@@ -500,10 +590,10 @@ func TestAllPay_StartAndWebhookPayTheOrder(t *testing.T) {
 	}
 }
 
-// TestAllPay_LiveConfigForcesLiveMode: a config filed as live sends
-// test_mode=0, so a page charges real cards even when the integration was
-// left in test mode in the AllPay dashboard (spec 39 §3).
-func TestAllPay_LiveConfigForcesLiveMode(t *testing.T) {
+// TestAllPay_LiveConfigSendsNoTestMode: AllPay ignores test_mode=0 while the
+// integration's Test mode switch is on, so a live config sends nothing and
+// reads the mode back (spec 39 §3; allpay_cancel_links_integration_test.go).
+func TestAllPay_LiveConfigSendsNoTestMode(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
 	f := newAllPayFixture(t, ctx, pool, "apl")
@@ -517,8 +607,8 @@ func TestAllPay_LiveConfigForcesLiveMode(t *testing.T) {
 	if code, body := f.startCheckout(t, srv, hostedTicketsBaseURL+"/live"); code != http.StatusCreated {
 		t.Fatalf("checkout/start = %d; body: %s", code, body)
 	}
-	if v := fmt.Sprint(stub.last(t)["test_mode"]); v != "0" {
-		t.Errorf("test_mode = %v on a live config; want 0", v)
+	if v, sent := stub.last(t)["test_mode"]; sent {
+		t.Errorf("test_mode = %v was sent on a live config", v)
 	}
 }
 

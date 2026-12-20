@@ -135,6 +135,23 @@ func TestMyTicketsTopUpOwnershipAvailabilityAndPayment(t *testing.T) {
 		t.Fatalf("catalog = %d %s", w.Code, w.Body.String())
 	}
 
+	// AllPay left in test mode on a live configuration refuses for good: the
+	// goods go back at once, the next order is not "already pending", and the
+	// page AllPay made is closed.
+	shopCartExec(t, pool, "UPDATE payment_provider_configs SET mode = 'live' WHERE id = $1", f.configID)
+	stub.set(func(s *stubAllPayServer) { s.testMode = "1" })
+	w = call(http.MethodPost, path, owner, payload)
+	requireShopCartError(t, w.Code, w.Body.Bytes(), http.StatusServiceUnavailable, "checkout.payment_start_failed")
+	var refusedRef, refusedStatus string
+	if err := pool.QueryRow(ctx, `SELECT s.id::text, s.status FROM shop_orders s JOIN payment_intents pi ON pi.id = s.payment_intent_id
+		WHERE s.org_id = $1 AND s.origin = 'ticket_topup' AND pi.hosted_checkout_url IS NULL`, f.orgID).Scan(&refusedRef, &refusedStatus); err != nil || refusedStatus != "expired" {
+		t.Fatalf("refused top-up = %s, %v; want it expired", refusedStatus, err)
+	}
+	assertLinkedAvailable(t, q, f, variant, 4)
+	wantRefusedLinkClosed(t, pool, f.orgID, stub, refusedRef)
+	shopCartExec(t, pool, "UPDATE payment_provider_configs SET mode = 'test' WHERE id = $1", f.configID)
+	stub.set(func(s *stubAllPayServer) { s.testMode = "" })
+
 	// Both calls use the same paid ticket order. Only one may reserve stock.
 	replies := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {

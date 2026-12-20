@@ -97,7 +97,7 @@ func (s *Service) sweepLinkedShopCheckout(ctx context.Context, id uuid.UUID) err
 		if expired {
 			status = StatusExpired
 		}
-		closed, err = closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{id}, status)
+		closed, err = closeLinkedShopOrdersTx(ctx, q, []uuid.UUID{id}, uuid.Nil, status)
 		return err
 	})
 	if err == nil && closed > 0 {

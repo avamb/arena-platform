@@ -216,6 +216,9 @@ type HostedPaymentLookupResult struct {
 	// status answer carries it (HostedPaymentUnpaid). Empty when the
 	// provider does not say; AllPay's paymentstatus never does.
 	URL string
+	// Attempt is the last declined attempt of an existing order, when the
+	// provider reports one (HostedPaymentUnpaid). For the sales funnel only.
+	Attempt *PaymentAttempt
 }
 
 // HostedPaymentLookup is implemented by a provider with

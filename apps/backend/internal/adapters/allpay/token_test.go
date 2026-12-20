@@ -206,8 +206,7 @@ func TestToken_RefusesBeforeAnyCall(t *testing.T) {
 }
 
 // TestToken_Sign: every token request is signed so that the stub's
-// independent signer accepts it, goes to mode=api16, and the old methods stay
-// on api15. The stub's signer reproduces the documentation's worked example.
+// independent signer accepts it, and goes to mode=api16. The stub's signer reproduces the documentation's worked example.
 func TestToken_Sign(t *testing.T) {
 	doc := map[string]any{
 		"items": []any{map[string]any{
@@ -259,8 +258,8 @@ func TestToken_Sign(t *testing.T) {
 		if !r.SignOK {
 			t.Errorf("%s: the stub rejected the signature", r.Method)
 		}
-		if r.Mode != APIVersionToken {
-			t.Errorf("%s went to mode=%s; token methods use %s", r.Method, r.Mode, APIVersionToken)
+		if r.Mode != APIVersion {
+			t.Errorf("%s went to mode=%s; want %s", r.Method, r.Mode, APIVersion)
 		}
 	}
 
@@ -291,8 +290,7 @@ func TestToken_Sign(t *testing.T) {
 		t.Errorf("test config: test_mode = %q; want 1", r.Str("test_mode"))
 	}
 
-	// The existing hosted page stays on api15; HideWallets hides the three
-	// buttons there.
+	// HideWallets hides the three wallet buttons on the hosted page.
 	s3 := allpaytest.New(t, tokLogin, tokKey, docSign)
 	pa := New(Config{Login: tokLogin, APIKey: tokKey, BaseURL: s3.URL})
 	page := payments.CreateHostedCheckoutRequest{Amount: 18990, Currency: "ILS", ClientReferenceID: "first-1", ProductName: "Box"}
@@ -463,8 +461,8 @@ func TestToken_StatusV16TestMode(t *testing.T) {
 			t.Errorf("receipt = %q", st.ReceiptURL)
 		}
 	}
-	if r, _ := s.Last("paymentstatus"); r.Mode != APIVersionToken {
-		t.Errorf("paymentstatus mode = %s; want %s", r.Mode, APIVersionToken)
+	if r, _ := s.Last("paymentstatus"); r.Mode != APIVersion {
+		t.Errorf("paymentstatus mode = %s; want %s", r.Mode, APIVersion)
 	}
 
 	s.Enqueue("paymentstatus",
@@ -723,7 +721,7 @@ func TestToken_GetTokenNeedsOrderID(t *testing.T) {
 func TestToken_StripCardTokenDecodes(t *testing.T) {
 	body := []byte(`{"order_id":"o1","status":1,"AllPay-Token":"` + tokCard + `","card":{"inner_TOKEN":"` + tokCard + `x"},` +
 		`"items":[{"name":"n","token":"` + tokCard + `y"}],"note":"` + tokCard + `"}`)
-	raw := string(stripCardToken(body))
+	raw := string(stripCardData(body))
 	for _, leak := range []string{tokCard, "oken"} {
 		if strings.Contains(raw, leak) {
 			t.Errorf("Raw still carries %q: %s", leak, raw)
@@ -733,10 +731,10 @@ func TestToken_StripCardTokenDecodes(t *testing.T) {
 		t.Errorf("Raw lost the rest of the body: %s", raw)
 	}
 	plain := []byte(`{"order_id":"o1",  "status":1}`)
-	if got := stripCardToken(plain); string(got) != string(plain) {
+	if got := stripCardData(plain); string(got) != string(plain) {
 		t.Errorf("a body without a token changed: %s", got)
 	}
-	if got := string(stripCardToken([]byte(`not json ` + tokCard))); got != `{}` {
+	if got := string(stripCardData([]byte(`not json ` + tokCard))); got != `{}` {
 		t.Errorf("undecodable body = %s; want {}", got)
 	}
 }

@@ -1,0 +1,264 @@
+package allpaylinkcancel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+)
+
+var start = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+type memStore struct {
+	links    []Link
+	notOver  map[uuid.UUID]bool
+	overErr  error
+	listErr  error
+	recorded map[uuid.UUID]Result
+}
+
+func (m *memStore) Due(context.Context, int, int) ([]Link, error) { return m.links, m.listErr }
+
+func (m *memStore) StillOver(_ context.Context, id uuid.UUID) (bool, error) {
+	return !m.notOver[id], m.overErr
+}
+
+func (m *memStore) Record(ctx context.Context, id uuid.UUID, r Result) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	m.recorded[id] = r
+	return nil
+}
+
+// fakeAllPay answers by order reference and lists the calls.
+type fakeAllPay struct {
+	answer func(ctx context.Context, ref string) (payments.CancelOutcome, error)
+	calls  []string
+}
+
+func (f *fakeAllPay) CancelPayment(ctx context.Context, ref string) (payments.CancelOutcome, error) {
+	f.calls = append(f.calls, ref)
+	return f.answer(ctx, ref)
+}
+
+func closes(context.Context, string) (payments.CancelOutcome, error) {
+	return payments.CancelClosed, nil
+}
+
+func link(org uuid.UUID, ref string, attempts int) Link {
+	return Link{PaymentID: uuid.New(), OrgID: org, OrderRef: ref, Attempts: attempts}
+}
+
+func newJob(links []Link, fake *fakeAllPay, over func(*Options)) (*Job, *memStore) {
+	st := &memStore{links: links, notOver: map[uuid.UUID]bool{}, recorded: map[uuid.UUID]Result{}}
+	o := Options{Store: st, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return start },
+		Canceller: func(context.Context, uuid.UUID) (Canceller, error) { return fake, nil }}
+	if over != nil {
+		over(&o)
+	}
+	return New(o), st
+}
+
+func run(t *testing.T, j *Job) Report {
+	t.Helper()
+	rep, err := j.Run(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
+
+func TestRun_WhatEachAnswerMeans(t *testing.T) {
+	unreachable := fmt.Errorf("%w: HTTP 500", payments.ErrProviderUnreachable)
+	cases := []struct {
+		name     string
+		attempts int
+		outcome  payments.CancelOutcome
+		err      error
+		want     string
+		wait     time.Duration
+		hasError bool
+	}{
+		{"closed", 0, payments.CancelClosed, nil, OutcomeCancelled, 0, false},
+		{"already closed (28)", 0, payments.CancelAlreadyClosed, nil, OutcomeAlreadyCancelled, 0, false},
+		{"already paid (15)", 0, payments.CancelAlreadyPaid, nil, OutcomeAlreadyPaid, 0, false},
+		{"no such order (6)", 0, "", fmt.Errorf("x: %w", payments.ErrPaymentOrderNotFound), OutcomeNotFound, 0, false},
+		{"paying now (27)", 0, payments.CancelInProgress, nil, OutcomePending, time.Minute, false},
+		{"paying now, third time", 2, payments.CancelInProgress, nil, OutcomePending, 4 * time.Minute, false},
+		{"paying now, last time", MaxAttempts - 1, payments.CancelInProgress, nil, OutcomeGaveUp, 0, false},
+		{"unreachable", 0, "", unreachable, OutcomePending, time.Minute, true},
+		{"unreachable, later", 7, "", unreachable, OutcomePending, 15 * time.Minute, true},
+		{"unreachable, last time", MaxAttempts - 1, "", unreachable, OutcomeGaveUp, 0, true},
+		{"429 says when", 0, "", &payments.RateLimitedError{RetryAfter: 5 * time.Minute}, OutcomePending, 5 * time.Minute, true},
+		{"429 sooner than the back-off", 0, "", &payments.RateLimitedError{RetryAfter: time.Second}, OutcomePending, time.Minute, true},
+		{"another refusal", 0, "", errors.New("allpay: cancelpayment: API error 3\x00"), OutcomePending, time.Minute, true},
+		{"an outcome nobody knows", 0, "strange", nil, OutcomePending, time.Minute, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l := link(uuid.New(), "o", c.attempts)
+			fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return c.outcome, c.err }}
+			j, st := newJob([]Link{l}, fake, nil)
+			run(t, j)
+			got := st.recorded[l.PaymentID]
+			if got.Outcome != c.want || (got.LastError != "") != c.hasError || strings.ContainsRune(got.LastError, 0) {
+				t.Fatalf("recorded %+v; want %s, error stated %v", got, c.want, c.hasError)
+			}
+			if c.want != OutcomePending {
+				if !got.NextAt.IsZero() {
+					t.Errorf("a final outcome has a next attempt: %v", got.NextAt)
+				}
+			} else if !got.NextAt.Equal(start.Add(c.wait)) {
+				t.Errorf("next attempt %v; want %v after now", got.NextAt, c.wait)
+			}
+		})
+	}
+}
+
+// The retries end: from the first to the last attempt pass about two hours.
+func TestBackoff_IsBounded(t *testing.T) {
+	var total time.Duration
+	for n := 1; n < MaxAttempts; n++ {
+		if d := backoff(n); d < time.Minute || d > maxBackoff {
+			t.Fatalf("backoff(%d) = %v", n, d)
+		}
+		total += backoff(n)
+	}
+	if total < time.Hour || total > 3*time.Hour {
+		t.Errorf("all attempts span %v", total)
+	}
+}
+
+// A payment that became payable or paid since the list was read is left alone.
+func TestRun_RechecksRightBeforeTheCall(t *testing.T) {
+	gone, kept := link(uuid.New(), "revived", 0), link(uuid.New(), "over", 0)
+	fake := &fakeAllPay{answer: closes}
+	j, st := newJob([]Link{gone, kept}, fake, nil)
+	st.notOver[gone.PaymentID] = true
+	rep := run(t, j)
+	if !slices.Equal(fake.calls, []string{"over"}) || rep.Skipped != 1 || rep.Closed != 1 || len(st.recorded) != 1 {
+		t.Fatalf("calls %v, report %+v", fake.calls, rep)
+	}
+	fake.calls = nil
+	st.overErr = errors.New("db")
+	if run(t, j); len(fake.calls) != 0 {
+		t.Errorf("called AllPay without knowing the state: %v", fake.calls)
+	}
+}
+
+// One organization's broken configuration costs a pass one attempt; every
+// other organization is served in the same pass.
+func TestRun_ABrokenOrganizationDoesNotBlockOthers(t *testing.T) {
+	broken, good := uuid.New(), uuid.New()
+	links := []Link{link(broken, "b1", 0), link(good, "g1", 0), link(broken, "b2", 0), link(good, "g2", 0)}
+	fake := &fakeAllPay{answer: closes}
+	j, st := newJob(links, fake, func(o *Options) {
+		o.Canceller = func(_ context.Context, org uuid.UUID) (Canceller, error) {
+			if org == broken {
+				return nil, errors.New("no configuration")
+			}
+			return fake, nil
+		}
+	})
+	rep := run(t, j)
+	if !slices.Equal(fake.calls, []string{"g1", "g2"}) || rep.Failed != 1 || rep.Skipped != 1 {
+		t.Fatalf("calls %v, report %+v", fake.calls, rep)
+	}
+	if _, asked := st.recorded[links[2].PaymentID]; asked {
+		t.Error("the second link of the broken organization used up an attempt")
+	}
+}
+
+// AllPay down: the pass ends after a few organizations. A rate limit is about
+// one login and does not end it.
+func TestRun_StopsWhenAllPayIsDown(t *testing.T) {
+	for name, c := range map[string]struct {
+		err   error
+		calls int
+	}{
+		"down":    {payments.ErrProviderUnreachable, 2},
+		"limited": {&payments.RateLimitedError{}, 6},
+	} {
+		var links []Link
+		for i := range 6 {
+			links = append(links, link(uuid.New(), fmt.Sprint(i), 0))
+		}
+		fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return "", c.err }}
+		j, _ := newJob(links, fake, nil)
+		if rep := run(t, j); len(fake.calls) != c.calls || rep.Skipped != 6-c.calls {
+			t.Errorf("%s: %d calls, report %+v; want %d calls", name, len(fake.calls), rep, c.calls)
+		}
+	}
+}
+
+// An AllPay that never answers is cut off per call and per pass; a call the
+// pass itself cut off is not counted as an attempt.
+func TestRun_IsBoundedInTime(t *testing.T) {
+	hang := &fakeAllPay{answer: func(ctx context.Context, _ string) (payments.CancelOutcome, error) {
+		<-ctx.Done()
+		return "", fmt.Errorf("%w: %w", payments.ErrProviderUnreachable, ctx.Err())
+	}}
+	l := link(uuid.New(), "o", 0)
+	j, st := newJob([]Link{l}, hang, func(o *Options) { o.CallTimeout = 10 * time.Millisecond })
+	if rep := run(t, j); rep.Failed != 1 || st.recorded[l.PaymentID].Outcome != OutcomePending {
+		t.Errorf("call timeout: report %+v, recorded %+v", rep, st.recorded)
+	}
+	j, st = newJob([]Link{l}, hang, func(o *Options) { o.PassTimeout = 10 * time.Millisecond })
+	if rep := run(t, j); rep.Skipped != 1 || len(st.recorded) != 0 {
+		t.Errorf("pass timeout: report %+v, recorded %+v", rep, st.recorded)
+	}
+}
+
+// The worker runs nothing else during a pass.
+func TestDefaults_KeepThePassShort(t *testing.T) {
+	if DefaultPassTimeout > 30*time.Second || DefaultCallTimeout > 5*time.Second {
+		t.Errorf("pass %v, call %v", DefaultPassTimeout, DefaultCallTimeout)
+	}
+}
+
+// Nothing reads back a paid shop order without tickets, so it is a warning; a
+// ticket order is settled by checkout.payment_recover.
+func TestRun_PaidShopOrderIsAWarning(t *testing.T) {
+	for shopOnly, want := range map[bool]string{true: "level=WARN", false: "level=INFO"} {
+		var out strings.Builder
+		l := link(uuid.New(), "o", 0)
+		l.ShopOnly = shopOnly
+		fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return payments.CancelAlreadyPaid, nil }}
+		j, st := newJob([]Link{l}, fake, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&out, nil)) })
+		if rep := run(t, j); rep.Paid != 1 || st.recorded[l.PaymentID].Outcome != OutcomeAlreadyPaid {
+			t.Errorf("report %+v, recorded %+v", rep, st.recorded)
+		}
+		if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), l.PaymentID.String()) {
+			t.Errorf("shop only %v: log %q; want %s", shopOnly, out.String(), want)
+		}
+	}
+}
+
+type chain struct{ at []time.Time }
+
+func (c *chain) ScheduleNext(_ context.Context, at time.Time) error {
+	c.at = append(c.at, at)
+	return nil
+}
+
+func TestHandler_SchedulesTheNextPassAfterAFailedOneToo(t *testing.T) {
+	c := &chain{}
+	h := NewHandler(Options{Store: &memStore{listErr: errors.New("db")}, Scheduler: c, Now: func() time.Time { return start },
+		Logger:    slog.New(slog.DiscardHandler),
+		Canceller: func(context.Context, uuid.UUID) (Canceller, error) { return nil, errors.New("unused") }})
+	if err := h(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.at) != 1 || !c.at[0].Equal(start.Add(DefaultInterval)) {
+		t.Errorf("scheduled %v; want one pass after %v", c.at, DefaultInterval)
+	}
+}
