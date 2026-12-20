@@ -73,6 +73,7 @@ import { ShopSubscribersScreen } from "@/screens/ShopSubscribersScreen";
 import { ShopSubscriptionScreen } from "@/screens/ShopSubscriptionScreen";
 import { ShopSubscriptionsAttentionScreen } from "@/screens/ShopSubscriptionsAttentionScreen";
 import { ShopSubscriptionsUpcomingScreen } from "@/screens/ShopSubscriptionsUpcomingScreen";
+import { AdsOverviewScreen } from "@/screens/AdsOverviewScreen";
 import { MetaAdsScreen } from "@/screens/MetaAdsScreen";
 import { parseMetaSearch } from "@/lib/metaConnect";
 import { shopGated } from "@/screens/ShopGate";
@@ -390,6 +391,13 @@ const orgDataRoute = createRoute({
   component: OrgDataScreen,
 });
 
+// "Advertising -> What is running in ads": a read-only look at the Meta ad account, for the owner.
+const adsOverviewRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/ads/overview",
+  component: AdsOverviewScreen,
+});
+
 // Spec 66: "Advertising -> Meta". The callback comes back to this address with ?meta=finish (code and state were moved to sessionStorage at boot) or
 // ?meta=error&reason=<code>. The screen itself explains it is the owner's.
 const metaAdsRoute = createRoute({
@@ -574,6 +582,7 @@ export const routeTree = rootRoute.addChildren([
     promoCodeRoute,
     teamRoute,
     orgDataRoute,
+    adsOverviewRoute,
     metaAdsRoute,
     eventNewRoute,
     linksRoute,

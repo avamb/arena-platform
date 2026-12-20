@@ -388,6 +388,8 @@ export const API = {
   metaConnect: { method: "POST", path: "/v1/organizations/{org_id}/integrations/meta/connect" },
   metaFinish: { method: "POST", path: "/v1/organizations/{org_id}/integrations/meta/finish" },
   metaPage: { method: "GET", path: "/v1/organizations/{org_id}/integrations/meta/page" },
+  metaAds: { method: "GET", path: "/v1/organizations/{org_id}/integrations/meta/ads" },
+  metaAdsSummary: { method: "GET", path: "/v1/organizations/{org_id}/integrations/meta/ads/summary" },
   channels: { method: "GET", path: "/v1/organizations/{org_id}/channels" },
   shopSettings: { method: "GET", path: "/v1/organizations/{org_id}/shop/settings" },
   shopSettingsPut: { method: "PUT", path: "/v1/organizations/{org_id}/shop/settings" },

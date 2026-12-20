@@ -30,6 +30,7 @@ export const ITEM_HELP: Record<string, MessageKey> = {
   "nav-scanner": "screenHelp.item.scanner",
   "nav-guest-list": "screenHelp.item.guestList",
   "nav-shop": "screenHelp.item.shop",
+  "nav-ads-overview": "screenHelp.item.adsOverview",
   "nav-ads-meta": "screenHelp.item.adsMeta",
   "nav-org-data": "screenHelp.item.orgData",
   "nav-payments": "screenHelp.item.payments",
@@ -98,6 +99,7 @@ export type ScreenId =
   | "shop"
   | "shopSales"
   | ShopPageHelp
+  | "adsOverview"
   | "adsMeta"
   | "orgData"
   | "team"
@@ -142,6 +144,7 @@ const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
   shopSubscriptionPlans: { primary: "nav-shop", items: ["nav-shop"] },
   shopSubscriptionsAttention: { primary: "nav-shop", items: ["nav-shop"] },
   shopSubscriptionsUpcoming: { primary: "nav-shop", items: ["nav-shop"] },
+  adsOverview: { primary: "nav-ads-overview", items: ["nav-ads-overview"] },
   adsMeta: { primary: "nav-ads-meta", items: ["nav-ads-meta"] },
   orgData: { primary: "nav-org-data", items: ["nav-org-data", "nav-payments"] },
   team: { primary: "nav-team", items: ["nav-team"] },

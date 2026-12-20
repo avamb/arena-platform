@@ -48,6 +48,10 @@ type itGraph struct {
 	base      string
 	pageFail  int
 	pageReads int
+	// adsFail, when not 0, is the Graph error code every act_77 read answers;
+	// adsReads counts those reads.
+	adsFail  int
+	adsReads int
 }
 
 func (g *itGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +97,31 @@ func (g *itGraph) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":{"code":10}}`))
 	case path == "me/accounts":
 		_, _ = w.Write([]byte(`{"data":[{"id":"3001","name":"Club page"}]}`))
+	case strings.HasPrefix(path, "act_77/"):
+		g.mu.Lock()
+		g.adsReads++
+		fail := g.adsFail
+		g.mu.Unlock()
+		if fail != 0 {
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":{"code":` + strconv.Itoa(fail) + `,"message":"Meta secret words"}}`))
+			return
+		}
+		switch path {
+		case "act_77/campaigns":
+			_, _ = w.Write([]byte(`{"data":[{"id":"c1","name":"Spring","effective_status":"ACTIVE","objective":"OUTCOME_SALES","daily_budget":"5000"}]}`))
+		case "act_77/adsets":
+			_, _ = w.Write([]byte(`{"data":[{"id":"s1","name":"Prague","effective_status":"ACTIVE","campaign_id":"c1"}]}`))
+		case "act_77/ads":
+			_, _ = w.Write([]byte(`{"data":[{"id":"a1","name":"Video","effective_status":"ACTIVE","adset_id":"s1","campaign_id":"c1"}]}`))
+		case "act_77/insights":
+			id := map[string]string{"campaign": "campaign_id", "adset": "adset_id", "ad": "ad_id"}[r.URL.Query().Get("level")]
+			key := map[string]string{"campaign": "c1", "adset": "s1", "ad": "a1"}[r.URL.Query().Get("level")]
+			_, _ = w.Write([]byte(`{"data":[{"` + id + `":"` + key + `","spend":"12.50","reach":"90","impressions":"200","clicks":"7",` +
+				`"actions":[{"action_type":"omni_purchase","value":"2"}],"action_values":[{"action_type":"omni_purchase","value":"60.00"}]}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}
 	case path == "3001":
 		g.mu.Lock()
 		g.pageReads++

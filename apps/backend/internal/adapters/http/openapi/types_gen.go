@@ -1139,6 +1139,14 @@ const (
 	UnmarkSessionHandoverParamsSourceShopOrder   UnmarkSessionHandoverParamsSource = "shop_order"
 )
 
+// Defines values for GetMetaAdsReportParamsDays.
+const (
+	N14 GetMetaAdsReportParamsDays = 14
+	N30 GetMetaAdsReportParamsDays = 30
+	N7  GetMetaAdsReportParamsDays = 7
+	N90 GetMetaAdsReportParamsDays = 90
+)
+
 // Defines values for ListShopSalesParamsStatus.
 const (
 	ShopSaleFilterActive   ListShopSalesParamsStatus = "active"
@@ -12966,6 +12974,389 @@ type MembershipItemRole string
 
 // MembershipItemStatus Lifecycle state of the membership. active = in force, revoked = soft-removed by an admin, suspended = paused.
 type MembershipItemStatus string
+
+// MetaAdsAccount The ad account the report was read from.
+type MetaAdsAccount struct {
+	// Currency The currency of the ad account (ISO 4217), the unit of every `*_minor` amount.
+	Currency string `json:"currency"`
+
+	// MetaId The Meta id of the ad account, with the `act_` prefix.
+	MetaId string `json:"meta_id"`
+
+	// Name The name of the ad account.
+	Name string `json:"name"`
+
+	// Timezone The timezone of the ad account, the one its days are counted in.
+	Timezone string `json:"timezone"`
+}
+
+// MetaAdsAd One ad with its numbers of the period.
+type MetaAdsAd struct {
+	// Clicks Clicks on the ad.
+	Clicks int64 `json:"clicks"`
+
+	// CostPerPurchaseMinor Cost of one purchase in minor units, null when there were no purchases.
+	CostPerPurchaseMinor *int64 `json:"cost_per_purchase_minor"`
+
+	// Id The Meta id of the ad.
+	Id string `json:"id"`
+
+	// Impressions Times the ad was shown.
+	Impressions int64 `json:"impressions"`
+
+	// MetaPurchaseValueMinor Value of those purchases as Meta counts it, in minor units.
+	MetaPurchaseValueMinor int64 `json:"meta_purchase_value_minor"`
+
+	// MetaPurchases Purchases as Meta counts them.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// Name The name of the ad.
+	Name string `json:"name"`
+
+	// Reach People reached.
+	Reach int64 `json:"reach"`
+
+	// SpendMinor Money spent, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+
+	// Status Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other.
+	Status string `json:"status"`
+
+	// StatusRaw Meta's own effective status.
+	StatusRaw string `json:"status_raw"`
+}
+
+// MetaAdsAdset One ad set with its numbers of the period and its ads.
+type MetaAdsAdset struct {
+	// Ads The ads of the ad set, biggest spender first.
+	Ads []MetaAdsAd `json:"ads"`
+
+	// Clicks Clicks on the ads.
+	Clicks int64 `json:"clicks"`
+
+	// CostPerPurchaseMinor Cost of one purchase in minor units, null when there were no purchases.
+	CostPerPurchaseMinor *int64 `json:"cost_per_purchase_minor"`
+
+	// DailyBudgetMinor The daily budget of the ad set in minor units, null when it has none.
+	DailyBudgetMinor *int64 `json:"daily_budget_minor"`
+
+	// Id The Meta id of the ad set.
+	Id string `json:"id"`
+
+	// Impressions Times the ads were shown.
+	Impressions int64 `json:"impressions"`
+
+	// MetaPurchaseValueMinor Value of those purchases as Meta counts it, in minor units.
+	MetaPurchaseValueMinor int64 `json:"meta_purchase_value_minor"`
+
+	// MetaPurchases Purchases as Meta counts them.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// Name The name of the ad set.
+	Name string `json:"name"`
+
+	// Reach People reached.
+	Reach int64 `json:"reach"`
+
+	// SpendMinor Money spent, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+
+	// Status Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other.
+	Status string `json:"status"`
+
+	// StatusRaw Meta's own effective status.
+	StatusRaw string `json:"status_raw"`
+}
+
+// MetaAdsCampaign One campaign with its numbers of the period and its ad sets.
+type MetaAdsCampaign struct {
+	// Adsets The ad sets of the campaign, biggest spender first.
+	Adsets []MetaAdsAdset `json:"adsets"`
+
+	// Clicks Clicks on the ads.
+	Clicks int64 `json:"clicks"`
+
+	// CostPerPurchaseMinor Cost of one purchase in minor units, null when there were no purchases.
+	CostPerPurchaseMinor *int64 `json:"cost_per_purchase_minor"`
+
+	// DailyBudgetMinor The daily budget of the campaign in minor units, null when it has none.
+	DailyBudgetMinor *int64 `json:"daily_budget_minor"`
+
+	// EndDate The end day `YYYY-MM-DD`, null when the campaign has none.
+	EndDate *string `json:"end_date"`
+
+	// Flags Codes of disagreements, none when the numbers agree:
+	// `purchases_mismatch` (Meta and the platform count a different number
+	// of purchases, beyond max(2, 25%)), `spend_no_sales` (money spent, no
+	// platform order), `meta_no_ours` (Meta counts purchases, the platform
+	// none), `ours_no_meta` (the platform has orders, Meta counts none),
+	// `currency_differs` (sales in a currency other than the ad account's).
+	Flags []string `json:"flags"`
+
+	// Id The Meta id of the campaign.
+	Id string `json:"id"`
+
+	// Impressions Times the ads were shown.
+	Impressions int64 `json:"impressions"`
+
+	// LifetimeBudgetMinor The lifetime budget of the campaign in minor units, null when it has none.
+	LifetimeBudgetMinor *int64 `json:"lifetime_budget_minor"`
+
+	// MetaPurchaseValueMinor Value of those purchases as Meta counts it, in minor units.
+	MetaPurchaseValueMinor int64 `json:"meta_purchase_value_minor"`
+
+	// MetaPurchases Purchases as Meta counts them.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// Name The name of the campaign.
+	Name string `json:"name"`
+
+	// Objective Plain-language goal code: sales_site, leads, traffic, engagement, awareness, app or other.
+	Objective string `json:"objective"`
+
+	// ObjectiveRaw Meta's own objective.
+	ObjectiveRaw string `json:"objective_raw"`
+
+	// Ours The platform's own paid orders of the same days that name this
+	// campaign through their utm_campaign (its id, else its name), one
+	// row per currency, never converted. The ad account currency may
+	// differ from the currency of the sales.
+	Ours []MetaAdsOurs `json:"ours"`
+
+	// Reach People reached.
+	Reach int64 `json:"reach"`
+
+	// SpendMinor Money spent, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+
+	// StartDate The start day `YYYY-MM-DD`, null when the campaign has none.
+	StartDate *string `json:"start_date"`
+
+	// Status Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other.
+	Status string `json:"status"`
+
+	// StatusRaw Meta's own effective status.
+	StatusRaw string `json:"status_raw"`
+}
+
+// MetaAdsCurrencyTotal A count and a sum in one currency.
+type MetaAdsCurrencyTotal struct {
+	// Currency The currency (ISO 4217); not converted.
+	Currency string `json:"currency"`
+
+	// Orders The number of orders.
+	Orders int64 `json:"orders"`
+
+	// RevenueMinor The revenue after succeeded refunds, in minor units of `currency`.
+	RevenueMinor int64 `json:"revenue_minor"`
+}
+
+// MetaAdsFinding One thing worth the owner's eye. Only codes and whole numbers, no text
+// in a language; the client translates. Codes: `nothing_running`,
+// `spend_no_sales`, `rejected_ad`, `no_budget`, `price_jump`,
+// `pixel_drop`, `purchases_mismatch`, `untagged_share`, `unmatched_meta`.
+type MetaAdsFinding struct {
+	// AdId The Meta id of the ad it is about (`rejected_ad`).
+	AdId *string `json:"ad_id,omitempty"`
+
+	// AdName The name of that ad.
+	AdName *string `json:"ad_name,omitempty"`
+
+	// CampaignId The Meta id of the campaign it is about; absent for an account-level finding.
+	CampaignId *string `json:"campaign_id,omitempty"`
+
+	// CampaignName The name of that campaign.
+	CampaignName *string `json:"campaign_name,omitempty"`
+
+	// Code What was found.
+	Code string `json:"code"`
+
+	// Severity How much it matters: info, warn or alert.
+	Severity string `json:"severity"`
+
+	// Values The numbers behind the finding, by name (for example `spend_minor`, `change_pct`, `orders`). Money is in minor units of the account currency.
+	Values map[string]int64 `json:"values"`
+}
+
+// MetaAdsOurs The platform's own paid orders of one campaign in one currency.
+type MetaAdsOurs struct {
+	// Currency The currency of the orders (ISO 4217); not converted.
+	Currency string `json:"currency"`
+
+	// MatchById Orders whose utm_campaign is the Meta campaign id.
+	MatchById int64 `json:"match_by_id"`
+
+	// MatchByName Orders tied to the campaign only by its name (utm_campaign equals the name, ignoring case and edge spaces); less certain than an id match.
+	MatchByName int64 `json:"match_by_name"`
+
+	// Orders Paid orders (paid, partially refunded or refunded) with paid_at in the period.
+	Orders int64 `json:"orders"`
+
+	// RevenueMinor The order totals minus the succeeded refunds of those orders, in minor units of `currency`.
+	RevenueMinor int64 `json:"revenue_minor"`
+}
+
+// MetaAdsPeriod The closed day range of the report, in the ad account's timezone.
+type MetaAdsPeriod struct {
+	// Days The number of days asked for, one of 7, 14, 30 or 90.
+	Days int32 `json:"days"`
+
+	// Since The first day, `YYYY-MM-DD`.
+	Since string `json:"since"`
+
+	// Until The last day (today), `YYYY-MM-DD`.
+	Until string `json:"until"`
+}
+
+// MetaAdsReconciliation The platform's own paid orders of the organization in the report days
+// (paid_at, UTC days since..until), set beside Meta's numbers. Test and
+// complimentary orders are left out. Return on ad spend is for the client
+// to compute from `ours` and `spend_minor`.
+type MetaAdsReconciliation struct {
+	// OrdersTagged Orders with any utm_source or utm_campaign (from the order, else from its sales link).
+	OrdersTagged int64 `json:"orders_tagged"`
+
+	// OrdersTotal All such orders of the organization.
+	OrdersTotal int64 `json:"orders_total"`
+
+	// OrdersUntagged Orders with no labels at all; not part of any campaign.
+	OrdersUntagged int64 `json:"orders_untagged"`
+
+	// UnmatchedMeta Orders from Meta that match no campaign.
+	UnmatchedMeta MetaAdsUnmatched `json:"unmatched_meta"`
+}
+
+// MetaAdsReport The ads of the selected ad account as Meta shows them now, read live
+// with the connection token. Nothing of it is stored. Money is in minor
+// units of the account currency; purchases are Meta's own count. Each
+// campaign also carries the platform's own sales of the same days
+// (`ours`, `flags`) and the top level carries `reconciliation`.
+type MetaAdsReport struct {
+	// AdAccount The ad account the report was read from.
+	AdAccount MetaAdsAccount `json:"ad_account"`
+
+	// Campaigns The campaigns, biggest spender first (at most 200).
+	Campaigns []MetaAdsCampaign `json:"campaigns"`
+
+	// Period The days the numbers cover.
+	Period MetaAdsPeriod `json:"period"`
+
+	// Reconciliation The platform's own orders of the same days.
+	Reconciliation MetaAdsReconciliation `json:"reconciliation"`
+
+	// Totals Sums of the campaign rows.
+	Totals MetaAdsTotals `json:"totals"`
+
+	// Truncated true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads).
+	Truncated bool `json:"truncated"`
+}
+
+// MetaAdsSummary The weekly summary of the selected ad account, read live with the
+// connection token; nothing of it is stored. The current week is the seven
+// days ending yesterday in the account's timezone, compared with the seven
+// days before it. Findings are sorted alert, warn, info, and inside a
+// severity by the money involved.
+type MetaAdsSummary struct {
+	// AdAccount The ad account the summary was read from.
+	AdAccount MetaAdsAccount `json:"ad_account"`
+
+	// Findings What looks strange, most important first.
+	Findings []MetaAdsFinding `json:"findings"`
+
+	// Period The current week.
+	Period MetaAdsPeriod `json:"period"`
+
+	// PreviousPeriod The seven days before the current week.
+	PreviousPeriod MetaAdsPeriod `json:"previous_period"`
+
+	// PreviousTotals The numbers of the previous week.
+	PreviousTotals MetaAdsSummaryPreviousTotals `json:"previous_totals"`
+
+	// TopCampaigns Up to five campaigns that spent most in the current week.
+	TopCampaigns []MetaAdsSummaryCampaign `json:"top_campaigns"`
+
+	// Totals The numbers of the current week.
+	Totals MetaAdsSummaryTotals `json:"totals"`
+}
+
+// MetaAdsSummaryCampaign One of the campaigns that spent most in the week.
+type MetaAdsSummaryCampaign struct {
+	// Id The Meta id of the campaign.
+	Id string `json:"id"`
+
+	// MetaPurchases Purchases as Meta counts them in the week.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// Name The name of the campaign.
+	Name string `json:"name"`
+
+	// Ours The platform's own paid orders of this campaign in the week, per currency.
+	Ours []MetaAdsOurs `json:"ours"`
+
+	// SpendMinor Money spent in the week, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+
+	// Status Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other.
+	Status string `json:"status"`
+}
+
+// MetaAdsSummaryPreviousTotals The numbers of the week before the current one.
+type MetaAdsSummaryPreviousTotals struct {
+	// MetaPurchases Purchases as Meta counts them in the previous week.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// SpendMinor Money spent in the previous week, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+}
+
+// MetaAdsSummaryTotals The numbers of the current week.
+type MetaAdsSummaryTotals struct {
+	// MetaPurchaseValueMinor Value of those purchases as Meta counts it, in minor units of the account currency.
+	MetaPurchaseValueMinor int64 `json:"meta_purchase_value_minor"`
+
+	// MetaPurchases Purchases as Meta counts them in the week.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// OurOrdersByCurrency The platform's own paid orders of the organization in the week, per currency, tagged or not; never converted.
+	OurOrdersByCurrency []MetaAdsCurrencyTotal `json:"our_orders_by_currency"`
+
+	// PausedCampaigns Campaigns whose status is `paused`.
+	PausedCampaigns int64 `json:"paused_campaigns"`
+
+	// RunningCampaigns Campaigns whose status is `running`.
+	RunningCampaigns int64 `json:"running_campaigns"`
+
+	// SpendMinor Money spent in the week, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+}
+
+// MetaAdsTotals Sums of the campaign rows of the period. People reached are not
+// summed, because the same person reached by two campaigns would count twice.
+type MetaAdsTotals struct {
+	// Clicks Clicks on the ads.
+	Clicks int64 `json:"clicks"`
+
+	// Impressions Times the ads were shown.
+	Impressions int64 `json:"impressions"`
+
+	// MetaPurchaseValueMinor Value of those purchases as Meta counts it, in minor units of the account currency.
+	MetaPurchaseValueMinor int64 `json:"meta_purchase_value_minor"`
+
+	// MetaPurchases Purchases as Meta counts them (the `omni_purchase` action, else `purchase`, else the pixel purchase). Not the platform's own sales.
+	MetaPurchases int64 `json:"meta_purchases"`
+
+	// SpendMinor Money spent, in minor units of the account currency.
+	SpendMinor int64 `json:"spend_minor"`
+}
+
+// MetaAdsUnmatched Orders that came from Meta (utm_source facebook, fb, instagram, ig, meta, facebook_ads, instagram_ads or an) but name no campaign of the report.
+type MetaAdsUnmatched struct {
+	// ByCurrency The same orders per currency.
+	ByCurrency []MetaAdsCurrencyTotal `json:"by_currency"`
+
+	// Orders The number of such orders.
+	Orders int64 `json:"orders"`
+}
 
 // MetaAsset A dataset (pixel), ad account or page the organizer shared with the platform.
 type MetaAsset struct {
@@ -31047,6 +31438,15 @@ type ImportEventBundleParams struct {
 	// value is 400 `import.invalid_dry_run`.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 }
+
+// GetMetaAdsReportParams defines parameters for GetMetaAdsReport.
+type GetMetaAdsReportParams struct {
+	// Days How many days back, counting today. One of 7, 14, 30 or 90; 30 when omitted.
+	Days *GetMetaAdsReportParamsDays `form:"days,omitempty" json:"days,omitempty"`
+}
+
+// GetMetaAdsReportParamsDays defines parameters for GetMetaAdsReport.
+type GetMetaAdsReportParamsDays int32
 
 // ListOrgStaffInvitationsParams defines parameters for ListOrgStaffInvitations.
 type ListOrgStaffInvitationsParams struct {
