@@ -71,6 +71,9 @@ type allpayLedgerOrder struct {
 	status   int // 0 unpaid, 1 paid; 3/4 follow from refunded
 	refunded int64
 	refunds  []int64
+	// last holds the fields paymentstatus adds about the last attempt
+	// (method, decline_code, card_mask...).
+	last map[string]any
 }
 
 func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPayServer {
@@ -143,6 +146,9 @@ func newStubAllPayServer(t *testing.T, accounts ...*allpayFixture) *stubAllPaySe
 				"currency_display": o.currency, "currency_payment": o.currency, "currency_course": json.Number("1")}
 			if o.currentStatus() == allpay.StatusPartiallyRefunded {
 				ans["refunded"] = json.Number(allpay.MinorToMajor(o.refunded))
+			}
+			for k, v := range o.last {
+				ans[k] = v
 			}
 			out, _ := json.Marshal(ans)
 			_, _ = w.Write(out)

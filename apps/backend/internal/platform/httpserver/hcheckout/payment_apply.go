@@ -315,28 +315,7 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	// of their own account against a provider id belonging to organizer B and
 	// move B's order. Treated as "not ours" rather than 403: the answer must
 	// not tell the caller whether the id exists at all.
-	if route.ExpectedProvider != "" && !strings.EqualFold(pi.Provider, route.ExpectedProvider) {
-		h.logger.Warn("webhook: payment intent belongs to a different provider than the config in the URL",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("config_provider", route.ExpectedProvider),
-			slog.String("intent_provider", pi.Provider),
-		)
-		return notOurs()
-	}
-	if route.SignerProvider != "" && !strings.EqualFold(pi.Provider, route.SignerProvider) {
-		h.logger.Warn("webhook: payment intent belongs to a different provider than the secret that verified the delivery",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("signer_provider", route.SignerProvider),
-			slog.String("intent_provider", pi.Provider),
-		)
-		return notOurs()
-	}
-	if route.ExpectedOrgID != nil && pi.OrgID != *route.ExpectedOrgID {
-		h.logger.Warn("webhook: payment intent belongs to a different organization than the config in the URL",
-			slog.String("provider_payment_id", req.ProviderPaymentID),
-			slog.String("config_org_id", route.ExpectedOrgID.String()),
-			slog.String("intent_org_id", pi.OrgID.String()),
-		)
+	if h.intentOutsideRoute(route, req.ProviderPaymentID, pi) {
 		return notOurs()
 	}
 
@@ -438,6 +417,37 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 		paidEvent:    paidEvent,
 		parkCheckout: parkCheckout,
 	}, nil, nil
+}
+
+// intentOutsideRoute reports whether the payment intent belongs to another
+// organization or provider than the route: the tenant check of
+// planProviderEvent, shared with recordPaymentAttempt.
+func (h *Handler) intentOutsideRoute(route WebhookRoute, providerPaymentID string, pi gen.PaymentIntentRow) bool {
+	if route.ExpectedProvider != "" && !strings.EqualFold(pi.Provider, route.ExpectedProvider) {
+		h.logger.Warn("webhook: payment intent belongs to a different provider than the config in the URL",
+			slog.String("provider_payment_id", providerPaymentID),
+			slog.String("config_provider", route.ExpectedProvider),
+			slog.String("intent_provider", pi.Provider),
+		)
+		return true
+	}
+	if route.SignerProvider != "" && !strings.EqualFold(pi.Provider, route.SignerProvider) {
+		h.logger.Warn("webhook: payment intent belongs to a different provider than the secret that verified the delivery",
+			slog.String("provider_payment_id", providerPaymentID),
+			slog.String("signer_provider", route.SignerProvider),
+			slog.String("intent_provider", pi.Provider),
+		)
+		return true
+	}
+	if route.ExpectedOrgID != nil && pi.OrgID != *route.ExpectedOrgID {
+		h.logger.Warn("webhook: payment intent belongs to a different organization than the config in the URL",
+			slog.String("provider_payment_id", providerPaymentID),
+			slog.String("config_org_id", route.ExpectedOrgID.String()),
+			slog.String("intent_org_id", pi.OrgID.String()),
+		)
+		return true
+	}
+	return false
 }
 
 // WithCardVault wires the key that seals the card of a Capture Token webhook

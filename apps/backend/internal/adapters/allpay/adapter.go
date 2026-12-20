@@ -507,6 +507,16 @@ type PaymentStatus struct {
 	// DeclineCode / Error describe the last failed attempt, if any.
 	DeclineCode string
 	Error       string
+	// DeclineReason is the validated `decline_reason` (or `error`), and the
+	// fields below the attempt's method and card, validated too: empty, zero
+	// or nil when AllPay does not state a usable value (attempt.go).
+	DeclineReason string
+	Method        string
+	CardBrand     string
+	Installments  int
+	ForeignCard   *bool
+	// CardLast4 is the end of card_mask; the mask itself is not kept.
+	CardLast4 string
 }
 
 // PaymentStatus reads one order back (method paymentstatus). AllPay asks to
@@ -544,6 +554,9 @@ func (a *Adapter) PaymentStatus(ctx context.Context, orderID string) (*PaymentSt
 	st.RefundedMinor, _ = MajorToMinor(str("refunded"))
 	st.DiscountMinor, _ = MajorToMinor(str("discount"))
 	st.Preauth = str("preauth")
+	at := attemptDetails(out)
+	st.DeclineReason, st.Method, st.CardBrand = at.DeclineReason, at.Method, at.CardBrand
+	st.Installments, st.ForeignCard, st.CardLast4 = at.Installments, at.ForeignCard, at.CardLast4
 	return st, nil
 }
 

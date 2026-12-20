@@ -227,6 +227,7 @@ func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent) 
 	if errors.Is(err, ErrOrderNotFound) {
 		ev.Kind = payments.EventPaymentManualReview
 		ev.AmountMinor, ev.Currency = 0, ""
+		ev.Attempt = nil // nothing confirms that anybody paid
 		ev.FailureCode = "allpay_order_not_found"
 		ev.FailureMessage = "AllPay has no such order under this API login"
 		return ev, nil
@@ -242,6 +243,8 @@ func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent) 
 // (confirmPaid). LookupHostedPayment uses the same decision, so an order
 // read back by the recovery job is confirmed exactly as its webhook would be.
 func confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus) (payments.NormalizedEvent, error) {
+	// Every event returned below without an error is a paid one.
+	ev.Attempt = st.paidAttempt(ev.Attempt)
 	switch {
 	case st.Preauth == "authorized":
 		return payments.NormalizedEvent{}, fmt.Errorf("%w: allpay: order %s is reserved, not charged",
@@ -323,11 +326,13 @@ func NormalizeCallback(cb *Callback, body []byte) payments.NormalizedEvent {
 	case cb.Status == StatusPaid:
 		ev.Kind = payments.EventPaymentSucceeded
 		ev.Type = EventTypePaid
+		ev.Attempt = callbackAttempt(cb)
 	default:
 		ev.Kind = payments.EventPaymentDeclined
 		ev.Type = EventTypeDeclined
 		ev.FailureCode = cb.DeclineCode
 		ev.FailureMessage = cb.Error
+		ev.Attempt = callbackAttempt(cb)
 	}
 	return ev
 }
@@ -358,7 +363,8 @@ var _ payments.HostedPaymentLookup = (*Adapter)(nil)
 //
 //   - No such order under this login: HostedPaymentUnknown (the page was
 //     never created; the job asks for it again with the same order_id).
-//   - Status 0 without a pre-authorization: HostedPaymentUnpaid.
+//   - Status 0 without a pre-authorization: HostedPaymentUnpaid, with the
+//     last declined attempt when AllPay recorded one.
 //   - Paid, or paid and already refunded: HostedPaymentSettled, with the
 //     event a verified paid webhook would have produced after its own
 //     paymentstatus read-back (confirmedEvent): paid, or manual review.
@@ -375,7 +381,7 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentPending}, nil
 	}
 	if st.Status == StatusUnpaid {
-		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnpaid}, nil
+		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnpaid, Attempt: st.declinedAttempt()}, nil
 	}
 	raw, _ := json.Marshal(map[string]any{
 		"source":   "allpay.paymentstatus",

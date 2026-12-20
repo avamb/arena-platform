@@ -1155,6 +1155,9 @@ type WebhookRoute struct {
 	// provider is "not ours". Unlike ExpectedProvider it changes nothing else
 	// in the processing (amount guard, duplicate answer).
 	SignerProvider string
+	// readBack: a job read the event back from the provider
+	// (ApplyProviderConfirmedPayment); the provider did not deliver it.
+	readBack bool
 }
 
 // webhookRoute is the package's older name of WebhookRoute.
@@ -1225,6 +1228,9 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if final != nil {
+		if final.Outcome != ApplyNotOurs {
+			h.recordPaymentAttempt(ctx, route, body)
+		}
 		h.writeApplyResult(w, r, route, *final)
 		return
 	}
@@ -1253,6 +1259,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		// A duplicate delivery: roll back (an early refund may have been
 		// taken before the idempotency insert found the pair).
 		_ = tx.Rollback(ctx)
+		h.recordPaymentAttempt(ctx, route, body)
 		h.writeApplyResult(w, r, route, res)
 		return
 	}
@@ -1269,6 +1276,7 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 	}
 
 	h.AfterProviderEventCommit(ctx, res)
+	h.recordPaymentAttempt(ctx, route, body)
 	h.writeApplyResult(w, r, route, res)
 }
 
