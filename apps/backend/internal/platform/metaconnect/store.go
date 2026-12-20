@@ -263,7 +263,7 @@ func Select(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, kind, metaID string
 	}
 	var hidden bool
 	if err := tx.QueryRow(ctx, `
-		SELECT hidden FROM org_meta_assets WHERE org_id = $1 AND kind = $2 AND meta_id = $3`,
+		SELECT hidden FROM org_meta_assets WHERE org_id = $1 AND kind = $2 AND meta_id = $3 FOR UPDATE`,
 		orgID, kind, metaID).Scan(&hidden); err != nil {
 		return err
 	}
