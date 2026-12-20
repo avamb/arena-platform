@@ -31,6 +31,11 @@ export function selectMetaAssets(orgId: string, body: MetaSelection): Promise<Me
   return call<MetaIntegration>({ route: API.metaIntegrationPatch, params: org(orgId), body });
 }
 
+/** Hides (hidden: true) or shows again one shared object that does not belong to the organization. */
+export function hideMetaAsset(orgId: string, asset: { kind: MetaAsset["kind"]; meta_id: string; hidden: boolean }): Promise<MetaIntegration> {
+  return call<MetaIntegration>({ route: API.metaIntegrationPatch, params: org(orgId), body: { hide_asset: asset } });
+}
+
 export function disconnectMeta(orgId: string): Promise<MetaIntegration> {
   return call<MetaIntegration>({ route: API.metaIntegrationDelete, params: org(orgId) });
 }

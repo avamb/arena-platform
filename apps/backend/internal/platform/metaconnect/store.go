@@ -32,6 +32,8 @@ var (
 	// ErrAssetNotFound means the meta id is not an asset of this kind of this
 	// organization's connection.
 	ErrAssetNotFound = errors.New("metaconnect: no such Meta asset in this organization")
+	// ErrAssetHidden means the asset was hidden by the owner and cannot be selected.
+	ErrAssetHidden = errors.New("metaconnect: the Meta asset is hidden")
 )
 
 // tokenAAD binds a sealed token to its organization: a value copied to
@@ -124,17 +126,24 @@ func SaveConnection(ctx context.Context, tx pgx.Tx, box *secretbox.Box, c NewCon
 		return err
 	}
 	prev := map[string]string{}
-	rows, err := tx.Query(ctx, `SELECT kind, meta_id FROM org_meta_assets WHERE org_id = $1 AND selected`, c.OrgID)
+	hiddenSet := map[string]bool{}
+	rows, err := tx.Query(ctx, `SELECT kind, meta_id, selected, hidden FROM org_meta_assets WHERE org_id = $1 AND (selected OR hidden)`, c.OrgID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var k, id string
-		if err := rows.Scan(&k, &id); err != nil {
+		var sel, hid bool
+		if err := rows.Scan(&k, &id, &sel, &hid); err != nil {
 			rows.Close()
 			return err
 		}
-		prev[k] = id
+		if sel {
+			prev[k] = id
+		}
+		if hid {
+			hiddenSet[k+"\x00"+id] = true
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -146,21 +155,27 @@ func SaveConnection(ctx context.Context, tx pgx.Tx, box *secretbox.Box, c NewCon
 	count := map[string]int{}
 	has := map[string]bool{}
 	for _, a := range c.Assets {
-		count[a.Kind]++
+		if !hiddenSet[a.Kind+"\x00"+a.MetaID] {
+			count[a.Kind]++
+		}
 		has[a.Kind+"\x00"+a.MetaID] = true
 	}
 	for _, a := range c.Assets {
+		hidden := hiddenSet[a.Kind+"\x00"+a.MetaID]
 		selected := false
 		if id, ok := prev[a.Kind]; ok && has[a.Kind+"\x00"+id] {
 			selected = id == a.MetaID
 		} else {
 			selected = count[a.Kind] == 1
 		}
+		if hidden {
+			selected = false
+		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO org_meta_assets (org_id, kind, meta_id, name, currency, timezone, selected)
-			VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7)
+			INSERT INTO org_meta_assets (org_id, kind, meta_id, name, currency, timezone, selected, hidden)
+			VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, $8)
 			ON CONFLICT (org_id, kind, meta_id) DO NOTHING`,
-			c.OrgID, a.Kind, a.MetaID, a.Name, a.Currency, a.Timezone, selected); err != nil {
+			c.OrgID, a.Kind, a.MetaID, a.Name, a.Currency, a.Timezone, selected, hidden); err != nil {
 			return err
 		}
 	}
@@ -187,6 +202,7 @@ type Connection struct {
 type StoredAsset struct {
 	Asset
 	Selected bool
+	Hidden   bool
 }
 
 // Load reads the organization's connection and assets (ErrNotConnected when
@@ -209,7 +225,7 @@ func Load(ctx context.Context, q Querier, orgID uuid.UUID) (Connection, []Stored
 		c.Scopes = []string{}
 	}
 	rows, err := q.Query(ctx, `
-		SELECT kind, meta_id, name, COALESCE(currency, ''), COALESCE(timezone, ''), selected
+		SELECT kind, meta_id, name, COALESCE(currency, ''), COALESCE(timezone, ''), selected, hidden
 		  FROM org_meta_assets WHERE org_id = $1
 		 ORDER BY kind, selected DESC, name, meta_id`, orgID)
 	if err != nil {
@@ -219,7 +235,7 @@ func Load(ctx context.Context, q Querier, orgID uuid.UUID) (Connection, []Stored
 	assets := []StoredAsset{}
 	for rows.Next() {
 		var a StoredAsset
-		if err := rows.Scan(&a.Kind, &a.MetaID, &a.Name, &a.Currency, &a.Timezone, &a.Selected); err != nil {
+		if err := rows.Scan(&a.Kind, &a.MetaID, &a.Name, &a.Currency, &a.Timezone, &a.Selected, &a.Hidden); err != nil {
 			return Connection{}, nil, err
 		}
 		assets = append(assets, a)
@@ -245,6 +261,15 @@ func Select(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, kind, metaID string
 	if !exists {
 		return ErrAssetNotFound
 	}
+	var hidden bool
+	if err := tx.QueryRow(ctx, `
+		SELECT hidden FROM org_meta_assets WHERE org_id = $1 AND kind = $2 AND meta_id = $3`,
+		orgID, kind, metaID).Scan(&hidden); err != nil {
+		return err
+	}
+	if hidden {
+		return ErrAssetHidden
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE org_meta_assets SET selected = false
 		 WHERE org_id = $1 AND kind = $2 AND selected AND meta_id <> $3`, orgID, kind, metaID); err != nil {
@@ -256,6 +281,30 @@ func Select(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, kind, metaID string
 		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE org_meta_connections SET updated_at = now() WHERE org_id = $1`, orgID)
+	return err
+}
+
+// SetHidden hides or shows an asset of the organization (ErrNotConnected,
+// ErrAssetNotFound). Hiding the selected asset of its kind clears the
+// selection in the same statement. Run it in a transaction.
+func SetHidden(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, kind, metaID string, hidden bool) error {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM org_meta_connections WHERE org_id = $1)`, orgID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrNotConnected
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE org_meta_assets SET hidden = $4, selected = selected AND NOT $4
+		 WHERE org_id = $1 AND kind = $2 AND meta_id = $3`, orgID, kind, metaID, hidden)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrAssetNotFound
+	}
+	_, err = tx.Exec(ctx, `UPDATE org_meta_connections SET updated_at = now() WHERE org_id = $1`, orgID)
 	return err
 }
 
@@ -284,7 +333,7 @@ func SelectedPage(ctx context.Context, q Querier, orgID uuid.UUID) (pageID, seal
 	err = q.QueryRow(ctx, `
 		SELECT a.meta_id, c.access_token_enc, c.status
 		  FROM org_meta_connections c
-		  LEFT JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'page' AND a.selected
+		  LEFT JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'page' AND a.selected AND NOT a.hidden
 		 WHERE c.org_id = $1`, orgID).Scan(&p, &s, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", "", ErrNotConnected
@@ -357,7 +406,7 @@ func ActiveDataset(ctx context.Context, q Querier, box *secretbox.Box, orgID uui
 	err = q.QueryRow(ctx, `
 		SELECT a.meta_id, c.access_token_enc
 		  FROM org_meta_connections c
-		  JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected
+		  JOIN org_meta_assets a ON a.org_id = c.org_id AND a.kind = 'dataset' AND a.selected AND NOT a.hidden
 		 WHERE c.org_id = $1 AND c.status = 'active' AND c.access_token_enc IS NOT NULL`, orgID).Scan(&pixelID, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
