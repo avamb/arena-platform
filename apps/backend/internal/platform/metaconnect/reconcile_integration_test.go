@@ -136,7 +136,7 @@ func TestReconcile_LiveDB(t *testing.T) {
 	now := time.Now().UTC()
 	since := now.AddDate(0, 0, -29).Format("2006-01-02") // allow:timeformat: test
 	until := now.Format("2006-01-02")                    // allow:timeformat: test
-	groups, err := QueryOrderGroups(ctx, pool, a.id, since, until)
+	groups, err := QueryOrderGroups(ctx, pool, a.id, since, until, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +162,32 @@ func TestReconcile_LiveDB(t *testing.T) {
 		t.Fatalf("unmatched: %+v", r.UnmatchedMeta)
 	}
 
+	// Period bounds follow the ad account's zone: an order paid at 21.12 01:30
+	// Asia/Jerusalem (23:30 UTC on the 20th) belongs to 21.12, not to 20.12.
+	tzPaid := time.Date(2026, 12, 21, 1, 30, 0, 0, time.FixedZone("IST", 2*3600))
+	tzOrder := order(a, "paid", `{"utm_source":"facebook","utm_campaign":"tz"}`, 1234, "1 hour", nil)
+	exec(`UPDATE orders SET paid_at = $2 WHERE id = $1`, tzOrder.order, tzPaid)
+	for _, c := range []struct {
+		day, tz string
+		want    int
+	}{{"2026-12-21", "Asia/Jerusalem", 1}, {"2026-12-20", "Asia/Jerusalem", 0}, {"2026-12-20", "", 1}, {"2026-12-21", "", 0}} {
+		g, err := QueryOrderGroups(ctx, pool, a.id, c.day, c.day, c.tz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, x := range g {
+			if x.Campaign == "tz" {
+				n += int(x.Orders)
+			}
+		}
+		if n != c.want {
+			t.Fatalf("day %s zone %q: tz order count %d, want %d", c.day, c.tz, n, c.want)
+		}
+	}
+
 	// The other organization sees only its own order.
-	gb, err := QueryOrderGroups(ctx, pool, b.id, since, until)
+	gb, err := QueryOrderGroups(ctx, pool, b.id, since, until, "")
 	if err != nil || len(gb) != 1 || gb[0].Orders != 1 || gb[0].RevenueMinor != 99999 {
 		t.Fatalf("org B: %+v %v", gb, err)
 	}

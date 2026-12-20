@@ -39,7 +39,7 @@ func (h *Handler) HandleAdsSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	acc.acct.MetaID = acc.actID
 	w.Header().Set("Cache-Control", "no-store")
-	groups, err := metaconnect.QueryOrderGroups(ctx, h.pool, orgID, cur.Since, cur.Until)
+	groups, err := metaconnect.QueryOrderGroups(ctx, h.pool, orgID, cur.Since, cur.Until, acc.acct.Timezone)
 	if err != nil {
 		h.logger.Error("metaconnect: own sales for the ads summary failed", "org_id", orgID.String())
 		h.unavailable(w, r)

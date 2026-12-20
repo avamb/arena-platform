@@ -85,19 +85,15 @@ type Reconciliation struct {
 }
 
 // QueryOrderGroups reads the organization's paid orders of the report period
-// (paid_at in [since 00:00, until+1 day) UTC), grouped by UTM labels and
+// (paid_at in [since 00:00, until+1 day 00:00) in the ad account's timezone;
+// an empty or unknown zone means UTC), grouped by UTM labels and
 // currency. The labels come from orders.attribution, and from the sales link
 // when the order carries none. Always scoped to orgID.
-func QueryOrderGroups(ctx context.Context, q Querier, orgID uuid.UUID, since, until string) ([]OrderGroup, error) {
-	from, err := time.Parse("2006-01-02", since) // allow:timeformat: plain calendar date
+func QueryOrderGroups(ctx context.Context, q Querier, orgID uuid.UUID, since, until, timezone string) ([]OrderGroup, error) {
+	from, to, err := PeriodBounds(since, until, timezone)
 	if err != nil {
-		return nil, fmt.Errorf("metaconnect: bad period start: %w", err)
+		return nil, err
 	}
-	to, err := time.Parse("2006-01-02", until) // allow:timeformat: plain calendar date
-	if err != nil {
-		return nil, fmt.Errorf("metaconnect: bad period end: %w", err)
-	}
-	to = to.AddDate(0, 0, 1)
 	rows, err := q.Query(ctx, orderGroupsSQL, orgID, from, to, maxOrderGroups)
 	if err != nil {
 		return nil, err
@@ -112,6 +108,27 @@ func QueryOrderGroups(ctx context.Context, q Querier, orgID uuid.UUID, since, un
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// PeriodBounds turns the report's calendar dates (YYYY-MM-DD in the ad
+// account's timezone) into the instants [since 00:00 local, until+1 day 00:00
+// local). An empty or invalid zone falls back to UTC.
+func PeriodBounds(since, until, timezone string) (time.Time, time.Time, error) {
+	loc := time.UTC
+	if tz := strings.TrimSpace(timezone); tz != "" {
+		if l, err := time.LoadLocation(tz); err == nil {
+			loc = l
+		}
+	}
+	from, err := time.ParseInLocation("2006-01-02", since, loc) // allow:timeformat: plain calendar date
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("metaconnect: bad period start: %w", err)
+	}
+	last, err := time.ParseInLocation("2006-01-02", until, loc) // allow:timeformat: plain calendar date
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("metaconnect: bad period end: %w", err)
+	}
+	return from, last.AddDate(0, 0, 1), nil
 }
 
 // orderGroupsSQL: a refund reaches its order the way ListSessionSummaryRefunds
@@ -237,7 +254,7 @@ func Reconcile(rep AdsReport, groups []OrderGroup) AdsReport {
 				acc[i].add(cur, g, MatchByID)
 				continue
 			}
-			if n := normName(cmp); nameCount[n] == 1 {
+			if n := normName(cmp); (src == "" || IsMetaSource(src)) && nameCount[n] == 1 { // a name is weaker than an id: Meta or unlabelled source only
 				acc[byName[n]].add(cur, g, MatchByName)
 				continue
 			}

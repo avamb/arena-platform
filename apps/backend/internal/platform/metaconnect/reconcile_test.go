@@ -3,7 +3,49 @@ package metaconnect
 import (
 	"reflect"
 	"testing"
+	"time"
 )
+
+func TestPeriodBounds_AdAccountZone(t *testing.T) {
+	from, to, err := PeriodBounds("2026-12-21", "2026-12-21", "Asia/Jerusalem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paid := time.Date(2026, 12, 21, 1, 30, 0, 0, time.FixedZone("IST", 2*3600)) // 23:30 UTC on the 20th
+	if paid.Before(from) || !paid.Before(to) {
+		t.Fatalf("21.12 01:30 Jerusalem must fall in 21.12: [%v, %v)", from, to)
+	}
+	if to.Sub(from) != 24*time.Hour {
+		t.Fatalf("one day expected: %v", to.Sub(from))
+	}
+	// The same instant is on the 20th for UTC bounds.
+	uf, ut, _ := PeriodBounds("2026-12-21", "2026-12-21", "")
+	if !paid.Before(uf) || paid.Before(ut) && !paid.Before(uf) {
+		t.Fatalf("UTC bounds should exclude it: [%v, %v)", uf, ut)
+	}
+	// Invalid zone falls back to UTC.
+	bf, _, _ := PeriodBounds("2026-12-21", "2026-12-21", "Not/AZone")
+	if !bf.Equal(uf) {
+		t.Fatalf("bad zone should mean UTC: %v vs %v", bf, uf)
+	}
+}
+
+func TestReconcile_NameMatchNeedsMetaSource(t *testing.T) {
+	rep := AdsReport{
+		AdAccount: AdAccountInfo{Currency: "EUR"},
+		Campaigns: []AdCampaignItem{camp("111", "Spring Show", 0, 0)},
+	}
+	groups := []OrderGroup{
+		{Source: "google", Campaign: "Spring Show", Currency: "EUR", Orders: 4, RevenueMinor: 400},
+		{Source: "", Campaign: "spring show", Currency: "EUR", Orders: 1, RevenueMinor: 100},
+		{Source: "google", Campaign: "111", Currency: "EUR", Orders: 2, RevenueMinor: 200}, // id still matches
+	}
+	got := Reconcile(rep, groups).Campaigns[0].Ours
+	want := []OursCurrency{{Currency: "EUR", Orders: 3, RevenueMinor: 300, MatchByID: 2, MatchByName: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ours: %+v", got)
+	}
+}
 
 func camp(id, name string, spend, purchases int64) AdCampaignItem {
 	return AdCampaignItem{ID: id, Name: name, AdMetrics: AdMetrics{SpendMinor: spend, MetaPurchases: purchases}}
