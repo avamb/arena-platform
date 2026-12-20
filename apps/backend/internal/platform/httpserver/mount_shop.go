@@ -280,16 +280,7 @@ func (s *Server) mountShopRoutes(r chi.Router) {
 		pr.Post(base+"/promo-batches", s.orgGated(s.shopFull(h.HandleCreatePromoBatch)))
 		pr.Post(base+"/promo-batches/{batch_id}/deactivate", s.orgGated(s.shopFull(h.HandleDeactivatePromoBatch)))
 		pr.Get(base+"/promo-batches/{batch_id}/codes.csv", s.orgGated(s.shopFull(h.HandlePromoBatchCSV)))
-		// The counter promo (spec 74 part 2): the partner's codes are money,
-		// so even the reads need shop.manage.
-		const counter, oneCounter = base + "/counter-promos", base + "/counter-promos/{counter_promo_id}"
-		pr.Get(counter, s.orgGated(s.shopFull(h.HandleListCounterPromos)))
-		pr.Post(counter, s.orgGated(s.shopFull(h.HandleCreateCounterPromo)))
-		pr.Get(oneCounter, s.orgGated(s.shopFull(h.HandleGetCounterPromo)))
-		pr.Patch(oneCounter, s.orgGated(s.shopFull(h.HandlePatchCounterPromo)))
-		pr.Post(oneCounter+"/codes/preview", s.orgGated(s.shopFull(h.HandlePreviewCounterPromoCodes)))
-		pr.Post(oneCounter+"/codes", s.orgGated(s.shopFull(h.HandleSaveCounterPromoCodes)))
-		pr.Get(oneCounter+"/codes/issued", s.orgGated(s.shopFull(h.HandleCounterPromoIssuedCSV)))
+		s.mountCounterPromoRoutes(pr, h, base)
 		pr.Post(base+"/orders/{order_id}/ship", s.orgGated(s.shopOrders(h.HandleShipOrder)))
 		// The delivery steps (spec 61 section 7b): the same writer as the
 		// delivery group's buttons and the bot.
