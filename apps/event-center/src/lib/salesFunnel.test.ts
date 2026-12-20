@@ -287,7 +287,7 @@ describe("visibleFunnel", () => {
     ).toHaveLength(9);
   });
 
-  it("gives a share above 1 no loss", () => {
+  it("shows no share above 100 percent and no loss for it", () => {
     const v = visibleFunnel([
       step("view", 10),
       step("session_open", 15),
@@ -296,7 +296,7 @@ describe("visibleFunnel", () => {
       step("payment_open", 1),
       step("paid", 1),
     ]);
-    expect(v.rows[1].share).toBeCloseTo(1.5);
+    expect(v.rows[1].share).toBeNull();
     expect(v.rows[1].lost).toBeNull();
   });
 });

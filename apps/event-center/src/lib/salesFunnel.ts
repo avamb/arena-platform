@@ -78,7 +78,7 @@ export function visibleFunnel(
     } else if (steps.indexOf(shown[i]) - 1 === steps.indexOf(shown[i - 1])) {
       share = r.share;
     }
-    return { ...r, share, lost: lostPercent(share) };
+    return { ...r, share: displayShare(share), lost: lostPercent(share) };
   });
   return { rows, browserHidden };
 }
@@ -151,6 +151,14 @@ export interface FunnelRow {
   readonly bar: number;
 }
 
+/**
+ * The share shown to the person. The counters of the browser steps and the orders are different sources, so a step
+ * can count more than the one before it; "250 % came" reads as an error, so a share above 1 is not shown at all.
+ */
+export function displayShare(share: number | null): number | null {
+  return share !== null && share <= 1 ? share : null;
+}
+
 /** Percent lost against the previous step. A share above 1 (a guide, not proof) has no loss. */
 export function lostPercent(share: number | null): number | null {
   if (share === null || share > 1) return null;
@@ -164,7 +172,7 @@ export function funnelRows(steps: readonly SalesFunnelStep[]): FunnelRow[] {
     step: s.step,
     count: s.count,
     suspect: s.suspect_count,
-    share: s.share_of_previous,
+    share: displayShare(s.share_of_previous),
     lost: lostPercent(s.share_of_previous),
     bar: s.count === null || max === 0 ? 0 : Math.round((s.count / max) * 100),
   }));
