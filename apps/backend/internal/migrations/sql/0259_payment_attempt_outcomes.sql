@@ -7,7 +7,7 @@
 -- step.
 --
 -- No buyer data: no name, e-mail, phone, ID number, card mask, card expiry or
--- raw provider body. 0258 belongs to another branch; the gap is intended.
+-- raw provider body.
 SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE payment_attempt_outcomes (
