@@ -395,6 +395,7 @@ type AssetView struct {
 	Currency *string `json:"currency"`
 	Timezone *string `json:"timezone"`
 	Selected bool    `json:"selected"`
+	Hidden   bool    `json:"hidden"`
 }
 
 // ConnectionView is a stored connection without its token.
@@ -446,7 +447,7 @@ func (h *Handler) view(ctx context.Context, q metaconnect.Querier, orgID uuid.UU
 	}
 	for _, a := range assets {
 		v.Assets = append(v.Assets, AssetView{Kind: a.Kind, MetaID: a.MetaID, Name: a.Name,
-			Currency: strPtr(a.Currency), Timezone: strPtr(a.Timezone), Selected: a.Selected})
+			Currency: strPtr(a.Currency), Timezone: strPtr(a.Timezone), Selected: a.Selected, Hidden: a.Hidden})
 		if a.Selected && a.Kind == metaconnect.KindDataset {
 			v.SelectedDatasetID = strPtr(a.MetaID)
 		}
@@ -485,6 +486,14 @@ func (h *Handler) HandlePatch(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if err != nil || dec.Decode(&req) != nil || dec.More() || len(req) == 0 {
 		writeErr(w, r, http.StatusBadRequest, "meta.invalid_body", "send dataset_id, ad_account_id, page_id or several of them")
+		return
+	}
+	if raw, ok := req["hide_asset"]; ok {
+		if len(req) != 1 {
+			writeErr(w, r, http.StatusBadRequest, "meta.invalid_body", "hide_asset cannot be combined with other fields")
+			return
+		}
+		h.patchHide(w, r, orgID, raw)
 		return
 	}
 	picks := map[string]string{}
@@ -526,6 +535,9 @@ func (h *Handler) HandlePatch(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, metaconnect.ErrAssetNotFound):
 			writeErr(w, r, http.StatusUnprocessableEntity, "meta.asset_not_found", "this Meta "+strings.ReplaceAll(kind, "_", " ")+" is not shared with this organization's connection")
 			return
+		case errors.Is(err, metaconnect.ErrAssetHidden):
+			writeErr(w, r, http.StatusUnprocessableEntity, "meta.asset_hidden", "this Meta "+strings.ReplaceAll(kind, "_", " ")+" is hidden, show it again before selecting it")
+			return
 		case err != nil:
 			h.unavailable(w, r)
 			return
@@ -548,6 +560,63 @@ func (h *Handler) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			Action: "v1.org.meta.select", ResourceType: "organization", ResourceID: orgID.String(),
 			RequestID: logging.RequestID(ctx), TraceID: logging.TraceID(ctx), IP: httputil.ExtractClientIP(r),
 			Metadata: md,
+		}); err != nil {
+			h.unavailable(w, r)
+			return
+		}
+	}
+	v, err := h.view(ctx, tx, orgID)
+	if err != nil || tx.Commit(ctx) != nil {
+		h.unavailable(w, r)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, v)
+}
+
+// patchHide hides or shows one asset of the organization's connection.
+func (h *Handler) patchHide(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, raw json.RawMessage) {
+	ctx := r.Context()
+	var req struct {
+		Kind   string `json:"kind"`
+		MetaID string `json:"meta_id"`
+		Hidden *bool  `json:"hidden"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Hidden == nil {
+		writeErr(w, r, http.StatusBadRequest, "meta.invalid_body", "hide_asset needs kind, meta_id and hidden")
+		return
+	}
+	req.MetaID = strings.TrimSpace(req.MetaID)
+	if req.MetaID == "" || len(req.MetaID) > 64 ||
+		(req.Kind != metaconnect.KindDataset && req.Kind != metaconnect.KindAdAccount && req.Kind != metaconnect.KindPage) {
+		writeErr(w, r, http.StatusBadRequest, "meta.invalid_body", "hide_asset kind must be dataset, ad_account or page and meta_id a Meta id")
+		return
+	}
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		h.unavailable(w, r)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	switch err := metaconnect.SetHidden(ctx, tx, orgID, req.Kind, req.MetaID, *req.Hidden); {
+	case errors.Is(err, metaconnect.ErrNotConnected):
+		writeErr(w, r, http.StatusNotFound, "meta.not_connected", "the organization has no Meta connection")
+		return
+	case errors.Is(err, metaconnect.ErrAssetNotFound):
+		writeErr(w, r, http.StatusUnprocessableEntity, "meta.asset_not_found", "this Meta asset is not shared with this organization's connection")
+		return
+	case err != nil:
+		h.unavailable(w, r)
+		return
+	}
+	if h.audit != nil {
+		actor, _ := auth.ActorFromContext(ctx)
+		if err := h.audit.WriteTx(ctx, tx, audit.Event{
+			OccurredAt: time.Now().UTC(), ActorType: "user", ActorID: actor.ID,
+			Action: "v1.org.meta.hide_asset", ResourceType: "organization", ResourceID: orgID.String(),
+			RequestID: logging.RequestID(ctx), TraceID: logging.TraceID(ctx), IP: httputil.ExtractClientIP(r),
+			Metadata: map[string]any{"org_id": orgID.String(), "kind": req.Kind, "meta_id": req.MetaID, "hidden": *req.Hidden},
 		}); err != nil {
 			h.unavailable(w, r)
 			return

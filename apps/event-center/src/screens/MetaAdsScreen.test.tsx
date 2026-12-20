@@ -20,6 +20,7 @@ vi.mock("@/lib/api/metaApi", () => ({
   startMetaConnect: vi.fn(),
   finishMetaConnect: vi.fn(),
   fetchMetaPage: vi.fn(),
+  hideMetaAsset: vi.fn(),
 }));
 
 import {
@@ -27,6 +28,7 @@ import {
   fetchMetaIntegration,
   finishMetaConnect,
   fetchMetaPage,
+  hideMetaAsset,
   selectMetaAssets,
   startMetaConnect,
   type MetaConnection,
@@ -57,10 +59,10 @@ function conn(over: Partial<MetaConnection> = {}): MetaConnection {
     selected_dataset_id: "D1",
     selected_ad_account_id: null,
     assets: [
-      { kind: "dataset", meta_id: "D1", name: "Main pixel", currency: null, timezone: null, selected: true },
-      { kind: "dataset", meta_id: "D2", name: "Second pixel", currency: null, timezone: null, selected: false },
-      { kind: "ad_account", meta_id: "act_7", name: "Ads EU", currency: "EUR", timezone: "Europe/Madrid", selected: false },
-      { kind: "page", meta_id: "P1", name: "My page", currency: null, timezone: null, selected: false },
+      { kind: "dataset", meta_id: "D1", name: "Main pixel", currency: null, timezone: null, selected: true, hidden: false },
+      { kind: "dataset", meta_id: "D2", name: "Second pixel", currency: null, timezone: null, selected: false, hidden: false },
+      { kind: "ad_account", meta_id: "act_7", name: "Ads EU", currency: "EUR", timezone: "Europe/Madrid", selected: false, hidden: false },
+      { kind: "page", meta_id: "P1", name: "My page", currency: null, timezone: null, selected: false, hidden: false },
     ],
     ...over,
   };
@@ -101,7 +103,7 @@ async function click(node: HTMLElement | null) {
 }
 
 beforeEach(() => {
-  for (const fn of [fetchMetaIntegration, selectMetaAssets, disconnectMeta, startMetaConnect, finishMetaConnect, fetchMetaPage]) vi.mocked(fn).mockReset();
+  for (const fn of [fetchMetaIntegration, selectMetaAssets, disconnectMeta, startMetaConnect, finishMetaConnect, fetchMetaPage, hideMetaAsset]) vi.mocked(fn).mockReset();
 });
 afterEach(() => {
   sessionStorage.clear();
@@ -192,6 +194,62 @@ describe("choice of dataset and ad account", () => {
       await sleep(30);
     });
     expect(selectMetaAssets).toHaveBeenCalledWith("org1", { ad_account_id: "act_7" });
+  });
+});
+
+describe("hidden objects", () => {
+  const withHidden = (over: Partial<MetaConnection> = {}) => {
+    const c = conn(over);
+    return {
+      ...c,
+      assets: [
+        ...c.assets,
+        { kind: "dataset" as const, meta_id: "D9", name: "Arena STAGING test", currency: null, timezone: null, selected: false, hidden: true },
+      ],
+    };
+  };
+
+  it("shows no hidden object in the picker or the list, and lists it under Hidden (1)", async () => {
+    vi.mocked(fetchMetaIntegration).mockResolvedValue(integration(true, withHidden()));
+    const el = await mount();
+    expect(id(el, "meta-pick-dataset")?.textContent).not.toContain("Arena STAGING test");
+    expect(id(el, "meta-assets-dataset")?.textContent).not.toContain("Arena STAGING test");
+    expect(id(el, "meta-hidden-summary")?.textContent).toBe("Hidden (1)");
+    expect((id(el, "meta-hidden") as HTMLDetailsElement).open).toBe(false);
+    expect(id(el, "meta-hidden")?.textContent).toContain("Arena STAGING test");
+  });
+
+  it("no Hidden section when nothing is hidden", async () => {
+    vi.mocked(fetchMetaIntegration).mockResolvedValue(integration(true, conn()));
+    const el = await mount();
+    expect(id(el, "meta-hidden")).toBeNull();
+  });
+
+  it("Hide asks first, sends nothing on Cancel and hides after the confirm", async () => {
+    vi.mocked(fetchMetaIntegration).mockResolvedValue(integration(true, conn()));
+    vi.mocked(hideMetaAsset).mockResolvedValue(
+      integration(true, conn({ assets: conn().assets.map((a) => (a.meta_id === "D2" ? { ...a, hidden: true } : a)) })),
+    );
+    const el = await mount();
+    await click(id(el, "meta-hide-D2"));
+    expect(id(el, "meta-hide-confirm")).not.toBeNull();
+    await click(id(el, "meta-hide-confirm-cancel"));
+    expect(hideMetaAsset).not.toHaveBeenCalled();
+    await click(id(el, "meta-hide-D2"));
+    await click(id(el, "meta-hide-confirm-submit"));
+    expect(hideMetaAsset).toHaveBeenCalledWith("org1", { kind: "dataset", meta_id: "D2", hidden: true });
+    expect(id(el, "meta-hide-confirm")).toBeNull();
+    expect(id(el, "meta-pick-dataset")?.textContent).not.toContain("Second pixel");
+    expect(id(el, "meta-hidden-summary")?.textContent).toBe("Hidden (1)");
+  });
+
+  it("Show again sends hidden false at once", async () => {
+    vi.mocked(fetchMetaIntegration).mockResolvedValue(integration(true, withHidden()));
+    vi.mocked(hideMetaAsset).mockResolvedValue(integration(true, conn()));
+    const el = await mount();
+    await click(id(el, "meta-show-D9"));
+    expect(hideMetaAsset).toHaveBeenCalledWith("org1", { kind: "dataset", meta_id: "D9", hidden: false });
+    expect(id(el, "meta-hidden")).toBeNull();
   });
 });
 
@@ -311,9 +369,9 @@ describe("the Facebook Page card", () => {
   const withPage = (over: Partial<MetaConnection> = {}) =>
     conn({
       assets: [
-        { kind: "dataset", meta_id: "D1", name: "Main pixel", currency: null, timezone: null, selected: true },
-        { kind: "page", meta_id: "P1", name: "My page", currency: null, timezone: null, selected: true },
-        { kind: "page", meta_id: "P2", name: "Other page", currency: null, timezone: null, selected: false },
+        { kind: "dataset", meta_id: "D1", name: "Main pixel", currency: null, timezone: null, selected: true, hidden: false },
+        { kind: "page", meta_id: "P1", name: "My page", currency: null, timezone: null, selected: true, hidden: false },
+        { kind: "page", meta_id: "P2", name: "Other page", currency: null, timezone: null, selected: false, hidden: false },
       ],
       ...over,
     });

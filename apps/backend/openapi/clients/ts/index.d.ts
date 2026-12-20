@@ -5510,7 +5510,9 @@ export interface paths {
         /**
          * Select the dataset, the ad account and the page the platform uses
          * @description Marks the given shared objects as selected (one per kind). Audited as
-         *     `v1.org.meta.select`. Requires `org.update` (the owner); an
+         *     `v1.org.meta.select`. A body with `hide_asset` hides or shows one
+         *     object instead (audited as `v1.org.meta.hide_asset`). Requires
+         *     `org.update` (the owner); an
          *     organization API key is refused.
          */
         patch: operations["updateMetaIntegration"];
@@ -35795,6 +35797,8 @@ export interface components {
             timezone: string | null;
             /** @description The platform uses this object (at most one per kind). */
             selected: boolean;
+            /** @description The owner hid this object because it does not belong to the organization. A hidden object is never offered, selected or used. */
+            hidden: boolean;
         };
         /** @description The stored connection. The access token is never returned. */
         MetaConnection: {
@@ -35846,14 +35850,25 @@ export interface components {
             /** @description The stored connection, null when the organization never connected, the data was deleted or the app was removed at Meta. */
             connection: components["schemas"]["MetaConnection"] | null;
         };
-        /** @description At least one key. Each value must be the meta_id of a shared object of that kind (dataset, ad account or page). */
+        /** @description At least one key. Each of dataset_id, ad_account_id and page_id must be the meta_id of a shared, not hidden object of that kind (dataset, ad account or page). hide_asset is a request of its own and cannot be combined with the other keys. */
         UpdateMetaIntegrationRequest: {
+            /** @description Hide or show one shared object. */
+            hide_asset?: components["schemas"]["MetaHideAssetRequest"];
             /** @description The dataset (pixel) the server-side purchases go to. */
             dataset_id?: string;
             /** @description The ad account the platform reads spend from. */
             ad_account_id?: string;
             /** @description The Facebook Page whose preview the event center shows. */
             page_id?: string;
+        };
+        /** @description Hides or shows one shared Meta object. Hiding the selected object of its kind also clears the selection. */
+        MetaHideAssetRequest: {
+            /** @description The kind of the object, one of dataset, ad_account or page. */
+            kind: string;
+            /** @description The Meta id of the object. */
+            meta_id: string;
+            /** @description true hides the object, false shows it again. */
+            hidden: boolean;
         };
         /**
          * @description The selected Facebook Page as Meta shows it now, read live from the
@@ -67672,7 +67687,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The meta_id is not a shared object of that kind in this organization (`meta.asset_not_found`). */
+            /** @description The meta_id is not a shared object of that kind in this organization (`meta.asset_not_found`), or the object is hidden (`meta.asset_hidden`). */
             422: {
                 headers: {
                     [name: string]: unknown;
