@@ -25,9 +25,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -73,6 +75,7 @@ type CounterPromo struct {
 	ID               uuid.UUID   `json:"id"`
 	Name             string      `json:"name"`
 	PartnerName      string      `json:"partner_name"`
+	PartnerURL       *string     `json:"partner_url"`
 	ConditionsText   string      `json:"conditions_text"`
 	ValidFrom        *time.Time  `json:"valid_from"`
 	ValidUntil       *time.Time  `json:"valid_until"`
@@ -90,10 +93,65 @@ type CounterPromo struct {
 type CounterPromoInput struct {
 	Name             string      `json:"name"`
 	PartnerName      string      `json:"partner_name"`
+	PartnerURL       *string     `json:"partner_url"`
 	ConditionsText   string      `json:"conditions_text"`
 	ValidFrom        *time.Time  `json:"valid_from"`
 	ValidUntil       *time.Time  `json:"valid_until"`
 	ExcludedBatchIDs []uuid.UUID `json:"excluded_batch_ids"`
+}
+
+// MaxCounterPromoPartnerURLLen bounds the partner's site link.
+const MaxCounterPromoPartnerURLLen = 500
+
+// OptString is a PATCH text field: Set when the key was present, Value nil for
+// a JSON null (clear).
+type OptString struct {
+	Set   bool
+	Value *string
+}
+
+// UnmarshalJSON records the key as present.
+func (o *OptString) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	if string(b) == "null" {
+		o.Value = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	o.Value = &s
+	return nil
+}
+
+var errInvalidPartnerURL = newErr(http.StatusUnprocessableEntity, "counter_promo.invalid_partner_url",
+	"partner_url must be an absolute http or https link of at most 500 characters")
+
+// NormalizePartnerURL trims the link and checks it: an absolute http(s) URL
+// with a host, no user info, at most 500 characters. Empty (or nil) means no
+// link and answers nil.
+func NormalizePartnerURL(in *string) (*string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	s := strings.TrimSpace(*in)
+	if s == "" {
+		return nil, nil
+	}
+	if utf8.RuneCountInString(s) > MaxCounterPromoPartnerURLLen || !utf8.ValidString(s) {
+		return nil, errInvalidPartnerURL
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return nil, errInvalidPartnerURL
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r) {
+			return nil, errInvalidPartnerURL
+		}
+	}
+	return &s, nil
 }
 
 // OptTime is a PATCH time field: Set when the key was present, Value nil for
@@ -122,6 +180,7 @@ func (o *OptTime) UnmarshalJSON(b []byte) error {
 type CounterPromoPatch struct {
 	Name             *string      `json:"name"`
 	PartnerName      *string      `json:"partner_name"`
+	PartnerURL       OptString    `json:"partner_url"`
 	ConditionsText   *string      `json:"conditions_text"`
 	ValidFrom        OptTime      `json:"valid_from"`
 	ValidUntil       OptTime      `json:"valid_until"`
@@ -149,6 +208,7 @@ type CounterCodeLine struct {
 // IssuedCounterPromo is the code an order got, as the letter prints it.
 type IssuedCounterPromo struct {
 	PartnerName string
+	PartnerURL  string
 	Code        string
 	ValidUntil  *time.Time
 	Conditions  string
@@ -157,6 +217,7 @@ type IssuedCounterPromo struct {
 // CounterPromoPublic is what the storefront shows of a running promo.
 type CounterPromoPublic struct {
 	PartnerName string     `json:"partner_name"`
+	PartnerURL  *string    `json:"partner_url"`
 	Conditions  string     `json:"conditions"`
 	ValidUntil  *time.Time `json:"valid_until"`
 }
@@ -201,7 +262,7 @@ func dedupeBatchIDs(ids []uuid.UUID) ([]uuid.UUID, error) {
 	return out, nil
 }
 
-const counterPromoColumns = `p.id, p.name, p.partner_name, p.conditions_text, p.valid_from, p.valid_until, p.status,
+const counterPromoColumns = `p.id, p.name, p.partner_name, p.partner_url, p.conditions_text, p.valid_from, p.valid_until, p.status,
     p.created_at, p.updated_at,
     (SELECT count(*) FROM shop_counter_promo_codes c WHERE c.counter_promo_id = p.id)::int,
     (SELECT count(*) FROM shop_counter_promo_codes c WHERE c.counter_promo_id = p.id AND c.issued_at IS NOT NULL)::int,
@@ -212,7 +273,7 @@ const counterPromoColumns = `p.id, p.name, p.partner_name, p.conditions_text, p.
 func scanCounterPromo(row pgx.Row) (CounterPromo, time.Time, error) {
 	var p CounterPromo
 	var now time.Time
-	err := row.Scan(&p.ID, &p.Name, &p.PartnerName, &p.ConditionsText, &p.ValidFrom, &p.ValidUntil, &p.Status,
+	err := row.Scan(&p.ID, &p.Name, &p.PartnerName, &p.PartnerURL, &p.ConditionsText, &p.ValidFrom, &p.ValidUntil, &p.Status,
 		&p.CreatedAt, &p.UpdatedAt, &p.CodeCount, &p.IssuedCount, &p.ExcludedBatchIDs, &now)
 	if err != nil {
 		return CounterPromo{}, time.Time{}, err
@@ -318,6 +379,10 @@ func (s *Service) CreateCounterPromo(ctx context.Context, orgID uuid.UUID, creat
 	if err := checkCounterWindow(in.ValidFrom, in.ValidUntil); err != nil {
 		return CounterPromo{}, err
 	}
+	partnerURL, err := NormalizePartnerURL(in.PartnerURL)
+	if err != nil {
+		return CounterPromo{}, err
+	}
 	excluded, err := dedupeBatchIDs(in.ExcludedBatchIDs)
 	if err != nil {
 		return CounterPromo{}, err
@@ -329,9 +394,9 @@ func (s *Service) CreateCounterPromo(ctx context.Context, orgID uuid.UUID, creat
 		}
 		var id uuid.UUID
 		if err := tx.QueryRow(ctx, `
-INSERT INTO shop_counter_promos (org_id, name, partner_name, conditions_text, valid_from, valid_until, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-			orgID, in.Name, in.PartnerName, in.ConditionsText, in.ValidFrom, in.ValidUntil, createdBy).Scan(&id); err != nil {
+INSERT INTO shop_counter_promos (org_id, name, partner_name, partner_url, conditions_text, valid_from, valid_until, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+			orgID, in.Name, in.PartnerName, partnerURL, in.ConditionsText, in.ValidFrom, in.ValidUntil, createdBy).Scan(&id); err != nil {
 			return err
 		}
 		if err := setExcludedBatchesTx(ctx, tx, id, excluded); err != nil {
@@ -393,6 +458,13 @@ func (s *Service) PatchCounterPromo(ctx context.Context, orgID, id uuid.UUID, in
 			return CounterPromo{}, counterPromoInvalid("status", "status must be draft, active, paused or ended")
 		}
 	}
+	var newURL *string
+	if in.PartnerURL.Set {
+		var err error
+		if newURL, err = NormalizePartnerURL(in.PartnerURL.Value); err != nil {
+			return CounterPromo{}, err
+		}
+	}
 	var excluded []uuid.UUID
 	if in.ExcludedBatchIDs != nil {
 		var err error
@@ -413,7 +485,7 @@ WHERE org_id = $1 AND id = $2 FOR UPDATE`, orgID, id).Scan(&status, &from, &unti
 			return err
 		}
 		if status == CounterPromoEnded && (in.Status == nil || *in.Status != CounterPromoEnded ||
-			in.Name != nil || in.PartnerName != nil || in.ConditionsText != nil ||
+			in.Name != nil || in.PartnerName != nil || in.PartnerURL.Set || in.ConditionsText != nil ||
 			in.ValidFrom.Set || in.ValidUntil.Set || in.ExcludedBatchIDs != nil) {
 			return ErrCounterPromoEnded
 		}
@@ -457,8 +529,10 @@ WHERE org_id = $1 AND status = 'active' AND id <> $2)`, orgID, id).Scan(&other);
 UPDATE shop_counter_promos SET
     name = COALESCE($3, name), partner_name = COALESCE($4, partner_name),
     conditions_text = COALESCE($5, conditions_text), valid_from = $6, valid_until = $7,
-    status = $8, updated_at = now()
-WHERE org_id = $1 AND id = $2`, orgID, id, in.Name, in.PartnerName, in.ConditionsText, from, until, next); err != nil {
+    status = $8, updated_at = now(),
+    partner_url = CASE WHEN $9::boolean THEN $10 ELSE partner_url END
+WHERE org_id = $1 AND id = $2`, orgID, id, in.Name, in.PartnerName, in.ConditionsText, from, until, next,
+			in.PartnerURL.Set, newURL); err != nil {
 			if isUniqueViolation(err, "shop_counter_promos_one_active_uq") {
 				return ErrCounterPromoActive
 			}
@@ -628,11 +702,11 @@ func (s *Service) ActiveCounterPromo(ctx context.Context, orgID uuid.UUID) *Coun
 	}
 	var p CounterPromoPublic
 	err := s.db.QueryRow(ctx, `
-SELECT p.partner_name, p.conditions_text, p.valid_until FROM shop_counter_promos p
+SELECT p.partner_name, p.partner_url, p.conditions_text, p.valid_until FROM shop_counter_promos p
 WHERE p.org_id = $1 AND p.status = 'active'
   AND (p.valid_from IS NULL OR p.valid_from <= now()) AND (p.valid_until IS NULL OR p.valid_until > now())
   AND EXISTS (SELECT 1 FROM shop_counter_promo_codes c WHERE c.counter_promo_id = p.id AND c.issued_at IS NULL)`,
-		orgID).Scan(&p.PartnerName, &p.Conditions, &p.ValidUntil)
+		orgID).Scan(&p.PartnerName, &p.PartnerURL, &p.Conditions, &p.ValidUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -648,10 +722,10 @@ WHERE p.org_id = $1 AND p.status = 'active'
 func CounterPromoForOrder(ctx context.Context, db gen.DBTX, orgID, orderID uuid.UUID) (*IssuedCounterPromo, error) {
 	var out IssuedCounterPromo
 	err := db.QueryRow(ctx, `
-SELECT p.partner_name, c.code, p.valid_until, p.conditions_text
+SELECT p.partner_name, COALESCE(p.partner_url, ''), c.code, p.valid_until, p.conditions_text
 FROM shop_counter_promo_codes c JOIN shop_counter_promos p ON p.id = c.counter_promo_id
 WHERE c.org_id = $1 AND c.order_id = $2
-ORDER BY c.issued_at LIMIT 1`, orgID, orderID).Scan(&out.PartnerName, &out.Code, &out.ValidUntil, &out.Conditions)
+ORDER BY c.issued_at LIMIT 1`, orgID, orderID).Scan(&out.PartnerName, &out.PartnerURL, &out.Code, &out.ValidUntil, &out.Conditions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

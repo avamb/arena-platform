@@ -469,6 +469,7 @@ func shopCounterPromo(ctx context.Context, db gen.DBTX, q *gen.Queries, orgID, o
 	}
 	out := &templates.ShopCounterPromo{
 		PartnerName: strings.TrimSpace(cp.PartnerName),
+		PartnerURL:  strings.TrimSpace(cp.PartnerURL),
 		Code:        cp.Code,
 		Conditions:  strings.TrimSpace(cp.Conditions),
 	}

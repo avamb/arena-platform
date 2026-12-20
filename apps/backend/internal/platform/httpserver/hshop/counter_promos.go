@@ -85,7 +85,7 @@ func (h *Handler) HandleCreateCounterPromo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.writeAudit(r, "v1.shop.counter_promo.create", "shop_counter_promo", p.ID.String(), org, map[string]any{
-		"excluded_batches": len(p.ExcludedBatchIDs), "has_valid_until": p.ValidUntil != nil,
+		"excluded_batches": len(p.ExcludedBatchIDs), "has_valid_until": p.ValidUntil != nil, "has_partner_url": p.PartnerURL != nil,
 	})
 	httputil.WriteJSON(w, http.StatusCreated, p)
 }

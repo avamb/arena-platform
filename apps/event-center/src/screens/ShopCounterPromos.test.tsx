@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200) =>
 const roots: Root[] = [];
 
 const promo: ShopCounterPromo = {
-  id: "cp1", name: "Spring", partner_name: "Partner", conditions_text: "", valid_from: null, valid_until: null, status: "draft",
+  id: "cp1", name: "Spring", partner_name: "Partner", partner_url: null, conditions_text: "", valid_from: null, valid_until: null, status: "draft",
   effective_status: "draft", excluded_batch_ids: [], code_count: 0, issued_count: 0, free_count: 0,
   created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
 };
@@ -82,6 +82,29 @@ describe("counter promo form", () => {
       valid_until: "2027-01-10T19:00:00Z", excluded_batch_ids: ["b1"],
     });
     expect(onSaved).toHaveBeenCalledWith(promo);
+  });
+
+  it("sends the partner's site, refuses a link that is not http(s) and clears it on a change", async () => {
+    fetched.mockResolvedValue(json(promo, 201));
+    const c = await mount(<CounterPromoForm zone="UTC" batches={batches} onSaved={() => {}} onClose={() => {}} />);
+    expect(c.textContent).toContain("Partner's site (link)");
+    enter(pick(c, "counter-name") as HTMLInputElement, "Spring");
+    enter(pick(c, "counter-partner") as HTMLInputElement, "Partner");
+    enter(pick(c, "counter-partner-url") as HTMLInputElement, "partner.example");
+    await submit(c);
+    expect(c.querySelector('[role="alert"]')?.textContent).toContain("starts with http://");
+    expect(fetched).not.toHaveBeenCalled();
+    enter(pick(c, "counter-partner-url") as HTMLInputElement, " https://partner.example/shop ");
+    await submit(c);
+    expect(JSON.parse(String(fetched.mock.calls[0][1].body))).toMatchObject({ partner_url: "https://partner.example/shop" });
+
+    fetched.mockReset();
+    fetched.mockResolvedValue(json(promo));
+    const e = await mount(<CounterPromoForm zone="UTC" batches={batches} initial={{ ...promo, partner_url: "https://partner.example" }} onSaved={() => {}} onClose={() => {}} />);
+    expect((pick(e, "counter-partner-url") as HTMLInputElement).value).toBe("https://partner.example");
+    enter(pick(e, "counter-partner-url") as HTMLInputElement, "");
+    await submit(e);
+    expect(JSON.parse(String(fetched.mock.calls[0][1].body))).toMatchObject({ partner_url: null });
   });
 
   it("explains a second active promo in plain words", async () => {

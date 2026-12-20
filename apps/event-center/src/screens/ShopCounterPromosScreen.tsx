@@ -85,6 +85,10 @@ export function CounterPromoForm({ zone, batches, initial, onSaved, onClose }: {
         <input value={draft.partner} maxLength={200} onChange={(e) => set({ partner: e.target.value })} data-testid="counter-partner" />
         <small>{t("shop.counter.buyerSees")}</small>
       </label>
+      <label>{t("shop.counter.partnerUrl")}
+        <input type="url" inputMode="url" value={draft.partnerUrl} maxLength={500} placeholder="https://" onChange={(e) => set({ partnerUrl: e.target.value })} data-testid="counter-partner-url" />
+        <small>{t("shop.counter.partnerUrlHint")}</small>
+      </label>
       <label>{t("shop.counter.conditions")}
         <textarea rows={4} value={draft.conditions} maxLength={MAX_CONDITIONS} onChange={(e) => set({ conditions: e.target.value })} data-testid="counter-conditions" />
         <small>{t("shop.counter.conditionsHint", { max: MAX_CONDITIONS })}</small>
@@ -314,6 +318,11 @@ function ShopCounterPromosPage() {
                 <h2>{p.name}</h2>
                 <Badge tone={COUNTER_TONES[counterEffective(p)]}>{t(`shop.counter.status.${counterEffective(p)}` as MessageKey)}</Badge>
                 <p data-testid="counter-partner-shown">{t("shop.counter.partnerShown", { partner: p.partner_name })}</p>
+                {p.partner_url && (
+                  <p data-testid="counter-partner-link">
+                    <a href={p.partner_url} target="_blank" rel="noopener noreferrer">{p.partner_url}</a>
+                  </p>
+                )}
                 <p>{validity(p)}</p>
                 <p data-testid="counter-counts">{t("shop.counter.counts", { total: p.code_count, issued: p.issued_count, free: p.free_count })}</p>
                 {counterLowStock(p) && <p className="notice notice-bad" role="alert" data-testid="counter-low-stock">{t(p.free_count === 0 ? "shop.counter.outOfCodes" : "shop.counter.lowStock", { free: p.free_count })}</p>}

@@ -240,9 +240,12 @@ type ShopOrderData struct {
 // Conditions prints nothing for that line.
 type ShopCounterPromo struct {
 	PartnerName string
-	Code        string
-	ValidUntil  string
-	Conditions  string
+	// PartnerURL is the partner's site (absolute http or https); empty prints
+	// the partner as plain text and no link.
+	PartnerURL string
+	Code       string
+	ValidUntil string
+	Conditions string
 }
 
 // Data is the value passed to every template. Fields are intentionally

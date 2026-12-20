@@ -6,7 +6,7 @@ import {
 } from "@/lib/counterPromo";
 
 const promo = (change: Partial<ShopCounterPromo> = {}): ShopCounterPromo => ({
-  id: "p", name: "Spring", partner_name: "Partner", conditions_text: "Show the code", valid_from: null, valid_until: null,
+  id: "p", name: "Spring", partner_name: "Partner", partner_url: null, conditions_text: "Show the code", valid_from: null, valid_until: null,
   status: "draft", effective_status: "draft", excluded_batch_ids: [], code_count: 0, issued_count: 0, free_count: 0,
   created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", ...change,
 });
@@ -25,6 +25,17 @@ describe("counter promo form", () => {
     expect(counterCreateRequest({ ...draft, partner: "" }, "UTC").problem).toBe("partnerError");
     expect(counterCreateRequest({ ...draft, conditions: "x".repeat(1001) }, "UTC").problem).toBe("conditionsError");
     expect(counterCreateRequest({ ...draft, from: "2027-02-01T10:00", until: "2027-01-01T10:00" }, "UTC").problem).toBe("dateError");
+  });
+
+  it("sends the partner's site only when given and checks it starts with http(s)://", () => {
+    expect(counterCreateRequest(draft, "UTC").body).not.toHaveProperty("partner_url");
+    expect(counterCreateRequest({ ...draft, partnerUrl: " https://partner.example " }, "UTC").body).toMatchObject({ partner_url: "https://partner.example" });
+    for (const bad of ["partner.example", "ftp://x.example", "javascript:alert(1)", "https://a b", "https://" + "a".repeat(500)]) {
+      expect(counterCreateRequest({ ...draft, partnerUrl: bad }, "UTC").problem).toBe("partnerUrlError");
+    }
+    expect(counterPatchRequest({ ...draft, partnerUrl: "" }, "UTC").body).toMatchObject({ partner_url: null });
+    expect(counterDraftOf(promo({ partner_url: "https://p.example" }), "UTC").partnerUrl).toBe("https://p.example");
+    expect(counterDraftOf(promo(), "UTC").partnerUrl).toBe("");
   });
 
   it("clears an emptied date on a change and reads a stored promo back", () => {
