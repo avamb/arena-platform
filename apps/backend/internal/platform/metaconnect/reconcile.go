@@ -1,0 +1,311 @@
+package metaconnect
+
+// reconcile.go - stage 2 of the ads view: what the platform itself sold in the
+// same days, set next to what Meta says it sold. Read only, nothing is stored.
+// An order is tied to a Meta campaign through its UTM labels (utm_campaign is
+// the campaign id, or its name); the numbers are kept per currency and never
+// converted, and every disagreement is flagged, never hidden. No buyer data is
+// read: the query selects ids' sums only.
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Flag codes of one campaign.
+const (
+	FlagPurchasesMismatch = "purchases_mismatch"
+	FlagSpendNoSales      = "spend_no_sales"
+	FlagMetaNoOurs        = "meta_no_ours"
+	FlagOursNoMeta        = "ours_no_meta"
+	FlagCurrencyDiffers   = "currency_differs"
+)
+
+// Match kinds of one order group.
+const (
+	MatchByID   = "id"
+	MatchByName = "name"
+)
+
+const maxOrderGroups = 5000
+
+// metaSources are the utm_source values that mean "came from Meta".
+var metaSources = map[string]bool{
+	"facebook": true, "fb": true, "instagram": true, "ig": true, "meta": true,
+	"facebook_ads": true, "instagram_ads": true, "an": true,
+}
+
+// IsMetaSource reports whether a utm_source value names Meta (case-insensitive).
+func IsMetaSource(s string) bool { return metaSources[strings.ToLower(strings.TrimSpace(s))] }
+
+// OrderGroup is the paid orders of one (utm_source, utm_campaign, currency).
+// RevenueMinor is the order total minus the succeeded refunds of those orders.
+type OrderGroup struct {
+	Source       string
+	Campaign     string
+	Currency     string
+	Orders       int64
+	RevenueMinor int64
+}
+
+// OursCurrency is the platform's own sales of one campaign in one currency.
+type OursCurrency struct {
+	Currency     string `json:"currency"`
+	Orders       int64  `json:"orders"`
+	RevenueMinor int64  `json:"revenue_minor"`
+	MatchByID    int64  `json:"match_by_id"`
+	MatchByName  int64  `json:"match_by_name"`
+}
+
+// CurrencyTotal is a count and a sum in one currency.
+type CurrencyTotal struct {
+	Currency     string `json:"currency"`
+	Orders       int64  `json:"orders"`
+	RevenueMinor int64  `json:"revenue_minor"`
+}
+
+// UnmatchedMeta is the orders that came from Meta but name no campaign of the
+// report.
+type UnmatchedMeta struct {
+	Orders     int64           `json:"orders"`
+	ByCurrency []CurrencyTotal `json:"by_currency"`
+}
+
+// Reconciliation is the top-level block of the platform's own numbers.
+type Reconciliation struct {
+	OrdersTotal    int64         `json:"orders_total"`
+	OrdersTagged   int64         `json:"orders_tagged"`
+	OrdersUntagged int64         `json:"orders_untagged"`
+	UnmatchedMeta  UnmatchedMeta `json:"unmatched_meta"`
+}
+
+// QueryOrderGroups reads the organization's paid orders of the report period
+// (paid_at in [since 00:00, until+1 day) UTC), grouped by UTM labels and
+// currency. The labels come from orders.attribution, and from the sales link
+// when the order carries none. Always scoped to orgID.
+func QueryOrderGroups(ctx context.Context, q Querier, orgID uuid.UUID, since, until string) ([]OrderGroup, error) {
+	from, err := time.Parse("2006-01-02", since) // allow:timeformat: plain calendar date
+	if err != nil {
+		return nil, fmt.Errorf("metaconnect: bad period start: %w", err)
+	}
+	to, err := time.Parse("2006-01-02", until) // allow:timeformat: plain calendar date
+	if err != nil {
+		return nil, fmt.Errorf("metaconnect: bad period end: %w", err)
+	}
+	to = to.AddDate(0, 0, 1)
+	rows, err := q.Query(ctx, orderGroupsSQL, orgID, from, to, maxOrderGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OrderGroup
+	for rows.Next() {
+		var g OrderGroup
+		if err := rows.Scan(&g.Source, &g.Campaign, &g.Currency, &g.Orders, &g.RevenueMinor); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// orderGroupsSQL: a refund reaches its order the way ListSessionSummaryRefunds
+// ties it to a session: through the order it names, else the ticket it names,
+// else (older provider refunds) the checkout session of its payment intent.
+// Only succeeded refunds count; the referral cashback is money to a referrer,
+// not a refund to a buyer.
+const orderGroupsSQL = `
+WITH o AS (
+    SELECT o.id, o.currency::text AS currency, o.total,
+           CASE WHEN COALESCE(o.attribution->>'utm_source', '') <> '' OR COALESCE(o.attribution->>'utm_campaign', '') <> ''
+                THEN o.attribution->>'utm_source' ELSE sl.utm->>'utm_source' END AS src,
+           CASE WHEN COALESCE(o.attribution->>'utm_source', '') <> '' OR COALESCE(o.attribution->>'utm_campaign', '') <> ''
+                THEN o.attribution->>'utm_campaign' ELSE sl.utm->>'utm_campaign' END AS cmp
+    FROM   orders o
+    LEFT JOIN sales_links sl ON sl.id = o.sales_link_id AND sl.org_id = o.org_id
+    WHERE  o.org_id = $1
+      AND  o.status IN ('paid', 'partially_refunded', 'refunded')
+      AND  o.paid_at >= $2 AND o.paid_at < $3
+      AND  NOT o.is_test
+      AND  o.source <> 'complimentary'
+), ref AS (
+    SELECT r.order_id AS oid, r.amount
+    FROM   refunds r JOIN o ON o.id = r.order_id
+    WHERE  r.state = 'succeeded' AND r.shop_order_id IS NULL AND r.origin <> 'referral_cashback'
+    UNION ALL
+    SELECT rt.order_id, r.amount
+    FROM   refunds r
+    JOIN   tickets rt ON rt.id = r.ticket_id
+    JOIN   o ON o.id = rt.order_id
+    WHERE  r.order_id IS NULL
+      AND  r.state = 'succeeded' AND r.shop_order_id IS NULL AND r.origin <> 'referral_cashback'
+    UNION ALL
+    SELECT po.id, r.amount
+    FROM   refunds r
+    JOIN   payment_intents pi ON pi.id = r.payment_intent_id
+    JOIN   orders po ON po.checkout_session_id = pi.checkout_session_id
+    JOIN   o ON o.id = po.id
+    LEFT JOIN tickets rt ON rt.id = r.ticket_id
+    WHERE  r.order_id IS NULL AND rt.order_id IS NULL
+      AND  r.state = 'succeeded' AND r.shop_order_id IS NULL AND r.origin <> 'referral_cashback'
+), refsum AS (
+    SELECT oid, sum(amount)::bigint AS amount FROM ref GROUP BY oid
+)
+SELECT lower(btrim(left(COALESCE(o.src, ''), 128))) AS src,
+       btrim(left(COALESCE(o.cmp, ''), 128))        AS cmp,
+       o.currency,
+       count(*)::bigint,
+       COALESCE(sum(o.total - COALESCE(rs.amount, 0)), 0)::bigint
+FROM   o LEFT JOIN refsum rs ON rs.oid = o.id
+GROUP  BY 1, 2, 3
+ORDER  BY 4 DESC, 1, 2, 3
+LIMIT  $4`
+
+func normName(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+type oursAcc struct {
+	byCur map[string]*OursCurrency
+}
+
+func (a *oursAcc) add(cur string, g OrderGroup, kind string) {
+	if a.byCur == nil {
+		a.byCur = map[string]*OursCurrency{}
+	}
+	c := a.byCur[cur]
+	if c == nil {
+		c = &OursCurrency{Currency: cur}
+		a.byCur[cur] = c
+	}
+	c.Orders += g.Orders
+	c.RevenueMinor += g.RevenueMinor
+	if kind == MatchByID {
+		c.MatchByID += g.Orders
+	} else {
+		c.MatchByName += g.Orders
+	}
+}
+
+func (a *oursAcc) list() []OursCurrency {
+	out := make([]OursCurrency, 0, len(a.byCur))
+	for _, c := range a.byCur {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Currency < out[j].Currency })
+	return out
+}
+
+// Reconcile sets the platform's own sales beside Meta's numbers: per campaign
+// `Ours` (per currency, never converted) and `Flags`, and the report's
+// Reconciliation block. A campaign id match wins over a name match; a name is
+// used only when exactly one campaign carries it. Nothing is hidden: orders
+// of a Meta source that name no campaign are counted as unmatched, orders with
+// no labels only counted.
+func Reconcile(rep AdsReport, groups []OrderGroup) AdsReport {
+	byID := make(map[string]int, len(rep.Campaigns))
+	nameCount := map[string]int{}
+	byName := map[string]int{}
+	for i, c := range rep.Campaigns {
+		byID[c.ID] = i
+		if n := normName(c.Name); n != "" {
+			nameCount[n]++
+			byName[n] = i
+		}
+	}
+	camps := make([]AdCampaignItem, len(rep.Campaigns))
+	copy(camps, rep.Campaigns)
+	acc := make([]oursAcc, len(camps))
+	var rec Reconciliation
+	unmatched := map[string]*CurrencyTotal{}
+
+	for _, g := range groups {
+		cur := strings.ToUpper(strings.TrimSpace(g.Currency))
+		rec.OrdersTotal += g.Orders
+		src := strings.TrimSpace(g.Source)
+		cmp := strings.TrimSpace(g.Campaign)
+		if src == "" && cmp == "" {
+			rec.OrdersUntagged += g.Orders
+			continue
+		}
+		rec.OrdersTagged += g.Orders
+		if cmp != "" {
+			if i, ok := byID[cmp]; ok {
+				acc[i].add(cur, g, MatchByID)
+				continue
+			}
+			if n := normName(cmp); nameCount[n] == 1 {
+				acc[byName[n]].add(cur, g, MatchByName)
+				continue
+			}
+		}
+		if IsMetaSource(src) {
+			rec.UnmatchedMeta.Orders += g.Orders
+			u := unmatched[cur]
+			if u == nil {
+				u = &CurrencyTotal{Currency: cur}
+				unmatched[cur] = u
+			}
+			u.Orders += g.Orders
+			u.RevenueMinor += g.RevenueMinor
+		}
+	}
+	rec.UnmatchedMeta.ByCurrency = make([]CurrencyTotal, 0, len(unmatched))
+	for _, u := range unmatched {
+		rec.UnmatchedMeta.ByCurrency = append(rec.UnmatchedMeta.ByCurrency, *u)
+	}
+	sort.Slice(rec.UnmatchedMeta.ByCurrency, func(i, j int) bool {
+		return rec.UnmatchedMeta.ByCurrency[i].Currency < rec.UnmatchedMeta.ByCurrency[j].Currency
+	})
+
+	acctCur := strings.ToUpper(strings.TrimSpace(rep.AdAccount.Currency))
+	for i := range camps {
+		ours := acc[i].list()
+		var m int64
+		differs := false
+		for _, o := range ours {
+			m += o.Orders
+			if o.Currency != acctCur {
+				differs = true
+			}
+		}
+		n := camps[i].MetaPurchases
+		flags := []string{}
+		switch {
+		case n > 0 && m == 0:
+			flags = append(flags, FlagMetaNoOurs)
+		case n == 0 && m > 0:
+			flags = append(flags, FlagOursNoMeta)
+		case n > 0 && m > 0:
+			diff := n - m
+			if diff < 0 {
+				diff = -diff
+			}
+			big := n
+			if m > big {
+				big = m
+			}
+			limit := big / 4
+			if limit < 2 {
+				limit = 2
+			}
+			if diff > limit {
+				flags = append(flags, FlagPurchasesMismatch)
+			}
+		}
+		if camps[i].SpendMinor > 0 && m == 0 {
+			flags = append(flags, FlagSpendNoSales)
+		}
+		if differs {
+			flags = append(flags, FlagCurrencyDiffers)
+		}
+		camps[i].Ours = ours
+		camps[i].Flags = flags
+	}
+	rep.Campaigns = camps
+	rep.Reconciliation = rec
+	return rep
+}

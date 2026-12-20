@@ -36198,13 +36198,106 @@ export interface components {
              * @description Cost of one purchase in minor units, null when there were no purchases.
              */
             cost_per_purchase_minor: number | null;
+            /**
+             * @description The platform's own paid orders of the same days that name this
+             *     campaign through their utm_campaign (its id, else its name), one
+             *     row per currency, never converted. The ad account currency may
+             *     differ from the currency of the sales.
+             */
+            ours: components["schemas"]["MetaAdsOurs"][];
+            /**
+             * @description Codes of disagreements, none when the numbers agree:
+             *     `purchases_mismatch` (Meta and the platform count a different number
+             *     of purchases, beyond max(2, 25%)), `spend_no_sales` (money spent, no
+             *     platform order), `meta_no_ours` (Meta counts purchases, the platform
+             *     none), `ours_no_meta` (the platform has orders, Meta counts none),
+             *     `currency_differs` (sales in a currency other than the ad account's).
+             */
+            flags: string[];
             /** @description The ad sets of the campaign, biggest spender first. */
             adsets: components["schemas"]["MetaAdsAdset"][];
+        };
+        /** @description The platform's own paid orders of one campaign in one currency. */
+        MetaAdsOurs: {
+            /** @description The currency of the orders (ISO 4217); not converted. */
+            currency: string;
+            /**
+             * Format: int64
+             * @description Paid orders (paid, partially refunded or refunded) with paid_at in the period.
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description The order totals minus the succeeded refunds of those orders, in minor units of `currency`.
+             */
+            revenue_minor: number;
+            /**
+             * Format: int64
+             * @description Orders whose utm_campaign is the Meta campaign id.
+             */
+            match_by_id: number;
+            /**
+             * Format: int64
+             * @description Orders tied to the campaign only by its name (utm_campaign equals the name, ignoring case and edge spaces); less certain than an id match.
+             */
+            match_by_name: number;
+        };
+        /** @description A count and a sum in one currency. */
+        MetaAdsCurrencyTotal: {
+            /** @description The currency (ISO 4217); not converted. */
+            currency: string;
+            /**
+             * Format: int64
+             * @description The number of orders.
+             */
+            orders: number;
+            /**
+             * Format: int64
+             * @description The revenue after succeeded refunds, in minor units of `currency`.
+             */
+            revenue_minor: number;
+        };
+        /** @description Orders that came from Meta (utm_source facebook, fb, instagram, ig, meta, facebook_ads, instagram_ads or an) but name no campaign of the report. */
+        MetaAdsUnmatched: {
+            /**
+             * Format: int64
+             * @description The number of such orders.
+             */
+            orders: number;
+            /** @description The same orders per currency. */
+            by_currency: components["schemas"]["MetaAdsCurrencyTotal"][];
+        };
+        /**
+         * @description The platform's own paid orders of the organization in the report days
+         *     (paid_at, UTC days since..until), set beside Meta's numbers. Test and
+         *     complimentary orders are left out. Return on ad spend is for the client
+         *     to compute from `ours` and `spend_minor`.
+         */
+        MetaAdsReconciliation: {
+            /**
+             * Format: int64
+             * @description All such orders of the organization.
+             */
+            orders_total: number;
+            /**
+             * Format: int64
+             * @description Orders with any utm_source or utm_campaign (from the order, else from its sales link).
+             */
+            orders_tagged: number;
+            /**
+             * Format: int64
+             * @description Orders with no labels at all; not part of any campaign.
+             */
+            orders_untagged: number;
+            /** @description Orders from Meta that match no campaign. */
+            unmatched_meta: components["schemas"]["MetaAdsUnmatched"];
         };
         /**
          * @description The ads of the selected ad account as Meta shows them now, read live
          *     with the connection token. Nothing of it is stored. Money is in minor
-         *     units of the account currency; purchases are Meta's own count.
+         *     units of the account currency; purchases are Meta's own count. Each
+         *     campaign also carries the platform's own sales of the same days
+         *     (`ours`, `flags`) and the top level carries `reconciliation`.
          */
         MetaAdsReport: {
             /** @description The ad account the report was read from. */
@@ -36215,6 +36308,8 @@ export interface components {
             totals: components["schemas"]["MetaAdsTotals"];
             /** @description The campaigns, biggest spender first (at most 200). */
             campaigns: components["schemas"]["MetaAdsCampaign"][];
+            /** @description The platform's own orders of the same days. */
+            reconciliation: components["schemas"]["MetaAdsReconciliation"];
             /** @description true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads). */
             truncated: boolean;
         };

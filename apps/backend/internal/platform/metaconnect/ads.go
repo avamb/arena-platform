@@ -479,6 +479,9 @@ type AdCampaignItem struct {
 	DailyBudgetMinor    *int64      `json:"daily_budget_minor"`
 	LifetimeBudgetMinor *int64      `json:"lifetime_budget_minor"`
 	Adsets              []AdSetItem `json:"adsets"`
+	// Ours and Flags are the platform's own sales of the campaign (Reconcile).
+	Ours  []OursCurrency `json:"ours"`
+	Flags []string       `json:"flags"`
 	AdMetrics
 }
 
@@ -488,6 +491,8 @@ type AdsReport struct {
 	Period    AdsPeriod        `json:"period"`
 	Totals    AdsTotals        `json:"totals"`
 	Campaigns []AdCampaignItem `json:"campaigns"`
+	// Reconciliation is the platform's own orders of the same days (Reconcile).
+	Reconciliation Reconciliation `json:"reconciliation"`
 	// Truncated is true when a list was cut at its limit.
 	Truncated bool `json:"truncated"`
 }

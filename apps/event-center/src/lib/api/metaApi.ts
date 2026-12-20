@@ -18,6 +18,9 @@ export type MetaAdsReport = S["MetaAdsReport"];
 export type MetaAdsCampaign = S["MetaAdsCampaign"];
 export type MetaAdsAdset = S["MetaAdsAdset"];
 export type MetaAdsAd = S["MetaAdsAd"];
+export type MetaAdsOurs = S["MetaAdsOurs"];
+export type MetaAdsReconciliation = S["MetaAdsReconciliation"];
+export type MetaAdsCurrencyTotal = S["MetaAdsCurrencyTotal"];
 /** The periods the ads report accepts, in days. */
 export type MetaAdsDays = 7 | 14 | 30 | 90;
 

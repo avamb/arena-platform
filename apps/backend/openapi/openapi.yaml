@@ -21336,7 +21336,7 @@ components:
 
     MetaAdsCampaign:
       type: object
-      required: [id, name, status, status_raw, objective, objective_raw, start_date, end_date, daily_budget_minor, lifetime_budget_minor, spend_minor, reach, impressions, clicks, meta_purchases, meta_purchase_value_minor, cost_per_purchase_minor, adsets]
+      required: [id, name, status, status_raw, objective, objective_raw, start_date, end_date, daily_budget_minor, lifetime_budget_minor, spend_minor, reach, impressions, clicks, meta_purchases, meta_purchase_value_minor, cost_per_purchase_minor, ours, flags, adsets]
       description: One campaign with its numbers of the period and its ad sets.
       properties:
         id:
@@ -21399,19 +21399,124 @@ components:
           type: [integer, "null"]
           format: int64
           description: Cost of one purchase in minor units, null when there were no purchases.
+        ours:
+          type: array
+          description: |
+            The platform's own paid orders of the same days that name this
+            campaign through their utm_campaign (its id, else its name), one
+            row per currency, never converted. The ad account currency may
+            differ from the currency of the sales.
+          items:
+            $ref: "#/components/schemas/MetaAdsOurs"
+        flags:
+          type: array
+          description: |
+            Codes of disagreements, none when the numbers agree:
+            `purchases_mismatch` (Meta and the platform count a different number
+            of purchases, beyond max(2, 25%)), `spend_no_sales` (money spent, no
+            platform order), `meta_no_ours` (Meta counts purchases, the platform
+            none), `ours_no_meta` (the platform has orders, Meta counts none),
+            `currency_differs` (sales in a currency other than the ad account's).
+          items:
+            type: string
         adsets:
           type: array
           description: The ad sets of the campaign, biggest spender first.
           items:
             $ref: "#/components/schemas/MetaAdsAdset"
 
+    MetaAdsOurs:
+      type: object
+      required: [currency, orders, revenue_minor, match_by_id, match_by_name]
+      description: The platform's own paid orders of one campaign in one currency.
+      properties:
+        currency:
+          type: string
+          description: The currency of the orders (ISO 4217); not converted.
+        orders:
+          type: integer
+          format: int64
+          description: Paid orders (paid, partially refunded or refunded) with paid_at in the period.
+        revenue_minor:
+          type: integer
+          format: int64
+          description: The order totals minus the succeeded refunds of those orders, in minor units of `currency`.
+        match_by_id:
+          type: integer
+          format: int64
+          description: Orders whose utm_campaign is the Meta campaign id.
+        match_by_name:
+          type: integer
+          format: int64
+          description: Orders tied to the campaign only by its name (utm_campaign equals the name, ignoring case and edge spaces); less certain than an id match.
+
+    MetaAdsCurrencyTotal:
+      type: object
+      required: [currency, orders, revenue_minor]
+      description: A count and a sum in one currency.
+      properties:
+        currency:
+          type: string
+          description: The currency (ISO 4217); not converted.
+        orders:
+          type: integer
+          format: int64
+          description: The number of orders.
+        revenue_minor:
+          type: integer
+          format: int64
+          description: The revenue after succeeded refunds, in minor units of `currency`.
+
+    MetaAdsUnmatched:
+      type: object
+      required: [orders, by_currency]
+      description: Orders that came from Meta (utm_source facebook, fb, instagram, ig, meta, facebook_ads, instagram_ads or an) but name no campaign of the report.
+      properties:
+        orders:
+          type: integer
+          format: int64
+          description: The number of such orders.
+        by_currency:
+          type: array
+          description: The same orders per currency.
+          items:
+            $ref: "#/components/schemas/MetaAdsCurrencyTotal"
+
+    MetaAdsReconciliation:
+      type: object
+      required: [orders_total, orders_tagged, orders_untagged, unmatched_meta]
+      description: |
+        The platform's own paid orders of the organization in the report days
+        (paid_at, UTC days since..until), set beside Meta's numbers. Test and
+        complimentary orders are left out. Return on ad spend is for the client
+        to compute from `ours` and `spend_minor`.
+      properties:
+        orders_total:
+          type: integer
+          format: int64
+          description: All such orders of the organization.
+        orders_tagged:
+          type: integer
+          format: int64
+          description: Orders with any utm_source or utm_campaign (from the order, else from its sales link).
+        orders_untagged:
+          type: integer
+          format: int64
+          description: Orders with no labels at all; not part of any campaign.
+        unmatched_meta:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsUnmatched"
+          description: Orders from Meta that match no campaign.
+
     MetaAdsReport:
       type: object
-      required: [ad_account, period, totals, campaigns, truncated]
+      required: [ad_account, period, totals, campaigns, reconciliation, truncated]
       description: |
         The ads of the selected ad account as Meta shows them now, read live
         with the connection token. Nothing of it is stored. Money is in minor
-        units of the account currency; purchases are Meta's own count.
+        units of the account currency; purchases are Meta's own count. Each
+        campaign also carries the platform's own sales of the same days
+        (`ours`, `flags`) and the top level carries `reconciliation`.
       properties:
         ad_account:
           allOf:
@@ -21430,6 +21535,10 @@ components:
           description: The campaigns, biggest spender first (at most 200).
           items:
             $ref: "#/components/schemas/MetaAdsCampaign"
+        reconciliation:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsReconciliation"
+          description: The platform's own orders of the same days.
         truncated:
           type: boolean
           description: true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads).

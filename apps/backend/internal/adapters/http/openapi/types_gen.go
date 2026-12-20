@@ -13085,6 +13085,14 @@ type MetaAdsCampaign struct {
 	// EndDate The end day `YYYY-MM-DD`, null when the campaign has none.
 	EndDate *string `json:"end_date"`
 
+	// Flags Codes of disagreements, none when the numbers agree:
+	// `purchases_mismatch` (Meta and the platform count a different number
+	// of purchases, beyond max(2, 25%)), `spend_no_sales` (money spent, no
+	// platform order), `meta_no_ours` (Meta counts purchases, the platform
+	// none), `ours_no_meta` (the platform has orders, Meta counts none),
+	// `currency_differs` (sales in a currency other than the ad account's).
+	Flags []string `json:"flags"`
+
 	// Id The Meta id of the campaign.
 	Id string `json:"id"`
 
@@ -13109,6 +13117,12 @@ type MetaAdsCampaign struct {
 	// ObjectiveRaw Meta's own objective.
 	ObjectiveRaw string `json:"objective_raw"`
 
+	// Ours The platform's own paid orders of the same days that name this
+	// campaign through their utm_campaign (its id, else its name), one
+	// row per currency, never converted. The ad account currency may
+	// differ from the currency of the sales.
+	Ours []MetaAdsOurs `json:"ours"`
+
 	// Reach People reached.
 	Reach int64 `json:"reach"`
 
@@ -13125,6 +13139,36 @@ type MetaAdsCampaign struct {
 	StatusRaw string `json:"status_raw"`
 }
 
+// MetaAdsCurrencyTotal A count and a sum in one currency.
+type MetaAdsCurrencyTotal struct {
+	// Currency The currency (ISO 4217); not converted.
+	Currency string `json:"currency"`
+
+	// Orders The number of orders.
+	Orders int64 `json:"orders"`
+
+	// RevenueMinor The revenue after succeeded refunds, in minor units of `currency`.
+	RevenueMinor int64 `json:"revenue_minor"`
+}
+
+// MetaAdsOurs The platform's own paid orders of one campaign in one currency.
+type MetaAdsOurs struct {
+	// Currency The currency of the orders (ISO 4217); not converted.
+	Currency string `json:"currency"`
+
+	// MatchById Orders whose utm_campaign is the Meta campaign id.
+	MatchById int64 `json:"match_by_id"`
+
+	// MatchByName Orders tied to the campaign only by its name (utm_campaign equals the name, ignoring case and edge spaces); less certain than an id match.
+	MatchByName int64 `json:"match_by_name"`
+
+	// Orders Paid orders (paid, partially refunded or refunded) with paid_at in the period.
+	Orders int64 `json:"orders"`
+
+	// RevenueMinor The order totals minus the succeeded refunds of those orders, in minor units of `currency`.
+	RevenueMinor int64 `json:"revenue_minor"`
+}
+
 // MetaAdsPeriod The closed day range of the report, in the ad account's timezone.
 type MetaAdsPeriod struct {
 	// Days The number of days asked for, one of 7, 14, 30 or 90.
@@ -13137,9 +13181,29 @@ type MetaAdsPeriod struct {
 	Until string `json:"until"`
 }
 
+// MetaAdsReconciliation The platform's own paid orders of the organization in the report days
+// (paid_at, UTC days since..until), set beside Meta's numbers. Test and
+// complimentary orders are left out. Return on ad spend is for the client
+// to compute from `ours` and `spend_minor`.
+type MetaAdsReconciliation struct {
+	// OrdersTagged Orders with any utm_source or utm_campaign (from the order, else from its sales link).
+	OrdersTagged int64 `json:"orders_tagged"`
+
+	// OrdersTotal All such orders of the organization.
+	OrdersTotal int64 `json:"orders_total"`
+
+	// OrdersUntagged Orders with no labels at all; not part of any campaign.
+	OrdersUntagged int64 `json:"orders_untagged"`
+
+	// UnmatchedMeta Orders from Meta that match no campaign.
+	UnmatchedMeta MetaAdsUnmatched `json:"unmatched_meta"`
+}
+
 // MetaAdsReport The ads of the selected ad account as Meta shows them now, read live
 // with the connection token. Nothing of it is stored. Money is in minor
-// units of the account currency; purchases are Meta's own count.
+// units of the account currency; purchases are Meta's own count. Each
+// campaign also carries the platform's own sales of the same days
+// (`ours`, `flags`) and the top level carries `reconciliation`.
 type MetaAdsReport struct {
 	// AdAccount The ad account the report was read from.
 	AdAccount MetaAdsAccount `json:"ad_account"`
@@ -13149,6 +13213,9 @@ type MetaAdsReport struct {
 
 	// Period The days the numbers cover.
 	Period MetaAdsPeriod `json:"period"`
+
+	// Reconciliation The platform's own orders of the same days.
+	Reconciliation MetaAdsReconciliation `json:"reconciliation"`
 
 	// Totals Sums of the campaign rows.
 	Totals MetaAdsTotals `json:"totals"`
@@ -13174,6 +13241,15 @@ type MetaAdsTotals struct {
 
 	// SpendMinor Money spent, in minor units of the account currency.
 	SpendMinor int64 `json:"spend_minor"`
+}
+
+// MetaAdsUnmatched Orders that came from Meta (utm_source facebook, fb, instagram, ig, meta, facebook_ads, instagram_ads or an) but name no campaign of the report.
+type MetaAdsUnmatched struct {
+	// ByCurrency The same orders per currency.
+	ByCurrency []MetaAdsCurrencyTotal `json:"by_currency"`
+
+	// Orders The number of such orders.
+	Orders int64 `json:"orders"`
 }
 
 // MetaAsset A dataset (pixel), ad account or page the organizer shared with the platform.
