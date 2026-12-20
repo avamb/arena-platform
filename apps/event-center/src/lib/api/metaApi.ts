@@ -14,6 +14,12 @@ export type MetaConnectStart = S["MetaConnectStart"];
 export type MetaSelection = S["UpdateMetaIntegrationRequest"];
 export type MetaFinish = S["MetaFinishRequest"];
 export type MetaPagePreview = S["MetaPagePreview"];
+export type MetaAdsReport = S["MetaAdsReport"];
+export type MetaAdsCampaign = S["MetaAdsCampaign"];
+export type MetaAdsAdset = S["MetaAdsAdset"];
+export type MetaAdsAd = S["MetaAdsAd"];
+/** The periods the ads report accepts, in days. */
+export type MetaAdsDays = 7 | 14 | 30 | 90;
 
 const org = (orgId: string) => ({ org_id: orgId });
 
@@ -24,6 +30,11 @@ export function fetchMetaIntegration(orgId: string): Promise<MetaIntegration> {
 /** The selected Facebook Page as Meta shows it now (read live, nothing stored). */
 export function fetchMetaPage(orgId: string): Promise<MetaPagePreview> {
   return call<MetaPagePreview>({ route: API.metaPage, params: org(orgId) });
+}
+
+/** Campaigns, ad sets and ads of the selected ad account as Meta shows them now (read live, nothing stored). */
+export function fetchMetaAds(orgId: string, days: MetaAdsDays = 30): Promise<MetaAdsReport> {
+  return call<MetaAdsReport>({ route: API.metaAds, params: org(orgId), query: { days } });
 }
 
 /** Chooses the dataset, the ad account and/or the page (each value is the meta_id of a shared object). */

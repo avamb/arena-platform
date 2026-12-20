@@ -5544,6 +5544,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/integrations/meta/ads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show the ads of the selected ad account as Meta shows them now
+         * @description Reads campaigns, ad sets, ads and their insights of the selected ad
+         *     account live from the Graph API with the connection token (permission
+         *     `ads_read`). Read only, nothing is stored, and the answer is sent with
+         *     `Cache-Control: no-store`. A Graph error 190 moves the connection to
+         *     error and tells its owners. Requires `org.update` (the owner); an
+         *     organization API key is refused.
+         */
+        get: operations["getMetaAdsReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/meta/callback": {
         parameters: {
             query?: never;
@@ -35956,6 +35981,242 @@ export interface components {
              *     there is no picture or it could not be read.
              */
             picture_data_url: string | null;
+        };
+        /** @description The ad account the report was read from. */
+        MetaAdsAccount: {
+            /** @description The Meta id of the ad account, with the `act_` prefix. */
+            meta_id: string;
+            /** @description The name of the ad account. */
+            name: string;
+            /** @description The currency of the ad account (ISO 4217), the unit of every `*_minor` amount. */
+            currency: string;
+            /** @description The timezone of the ad account, the one its days are counted in. */
+            timezone: string;
+        };
+        /** @description The closed day range of the report, in the ad account's timezone. */
+        MetaAdsPeriod: {
+            /** @description The first day, `YYYY-MM-DD`. */
+            since: string;
+            /** @description The last day (today), `YYYY-MM-DD`. */
+            until: string;
+            /**
+             * Format: int32
+             * @description The number of days asked for, one of 7, 14, 30 or 90.
+             */
+            days: number;
+        };
+        /**
+         * @description Sums of the campaign rows of the period. People reached are not
+         *     summed, because the same person reached by two campaigns would count twice.
+         */
+        MetaAdsTotals: {
+            /**
+             * Format: int64
+             * @description Money spent, in minor units of the account currency.
+             */
+            spend_minor: number;
+            /**
+             * Format: int64
+             * @description Times the ads were shown.
+             */
+            impressions: number;
+            /**
+             * Format: int64
+             * @description Clicks on the ads.
+             */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Purchases as Meta counts them (the `omni_purchase` action, else `purchase`, else the pixel purchase). Not the platform's own sales.
+             */
+            meta_purchases: number;
+            /**
+             * Format: int64
+             * @description Value of those purchases as Meta counts it, in minor units of the account currency.
+             */
+            meta_purchase_value_minor: number;
+        };
+        /** @description One ad with its numbers of the period. */
+        MetaAdsAd: {
+            /** @description The Meta id of the ad. */
+            id: string;
+            /** @description The name of the ad. */
+            name: string;
+            /** @description Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other. */
+            status: string;
+            /** @description Meta's own effective status. */
+            status_raw: string;
+            /**
+             * Format: int64
+             * @description Money spent, in minor units of the account currency.
+             */
+            spend_minor: number;
+            /**
+             * Format: int64
+             * @description People reached.
+             */
+            reach: number;
+            /**
+             * Format: int64
+             * @description Times the ad was shown.
+             */
+            impressions: number;
+            /**
+             * Format: int64
+             * @description Clicks on the ad.
+             */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Purchases as Meta counts them.
+             */
+            meta_purchases: number;
+            /**
+             * Format: int64
+             * @description Value of those purchases as Meta counts it, in minor units.
+             */
+            meta_purchase_value_minor: number;
+            /**
+             * Format: int64
+             * @description Cost of one purchase in minor units, null when there were no purchases.
+             */
+            cost_per_purchase_minor: number | null;
+        };
+        /** @description One ad set with its numbers of the period and its ads. */
+        MetaAdsAdset: {
+            /** @description The Meta id of the ad set. */
+            id: string;
+            /** @description The name of the ad set. */
+            name: string;
+            /** @description Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other. */
+            status: string;
+            /** @description Meta's own effective status. */
+            status_raw: string;
+            /**
+             * Format: int64
+             * @description The daily budget of the ad set in minor units, null when it has none.
+             */
+            daily_budget_minor: number | null;
+            /**
+             * Format: int64
+             * @description Money spent, in minor units of the account currency.
+             */
+            spend_minor: number;
+            /**
+             * Format: int64
+             * @description People reached.
+             */
+            reach: number;
+            /**
+             * Format: int64
+             * @description Times the ads were shown.
+             */
+            impressions: number;
+            /**
+             * Format: int64
+             * @description Clicks on the ads.
+             */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Purchases as Meta counts them.
+             */
+            meta_purchases: number;
+            /**
+             * Format: int64
+             * @description Value of those purchases as Meta counts it, in minor units.
+             */
+            meta_purchase_value_minor: number;
+            /**
+             * Format: int64
+             * @description Cost of one purchase in minor units, null when there were no purchases.
+             */
+            cost_per_purchase_minor: number | null;
+            /** @description The ads of the ad set, biggest spender first. */
+            ads: components["schemas"]["MetaAdsAd"][];
+        };
+        /** @description One campaign with its numbers of the period and its ad sets. */
+        MetaAdsCampaign: {
+            /** @description The Meta id of the campaign. */
+            id: string;
+            /** @description The name of the campaign. */
+            name: string;
+            /** @description Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other. */
+            status: string;
+            /** @description Meta's own effective status. */
+            status_raw: string;
+            /** @description Plain-language goal code: sales_site, leads, traffic, engagement, awareness, app or other. */
+            objective: string;
+            /** @description Meta's own objective. */
+            objective_raw: string;
+            /** @description The start day `YYYY-MM-DD`, null when the campaign has none. */
+            start_date: string | null;
+            /** @description The end day `YYYY-MM-DD`, null when the campaign has none. */
+            end_date: string | null;
+            /**
+             * Format: int64
+             * @description The daily budget of the campaign in minor units, null when it has none.
+             */
+            daily_budget_minor: number | null;
+            /**
+             * Format: int64
+             * @description The lifetime budget of the campaign in minor units, null when it has none.
+             */
+            lifetime_budget_minor: number | null;
+            /**
+             * Format: int64
+             * @description Money spent, in minor units of the account currency.
+             */
+            spend_minor: number;
+            /**
+             * Format: int64
+             * @description People reached.
+             */
+            reach: number;
+            /**
+             * Format: int64
+             * @description Times the ads were shown.
+             */
+            impressions: number;
+            /**
+             * Format: int64
+             * @description Clicks on the ads.
+             */
+            clicks: number;
+            /**
+             * Format: int64
+             * @description Purchases as Meta counts them.
+             */
+            meta_purchases: number;
+            /**
+             * Format: int64
+             * @description Value of those purchases as Meta counts it, in minor units.
+             */
+            meta_purchase_value_minor: number;
+            /**
+             * Format: int64
+             * @description Cost of one purchase in minor units, null when there were no purchases.
+             */
+            cost_per_purchase_minor: number | null;
+            /** @description The ad sets of the campaign, biggest spender first. */
+            adsets: components["schemas"]["MetaAdsAdset"][];
+        };
+        /**
+         * @description The ads of the selected ad account as Meta shows them now, read live
+         *     with the connection token. Nothing of it is stored. Money is in minor
+         *     units of the account currency; purchases are Meta's own count.
+         */
+        MetaAdsReport: {
+            /** @description The ad account the report was read from. */
+            ad_account: components["schemas"]["MetaAdsAccount"];
+            /** @description The days the numbers cover. */
+            period: components["schemas"]["MetaAdsPeriod"];
+            /** @description Sums of the campaign rows. */
+            totals: components["schemas"]["MetaAdsTotals"];
+            /** @description The campaigns, biggest spender first (at most 200). */
+            campaigns: components["schemas"]["MetaAdsCampaign"][];
+            /** @description true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads). */
+            truncated: boolean;
         };
         /** @description The form Meta posts to its callbacks. */
         MetaSignedRequestForm: {
@@ -67827,6 +68088,95 @@ export interface operations {
                 };
             };
             /** @description The connection is not active (error or revoked), connect again (`meta.not_active`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meta did not answer or refused (`meta.graph_error`); Meta's own message is never passed on. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The Meta connection is switched off (`meta.disabled`) or the database is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getMetaAdsReport: {
+        parameters: {
+            query?: {
+                /** @description How many days back, counting today. One of 7, 14, 30 or 90; 30 when omitted. */
+                days?: 7 | 14 | 30 | 90;
+            };
+            header?: never;
+            path: {
+                /** @description UUID of the organization. */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ads as Meta shows them now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetaAdsReport"];
+                };
+            };
+            /** @description org_id is not a UUID, or days is not 7, 14, 30 or 90 (`meta.invalid_days`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Missing or invalid credentials. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks `org.update` in the organization, or is an API key (`meta.api_key_forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The organization has no Meta connection (`meta.not_connected`) or no ad account is selected (`meta.no_ad_account`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The connection is not active, connect again (`meta.not_active`), or it was made without the `ads_read` permission (`meta.ads_read_missing`). */
             409: {
                 headers: {
                     [name: string]: unknown;

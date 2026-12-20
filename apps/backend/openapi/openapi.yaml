@@ -21171,6 +21171,269 @@ components:
             256 KB), so the event center loads no third-party image; null when
             there is no picture or it could not be read.
 
+    MetaAdsAccount:
+      type: object
+      required: [meta_id, name, currency, timezone]
+      description: The ad account the report was read from.
+      properties:
+        meta_id:
+          type: string
+          description: The Meta id of the ad account, with the `act_` prefix.
+        name:
+          type: string
+          description: The name of the ad account.
+        currency:
+          type: string
+          description: The currency of the ad account (ISO 4217), the unit of every `*_minor` amount.
+        timezone:
+          type: string
+          description: The timezone of the ad account, the one its days are counted in.
+
+    MetaAdsPeriod:
+      type: object
+      required: [since, until, days]
+      description: The closed day range of the report, in the ad account's timezone.
+      properties:
+        since:
+          type: string
+          description: The first day, `YYYY-MM-DD`.
+        until:
+          type: string
+          description: The last day (today), `YYYY-MM-DD`.
+        days:
+          type: integer
+          format: int32
+          description: The number of days asked for, one of 7, 14, 30 or 90.
+
+    MetaAdsTotals:
+      type: object
+      required: [spend_minor, impressions, clicks, meta_purchases, meta_purchase_value_minor]
+      description: |
+        Sums of the campaign rows of the period. People reached are not
+        summed, because the same person reached by two campaigns would count twice.
+      properties:
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent, in minor units of the account currency.
+        impressions:
+          type: integer
+          format: int64
+          description: Times the ads were shown.
+        clicks:
+          type: integer
+          format: int64
+          description: Clicks on the ads.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them (the `omni_purchase` action, else `purchase`, else the pixel purchase). Not the platform's own sales.
+        meta_purchase_value_minor:
+          type: integer
+          format: int64
+          description: Value of those purchases as Meta counts it, in minor units of the account currency.
+
+    MetaAdsAd:
+      type: object
+      required: [id, name, status, status_raw, spend_minor, reach, impressions, clicks, meta_purchases, meta_purchase_value_minor, cost_per_purchase_minor]
+      description: One ad with its numbers of the period.
+      properties:
+        id:
+          type: string
+          description: The Meta id of the ad.
+        name:
+          type: string
+          description: The name of the ad.
+        status:
+          type: string
+          description: "Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other."
+        status_raw:
+          type: string
+          description: Meta's own effective status.
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent, in minor units of the account currency.
+        reach:
+          type: integer
+          format: int64
+          description: People reached.
+        impressions:
+          type: integer
+          format: int64
+          description: Times the ad was shown.
+        clicks:
+          type: integer
+          format: int64
+          description: Clicks on the ad.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them.
+        meta_purchase_value_minor:
+          type: integer
+          format: int64
+          description: Value of those purchases as Meta counts it, in minor units.
+        cost_per_purchase_minor:
+          type: [integer, "null"]
+          format: int64
+          description: Cost of one purchase in minor units, null when there were no purchases.
+
+    MetaAdsAdset:
+      type: object
+      required: [id, name, status, status_raw, daily_budget_minor, spend_minor, reach, impressions, clicks, meta_purchases, meta_purchase_value_minor, cost_per_purchase_minor, ads]
+      description: One ad set with its numbers of the period and its ads.
+      properties:
+        id:
+          type: string
+          description: The Meta id of the ad set.
+        name:
+          type: string
+          description: The name of the ad set.
+        status:
+          type: string
+          description: "Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other."
+        status_raw:
+          type: string
+          description: Meta's own effective status.
+        daily_budget_minor:
+          type: [integer, "null"]
+          format: int64
+          description: The daily budget of the ad set in minor units, null when it has none.
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent, in minor units of the account currency.
+        reach:
+          type: integer
+          format: int64
+          description: People reached.
+        impressions:
+          type: integer
+          format: int64
+          description: Times the ads were shown.
+        clicks:
+          type: integer
+          format: int64
+          description: Clicks on the ads.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them.
+        meta_purchase_value_minor:
+          type: integer
+          format: int64
+          description: Value of those purchases as Meta counts it, in minor units.
+        cost_per_purchase_minor:
+          type: [integer, "null"]
+          format: int64
+          description: Cost of one purchase in minor units, null when there were no purchases.
+        ads:
+          type: array
+          description: The ads of the ad set, biggest spender first.
+          items:
+            $ref: "#/components/schemas/MetaAdsAd"
+
+    MetaAdsCampaign:
+      type: object
+      required: [id, name, status, status_raw, objective, objective_raw, start_date, end_date, daily_budget_minor, lifetime_budget_minor, spend_minor, reach, impressions, clicks, meta_purchases, meta_purchase_value_minor, cost_per_purchase_minor, adsets]
+      description: One campaign with its numbers of the period and its ad sets.
+      properties:
+        id:
+          type: string
+          description: The Meta id of the campaign.
+        name:
+          type: string
+          description: The name of the campaign.
+        status:
+          type: string
+          description: "Plain-language status code: running, paused, rejected, no_budget, ended, scheduled or other."
+        status_raw:
+          type: string
+          description: Meta's own effective status.
+        objective:
+          type: string
+          description: "Plain-language goal code: sales_site, leads, traffic, engagement, awareness, app or other."
+        objective_raw:
+          type: string
+          description: Meta's own objective.
+        start_date:
+          type: [string, "null"]
+          description: The start day `YYYY-MM-DD`, null when the campaign has none.
+        end_date:
+          type: [string, "null"]
+          description: The end day `YYYY-MM-DD`, null when the campaign has none.
+        daily_budget_minor:
+          type: [integer, "null"]
+          format: int64
+          description: The daily budget of the campaign in minor units, null when it has none.
+        lifetime_budget_minor:
+          type: [integer, "null"]
+          format: int64
+          description: The lifetime budget of the campaign in minor units, null when it has none.
+        spend_minor:
+          type: integer
+          format: int64
+          description: Money spent, in minor units of the account currency.
+        reach:
+          type: integer
+          format: int64
+          description: People reached.
+        impressions:
+          type: integer
+          format: int64
+          description: Times the ads were shown.
+        clicks:
+          type: integer
+          format: int64
+          description: Clicks on the ads.
+        meta_purchases:
+          type: integer
+          format: int64
+          description: Purchases as Meta counts them.
+        meta_purchase_value_minor:
+          type: integer
+          format: int64
+          description: Value of those purchases as Meta counts it, in minor units.
+        cost_per_purchase_minor:
+          type: [integer, "null"]
+          format: int64
+          description: Cost of one purchase in minor units, null when there were no purchases.
+        adsets:
+          type: array
+          description: The ad sets of the campaign, biggest spender first.
+          items:
+            $ref: "#/components/schemas/MetaAdsAdset"
+
+    MetaAdsReport:
+      type: object
+      required: [ad_account, period, totals, campaigns, truncated]
+      description: |
+        The ads of the selected ad account as Meta shows them now, read live
+        with the connection token. Nothing of it is stored. Money is in minor
+        units of the account currency; purchases are Meta's own count.
+      properties:
+        ad_account:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsAccount"
+          description: The ad account the report was read from.
+        period:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsPeriod"
+          description: The days the numbers cover.
+        totals:
+          allOf:
+            - $ref: "#/components/schemas/MetaAdsTotals"
+          description: Sums of the campaign rows.
+        campaigns:
+          type: array
+          description: The campaigns, biggest spender first (at most 200).
+          items:
+            $ref: "#/components/schemas/MetaAdsCampaign"
+        truncated:
+          type: boolean
+          description: true when a list was cut at its limit (200 campaigns, 500 ad sets, 1000 ads).
+
     MetaSignedRequestForm:
       type: object
       required: [signed_request]
@@ -54500,6 +54763,87 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
           description: The connection is not active (error or revoked), connect again (`meta.not_active`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: Meta did not answer or refused (`meta.graph_error`); Meta's own message is never passed on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: The Meta connection is switched off (`meta.disabled`) or the database is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+
+  /v1/organizations/{org_id}/integrations/meta/ads:
+    get:
+      operationId: getMetaAdsReport
+      summary: Show the ads of the selected ad account as Meta shows them now
+      description: |
+        Reads campaigns, ad sets, ads and their insights of the selected ad
+        account live from the Graph API with the connection token (permission
+        `ads_read`). Read only, nothing is stored, and the answer is sent with
+        `Cache-Control: no-store`. A Graph error 190 moves the connection to
+        error and tells its owners. Requires `org.update` (the owner); an
+        organization API key is refused.
+      tags: [v1]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: UUID of the organization.
+          schema:
+            type: string
+            format: uuid
+        - name: days
+          in: query
+          required: false
+          description: How many days back, counting today. One of 7, 14, 30 or 90; 30 when omitted.
+          schema:
+            type: integer
+            format: int32
+            enum: [7, 14, 30, 90]
+            default: 30
+      responses:
+        "200":
+          description: The ads as Meta shows them now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetaAdsReport"
+        "400":
+          description: org_id is not a UUID, or days is not 7, 14, 30 or 90 (`meta.invalid_days`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Missing or invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Caller lacks `org.update` in the organization, or is an API key (`meta.api_key_forbidden`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: The organization has no Meta connection (`meta.not_connected`) or no ad account is selected (`meta.no_ad_account`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The connection is not active, connect again (`meta.not_active`), or it was made without the `ads_read` permission (`meta.ads_read_missing`).
           content:
             application/json:
               schema:
