@@ -1,22 +1,147 @@
 /**
  * The sales funnel of an event (spec 50, stage A7): pure helpers of the screen.
  *
- * The API answers six steps: the first three are anonymous counters of the
- * widget and the pages, the last three are counted from the orders. Every step
+ * The API answers nine steps: the browser ones are anonymous counters of the
+ * widget and the pages, the server ones are counted from the orders. Every step
  * has its count and its share of the previous step. This file only turns that
  * answer into rows: it never calls the API and never invents a number.
  */
-import type { SalesFunnelResponse, SalesFunnelSource, SalesFunnelStep } from "@/lib/api/types";
+import type {
+  SalesFunnelDelivery,
+  SalesFunnelResponse,
+  SalesFunnelSource,
+  SalesFunnelStep,
+} from "@/lib/api/types";
 
-/** The six steps in funnel order, as the API names them. */
-export const FUNNEL_STEPS = ["view", "session_open", "seats_chosen", "checkout_start", "payment_open", "paid"] as const;
+/** The nine steps in funnel order, as the API names them. */
+export const FUNNEL_STEPS = [
+  "view",
+  "tickets_click",
+  "session_open",
+  "seats_chosen",
+  "checkout_start",
+  "accept_terms",
+  "payment_open",
+  "add_payment_info",
+  "paid",
+] as const;
 export type FunnelStepName = (typeof FUNNEL_STEPS)[number];
+
+/** Steps a site may never send: hidden while they hold nothing. */
+const OPTIONAL_STEPS: readonly string[] = [
+  "tickets_click",
+  "accept_terms",
+  "add_payment_info",
+];
+/** The three anonymous counters of the widget and the pages: hidden together on a site that sells through the plugin. */
+const BROWSER_STEPS: readonly string[] = [
+  "view",
+  "session_open",
+  "seats_chosen",
+];
+
+function hasData(s: SalesFunnelStep): boolean {
+  return (s.count ?? 0) > 0 || s.suspect_count > 0;
+}
+
+export interface VisibleFunnel {
+  readonly rows: FunnelRow[];
+  /** True when the three browser steps were left out because none of them has data. */
+  readonly browserHidden: boolean;
+}
+
+/**
+ * The steps worth showing: an optional step with nothing is dropped, the three browser
+ * steps are dropped together when all of them are empty, the server steps stay. The share
+ * of each row is then counted against the previous VISIBLE row, so a hidden step never
+ * leaves a gap in the percentages. Without any data at all nothing is hidden.
+ */
+export function visibleFunnel(
+  steps: readonly SalesFunnelStep[],
+): VisibleFunnel {
+  const anyData = steps.some(hasData);
+  const browser = steps.filter((s) => BROWSER_STEPS.includes(s.step));
+  const browserHidden = anyData && browser.length > 0 && !browser.some(hasData);
+  const shown = steps.filter((s) => {
+    if (!anyData) return true;
+    if (BROWSER_STEPS.includes(s.step)) return !browserHidden;
+    if (OPTIONAL_STEPS.includes(s.step)) return hasData(s);
+    return true;
+  });
+  const rows = funnelRows(shown).map((r, i, all) => {
+    if (i === 0) return { ...r, share: null, lost: null };
+    const prev = all[i - 1];
+    // Counts of both steps known: recount. Otherwise keep the API's share only when the previous shown step is also the previous step of the API.
+    let share: number | null = null;
+    if (r.count !== null && prev.count !== null && prev.count > 0) {
+      share = r.count / prev.count;
+    } else if (steps.indexOf(shown[i]) - 1 === steps.indexOf(shown[i - 1])) {
+      share = r.share;
+    }
+    return { ...r, share, lost: lostPercent(share) };
+  });
+  return { rows, browserHidden };
+}
+
+export interface DeliveryCounts {
+  readonly sent: number;
+  readonly failed: number;
+  readonly pending: number;
+  readonly skipped: number;
+}
+export interface DeliveryRow {
+  readonly kind: string;
+  readonly meta: DeliveryCounts | null;
+  readonly ga4: DeliveryCounts | null;
+}
+
+const KIND_ORDER = [
+  "view_content",
+  "tickets_click",
+  "add_to_cart",
+  "initiate_checkout",
+  "accept_terms",
+  "add_payment_info",
+  "purchase",
+];
+
+/** One row per event kind with Meta and GA4 side by side; the known kinds in funnel order, others after them as the API listed them. */
+export function deliveryRows(
+  list: readonly SalesFunnelDelivery[] | undefined,
+): DeliveryRow[] {
+  const byKind = new Map<
+    string,
+    { meta: DeliveryCounts | null; ga4: DeliveryCounts | null }
+  >();
+  for (const d of list ?? []) {
+    const row = byKind.get(d.kind) ?? { meta: null, ga4: null };
+    const c = {
+      sent: d.sent,
+      failed: d.failed,
+      pending: d.pending,
+      skipped: d.skipped,
+    };
+    if (d.provider === "meta") row.meta = c;
+    else row.ga4 = c;
+    byKind.set(d.kind, row);
+  }
+  const kinds = [...byKind.keys()];
+  const known = KIND_ORDER.filter((k) => byKind.has(k));
+  const rest = kinds.filter((k) => !KIND_ORDER.includes(k));
+  return [...known, ...rest].map((kind) => ({
+    kind,
+    ...(byKind.get(kind) as {
+      meta: DeliveryCounts | null;
+      ga4: DeliveryCounts | null;
+    }),
+  }));
+}
 
 export interface FunnelRow {
   readonly step: string;
   /** People who reached the step, null where the step cannot be read (the view of one session). */
   readonly count: number | null;
-  /** Probable bots counted apart; only the first three steps have any. */
+  /** Probable bots counted apart; only the browser steps have any. */
   readonly suspect: number;
   /** Share of the previous step, 0 to 1, null when there is nothing to compare with. */
   readonly share: number | null;
@@ -47,17 +172,26 @@ export function funnelRows(steps: readonly SalesFunnelStep[]): FunnelRow[] {
 
 /** "37%" in the locale's own digits and sign placement. */
 export function formatShare(share: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(share);
+  return new Intl.NumberFormat(locale, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(share);
 }
 
 /** True when nothing was counted in any step: no view, no cart, no order. */
 export function isEmptyFunnel(f: SalesFunnelResponse): boolean {
-  const total = f.steps.reduce((n, s) => n + (s.count ?? 0) + s.suspect_count, 0);
+  const total = f.steps.reduce(
+    (n, s) => n + (s.count ?? 0) + s.suspect_count,
+    0,
+  );
   return total === 0 && f.gateway === null;
 }
 
 /** The count of a named step, 0 when the step is absent or unknown. */
-export function stepCount(steps: readonly SalesFunnelStep[], name: string): number {
+export function stepCount(
+  steps: readonly SalesFunnelStep[],
+  name: string,
+): number {
   return steps.find((s) => s.step === name)?.count ?? 0;
 }
 
@@ -76,10 +210,17 @@ export function sourceRows(sources: readonly SalesFunnelSource[]): SourceRow[] {
     key: `${s.utm_source}|${s.utm_campaign}`,
     source: s.utm_source,
     campaign: s.utm_campaign,
-    counts: Object.fromEntries(FUNNEL_STEPS.map((n) => [n, stepCount(s.steps, n)])),
+    counts: Object.fromEntries(
+      FUNNEL_STEPS.map((n) => [n, stepCount(s.steps, n)]),
+    ),
     direct: s.utm_source === "" && s.utm_campaign === "",
   }));
   return [...rows.filter((r) => !r.direct), ...rows.filter((r) => r.direct)];
+}
+
+/** The step columns of the sources table: those with a number in at least one row. */
+export function sourceColumns(rows: readonly SourceRow[]): FunnelStepName[] {
+  return FUNNEL_STEPS.filter((n) => rows.some((r) => (r.counts[n] ?? 0) > 0));
 }
 
 function pad(n: number): string {
@@ -96,7 +237,12 @@ function pad(n: number): string {
 export function dayInZone(now: Date, tz: string | null | undefined): string {
   if (tz !== null && tz !== undefined && tz !== "") {
     try {
-      const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(now);
       const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
       return `${get("year")}-${get("month")}-${get("day")}`;
     } catch {
@@ -107,9 +253,16 @@ export function dayInZone(now: Date, tz: string | null | undefined): string {
 }
 
 /** The window "the last n days, today included" in the venue's days. */
-export function lastDays(n: number, now: Date, tz?: string | null): { from: string; to: string } {
+export function lastDays(
+  n: number,
+  now: Date,
+  tz?: string | null,
+): { from: string; to: string } {
   const to = dayInZone(now, tz);
   const [y, m, d] = to.split("-").map(Number);
   const from = new Date(Date.UTC(y, m - 1, d - (n - 1)));
-  return { from: `${from.getUTCFullYear()}-${pad(from.getUTCMonth() + 1)}-${pad(from.getUTCDate())}`, to };
+  return {
+    from: `${from.getUTCFullYear()}-${pad(from.getUTCMonth() + 1)}-${pad(from.getUTCDate())}`,
+    to,
+  };
 }

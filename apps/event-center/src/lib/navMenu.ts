@@ -45,6 +45,7 @@ export function navGroups(access: NavPerson, shopMode: ShopMode, orgCount: numbe
         { id: "menu-events", labelKey: "nav.events" },
         { id: "nav-summary", labelKey: "nav.summary" },
         ...(can("event.read") ? [{ id: "nav-series", labelKey: "nav.series" } as NavEntry] : []),
+        ...(can("report.read") ? [{ id: "nav-org-funnel", labelKey: "nav.orgFunnel" } as NavEntry] : []),
       ],
     },
     {

@@ -1580,6 +1580,18 @@ export function fetchEventFunnel(
   });
 }
 
+// The funnel of the whole organization: the same answer without an event or a session.
+export function fetchOrgFunnel(orgId: string, window: { from?: string; to?: string } = {}): Promise<SalesFunnelResponse> {
+  return call<SalesFunnelResponse>({
+    route: API.orgFunnel,
+    params: { org_id: orgId },
+    query: {
+      from: window.from === "" ? undefined : window.from,
+      to: window.to === "" ? undefined : window.to,
+    },
+  });
+}
+
 // Clicks from the organizer's site to outside box offices, same window as the funnel.
 export function fetchEventOutboundClicks(
   orgId: string,

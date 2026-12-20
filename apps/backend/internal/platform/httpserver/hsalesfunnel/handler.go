@@ -2,15 +2,23 @@
 // stage A7):
 //
 //	GET /v1/organizations/{org_id}/events/{event_id}/funnel?from=&to=&session_id=   (report.read)
+//	GET /v1/organizations/{org_id}/funnel?from=&to=                                  (report.read)
 //
-// The answer follows a buyer through six steps: the event was shown (view), a
-// session was opened (session_open), seats were chosen (seats_chosen), a
-// checkout took its hold (checkout_start), a payment page was opened
-// (payment_open) and the order was paid (paid). The first three are counters
-// the widget and the pages send without knowing the visitor
-// (hfeed POST /v1/public/funnel, table sales_funnel_daily); the last three are
-// counted live from orders, checkout_sessions and payment_intents, so a figure
-// that touches money never depends on a browser. Every step has its count and
+// The second route is the same funnel of the whole organization (UTC days, no
+// session picker).
+//
+// The answer follows a buyer through nine steps: the event was shown (view),
+// the tickets button was pressed (tickets_click), a session was opened
+// (session_open), seats were chosen (seats_chosen), a checkout took its hold
+// (checkout_start), the sale terms were accepted (accept_terms), a payment page
+// was opened (payment_open), the payment form was completed (add_payment_info)
+// and the order was paid (paid). view, tickets_click, session_open and
+// seats_chosen are counters the widget and the pages send without knowing the
+// visitor (hfeed POST /v1/public/funnel, table sales_funnel_daily);
+// add_payment_info is a counter the server writes; checkout_start, accept_terms,
+// payment_open and paid are counted live from orders, checkout_sessions,
+// checkout_consents and payment_intents, so a figure that touches money never
+// depends on a browser. "deliveries" says what the server sent to Meta and GA4. Every step has its count and
 // its share of the previous one; the paid orders add the revenue per currency.
 //
 // The same steps are split by source: the utm pair of the visit and, for the
@@ -113,19 +121,32 @@ type Gateway struct {
 	Revenue []Money `json:"revenue"`
 }
 
-// Response is the answer of GET .../funnel.
+// Delivery is how many conversions of one kind went to one provider
+// ("meta" or "ga4") and how they ended.
+type Delivery struct {
+	Kind     string `json:"kind"`
+	Provider string `json:"provider"`
+	Sent     int64  `json:"sent"`
+	Failed   int64  `json:"failed"`
+	Pending  int64  `json:"pending"`
+	Skipped  int64  `json:"skipped"`
+}
+
+// Response is the answer of GET .../funnel. EventID is null for the funnel of
+// the whole organization.
 type Response struct {
-	EventID   string       `json:"event_id"`
-	SessionID *string      `json:"session_id"`
-	From      string       `json:"from"`
-	To        string       `json:"to"`
-	Timezone  *string      `json:"timezone"`
-	Sessions  []SessionRef `json:"sessions"`
-	Steps     []Step       `json:"steps"`
-	Revenue   []Money      `json:"revenue"`
-	Sources   []Source     `json:"sources"`
-	SalesLink []SalesLink  `json:"sales_links"`
-	Gateway   *Gateway     `json:"gateway"`
+	EventID    *string      `json:"event_id"`
+	SessionID  *string      `json:"session_id"`
+	From       string       `json:"from"`
+	To         string       `json:"to"`
+	Timezone   *string      `json:"timezone"`
+	Sessions   []SessionRef `json:"sessions"`
+	Steps      []Step       `json:"steps"`
+	Revenue    []Money      `json:"revenue"`
+	Sources    []Source     `json:"sources"`
+	SalesLink  []SalesLink  `json:"sales_links"`
+	Gateway    *Gateway     `json:"gateway"`
+	Deliveries []Delivery   `json:"deliveries"`
 }
 
 // HandleGet serves GET /v1/organizations/{org_id}/events/{event_id}/funnel.
@@ -168,48 +189,87 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, eventID, "header", err)
 		return
 	}
-	from, to, rerr := hpagestats.ParseRange(r, header.Timezone)
+	h.serve(w, r, orgID, &eventID, sessionID, header.Timezone)
+}
+
+// HandleGetOrg serves GET /v1/organizations/{org_id}/funnel: the funnel of the
+// whole organization. Days are UTC days; there is no session filter.
+func (h *Handler) HandleGetOrg(w http.ResponseWriter, r *http.Request) {
+	if h.queries == nil {
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"dependency.database_unavailable", "The service is temporarily unavailable. Try again in a minute.", r,
+		))
+		return
+	}
+	orgID, ok := httputil.UUIDPathParam(w, r, "org_id")
+	if !ok {
+		return
+	}
+	utc := "UTC"
+	h.serve(w, r, orgID, nil, nil, &utc)
+}
+
+// serve reads and writes one funnel. A nil eventID is the whole organization.
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, orgID uuid.UUID, eventID *uuid.UUID, sessionID *uuid.UUID, tz *string) {
+	ctx := r.Context()
+	from, to, rerr := hpagestats.ParseRange(r, tz)
 	if rerr != nil {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(
 			strings.Replace(rerr.Code, "page_stats.", "funnel.", 1), rerr.Message, r,
 		))
 		return
 	}
-	win := gen.FunnelWindow{EventID: eventID, OrgID: orgID, From: from, To: to, Zone: zoneName(header.Timezone), SessionID: sessionID}
+	win := gen.FunnelWindow{OrgID: orgID, From: from, To: to, Zone: zoneName(tz), SessionID: sessionID}
+	logID := orgID
+	if eventID != nil {
+		win.EventID = *eventID
+		logID = *eventID
+	} else {
+		win.AllEvents = true
+	}
 
-	client, err := h.queries.ListSalesFunnelClientRows(ctx, eventID, from, to, sessionID)
+	client, err := h.queries.ListSalesFunnelClientRows(ctx, orgID, eventID, from, to, sessionID)
 	if err != nil {
-		h.fail(w, r, eventID, "client", err)
+		h.fail(w, r, logID, "client", err)
 		return
 	}
 	server, err := h.queries.ListFunnelServerRows(ctx, win)
 	if err != nil {
-		h.fail(w, r, eventID, "server", err)
+		h.fail(w, r, logID, "server", err)
 		return
 	}
 	totals, err := h.queries.GetFunnelServerTotals(ctx, win)
 	if err != nil {
-		h.fail(w, r, eventID, "server_totals", err)
+		h.fail(w, r, logID, "server_totals", err)
 		return
 	}
-	sessions, err := h.queries.ListEventFunnelSessions(ctx, eventID)
-	if err != nil {
-		h.fail(w, r, eventID, "sessions", err)
-		return
+	var sessions []gen.EventFunnelSession
+	if eventID != nil {
+		sessions, err = h.queries.ListEventFunnelSessions(ctx, *eventID)
+		if err != nil {
+			h.fail(w, r, logID, "sessions", err)
+			return
+		}
 	}
 	carts, err := h.queries.CountFunnelGatewayCarts(ctx, win)
 	if err != nil {
-		h.fail(w, r, eventID, "gateway_carts", err)
+		h.fail(w, r, logID, "gateway_carts", err)
 		return
 	}
 	gwOrders, err := h.queries.ListFunnelGatewayOrders(ctx, win)
 	if err != nil {
-		h.fail(w, r, eventID, "gateway_orders", err)
+		h.fail(w, r, logID, "gateway_orders", err)
+		return
+	}
+	deliveries, err := h.queries.ListFunnelDeliveries(ctx, win)
+	if err != nil {
+		h.fail(w, r, logID, "deliveries", err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, Build(Input{
-		EventID: eventID, SessionID: sessionID, From: from, To: to, Timezone: header.Timezone,
+		EventID: eventID, SessionID: sessionID, From: from, To: to, Timezone: tz,
 		Client: client, Server: server, ServerTotals: totals, Sessions: sessions, GatewayCarts: carts, GatewayOrders: gwOrders,
+		Deliveries: deliveries,
 	}))
 }
 
@@ -235,7 +295,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, eventID uuid.UUID
 
 // Input is what the queries returned. Build is pure over it.
 type Input struct {
-	EventID       uuid.UUID
+	EventID       *uuid.UUID
 	SessionID     *uuid.UUID
 	From, To      time.Time
 	Timezone      *string
@@ -245,14 +305,27 @@ type Input struct {
 	Sessions      []gen.EventFunnelSession
 	GatewayCarts  int64
 	GatewayOrders []gen.FunnelGatewayOrderRow
+	Deliveries    []gen.FunnelDeliveryRow
 }
 
-// counts is the six steps of one source, in salesfunnel.Steps order.
+// counts is the nine steps of one source, in salesfunnel.Steps order.
 type counts struct {
-	n       [6]int64
-	suspect [6]int64
+	n       [nSteps]int64
+	suspect [nSteps]int64
 	revenue map[string]int64
 }
+
+// The index of every step in salesfunnel.Steps.
+const nSteps = 9 // len(salesfunnel.Steps); a test keeps the two equal
+
+var (
+	iView     = stepIndex(salesfunnel.StepView)
+	iSeats    = stepIndex(salesfunnel.StepSeatsChosen)
+	iCheckout = stepIndex(salesfunnel.StepCheckoutStart)
+	iTerms    = stepIndex(salesfunnel.StepAcceptTerms)
+	iPayOpen  = stepIndex(salesfunnel.StepPaymentOpen)
+	iPaid     = stepIndex(salesfunnel.StepPaid)
+)
 
 func stepIndex(step string) int {
 	for i, s := range salesfunnel.Steps {
@@ -288,7 +361,8 @@ func Build(in Input) Response {
 		c.n[i] += r.Hits
 		c.suspect[i] += r.SuspectHits
 	}
-	total.n[3], total.n[4], total.n[5] = in.ServerTotals.Started, in.ServerTotals.PaymentOpen, in.ServerTotals.Paid
+	total.n[iCheckout], total.n[iTerms] = in.ServerTotals.Started, in.ServerTotals.Terms
+	total.n[iPayOpen], total.n[iPaid] = in.ServerTotals.PaymentOpen, in.ServerTotals.Paid
 	links := map[uuid.UUID]*SalesLink{}
 	linkRevenue := map[uuid.UUID]map[string]int64{}
 	var linkOrder []uuid.UUID
@@ -298,9 +372,10 @@ func Build(in Input) Response {
 		// the money is a sum of the rows.
 		total.revenue[r.Currency] += r.Revenue
 		c := get(r.UTMSource, r.UTMCampaign)
-		c.n[3] += r.Started
-		c.n[4] += r.PaymentOpen
-		c.n[5] += r.Paid
+		c.n[iCheckout] += r.Started
+		c.n[iTerms] += r.Terms
+		c.n[iPayOpen] += r.PaymentOpen
+		c.n[iPaid] += r.Paid
 		c.revenue[r.Currency] += r.Revenue
 		if r.SalesLinkID != nil {
 			l := links[*r.SalesLinkID]
@@ -317,7 +392,6 @@ func Build(in Input) Response {
 	}
 
 	out := Response{
-		EventID:   in.EventID.String(),
 		From:      hpagestats.DateString(in.From),
 		To:        hpagestats.DateString(in.To),
 		Timezone:  in.Timezone,
@@ -326,6 +400,12 @@ func Build(in Input) Response {
 		Sources:   []Source{},
 		SalesLink: []SalesLink{},
 		Sessions:  []SessionRef{},
+
+		Deliveries: buildDeliveries(in.Deliveries),
+	}
+	if in.EventID != nil {
+		e := in.EventID.String()
+		out.EventID = &e
 	}
 	for _, s := range in.Sessions {
 		out.Sessions = append(out.Sessions, SessionRef{
@@ -343,7 +423,7 @@ func Build(in Input) Response {
 	}
 	sort.Slice(keys, func(a, b int) bool {
 		ca, cb := bySource[keys[a]], bySource[keys[b]]
-		for _, i := range []int{0, 3, 5} {
+		for _, i := range []int{iView, iCheckout, iPaid} {
 			if ca.n[i] != cb.n[i] {
 				return ca.n[i] > cb.n[i]
 			}
@@ -379,36 +459,36 @@ func Build(in Input) Response {
 
 	if in.GatewayCarts > 0 || len(in.GatewayOrders) > 0 {
 		gw := counts{revenue: map[string]int64{}}
-		gw.n[2] = in.GatewayCarts
+		gw.n[iSeats] = in.GatewayCarts
 		for _, r := range in.GatewayOrders {
-			gw.n[3] += r.Started
-			gw.n[5] += r.Paid
+			gw.n[iCheckout] += r.Started
+			gw.n[iPaid] += r.Paid
 			gw.revenue[r.Currency] += r.Revenue
 		}
 		all := buildSteps(gw, false)
 		// A gateway site has no client steps before the cart and no payment
 		// page of its own: its funnel is cart -> order -> paid.
 		out.Gateway = &Gateway{
-			Steps:   []Step{all[2], all[3], all[5]},
+			Steps:   []Step{all[iSeats], all[iCheckout], all[iPaid]},
 			Revenue: moneyList(gw.revenue),
 		}
 		// The order's share is taken against the cart, the payment against the order.
 		out.Gateway.Steps[0].ShareOfPrevious = nil
-		out.Gateway.Steps[1].ShareOfPrevious = share(gw.n[3], gw.n[2])
-		out.Gateway.Steps[2].ShareOfPrevious = share(gw.n[5], gw.n[3])
+		out.Gateway.Steps[1].ShareOfPrevious = share(gw.n[iCheckout], gw.n[iSeats])
+		out.Gateway.Steps[2].ShareOfPrevious = share(gw.n[iPaid], gw.n[iCheckout])
 	}
 	return out
 }
 
-// buildSteps turns the counts into the six steps. With a session filter the
-// view cannot be read (it carries no session), so it is nil and the second
-// step has no share.
+// buildSteps turns the counts into the nine steps. With a session filter the
+// steps that carry no session (view, tickets_click) cannot be read, so their
+// count is nil and the step after them has no share.
 func buildSteps(c counts, sessionFiltered bool) []Step {
 	steps := make([]Step, len(salesfunnel.Steps))
 	for i, name := range salesfunnel.Steps {
 		n := c.n[i]
 		st := Step{Step: name, SuspectCount: c.suspect[i]}
-		if i == 0 && sessionFiltered {
+		if sessionFiltered && (name == salesfunnel.StepView || name == salesfunnel.StepTicketsClick) {
 			steps[i] = st
 			continue
 		}
@@ -439,5 +519,55 @@ func moneyList(m map[string]int64) []Money {
 		out = append(out, Money{Currency: cur, AmountMinor: amount})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Currency < out[b].Currency })
+	return out
+}
+
+// deliveryOrder ranks the conversion kinds in funnel order; any other kind
+// comes after them, by name.
+var deliveryOrder = map[string]int{
+	"view_content": 0, "tickets_click": 1, "add_to_cart": 2, "initiate_checkout": 3,
+	"accept_terms": 4, "add_payment_info": 5, "purchase": 6,
+}
+
+// buildDeliveries folds (kind, provider, status) counts into one row per
+// (kind, provider). Never nil.
+func buildDeliveries(rows []gen.FunnelDeliveryRow) []Delivery {
+	out := []Delivery{}
+	at := map[[2]string]int{}
+	for _, r := range rows {
+		k := [2]string{r.Kind, r.Provider}
+		i, ok := at[k]
+		if !ok {
+			i = len(out)
+			at[k] = i
+			out = append(out, Delivery{Kind: r.Kind, Provider: r.Provider})
+		}
+		switch r.Status {
+		case "sent":
+			out[i].Sent += r.Count
+		case "failed":
+			out[i].Failed += r.Count
+		case "pending":
+			out[i].Pending += r.Count
+		case "skipped":
+			out[i].Skipped += r.Count
+		}
+	}
+	rank := func(kind string) int {
+		if n, ok := deliveryOrder[kind]; ok {
+			return n
+		}
+		return len(deliveryOrder)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		ra, rb := rank(out[a].Kind), rank(out[b].Kind)
+		if ra != rb {
+			return ra < rb
+		}
+		if out[a].Kind != out[b].Kind {
+			return out[a].Kind < out[b].Kind
+		}
+		return out[a].Provider < out[b].Provider
+	})
 	return out
 }

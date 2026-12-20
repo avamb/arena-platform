@@ -41,7 +41,7 @@ func TestHead_NumericPrefixPositive(t *testing.T) {
 
 func TestHead_KnownCurrentHead(t *testing.T) {
 
-	const expectedHead = "0258_org_meta_assets_hidden.sql"
+	const expectedHead = "0259_sales_funnel_new_steps.sql"
 	head, err := migrations.Head()
 	if err != nil {
 		t.Fatalf("Head() returned unexpected error: %v", err)

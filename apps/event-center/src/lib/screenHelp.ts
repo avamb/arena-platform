@@ -35,6 +35,7 @@ export const ITEM_HELP: Record<string, MessageKey> = {
   "nav-payments": "screenHelp.item.payments",
   "nav-team": "screenHelp.item.team",
   "nav-series": "screenHelp.item.series",
+  "nav-org-funnel": "screenHelp.item.orgFunnel",
   "nav-promoters": "screenHelp.item.promoters",
   "nav-venues": "screenHelp.item.venues",
   "nav-notifications": "screenHelp.item.notifications",
@@ -126,7 +127,7 @@ const SHOP_PAGES: Partial<Record<ScreenId, { title: MessageKey; text: MessageKey
 };
 
 const SCREENS: Record<Exclude<ScreenId, "event">, ScreenDef> = {
-  events: { primary: "menu-events", items: ["nav-new-event", "menu-events", "nav-summary", "nav-series"] },
+  events: { primary: "menu-events", items: ["nav-new-event", "menu-events", "nav-summary", "nav-series", "nav-org-funnel"] },
   orders: { primary: "menu-orders", items: ["menu-orders", "menu-refunds"] },
   refunds: { primary: "menu-refunds", items: ["menu-refunds"] },
   promo: { primary: "nav-promo", items: "promotion" },

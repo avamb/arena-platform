@@ -13740,6 +13740,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/organizations/{org_id}/funnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sales funnel of the whole organization
+         * @description The same funnel as `GET /v1/organizations/{org_id}/events/{event_id}/funnel`,
+         *     summed over every event of the organization: nine steps, revenue per
+         *     currency, utm sources, tracked sales links, the gateway sites and the
+         *     deliveries to Meta and GA4. `event_id` and `session_id` in the answer
+         *     are null and `sessions` is empty. By default the window is the last 30
+         *     days ending today; `from` and `to` (`YYYY-MM-DD`, inclusive, at most
+         *     366 days) set it, and the days are counted in UTC.
+         *
+         *     Requires `report.read` (the owner and the manager hold it).
+         */
+        get: operations["getV1OrganizationsOrgIdFunnel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/organizations/{org_id}/events/{event_id}/funnel": {
         parameters: {
             query?: never;
@@ -29847,8 +29875,11 @@ export interface components {
         /** @description One step of a sales funnel. */
         SalesFunnelStep: {
             /**
-             * @description `view`, `session_open`, `seats_chosen` (counted by the beacon),
-             *     `checkout_start`, `payment_open` or `paid` (counted from the orders).
+             * @description One of nine values, in funnel order: `view`, `tickets_click`,
+             *     `session_open`, `seats_chosen`, `checkout_start`, `accept_terms`,
+             *     `payment_open`, `add_payment_info`, `paid`. The beacon counts the
+             *     client steps; `checkout_start`, `payment_open` and `paid` are
+             *     counted from the orders.
              */
             step: string;
             /**
@@ -29872,6 +29903,33 @@ export interface components {
              * @description The count divided by the previous step's count, 0 to 1 and sometimes above 1 (the view counters are a guide). Null for the first step, and when either count is unknown or the previous one is 0.
              */
             share_of_previous: number | null;
+        };
+        /** @description How many funnel events of one kind were sent to one advertising provider, by delivery status. */
+        SalesFunnelDelivery: {
+            /** @description The event kind, such as `view_content`, `tickets_click`, `add_to_cart`, `initiate_checkout`, `accept_terms`, `add_payment_info` or `purchase`. */
+            kind: string;
+            /** @description The receiving provider, `meta` or `ga4`. */
+            provider: string;
+            /**
+             * Format: int64
+             * @description Events the provider accepted.
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Events whose delivery failed.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Events still waiting to be sent.
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description Events deliberately not sent, for example without the buyer's consent.
+             */
+            skipped: number;
         };
         /** @description An amount in one currency. */
         SalesFunnelMoney: {
@@ -29957,18 +30015,22 @@ export interface components {
             revenue: components["schemas"]["SalesFunnelMoney"][];
         };
         /**
-         * @description The sales funnel of an event for a window of days: view, session_open,
-         *     seats_chosen, checkout_start, payment_open, paid. The first three come
-         *     from the anonymous beacon of the widget and the pages, the last three
-         *     from the orders. A guide for the organizer, not proof for an advertising
-         *     account: a bot may look like a person and a person may block the beacon.
+         * @description The sales funnel of an event, or of a whole organization, for a window
+         *     of days: view, tickets_click, session_open, seats_chosen,
+         *     checkout_start, accept_terms, payment_open, add_payment_info, paid.
+         *     The client steps come from the anonymous beacon of the widget and the
+         *     pages, the order steps from the orders. A guide for the organizer, not
+         *     proof for an advertising account: a bot may look like a person and a
+         *     person may block the beacon.
          */
         SalesFunnelResponse: {
             /**
              * Format: uuid
-             * @description The event.
+             * @description The event, null for the funnel of the whole organization.
              */
-            event_id: string;
+            event_id: string | null;
+            /** @description The funnel events sent to Meta and GA4 in the window (table conversion_deliveries), counted by kind, provider and status. */
+            deliveries: components["schemas"]["SalesFunnelDelivery"][];
             /**
              * Format: uuid
              * @description The session the answer is limited to, null for the whole event.
@@ -94207,6 +94269,70 @@ export interface operations {
             };
             /** @description The database is unavailable. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getV1OrganizationsOrgIdFunnel: {
+        parameters: {
+            query?: {
+                /** @description First day, `YYYY-MM-DD`, in UTC. Default 29 days before `to`. */
+                from?: string;
+                /** @description Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today. */
+                to?: string;
+            };
+            header?: never;
+            path: {
+                /** @description UUIDv7 of the organization */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The funnel of the window. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesFunnelResponse"];
+                };
+            };
+            /** @description The window is wrong (`funnel.invalid_date`, `funnel.invalid_range`, `funnel.range_too_long`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authorization header missing or JWT verification failed. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Actor lacks `report.read` or is not a member of the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Internal server error (`funnel.failed`). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

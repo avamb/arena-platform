@@ -20,6 +20,7 @@ import { EventScreen } from "@/screens/EventScreen";
 import { EventEditScreen } from "@/screens/EventEditScreen";
 import { TranslationsScreen } from "@/screens/TranslationsScreen";
 import { EventFunnelScreen } from "@/screens/EventFunnelScreen";
+import { OrgFunnelScreen } from "@/screens/OrgFunnelScreen";
 import { SessionScreen } from "@/screens/SessionScreen";
 import { HandoverScreen } from "@/screens/HandoverScreen";
 import { SessionInvitationsScreen } from "@/screens/SessionInvitationsScreen";
@@ -179,6 +180,13 @@ const eventFunnelRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/events/$eventId/funnel",
   component: EventFunnelScreen,
+});
+
+// The same funnel for the whole organization, from the Menu.
+const orgFunnelRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/funnel",
+  component: OrgFunnelScreen,
 });
 
 // The "Edit" button of the event card: name, description, poster and the text of the buyer letters.
@@ -535,6 +543,7 @@ export const routeTree = rootRoute.addChildren([
     eventsRoute,
     eventRoute,
     eventFunnelRoute,
+    orgFunnelRoute,
     eventEditRoute,
     eventTranslationsRoute,
     sessionRoute,

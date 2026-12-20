@@ -380,9 +380,10 @@ func TestSalesFunnel_PaidWidgetPurchaseShowsAllSixSteps(t *testing.T) {
 		t.Fatalf("funnel read = %d: %s", code, raw)
 	}
 	got := decodeFunnel(t, raw)
-	want := map[string]int64{"view": 2, "session_open": 1, "seats_chosen": 1, "checkout_start": 2, "payment_open": 2, "paid": 1}
-	if len(got.Steps) != 6 {
-		t.Fatalf("steps = %d; want six: %s", len(got.Steps), raw)
+	want := map[string]int64{"view": 2, "session_open": 1, "seats_chosen": 1, "checkout_start": 2, "payment_open": 2, "paid": 1,
+		"tickets_click": 0, "accept_terms": 2, "add_payment_info": 0}
+	if len(got.Steps) != 9 {
+		t.Fatalf("steps = %d; want nine: %s", len(got.Steps), raw)
 	}
 	for name, w := range want {
 		if g := stepCount(t, got.Steps, name); g != w {
@@ -392,8 +393,12 @@ func TestSalesFunnel_PaidWidgetPurchaseShowsAllSixSteps(t *testing.T) {
 	if got.Steps[0].SuspectCount != 1 {
 		t.Errorf("view suspect_count = %d; want 1", got.Steps[0].SuspectCount)
 	}
-	if got.Steps[1].ShareOfPrevious == nil || *got.Steps[1].ShareOfPrevious != 0.5 {
-		t.Errorf("session_open share = %v; want 0.5", got.Steps[1].ShareOfPrevious)
+	// The share is against the step right before it in the list. tickets_click (no click in this fixture)
+	// stands between view and session_open, so session_open has nothing to compare with.
+	for i := range got.Steps {
+		if got.Steps[i].Step == "session_open" && got.Steps[i].ShareOfPrevious != nil {
+			t.Errorf("session_open share = %v; want null after an empty tickets_click", *got.Steps[i].ShareOfPrevious)
+		}
 	}
 	if len(got.Revenue) != 1 || got.Revenue[0].Currency != "EUR" || got.Revenue[0].AmountMinor <= 0 {
 		t.Errorf("revenue = %+v; want the paid order in EUR", got.Revenue)

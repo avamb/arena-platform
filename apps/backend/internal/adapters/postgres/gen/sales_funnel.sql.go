@@ -109,9 +109,9 @@ func (q *Queries) RecordSalesFunnelHit(ctx context.Context, p RecordSalesFunnelH
 
 const listSalesFunnelClientRows = `SELECT step, utm_source, utm_campaign, sum(hits)::bigint, sum(suspect_hits)::bigint
 FROM   sales_funnel_daily
-WHERE  event_id = $1 AND day BETWEEN $2 AND $3
-  AND  step IN ('view', 'session_open', 'seats_chosen')
-  AND  ($4::uuid IS NULL OR (step <> 'view' AND session_id = $4::uuid))
+WHERE  org_id = $1 AND ($2::uuid IS NULL OR event_id = $2::uuid) AND day BETWEEN $3 AND $4
+  AND  step IN ('view', 'tickets_click', 'session_open', 'seats_chosen', 'add_payment_info')
+  AND  ($5::uuid IS NULL OR (step NOT IN ('view', 'tickets_click') AND session_id = $5::uuid))
 GROUP BY step, utm_source, utm_campaign`
 
 // SalesFunnelClientRow is the sum of one client step for one utm pair.
@@ -123,10 +123,11 @@ type SalesFunnelClientRow struct {
 	SuspectHits int64
 }
 
-// ListSalesFunnelClientRows sums the client steps of the event over [from, to].
-// A non-nil sessionID reads only the steps taken inside that session.
-func (q *Queries) ListSalesFunnelClientRows(ctx context.Context, eventID uuid.UUID, from, to time.Time, sessionID *uuid.UUID) ([]SalesFunnelClientRow, error) {
-	rows, err := q.db.Query(ctx, listSalesFunnelClientRows, eventID, from, to, sessionID)
+// ListSalesFunnelClientRows sums the client steps of the organization over
+// [from, to]; a nil eventID reads the whole organization. A non-nil sessionID
+// reads only the steps taken inside that session.
+func (q *Queries) ListSalesFunnelClientRows(ctx context.Context, orgID uuid.UUID, eventID *uuid.UUID, from, to time.Time, sessionID *uuid.UUID) ([]SalesFunnelClientRow, error) {
+	rows, err := q.db.Query(ctx, listSalesFunnelClientRows, orgID, eventID, from, to, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +188,9 @@ const listFunnelServerRows = `WITH x AS (
            (o.status IN ('paid', 'partially_refunded', 'refunded')) AS paid,
            EXISTS (SELECT 1 FROM payment_intents pi
                    WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent,
+           EXISTS (SELECT 1 FROM checkout_consents cc
+                   WHERE cc.checkout_session_id = o.checkout_session_id
+                     AND cc.kind = 'sale_terms') AS has_terms,
            o.total - rf.amount AS net
     FROM   orders o
     JOIN   checkout_sessions cs ON cs.id = o.checkout_session_id
@@ -204,7 +208,7 @@ const listFunnelServerRows = `WITH x AS (
         WHERE  r.state = 'succeeded'
           AND  r.shop_order_id IS NULL
     ) rf ON true
-    WHERE  o.event_id = $1 AND o.org_id = $2
+    WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
       AND  o.source <> 'complimentary'
       AND  NOT (o.source = 'public_feed' AND o.buyer_email IS NULL
                 AND o.status IN ('pending_payment', 'expired', 'cancelled', 'abandoned'))
@@ -223,6 +227,7 @@ SELECT x.utm_source, x.utm_campaign, x.sales_link_id,
        sl.label AS sales_link_label,
        x.currency,
        count(DISTINCT x.buyer)::bigint                                  AS started,
+       (count(DISTINCT x.buyer) FILTER (WHERE x.has_terms))::bigint     AS terms,
        (count(DISTINCT x.buyer) FILTER (WHERE x.paid OR x.has_intent))::bigint AS payment_open,
        (count(DISTINCT x.buyer) FILTER (WHERE x.paid))::bigint          AS paid,
        COALESCE(sum(x.net) FILTER (WHERE x.paid), 0)::bigint            AS revenue
@@ -241,6 +246,7 @@ type FunnelServerRow struct {
 	SalesLinkLabel *string
 	Currency       string
 	Started        int64
+	Terms          int64
 	PaymentOpen    int64
 	Paid           int64
 	Revenue        int64
@@ -248,9 +254,11 @@ type FunnelServerRow struct {
 
 // FunnelWindow is the window every server-side funnel read uses: the event and
 // organization, the first and last day, the venue's IANA zone (the day of an
-// order is its creation day there) and an optional session.
+// order is its creation day there) and an optional session. AllEvents reads
+// the whole organization and ignores EventID.
 type FunnelWindow struct {
 	EventID   uuid.UUID
+	AllEvents bool
 	OrgID     uuid.UUID
 	From      time.Time
 	To        time.Time
@@ -258,10 +266,18 @@ type FunnelWindow struct {
 	SessionID *uuid.UUID
 }
 
+// eventArg is the event parameter of the queries: NULL for the whole organization.
+func (w FunnelWindow) eventArg() any {
+	if w.AllEvents {
+		return nil
+	}
+	return w.EventID
+}
+
 // ListFunnelServerRows counts started, payment-opened and paid buyers of the
 // non-gateway channels of the event, per source.
 func (q *Queries) ListFunnelServerRows(ctx context.Context, w FunnelWindow) ([]FunnelServerRow, error) {
-	rows, err := q.db.Query(ctx, listFunnelServerRows, w.EventID, w.OrgID, w.From, w.To, w.Zone, w.SessionID)
+	rows, err := q.db.Query(ctx, listFunnelServerRows, w.eventArg(), w.OrgID, w.From, w.To, w.Zone, w.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +286,7 @@ func (q *Queries) ListFunnelServerRows(ctx context.Context, w FunnelWindow) ([]F
 	for rows.Next() {
 		var r FunnelServerRow
 		if err := rows.Scan(&r.UTMSource, &r.UTMCampaign, &r.SalesLinkID, &r.SalesLinkCode, &r.SalesLinkLabel,
-			&r.Currency, &r.Started, &r.PaymentOpen, &r.Paid, &r.Revenue); err != nil {
+			&r.Currency, &r.Started, &r.Terms, &r.PaymentOpen, &r.Paid, &r.Revenue); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -284,9 +300,12 @@ const getFunnelServerTotals = `WITH x AS (
                || '|' || ((o.created_at AT TIME ZONE $5::text)::date)::text AS buyer,
            (o.status IN ('paid', 'partially_refunded', 'refunded')) AS paid,
            EXISTS (SELECT 1 FROM payment_intents pi
-                   WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent
+                   WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent,
+           EXISTS (SELECT 1 FROM checkout_consents cc
+                   WHERE cc.checkout_session_id = o.checkout_session_id
+                     AND cc.kind = 'sale_terms') AS has_terms
     FROM   orders o
-    WHERE  o.event_id = $1 AND o.org_id = $2
+    WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
       AND  o.source <> 'complimentary'
       AND  NOT (o.source = 'public_feed' AND o.buyer_email IS NULL
                 AND o.status IN ('pending_payment', 'expired', 'cancelled', 'abandoned'))
@@ -301,6 +320,7 @@ const getFunnelServerTotals = `WITH x AS (
            )
 )
 SELECT count(DISTINCT buyer)::bigint,
+       (count(DISTINCT buyer) FILTER (WHERE has_terms))::bigint,
        (count(DISTINCT buyer) FILTER (WHERE paid OR has_intent))::bigint,
        (count(DISTINCT buyer) FILTER (WHERE paid))::bigint
 FROM   x`
@@ -309,6 +329,7 @@ FROM   x`
 // source, link or currency they appear under.
 type FunnelServerTotals struct {
 	Started     int64
+	Terms       int64
 	PaymentOpen int64
 	Paid        int64
 }
@@ -316,8 +337,8 @@ type FunnelServerTotals struct {
 // GetFunnelServerTotals counts the distinct buyers of the whole window.
 func (q *Queries) GetFunnelServerTotals(ctx context.Context, w FunnelWindow) (FunnelServerTotals, error) {
 	var t FunnelServerTotals
-	err := q.db.QueryRow(ctx, getFunnelServerTotals, w.EventID, w.OrgID, w.From, w.To, w.Zone, w.SessionID).
-		Scan(&t.Started, &t.PaymentOpen, &t.Paid)
+	err := q.db.QueryRow(ctx, getFunnelServerTotals, w.eventArg(), w.OrgID, w.From, w.To, w.Zone, w.SessionID).
+		Scan(&t.Started, &t.Terms, &t.PaymentOpen, &t.Paid)
 	return t, err
 }
 
@@ -325,7 +346,7 @@ const countFunnelGatewayCarts = `SELECT count(*)::bigint
 FROM   reservations r
 JOIN   sessions s        ON s.id = r.session_id
 JOIN   sales_channels sc ON sc.id = r.channel_id
-WHERE  s.event_id = $1 AND r.org_id = $2
+WHERE  ($1::uuid IS NULL OR s.event_id = $1::uuid) AND r.org_id = $2
   AND  (sc.settings #>> '{gateway,token_hash}' IS NOT NULL
         OR sc.settings ->> 'gateway_token_hash' IS NOT NULL)
   AND  r.created_at >= $3::date - 1 AND r.created_at < $4::date + 2
@@ -336,7 +357,7 @@ WHERE  s.event_id = $1 AND r.org_id = $2
 // gateway credential.
 func (q *Queries) CountFunnelGatewayCarts(ctx context.Context, w FunnelWindow) (int64, error) {
 	var n int64
-	err := q.db.QueryRow(ctx, countFunnelGatewayCarts, w.EventID, w.OrgID, w.From, w.To, w.Zone, w.SessionID).Scan(&n)
+	err := q.db.QueryRow(ctx, countFunnelGatewayCarts, w.eventArg(), w.OrgID, w.From, w.To, w.Zone, w.SessionID).Scan(&n)
 	return n, err
 }
 
@@ -360,7 +381,7 @@ LEFT JOIN LATERAL (
     WHERE  r.state = 'succeeded'
       AND  r.shop_order_id IS NULL
 ) rf ON true
-WHERE  o.event_id = $1 AND o.org_id = $2
+WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
   AND  o.source <> 'complimentary'
   AND  (sc.settings #>> '{gateway,token_hash}' IS NOT NULL
         OR sc.settings ->> 'gateway_token_hash' IS NOT NULL)
@@ -379,7 +400,7 @@ type FunnelGatewayOrderRow struct {
 
 // ListFunnelGatewayOrders counts the orders of the gateway channels per currency.
 func (q *Queries) ListFunnelGatewayOrders(ctx context.Context, w FunnelWindow) ([]FunnelGatewayOrderRow, error) {
-	rows, err := q.db.Query(ctx, listFunnelGatewayOrders, w.EventID, w.OrgID, w.From, w.To, w.Zone, w.SessionID)
+	rows, err := q.db.Query(ctx, listFunnelGatewayOrders, w.eventArg(), w.OrgID, w.From, w.To, w.Zone, w.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -393,4 +414,66 @@ func (q *Queries) ListFunnelGatewayOrders(ctx context.Context, w FunnelWindow) (
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+const listFunnelDeliveries = `SELECT d.kind, d.provider, d.status, count(*)::bigint
+FROM   conversion_deliveries d
+LEFT JOIN orders o ON o.id = d.order_id
+WHERE  d.org_id = $2
+  AND  d.created_at >= $3::date - 1 AND d.created_at < $4::date + 2
+  AND  (d.created_at AT TIME ZONE $5::text)::date BETWEEN $3 AND $4
+  AND  ($1::uuid IS NULL
+        OR COALESCE(o.event_id::text, d.payload ->> 'content_id', d.payload -> 'items' -> 0 ->> 'event_id') = $1::uuid::text)
+GROUP BY d.kind, d.provider, d.status`
+
+// FunnelDeliveryRow is how many conversion deliveries of one kind to one
+// provider ended in one status.
+type FunnelDeliveryRow struct {
+	Kind     string
+	Provider string
+	Status   string
+	Count    int64
+}
+
+// ListFunnelDeliveries counts the Meta / GA4 deliveries of the window per
+// (kind, provider, status). The session of the window is not used.
+func (q *Queries) ListFunnelDeliveries(ctx context.Context, w FunnelWindow) ([]FunnelDeliveryRow, error) {
+	rows, err := q.db.Query(ctx, listFunnelDeliveries, w.eventArg(), w.OrgID, w.From, w.To, w.Zone)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FunnelDeliveryRow
+	for rows.Next() {
+		var r FunnelDeliveryRow
+		if err := rows.Scan(&r.Kind, &r.Provider, &r.Status, &r.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+const getCheckoutFunnelTarget = `SELECT o.event_id, o.org_id, o.session_id, v.timezone
+FROM   orders o
+LEFT JOIN sessions s ON s.id = o.session_id
+LEFT JOIN venues   v ON v.id = s.venue_id
+WHERE  o.checkout_session_id = $1
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT 1`
+
+// CheckoutFunnelTarget is where a checkout's funnel steps are counted.
+type CheckoutFunnelTarget struct {
+	EventID   uuid.UUID
+	OrgID     uuid.UUID
+	SessionID *uuid.UUID
+	Timezone  *string
+}
+
+// GetCheckoutFunnelTarget names the event, session and organization of the
+// newest order of the checkout, with the zone of its session's venue.
+func (q *Queries) GetCheckoutFunnelTarget(ctx context.Context, checkoutSessionID uuid.UUID) (CheckoutFunnelTarget, error) {
+	var t CheckoutFunnelTarget
+	err := q.db.QueryRow(ctx, getCheckoutFunnelTarget, checkoutSessionID).Scan(&t.EventID, &t.OrgID, &t.SessionID, &t.Timezone)
+	return t, err
 }

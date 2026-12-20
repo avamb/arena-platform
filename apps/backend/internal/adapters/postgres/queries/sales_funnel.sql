@@ -79,14 +79,15 @@ ON CONFLICT (event_id, day, step, surface, session_key, utm_source, utm_campaign
 
 -- name: ListSalesFunnelClientRows :many
 -- ListSalesFunnelClientRows sums the client steps of event $1 over [$2, $3],
--- one row per (step, utm pair). With a session ($4 not NULL) only the steps
--- taken inside that session are read: view is an event-level step that
--- carries no session, so it is left out.
+-- one row per (step, utm pair). $1 is the organization, $2 the event (NULL =
+-- the whole organization), the window is [$3, $4] and $5 an optional session.
+-- With a session only the steps taken inside that session are read: view and
+-- tickets_click are event-level steps that carry no session, so they are left out.
 SELECT step, utm_source, utm_campaign, sum(hits)::bigint, sum(suspect_hits)::bigint
 FROM   sales_funnel_daily
-WHERE  event_id = $1 AND day BETWEEN $2 AND $3
-  AND  step IN ('view', 'session_open', 'seats_chosen')
-  AND  ($4::uuid IS NULL OR (step <> 'view' AND session_id = $4::uuid))
+WHERE  org_id = $1 AND ($2::uuid IS NULL OR event_id = $2::uuid) AND day BETWEEN $3 AND $4
+  AND  step IN ('view', 'tickets_click', 'session_open', 'seats_chosen', 'add_payment_info')
+  AND  ($5::uuid IS NULL OR (step NOT IN ('view', 'tickets_click') AND session_id = $5::uuid))
 GROUP BY step, utm_source, utm_campaign;
 
 -- name: ListEventFunnelSessions :many
@@ -136,6 +137,9 @@ WITH x AS (
            (o.status IN ('paid', 'partially_refunded', 'refunded')) AS paid,
            EXISTS (SELECT 1 FROM payment_intents pi
                    WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent,
+           EXISTS (SELECT 1 FROM checkout_consents cc
+                   WHERE cc.checkout_session_id = o.checkout_session_id
+                     AND cc.kind = 'sale_terms') AS has_terms,
            o.total - rf.amount AS net
     FROM   orders o
     JOIN   checkout_sessions cs ON cs.id = o.checkout_session_id
@@ -153,7 +157,7 @@ WITH x AS (
         WHERE  r.state = 'succeeded'
           AND  r.shop_order_id IS NULL
     ) rf ON true
-    WHERE  o.event_id = $1 AND o.org_id = $2
+    WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
       AND  o.source <> 'complimentary'
       AND  NOT (o.source = 'public_feed' AND o.buyer_email IS NULL
                 AND o.status IN ('pending_payment', 'expired', 'cancelled', 'abandoned'))
@@ -172,6 +176,7 @@ SELECT x.utm_source, x.utm_campaign, x.sales_link_id,
        sl.label AS sales_link_label,
        x.currency,
        count(DISTINCT x.buyer)::bigint                                  AS started,
+       (count(DISTINCT x.buyer) FILTER (WHERE x.has_terms))::bigint     AS terms,
        (count(DISTINCT x.buyer) FILTER (WHERE x.paid OR x.has_intent))::bigint AS payment_open,
        (count(DISTINCT x.buyer) FILTER (WHERE x.paid))::bigint          AS paid,
        COALESCE(sum(x.net) FILTER (WHERE x.paid), 0)::bigint            AS revenue
@@ -189,9 +194,12 @@ WITH x AS (
                || '|' || ((o.created_at AT TIME ZONE $5::text)::date)::text AS buyer,
            (o.status IN ('paid', 'partially_refunded', 'refunded')) AS paid,
            EXISTS (SELECT 1 FROM payment_intents pi
-                   WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent
+                   WHERE pi.checkout_session_id = o.checkout_session_id) AS has_intent,
+           EXISTS (SELECT 1 FROM checkout_consents cc
+                   WHERE cc.checkout_session_id = o.checkout_session_id
+                     AND cc.kind = 'sale_terms') AS has_terms
     FROM   orders o
-    WHERE  o.event_id = $1 AND o.org_id = $2
+    WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
       AND  o.source <> 'complimentary'
       AND  NOT (o.source = 'public_feed' AND o.buyer_email IS NULL
                 AND o.status IN ('pending_payment', 'expired', 'cancelled', 'abandoned'))
@@ -206,6 +214,7 @@ WITH x AS (
            )
 )
 SELECT count(DISTINCT buyer)::bigint,
+       (count(DISTINCT buyer) FILTER (WHERE has_terms))::bigint,
        (count(DISTINCT buyer) FILTER (WHERE paid OR has_intent))::bigint,
        (count(DISTINCT buyer) FILTER (WHERE paid))::bigint
 FROM   x;
@@ -219,7 +228,7 @@ SELECT count(*)::bigint
 FROM   reservations r
 JOIN   sessions s        ON s.id = r.session_id
 JOIN   sales_channels sc ON sc.id = r.channel_id
-WHERE  s.event_id = $1 AND r.org_id = $2
+WHERE  ($1::uuid IS NULL OR s.event_id = $1::uuid) AND r.org_id = $2
   AND  (sc.settings #>> '{gateway,token_hash}' IS NOT NULL
         OR sc.settings ->> 'gateway_token_hash' IS NOT NULL)
   AND  r.created_at >= $3::date - 1 AND r.created_at < $4::date + 2
@@ -251,7 +260,7 @@ LEFT JOIN LATERAL (
     WHERE  r.state = 'succeeded'
       AND  r.shop_order_id IS NULL
 ) rf ON true
-WHERE  o.event_id = $1 AND o.org_id = $2
+WHERE  ($1::uuid IS NULL OR o.event_id = $1::uuid) AND o.org_id = $2
   AND  o.source <> 'complimentary'
   AND  (sc.settings #>> '{gateway,token_hash}' IS NOT NULL
         OR sc.settings ->> 'gateway_token_hash' IS NOT NULL)
@@ -259,3 +268,31 @@ WHERE  o.event_id = $1 AND o.org_id = $2
   AND  (o.created_at AT TIME ZONE $5::text)::date BETWEEN $3 AND $4
   AND  ($6::uuid IS NULL OR o.session_id = $6::uuid)
 GROUP BY o.currency;
+
+-- name: ListFunnelDeliveries :many
+-- ListFunnelDeliveries counts what the server sent (or failed to send) to Meta
+-- and GA4 for organization $2 in [$3, $4] by the clock of zone $5, per
+-- (kind, provider, status). $1 is the event (NULL = the whole organization): a
+-- delivery belongs to an event through its order, else through the content id
+-- or the first item the sender kept in its payload.
+SELECT d.kind, d.provider, d.status, count(*)::bigint
+FROM   conversion_deliveries d
+LEFT JOIN orders o ON o.id = d.order_id
+WHERE  d.org_id = $2
+  AND  d.created_at >= $3::date - 1 AND d.created_at < $4::date + 2
+  AND  (d.created_at AT TIME ZONE $5::text)::date BETWEEN $3 AND $4
+  AND  ($1::uuid IS NULL
+        OR COALESCE(o.event_id::text, d.payload ->> 'content_id', d.payload -> 'items' -> 0 ->> 'event_id') = $1::uuid::text)
+GROUP BY d.kind, d.provider, d.status;
+
+-- name: GetCheckoutFunnelTarget :one
+-- GetCheckoutFunnelTarget names the event, session and organization of the
+-- newest order of checkout $1 and the IANA zone of its session's venue (NULL
+-- when unknown), for the add_payment_info funnel step.
+SELECT o.event_id, o.org_id, o.session_id, v.timezone
+FROM   orders o
+LEFT JOIN sessions s ON s.id = o.session_id
+LEFT JOIN venues   v ON v.id = s.venue_id
+WHERE  o.checkout_session_id = $1
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT 1;
