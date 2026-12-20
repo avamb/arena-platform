@@ -1,4 +1,4 @@
--- Payment attempt outcomes (migration 0259). Hand-maintained wrapper:
+-- Payment attempt outcomes (migration 0260). Hand-maintained wrapper:
 -- gen/payment_attempt_outcomes.sql.go.
 
 -- name: RecordPaymentAttemptOutcome :exec

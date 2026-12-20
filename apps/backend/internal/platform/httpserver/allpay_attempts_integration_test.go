@@ -1,7 +1,7 @@
 //go:build integration
 
 // allpay_attempts_integration_test.go — live-DB, real-router coverage of
-// payment_attempt_outcomes (migration 0259): what AllPay reports about each
+// payment_attempt_outcomes (migration 0260): what AllPay reports about each
 // attempt to pay is recorded, and a declined attempt still changes nothing
 // else.
 package httpserver

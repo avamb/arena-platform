@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Values of payment_attempt_outcomes.source (the CHECK of migration 0259).
+// Values of payment_attempt_outcomes.source (the CHECK of migration 0260).
 const (
 	PaymentAttemptSourceWebhook = "webhook"
 	PaymentAttemptSourceStatus  = "status"

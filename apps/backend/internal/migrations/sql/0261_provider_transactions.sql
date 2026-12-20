@@ -92,7 +92,7 @@ COMMENT ON COLUMN provider_transactions.foreign_card IS
 COMMENT ON COLUMN provider_transactions.test_mode IS
     'true for a test movement. NULL when the provider did not say.';
 COMMENT ON COLUMN provider_transactions.finding IS
-    'pending: not judged yet, or arena''s side is still open (a refund call without an answer, a payment minutes old); judged again every pass. ok: arena knows it. unexplained: arena does not know it or disagrees, see finding_reason. chargeback: a chargeback arena has no dispute for, or a chargeback reversal. ok is also a chargeback with a dispute: the dispute watch tells the operator about it. Findings of a test configuration are stored and never reported.';
+    'pending: not judged yet, or arena''s side is still open (a refund call without an answer, a payment minutes old); judged again every pass. ok: arena knows it. unexplained: arena does not know it or disagrees, see finding_reason. chargeback: a chargeback or its reversal, always reported. Findings of a test configuration are stored and never reported.';
 COMMENT ON COLUMN provider_transactions.finding_reason IS
     'Why, as comma-separated codes of the reconcile job.';
 COMMENT ON COLUMN provider_transactions.alerted_at IS

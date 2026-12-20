@@ -166,8 +166,9 @@ func TestJudge_Chargebacks(t *testing.T) {
 		age       time.Duration
 		want      string
 	}{
-		{"webhook arrived, dispute.watch tells", allpay.TransactionChargeback, opened, time.Hour, "ok:dispute_recorded"},
-		{"webhook arrived, minutes old", allpay.TransactionChargeback, opened, time.Minute, "ok:dispute_recorded"},
+		{"webhook arrived", allpay.TransactionChargeback, opened, time.Hour, "chargeback:dispute_recorded"},
+		{"webhook arrived, minutes old", allpay.TransactionChargeback, opened, time.Minute, "chargeback:dispute_recorded"},
+		{"second chargeback of a closed dispute", allpay.TransactionChargeback, reverted, time.Hour, "chargeback:dispute_recorded"},
 		{"webhook lost", allpay.TransactionChargeback, nil, time.Hour, "chargeback:no_dispute_in_arena"},
 		{"webhook may be on the way", allpay.TransactionChargeback, nil, time.Minute, "pending:waiting_for_webhook"},
 		{"reversal arrived", allpay.TransactionChargebackRevert, reverted, time.Hour, "chargeback:dispute_recorded"},

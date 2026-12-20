@@ -397,7 +397,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A prepared checkout has no buyer until Pay (prepare:true, POST .../buyer, plain carts only, unattached orders hidden)
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
-* AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0261)
+* AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
 
 ### [Meta integration](docs/agents/meta-integration.md)
 

@@ -9,7 +9,7 @@
 //
 // The job is deliberately not a step of any release path: seats and goods go
 // back first and whatever AllPay answers, also when it does not answer at all.
-// It writes its own table only (payment_link_cancellations, migration 0261).
+// It writes its own table only (payment_link_cancellations, migration 0262).
 // payment_intents.state stays as it is, so a payment that arrives in spite of
 // the cancellation goes through the late-payment path as before.
 //

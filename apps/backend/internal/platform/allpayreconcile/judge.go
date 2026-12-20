@@ -138,16 +138,13 @@ func judgePayment(p Payment, r Row, mode string, fresh bool) Finding {
 	return Finding{Row: r, Finding: FindingUnexplained, Reason: strings.Join(reasons, ",")}
 }
 
-// judgeChargeback: a chargeback arena has a dispute for is fine here, because
-// the dispute.watch job tells the operator about every new dispute
-// (disputes/watch.go, notice "opened"). It does not tell him about a closed
-// one, so a reversal always ends in an alert, and so does a chargeback without
-// a dispute. A minutes-old one without a dispute waits: its webhook may still
-// be on the way.
+// judgeChargeback always ends in an alert, also when arena has a dispute. The
+// operator may then read about it twice (disputes/watch.go, notice "opened"),
+// but that notice is sent best effort, and a second chargeback of one order
+// opens no new dispute: the dispute is keyed by the order. A minutes-old
+// chargeback without a dispute waits: its webhook may still be on the way.
 func judgeChargeback(p Payment, r Row, fresh bool) Finding {
 	switch {
-	case disputeCovers(p.Dispute, r.Type) && r.Type == allpay.TransactionChargeback:
-		return Finding{Row: r, Finding: FindingOK, Reason: ReasonDisputeRecorded}
 	case disputeCovers(p.Dispute, r.Type):
 		return Finding{Row: r, Finding: FindingChargeback, Reason: ReasonDisputeRecorded}
 	case fresh:

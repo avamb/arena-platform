@@ -422,7 +422,7 @@ func TestReconcile_WholePass(t *testing.T) {
 
 	before, theirsBefore := f.books(), foreign.books()
 	rep := f.run()
-	if rep.Foreign != 3 || rep.Stored != 16 || rep.Unreadable != 2 || rep.Pending != 3 || rep.Found != 8 || rep.Alerted != 8 || rep.Requests != 1 {
+	if rep.Foreign != 3 || rep.Stored != 16 || rep.Unreadable != 2 || rep.Pending != 3 || rep.Found != 9 || rep.Alerted != 9 || rep.Requests != 1 {
 		t.Errorf("report %+v", rep)
 	}
 	check := func(pass string) {
@@ -435,7 +435,7 @@ func TestReconcile_WholePass(t *testing.T) {
 		f.want(txDashSwept, "unexplained", "refund_made_in_dashboard", 1)
 		f.want(txRefused, "unexplained", "refund_made_in_dashboard", 1)
 		f.want(txOpenParked, "pending", "arena_refund_unsettled", 0)
-		f.want(txCbKnown, "ok", "dispute_recorded", 0) // dispute.watch tells the operator
+		f.want(txCbKnown, "chargeback", "dispute_recorded", 1)
 		f.want(txCbLost, "chargeback", "no_dispute_in_arena", 1)
 		f.want(txRevert, "chargeback", "no_dispute_in_arena", 1)
 		f.want(txUnpaid, "unexplained", "not_paid_in_arena", 1)
@@ -463,6 +463,7 @@ func TestReconcile_WholePass(t *testing.T) {
 	for tx, want := range map[string][]string{
 		txDash:      {"Refund made in the AllPay dashboard", "recorded_in_arena: no", "amount: -25.00 ILS", "arena_order: " + strconv.FormatInt(dash.number, 10)},
 		txDashSwept: {"recorded_in_arena: yes"},
+		txCbKnown:   {"AllPay chargeback", "dispute_in_arena: yes"},
 		txCbLost:    {"dispute_in_arena: no, the chargeback webhook did not arrive"},
 		txRevert:    {"AllPay chargeback reversed"},
 		txUnpaid:    {"Paid at AllPay, not paid in arena", "arena_payment: created, 100.00 ILS", unpaid.ref},

@@ -1,5 +1,5 @@
 // payment_attempts.go — the record of every payment attempt a provider
-// reports (payment_attempt_outcomes, migration 0259): a declined card with
+// reports (payment_attempt_outcomes, migration 0260): a declined card with
 // its reason, and the paid attempt with its method. It only feeds the sales
 // funnel. Nothing here decides a payment: the state machine runs first, every
 // write is best effort and outside any money transaction, and a failure is
