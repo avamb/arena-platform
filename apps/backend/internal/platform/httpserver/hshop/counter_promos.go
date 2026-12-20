@@ -202,6 +202,7 @@ func readCounterCodesFile(w http.ResponseWriter, r *http.Request, boundary strin
 		return "", false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, counterCodesBodyBytes+64<<10)
+	//nolint:gosec // G120 false positive: the body is capped by MaxBytesReader above.
 	if err := r.ParseMultipartForm(counterCodesBodyBytes + 64<<10); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
