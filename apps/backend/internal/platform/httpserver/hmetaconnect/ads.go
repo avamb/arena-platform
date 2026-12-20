@@ -7,9 +7,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
-	"github.com/google/uuid"
 )
 
 // HandleAds reads the selected ad account live with the connection token

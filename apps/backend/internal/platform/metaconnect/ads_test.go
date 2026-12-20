@@ -279,7 +279,7 @@ func TestAdObjects_TruncatesAtLimit(t *testing.T) {
 		sb.WriteString(`{"id":"c` + itoa(i) + `","name":"n"}`)
 	}
 	sb.WriteString(`]}`)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(sb.String())) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(sb.String())) }))
 	defer srv.Close()
 	c := NewClient(srv.URL, "v25.0", "a", "s", srv.Client())
 	got, trunc, err := c.AdObjects(context.Background(), "tok", "act_1", "campaigns", 3)
