@@ -319,13 +319,12 @@ type counts struct {
 const nSteps = 9 // len(salesfunnel.Steps); a test keeps the two equal
 
 var (
-	iView       = stepIndex(salesfunnel.StepView)
-	iSeats      = stepIndex(salesfunnel.StepSeatsChosen)
-	iCheckout   = stepIndex(salesfunnel.StepCheckoutStart)
-	iTerms      = stepIndex(salesfunnel.StepAcceptTerms)
-	iPayOpen    = stepIndex(salesfunnel.StepPaymentOpen)
-	iPaymentInf = stepIndex(salesfunnel.StepAddPaymentInfo)
-	iPaid       = stepIndex(salesfunnel.StepPaid)
+	iView     = stepIndex(salesfunnel.StepView)
+	iSeats    = stepIndex(salesfunnel.StepSeatsChosen)
+	iCheckout = stepIndex(salesfunnel.StepCheckoutStart)
+	iTerms    = stepIndex(salesfunnel.StepAcceptTerms)
+	iPayOpen  = stepIndex(salesfunnel.StepPaymentOpen)
+	iPaid     = stepIndex(salesfunnel.StepPaid)
 )
 
 func stepIndex(step string) int {

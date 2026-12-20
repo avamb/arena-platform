@@ -380,9 +380,10 @@ func TestSalesFunnel_PaidWidgetPurchaseShowsAllSixSteps(t *testing.T) {
 		t.Fatalf("funnel read = %d: %s", code, raw)
 	}
 	got := decodeFunnel(t, raw)
-	want := map[string]int64{"view": 2, "session_open": 1, "seats_chosen": 1, "checkout_start": 2, "payment_open": 2, "paid": 1}
-	if len(got.Steps) != 6 {
-		t.Fatalf("steps = %d; want six: %s", len(got.Steps), raw)
+	want := map[string]int64{"view": 2, "session_open": 1, "seats_chosen": 1, "checkout_start": 2, "payment_open": 2, "paid": 1,
+		"tickets_click": 0, "accept_terms": 2, "add_payment_info": 0}
+	if len(got.Steps) != 9 {
+		t.Fatalf("steps = %d; want nine: %s", len(got.Steps), raw)
 	}
 	for name, w := range want {
 		if g := stepCount(t, got.Steps, name); g != w {

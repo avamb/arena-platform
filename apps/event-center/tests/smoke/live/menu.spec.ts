@@ -59,7 +59,7 @@ function expectedGroups(perms: string[]): [string, string[]][] {
   const can = (p: string) => perms.includes(p);
   const groups: [string, string[]][] = [
     ["new", can("import.bil24_session") ? ["nav-new-event"] : []],
-    ["events", ["menu-events", "nav-summary", ...(can("event.read") ? ["nav-series"] : [])]],
+    ["events", ["menu-events", "nav-summary", ...(can("event.read") ? ["nav-series"] : []), ...(can("report.read") ? ["nav-org-funnel"] : [])]],
     ["orders", [...(can("order.read") ? ["menu-orders"] : []), ...(can("refund.read") ? ["menu-refunds"] : [])]],
     [
       "promotion",
@@ -96,6 +96,7 @@ const TARGET: Record<string, RegExp> = {
   "nav-new-event": /\/events\/new$/,
   "menu-events": /\/events$/,
   "nav-summary": /\/summary$/,
+  "nav-org-funnel": /\/funnel$/,
   "nav-series": /\/series$/,
   "menu-orders": /\/orders$/,
   "menu-refunds": /\/refunds$/,
