@@ -17,7 +17,7 @@ func hashOf(s string) string {
 }
 
 func newFailServer() *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(400)
 		_, _ = w.Write([]byte(`{"error":{"code":100,"message":"bad"}}`))
 	}))
