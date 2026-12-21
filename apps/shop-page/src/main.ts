@@ -60,6 +60,7 @@ import {
 import { captchaToken, mountCaptcha, resetCaptcha, unmountCaptcha } from './lib/captcha';
 import { countdownLabel } from './lib/countdown';
 import { checkoutErrorMessage, isNotFound, isTransient } from './lib/errors';
+import { captureAttribution, readAttribution } from './lib/attribution';
 import { capturePromo, forgetPromo, previewDiscountPct, referralDiscountMinor, storedPromo, type ReferralShare } from './lib/referral';
 import { MSG, REF, SUB, T } from './lib/i18n';
 import { isShopHost } from './lib/links';
@@ -1315,6 +1316,8 @@ async function submitCheckout(form: HTMLFormElement): Promise<void> {
       captcha || undefined,
     );
     req.expected_subtotal_minor = subtotalMinor(lines);
+    const attribution = readAttribution();
+    if (attribution) req.attribution = attribution;
     const created = await createCheckout(s.org, req);
     // A Turnstile token is good for one request.
     resetCaptcha();
@@ -1472,6 +1475,7 @@ async function boot(): Promise<void> {
     state = { org, base: loc.base, shop, cart: withTitles(cart.items, shop.products) };
     // A friend's link carries `?promo=CODE`: remember it for the checkout of this tab.
     capturePromo(org, location.search);
+    captureAttribution(location.search);
     saveCart(org, state.cart);
     cartNotices.push(...cart.notes);
     initPixel(EINAT_THEME.metaPixelId, location.hostname, EINAT_THEME.domains);
