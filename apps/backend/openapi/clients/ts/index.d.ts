@@ -47540,6 +47540,16 @@ export interface components {
             captcha_token?: string;
             /** @description A friend's personal code of the shop's "Refer a friend" programme, or a one-time promo code of a batch the shop generated (any letter case, spaces and dashes ignored in a one-time code, up to 64 characters). One code per order. The discount is the code's percent of the goods total, never of the delivery fee. Refused with 422 `promo.not_applicable`, `promo.own_referral_code`, `promo.not_active`, `promo.exhausted`, `promo.used` (a one-time code already paid an order) or `promo.in_use` (an order waiting for its payment holds it); too many refused codes from one address answer 429 `promo.too_many_attempts`. Leave it out for no code. */
             promo_code?: string;
+            /**
+             * @description The utm labels and ad ids of the visit that brought the buyer
+             *     (spec 43), optional. The server cleans it like the ticket
+             *     checkout and stores it with the order. The shop ignores `ref`:
+             *     a shop order is not attributed to a sales link. Unknown keys are
+             *     dropped. An empty, invalid or too old object is not an error:
+             *     the order is created without attribution, because a purchase
+             *     must never fail over a label.
+             */
+            attribution?: components["schemas"]["CheckoutAttribution"];
         };
         /** @description A selected product or priced variant in a sale. */
         ShopSaleItem: {

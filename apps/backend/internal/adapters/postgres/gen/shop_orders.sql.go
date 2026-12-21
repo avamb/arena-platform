@@ -147,6 +147,9 @@ type InsertShopOrderParams struct {
 	TicketOrderID   *uuid.UUID
 	PickupSessionID *uuid.UUID
 	Origin          string
+	// Attribution is the cleaned attribution object of the storefront
+	// (migration 0263); nil or empty stores '{}'.
+	Attribution json.RawMessage
 }
 
 const lockShopBuyer = `-- name: LockShopBuyer :exec
@@ -245,9 +248,9 @@ INSERT INTO shop_orders (org_id, order_token, status, buyer_name, buyer_email, b
                          ship_address1, ship_address2, ship_city, ship_postal, ship_country,
                          delivery_kind, delivery_note, currency, subtotal, discount, shipping_fee, total,
                          buyer_locale, source, external_ref, expires_at, customer_id, buyer_ip_hash, promo_code_id,
-                         ticket_order_id, pickup_session_id, origin)
+                         ticket_order_id, pickup_session_id, origin, attribution)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-        $27, $28, COALESCE(NULLIF($29, ''), 'shop'))
+        $27, $28, COALESCE(NULLIF($29, ''), 'shop'), $30::jsonb)
 RETURNING ` + shopOrderColumns
 
 // InsertShopOrder creates an order; its number comes from
@@ -262,11 +265,27 @@ func (q *Queries) InsertShopOrder(ctx context.Context, p InsertShopOrderParams) 
 	if p.DeliveryKind == "" {
 		p.DeliveryKind = "shipping"
 	}
+	attribution := "{}"
+	if len(p.Attribution) > 0 {
+		attribution = string(p.Attribution)
+	}
 	return scanShopOrderRow(q.db.QueryRow(ctx, insertShopOrder, p.OrgID, p.OrderToken, p.Status, p.BuyerName,
 		p.BuyerEmail, p.BuyerPhone, p.ShipName, p.ShipAddress1, p.ShipAddress2, p.ShipCity, p.ShipPostal,
 		p.ShipCountry, p.DeliveryKind, p.DeliveryNote, p.Currency, p.Subtotal, p.Discount, p.ShippingFee,
 		p.Total, p.BuyerLocale, p.Source, p.ExternalRef, p.ExpiresAt, p.CustomerID, p.BuyerIPHash, p.PromoCodeID,
-		p.TicketOrderID, p.PickupSessionID, p.Origin))
+		p.TicketOrderID, p.PickupSessionID, p.Origin, attribution))
+}
+
+const getShopOrderAttribution = `-- name: GetShopOrderAttribution :one
+SELECT attribution FROM shop_orders WHERE id = $1 AND org_id = $2`
+
+// GetShopOrderAttribution reads the stored attribution object of an order
+// ('{}' when it has none). It is not part of ShopOrderRow on purpose: the
+// shared scanner feeds many queries and nothing else reads the column yet.
+func (q *Queries) GetShopOrderAttribution(ctx context.Context, id, orgID uuid.UUID) (json.RawMessage, error) {
+	var b []byte
+	err := q.db.QueryRow(ctx, getShopOrderAttribution, id, orgID).Scan(&b)
+	return json.RawMessage(b), err
 }
 
 // ShopOrderItemRow is one line of an order.

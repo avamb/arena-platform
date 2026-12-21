@@ -2,6 +2,7 @@ package hshop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -264,6 +265,10 @@ type checkoutBody struct {
 	// programme (optional; refused 422 promo.* when it does not apply).
 	PromoCode             string `json:"promo_code"`
 	ExpectedSubtotalMinor *int64 `json:"expected_subtotal_minor"`
+	// Attribution is the utm labels and ad ids of the buyer's visit
+	// (optional). Kept raw: any JSON value is accepted here and cleaned by
+	// shop.CleanAttribution, so a broken object never refuses the checkout.
+	Attribution json.RawMessage `json:"attribution"`
 }
 
 func checkoutShopKey(slug string) string {
@@ -324,6 +329,7 @@ func (h *Handler) HandlePublicCheckout(w http.ResponseWriter, r *http.Request) {
 		ChannelID:             channelID,
 		// The live-unpaid cap per address is counted in the database on this.
 		ClientKeyHash: h.clientKeyHash(r),
+		Attribution:   b.Attribution,
 	}
 	for _, it := range b.Items {
 		in.Items = append(in.Items, shop.CheckoutItem{VariantID: it.VariantID, Qty: it.Qty})
