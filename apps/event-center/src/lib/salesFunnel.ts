@@ -212,6 +212,26 @@ export interface SourceRow {
   readonly campaignName: string | null;
   readonly counts: Readonly<Record<string, number>>;
   readonly direct: boolean;
+  /** "ad", "meta_unlabeled" or "other". */
+  readonly trafficKind: "ad" | "meta_unlabeled" | "other";
+}
+
+/** The source as the screen shows it; the stored value is not changed. */
+export function sourceDisplayName(source: string): string {
+  switch (source.trim().toLowerCase()) {
+    case "fb":
+    case "facebook":
+      return "Facebook";
+    case "ig":
+    case "instagram":
+      return "Instagram";
+    case "msg":
+      return "Messenger";
+    case "an":
+      return "Audience Network";
+    default:
+      return source;
+  }
 }
 
 /** The sources table: the API's order (biggest first), the no-utm pair last. */
@@ -225,6 +245,9 @@ export function sourceRows(sources: readonly SalesFunnelSource[]): SourceRow[] {
       FUNNEL_STEPS.map((n) => [n, stepCount(s.steps, n)]),
     ),
     direct: s.utm_source === "" && s.utm_campaign === "",
+    trafficKind: (s.traffic_kind === "ad" || s.traffic_kind === "meta_unlabeled"
+      ? s.traffic_kind
+      : "other") as SourceRow["trafficKind"],
   }));
   return [...rows.filter((r) => !r.direct), ...rows.filter((r) => r.direct)];
 }

@@ -30026,10 +30026,30 @@ export interface components {
             utm_campaign: string;
             /** @description The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then. */
             utm_campaign_name?: string | null;
+            /** @description How the visit got here: `ad` (a Meta source with a numeric campaign id), `meta_unlabeled` (a Meta source with no campaign, such as a fbclid fallback link) or `other`. */
+            traffic_kind: string;
             /** @description The six steps, in funnel order. */
             steps: components["schemas"]["SalesFunnelStep"][];
             /** @description The total of the paid orders of this source minus their succeeded refunds, per currency. A currency whose net is 0 is left out. */
             revenue: components["schemas"]["SalesFunnelMoney"][];
+        };
+        /** @description The views of the sources summed by `traffic_kind`. */
+        SalesFunnelTrafficSummary: {
+            /**
+             * Format: int64
+             * @description Views of the sources of kind `ad`.
+             */
+            ad_views: number;
+            /**
+             * Format: int64
+             * @description Views of the sources of kind `other`.
+             */
+            other_views: number;
+            /**
+             * Format: int64
+             * @description Views of the sources of kind `meta_unlabeled`.
+             */
+            meta_unlabeled_views: number;
         };
         /** @description What the orders that came through one tracked sales link did (spec 43). */
         SalesFunnelSalesLink: {
@@ -30104,6 +30124,8 @@ export interface components {
             revenue: components["schemas"]["SalesFunnelMoney"][];
             /** @description The funnel by utm pair, the biggest first, at most 50. */
             sources: components["schemas"]["SalesFunnelSource"][];
+            /** @description The views of the first step summed by traffic kind of the sources. */
+            traffic_summary: components["schemas"]["SalesFunnelTrafficSummary"];
             /** @description The orders by tracked sales link, the most paid first. */
             sales_links: components["schemas"]["SalesFunnelSalesLink"][];
             /** @description The sites on the Bil24 gateway protocol; null when the event has no cart or order from them in the window. */
