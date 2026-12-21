@@ -30024,6 +30024,8 @@ export interface components {
             utm_source: string;
             /** @description The cleaned `utm_campaign`, empty when none. */
             utm_campaign: string;
+            /** @description The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then. */
+            utm_campaign_name?: string | null;
             /** @description The six steps, in funnel order. */
             steps: components["schemas"]["SalesFunnelStep"][];
             /** @description The total of the paid orders of this source minus their succeeded refunds, per currency. A currency whose net is 0 is left out. */
@@ -94972,6 +94974,8 @@ export interface operations {
                 from?: string;
                 /** @description Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today. */
                 to?: string;
+                /** @description Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known. */
+                refresh_names?: string;
             };
             header?: never;
             path: {
@@ -95038,6 +95042,8 @@ export interface operations {
                 to?: string;
                 /** @description Limit the answer to one session of the event. */
                 session_id?: string;
+                /** @description Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known. */
+                refresh_names?: string;
             };
             header?: never;
             path: {

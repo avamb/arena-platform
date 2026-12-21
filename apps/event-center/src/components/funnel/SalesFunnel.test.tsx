@@ -89,7 +89,8 @@ function funnel(over: Partial<SalesFunnelResponse> = {}): SalesFunnelResponse {
       },
       {
         utm_source: "ig",
-        utm_campaign: "spring",
+        utm_campaign: "120210000000001",
+        utm_campaign_name: "Spring sale",
         steps: [step("view", 80), step("paid", 6)],
         revenue: [{ currency: "EUR", amount_minor: 30000 }],
       },
@@ -216,6 +217,35 @@ describe("the sales funnel block", () => {
     expect(byId(el, "funnel-link").textContent).toContain("Window poster");
   });
 
+  it("shows the campaign name with the raw id as a tooltip", async () => {
+    vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
+    const el = await mount();
+    const named = el.querySelector('[data-testid="funnel-source"] span[title]');
+    expect(named?.textContent).toBe("Spring sale");
+    expect(named?.getAttribute("title")).toBe("120210000000001");
+  });
+
+  it("offers to refresh names only while a numeric campaign has none, and asks again with refresh_names", async () => {
+    vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
+    const named = await mount();
+    expect(byId(named, "funnel-refresh-names")).toBeNull();
+    document.body.innerHTML = "";
+
+    const unnamed = funnel();
+    unnamed.sources[1] = { ...unnamed.sources[1], utm_campaign_name: null } as never;
+    vi.mocked(fetchEventFunnel).mockResolvedValueOnce(unnamed).mockResolvedValue(funnel());
+    const el = await mount();
+    const btn = byId(el, "funnel-refresh-names");
+    expect(btn?.textContent).toBe("Refresh names");
+    await act(async () => {
+      btn.click();
+      await sleep(30);
+    });
+    const last = vi.mocked(fetchEventFunnel).mock.calls.at(-1);
+    expect(last?.[2]).toMatchObject({ refreshNames: true });
+    expect(byId(el, "funnel-refresh-names")).toBeNull();
+  });
+
   it("keeps the sites with the plugin apart, starting at the chosen seats", async () => {
     vi.mocked(fetchEventFunnel).mockResolvedValue(
       funnel({
@@ -300,6 +330,7 @@ describe("the sales funnel block", () => {
       from: "",
       to: "",
       sessionId: SESSION,
+      refreshNames: false,
     });
     const first = el.querySelector(
       '[data-testid="funnel-main"] [data-testid="funnel-count"]',
@@ -504,7 +535,7 @@ describe("the sales funnel block", () => {
       } as Partial<SalesFunnelResponse>),
     );
     const el = await mount("en", false);
-    expect(fetchOrgFunnel).toHaveBeenLastCalledWith(ORG, { from: "", to: "" });
+    expect(fetchOrgFunnel).toHaveBeenLastCalledWith(ORG, { from: "", to: "", refreshNames: false });
     expect(fetchEventFunnel).not.toHaveBeenCalled();
     expect(byId(el, "funnel-session")).toBeNull();
     expect(byId(el, "funnel-main")).not.toBeNull();

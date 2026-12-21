@@ -13993,6 +13993,9 @@ components:
         utm_campaign:
           type: string
           description: The cleaned `utm_campaign`, empty when none.
+        utm_campaign_name:
+          type: [string, "null"]
+          description: The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
         steps:
           type: array
           description: The six steps, in funnel order.
@@ -81120,6 +81123,11 @@ paths:
           required: false
           description: Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today.
           schema: { type: string }
+        - name: refresh_names
+          in: query
+          required: false
+          description: Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known.
+          schema: { type: string }
       responses:
         "200":
           description: The funnel of the window.
@@ -81206,6 +81214,11 @@ paths:
           required: false
           description: Limit the answer to one session of the event.
           schema: { type: string, format: uuid }
+        - name: refresh_names
+          in: query
+          required: false
+          description: Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known.
+          schema: { type: string }
       responses:
         "200":
           description: The funnel of the window.

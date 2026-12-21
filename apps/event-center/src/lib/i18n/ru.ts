@@ -2088,6 +2088,7 @@ export const ru: Record<MessageKey, string> = {
   "funnel.suspect": "ещё {count} похожи на ботов",
   "funnel.revenue": "Оплачено",
   "funnel.sources": "Откуда пришли покупатели",
+  "funnel.refreshNames": "Обновить названия",
   "funnel.direct": "Без кампании",
   "funnel.col.source": "Источник",
   "funnel.col.campaign": "Кампания",

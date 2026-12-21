@@ -2088,6 +2088,7 @@ export const en = {
   "funnel.suspect": "{count} more look like bots",
   "funnel.revenue": "Paid",
   "funnel.sources": "Where buyers came from",
+  "funnel.refreshNames": "Refresh names",
   "funnel.direct": "Without a campaign",
   "funnel.col.source": "Source",
   "funnel.col.campaign": "Campaign",

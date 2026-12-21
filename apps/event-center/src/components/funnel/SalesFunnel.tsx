@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchEventFunnel, fetchOrgFunnel } from "@/lib/api/endpoints";
 import type { SalesFunnelMoney, SalesFunnelResponse } from "@/lib/api/types";
 import { formatDateTime, formatMoney, formatNumber } from "@/lib/format";
@@ -46,17 +46,31 @@ export function SalesFunnel({
 
   // The picker must not empty while the next window loads.
   const lastSessions = useRef<SalesFunnelResponse["sessions"]>([]);
+  const queryClient = useQueryClient();
+  const queryKey =
+    eventId === undefined
+      ? ["orgFunnel", orgId, from, to]
+      : ["eventFunnel", orgId, eventId, from, to, sessionId];
+  const load = (refreshNames: boolean) =>
+    eventId === undefined
+      ? fetchOrgFunnel(orgId, { from, to, refreshNames })
+      : fetchEventFunnel(orgId, eventId, { from, to, sessionId, refreshNames });
   const funnel = useQuery({
-    queryKey:
-      eventId === undefined
-        ? ["orgFunnel", orgId, from, to]
-        : ["eventFunnel", orgId, eventId, from, to, sessionId],
-    queryFn: () =>
-      eventId === undefined
-        ? fetchOrgFunnel(orgId, { from, to })
-        : fetchEventFunnel(orgId, eventId, { from, to, sessionId }),
+    queryKey,
+    queryFn: () => load(false),
     retry: false,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshNames = async () => {
+    setRefreshing(true);
+    try {
+      queryClient.setQueryData(queryKey, await load(true));
+    } catch {
+      // Best effort: the funnel on screen stays as it was.
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const n = (v: number) => formatNumber(v, locale);
   const stepLabel = (step: string) => {
@@ -270,6 +284,19 @@ export function SalesFunnel({
               {rows.length > 0 && (
                 <section aria-labelledby="funnel-sources-title">
                   <h2 id="funnel-sources-title">{t("funnel.sources")}</h2>
+                  {rows.some((r) => /^[0-9]+$/.test(r.campaign) && !r.campaignName) && (
+                    <p>
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="funnel-refresh-names"
+                        disabled={refreshing}
+                        onClick={() => void refreshNames()}
+                      >
+                        {t("funnel.refreshNames")}
+                      </button>
+                    </p>
+                  )}
                   <div className="table-wrap">
                     <table className="table">
                       <thead>
@@ -290,7 +317,11 @@ export function SalesFunnel({
                               {r.direct ? t("funnel.direct") : r.source}
                             </th>
                             <td data-label={t("funnel.col.campaign")}>
-                              {r.campaign}
+                              {r.campaignName ? (
+                                <span title={r.campaign}>{r.campaignName}</span>
+                              ) : (
+                                r.campaign
+                              )}
                             </td>
                             {columns.map((s) => (
                               <td key={s} data-label={stepLabel(s)}>

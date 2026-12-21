@@ -208,6 +208,8 @@ export interface SourceRow {
   /** Empty when the visit came without utm values. */
   readonly source: string;
   readonly campaign: string;
+  /** The Meta campaign name when the API knows one for the id, else null. */
+  readonly campaignName: string | null;
   readonly counts: Readonly<Record<string, number>>;
   readonly direct: boolean;
 }
@@ -218,6 +220,7 @@ export function sourceRows(sources: readonly SalesFunnelSource[]): SourceRow[] {
     key: `${s.utm_source}|${s.utm_campaign}`,
     source: s.utm_source,
     campaign: s.utm_campaign,
+    campaignName: s.utm_campaign_name ? s.utm_campaign_name : null,
     counts: Object.fromEntries(
       FUNNEL_STEPS.map((n) => [n, stepCount(s.steps, n)]),
     ),

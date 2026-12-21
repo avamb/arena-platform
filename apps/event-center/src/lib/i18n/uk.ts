@@ -2039,6 +2039,7 @@ export const uk: Record<MessageKey, string> = {
   "funnel.suspect": "Ще {count} схожі на ботів",
   "funnel.revenue": "Оплачено",
   "funnel.sources": "Звідки прийшли покупці",
+  "funnel.refreshNames": "Оновити назви",
   "funnel.direct": "Без кампанії",
   "funnel.col.source": "Джерело",
   "funnel.col.campaign": "Кампанія",

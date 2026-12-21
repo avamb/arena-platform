@@ -20369,6 +20369,9 @@ type SalesFunnelSource struct {
 	// UtmCampaign The cleaned `utm_campaign`, empty when none.
 	UtmCampaign string `json:"utm_campaign"`
 
+	// UtmCampaignName The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
+	UtmCampaignName *string `json:"utm_campaign_name"`
+
 	// UtmSource The cleaned `utm_source`, empty when none.
 	UtmSource string `json:"utm_source"`
 }
@@ -31240,6 +31243,9 @@ type GetV1OrganizationsOrgIdEventsEventIdFunnelParams struct {
 
 	// SessionId Limit the answer to one session of the event.
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
+
+	// RefreshNames Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known.
+	RefreshNames *string `form:"refresh_names,omitempty" json:"refresh_names,omitempty"`
 }
 
 // GetV1OrganizationsOrgIdEventsEventIdGuestListXlsxParams defines parameters for GetV1OrganizationsOrgIdEventsEventIdGuestListXlsx.
@@ -31449,6 +31455,9 @@ type GetV1OrganizationsOrgIdFunnelParams struct {
 
 	// To Last day (inclusive), `YYYY-MM-DD`, in UTC. Default today.
 	To *string `form:"to,omitempty" json:"to,omitempty"`
+
+	// RefreshNames Send `1` to read the Meta campaign names again now, even when the stored names are fresh. Names of numeric `utm_campaign` values are always read from Meta when missing or older than 24 hours (one call to the selected ad account, at most 5 seconds, best effort, nothing happens without an active Meta connection that allows ads_read). Forced refreshes are limited to one a minute per organization; the answer is the same funnel with whatever names are known.
+	RefreshNames *string `form:"refresh_names,omitempty" json:"refresh_names,omitempty"`
 }
 
 // ImportEventBundleParams defines parameters for ImportEventBundle.

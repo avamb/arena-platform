@@ -1,12 +1,18 @@
 package hsalesfunnel
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesfunnel"
@@ -247,5 +253,123 @@ func TestBuild_DeliveriesGroupedAndInFunnelOrder(t *testing.T) {
 	}
 	if out.Deliveries[1].Pending != 3 || out.Deliveries[5].Skipped != 2 {
 		t.Errorf("deliveries = %+v", out.Deliveries)
+	}
+}
+
+func TestIsDigits(t *testing.T) {
+	for in, want := range map[string]bool{"": false, "120210": true, "spring": false, "12a": false} {
+		if got := isDigits(in); got != want {
+			t.Errorf("isDigits(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestNameCampaigns_LookupErrorLeavesNamesNil(t *testing.T) {
+	// A nil-pool Queries fails the lookup; the sources must stay unnamed.
+	h := &Handler{queries: gen.New(failingDB{}), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	src := []Source{{UTMCampaign: "120210"}, {UTMCampaign: "spring"}}
+	h.nameCampaigns(context.Background(), uuid.New(), src, false)
+	for _, s := range src {
+		if s.UTMCampaignName != nil {
+			t.Errorf("name set despite a failed lookup: %v", *s.UTMCampaignName)
+		}
+	}
+}
+
+func TestNameCampaigns_NoDigitIDsMakesNoQuery(_ *testing.T) {
+	h := &Handler{queries: nil, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h.nameCampaigns(context.Background(), uuid.New(), []Source{{UTMCampaign: "spring"}, {}}, false)
+}
+
+// failingDB answers every statement with an error.
+type failingDB struct{}
+
+func (failingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("down")
+}
+func (failingDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("down")
+}
+func (failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return nil }
+
+type fakeStore struct {
+	names map[string]gen.MetaCampaignNameAged
+}
+
+func (f *fakeStore) ListMetaCampaignNamesAged(_ context.Context, _ uuid.UUID, _ []string) (map[string]gen.MetaCampaignNameAged, error) {
+	return f.names, nil
+}
+
+// fakeRefresher stores a name into the fake store when called.
+type fakeRefresher struct {
+	calls int
+	err   error
+	store *fakeStore
+}
+
+func (f *fakeRefresher) Refresh(context.Context, uuid.UUID) error {
+	f.calls++
+	if f.err != nil {
+		return f.err
+	}
+	f.store.names["120210"] = gen.MetaCampaignNameAged{Name: "Spring sale", UpdatedAt: time.Now()}
+	return nil
+}
+
+func newRefreshHandler(st *fakeStore, fr *fakeRefresher) *Handler {
+	h := &Handler{store: st, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), now: time.Now}
+	return h.WithCampaignNameRefresher(fr)
+}
+
+func TestNameCampaigns_MissingNameIsReadFromMeta(t *testing.T) {
+	st := &fakeStore{names: map[string]gen.MetaCampaignNameAged{}}
+	fr := &fakeRefresher{store: st}
+	h := newRefreshHandler(st, fr)
+	src := []Source{{UTMCampaign: "120210"}}
+	h.nameCampaigns(context.Background(), uuid.New(), src, false)
+	if fr.calls != 1 || src[0].UTMCampaignName == nil || *src[0].UTMCampaignName != "Spring sale" {
+		t.Fatalf("calls=%d name=%v", fr.calls, src[0].UTMCampaignName)
+	}
+}
+
+func TestNameCampaigns_FreshNameMakesNoCall_ForceDoes(t *testing.T) {
+	st := &fakeStore{names: map[string]gen.MetaCampaignNameAged{"120210": {Name: "Old", UpdatedAt: time.Now().Add(-time.Hour)}}}
+	fr := &fakeRefresher{store: st}
+	h := newRefreshHandler(st, fr)
+	org := uuid.New()
+	h.nameCampaigns(context.Background(), org, []Source{{UTMCampaign: "120210"}}, false)
+	if fr.calls != 0 {
+		t.Fatalf("fresh name called Meta %d times", fr.calls)
+	}
+	h.nameCampaigns(context.Background(), org, []Source{{UTMCampaign: "120210"}}, true)
+	if fr.calls != 1 {
+		t.Fatalf("forced refresh calls = %d", fr.calls)
+	}
+	// A second forced call within a minute is throttled.
+	h.nameCampaigns(context.Background(), org, []Source{{UTMCampaign: "120210"}}, true)
+	if fr.calls != 1 {
+		t.Fatalf("throttled refresh calls = %d", fr.calls)
+	}
+}
+
+func TestNameCampaigns_StaleNameIsRefreshed(t *testing.T) {
+	st := &fakeStore{names: map[string]gen.MetaCampaignNameAged{"120210": {Name: "Old", UpdatedAt: time.Now().Add(-25 * time.Hour)}}}
+	fr := &fakeRefresher{store: st}
+	h := newRefreshHandler(st, fr)
+	src := []Source{{UTMCampaign: "120210"}}
+	h.nameCampaigns(context.Background(), uuid.New(), src, false)
+	if fr.calls != 1 || *src[0].UTMCampaignName != "Spring sale" {
+		t.Fatalf("calls=%d", fr.calls)
+	}
+}
+
+func TestNameCampaigns_RefreshFailureLeavesIds(t *testing.T) {
+	st := &fakeStore{names: map[string]gen.MetaCampaignNameAged{}}
+	fr := &fakeRefresher{store: st, err: errors.New("graph down")}
+	h := newRefreshHandler(st, fr)
+	src := []Source{{UTMCampaign: "120210"}}
+	h.nameCampaigns(context.Background(), uuid.New(), src, false)
+	if fr.calls != 1 || src[0].UTMCampaignName != nil {
+		t.Fatalf("calls=%d name=%v", fr.calls, src[0].UTMCampaignName)
 	}
 }

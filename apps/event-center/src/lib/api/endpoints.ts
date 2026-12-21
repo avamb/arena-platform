@@ -1567,7 +1567,7 @@ export function fetchPageStats(orgId: string, eventId: string): Promise<PageStat
 export function fetchEventFunnel(
   orgId: string,
   eventId: string,
-  window: { from?: string; to?: string; sessionId?: string } = {},
+  window: { from?: string; to?: string; sessionId?: string; refreshNames?: boolean } = {},
 ): Promise<SalesFunnelResponse> {
   return call<SalesFunnelResponse>({
     route: API.eventFunnel,
@@ -1576,18 +1576,23 @@ export function fetchEventFunnel(
       from: window.from === "" ? undefined : window.from,
       to: window.to === "" ? undefined : window.to,
       session_id: window.sessionId === "" ? undefined : window.sessionId,
+      refresh_names: window.refreshNames === true ? "1" : undefined,
     },
   });
 }
 
 // The funnel of the whole organization: the same answer without an event or a session.
-export function fetchOrgFunnel(orgId: string, window: { from?: string; to?: string } = {}): Promise<SalesFunnelResponse> {
+export function fetchOrgFunnel(
+  orgId: string,
+  window: { from?: string; to?: string; refreshNames?: boolean } = {},
+): Promise<SalesFunnelResponse> {
   return call<SalesFunnelResponse>({
     route: API.orgFunnel,
     params: { org_id: orgId },
     query: {
       from: window.from === "" ? undefined : window.from,
       to: window.to === "" ? undefined : window.to,
+      refresh_names: window.refreshNames === true ? "1" : undefined,
     },
   });
 }
