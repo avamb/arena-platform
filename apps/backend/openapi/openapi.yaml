@@ -13981,7 +13981,7 @@ components:
 
     SalesFunnelSource:
       type: object
-      required: [utm_source, utm_campaign, steps, revenue]
+      required: [utm_source, utm_campaign, traffic_kind, steps, revenue]
       description: |
         The funnel of one source, the pair of `utm_source` and `utm_campaign`
         the visit carried. The server steps take the pair from the checkout's
@@ -13996,6 +13996,9 @@ components:
         utm_campaign_name:
           type: [string, "null"]
           description: The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
+        traffic_kind:
+          type: string
+          description: "How the visit got here: `ad` (a Meta source with a numeric campaign id), `meta_unlabeled` (a Meta source with no campaign, such as a fbclid fallback link) or `other`."
         steps:
           type: array
           description: The six steps, in funnel order.
@@ -14006,6 +14009,24 @@ components:
           description: The total of the paid orders of this source minus their succeeded refunds, per currency. A currency whose net is 0 is left out.
           items:
             $ref: "#/components/schemas/SalesFunnelMoney"
+
+    SalesFunnelTrafficSummary:
+      type: object
+      required: [ad_views, other_views, meta_unlabeled_views]
+      description: The views of the sources summed by `traffic_kind`.
+      properties:
+        ad_views:
+          type: integer
+          format: int64
+          description: Views of the sources of kind `ad`.
+        other_views:
+          type: integer
+          format: int64
+          description: Views of the sources of kind `other`.
+        meta_unlabeled_views:
+          type: integer
+          format: int64
+          description: Views of the sources of kind `meta_unlabeled`.
 
     SalesFunnelSalesLink:
       type: object
@@ -14059,7 +14080,7 @@ components:
 
     SalesFunnelResponse:
       type: object
-      required: [event_id, session_id, from, to, timezone, sessions, steps, revenue, sources, sales_links, gateway, deliveries]
+      required: [event_id, session_id, from, to, timezone, sessions, steps, revenue, sources, traffic_summary, sales_links, gateway, deliveries]
       description: |
         The sales funnel of an event, or of a whole organization, for a window
         of days: view, tickets_click, session_open, seats_chosen,
@@ -14111,6 +14132,10 @@ components:
           description: The funnel by utm pair, the biggest first, at most 50.
           items:
             $ref: "#/components/schemas/SalesFunnelSource"
+        traffic_summary:
+          description: The views of the first step summed by traffic kind of the sources.
+          allOf:
+            - $ref: "#/components/schemas/SalesFunnelTrafficSummary"
         sales_links:
           type: array
           description: The orders by tracked sales link, the most paid first.

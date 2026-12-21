@@ -91,6 +91,7 @@ function funnel(over: Partial<SalesFunnelResponse> = {}): SalesFunnelResponse {
         utm_source: "ig",
         utm_campaign: "120210000000001",
         utm_campaign_name: "Spring sale",
+        traffic_kind: "ad",
         steps: [step("view", 80), step("paid", 6)],
         revenue: [{ currency: "EUR", amount_minor: 30000 }],
       },
@@ -199,6 +200,24 @@ describe("the sales funnel block", () => {
     expect(byId(el, "funnel-revenue").textContent).toContain("540");
   });
 
+  it("marks ad rows, links them to the ads screen and sums the views", async () => {
+    vi.mocked(fetchEventFunnel).mockResolvedValue({
+      ...funnel(),
+      traffic_summary: { ad_views: 80, meta_unlabeled_views: 0, other_views: 120 },
+    });
+    const el = await mount();
+    expect(byId(el, "funnel-traffic-summary").textContent).toBe(
+      "From ads: 80 · Meta unlabeled: 0 · Not from ads: 120",
+    );
+    const kinds = [...el.querySelectorAll('[data-testid="funnel-traffic-kind"]')].map(
+      (k) => k.getAttribute("data-kind"),
+    );
+    expect(kinds).toEqual(["ad", "other"]);
+    expect(byId(el, "funnel-ads-link").getAttribute("href")).toBe(
+      `/o/${ORG}/ads/overview`,
+    );
+  });
+
   it("says the counts are a guide, not proof", async () => {
     vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
     const el = await mount();
@@ -213,7 +232,7 @@ describe("the sales funnel block", () => {
     const rows = [...el.querySelectorAll('[data-testid="funnel-source"]')].map(
       (r) => r.querySelector("th")?.textContent,
     );
-    expect(rows).toEqual(["ig", "Without a campaign"]);
+    expect(rows).toEqual(["Instagram Ad", "Without a campaign Not an ad"]);
     expect(byId(el, "funnel-link").textContent).toContain("Window poster");
   });
 

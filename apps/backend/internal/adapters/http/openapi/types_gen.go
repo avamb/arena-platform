@@ -20318,6 +20318,9 @@ type SalesFunnelResponse struct {
 
 	// To Last day of the window (inclusive), `YYYY-MM-DD`.
 	To string `json:"to"`
+
+	// TrafficSummary The views of the first step summed by traffic kind of the sources.
+	TrafficSummary SalesFunnelTrafficSummary `json:"traffic_summary"`
 }
 
 // SalesFunnelSalesLink What the orders that came through one tracked sales link did (spec 43).
@@ -20366,6 +20369,9 @@ type SalesFunnelSource struct {
 	// Steps The six steps, in funnel order.
 	Steps []SalesFunnelStep `json:"steps"`
 
+	// TrafficKind How the visit got here: `ad` (a Meta source with a numeric campaign id), `meta_unlabeled` (a Meta source with no campaign, such as a fbclid fallback link) or `other`.
+	TrafficKind string `json:"traffic_kind"`
+
 	// UtmCampaign The cleaned `utm_campaign`, empty when none.
 	UtmCampaign string `json:"utm_campaign"`
 
@@ -20399,6 +20405,18 @@ type SalesFunnelStep struct {
 
 	// SuspectCount Hits of the beacon counted apart because the browser looked like a bot. Always 0 for the steps counted from the orders.
 	SuspectCount int64 `json:"suspect_count"`
+}
+
+// SalesFunnelTrafficSummary The views of the sources summed by `traffic_kind`.
+type SalesFunnelTrafficSummary struct {
+	// AdViews Views of the sources of kind `ad`.
+	AdViews int64 `json:"ad_views"`
+
+	// MetaUnlabeledViews Views of the sources of kind `meta_unlabeled`.
+	MetaUnlabeledViews int64 `json:"meta_unlabeled_views"`
+
+	// OtherViews Views of the sources of kind `other`.
+	OtherViews int64 `json:"other_views"`
 }
 
 // SalesLink A tracked sales link (spec 43).

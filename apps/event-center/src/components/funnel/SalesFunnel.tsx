@@ -11,6 +11,7 @@ import {
   isEmptyFunnel,
   lastDays,
   sourceColumns,
+  sourceDisplayName,
   sourceRows,
   visibleFunnel,
   type DeliveryCounts,
@@ -297,6 +298,13 @@ export function SalesFunnel({
                       </button>
                     </p>
                   )}
+                  <p className="card-meta" data-testid="funnel-traffic-summary">
+                    {t("funnel.traffic.summary", {
+                      ad: n(data.traffic_summary?.ad_views ?? 0),
+                      meta: n(data.traffic_summary?.meta_unlabeled_views ?? 0),
+                      other: n(data.traffic_summary?.other_views ?? 0),
+                    })}
+                  </p>
                   <div className="table-wrap">
                     <table className="table">
                       <thead>
@@ -314,13 +322,42 @@ export function SalesFunnel({
                         {rows.map((r) => (
                           <tr key={r.key} data-testid="funnel-source">
                             <th scope="row" data-label={t("funnel.col.source")}>
-                              {r.direct ? t("funnel.direct") : r.source}
+                              {r.direct ? t("funnel.direct") : sourceDisplayName(r.source)}{" "}
+                              <span
+                                className="badge"
+                                data-testid="funnel-traffic-kind"
+                                data-kind={r.trafficKind}
+                                title={
+                                  r.trafficKind === "meta_unlabeled"
+                                    ? t("funnel.traffic.metaUnlabeledHint")
+                                    : undefined
+                                }
+                              >
+                                {t(
+                                  r.trafficKind === "ad"
+                                    ? "funnel.traffic.ad"
+                                    : r.trafficKind === "meta_unlabeled"
+                                      ? "funnel.traffic.metaUnlabeled"
+                                      : "funnel.traffic.other",
+                                )}
+                              </span>
                             </th>
                             <td data-label={t("funnel.col.campaign")}>
                               {r.campaignName ? (
                                 <span title={r.campaign}>{r.campaignName}</span>
                               ) : (
                                 r.campaign
+                              )}
+                              {r.trafficKind === "ad" && (
+                                <>
+                                  {" "}
+                                  <a
+                                    href={`/o/${orgId}/ads/overview`}
+                                    data-testid="funnel-ads-link"
+                                  >
+                                    {t("funnel.traffic.adsLink")}
+                                  </a>
+                                </>
                               )}
                             </td>
                             {columns.map((s) => (
