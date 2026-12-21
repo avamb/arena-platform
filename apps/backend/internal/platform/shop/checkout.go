@@ -2,6 +2,7 @@ package shop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -75,6 +76,10 @@ type CheckoutInput struct {
 	// address or an IPv6 /64 prefix), "" when unknown. It is stored on the
 	// order and caps the live unpaid orders per address (MaxPendingPerClient).
 	ClientKeyHash string
+	// Attribution is the raw attribution object the storefront sent (utm
+	// labels and ad ids of the visit), nil for none. It is cleaned by
+	// CleanAttribution and never refuses the order.
+	Attribution json.RawMessage
 	// Now is the clock (tests); zero means time.Now().
 	Now   time.Time
 	topUp *ticketTopUp
@@ -526,6 +531,7 @@ func (s *Service) placeOrderTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, i
 			Subtotal: subtotal, Discount: discount, ShippingFee: shippingFee, Total: total,
 			BuyerLocale: locale, ExpiresAt: &expires, CustomerID: customerID, BuyerIPHash: ipHash,
 			PromoCodeID: promoID, Origin: origin, TicketOrderID: ticketOrderID, PickupSessionID: pickupSessionID,
+			Attribution: CleanAttribution(in.Attribution, now),
 		})
 		if err != nil {
 			return err

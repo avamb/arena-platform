@@ -23,6 +23,7 @@
  */
 
 import { cleanPct, type ReferralShare } from './referral';
+import type { Attribution } from './attribution';
 
 export const API_BASE: string = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 
@@ -184,6 +185,8 @@ export interface CheckoutRequest {
   captcha_token?: string;
   /** A friend's personal code; the server refuses one that does not apply (422 promo.*). */
   promo_code?: string;
+  /** Ad labels of the landing address; omitted when there are none. */
+  attribution?: Attribution;
 }
 
 export interface CheckoutCreated {

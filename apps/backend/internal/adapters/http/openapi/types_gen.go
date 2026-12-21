@@ -24179,6 +24179,15 @@ type ShopCheckoutRequest struct {
 	// AgeConfirmed The buyer confirmed the shop's minimum age; required when the shop has an age gate.
 	AgeConfirmed *bool `json:"age_confirmed,omitempty"`
 
+	// Attribution The utm labels and ad ids of the visit that brought the buyer
+	// (spec 43), optional. The server cleans it like the ticket
+	// checkout and stores it with the order. The shop ignores `ref`:
+	// a shop order is not attributed to a sales link. Unknown keys are
+	// dropped. An empty, invalid or too old object is not an error:
+	// the order is created without attribution, because a purchase
+	// must never fail over a label.
+	Attribution *CheckoutAttribution `json:"attribution,omitempty"`
+
 	// Buyer Who pays.
 	Buyer ShopBuyer `json:"buyer"`
 
