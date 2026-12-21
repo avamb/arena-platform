@@ -35,6 +35,10 @@ type Touch struct {
 	UTMCampaign string    // utm_campaign
 	UTMContent  string    // utm_content
 	UTMTerm     string    // utm_term
+	Placement   string    // placement, the ad placement (Meta {{placement}})
+	CampaignID  string    // campaign_id, the ad platform's campaign id
+	AdsetID     string    // adset_id
+	AdID        string    // ad_id
 	LandedAt    time.Time // when the buyer arrived, UTC, whole seconds
 }
 
@@ -61,6 +65,10 @@ type wireTouch struct {
 	UTMCampaign string     `json:"utm_campaign,omitempty"`
 	UTMContent  string     `json:"utm_content,omitempty"`
 	UTMTerm     string     `json:"utm_term,omitempty"`
+	Placement   string     `json:"placement,omitempty"`
+	CampaignID  string     `json:"campaign_id,omitempty"`
+	AdsetID     string     `json:"adset_id,omitempty"`
+	AdID        string     `json:"ad_id,omitempty"`
 	LandedAt    *time.Time `json:"landed_at,omitempty"`
 }
 
@@ -88,6 +96,7 @@ func (t Touch) wire() wireTouch {
 	return wireTouch{
 		Ref: t.Ref, UTMSource: t.UTMSource, UTMMedium: t.UTMMedium,
 		UTMCampaign: t.UTMCampaign, UTMContent: t.UTMContent, UTMTerm: t.UTMTerm,
+		Placement: t.Placement, CampaignID: t.CampaignID, AdsetID: t.AdsetID, AdID: t.AdID,
 		LandedAt: timePtr(t.LandedAt),
 	}
 }
@@ -124,6 +133,7 @@ func (a *Attribution) UnmarshalJSON(b []byte) error {
 	*a = Attribution{Touch: Touch{
 		Ref: w.Ref, UTMSource: w.UTMSource, UTMMedium: w.UTMMedium,
 		UTMCampaign: w.UTMCampaign, UTMContent: w.UTMContent, UTMTerm: w.UTMTerm,
+		Placement: w.Placement, CampaignID: w.CampaignID, AdsetID: w.AdsetID, AdID: w.AdID,
 	}}
 	if w.LandedAt != nil {
 		a.LandedAt = *w.LandedAt
@@ -142,7 +152,8 @@ func (a *Attribution) UnmarshalJSON(b []byte) error {
 // no first touch.
 func (a Attribution) IsZero() bool {
 	return a.Ref == "" && a.UTMSource == "" && a.UTMMedium == "" &&
-		a.UTMCampaign == "" && a.UTMContent == "" && a.UTMTerm == "" && a.First == nil
+		a.UTMCampaign == "" && a.UTMContent == "" && a.UTMTerm == "" &&
+		a.Placement == "" && a.CampaignID == "" && a.AdsetID == "" && a.AdID == "" && a.First == nil
 }
 
 // JSON returns the compact stored form: "{}" for a zero value, which is what
@@ -202,6 +213,7 @@ func MergeTouch(prev, next Attribution) Attribution {
 // Rules (spec 43 section 3):
 //   - the input must be a JSON object. Unknown keys are ignored and a value of
 //     the wrong type is treated as absent;
+//   - placement, campaign_id, adset_id and ad_id are cleaned like a utm value;
 //   - every utm value goes through pagestats.CleanUTM (at most 64 characters
 //     from [A-Za-z0-9._~-]; a value with any other character is dropped
 //     whole);
@@ -254,6 +266,10 @@ func cleanTouch(m map[string]json.RawMessage, now time.Time, windowed bool) (Tou
 		UTMCampaign: pagestats.CleanUTM(str(m["utm_campaign"])),
 		UTMContent:  pagestats.CleanUTM(str(m["utm_content"])),
 		UTMTerm:     pagestats.CleanUTM(str(m["utm_term"])),
+		Placement:   pagestats.CleanUTM(str(m["placement"])),
+		CampaignID:  pagestats.CleanUTM(str(m["campaign_id"])),
+		AdsetID:     pagestats.CleanUTM(str(m["adset_id"])),
+		AdID:        pagestats.CleanUTM(str(m["ad_id"])),
 	}
 	if ref, ok := NormalizeRef(str(m["ref"])); ok {
 		t.Ref = ref

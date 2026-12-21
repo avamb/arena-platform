@@ -36627,7 +36627,7 @@ export interface components {
         };
         /**
          * @description Where the buyer came from (spec 43): the last touch, optionally with
-         *     the first one. Every utm value is at most 64 characters from
+         *     the first one. Every utm value, and placement, campaign_id, adset_id and ad_id, is at most 64 characters from
          *     A-Z a-z 0-9 . _ ~ - (a value with any other character is dropped). A
          *     touch older than 7 days or more than 5 minutes ahead of the server
          *     clock is dropped whole. A touch with no ref, utm_source or utm_campaign is ignored.
@@ -36645,6 +36645,14 @@ export interface components {
             utm_content?: string;
             /** @description utm_term of the visit. */
             utm_term?: string;
+            /** @description Ad placement of the visit (for example Facebook_Feed), cleaned like a utm value. */
+            placement?: string;
+            /** @description Ad platform campaign id of the visit, cleaned like a utm value. */
+            campaign_id?: string;
+            /** @description Ad platform ad set id of the visit, cleaned like a utm value. */
+            adset_id?: string;
+            /** @description Ad platform ad id of the visit, cleaned like a utm value. */
+            ad_id?: string;
             /**
              * Format: date-time
              * @description When the buyer arrived, RFC 3339. Absent means now.

@@ -333,3 +333,37 @@ func TestJSONRoundTrip(t *testing.T) {
 		t.Errorf("re-clean changed the object:\n%s\n%s", cleaned.JSON(), b)
 	}
 }
+
+func TestCleanAdFields(t *testing.T) {
+	raw := `{"utm_source":"facebook","placement":"Instagram_Reels","campaign_id":"120210001","adset_id":"120210002","ad_id":"120210003","bogus":"x"}`
+	a, ok := Clean([]byte(raw), testNow)
+	if !ok {
+		t.Fatal("expected ok")
+	}
+	if a.Placement != "Instagram_Reels" || a.CampaignID != "120210001" || a.AdsetID != "120210002" || a.AdID != "120210003" {
+		t.Fatalf("ad fields not kept: %+v", a.Touch)
+	}
+	var back map[string]any
+	if err := json.Unmarshal(a.JSON(), &back); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"placement", "campaign_id", "adset_id", "ad_id"} {
+		if back[k] == nil {
+			t.Errorf("%s missing from stored JSON", k)
+		}
+	}
+	if _, has := back["bogus"]; has {
+		t.Error("unknown key stored")
+	}
+	var rt Attribution
+	if err := json.Unmarshal(a.JSON(), &rt); err != nil || rt.AdID != "120210003" {
+		t.Fatalf("round trip: %v %+v", err, rt)
+	}
+	b, _ := Clean([]byte(`{"utm_source":"x","placement":"bad value!","ad_id":""}`), testNow)
+	if b.Placement != "" || b.AdID != "" {
+		t.Fatalf("dirty/empty kept: %+v", b.Touch)
+	}
+	if strings.Contains(string(b.JSON()), "placement") {
+		t.Error("empty placement written")
+	}
+}
