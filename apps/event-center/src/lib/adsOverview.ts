@@ -157,3 +157,62 @@ export function composeSummaryText(summary: MetaAdsSummary, t: T, money: MoneyFo
   }
   return lines.join("\n");
 }
+
+/** The status filter of the campaign table: running, not running, everything. */
+export type StatusFilter = "running" | "not_running" | "all";
+export const STATUS_FILTERS: readonly StatusFilter[] = ["running", "not_running", "all"];
+export const DEFAULT_STATUS_FILTER: StatusFilter = "running";
+export const STATUS_FILTER_STORAGE_KEY = "arena.ec.adsov.statusFilter";
+
+export function isStatusFilter(v: unknown): v is StatusFilter {
+  return v === "running" || v === "not_running" || v === "all";
+}
+
+export function loadStatusFilter(): StatusFilter {
+  try {
+    const raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(STATUS_FILTER_STORAGE_KEY);
+    return isStatusFilter(raw) ? raw : DEFAULT_STATUS_FILTER;
+  } catch {
+    return DEFAULT_STATUS_FILTER;
+  }
+}
+
+export function saveStatusFilter(f: StatusFilter): void {
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(STATUS_FILTER_STORAGE_KEY, f);
+  } catch {
+    /* the choice just is not remembered */
+  }
+}
+
+const matches = (status: string, f: StatusFilter): boolean => (f === "running" ? status === "running" : f === "not_running" ? status !== "running" : true);
+
+/**
+ * Campaigns that belong to a filter, with only the matching ad sets and ads inside.
+ * A campaign belongs when it matches itself or any of its ad sets or ads does; an ad set belongs when it matches or one of its ads does.
+ */
+export function filterCampaigns(campaigns: readonly MetaAdsCampaign[], f: StatusFilter): MetaAdsCampaign[] {
+  if (f === "all") return [...campaigns];
+  const out: MetaAdsCampaign[] = [];
+  for (const c of campaigns) {
+    const adsets = c.adsets
+      .map((s) => ({ ...s, ads: s.ads.filter((a) => matches(a.status, f)) }))
+      .filter((s) => matches(s.status, f) || s.ads.length > 0);
+    if (matches(c.status, f) || adsets.length > 0) out.push({ ...c, adsets });
+  }
+  return out;
+}
+
+export function statusFilterCounts(campaigns: readonly MetaAdsCampaign[]): Record<StatusFilter, number> {
+  return {
+    running: filterCampaigns(campaigns, "running").length,
+    not_running: filterCampaigns(campaigns, "not_running").length,
+    all: campaigns.length,
+  };
+}
+
+export const STATUS_FILTER_KEYS: Record<StatusFilter, MessageKey> = {
+  running: "adsov.filter.running",
+  not_running: "adsov.filter.notRunning",
+  all: "adsov.filter.all",
+};
