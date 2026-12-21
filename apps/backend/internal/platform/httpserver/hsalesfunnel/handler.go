@@ -42,6 +42,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,6 +61,44 @@ const maxSources = 50
 type Handler struct {
 	queries *gen.Queries
 	logger  *slog.Logger
+	// store reads stored campaign names; nil means queries (tests set it).
+	store campaignNameStore
+	// refresher reads campaign names from Meta; nil switches the refresh off.
+	refresher CampaignNameRefresher
+	now       func() time.Time
+
+	mu        sync.Mutex
+	lastForce map[uuid.UUID]time.Time // last refresh per organization, any cause
+}
+
+// CampaignNameRefresher reads the organization's campaign names from Meta and
+// stores them. It does nothing, silently, for an organization without a usable
+// Meta connection. An error is logged by the caller and never fails the route.
+type CampaignNameRefresher interface {
+	Refresh(ctx context.Context, orgID uuid.UUID) error
+}
+
+// campaignNameStore is the read of stored names the funnel needs.
+type campaignNameStore interface {
+	ListMetaCampaignNamesAged(ctx context.Context, orgID uuid.UUID, ids []string) (map[string]gen.MetaCampaignNameAged, error)
+}
+
+const (
+	// campaignNameMaxAge is how old a stored name may be before the funnel
+	// asks Meta again.
+	campaignNameMaxAge = 24 * time.Hour
+	// campaignRefreshMinGap is the least time between two refreshes of one
+	// organization, forced or not, so a missing or deleted campaign cannot
+	// make every funnel read call Meta.
+	campaignRefreshMinGap = 60 * time.Second
+	// campaignRefreshTimeout bounds the Meta read inside a funnel GET.
+	campaignRefreshTimeout = 5 * time.Second
+)
+
+// WithCampaignNameRefresher switches the Meta name refresh on. nil keeps it off.
+func (h *Handler) WithCampaignNameRefresher(r CampaignNameRefresher) *Handler {
+	h.refresher = r
+	return h
 }
 
 // New builds the handler. A nil queries is allowed: the route answers 503.
@@ -67,7 +106,7 @@ func New(queries *gen.Queries, logger *slog.Logger) *Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{queries: queries, logger: logger}
+	return &Handler{queries: queries, logger: logger, now: time.Now}
 }
 
 // Step is one step of a funnel. Count is the people counted (nil when the step
@@ -275,7 +314,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, orgID uuid.UUID,
 		Client: client, Server: server, ServerTotals: totals, Sessions: sessions, GatewayCarts: carts, GatewayOrders: gwOrders,
 		Deliveries: deliveries,
 	})
-	h.nameCampaigns(ctx, orgID, resp.Sources)
+	h.nameCampaigns(ctx, orgID, resp.Sources, r.URL.Query().Get("refresh_names") == "1")
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -579,9 +618,11 @@ func buildDeliveries(rows []gen.FunnelDeliveryRow) []Delivery {
 }
 
 // nameCampaigns fills UTMCampaignName for sources whose utm_campaign is an
-// all-digit Meta campaign id, with one lookup. A failed lookup is logged and
-// leaves the names empty.
-func (h *Handler) nameCampaigns(ctx context.Context, orgID uuid.UUID, sources []Source) {
+// all-digit Meta campaign id. When an id has no stored name, or its name is
+// older than a day, or the caller forced it, the names are first read from
+// Meta once (best effort, bounded, at most once a minute per organization). A
+// failed read or lookup is logged and leaves the names empty.
+func (h *Handler) nameCampaigns(ctx context.Context, orgID uuid.UUID, sources []Source, force bool) {
 	var ids []string
 	for _, s := range sources {
 		if isDigits(s.UTMCampaign) {
@@ -591,17 +632,69 @@ func (h *Handler) nameCampaigns(ctx context.Context, orgID uuid.UUID, sources []
 	if len(ids) == 0 {
 		return
 	}
-	names, err := h.queries.ListMetaCampaignNames(ctx, orgID, ids)
+	var store campaignNameStore
+	switch {
+	case h.store != nil:
+		store = h.store
+	case h.queries != nil:
+		store = h.queries
+	default:
+		return
+	}
+	names, err := store.ListMetaCampaignNamesAged(ctx, orgID, ids)
 	if err != nil {
 		h.logger.Warn("funnel: campaign names lookup failed", "org_id", orgID.String(), "error", err.Error())
 		return
 	}
+	if h.refresher != nil && (force || needsRefresh(names, ids, h.clock())) && h.takeRefreshSlot(orgID) {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), campaignRefreshTimeout)
+		rerr := h.refresher.Refresh(rctx, orgID)
+		cancel()
+		if rerr != nil {
+			h.logger.Warn("funnel: campaign names not refreshed", "org_id", orgID.String(), "error", rerr.Error())
+		} else if fresh, lerr := store.ListMetaCampaignNamesAged(ctx, orgID, ids); lerr == nil {
+			names = fresh
+		}
+	}
 	for i := range sources {
-		if n, ok := names[sources[i].UTMCampaign]; ok && n != "" && isDigits(sources[i].UTMCampaign) {
-			name := n
+		if n, ok := names[sources[i].UTMCampaign]; ok && n.Name != "" && isDigits(sources[i].UTMCampaign) {
+			name := n.Name
 			sources[i].UTMCampaignName = &name
 		}
 	}
+}
+
+func (h *Handler) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// needsRefresh is true when an id has no stored name or a name older than a day.
+func needsRefresh(names map[string]gen.MetaCampaignNameAged, ids []string, now time.Time) bool {
+	for _, id := range ids {
+		n, ok := names[id]
+		if !ok || n.Name == "" || now.Sub(n.UpdatedAt) > campaignNameMaxAge {
+			return true
+		}
+	}
+	return false
+}
+
+// takeRefreshSlot lets one refresh per organization through each minute.
+func (h *Handler) takeRefreshSlot(orgID uuid.UUID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	if last, ok := h.lastForce[orgID]; ok && now.Sub(last) < campaignRefreshMinGap {
+		return false
+	}
+	if h.lastForce == nil {
+		h.lastForce = map[uuid.UUID]time.Time{}
+	}
+	h.lastForce[orgID] = now
+	return true
 }
 
 func isDigits(s string) bool {

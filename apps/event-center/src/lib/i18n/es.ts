@@ -2088,6 +2088,7 @@ export const es: Record<MessageKey, string> = {
   "funnel.suspect": "otros {count} parecen bots",
   "funnel.revenue": "Pagado",
   "funnel.sources": "De dónde llegan los compradores",
+  "funnel.refreshNames": "Actualizar nombres",
   "funnel.direct": "Sin campaña",
   "funnel.col.source": "Fuente",
   "funnel.col.campaign": "Campaña",

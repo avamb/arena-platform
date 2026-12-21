@@ -5,6 +5,7 @@ package gen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -45,6 +46,39 @@ func (q *Queries) ListMetaCampaignNames(ctx context.Context, orgID uuid.UUID, id
 			return nil, err
 		}
 		out[id] = name
+	}
+	return out, rows.Err()
+}
+
+const listMetaCampaignNamesAged = `SELECT meta_id, name, updated_at FROM meta_campaign_names
+WHERE org_id = $1 AND meta_id = ANY($2::text[])`
+
+// MetaCampaignNameAged is a stored campaign name with the time it was last
+// confirmed by Meta.
+type MetaCampaignNameAged struct {
+	Name      string
+	UpdatedAt time.Time
+}
+
+// ListMetaCampaignNamesAged is ListMetaCampaignNames with each name's
+// updated_at, so a caller can tell a stale name from a fresh one.
+func (q *Queries) ListMetaCampaignNamesAged(ctx context.Context, orgID uuid.UUID, ids []string) (map[string]MetaCampaignNameAged, error) {
+	out := map[string]MetaCampaignNameAged{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := q.db.Query(ctx, listMetaCampaignNamesAged, orgID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var v MetaCampaignNameAged
+		if err := rows.Scan(&id, &v.Name, &v.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out[id] = v
 	}
 	return out, rows.Err()
 }
