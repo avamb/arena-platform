@@ -57,6 +57,7 @@ type OrderData struct {
 	IsTest   bool
 	Email    string
 	Phone    string
+	Name     string
 	Context  BuyerContext
 	// Sessions are the sessions the order bought, one entry per session
 	// (normally one). Empty when the lookup found nothing: every field here is
@@ -308,11 +309,12 @@ func (s *PGStore) Order(ctx context.Context, orderID uuid.UUID) (OrderData, erro
 	err := s.pool.QueryRow(ctx, `
 		SELECT o.system_id::text, o.total, o.currency, o.is_test,
 		       COALESCE(o.buyer_email, ''), COALESCE(o.buyer_phone, ''),
+		       COALESCE(o.buyer_name, ''),
 		       COALESCE(bc.context, '{}'::jsonb)
 		  FROM orders o
 		  LEFT JOIN checkout_buyer_contexts bc ON bc.order_id = o.id
 		 WHERE o.id = $1`, orderID).
-		Scan(&od.Number, &od.Total, &od.Currency, &od.IsTest, &od.Email, &od.Phone, &raw)
+		Scan(&od.Number, &od.Total, &od.Currency, &od.IsTest, &od.Email, &od.Phone, &od.Name, &raw)
 	if err != nil {
 		return OrderData{}, err
 	}

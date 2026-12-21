@@ -49,6 +49,9 @@ type Purchase struct {
 	Context BuyerContext
 	Email   string
 	Phone   string
+	// Name is the buyer's full name (orders.buyer_name); Meta gets the hashed
+	// first and last parts as fn and ln.
+	Name string
 
 	// Items lists sessions first, then any products bought with them.
 	Items []PurchaseItem
@@ -282,6 +285,7 @@ func (m MetaSender) Send(ctx context.Context, pixelID, token, testEventCode stri
 	if d := digits(p.Phone); d != "" {
 		user["ph"] = []string{sha256Hex(d)}
 	}
+	addHashedName(user, p.Name)
 	if p.Context.ClientIP != "" {
 		user["client_ip_address"] = p.Context.ClientIP
 	}
@@ -435,6 +439,7 @@ func (m MetaSender) SendEvent(ctx context.Context, pixelID, token, testEventCode
 	if d := digits(ev.Phone); d != "" {
 		user["ph"] = []string{sha256Hex(d)}
 	}
+	addHashedName(user, ev.Name)
 	if ev.Context.ClientIP != "" {
 		user["client_ip_address"] = ev.Context.ClientIP
 	}
@@ -585,6 +590,22 @@ func FallbackClientID(orderNumber string, t time.Time) string {
 	h := sha256.Sum256([]byte("arena-ga4:" + orderNumber))
 	n := uint32(h[0])<<24 | uint32(h[1])<<16 | uint32(h[2])<<8 | uint32(h[3])
 	return fmt.Sprintf("%d.%d", n, t.Unix())
+}
+
+// addHashedName sets fn and ln from a full name: the first word is the first
+// name, the rest after the first space the last name. Both are trimmed,
+// lower-cased and hashed; an empty name sets nothing, a one-word name only fn.
+func addHashedName(user map[string]any, name string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return
+	}
+	first, last, _ := strings.Cut(name, " ")
+	last = strings.TrimSpace(last)
+	user["fn"] = []string{sha256Hex(first)}
+	if last != "" {
+		user["ln"] = []string{sha256Hex(last)}
+	}
 }
 
 func sha256Hex(s string) string {

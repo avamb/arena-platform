@@ -65,6 +65,9 @@ type SiteEvent struct {
 	// Email and Phone are set only for a lead and only when the visitor typed them.
 	Email string `json:"email,omitempty"`
 	Phone string `json:"phone,omitempty"`
+	// Name is the visitor's full name when a source knows it (no producer sets
+	// it yet); Meta gets it hashed as fn and ln.
+	Name string `json:"name,omitempty"`
 	// ContentID is the platform event id (Meta content_ids, GA4 item_id), ContentName its title.
 	ContentID   string `json:"content_id,omitempty"`
 	ContentName string `json:"content_name,omitempty"`
