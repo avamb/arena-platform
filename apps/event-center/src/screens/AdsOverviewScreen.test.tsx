@@ -116,6 +116,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const r of roots.splice(0)) act(() => r.unmount());
   localStorage.clear();
+  sessionStorage.clear();
   document.body.innerHTML = "";
 });
 
@@ -192,6 +193,7 @@ describe("AdsOverviewView", () => {
   });
 
   it("expands a campaign to its ad sets and ads", () => {
+    sessionStorage.setItem("arena.ec.adsov.statusFilter", "all");
     const el = mount(<AdsOverviewView {...base} report={report([campaign()])} />);
     expect(q(el, "ads-ov-detail-c1")).toBeNull();
     act(() => (q(el, "ads-ov-toggle-c1") as HTMLButtonElement).click());
@@ -219,6 +221,7 @@ describe("AdsOverviewView", () => {
   });
 
   it("speaks Russian", () => {
+    sessionStorage.setItem("arena.ec.adsov.statusFilter", "all");
     const el = mount(<AdsOverviewView {...base} summary={summary()} report={report([campaign({ status: "no_budget" })])} />, "ru");
     expect(q(el, "ads-ov-no-findings")?.textContent).toBe("Ничего странного не нашли.");
     expect(q(el, "ads-ov-status-c1")?.textContent).toBe("Нет бюджета");
@@ -252,5 +255,42 @@ describe("AdsOverviewScreen", () => {
     await act(async () => sleep(20));
     expect(q(el, "ads-ov-unavailable")).not.toBeNull();
     expect(q(el, "ads-ov-meta-link")).not.toBeNull();
+  });
+});
+
+describe("AdsOverviewView status filter", () => {
+  const stopped = () => campaign({ id: "c2", name: "Old", status: "paused", flags: [], adsets: [{ ...campaign().adsets[0]!, id: "s2", status: "paused", ads: [] }] });
+  const mixed = () => campaign({ id: "c3", name: "Mixed", status: "paused", flags: [], adsets: [{ ...campaign().adsets[0]!, id: "s3", status: "running", ads: [{ ...campaign().adsets[0]!.ads[0]!, id: "a3", status: "running" }, { ...campaign().adsets[0]!.ads[0]!, id: "a4", status: "paused" }] }] });
+  const click = (el: HTMLElement, id: string) => act(() => (q(el, id) as HTMLButtonElement).click());
+
+  it("defaults to running and shows counts on campaigns", () => {
+    const el = mount(<AdsOverviewView {...base} report={report([campaign(), stopped(), mixed()])} />);
+    expect(q(el, "ads-ov-filter-running")?.textContent).toBe("Running · 2");
+    expect(q(el, "ads-ov-filter-not_running")?.textContent).toBe("Not running · 3");
+    expect(q(el, "ads-ov-filter-all")?.textContent).toBe("All · 3");
+    expect(q(el, "ads-ov-campaign-c1")).not.toBeNull();
+    expect(q(el, "ads-ov-campaign-c2")).toBeNull();
+    expect(q(el, "ads-ov-campaign-c3")).not.toBeNull();
+  });
+
+  it("shows only matching ad sets and ads inside a campaign", () => {
+    const el = mount(<AdsOverviewView {...base} report={report([mixed()])} />);
+    act(() => (q(el, "ads-ov-toggle-c3") as HTMLButtonElement).click());
+    expect(q(el, "ads-ov-adset-s3")).not.toBeNull();
+    expect(q(el, "ads-ov-ad-a3")).not.toBeNull();
+    expect(q(el, "ads-ov-ad-a4")).toBeNull();
+    click(el, "ads-ov-filter-not_running");
+    expect(q(el, "ads-ov-ad-a3")).toBeNull();
+    expect(q(el, "ads-ov-ad-a4")).not.toBeNull();
+    expect(sessionStorage.getItem("arena.ec.adsov.statusFilter")).toBe("not_running");
+  });
+
+  it("remembers the choice and shows an empty notice with a way back to all", () => {
+    sessionStorage.setItem("arena.ec.adsov.statusFilter", "not_running");
+    const el = mount(<AdsOverviewView {...base} report={report([{ ...campaign(), adsets: [] }])} />);
+    expect(q(el, "ads-ov-filter-empty")?.textContent).toContain("Nothing in this group.");
+    click(el, "ads-ov-filter-show-all");
+    expect(q(el, "ads-ov-campaign-c1")).not.toBeNull();
+    expect(q(el, "ads-ov-filter-empty")).toBeNull();
   });
 });

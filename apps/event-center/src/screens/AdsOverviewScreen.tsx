@@ -21,8 +21,15 @@ import {
 } from "@/lib/api/metaApi";
 import {
   FLAG_KEYS,
+  STATUS_FILTERS,
+  STATUS_FILTER_KEYS,
   UTM_TEMPLATE,
   composeSummaryText,
+  filterCampaigns,
+  loadStatusFilter,
+  saveStatusFilter,
+  statusFilterCounts,
+  type StatusFilter,
   findingText,
   isUnavailable,
   objectiveKey,
@@ -215,6 +222,13 @@ function ReportBlock({ report, days, onDays }: { report: MetaAdsReport; days: Me
       else next.add(id);
       return next;
     });
+  const [filter, setFilterState] = useState<StatusFilter>(loadStatusFilter);
+  const setFilter = (f: StatusFilter) => {
+    setFilterState(f);
+    saveStatusFilter(f);
+  };
+  const counts = statusFilterCounts(report.campaigns);
+  const shown = filterCampaigns(report.campaigns, filter);
   const currency = report.ad_account.currency;
   const rec = report.reconciliation;
   return (
@@ -235,8 +249,31 @@ function ReportBlock({ report, days, onDays }: { report: MetaAdsReport; days: Me
           </button>
         ))}
       </div>
+      {report.campaigns.length > 0 && (
+        <div role="group" aria-label={t("adsov.filter.label")} className="actions" data-testid="ads-ov-filter">
+          {STATUS_FILTERS.map((f) => (
+            <button
+              key={f}
+              type="button"
+              className={f === filter ? "btn btn-primary" : "btn"}
+              aria-pressed={f === filter}
+              onClick={() => setFilter(f)}
+              data-testid={`ads-ov-filter-${f}`}
+            >
+              {t(STATUS_FILTER_KEYS[f])} · {counts[f]}
+            </button>
+          ))}
+        </div>
+      )}
       {report.campaigns.length === 0 ? (
         <p data-testid="ads-ov-empty">{t("adsov.empty")}</p>
+      ) : shown.length === 0 ? (
+        <p className="notice" role="status" data-testid="ads-ov-filter-empty">
+          {t("adsov.filter.empty")}{" "}
+          <button type="button" className="btn btn-small" onClick={() => setFilter("all")} data-testid="ads-ov-filter-show-all">
+            {t("adsov.filter.showAll")}
+          </button>
+        </p>
       ) : (
         <div className="table-wrap">
           <table className="table" data-testid="ads-ov-table">
@@ -257,7 +294,7 @@ function ReportBlock({ report, days, onDays }: { report: MetaAdsReport; days: Me
               </tr>
             </thead>
             <tbody>
-              {report.campaigns.map((c) => (
+              {shown.map((c) => (
                 <CampaignRows key={c.id} c={c} currency={currency} open={openIds.has(c.id)} onToggle={() => toggle(c.id)} />
               ))}
             </tbody>
