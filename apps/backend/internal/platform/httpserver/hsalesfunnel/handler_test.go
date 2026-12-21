@@ -276,7 +276,7 @@ func TestNameCampaigns_LookupErrorLeavesNamesNil(t *testing.T) {
 	}
 }
 
-func TestNameCampaigns_NoDigitIDsMakesNoQuery(t *testing.T) {
+func TestNameCampaigns_NoDigitIDsMakesNoQuery(_ *testing.T) {
 	h := &Handler{queries: nil, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h.nameCampaigns(context.Background(), uuid.New(), []Source{{UTMCampaign: "spring"}, {}})
 }
