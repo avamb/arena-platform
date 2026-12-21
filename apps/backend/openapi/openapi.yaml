@@ -13993,6 +13993,9 @@ components:
         utm_campaign:
           type: string
           description: The cleaned `utm_campaign`, empty when none.
+        utm_campaign_name:
+          type: [string, "null"]
+          description: The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
         steps:
           type: array
           description: The six steps, in funnel order.

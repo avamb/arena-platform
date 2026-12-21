@@ -38,6 +38,7 @@ func (h *Handler) HandleAdsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acc.acct.MetaID = acc.actID
+	h.rememberCampaignNames(ctx, orgID, data.Campaigns)
 	w.Header().Set("Cache-Control", "no-store")
 	groups, err := metaconnect.QueryOrderGroups(ctx, h.pool, orgID, cur.Since, cur.Until, acc.acct.Timezone)
 	if err != nil {

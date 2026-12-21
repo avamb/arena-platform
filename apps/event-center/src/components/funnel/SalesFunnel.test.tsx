@@ -89,7 +89,8 @@ function funnel(over: Partial<SalesFunnelResponse> = {}): SalesFunnelResponse {
       },
       {
         utm_source: "ig",
-        utm_campaign: "spring",
+        utm_campaign: "120210000000001",
+        utm_campaign_name: "Spring sale",
         steps: [step("view", 80), step("paid", 6)],
         revenue: [{ currency: "EUR", amount_minor: 30000 }],
       },
@@ -214,6 +215,14 @@ describe("the sales funnel block", () => {
     );
     expect(rows).toEqual(["ig", "Without a campaign"]);
     expect(byId(el, "funnel-link").textContent).toContain("Window poster");
+  });
+
+  it("shows the campaign name with the raw id as a tooltip", async () => {
+    vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
+    const el = await mount();
+    const named = el.querySelector('[data-testid="funnel-source"] span[title]');
+    expect(named?.textContent).toBe("Spring sale");
+    expect(named?.getAttribute("title")).toBe("120210000000001");
   });
 
   it("keeps the sites with the plugin apart, starting at the chosen seats", async () => {

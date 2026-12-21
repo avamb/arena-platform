@@ -290,7 +290,11 @@ export function SalesFunnel({
                               {r.direct ? t("funnel.direct") : r.source}
                             </th>
                             <td data-label={t("funnel.col.campaign")}>
-                              {r.campaign}
+                              {r.campaignName ? (
+                                <span title={r.campaign}>{r.campaignName}</span>
+                              ) : (
+                                r.campaign
+                              )}
                             </td>
                             {columns.map((s) => (
                               <td key={s} data-label={stepLabel(s)}>

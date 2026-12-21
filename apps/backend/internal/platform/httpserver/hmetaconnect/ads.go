@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
 )
@@ -51,6 +52,7 @@ func (h *Handler) HandleAds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acct.MetaID = actID
+	h.rememberCampaignNames(ctx, orgID, data.Campaigns)
 	w.Header().Set("Cache-Control", "no-store")
 	rep := metaconnect.BuildAdsReport(data, *acct, period, now)
 	groups, err := metaconnect.QueryOrderGroups(ctx, h.pool, orgID, period.Since, period.Until, acct.Timezone)
@@ -137,4 +139,22 @@ func (h *Handler) adsGraphFailed(w http.ResponseWriter, r *http.Request, orgID u
 		h.markTokenInvalid(context.WithoutCancel(r.Context()), orgID, reason)
 	}
 	writeErr(w, r, http.StatusBadGateway, "meta.graph_error", "Meta did not show the ads, try again later")
+}
+
+// rememberCampaignNames stores id -> name of the campaigns just read, so the
+// sales funnel can name a utm_campaign id. Best effort: a failure is only
+// logged and never fails the route.
+func (h *Handler) rememberCampaignNames(ctx context.Context, orgID uuid.UUID, camps []metaconnect.AdObject) {
+	if h.pool == nil || len(camps) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(camps))
+	names := make([]string, 0, len(camps))
+	for _, c := range camps {
+		ids = append(ids, c.ID)
+		names = append(names, c.Name)
+	}
+	if err := gen.New(h.pool).UpsertMetaCampaignNames(context.WithoutCancel(ctx), orgID, ids, names); err != nil {
+		h.logger.Warn("metaconnect: campaign names not stored", "org_id", orgID.String())
+	}
 }

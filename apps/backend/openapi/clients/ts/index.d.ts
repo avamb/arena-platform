@@ -30024,6 +30024,8 @@ export interface components {
             utm_source: string;
             /** @description The cleaned `utm_campaign`, empty when none. */
             utm_campaign: string;
+            /** @description The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then. */
+            utm_campaign_name?: string | null;
             /** @description The six steps, in funnel order. */
             steps: components["schemas"]["SalesFunnelStep"][];
             /** @description The total of the paid orders of this source minus their succeeded refunds, per currency. A currency whose net is 0 is left out. */

@@ -20369,6 +20369,9 @@ type SalesFunnelSource struct {
 	// UtmCampaign The cleaned `utm_campaign`, empty when none.
 	UtmCampaign string `json:"utm_campaign"`
 
+	// UtmCampaignName The Meta campaign name, set when `utm_campaign` is a campaign id whose name the organization's Meta connection has read. Null otherwise; show the id then.
+	UtmCampaignName *string `json:"utm_campaign_name"`
+
 	// UtmSource The cleaned `utm_source`, empty when none.
 	UtmSource string `json:"utm_source"`
 }

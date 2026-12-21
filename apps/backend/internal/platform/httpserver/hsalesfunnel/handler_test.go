@@ -1,12 +1,18 @@
 package hsalesfunnel
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesfunnel"
@@ -249,3 +255,39 @@ func TestBuild_DeliveriesGroupedAndInFunnelOrder(t *testing.T) {
 		t.Errorf("deliveries = %+v", out.Deliveries)
 	}
 }
+
+func TestIsDigits(t *testing.T) {
+	for in, want := range map[string]bool{"": false, "120210": true, "spring": false, "12a": false} {
+		if got := isDigits(in); got != want {
+			t.Errorf("isDigits(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestNameCampaigns_LookupErrorLeavesNamesNil(t *testing.T) {
+	// A nil-pool Queries fails the lookup; the sources must stay unnamed.
+	h := &Handler{queries: gen.New(failingDB{}), logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	src := []Source{{UTMCampaign: "120210"}, {UTMCampaign: "spring"}}
+	h.nameCampaigns(context.Background(), uuid.New(), src)
+	for _, s := range src {
+		if s.UTMCampaignName != nil {
+			t.Errorf("name set despite a failed lookup: %v", *s.UTMCampaignName)
+		}
+	}
+}
+
+func TestNameCampaigns_NoDigitIDsMakesNoQuery(t *testing.T) {
+	h := &Handler{queries: nil, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h.nameCampaigns(context.Background(), uuid.New(), []Source{{UTMCampaign: "spring"}, {}})
+}
+
+// failingDB answers every statement with an error.
+type failingDB struct{}
+
+func (failingDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("down")
+}
+func (failingDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("down")
+}
+func (failingDB) QueryRow(context.Context, string, ...any) pgx.Row { return nil }

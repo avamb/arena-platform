@@ -36,6 +36,7 @@
 package hsalesfunnel
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -89,10 +90,13 @@ type Money struct {
 
 // Source is the funnel of one utm pair.
 type Source struct {
-	UTMSource   string  `json:"utm_source"`
-	UTMCampaign string  `json:"utm_campaign"`
-	Steps       []Step  `json:"steps"`
-	Revenue     []Money `json:"revenue"`
+	UTMSource   string `json:"utm_source"`
+	UTMCampaign string `json:"utm_campaign"`
+	// UTMCampaignName is the Meta campaign name when utm_campaign is a numeric
+	// campaign id the organization has a stored name for; nil otherwise.
+	UTMCampaignName *string `json:"utm_campaign_name"`
+	Steps           []Step  `json:"steps"`
+	Revenue         []Money `json:"revenue"`
 }
 
 // SalesLink is what the orders of one tracked sales link did.
@@ -266,11 +270,13 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, orgID uuid.UUID,
 		h.fail(w, r, logID, "deliveries", err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, Build(Input{
+	resp := Build(Input{
 		EventID: eventID, SessionID: sessionID, From: from, To: to, Timezone: tz,
 		Client: client, Server: server, ServerTotals: totals, Sessions: sessions, GatewayCarts: carts, GatewayOrders: gwOrders,
 		Deliveries: deliveries,
-	}))
+	})
+	h.nameCampaigns(ctx, orgID, resp.Sources)
+	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
 // zoneName is the IANA zone the SQL clock uses: the venue's when Go knows it,
@@ -570,4 +576,42 @@ func buildDeliveries(rows []gen.FunnelDeliveryRow) []Delivery {
 		return out[a].Provider < out[b].Provider
 	})
 	return out
+}
+
+// nameCampaigns fills UTMCampaignName for sources whose utm_campaign is an
+// all-digit Meta campaign id, with one lookup. A failed lookup is logged and
+// leaves the names empty.
+func (h *Handler) nameCampaigns(ctx context.Context, orgID uuid.UUID, sources []Source) {
+	var ids []string
+	for _, s := range sources {
+		if isDigits(s.UTMCampaign) {
+			ids = append(ids, s.UTMCampaign)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	names, err := h.queries.ListMetaCampaignNames(ctx, orgID, ids)
+	if err != nil {
+		h.logger.Warn("funnel: campaign names lookup failed", "org_id", orgID.String(), "error", err.Error())
+		return
+	}
+	for i := range sources {
+		if n, ok := names[sources[i].UTMCampaign]; ok && n != "" && isDigits(sources[i].UTMCampaign) {
+			name := n
+			sources[i].UTMCampaignName = &name
+		}
+	}
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
