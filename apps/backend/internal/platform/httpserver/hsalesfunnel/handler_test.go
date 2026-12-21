@@ -373,3 +373,35 @@ func TestNameCampaigns_RefreshFailureLeavesIds(t *testing.T) {
 		t.Fatalf("calls=%d name=%v", fr.calls, src[0].UTMCampaignName)
 	}
 }
+
+func TestBuild_TrafficKindAndSummary(t *testing.T) {
+	out := Build(Input{
+		EventID: evPtr(),
+		From:    time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+		To:      time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC),
+		Client: []gen.SalesFunnelClientRow{
+			{Step: "view", UTMSource: "FB", UTMCampaign: "12345", Hits: 10},
+			{Step: "view", UTMSource: "ig", UTMCampaign: "", Hits: 4},
+			{Step: "view", UTMSource: "msg", UTMCampaign: "spring", Hits: 2},
+			{Step: "view", UTMSource: "newsletter", UTMCampaign: "12345", Hits: 7},
+			{Step: "view", Hits: 3},
+		},
+	})
+	kinds := map[string]string{}
+	for _, s := range out.Sources {
+		kinds[s.UTMSource+"|"+s.UTMCampaign] = s.TrafficKind
+	}
+	want := map[string]string{
+		"FB|12345": "ad", "ig|": "meta_unlabeled", "msg|spring": "other",
+		"newsletter|12345": "other", "|": "other",
+	}
+	for k, v := range want {
+		if kinds[k] != v {
+			t.Errorf("%s: got %q want %q", k, kinds[k], v)
+		}
+	}
+	ts := out.TrafficSummary
+	if ts.AdViews != 10 || ts.MetaUnlabeledViews != 4 || ts.OtherViews != 12 {
+		t.Fatalf("summary %+v", ts)
+	}
+}

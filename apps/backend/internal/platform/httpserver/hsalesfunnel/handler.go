@@ -51,6 +51,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hpagestats"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesfunnel"
 )
 
@@ -134,8 +135,40 @@ type Source struct {
 	// UTMCampaignName is the Meta campaign name when utm_campaign is a numeric
 	// campaign id the organization has a stored name for; nil otherwise.
 	UTMCampaignName *string `json:"utm_campaign_name"`
-	Steps           []Step  `json:"steps"`
-	Revenue         []Money `json:"revenue"`
+	// TrafficKind is "ad" (Meta source with a numeric campaign id),
+	// "meta_unlabeled" (Meta source without a campaign) or "other".
+	TrafficKind string  `json:"traffic_kind"`
+	Steps       []Step  `json:"steps"`
+	Revenue     []Money `json:"revenue"`
+}
+
+// TrafficSummary sums the views of the sources by traffic kind.
+type TrafficSummary struct {
+	AdViews            int64 `json:"ad_views"`
+	OtherViews         int64 `json:"other_views"`
+	MetaUnlabeledViews int64 `json:"meta_unlabeled_views"`
+}
+
+// Traffic kinds of a Source.
+const (
+	TrafficAd            = "ad"
+	TrafficMetaUnlabeled = "meta_unlabeled"
+	TrafficOther         = "other"
+)
+
+// trafficKind classifies one utm pair.
+func trafficKind(source, campaign string) string {
+	if !metaconnect.IsMetaSource(source) {
+		return TrafficOther
+	}
+	campaign = strings.TrimSpace(campaign)
+	if campaign == "" {
+		return TrafficMetaUnlabeled
+	}
+	if isDigits(campaign) {
+		return TrafficAd
+	}
+	return TrafficOther
 }
 
 // SalesLink is what the orders of one tracked sales link did.
@@ -178,18 +211,20 @@ type Delivery struct {
 // Response is the answer of GET .../funnel. EventID is null for the funnel of
 // the whole organization.
 type Response struct {
-	EventID    *string      `json:"event_id"`
-	SessionID  *string      `json:"session_id"`
-	From       string       `json:"from"`
-	To         string       `json:"to"`
-	Timezone   *string      `json:"timezone"`
-	Sessions   []SessionRef `json:"sessions"`
-	Steps      []Step       `json:"steps"`
-	Revenue    []Money      `json:"revenue"`
-	Sources    []Source     `json:"sources"`
-	SalesLink  []SalesLink  `json:"sales_links"`
-	Gateway    *Gateway     `json:"gateway"`
-	Deliveries []Delivery   `json:"deliveries"`
+	EventID   *string      `json:"event_id"`
+	SessionID *string      `json:"session_id"`
+	From      string       `json:"from"`
+	To        string       `json:"to"`
+	Timezone  *string      `json:"timezone"`
+	Sessions  []SessionRef `json:"sessions"`
+	Steps     []Step       `json:"steps"`
+	Revenue   []Money      `json:"revenue"`
+	Sources   []Source     `json:"sources"`
+	// TrafficSummary sums the first step (views) by traffic kind.
+	TrafficSummary TrafficSummary `json:"traffic_summary"`
+	SalesLink      []SalesLink    `json:"sales_links"`
+	Gateway        *Gateway       `json:"gateway"`
+	Deliveries     []Delivery     `json:"deliveries"`
 }
 
 // HandleGet serves GET /v1/organizations/{org_id}/events/{event_id}/funnel.
@@ -484,9 +519,24 @@ func Build(in Input) Response {
 		}
 		c := bySource[k]
 		out.Sources = append(out.Sources, Source{
-			UTMSource: k[0], UTMCampaign: k[1],
+			UTMSource: k[0], UTMCampaign: k[1], TrafficKind: trafficKind(k[0], k[1]),
 			Steps: buildSteps(*c, sessionFiltered), Revenue: moneyList(c.revenue),
 		})
+	}
+
+	for _, so := range out.Sources {
+		if len(so.Steps) == 0 || so.Steps[0].Count == nil {
+			continue
+		}
+		v := *so.Steps[0].Count
+		switch so.TrafficKind {
+		case TrafficAd:
+			out.TrafficSummary.AdViews += v
+		case TrafficMetaUnlabeled:
+			out.TrafficSummary.MetaUnlabeledViews += v
+		default:
+			out.TrafficSummary.OtherViews += v
+		}
 	}
 
 	sort.SliceStable(linkOrder, func(a, b int) bool {

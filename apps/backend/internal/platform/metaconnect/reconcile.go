@@ -37,7 +37,7 @@ const maxOrderGroups = 5000
 // metaSources are the utm_source values that mean "came from Meta".
 var metaSources = map[string]bool{
 	"facebook": true, "fb": true, "instagram": true, "ig": true, "meta": true,
-	"facebook_ads": true, "instagram_ads": true, "an": true,
+	"facebook_ads": true, "instagram_ads": true, "an": true, "msg": true,
 }
 
 // IsMetaSource reports whether a utm_source value names Meta (case-insensitive).
