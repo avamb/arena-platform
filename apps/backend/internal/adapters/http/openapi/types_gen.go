@@ -5976,8 +5976,11 @@ type ChannelWPWebhookTestDelivery struct {
 // CheckoutAttribution Where the buyer came from (spec 43): the last touch, optionally with
 // the first one. Every utm value, and placement, campaign_id, adset_id and ad_id, is at most 64 characters from
 // A-Z a-z 0-9 . _ ~ - (a value with any other character is dropped). A
-// touch older than 7 days or more than 5 minutes ahead of the server
-// clock is dropped whole. A touch with no ref, utm_source or utm_campaign is ignored.
+// touch with a utm_source or utm_campaign older than 90 days (a touch
+// with only ref: 7 days), or more than 5 minutes ahead of the server
+// clock, is dropped whole. A touch with no ref, utm_source or utm_campaign is ignored.
+// A later visit with utm_medium fbclid and no utm_campaign does not
+// replace a Meta campaign touch at most 90 days older.
 type CheckoutAttribution struct {
 	// AdId Ad platform ad id of the visit, cleaned like a utm value.
 	AdId *string `json:"ad_id,omitempty"`
@@ -6018,6 +6021,15 @@ type CheckoutAttribution struct {
 
 // CheckoutAttributionFirst The first touch of a buyer, kept beside the last one.
 type CheckoutAttributionFirst struct {
+	// AdId Ad platform ad id of the first touch, cleaned like a utm value.
+	AdId *string `json:"ad_id,omitempty"`
+
+	// AdsetId Ad platform ad set id of the first touch, cleaned like a utm value.
+	AdsetId *string `json:"adset_id,omitempty"`
+
+	// CampaignId Ad platform campaign id of the first touch, cleaned like a utm value.
+	CampaignId *string `json:"campaign_id,omitempty"`
+
 	// LandedAt When the first touch happened, RFC 3339.
 	LandedAt *time.Time `json:"landed_at,omitempty"`
 

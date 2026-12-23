@@ -144,7 +144,7 @@ WITH x AS (
     FROM   orders o
     JOIN   checkout_sessions cs ON cs.id = o.checkout_session_id
     -- Read-time rule: a bare fbclid last touch gives way to a Meta campaign
-    -- first touch at most 7 days older (sources: metaconnect.metaSources).
+    -- first touch at most 90 days older (sources: metaconnect.metaSources).
     CROSS JOIN LATERAL (
         SELECT CASE WHEN cs.attribution ->> 'utm_medium' = 'fbclid'
                      AND COALESCE(cs.attribution ->> 'utm_campaign', '') = ''
@@ -152,7 +152,7 @@ WITH x AS (
                      AND lower(btrim(cs.attribution #>> '{first,utm_source}')) IN
                          ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
                      AND (cs.attribution #>> '{first,landed_at}')::timestamptz
-                         >= (cs.attribution ->> 'landed_at')::timestamptz - interval '168 hours'
+                         >= (cs.attribution ->> 'landed_at')::timestamptz - interval '2160 hours'
                     THEN cs.attribution -> 'first' ELSE cs.attribution END AS a
     ) eff
     LEFT JOIN LATERAL (

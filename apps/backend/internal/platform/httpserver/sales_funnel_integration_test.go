@@ -629,7 +629,7 @@ func TestSalesFunnel_UTMPairCapAndSessionOfAnotherEvent(t *testing.T) {
 }
 
 // A bare fbclid last touch is read as the Meta campaign of the first touch when
-// that one is at most 7 days older; the stored attribution is not rewritten.
+// that one is at most 90 days older; the stored attribution is not rewritten.
 func TestSalesFunnel_BareFbclidFallsBackToFirstTouch(t *testing.T) {
 	fx := newFunnelFixture(t)
 	now := time.Now().UTC()
@@ -642,8 +642,8 @@ func TestSalesFunnel_BareFbclidFallsBackToFirstTouch(t *testing.T) {
 			},
 		}
 	}
-	recent := fx.startCheckout("fbclid-recent-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("autumn", 6*24*time.Hour))
-	fx.startCheckout("fbclid-old-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("stale", 8*24*time.Hour))
+	recent := fx.startCheckout("fbclid-recent-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("autumn", 89*24*time.Hour))
+	fx.startCheckout("fbclid-old-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("stale", 91*24*time.Hour))
 	fx.pay(recent)
 
 	code, raw := fx.read(fx.f.orgID, fx.f.eventID, "", fx.key(fx.f.orgID, "report.read"))

@@ -646,7 +646,7 @@ WITH paid AS (
                 THEN COALESCE(eff.a->>'utm_campaign', '') ELSE '' END AS utm_campaign
     FROM   orders o
     -- Read-time rule: a bare fbclid last touch gives way to a Meta campaign
-    -- first touch at most 7 days older (sources: metaconnect.metaSources).
+    -- first touch at most 90 days older (sources: metaconnect.metaSources).
     CROSS JOIN LATERAL (
         SELECT CASE WHEN o.attribution->>'utm_medium' = 'fbclid'
                      AND COALESCE(o.attribution->>'utm_campaign', '') = ''
@@ -654,7 +654,7 @@ WITH paid AS (
                      AND lower(btrim(o.attribution#>>'{first,utm_source}')) IN
                          ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
                      AND (o.attribution#>>'{first,landed_at}')::timestamptz
-                         >= (o.attribution->>'landed_at')::timestamptz - interval '168 hours'
+                         >= (o.attribution->>'landed_at')::timestamptz - interval '2160 hours'
                     THEN o.attribution->'first' ELSE o.attribution END AS a
     ) eff
     WHERE o.session_id = $1

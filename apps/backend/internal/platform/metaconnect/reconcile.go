@@ -137,7 +137,7 @@ func PeriodBounds(since, until, timezone string) (time.Time, time.Time, error) {
 // Only succeeded refunds count; the referral cashback is money to a referrer,
 // not a refund to a buyer.
 // Attribution is read through a rule (eff): a bare fbclid last touch gives way
-// to a Meta campaign first touch at most 7 days older. Its source list mirrors
+// to a Meta campaign first touch at most 90 days older. Its source list mirrors
 // metaSources.
 const orderGroupsSQL = `
 WITH o AS (
@@ -155,7 +155,7 @@ WITH o AS (
                      AND lower(btrim(o.attribution#>>'{first,utm_source}')) IN
                          ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
                      AND (o.attribution#>>'{first,landed_at}')::timestamptz
-                         >= (o.attribution->>'landed_at')::timestamptz - interval '168 hours'
+                         >= (o.attribution->>'landed_at')::timestamptz - interval '2160 hours'
                     THEN o.attribution->'first' ELSE o.attribution END AS a
     ) eff
     WHERE o.org_id = $1
