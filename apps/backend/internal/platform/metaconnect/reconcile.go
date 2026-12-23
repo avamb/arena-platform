@@ -136,16 +136,29 @@ func PeriodBounds(since, until, timezone string) (time.Time, time.Time, error) {
 // else (older provider refunds) the checkout session of its payment intent.
 // Only succeeded refunds count; the referral cashback is money to a referrer,
 // not a refund to a buyer.
+// Attribution is read through a rule (eff): a bare fbclid last touch gives way
+// to a Meta campaign first touch at most 90 days older. Its source list mirrors
+// metaSources.
 const orderGroupsSQL = `
 WITH o AS (
     SELECT o.id, o.currency::text AS currency, o.total,
-           CASE WHEN COALESCE(o.attribution->>'utm_source', '') <> '' OR COALESCE(o.attribution->>'utm_campaign', '') <> ''
-                THEN o.attribution->>'utm_source' ELSE sl.utm->>'utm_source' END AS src,
-           CASE WHEN COALESCE(o.attribution->>'utm_source', '') <> '' OR COALESCE(o.attribution->>'utm_campaign', '') <> ''
-                THEN o.attribution->>'utm_campaign' ELSE sl.utm->>'utm_campaign' END AS cmp
+           CASE WHEN COALESCE(eff.a->>'utm_source', '') <> '' OR COALESCE(eff.a->>'utm_campaign', '') <> ''
+                THEN eff.a->>'utm_source' ELSE sl.utm->>'utm_source' END AS src,
+           CASE WHEN COALESCE(eff.a->>'utm_source', '') <> '' OR COALESCE(eff.a->>'utm_campaign', '') <> ''
+                THEN eff.a->>'utm_campaign' ELSE sl.utm->>'utm_campaign' END AS cmp
     FROM   orders o
     LEFT JOIN sales_links sl ON sl.id = o.sales_link_id AND sl.org_id = o.org_id
-    WHERE  o.org_id = $1
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN o.attribution->>'utm_medium' = 'fbclid'
+                     AND COALESCE(o.attribution->>'utm_campaign', '') = ''
+                     AND COALESCE(o.attribution#>>'{first,utm_campaign}', '') <> ''
+                     AND lower(btrim(o.attribution#>>'{first,utm_source}')) IN
+                         ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
+                     AND (o.attribution#>>'{first,landed_at}')::timestamptz
+                         >= (o.attribution->>'landed_at')::timestamptz - interval '2160 hours'
+                    THEN o.attribution->'first' ELSE o.attribution END AS a
+    ) eff
+    WHERE o.org_id = $1
       AND  o.status IN ('paid', 'partially_refunded', 'refunded')
       AND  o.paid_at >= $2 AND o.paid_at < $3
       AND  NOT o.is_test

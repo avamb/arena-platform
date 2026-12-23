@@ -127,8 +127,8 @@ ORDER  BY s.start_at, s.id;
 -- created_at bounds on both sides are slack by a day each way so that
 -- orders_org_created_idx can be used; the zone-aware date test is the exact one.
 WITH x AS (
-    SELECT COALESCE(cs.attribution ->> 'utm_source', '')   AS utm_source,
-           COALESCE(cs.attribution ->> 'utm_campaign', '') AS utm_campaign,
+    SELECT COALESCE(eff.a ->> 'utm_source', '')   AS utm_source,
+           COALESCE(eff.a ->> 'utm_campaign', '') AS utm_campaign,
            o.sales_link_id,
            o.currency::text AS currency,
            COALESCE(o.customer_id::text, (SELECT rv.customer_id::text FROM reservations rv WHERE rv.id = o.reservation_id), lower(btrim(o.buyer_email)), o.id::text)
@@ -143,6 +143,18 @@ WITH x AS (
            o.total - rf.amount AS net
     FROM   orders o
     JOIN   checkout_sessions cs ON cs.id = o.checkout_session_id
+    -- Read-time rule: a bare fbclid last touch gives way to a Meta campaign
+    -- first touch at most 90 days older (sources: metaconnect.metaSources).
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN cs.attribution ->> 'utm_medium' = 'fbclid'
+                     AND COALESCE(cs.attribution ->> 'utm_campaign', '') = ''
+                     AND COALESCE(cs.attribution #>> '{first,utm_campaign}', '') <> ''
+                     AND lower(btrim(cs.attribution #>> '{first,utm_source}')) IN
+                         ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
+                     AND (cs.attribution #>> '{first,landed_at}')::timestamptz
+                         >= (cs.attribution ->> 'landed_at')::timestamptz - interval '2160 hours'
+                    THEN cs.attribution -> 'first' ELSE cs.attribution END AS a
+    ) eff
     LEFT JOIN LATERAL (
         SELECT COALESCE(sum(r.amount), 0)::bigint AS amount
         FROM  (

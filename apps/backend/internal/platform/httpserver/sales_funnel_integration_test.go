@@ -627,3 +627,43 @@ func TestSalesFunnel_UTMPairCapAndSessionOfAnotherEvent(t *testing.T) {
 		t.Errorf("a session of another event changed the counters: hits %d->%d rows %d->%d", h0, h1, r0, r1)
 	}
 }
+
+// A bare fbclid last touch is read as the Meta campaign of the first touch when
+// that one is at most 90 days older; the stored attribution is not rewritten.
+func TestSalesFunnel_BareFbclidFallsBackToFirstTouch(t *testing.T) {
+	fx := newFunnelFixture(t)
+	now := time.Now().UTC()
+	touch := func(firstCampaign string, firstAge time.Duration) map[string]any {
+		return map[string]any{
+			"utm_source": "facebook", "utm_medium": "fbclid", "landed_at": now.Format(time.RFC3339),
+			"first": map[string]any{
+				"utm_source": "ig", "utm_campaign": firstCampaign,
+				"landed_at": now.Add(-firstAge).Format(time.RFC3339),
+			},
+		}
+	}
+	recent := fx.startCheckout("fbclid-recent-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("autumn", 89*24*time.Hour))
+	fx.startCheckout("fbclid-old-"+uuid.NewString()[:8]+"@arena-integration.test", 1, touch("stale", 91*24*time.Hour))
+	fx.pay(recent)
+
+	code, raw := fx.read(fx.f.orgID, fx.f.eventID, "", fx.key(fx.f.orgID, "report.read"))
+	if code != http.StatusOK {
+		t.Fatalf("funnel read = %d: %s", code, raw)
+	}
+	started := map[string]int64{}
+	for _, s := range decodeFunnel(t, raw).Sources {
+		started[s.UTMSource+"|"+s.UTMCampaign] = stepCount(t, s.Steps, "checkout_start")
+	}
+	if started["ig|autumn"] != 1 || started["facebook|"] != 1 || started["ig|stale"] != 0 {
+		t.Errorf("sources = %v; want ig|autumn and facebook| once each (%s)", started, raw)
+	}
+
+	rows, err := gen.New(fx.pool).ListSessionSummarySources(t.Context(), fx.f.sessionID, fx.f.orgID)
+	if err != nil || len(rows) != 1 || rows[0].UTMSource != "ig" || rows[0].UTMCampaign != "autumn" {
+		t.Errorf("session summary sources = %+v (%v); want ig/autumn", rows, err)
+	}
+	var stored string
+	if err := fx.pool.QueryRow(t.Context(), `SELECT attribution->>'utm_medium' FROM orders WHERE checkout_session_id = $1`, recent).Scan(&stored); err != nil || stored != "fbclid" {
+		t.Errorf("stored attribution medium = %q (%v); want it unchanged", stored, err)
+	}
+}

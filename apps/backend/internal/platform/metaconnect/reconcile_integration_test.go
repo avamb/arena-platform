@@ -186,6 +186,26 @@ func TestReconcile_LiveDB(t *testing.T) {
 		}
 	}
 
+	// A bare fbclid last touch counts to the campaign of a Meta first touch at
+	// most 90 days older; an older first touch changes nothing.
+	bare := func(campaign, firstLanded string) string {
+		return `{"utm_source":"facebook","utm_medium":"fbclid","landed_at":"2026-12-20T12:00:00Z",` +
+			`"first":{"utm_source":"ig","utm_campaign":"` + campaign + `","landed_at":"` + firstLanded + `"}}`
+	}
+	order(a, "paid", bare("ft-recent", "2026-09-21T12:00:00Z"), 100, "1 hour", nil)
+	order(a, "paid", bare("ft-old", "2026-09-21T11:59:59Z"), 200, "1 hour", nil)
+	ft, err := QueryOrderGroups(ctx, pool, a.id, since, until, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int64{}
+	for _, x := range ft {
+		seen[x.Source+"|"+x.Campaign] += x.Orders
+	}
+	if seen["ig|ft-recent"] != 1 || seen["facebook|"] != 1 || seen["ig|ft-old"] != 0 {
+		t.Fatalf("first touch groups: %v", seen)
+	}
+
 	// The other organization sees only its own order.
 	gb, err := QueryOrderGroups(ctx, pool, b.id, since, until, "")
 	if err != nil || len(gb) != 1 || gb[0].Orders != 1 || gb[0].RevenueMinor != 99999 {

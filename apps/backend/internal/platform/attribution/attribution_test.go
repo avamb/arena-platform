@@ -106,8 +106,8 @@ func TestClean(t *testing.T) {
 					t.Errorf("touch = %+v", a.Touch)
 				}
 			}},
-		{name: "too old drops the touch", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-Window-time.Second).Format(time.RFC3339) + `"}`, ok: false},
-		{name: "exactly at the window edge is kept", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-Window).Format(time.RFC3339) + `"}`, ok: true},
+		{name: "too old drops the touch", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-RefWindow-time.Second).Format(time.RFC3339) + `"}`, ok: false},
+		{name: "exactly at the window edge is kept", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-RefWindow).Format(time.RFC3339) + `"}`, ok: true},
 		{name: "future beyond the skew drops the touch", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(FutureSkew+time.Second).Format(time.RFC3339) + `"}`, ok: false},
 		{name: "future within the skew is kept and clamped", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(time.Minute).Format(time.RFC3339) + `"}`, ok: true,
 			check: func(t *testing.T, a Attribution) {
@@ -183,7 +183,7 @@ func TestClean(t *testing.T) {
 					t.Errorf("first = %+v", a.First)
 				}
 			}},
-		{name: "last touch too old is dropped whole even with a valid first", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-Window-time.Second).Format(time.RFC3339) +
+		{name: "last touch too old is dropped whole even with a valid first", in: `{"ref":"x7k2qpm","landed_at":"` + testNow.Add(-RefWindow-time.Second).Format(time.RFC3339) +
 			`","first":{"ref":"abcdefg","landed_at":"` + testNow.Add(-20*24*time.Hour).Format(time.RFC3339) + `"}}`, ok: false},
 		{name: "first without ref or source is dropped", in: `{"ref":"x7k2qpm","first":{"utm_medium":"m"}}`, ok: true,
 			check: func(t *testing.T, a Attribution) {

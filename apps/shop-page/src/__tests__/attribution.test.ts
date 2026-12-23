@@ -14,8 +14,8 @@ describe('attribution capture', () => {
     const s = memStore();
     const a = captureAttribution('?utm_source=ig&placement=Instagram_Reels&campaign_id=1&adset_id=2&ad_id=3', s, NOW);
     expect(a).toMatchObject({ utm_source: 'ig', placement: 'Instagram_Reels', campaign_id: '1', adset_id: '2', ad_id: '3', landed_at: NOW.toISOString() });
-    expect(a?.first).toEqual({ utm_source: 'ig', landed_at: NOW.toISOString() });
-    expect(readAttribution(s)).toEqual(a);
+    expect(a?.first).toEqual({ utm_source: 'ig', campaign_id: '1', adset_id: '2', ad_id: '3', landed_at: NOW.toISOString() });
+    expect(readAttribution(s, NOW)).toEqual(a);
     expect(s.getItem(ATTRIBUTION_KEY)).not.toBeNull();
   });
 
@@ -31,7 +31,7 @@ describe('attribution capture', () => {
     expect(s.getItem(ATTRIBUTION_KEY)).toBeNull();
     const first = captureAttribution('?utm_source=ig&utm_campaign=c1', s, NOW);
     expect(captureAttribution('?promo=ANNA', s, NOW)).toEqual(first);
-    expect(readAttribution(s)).toEqual(first);
+    expect(readAttribution(s, NOW)).toEqual(first);
   });
 
   it('a new link with labels replaces the last touch and keeps the first', () => {
@@ -50,6 +50,20 @@ describe('attribution capture', () => {
     const b = captureAttribution('?fbclid=abc&utm_source=ig', memStore(), NOW);
     expect(b?.utm_source).toBe('ig');
     expect(b?.utm_medium).toBeUndefined();
+  });
+  it('a bare fbclid does not replace a Meta campaign for 90 days', () => {
+    const s = memStore();
+    const ad = captureAttribution('?utm_source=ig&utm_campaign=c1&campaign_id=1&adset_id=2&ad_id=3', s, NOW);
+    const day = 24 * 60 * 60 * 1000;
+    const later = new Date(NOW.getTime() + 89 * day);
+    expect(captureAttribution('?fbclid=abc', s, later)).toEqual(ad);
+    const tg = captureAttribution('?utm_source=tg', s, later);
+    expect(tg?.first).toMatchObject({ campaign_id: '1', adset_id: '2', ad_id: '3' });
+    const s2 = memStore();
+    captureAttribution('?utm_source=ig&utm_campaign=c1', s2, NOW);
+    const expired = new Date(NOW.getTime() + 91 * day);
+    expect(readAttribution(s2, expired)).toBeNull();
+    expect(captureAttribution('?fbclid=abc', s2, expired)?.utm_medium).toBe('fbclid');
   });
 });
 
