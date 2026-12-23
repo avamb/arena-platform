@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { SelectField, TextField } from "@/components/FormField";
+import { ShopProductThumb } from "@/components/ShopProductThumb";
 import { Badge, ErrorBox, Loading } from "@/components/ui";
 import { fetchEventShopOffers, listShopProducts, saveEventShopOffers } from "@/lib/api/shopApi";
 import type { EventShopOffer, ShopProduct } from "@/lib/api/types";
@@ -43,6 +44,7 @@ function OfferRow({
   offer,
   product,
   currency,
+  canViewMedia,
   busy,
   onChange,
   onValidity,
@@ -55,6 +57,7 @@ function OfferRow({
   offer: EventShopOffer | undefined;
   product: ShopProduct | undefined;
   currency: string;
+  canViewMedia: boolean;
   busy: boolean;
   onChange: (patch: Partial<Omit<OfferDraft, "product_id">>) => void;
   /** Whether the typed numbers of this row are usable: Save waits while one is not. */
@@ -64,7 +67,8 @@ function OfferRow({
 }) {
   const { t, locale } = useI18n();
   const title = offer?.product.title ?? product?.title ?? t("eventShop.unknownProduct");
-  const image = offer?.product.image ?? null;
+  // The picture comes by media id as a blob: the API address in `offer.product.image` is refused by the page's CSP.
+  const mediaId = product?.images[0]?.media_id;
   const reason = offer !== undefined ? unsellableKey(offer.unsellable_reason) : null;
   const range = offer !== undefined ? priceRange(offer) : null;
   const parts = cutoffToParts(draft.cutoff_minutes);
@@ -89,8 +93,8 @@ function OfferRow({
   return (
     <li className="card" data-testid="event-shop-offer" data-product-id={id}>
       <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap" }}>
-        {image !== null ? (
-          <img className="shop-thumb" src={image} alt="" width={48} height={48} loading="lazy" decoding="async" />
+        {mediaId !== undefined ? (
+          <ShopProductThumb mediaId={mediaId} canView={canViewMedia} alt="" />
         ) : (
           <span className="shop-thumb shop-thumb-empty" aria-hidden="true" />
         )}
@@ -166,12 +170,12 @@ function OfferRow({
   );
 }
 
-export function EventShopOffersSection({ orgId, eventId }: { orgId: string; eventId: string }) {
+export function EventShopOffersSection({ orgId, eventId, canViewMedia }: { orgId: string; eventId: string; canViewMedia: boolean }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const offersKey = ["eventShopOffers", orgId, eventId] as const;
   const offers = useQuery({ queryKey: offersKey, queryFn: () => fetchEventShopOffers(orgId, eventId) });
-  const products = useQuery({ queryKey: ["shopProducts", orgId, "event-offers"], queryFn: () => listShopProducts(orgId, "active") });
+  const products = useQuery({ queryKey: ["shopProducts", orgId, "event-offers"], queryFn: () => listShopProducts(orgId) });
 
   const [draft, setDraft] = useState<OfferDraft[] | null>(null);
   const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
@@ -273,6 +277,7 @@ export function EventShopOffersSection({ orgId, eventId }: { orgId: string; even
               offer={byProduct.get(d.product_id)}
               product={catalog.get(d.product_id)}
               currency={data.currency}
+              canViewMedia={canViewMedia}
               busy={busy}
               onChange={(patch) => set(updateOffer(draft, d.product_id, patch))}
               onValidity={onValidity}
@@ -292,7 +297,7 @@ export function EventShopOffersSection({ orgId, eventId }: { orgId: string; even
         <ErrorNotice error={products.error} testId="event-shop-products-error" />
       ) : choosable.length === 0 ? (
         <p className="muted" data-testid="event-shop-nothing-to-add">
-          {t(catalog.size === 0 ? "eventShop.noProducts" : "eventShop.allAdded")}
+          {t([...catalog.values()].some((p) => p.status === "active") ? "eventShop.allAdded" : "eventShop.noProducts")}
         </p>
       ) : (
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-end", flexWrap: "wrap" }}>
