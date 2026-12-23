@@ -189,16 +189,18 @@ const matches = (status: string, f: StatusFilter): boolean => (f === "running" ?
 
 /**
  * Campaigns that belong to a filter, with only the matching ad sets and ads inside.
- * A campaign belongs when it matches itself or any of its ad sets or ads does; an ad set belongs when it matches or one of its ads does.
+ * A campaign belongs by ITS OWN status: a running ad inside a finished or paused campaign does not make the campaign run.
+ * Inside a campaign an ad set stays when it matches or one of its ads does.
  */
 export function filterCampaigns(campaigns: readonly MetaAdsCampaign[], f: StatusFilter): MetaAdsCampaign[] {
   if (f === "all") return [...campaigns];
   const out: MetaAdsCampaign[] = [];
   for (const c of campaigns) {
+    if (!matches(c.status, f)) continue;
     const adsets = c.adsets
       .map((s) => ({ ...s, ads: s.ads.filter((a) => matches(a.status, f)) }))
       .filter((s) => matches(s.status, f) || s.ads.length > 0);
-    if (matches(c.status, f) || adsets.length > 0) out.push({ ...c, adsets });
+    out.push({ ...c, adsets });
   }
   return out;
 }

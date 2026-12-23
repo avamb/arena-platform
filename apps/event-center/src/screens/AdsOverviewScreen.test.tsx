@@ -260,28 +260,27 @@ describe("AdsOverviewScreen", () => {
 
 describe("AdsOverviewView status filter", () => {
   const stopped = () => campaign({ id: "c2", name: "Old", status: "paused", flags: [], adsets: [{ ...campaign().adsets[0]!, id: "s2", status: "paused", ads: [] }] });
-  const mixed = () => campaign({ id: "c3", name: "Mixed", status: "paused", flags: [], adsets: [{ ...campaign().adsets[0]!, id: "s3", status: "running", ads: [{ ...campaign().adsets[0]!.ads[0]!, id: "a3", status: "running" }, { ...campaign().adsets[0]!.ads[0]!, id: "a4", status: "paused" }] }] });
+  const mixed = (status = "paused") => campaign({ id: "c3", name: "Mixed", status: status as MetaAdsCampaign["status"], flags: [], adsets: [{ ...campaign().adsets[0]!, id: "s3", status: "running", ads: [{ ...campaign().adsets[0]!.ads[0]!, id: "a3", status: "running" }, { ...campaign().adsets[0]!.ads[0]!, id: "a4", status: "paused" }] }] });
   const click = (el: HTMLElement, id: string) => act(() => (q(el, id) as HTMLButtonElement).click());
 
   it("defaults to running and shows counts on campaigns", () => {
     const el = mount(<AdsOverviewView {...base} report={report([campaign(), stopped(), mixed()])} />);
-    expect(q(el, "ads-ov-filter-running")?.textContent).toBe("Running · 2");
-    expect(q(el, "ads-ov-filter-not_running")?.textContent).toBe("Not running · 3");
+    expect(q(el, "ads-ov-filter-running")?.textContent).toBe("Running · 1");
+    expect(q(el, "ads-ov-filter-not_running")?.textContent).toBe("Not running · 2");
     expect(q(el, "ads-ov-filter-all")?.textContent).toBe("All · 3");
     expect(q(el, "ads-ov-campaign-c1")).not.toBeNull();
     expect(q(el, "ads-ov-campaign-c2")).toBeNull();
-    expect(q(el, "ads-ov-campaign-c3")).not.toBeNull();
+    expect(q(el, "ads-ov-campaign-c3")).toBeNull();
   });
 
   it("shows only matching ad sets and ads inside a campaign", () => {
-    const el = mount(<AdsOverviewView {...base} report={report([mixed()])} />);
+    const el = mount(<AdsOverviewView {...base} report={report([mixed("running")])} />);
     act(() => (q(el, "ads-ov-toggle-c3") as HTMLButtonElement).click());
     expect(q(el, "ads-ov-adset-s3")).not.toBeNull();
     expect(q(el, "ads-ov-ad-a3")).not.toBeNull();
     expect(q(el, "ads-ov-ad-a4")).toBeNull();
     click(el, "ads-ov-filter-not_running");
-    expect(q(el, "ads-ov-ad-a3")).toBeNull();
-    expect(q(el, "ads-ov-ad-a4")).not.toBeNull();
+    expect(q(el, "ads-ov-campaign-c3")).toBeNull();
     expect(sessionStorage.getItem("arena.ec.adsov.statusFilter")).toBe("not_running");
   });
 
