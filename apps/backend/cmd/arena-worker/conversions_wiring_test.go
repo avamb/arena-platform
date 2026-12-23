@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 )
 
@@ -31,5 +33,18 @@ func TestConversionsWiring_MetaBoxAndSenders(t *testing.T) {
 	}
 	if buildConversionsStore(nil, off, testLogger()) == nil {
 		t.Fatal("no store")
+	}
+}
+
+// TestBuildAdNames_OnlyWithMeta: the sale messages ask Meta for names only when
+// the Meta connection is configured.
+func TestBuildAdNames_OnlyWithMeta(t *testing.T) {
+	if r := buildAdNames(nil, &config.Config{}, testLogger()); r != nil {
+		t.Fatalf("Meta not configured, got %T", r)
+	}
+	on := &config.Config{MetaAppID: "1", MetaAppSecret: "s", MetaLoginConfigID: "c",
+		MetaTokenEncKey: "v1:" + base64.StdEncoding.EncodeToString(make([]byte, 32)), MetaGraphVersion: "v25.0"}
+	if r := buildAdNames(&pgxpool.Pool{}, on, testLogger()); r == nil {
+		t.Fatal("Meta configured: want a refresher")
 	}
 }

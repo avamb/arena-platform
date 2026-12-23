@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/attribution"
 )
 
 // PGStore is the production Store.
@@ -47,7 +48,7 @@ func (s *PGStore) SaleByOrder(ctx context.Context, orderID string) (Sale, error)
 		return Sale{}, ErrNotFound
 	}
 	var sale Sale
-	var cats []byte
+	var cats, attr []byte
 	err = s.pool.QueryRow(ctx, `
 		SELECT o.org_id::text, org.name, ev.name,
 		       COALESCE(v.name, ''), s.start_at, COALESCE(v.timezone, ''),
@@ -66,7 +67,8 @@ func (s *PGStore) SaleByOrder(ctx context.Context, orderID string) (Sale, error)
 		       COALESCE(NULLIF(o.buyer_phone, ''), (SELECT ci.value_normalized FROM customer_identities ci
 		                  WHERE ci.customer_id = o.customer_id AND ci.kind = 'phone'
 		                  ORDER BY ci.last_seen_at DESC NULLS LAST LIMIT 1), ''),
-		       o.is_test
+		       o.is_test, o.attribution,
+		       o.sales_link_id IS NOT NULL, COALESCE(NULLIF(sl.label, ''), sl.code, '')
 		  FROM orders o
 		  JOIN organizations org ON org.id = o.org_id
 		  JOIN events ev ON ev.id = o.event_id
@@ -75,10 +77,12 @@ func (s *PGStore) SaleByOrder(ctx context.Context, orderID string) (Sale, error)
 		  LEFT JOIN sales_channels ch ON ch.id = o.channel_id
 		  LEFT JOIN promo_codes pc ON pc.id = o.promo_code_id
 		  LEFT JOIN customers c ON c.id = o.customer_id
+		  LEFT JOIN sales_links sl ON sl.id = o.sales_link_id AND sl.org_id = o.org_id
 		 WHERE o.id = $1`, id).Scan(&sale.OrgID, &sale.OrgName, &sale.EventName,
 		&sale.VenueName, &sale.StartAt, &sale.TimeZone, &sale.OrderNumber, &sale.Source,
 		&sale.ChannelName, &sale.Currency, &sale.Total, &sale.PromoCode, &cats,
-		&sale.Buyer.Name, &sale.Buyer.Email, &sale.Buyer.Phone, &sale.IsTest)
+		&sale.Buyer.Name, &sale.Buyer.Email, &sale.Buyer.Phone, &sale.IsTest,
+		&attr, &sale.HasSalesLink, &sale.SalesLink)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Sale{}, ErrNotFound
 	}
@@ -88,12 +92,25 @@ func (s *PGStore) SaleByOrder(ctx context.Context, orderID string) (Sale, error)
 	if err := json.Unmarshal(cats, &sale.Categories); err != nil {
 		return Sale{}, fmt.Errorf("decode categories: %w", err)
 	}
+	// An unreadable label object must not cost the announcement.
+	if err := json.Unmarshal(attr, &sale.Attribution); err != nil {
+		sale.Attribution = attribution.Attribution{}
+	}
 	if sale.Source == "complimentary" {
 		if sale.IssuedBy, _, err = s.invitationStaff(ctx, id); err != nil {
 			return Sale{}, err
 		}
 	}
 	return sale, nil
+}
+
+// MetaNames implements Store from meta_campaign_names.
+func (s *PGStore) MetaNames(ctx context.Context, orgID string, ids []string) (map[string]string, error) {
+	id, err := uuid.Parse(orgID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	return gen.New(s.pool).ListMetaCampaignNames(ctx, id, ids)
 }
 
 func (s *PGStore) RefundByTicket(ctx context.Context, ticketID string) (Refund, error) {

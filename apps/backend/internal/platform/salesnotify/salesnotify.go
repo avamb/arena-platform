@@ -172,6 +172,9 @@ var ErrNotFound = errors.New("salesnotify: not found")
 type Store interface {
 	Subscriptions(ctx context.Context) ([]Subscription, error)
 	SaleByOrder(ctx context.Context, orderID string) (Sale, error)
+	// MetaNames returns the stored names of the organization's Meta campaign
+	// and ad ids.
+	MetaNames(ctx context.Context, orgID string, ids []string) (map[string]string, error)
 	TicketCart(ctx context.Context, orgID, orderID string) (ShopOrder, error)
 	// ShopOrder reads one merchandise shop order of the organization.
 	ShopOrder(ctx context.Context, orgID, orderID string) (ShopOrder, error)
@@ -203,6 +206,8 @@ type Dispatcher struct {
 	// (SHOP_DELIVERY_BUTTONS_ENABLED). Off, it is the plain text message of
 	// before the buttons existed.
 	deliveryButtons bool
+	// names resolves Meta ids of the "Source" line (source.go).
+	names adNames
 }
 
 // NewDispatcher returns the leg; a nil sender (no bot token configured)
@@ -308,7 +313,7 @@ func (d *Dispatcher) Handle(ctx context.Context, ev outbox.Event) {
 		d.handleScanNotice(ctx, ev)
 		return
 	}
-	key, trigger, text, orgID, err := d.compose(ctx, ev)
+	key, trigger, text, orgID, sale, err := d.compose(ctx, ev)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
 			d.logger.Warn("sales.notify: could not build notification",
@@ -333,50 +338,55 @@ func (d *Dispatcher) Handle(ctx context.Context, ev outbox.Event) {
 	if !first {
 		return // an outbox retry, or the sibling event of the same refund
 	}
+	// Names are looked up only for a message that is really going out.
+	if sale != nil {
+		d.nameAds(ctx, sale)
+		text = d.withFooter(FormatSale(*sale))
+	}
 	for _, sub := range targets {
 		_ = d.deliver(ctx, sub, text)
 	}
 }
 
 // compose loads what the event is about and renders the message.
-func (d *Dispatcher) compose(ctx context.Context, ev outbox.Event) (key string, trigger Trigger, text, orgID string, err error) {
+func (d *Dispatcher) compose(ctx context.Context, ev outbox.Event) (key string, trigger Trigger, text, orgID string, sale *Sale, err error) {
 	switch ev.EventType {
 	case EventOrderPaid:
 		id := payloadString(ev.Payload, "order_id", ev.AggregateID)
-		sale, err := d.store.SaleByOrder(ctx, id)
+		s, err := d.store.SaleByOrder(ctx, id)
 		if err != nil {
-			return "", 0, "", "", err
+			return "", 0, "", "", nil, err
 		}
-		cart, err := d.store.TicketCart(ctx, sale.OrgID, id)
+		cart, err := d.store.TicketCart(ctx, s.OrgID, id)
 		if err != nil {
 			// Keep the ticket announcement even if the shop lookup fails.
 			d.logger.Warn("sales.notify: ticket cart", "order_id", id, "error", err.Error())
 		} else {
-			sale.Cart = cart
+			s.Cart = cart
 		}
-		return "paid:" + id, TriggerOrderPaid, d.withFooter(FormatSale(sale)), sale.OrgID, nil
+		return "paid:" + id, TriggerOrderPaid, "", s.OrgID, &s, nil
 	case EventRefundBlockedScanned:
 		id := payloadString(ev.Payload, "ticket_id", ev.AggregateID)
 		r, err := d.store.RefundByTicket(ctx, id)
 		if err != nil {
-			return "", 0, "", "", err
+			return "", 0, "", "", nil, err
 		}
 		// The event row id keeps two blocks of one ticket apart (one per day
 		// and actor), while an outbox retry of the same row stays a no-op.
-		return "scanblock:" + ev.ID, TriggerTicketRefunded, d.withFooter(FormatRefundBlocked(r, payloadString(ev.Payload, "actor", ""))), r.OrgID, nil
+		return "scanblock:" + ev.ID, TriggerTicketRefunded, d.withFooter(FormatRefundBlocked(r, payloadString(ev.Payload, "actor", ""))), r.OrgID, nil, nil
 	case EventScanExceptionGranted:
 		id := payloadString(ev.Payload, "ticket_id", ev.AggregateID)
 		r, err := d.store.RefundByTicket(ctx, id)
 		if err != nil {
-			return "", 0, "", "", err
+			return "", 0, "", "", nil, err
 		}
 		text := FormatScanException(r, payloadString(ev.Payload, "note", ""), payloadString(ev.Payload, "expires_at", ""))
-		return "scanexc:" + ev.ID, TriggerTicketRefunded, d.withFooter(text), r.OrgID, nil
+		return "scanexc:" + ev.ID, TriggerTicketRefunded, d.withFooter(text), r.OrgID, nil, nil
 	default: // v1.ticket.refunded / v1.ticket.cancelled
 		id := payloadString(ev.Payload, "ticket_id", ev.AggregateID)
 		r, err := d.store.RefundByTicket(ctx, id)
 		if err != nil {
-			return "", 0, "", "", err
+			return "", 0, "", "", nil, err
 		}
 		// A provider refund names its amount on the event before the ticket
 		// row carries it.
@@ -385,7 +395,7 @@ func (d *Dispatcher) compose(ctx context.Context, ev outbox.Event) (key string, 
 				r.Amount = amt
 			}
 		}
-		return "refund:" + id, TriggerTicketRefunded, d.withFooter(FormatRefund(r)), r.OrgID, nil
+		return "refund:" + id, TriggerTicketRefunded, d.withFooter(FormatRefund(r)), r.OrgID, nil, nil
 	}
 }
 
