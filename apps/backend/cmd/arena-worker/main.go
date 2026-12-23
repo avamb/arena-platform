@@ -1104,6 +1104,7 @@ func buildSalesNotifier(pool *pgxpool.Pool, cfg *config.Config, logger *slog.Log
 	}
 	logger.Info("sales notifier built", "telegram_configured", sender != nil, "events_bot", cfg.EventsTelegramBotUsername, "shop_delivery_buttons", cfg.ShopDeliveryButtonsEnabled)
 	return salesnotify.NewDispatcher(salesnotify.NewPGStore(pool), sender, logger).
+		WithAdNames(buildAdNames(pool, cfg, logger)).
 		WithEventsBot(cfg.EventsTelegramBotUsername).
 		WithDeliveryButtons(cfg.ShopDeliveryButtonsEnabled)
 }
