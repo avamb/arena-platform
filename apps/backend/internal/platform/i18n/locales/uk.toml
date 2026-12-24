@@ -8521,3 +8521,468 @@ other = "Не вдалося підтвердити зміну. Перевірт
 
 ["bot.hp.i.gs.controllers"]
 other = "Відкриває перепустки контролерів на вході для цього заходу."
+
+["bot.mn.ads_btn"]
+other = "📊 Реклама і продажі"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Реклама і продажі</b>\nЗвідки приходять покупці й до якого кроку вони доходять."
+
+["bot.fn.card_btn"]
+other = "📊 Воронка продажу"
+
+["bot.fn.org_btn"]
+other = "📊 Воронка всієї організації"
+
+["bot.fn.events_btn"]
+other = "🎫 За заходами"
+
+["bot.fn.events_title"]
+other = "Виберіть захід."
+
+["bot.fn.events_empty"]
+other = "Заходів поки немає."
+
+["bot.fn.title_event"]
+other = "<b>Воронка продажу: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Воронка всієї організації: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "Від {{.From}} до {{.To}}"
+
+["bot.fn.session"]
+other = "Сеанс: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Сеанс: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "Усі сеанси"
+
+["bot.fn.pick_session"]
+other = "Виберіть сеанс."
+
+["bot.fn.one_session_note"]
+other = "Перегляд стосується заходу, а не одного сеансу. Тому ми не показуємо його для одного сеансу."
+
+["bot.fn.no_browser"]
+other = "Немає кроків у браузері (сайт працює через плагін): воронка починається з оформлення."
+
+["bot.fn.steps_title"]
+other = "Від першого погляду до оплати"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} дійшли, −{{.Lost}}% втрачено"
+
+["bot.fn.suspect"]
+other = "ще {{.Count}} схожі на ботів"
+
+["bot.fn.revenue"]
+other = "Оплачено: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "З реклами: {{.Ad}} · Meta без мітки: {{.Meta}} · Без реклами: {{.Other}}"
+
+["bot.fn.empty"]
+other = "За цей період ми не порахували жодних даних. Лічильники з’являться, коли покупці відкриють захід."
+
+["bot.fn.note"]
+other = "Це орієнтир, а не доказ для рекламного кабінету. Бот може виглядати як людина, а людина може вимкнути лічильник. Ми рахуємо відкриття, сеанси й вибрані місця й не знаємо відвідувача. Оформлення, сторінки оплати й оплати ми рахуємо за вашими замовленнями."
+
+["bot.fn.today"]
+other = "Сьогодні"
+
+["bot.fn.last_days"]
+other = "Останні {{.Days}} дн."
+
+["bot.fn.charts_btn"]
+other = "📊 Графіки"
+
+["bot.fn.sources_btn"]
+other = "Звідки прийшли покупці"
+
+["bot.fn.links_btn"]
+other = "Відстежувані посилання й QR-коди"
+
+["bot.fn.gateway_btn"]
+other = "Сайти з плагіном"
+
+["bot.fn.delivery_btn"]
+other = "Надсилання до Meta і GA4"
+
+["bot.fn.outbound_btn"]
+other = "Переходи на каси"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Оновити назви кампаній"
+
+["bot.fn.kind_ad"]
+other = "Реклама"
+
+["bot.fn.kind_meta"]
+other = "Meta без мітки"
+
+["bot.fn.kind_other"]
+other = "Без реклами"
+
+["bot.fn.meta_hint"]
+other = "Meta без мітки: перехід з Facebook/Instagram без міток оголошення."
+
+["bot.fn.direct"]
+other = "Без кампанії"
+
+["bot.fn.campaign"]
+other = "Кампанія: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "Ці сайти продають через плагін. Вони не показують кроків до кошика. Їхня воронка починається з вибраних місць."
+
+["bot.fn.delivery_note"]
+other = "Скільки дій покупців ми надіслали до Meta і Google Analytics 4, скільки не дійшло й скільки чекає в черзі."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: надіслано {{.Sent}}, помилок {{.Failed}}, у черзі {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "пропущено {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Переходів на каси: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Частка відвідувачів: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "За цей період з вашого сайту ніхто не перейшов на касу."
+
+["bot.fn.out_by_day"]
+other = "За днями"
+
+["bot.fn.out_by_seller"]
+other = "За касами"
+
+["bot.fn.out_by_source"]
+other = "За джерелами"
+
+["bot.fn.out_direct"]
+other = "Прямі"
+
+["bot.fn.step_view"]
+other = "Побачили захід"
+
+["bot.fn.step_tickets_click"]
+other = "Натиснули «Квитки»"
+
+["bot.fn.step_session_open"]
+other = "Відкрили сеанс"
+
+["bot.fn.step_seats_chosen"]
+other = "Вибрали місця або квитки"
+
+["bot.fn.step_checkout_start"]
+other = "Почали оформлення"
+
+["bot.fn.step_accept_terms"]
+other = "Прийняли умови"
+
+["bot.fn.step_payment_open"]
+other = "Відкрили сторінку оплати"
+
+["bot.fn.step_add_payment_info"]
+other = "Ввели дані оплати"
+
+["bot.fn.step_paid"]
+other = "Оплатили"
+
+["bot.fn.conv_view_content"]
+other = "Перегляд заходу"
+
+["bot.fn.conv_tickets_click"]
+other = "Натискання «Квитки»"
+
+["bot.fn.conv_add_to_cart"]
+other = "Додавання до кошика"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Початок оформлення"
+
+["bot.fn.conv_accept_terms"]
+other = "Прийняття умов"
+
+["bot.fn.conv_add_payment_info"]
+other = "Введення даних оплати"
+
+["bot.fn.conv_purchase"]
+other = "Покупка"
+
+["bot.hp.i.sa.org"]
+other = "воронка всіх заходів разом."
+
+["bot.hp.i.sa.events"]
+other = "виберіть захід і перегляньте його воронку."
+
+["bot.hp.i.gs.funnel"]
+other = "до якого кроку дійшли покупці цього заходу і звідки вони прийшли."
+
+["bot.mads.week_btn"]
+other = "Підсумок тижня"
+
+["bot.mads.camps_btn"]
+other = "Кампанії"
+
+["bot.mads.loading"]
+other = "Завантажуємо рекламу…"
+
+["bot.mads.week_period"]
+other = "Дні: з {{.Since}} по {{.Until}}. Кабінет: {{.Account}}."
+
+["bot.mads.week_spent"]
+other = "Витрачено: {{.Amount}}. Тижнем раніше: {{.Previous}}."
+
+["bot.mads.week_purchases"]
+other = "Meta нарахувала покупок: {{.Count}}. Тижнем раніше: {{.Previous}}."
+
+["bot.mads.week_orders"]
+other = "У ваших оплачених замовленнях: {{.List}}"
+
+["bot.mads.orders_item"]
+other = "замовлень {{.Count}}, виторг {{.Amount}}"
+
+["bot.mads.orders_none"]
+other = "оплачених замовлень немає"
+
+["bot.mads.week_campaigns"]
+other = "Кампаній іде: {{.Running}}. Зупинено: {{.Paused}}."
+
+["bot.mads.findings_title"]
+other = "Що ми знайшли"
+
+["bot.mads.findings_none"]
+other = "Нічого дивного не знайшли."
+
+["bot.mads.account"]
+other = "Рекламний кабінет: {{.Name}} ({{.Currency}})"
+
+["bot.mads.days_btn"]
+other = "{{.Days}} дн."
+
+["bot.mads.empty"]
+other = "У цьому періоді кампаній немає."
+
+["bot.mads.filter_empty"]
+other = "У цій групі нічого немає."
+
+["bot.mads.truncated"]
+other = "Список обрізано. Показано лише найбільші."
+
+["bot.mads.rec_title"]
+other = "Замовлення й мітки"
+
+["bot.mads.rec_counts"]
+other = "Оплачених замовлень за період: {{.Total}}. З мітками: {{.Tagged}}. Без міток: {{.Untagged}}."
+
+["bot.mads.rec_unmatched"]
+other = "Замовлення з Meta без кампанії: {{.Orders}}."
+
+["bot.mads.utm_title"]
+other = "Як пов'язати замовлення з кампаніями"
+
+["bot.mads.utm_text"]
+other = "У Meta відкрийте оголошення й знайдіть поле «Параметри URL». Вставте туди цей рядок. Meta сама підставить номери. Тоді кожне замовлення покаже, яка кампанія його привела."
+
+["bot.mads.dates_range"]
+other = "{{.From}} — {{.To}}"
+
+["bot.mads.dates_from"]
+other = "з {{.From}}"
+
+["bot.mads.dates_to"]
+other = "до {{.To}}"
+
+["bot.mads.budget_daily"]
+other = "{{.Amount}} на день"
+
+["bot.mads.budget_lifetime"]
+other = "{{.Amount}} усього"
+
+["bot.mads.f_meta"]
+other = "Meta нарахувала покупок: {{.Count}}"
+
+["bot.mads.f_ours"]
+other = "У ваших замовленнях: {{.Count}}"
+
+["bot.mads.roas_value"]
+other = "{{.Value}} на 1 витрачену"
+
+["bot.mads.roas_differs"]
+other = "Валюти різні"
+
+["bot.mads.roas_none"]
+other = "Замовлень немає"
+
+["bot.mads.no_adsets"]
+other = "У цій кампанії немає груп."
+
+["bot.mads.sev_alert"]
+other = "Терміново"
+
+["bot.mads.sev_warn"]
+other = "Перевірте"
+
+["bot.mads.sev_info"]
+other = "До відома"
+
+["bot.mads.finding_nothing_running"]
+other = "Зараз не йде жодна кампанія. Кампаній у кабінеті: {{.Campaigns}}."
+
+["bot.mads.finding_spend_no_sales"]
+other = "Кампанія {{.Campaign}} витратила {{.Amount}}. Замовлень від неї ми не бачимо."
+
+["bot.mads.finding_rejected_ad"]
+other = "Meta відхилила оголошення {{.Ad}} у кампанії {{.Campaign}}. Воно витратило {{.Amount}}."
+
+["bot.mads.finding_no_budget"]
+other = "У кампанії {{.Campaign}} немає бюджету."
+
+["bot.mads.finding_price_jump"]
+other = "Одна покупка в кампанії {{.Campaign}} подорожчала на {{.Pct}} відсотків: з {{.Previous}} до {{.Current}}."
+
+["bot.mads.finding_pixel_drop"]
+other = "Кампанія {{.Campaign}} витрачала гроші, а Meta не нарахувала покупок. Тижнем раніше було {{.Previous}}. У ваших замовленнях: {{.Orders}}. Перевірте датасет."
+
+["bot.mads.finding_purchases_mismatch"]
+other = "У кампанії {{.Campaign}} Meta нарахувала покупок: {{.Meta}}. У ваших замовленнях: {{.Orders}}."
+
+["bot.mads.finding_untagged_share"]
+other = "{{.Pct}} відсотків оплачених замовлень без міток: {{.Untagged}} з {{.Total}}. Ми не можемо сказати, яка реклама їх привела."
+
+["bot.mads.finding_unmatched_meta"]
+other = "Замовлень з Meta: {{.Orders}}, але в них немає кампанії цього кабінету."
+
+["bot.mads.finding_unknown"]
+other = "Потрібно перевірити: {{.Code}}."
+
+["bot.mads.status_running"]
+other = "Іде"
+
+["bot.mads.status_paused"]
+other = "Зупинена"
+
+["bot.mads.status_rejected"]
+other = "Відхилена"
+
+["bot.mads.status_no_budget"]
+other = "Немає бюджету"
+
+["bot.mads.status_ended"]
+other = "Завершена"
+
+["bot.mads.status_scheduled"]
+other = "Запланована"
+
+["bot.mads.status_other"]
+other = "Потребує уваги"
+
+["bot.mads.objective_sales_site"]
+other = "Продажі на сайті"
+
+["bot.mads.objective_leads"]
+other = "Заявки"
+
+["bot.mads.objective_traffic"]
+other = "Переходи"
+
+["bot.mads.objective_engagement"]
+other = "Взаємодія"
+
+["bot.mads.objective_awareness"]
+other = "Охоплення"
+
+["bot.mads.objective_app"]
+other = "Застосунок"
+
+["bot.mads.objective_other"]
+other = "Інша"
+
+["bot.mads.flag_purchases_mismatch"]
+other = "Покупки розходяться"
+
+["bot.mads.flag_spend_no_sales"]
+other = "Витрати є, замовлень немає"
+
+["bot.mads.flag_meta_no_ours"]
+other = "Meta нарахувала покупки, замовлень у вас немає"
+
+["bot.mads.flag_ours_no_meta"]
+other = "Замовлення є, Meta не нарахувала покупок"
+
+["bot.mads.flag_currency_differs"]
+other = "Продажі в іншій валюті"
+
+["bot.mads.flag_unknown"]
+other = "Перевірте цифри"
+
+["bot.mads.btn"]
+other = "📈 Рекламний кабінет"
+
+["bot.mads.title"]
+other = "📈 <b>Рекламний кабінет</b>\nЦі екрани лише читають ваш рекламний кабінет Meta. Вони нічого в ньому не змінюють."
+
+["bot.mads.unavailable"]
+other = "<b>Meta ще не готова</b>\nПідключіть Meta, виберіть рекламний кабінет і дозвольте читати рекламу. Тоді тут зʼявляться ваші оголошення."
+
+["bot.mads.graph_error"]
+other = "Meta не відповіла. Спробуйте ще раз."
+
+["bot.mads.period"]
+other = "Дні: з {{.Since}} по {{.Until}}."
+
+["bot.mads.filter_running"]
+other = "Ідуть · {{.Count}}"
+
+["bot.mads.filter_not_running"]
+other = "Не ідуть · {{.Count}}"
+
+["bot.mads.filter_all"]
+other = "Усі · {{.Count}}"
+
+["bot.mads.f_status"]
+other = "Статус: {{.Value}}"
+
+["bot.mads.f_objective"]
+other = "Мета: {{.Value}}"
+
+["bot.mads.f_dates"]
+other = "Дати: {{.Value}}"
+
+["bot.mads.f_budget"]
+other = "Бюджет: {{.Value}}"
+
+["bot.mads.f_spend"]
+other = "Витрачено: {{.Amount}}"
+
+["bot.mads.f_reach"]
+other = "Охоплення: {{.Value}}"
+
+["bot.mads.f_revenue"]
+other = "Ваш виторг: {{.Value}}"
+
+["bot.mads.f_roas"]
+other = "Окупність: {{.Value}}"
+
+["bot.mads.adsets_btn"]
+other = "Групи оголошень ({{.Count}})"
+
+["bot.mads.adsets_title"]
+other = "<b>Групи оголошень</b>"
+
+["bot.mads.ads_title"]
+other = "<b>Оголошення групи</b> {{.Name}}"
+
+["bot.mads.no_ads"]
+other = "У цій групі немає оголошень."
+
+["bot.hp.i.sa.ads"]
+other = "ваша реклама в Meta: зведення за тиждень і кампанії."

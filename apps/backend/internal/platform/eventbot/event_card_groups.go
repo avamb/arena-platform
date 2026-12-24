@@ -230,6 +230,7 @@ func (b *Bot) cardGroupItems(loc string, id *Identity, eventID uuid.UUID, group 
 			return nil
 		}
 		items.add("gs.summary", b.mnBtn(loc, "bot.ec.summary_btn", "ec:es:"+ev))
+		items.add("gs.funnel", b.mnBtn(loc, "bot.fn.card_btn", funnelData(&eventID)))
 		items.add("gs.orders", b.mnBtn(loc, "bot.ord.btn", "or:e:"+ev))
 		items.add("gs.guests", b.mnBtn(loc, "bot.ec.g.guests_btn", "ec:gl:"+ev))
 		if canScannerPasses(id) { // the controllers' passes of the scanner app (spec 69, MA-12)

@@ -125,6 +125,20 @@ export function oursLine(list: readonly { currency: string; orders: number; reve
   return list.map((o) => t("adsov.week.ordersItem", { count: o.orders, amount: money(o.revenue_minor, o.currency) })).join(" | ");
 }
 
+/** How much a number moved against the week before, as a share (0.5 is +50 %); null when there is nothing to compare with. */
+export function changeShare(current: number, previous: number): number | null {
+  return previous > 0 ? (current - previous) / previous : null;
+}
+
+/** The charts show at most this many campaigns. */
+export const CHART_LIMIT = 10;
+
+/** Campaigns worth a bar (money spent, purchases or orders), the biggest spend first. */
+export function chartCampaigns(campaigns: readonly MetaAdsCampaign[]): { shown: MetaAdsCampaign[]; total: number } {
+  const worth = campaigns.filter((c) => c.spend_minor > 0 || c.meta_purchases > 0 || c.ours.length > 0).sort((a, b) => b.spend_minor - a.spend_minor);
+  return { shown: worth.slice(0, CHART_LIMIT), total: worth.length };
+}
+
 /** Revenue over spend, only when the revenue is in the currency of the ad account. */
 export type Roas = { kind: "none" } | { kind: "differs" } | { kind: "value"; value: number };
 

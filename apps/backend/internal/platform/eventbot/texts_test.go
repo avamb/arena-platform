@@ -64,6 +64,10 @@ func TestEventBot_LocaleBundleHasEveryKey(t *testing.T) {
 		"ToShip": 3, "Review": "1", "Unpaid": 2, "Country": "ES", "Domain": "shop.example.test", "ReasonLine": "", "Seconds": 60, "Who": "who",
 		// the help of a screen (screen_help.go)
 		"Screen": "s", "Path": "p",
+		// the funnel screens (funnel_screens.go)
+		"From": "01.11.2026", "To": "30.11.2026", "Lost": 60, "Ad": 1, "Meta": 2, "Failed": "0",
+		// the ad account screens (ads_screens.go)
+		"Since": "s", "Account": "a", "Previous": "p", "Running": 1, "Paused": 2, "Tagged": 1, "Untagged": 2, "Campaign": "c", "Campaigns": 3, "Current": "c",
 		// the translations screens (translations.go)
 		"Lang": "Deutsch", "Langs": "Deutsch, English",
 	}

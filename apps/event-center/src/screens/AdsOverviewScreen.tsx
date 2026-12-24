@@ -9,6 +9,7 @@ import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ErrorNotice } from "@/components/ErrorNotice";
+import { Bars, type BarGroup } from "@/components/funnel/Bars";
 import { ScreenHelp } from "@/components/ScreenHelp";
 import { Loading } from "@/components/ui";
 import {
@@ -24,6 +25,9 @@ import {
   STATUS_FILTERS,
   STATUS_FILTER_KEYS,
   UTM_TEMPLATE,
+  changeShare,
+  chartCampaigns,
+  CHART_LIMIT,
   composeSummaryText,
   filterCampaigns,
   loadStatusFilter,
@@ -33,7 +37,6 @@ import {
   findingText,
   isUnavailable,
   objectiveKey,
-  oursLine,
   roasOf,
   severityKey,
   statusKey,
@@ -70,26 +73,52 @@ async function copyText(text: string, ok: string, fail: string, set: (n: CopyNot
 
 const severityBadge = (s: string) => (s === "alert" ? "badge-bad" : s === "warn" ? "badge-wait" : "badge-neutral");
 
+function Tile({ testId, label, value, notes }: { testId: string; label: string; value: string; notes: readonly string[] }) {
+  return (
+    <li className="stat-tile" data-testid={testId}>
+      <p className="stat-label">{label}</p>
+      <p className="stat-value">{value}</p>
+      {notes.map((n, i) => (
+        <p key={i} className="stat-note">
+          {n}
+        </p>
+      ))}
+    </li>
+  );
+}
+
 function SummaryBlock({ summary }: { summary: MetaAdsSummary }) {
   const { t, locale } = useI18n();
   const [note, setNote] = useState<CopyNote>(null);
   const money = (minor: number, currency: string) => formatMoney(minor, currency, locale);
   const cur = summary.ad_account.currency;
   const text = composeSummaryText(summary, t, money);
+  const { totals, previous_totals: previous } = summary;
+  const versus = (current: number, before: number, beforeText: string) => {
+    const change = changeShare(current, before);
+    const line = t("adsov.tile.previous", { value: beforeText });
+    return change === null ? [line] : [new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero" }).format(change), line];
+  };
   return (
     <section aria-labelledby="adsov-week" data-testid="ads-ov-summary">
       <h2 id="adsov-week">{t("adsov.week.title")}</h2>
       <p className="muted">{t("adsov.week.period", { since: summary.period.since, until: summary.period.until, account: summary.ad_account.name })}</p>
-      <ul>
-        <li data-testid="ads-ov-spent">{t("adsov.week.spent", { amount: money(summary.totals.spend_minor, cur), previous: money(summary.previous_totals.spend_minor, cur) })}</li>
-        <li data-testid="ads-ov-purchases">
-          {t("adsov.week.purchases", { count: summary.totals.meta_purchases, previous: summary.previous_totals.meta_purchases })}
-        </li>
-        <li data-testid="ads-ov-orders">{t("adsov.week.orders", { list: oursLine(summary.totals.our_orders_by_currency, t, money) })}</li>
-        <li data-testid="ads-ov-running">
-          {t("adsov.week.campaigns", { running: summary.totals.running_campaigns, paused: summary.totals.paused_campaigns })}
-        </li>
+      <ul className="stat-tiles">
+        <Tile testId="ads-ov-spent" label={t("adsov.tile.spent")} value={money(totals.spend_minor, cur)} notes={versus(totals.spend_minor, previous.spend_minor, money(previous.spend_minor, cur))} />
+        <Tile
+          testId="ads-ov-purchases"
+          label={t("adsov.tile.purchases")}
+          value={formatNumber(totals.meta_purchases, locale)}
+          notes={versus(totals.meta_purchases, previous.meta_purchases, formatNumber(previous.meta_purchases, locale))}
+        />
+        <Tile
+          testId="ads-ov-orders"
+          label={t("adsov.tile.orders")}
+          value={formatNumber(totals.our_orders_by_currency.reduce((n, o) => n + o.orders, 0), locale)}
+          notes={totals.our_orders_by_currency.map((o) => money(o.revenue_minor, o.currency))}
+        />
       </ul>
+      <p data-testid="ads-ov-running">{t("adsov.week.campaigns", { running: totals.running_campaigns, paused: totals.paused_campaigns })}</p>
       <h3>{t("adsov.findings.title")}</h3>
       {summary.findings.length === 0 ? (
         <p data-testid="ads-ov-no-findings">{t("adsov.findings.none")}</p>
@@ -154,25 +183,25 @@ function CampaignRows({ c, currency, open, onToggle }: { c: MetaAdsCampaign; cur
             {open ? t("adsov.collapse") : t("adsov.expand")}
           </button>
         </th>
-        <td data-testid={`ads-ov-status-${c.id}`}>{t(statusKey(c.status))}</td>
-        <td>{t(objectiveKey(c.objective))}</td>
-        <td>{dateText(c, t)}</td>
-        <td>{budget}</td>
-        <td>{money(c.spend_minor, currency)}</td>
-        <td>{formatNumber(c.reach, locale)}</td>
-        <td data-testid={`ads-ov-meta-${c.id}`}>{t("adsov.cell.meta", { count: c.meta_purchases })}</td>
-        <td data-testid={`ads-ov-ours-${c.id}`}>{t("adsov.cell.ours", { count: ourOrders })}</td>
-        <td data-testid={`ads-ov-revenue-${c.id}`}>
-          {c.ours.length === 0 ? "—" : c.ours.map((o) => <div key={o.currency}>{money(o.revenue_minor, o.currency)}</div>)}
+        <td data-label={t("adsov.col.status")} data-testid={`ads-ov-status-${c.id}`}>{t(statusKey(c.status))}</td>
+        <td data-label={t("adsov.col.objective")}>{t(objectiveKey(c.objective))}</td>
+        <td data-label={t("adsov.col.dates")}>{dateText(c, t)}</td>
+        <td data-label={t("adsov.col.budget")}>{budget}</td>
+        <td data-label={t("adsov.col.spend")}>{money(c.spend_minor, currency)}</td>
+        <td data-label={t("adsov.col.reach")}>{formatNumber(c.reach, locale)}</td>
+        <td data-label={t("adsov.col.meta")} data-testid={`ads-ov-meta-${c.id}`}>{t("adsov.cell.meta", { count: c.meta_purchases })}</td>
+        <td data-label={t("adsov.col.ours")} data-testid={`ads-ov-ours-${c.id}`}>{t("adsov.cell.ours", { count: ourOrders })}</td>
+        <td data-label={t("adsov.col.revenue")} data-testid={`ads-ov-revenue-${c.id}`}>
+          {c.ours.length === 0 ? "—" : <div>{c.ours.map((o) => <div key={o.currency}>{money(o.revenue_minor, o.currency)}</div>)}</div>}
         </td>
-        <td data-testid={`ads-ov-roas-${c.id}`}>
+        <td data-label={t("adsov.col.roas")} data-testid={`ads-ov-roas-${c.id}`}>
           {roas.kind === "value" ? t("adsov.roas.value", { value: formatNumber(roas.value, locale) }) : roas.kind === "differs" ? t("adsov.roas.differs") : t("adsov.roas.none")}
         </td>
-        <td data-testid={`ads-ov-flags-${c.id}`}>
+        <td data-label={t("adsov.col.flags")} data-testid={`ads-ov-flags-${c.id}`}>
           {c.flags.length === 0 ? (
             "—"
           ) : (
-            <ul>
+            <ul className="adsov-flags">
               {c.flags.map((f) => (
                 <li key={f} data-flag={f}>
                   <span className="badge badge-wait">{t(FLAG_KEYS[f] ?? "adsov.flag.unknown")}</span>
@@ -208,6 +237,55 @@ function CampaignRows({ c, currency, open, onToggle }: { c: MetaAdsCampaign; cur
           </td>
         </tr>
       )}
+    </>
+  );
+}
+
+/** Two charts of the same campaigns: money (one currency, the account's) and purchases against orders. */
+function CampaignCharts({ campaigns, currency }: { campaigns: readonly MetaAdsCampaign[]; currency: string }) {
+  const { t, locale } = useI18n();
+  const money = (minor: number, cur: string) => formatMoney(minor, cur, locale);
+  const { shown, total } = chartCampaigns(campaigns);
+  if (total === 0) return null;
+  const moneyGroups: BarGroup[] = shown.map((c) => {
+    const same = c.ours.find((o) => o.currency === currency);
+    const other = c.ours.filter((o) => o.currency !== currency);
+    const revenue = [
+      // Without an order in the account currency and with sales in another one, a zero would read as "nothing sold".
+      ...(same !== undefined || other.length === 0 ? [t("adsov.chart.revenueValue", { amount: money(same?.revenue_minor ?? 0, currency) })] : []),
+      ...(other.length > 0 ? [t("adsov.chart.otherCurrency", { amount: other.map((o) => money(o.revenue_minor, o.currency)).join(" | ") })] : []),
+    ];
+    return {
+      id: c.id,
+      name: c.name,
+      bars: [
+        { series: 0, value: c.spend_minor, text: t("adsov.chart.spentValue", { amount: money(c.spend_minor, currency) }) },
+        { series: 1, value: same?.revenue_minor ?? (other.length > 0 ? null : 0), text: revenue.join(". ") },
+      ],
+    };
+  });
+  const countGroups: BarGroup[] = shown.map((c) => {
+    const orders = c.ours.reduce((n, o) => n + o.orders, 0);
+    return {
+      id: c.id,
+      name: c.name,
+      bars: [
+        { series: 0, value: c.meta_purchases, text: t("adsov.chart.metaValue", { count: formatNumber(c.meta_purchases, locale) }) },
+        { series: 1, value: orders, text: t("adsov.chart.oursValue", { count: formatNumber(orders, locale) }) },
+      ],
+    };
+  });
+  return (
+    <>
+      {total > shown.length && (
+        <p className="muted" data-testid="ads-ov-chart-capped">
+          {t("adsov.chart.capped", { shown: CHART_LIMIT, total })}
+        </p>
+      )}
+      <h3>{t("adsov.chart.moneyTitle", { currency })}</h3>
+      <Bars testId="ads-ov-chart-money" groups={moneyGroups} legend={[t("adsov.chart.spent"), t("adsov.chart.revenue")]} />
+      <h3>{t("adsov.chart.countTitle")}</h3>
+      <Bars testId="ads-ov-chart-orders" groups={countGroups} legend={[t("adsov.chart.meta"), t("adsov.chart.ours")]} />
     </>
   );
 }
@@ -275,8 +353,10 @@ function ReportBlock({ report, days, onDays }: { report: MetaAdsReport; days: Me
           </button>
         </p>
       ) : (
+        <>
+        <CampaignCharts campaigns={shown} currency={currency} />
         <div className="table-wrap">
-          <table className="table" data-testid="ads-ov-table">
+          <table className="table adsov-table" data-testid="ads-ov-table">
             <thead>
               <tr>
                 <th scope="col">{t("adsov.col.name")}</th>
@@ -300,6 +380,7 @@ function ReportBlock({ report, days, onDays }: { report: MetaAdsReport; days: Me
             </tbody>
           </table>
         </div>
+        </>
       )}
       {report.truncated && (
         <p className="notice" role="status" data-testid="ads-ov-truncated">
@@ -322,7 +403,7 @@ function UtmBlock() {
     <section aria-labelledby="adsov-utm" data-testid="ads-ov-utm">
       <h2 id="adsov-utm">{t("adsov.utm.title")}</h2>
       <p>{t("adsov.utm.text")}</p>
-      <pre className="mono" tabIndex={0} data-testid="ads-ov-utm-template">
+      <pre className="mono adsov-utm-template" tabIndex={0} data-testid="ads-ov-utm-template">
         {UTM_TEMPLATE}
       </pre>
       <p className="actions">

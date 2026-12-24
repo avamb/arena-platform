@@ -71,3 +71,14 @@
 .funnel-deliveries th[colspan] {
   text-align: center;
 }
+
+/* On a phone the cell is "column name | value": a long campaign stays one block and wraps. */
+.funnel-campaign {
+  min-width: 0;
+}
+
+@media (max-width: 599px) {
+  .table.funnel-sources td::before {
+    flex: 0 0 auto;
+  }
+}

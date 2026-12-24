@@ -8505,3 +8505,468 @@ other = "Could not confirm the change. Check the current mark before trying agai
 
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."
+
+["bot.mn.ads_btn"]
+other = "📊 Ads and sales"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Ads and sales</b>\nSee where buyers come from and how far they get."
+
+["bot.fn.card_btn"]
+other = "📊 Funnel"
+
+["bot.fn.org_btn"]
+other = "📊 Organization funnel"
+
+["bot.fn.events_btn"]
+other = "🎫 By event"
+
+["bot.fn.events_title"]
+other = "Choose an event."
+
+["bot.fn.events_empty"]
+other = "There are no events yet."
+
+["bot.fn.title_event"]
+other = "<b>Sales funnel: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Funnel of the whole organization: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "From {{.From}} to {{.To}}"
+
+["bot.fn.session"]
+other = "Session: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Session: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "All sessions"
+
+["bot.fn.pick_session"]
+other = "Choose a session."
+
+["bot.fn.one_session_note"]
+other = "A page view is for the event and not for one session. For this reason we do not show it for one session."
+
+["bot.fn.no_browser"]
+other = "No browser steps (the site sells through the plugin): the funnel starts at checkout."
+
+["bot.fn.steps_title"]
+other = "From the first look to the payment"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} continued, −{{.Lost}}% lost"
+
+["bot.fn.suspect"]
+other = "{{.Count}} more look like bots"
+
+["bot.fn.revenue"]
+other = "Paid: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "From ads: {{.Ad}} · Meta unlabeled: {{.Meta}} · Not from ads: {{.Other}}"
+
+["bot.fn.empty"]
+other = "We counted no data for this period. The counts show when buyers open the event."
+
+["bot.fn.note"]
+other = "This is a guide, not proof for an advertising account. A bot can look like a person, and a person can turn off the counter. We count opens, sessions and selected seats and we do not know the visitor. We count checkouts, payment pages and payments from your orders."
+
+["bot.fn.today"]
+other = "Today"
+
+["bot.fn.last_days"]
+other = "Last {{.Days}} days"
+
+["bot.fn.charts_btn"]
+other = "📊 Charts"
+
+["bot.fn.sources_btn"]
+other = "Where buyers came from"
+
+["bot.fn.links_btn"]
+other = "Tracked links and QR codes"
+
+["bot.fn.gateway_btn"]
+other = "Sites with the plugin"
+
+["bot.fn.delivery_btn"]
+other = "Sending to Meta and GA4"
+
+["bot.fn.outbound_btn"]
+other = "Clicks to box offices"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Refresh campaign names"
+
+["bot.fn.kind_ad"]
+other = "Ad"
+
+["bot.fn.kind_meta"]
+other = "Meta unlabeled"
+
+["bot.fn.kind_other"]
+other = "Not an ad"
+
+["bot.fn.meta_hint"]
+other = "Meta unlabeled: visit from Facebook/Instagram without ad labels."
+
+["bot.fn.direct"]
+other = "Without a campaign"
+
+["bot.fn.campaign"]
+other = "Campaign: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "These sites sell through the plugin. They show no steps before the cart. Their funnel starts at the selected seats."
+
+["bot.fn.delivery_note"]
+other = "How many buyer events we sent to Meta and Google Analytics 4, and how many failed or wait in the queue."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: sent {{.Sent}}, failed {{.Failed}}, in the queue {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "skipped {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Clicks to box offices: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Share of visitors: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "No one went to a box office from your site in this period."
+
+["bot.fn.out_by_day"]
+other = "By day"
+
+["bot.fn.out_by_seller"]
+other = "By box office"
+
+["bot.fn.out_by_source"]
+other = "By source"
+
+["bot.fn.out_direct"]
+other = "Direct"
+
+["bot.fn.step_view"]
+other = "Saw the event"
+
+["bot.fn.step_tickets_click"]
+other = "Clicked \"Tickets\""
+
+["bot.fn.step_session_open"]
+other = "Opened a session"
+
+["bot.fn.step_seats_chosen"]
+other = "Selected seats or tickets"
+
+["bot.fn.step_checkout_start"]
+other = "Started checkout"
+
+["bot.fn.step_accept_terms"]
+other = "Accepted the terms"
+
+["bot.fn.step_payment_open"]
+other = "Opened the payment page"
+
+["bot.fn.step_add_payment_info"]
+other = "Entered payment details"
+
+["bot.fn.step_paid"]
+other = "Paid"
+
+["bot.fn.conv_view_content"]
+other = "Viewed the event"
+
+["bot.fn.conv_tickets_click"]
+other = "Clicked \"Tickets\""
+
+["bot.fn.conv_add_to_cart"]
+other = "Added to the cart"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Started checkout"
+
+["bot.fn.conv_accept_terms"]
+other = "Accepted the terms"
+
+["bot.fn.conv_add_payment_info"]
+other = "Entered payment details"
+
+["bot.fn.conv_purchase"]
+other = "Purchase"
+
+["bot.hp.i.sa.org"]
+other = "the funnel of all events together."
+
+["bot.hp.i.sa.events"]
+other = "choose one event and see its funnel."
+
+["bot.hp.i.gs.funnel"]
+other = "how far buyers of this event got and where they came from."
+
+["bot.mads.week_btn"]
+other = "Summary of the week"
+
+["bot.mads.camps_btn"]
+other = "Campaigns"
+
+["bot.mads.loading"]
+other = "Loading the ads…"
+
+["bot.mads.week_period"]
+other = "Days: {{.Since}} to {{.Until}}. Account: {{.Account}}."
+
+["bot.mads.week_spent"]
+other = "Spent: {{.Amount}}. The week before: {{.Previous}}."
+
+["bot.mads.week_purchases"]
+other = "Meta counts {{.Count}} purchases. The week before: {{.Previous}}."
+
+["bot.mads.week_orders"]
+other = "In your paid orders: {{.List}}"
+
+["bot.mads.orders_item"]
+other = "orders {{.Count}}, revenue {{.Amount}}"
+
+["bot.mads.orders_none"]
+other = "no paid orders"
+
+["bot.mads.week_campaigns"]
+other = "Campaigns running: {{.Running}}. Paused: {{.Paused}}."
+
+["bot.mads.findings_title"]
+other = "What we found"
+
+["bot.mads.findings_none"]
+other = "We found nothing strange."
+
+["bot.mads.account"]
+other = "Ad account: {{.Name}} ({{.Currency}})"
+
+["bot.mads.days_btn"]
+other = "{{.Days}} days"
+
+["bot.mads.empty"]
+other = "There are no campaigns in this period."
+
+["bot.mads.filter_empty"]
+other = "Nothing in this group."
+
+["bot.mads.truncated"]
+other = "The list is cut. Only the biggest are shown."
+
+["bot.mads.rec_title"]
+other = "Orders and labels"
+
+["bot.mads.rec_counts"]
+other = "Paid orders in the period: {{.Total}}. With labels: {{.Tagged}}. Without labels: {{.Untagged}}."
+
+["bot.mads.rec_unmatched"]
+other = "Orders from Meta without a campaign: {{.Orders}}."
+
+["bot.mads.utm_title"]
+other = "How to link orders to campaigns"
+
+["bot.mads.utm_text"]
+other = "In Meta, open the ad and find the field URL parameters. Paste this line there. Meta fills in the ids. Then each order shows which campaign brought it."
+
+["bot.mads.dates_range"]
+other = "{{.From}} to {{.To}}"
+
+["bot.mads.dates_from"]
+other = "from {{.From}}"
+
+["bot.mads.dates_to"]
+other = "until {{.To}}"
+
+["bot.mads.budget_daily"]
+other = "{{.Amount}} a day"
+
+["bot.mads.budget_lifetime"]
+other = "{{.Amount}} in total"
+
+["bot.mads.f_meta"]
+other = "Meta counts {{.Count}} purchases"
+
+["bot.mads.f_ours"]
+other = "In your orders: {{.Count}}"
+
+["bot.mads.roas_value"]
+other = "{{.Value}} per 1 spent"
+
+["bot.mads.roas_differs"]
+other = "The currencies differ"
+
+["bot.mads.roas_none"]
+other = "No orders"
+
+["bot.mads.no_adsets"]
+other = "This campaign has no ad sets."
+
+["bot.mads.sev_alert"]
+other = "Alert"
+
+["bot.mads.sev_warn"]
+other = "Check"
+
+["bot.mads.sev_info"]
+other = "Note"
+
+["bot.mads.finding_nothing_running"]
+other = "No campaign is running now. Campaigns in the account: {{.Campaigns}}."
+
+["bot.mads.finding_spend_no_sales"]
+other = "The campaign {{.Campaign}} spent {{.Amount}}. We see no orders from it."
+
+["bot.mads.finding_rejected_ad"]
+other = "Meta rejected the ad {{.Ad}} in the campaign {{.Campaign}}. It spent {{.Amount}}."
+
+["bot.mads.finding_no_budget"]
+other = "The campaign {{.Campaign}} has no budget."
+
+["bot.mads.finding_price_jump"]
+other = "One purchase in {{.Campaign}} got {{.Pct}} percent more expensive: from {{.Previous}} to {{.Current}}."
+
+["bot.mads.finding_pixel_drop"]
+other = "The campaign {{.Campaign}} spent money, and Meta counts no purchases. The week before it counted {{.Previous}}. In your orders: {{.Orders}}. Check the dataset."
+
+["bot.mads.finding_purchases_mismatch"]
+other = "In {{.Campaign}} Meta counts {{.Meta}} purchases. In your orders there are {{.Orders}}."
+
+["bot.mads.finding_untagged_share"]
+other = "{{.Pct}} percent of your paid orders have no labels: {{.Untagged}} of {{.Total}}. We cannot tell which ad brought them."
+
+["bot.mads.finding_unmatched_meta"]
+other = "{{.Orders}} orders came from Meta, but they name no campaign of this account."
+
+["bot.mads.finding_unknown"]
+other = "Something to check: {{.Code}}."
+
+["bot.mads.status_running"]
+other = "Running"
+
+["bot.mads.status_paused"]
+other = "Paused"
+
+["bot.mads.status_rejected"]
+other = "Rejected"
+
+["bot.mads.status_no_budget"]
+other = "No budget"
+
+["bot.mads.status_ended"]
+other = "Ended"
+
+["bot.mads.status_scheduled"]
+other = "Scheduled"
+
+["bot.mads.status_other"]
+other = "Needs attention"
+
+["bot.mads.objective_sales_site"]
+other = "Sales on the site"
+
+["bot.mads.objective_leads"]
+other = "Leads"
+
+["bot.mads.objective_traffic"]
+other = "Visits"
+
+["bot.mads.objective_engagement"]
+other = "Engagement"
+
+["bot.mads.objective_awareness"]
+other = "Reach"
+
+["bot.mads.objective_app"]
+other = "App"
+
+["bot.mads.objective_other"]
+other = "Other"
+
+["bot.mads.flag_purchases_mismatch"]
+other = "The purchases differ"
+
+["bot.mads.flag_spend_no_sales"]
+other = "Spent, no orders"
+
+["bot.mads.flag_meta_no_ours"]
+other = "Meta counts purchases, you have no orders"
+
+["bot.mads.flag_ours_no_meta"]
+other = "You have orders, Meta counts none"
+
+["bot.mads.flag_currency_differs"]
+other = "Sales in another currency"
+
+["bot.mads.flag_unknown"]
+other = "Check the numbers"
+
+["bot.mads.btn"]
+other = "📈 Ad account"
+
+["bot.mads.title"]
+other = "📈 <b>Ad account</b>\nThese screens only read your Meta ad account. They change nothing there."
+
+["bot.mads.unavailable"]
+other = "<b>Meta is not ready yet</b>\nConnect Meta, choose an ad account and allow reading ads. Then you see your ads here."
+
+["bot.mads.graph_error"]
+other = "Meta did not answer. Try again."
+
+["bot.mads.period"]
+other = "Days: {{.Since}} to {{.Until}}."
+
+["bot.mads.filter_running"]
+other = "Running · {{.Count}}"
+
+["bot.mads.filter_not_running"]
+other = "Not running · {{.Count}}"
+
+["bot.mads.filter_all"]
+other = "All · {{.Count}}"
+
+["bot.mads.f_status"]
+other = "Status: {{.Value}}"
+
+["bot.mads.f_objective"]
+other = "Goal: {{.Value}}"
+
+["bot.mads.f_dates"]
+other = "Dates: {{.Value}}"
+
+["bot.mads.f_budget"]
+other = "Budget: {{.Value}}"
+
+["bot.mads.f_spend"]
+other = "Spent: {{.Amount}}"
+
+["bot.mads.f_reach"]
+other = "Reach: {{.Value}}"
+
+["bot.mads.f_revenue"]
+other = "Your revenue: {{.Value}}"
+
+["bot.mads.f_roas"]
+other = "Return: {{.Value}}"
+
+["bot.mads.adsets_btn"]
+other = "Ad sets ({{.Count}})"
+
+["bot.mads.adsets_title"]
+other = "<b>Ad sets</b>"
+
+["bot.mads.ads_title"]
+other = "<b>Ads of the ad set</b> {{.Name}}"
+
+["bot.mads.no_ads"]
+other = "This ad set has no ads to show."
+
+["bot.hp.i.sa.ads"]
+other = "your Meta ads: the weekly summary and the campaigns."

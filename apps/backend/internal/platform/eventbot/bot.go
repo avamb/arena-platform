@@ -138,6 +138,9 @@ type Bot struct {
 	// linkLocks serializes "find or make the sales link of an event" per event
 	// (event_card_groups.go): a double press never makes two links.
 	linkLocks keyedMutex
+
+	// ads keeps Meta's answers for a minute (ads_view.go).
+	ads adsCache
 	// spLocks serializes the presses of the controller-pass wizard per person,
 	// so a double tap on "sp:d:<n>" makes one pass, not two.
 	spLocks keyedMutex
@@ -658,6 +661,10 @@ func (b *Bot) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		b.scannerPassCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "sp:"))
 	case menuSectionPrefix:
 		b.menuSectionCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, menuSectionPrefix+":"))
+	case funnelPrefix:
+		b.funnelCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, funnelPrefix+":"))
+	case adsPrefix:
+		b.adsCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, adsPrefix+":"))
 	case helpPrefix:
 		b.helpCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, helpPrefix+":"))
 	case "home":

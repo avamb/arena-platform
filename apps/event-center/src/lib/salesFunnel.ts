@@ -252,6 +252,24 @@ export function sourceRows(sources: readonly SalesFunnelSource[]): SourceRow[] {
   return [...rows.filter((r) => !r.direct), ...rows.filter((r) => r.direct)];
 }
 
+export interface PaidSource {
+  /** The source as the screen names it, empty for visits without utm values. */
+  readonly name: string;
+  readonly direct: boolean;
+  readonly paid: number;
+}
+
+/** Paid orders per source: the campaigns of one source added up, biggest first, sources without an order left out. */
+export function paidBySource(rows: readonly SourceRow[]): PaidSource[] {
+  const by = new Map<string, PaidSource>();
+  for (const r of rows) {
+    const name = sourceDisplayName(r.source);
+    const key = r.direct ? "" : `s:${name}`;
+    by.set(key, { name, direct: r.direct, paid: (by.get(key)?.paid ?? 0) + (r.counts.paid ?? 0) });
+  }
+  return [...by.values()].filter((s) => s.paid > 0).sort((a, b) => b.paid - a.paid);
+}
+
 /** The step columns of the sources table: those with a number in at least one row. */
 export function sourceColumns(rows: readonly SourceRow[]): FunnelStepName[] {
   return FUNNEL_STEPS.filter((n) => rows.some((r) => (r.counts[n] ?? 0) > 0));
