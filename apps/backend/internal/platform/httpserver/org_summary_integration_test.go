@@ -108,9 +108,9 @@ func addEcv12Rows(t *testing.T, f *ec07Fixture) ecv12Extras {
 	exec(`INSERT INTO order_items (id, order_id, ordinal, kind, tier_id, ticket_id, unit_price, discount, charge, total)
 	      VALUES ($1, $2, 1, 'ticket', $3, $4, 2500, 0, 0, 2500)`, testItem, testOrder, tierID, testTicket)
 
-	// A session in January 2027, outside the October-December range used below.
+	// A session in January 2031, outside the October-December range used below.
 	exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, currency, currency_source, status)
-	      VALUES ($1, $2, $3, '2027-01-20T17:00:00Z', '2027-01-20T19:00:00Z', 50, 'EUR', 'override', 'scheduled')`,
+	      VALUES ($1, $2, $3, '2031-01-20T17:00:00Z', '2031-01-20T19:00:00Z', 50, 'EUR', 'override', 'scheduled')`,
 		x.otherSess, f.eventID, venueID)
 	return x
 }
@@ -157,7 +157,7 @@ func TestOrgSummary_CardsBreakdownTestOrdersAndRange(t *testing.T) {
 	manager := f.member(t, "organizer")
 	orgPath := "/v1/organizations/" + f.orgID.String()
 
-	st, _, body := f.get(t, orgPath+"/summary?from=2026-10-01&to=2026-12-31", manager, nil)
+	st, _, body := f.get(t, orgPath+"/summary?from=2030-10-01&to=2030-12-31", manager, nil)
 	if st != http.StatusOK {
 		t.Fatalf("summary: %d %s", st, body)
 	}
@@ -219,7 +219,7 @@ func TestAccountingXLSX_ThreeSheetsAuditAndAccess(t *testing.T) {
 	addEcv12Rows(t, f)
 	manager := f.member(t, "organizer")
 	orgPath := "/v1/organizations/" + f.orgID.String()
-	url := orgPath + "/exports/accounting.xlsx?from=2026-10-01&to=2026-12-31&locale=ru"
+	url := orgPath + "/exports/accounting.xlsx?from=2030-10-01&to=2030-12-31&locale=ru"
 
 	st, hdr, body := f.get(t, url, manager, nil)
 	if st != http.StatusOK {
@@ -228,7 +228,7 @@ func TestAccountingXLSX_ThreeSheetsAuditAndAccess(t *testing.T) {
 	if ct := hdr.Get("Content-Type"); ct != xlsxexport.ContentType {
 		t.Errorf("Content-Type: %q", ct)
 	}
-	if cd := hdr.Get("Content-Disposition"); cd != `attachment; filename="accounting_2026-10-01_2026-12-31.xlsx"` {
+	if cd := hdr.Get("Content-Disposition"); cd != `attachment; filename="accounting_2030-10-01_2030-12-31.xlsx"` {
 		t.Errorf("Content-Disposition: %q", cd)
 	}
 	sheets := xlsxtest.OpenBook(t, body)
@@ -290,17 +290,17 @@ func TestAccountingXLSX_ThreeSheetsAuditAndAccess(t *testing.T) {
 	var n int
 	err := f.q.DB().QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_events WHERE action = 'v1.org.accounting_export.download' AND resource_id = $1
-		   AND metadata->>'from' = '2026-10-01' AND (metadata->>'tickets')::int = 3`, f.orgID.String()).Scan(&n)
+		   AND metadata->>'from' = '2030-10-01' AND (metadata->>'tickets')::int = 3`, f.orgID.String()).Scan(&n)
 	if err != nil || n != 1 {
 		t.Errorf("audit rows = %d (%v)", n, err)
 	}
 
 	// English headers by default; a bad range is a 400; an API key is refused.
-	st, _, body = f.get(t, orgPath+"/exports/accounting.xlsx?to=2026-12-31", manager, nil)
+	st, _, body = f.get(t, orgPath+"/exports/accounting.xlsx?to=2030-12-31", manager, nil)
 	if st != http.StatusOK || xlsxtest.OpenBook(t, body)[0].SheetName != "By sessions" {
 		t.Errorf("default locale: %d", st)
 	}
-	st, _, body = f.get(t, orgPath+"/exports/accounting.xlsx?from=2026-12-31&to=2026-01-01", manager, nil)
+	st, _, body = f.get(t, orgPath+"/exports/accounting.xlsx?from=2030-12-31&to=2030-01-01", manager, nil)
 	if st != http.StatusBadRequest || ec07ErrorCode(t, body) != "summary.invalid_range" {
 		t.Errorf("bad range: %d %s", st, body)
 	}
