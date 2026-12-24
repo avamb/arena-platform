@@ -184,6 +184,23 @@ describe("AdsOverviewView", () => {
     expect(q(el, "ads-ov-rec-counts")?.textContent).toContain("Without labels: 4");
   });
 
+  it("shows week tiles with the change against the week before", () => {
+    const el = mount(<AdsOverviewView {...base} summary={summary()} />);
+    expect(q(el, "ads-ov-spent")?.textContent).toContain("+100%");
+    expect(q(el, "ads-ov-purchases")?.textContent).toContain("+60%");
+    expect(q(el, "ads-ov-orders")?.textContent).not.toContain("week before");
+  });
+
+  it("draws spend and revenue on one axis, never another currency", () => {
+    const other = campaign({ id: "c2", name: "Czech", spend_minor: 5000, ours: [{ currency: "CZK", orders: 1, revenue_minor: 9990000, match_by_id: 1, match_by_name: 0 }] });
+    const el = mount(<AdsOverviewView {...base} report={report([campaign(), other])} />);
+    const bars = [...el.querySelectorAll<HTMLElement>('[data-testid="ads-ov-chart-money"] .bars-track > div')];
+    // c1: spend 10000 and revenue 25000 (the axis); c2: spend only.
+    expect(bars.map((b) => b.style.width)).toEqual(["40%", "100%", "20%"]);
+    expect(q(el, "ads-ov-chart-money")?.textContent).toContain("Revenue in another currency (no bar)");
+    expect(q(el, "ads-ov-chart-orders")?.textContent).toContain("Meta: 9");
+  });
+
   it("does not compute return when the sales are in another currency", () => {
     const c = campaign({ ours: [{ currency: "CZK", orders: 2, revenue_minor: 99900, match_by_id: 2, match_by_name: 0 }], flags: ["currency_differs"] });
     const el = mount(<AdsOverviewView {...base} report={report([c])} />);

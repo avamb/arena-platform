@@ -10,6 +10,7 @@ import {
   funnelRows,
   isEmptyFunnel,
   lastDays,
+  paidBySource,
   sourceColumns,
   sourceDisplayName,
   sourceRows,
@@ -18,6 +19,7 @@ import {
   type FunnelRow,
 } from "@/lib/salesFunnel";
 import { Empty, ErrorBox, Loading } from "@/components/ui";
+import { Bars } from "./Bars";
 import { OutboundClicks } from "./OutboundClicks";
 import "./funnel.css";
 
@@ -161,6 +163,7 @@ export function SalesFunnel({
   if (data !== undefined) lastSessions.current = data.sessions;
   const rows = data === undefined ? [] : sourceRows(data.sources);
   const columns = sourceColumns(rows);
+  const paid = paidBySource(rows);
   const visible = data === undefined ? null : visibleFunnel(data.steps);
   const deliveries = deliveryRows(data?.deliveries);
   const anySkipped = deliveries.some(
@@ -292,8 +295,21 @@ export function SalesFunnel({
                       other: n(data.traffic_summary?.other_views ?? 0),
                     })}
                   </p>
+                  {paid.length > 0 && (
+                    <>
+                      <h3>{t("funnel.paidBySource")}</h3>
+                      <Bars
+                        testId="funnel-paid-by-source"
+                        groups={paid.map((p) => ({
+                          id: p.direct ? "direct" : `s:${p.name}`,
+                          name: p.direct ? t("funnel.direct") : p.name || "—",
+                          bars: [{ series: 0, value: p.paid, text: n(p.paid) }],
+                        }))}
+                      />
+                    </>
+                  )}
                   <div className="table-wrap">
-                    <table className="table">
+                    <table className="table funnel-sources">
                       <thead>
                         <tr>
                           <th scope="col">{t("funnel.col.source")}</th>
@@ -330,6 +346,7 @@ export function SalesFunnel({
                               </span>
                             </th>
                             <td data-label={t("funnel.col.campaign")}>
+                              <span className="funnel-campaign">
                               {r.campaignName ? (
                                 <span title={r.campaign}>{r.campaignName}</span>
                               ) : (
@@ -346,6 +363,7 @@ export function SalesFunnel({
                                   </a>
                                 </>
                               )}
+                              </span>
                             </td>
                             {columns.map((s) => (
                               <td key={s} data-label={stepLabel(s)}>
