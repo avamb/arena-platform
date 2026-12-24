@@ -83,7 +83,7 @@ func TestGuestList_FileSubscriptionScheduleAndBotRoutes(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("guest list: %d %s", st, body)
 	}
-	if cd := hdr.Get("Content-Disposition"); !strings.Contains(cd, `filename="guests_ec07-event-`) || !strings.Contains(cd, "_2026-12-24.csv") {
+	if cd := hdr.Get("Content-Disposition"); !strings.Contains(cd, `filename="guests_ec07-event-`) || !strings.Contains(cd, "_2030-12-24.csv") {
 		t.Errorf("Content-Disposition = %q", cd)
 	}
 	lines := ec07Lines(t, body)
@@ -111,7 +111,7 @@ func TestGuestList_FileSubscriptionScheduleAndBotRoutes(t *testing.T) {
 	if ct := hdr.Get("Content-Type"); ct != xlsxexport.ContentType {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	if cd := hdr.Get("Content-Disposition"); !strings.Contains(cd, `filename="guests_ec07-event-`) || !strings.HasSuffix(cd, `_2026-12-24.xlsx"`) {
+	if cd := hdr.Get("Content-Disposition"); !strings.Contains(cd, `filename="guests_ec07-event-`) || !strings.HasSuffix(cd, `_2030-12-24.xlsx"`) {
 		t.Errorf("Content-Disposition = %q", cd)
 	}
 	if n := hdr.Get("X-Row-Count"); n != "2" {
@@ -191,8 +191,8 @@ func TestGuestList_FileSubscriptionScheduleAndBotRoutes(t *testing.T) {
 		t.Errorf("agent subscription: %d, want 403", code)
 	}
 
-	// The schedule: one minute after "3 hours before" (start 2026-12-24 17:30Z).
-	start := time.Date(2026, 12, 24, 17, 30, 0, 0, time.UTC)
+	// The schedule: one minute after "3 hours before" (start 2030-12-24 17:30Z).
+	start := time.Date(2030, 12, 24, 17, 30, 0, 0, time.UTC)
 	mail := &glMailSender{}
 	sched := guestlist.NewScheduler(guestlist.Options{Pool: f.srv.pgxPool, Sender: mail})
 	written, mailed, err := sched.RunOnce(ctx, start.Add(-3*time.Hour+time.Minute))
@@ -248,7 +248,7 @@ func TestGuestList_BotClaimAndFinish(t *testing.T) {
 	if got := f.subscription(t, http.MethodPut, "/v1/organizations/"+f.orgID.String()+"/guest-list-subscription", tok, `{"enabled":true}`); got.Channel != "telegram" {
 		t.Fatalf("a linked member's channel = %+v, want telegram", got)
 	}
-	start := time.Date(2026, 12, 24, 17, 30, 0, 0, time.UTC)
+	start := time.Date(2030, 12, 24, 17, 30, 0, 0, time.UTC)
 	sched := guestlist.NewScheduler(guestlist.Options{Pool: srv.pgxPool, Sender: &glMailSender{}})
 	if written, mailed, err := sched.RunOnce(ctx, start.Add(time.Minute)); err != nil || written != 1 || mailed != 0 {
 		t.Fatalf("RunOnce at doors: written=%d mailed=%d err=%v", written, mailed, err)

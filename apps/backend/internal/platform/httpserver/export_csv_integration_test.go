@@ -109,9 +109,9 @@ func newEC07FixtureOn(t *testing.T, srv *Server, secret string) *ec07Fixture {
 	exec(`INSERT INTO venues (id, org_id, name, timezone) VALUES ($1, $2, $3, 'Europe/Prague')`, venueID, f.orgID, "Ec07 Hall "+nonce)
 	exec(`INSERT INTO events (id, org_id, name, slug, status) VALUES ($1, $2, $3, $4, 'published')`,
 		f.eventID, f.orgID, "Ec07 Event "+nonce, "ec07-event-"+nonce)
-	// 2026-12-24 17:30 UTC is 18:30 in Prague.
+	// 2030-12-24 17:30 UTC is 18:30 in Prague.
 	exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, currency, currency_source, status)
-	      VALUES ($1, $2, $3, '2026-12-24T17:30:00Z', '2026-12-24T19:30:00Z', 100, 'EUR', 'override', 'scheduled')`,
+	      VALUES ($1, $2, $3, '2030-12-24T17:30:00Z', '2030-12-24T19:30:00Z', 100, 'EUR', 'override', 'scheduled')`,
 		f.sessID, f.eventID, venueID)
 	exec(`INSERT INTO sales_channels (id, org_id, name, payment_mode, provider)
 	      VALUES ($1, $2, $3, 'direct_merchant', 'stripe')`, chanID, f.orgID, "Ec07 Site "+nonce)
@@ -291,7 +291,7 @@ func TestExportCSV_EventSummaryAndPromoFiles(t *testing.T) {
 	if len(lines) != 3 || !strings.HasSuffix(lines[0], `;"Промокод";"Тест";"Сеанс"`) {
 		t.Errorf("event header/rows: %q", lines)
 	}
-	if !strings.HasSuffix(lines[1], `;"2026-12-24 18:30"`) {
+	if !strings.HasSuffix(lines[1], `;"2030-12-24 18:30"`) {
 		t.Errorf("session start in the venue's zone: %s", lines[1])
 	}
 	if cd := hdr.Get("Content-Disposition"); !strings.Contains(cd, `filename="sales_ec07-event-`) {

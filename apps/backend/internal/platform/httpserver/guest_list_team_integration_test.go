@@ -112,7 +112,7 @@ func TestGuestListTeam_JobWindowsDedupeRecipientsAndChats(t *testing.T) {
 	mail := &glMailSender{}
 	docs := &glDocStub{}
 	job := guestlistteam.New(guestlistteam.Options{Pool: f.srv.pgxPool, Sender: mail, Docs: docs})
-	start := time.Date(2026, 12, 24, 17, 30, 0, 0, time.UTC)
+	start := time.Date(2030, 12, 24, 17, 30, 0, 0, time.UTC)
 	mailedTo := func() map[string]int {
 		mail.mu.Lock()
 		defer mail.mu.Unlock()
@@ -152,7 +152,7 @@ func TestGuestListTeam_JobWindowsDedupeRecipientsAndChats(t *testing.T) {
 	msg := mail.sent[0]
 	mail.mu.Unlock()
 	if len(msg.Attachments) != 1 || !strings.HasSuffix(msg.Attachments[0].Filename, ".xlsx") ||
-		!strings.Contains(msg.Subject, "Ec07 Event") || !strings.Contains(msg.Subject, "24.12.2026 18:30") ||
+		!strings.Contains(msg.Subject, "Ec07 Event") || !strings.Contains(msg.Subject, "24.12.2030 18:30") ||
 		!strings.Contains(msg.TextBody, "Checked in: 1.") || !strings.Contains(msg.TextBody, "Refunded / cancelled: 1.") {
 		t.Fatalf("letter = subject %q body %q attachments %d", msg.Subject, msg.TextBody, len(msg.Attachments))
 	}
@@ -214,7 +214,7 @@ func TestGuestListTeam_JobWindowsDedupeRecipientsAndChats(t *testing.T) {
 	empty := uuid.New()
 	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM sessions WHERE id = $1`, empty) })
 	exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, currency, currency_source, status)
-	      SELECT $1, event_id, venue_id, '2026-12-24T20:30:00Z', '2026-12-24T22:30:00Z', 10, 'EUR', 'override', 'scheduled'
+	      SELECT $1, event_id, venue_id, '2030-12-24T20:30:00Z', '2030-12-24T22:30:00Z', 10, 'EUR', 'override', 'scheduled'
 	      FROM sessions WHERE id = $2`, empty, f.sessID)
 	exec(`UPDATE sessions SET status = 'cancelled' WHERE id = $1`, f.sessID) // keep the first one out of the way
 	if n, err := job2.RunOnce(ctx, t3); err != nil || n != 0 {
@@ -250,7 +250,7 @@ func TestGuestListTeam_EventWorkbookAndSettingsRoute(t *testing.T) {
 	}
 	p := xlsxtest.Open(t, body)
 	v := p.Values()
-	if len(v) != 3 || v[0][0] != "Session" || v[0][1] != "Last name" || v[1][0] != "24.12.2026 18:30" {
+	if len(v) != 3 || v[0][0] != "Session" || v[0][1] != "Last name" || v[1][0] != "24.12.2030 18:30" {
 		t.Fatalf("event workbook values = %v", v)
 	}
 	if status, _, _ := f.get(t, path, agent, nil); status != http.StatusForbidden {
