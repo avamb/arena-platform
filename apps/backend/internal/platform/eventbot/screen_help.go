@@ -109,7 +109,7 @@ func (it screenItem) label() string {
 var helpItemIDs = []string{
 	"el.filters", "el.search", "el.event", "el.paging", "el.clear",
 	"ec.publish", "ec.link", "ec.s", "ec.e", "ec.p", "ec.m",
-	"sa.org", "sa.events",
+	"sa.org", "sa.events", "sa.ads",
 	"gs.summary", "gs.funnel", "gs.orders", "gs.guests", "gs.controllers", "gs.csv", "gs.dates", "gs.shop",
 	"eo.add", "eo.offer",
 	"ge.edit", "ge.sessions", "ge.cat", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series",
@@ -325,7 +325,7 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 		case hpDoor:
 			items, sec = b.doorSectionItems(loc, id), "door_btn"
 		case hpAds:
-			items, sec = b.adsSectionItems(loc), "ads_btn"
+			items, sec = b.adsSectionItems(ctx, loc, id, jwt), "ads_btn"
 		default:
 			items, sec = b.settingsSectionItems(ctx, loc, id, jwt), "settings_btn"
 		}

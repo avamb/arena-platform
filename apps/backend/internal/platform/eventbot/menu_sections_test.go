@@ -20,6 +20,7 @@ type menuStub struct {
 	steps    string // body of getting-started; "" answers 500
 	disputes string // body of the disputes list; "" answers 500
 	team     string // body of the team; "" answers an empty team
+	meta     string // body of the Meta integration; "" answers 500
 }
 
 func (s menuStub) handler() http.Handler {
@@ -33,6 +34,8 @@ func (s menuStub) handler() http.Handler {
 			_, _ = io.WriteString(w, body)
 		}
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/integrations/meta"):
+			write(s.meta)
 		case strings.HasSuffix(r.URL.Path, "/getting-started"):
 			write(s.steps)
 		case strings.HasSuffix(r.URL.Path, "/disputes"):
@@ -282,7 +285,7 @@ func TestHome_EveryOldFunctionWithinTwoPresses(t *testing.T) {
 	}
 	level2 := map[string][][]models.InlineKeyboardButton{
 		"mn:ord":  b.ordersSectionRows(ctx, "en", id, "jwt"),
-		"mn:ads":  b.adsSectionItems("en").rows(),
+		"mn:ads":  b.adsSectionItems(ctx, "en", id, "jwt").rows(),
 		"mn:pro":  b.promoSectionRows("en", id),
 		"mn:door": b.doorSectionRows("en", id),
 		"mn:set":  b.settingsSectionRows(ctx, "en", id, "jwt"),

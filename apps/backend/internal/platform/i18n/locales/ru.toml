@@ -8716,3 +8716,264 @@ other = "выберите мероприятие и посмотрите его 
 
 ["bot.hp.i.gs.funnel"]
 other = "до какого шага дошли покупатели этого мероприятия и откуда они пришли."
+
+["bot.mads.week_btn"]
+other = "Сводка за неделю"
+
+["bot.mads.camps_btn"]
+other = "Кампании"
+
+["bot.mads.loading"]
+other = "Загружаем рекламу…"
+
+["bot.mads.week_period"]
+other = "Дни: с {{.Since}} по {{.Until}}. Кабинет: {{.Account}}."
+
+["bot.mads.week_spent"]
+other = "Потрачено: {{.Amount}}. Неделей раньше: {{.Previous}}."
+
+["bot.mads.week_purchases"]
+other = "Meta насчитала покупок: {{.Count}}. Неделей раньше: {{.Previous}}."
+
+["bot.mads.week_orders"]
+other = "В ваших оплаченных заказах: {{.List}}"
+
+["bot.mads.orders_item"]
+other = "заказов {{.Count}}, выручка {{.Amount}}"
+
+["bot.mads.orders_none"]
+other = "оплаченных заказов нет"
+
+["bot.mads.week_campaigns"]
+other = "Кампаний идёт: {{.Running}}. Остановлено: {{.Paused}}."
+
+["bot.mads.findings_title"]
+other = "Что мы нашли"
+
+["bot.mads.findings_none"]
+other = "Ничего странного не нашли."
+
+["bot.mads.account"]
+other = "Рекламный кабинет: {{.Name}} ({{.Currency}})"
+
+["bot.mads.days_btn"]
+other = "{{.Days}} дн."
+
+["bot.mads.empty"]
+other = "В этом периоде кампаний нет."
+
+["bot.mads.filter_empty"]
+other = "В этой группе ничего нет."
+
+["bot.mads.truncated"]
+other = "Список обрезан. Показаны только самые крупные."
+
+["bot.mads.rec_title"]
+other = "Заказы и метки"
+
+["bot.mads.rec_counts"]
+other = "Оплаченных заказов за период: {{.Total}}. С метками: {{.Tagged}}. Без меток: {{.Untagged}}."
+
+["bot.mads.rec_unmatched"]
+other = "Заказы из Meta без кампании: {{.Orders}}."
+
+["bot.mads.utm_title"]
+other = "Как связать заказы с кампаниями"
+
+["bot.mads.utm_text"]
+other = "В Meta откройте объявление и найдите поле «Параметры URL». Вставьте туда эту строку. Meta сама подставит номера. Тогда каждый заказ покажет, какая кампания его привела."
+
+["bot.mads.dates_range"]
+other = "{{.From}} — {{.To}}"
+
+["bot.mads.dates_from"]
+other = "с {{.From}}"
+
+["bot.mads.dates_to"]
+other = "до {{.To}}"
+
+["bot.mads.budget_daily"]
+other = "{{.Amount}} в день"
+
+["bot.mads.budget_lifetime"]
+other = "{{.Amount}} всего"
+
+["bot.mads.f_meta"]
+other = "Meta насчитала покупок: {{.Count}}"
+
+["bot.mads.f_ours"]
+other = "У вас в заказах: {{.Count}}"
+
+["bot.mads.roas_value"]
+other = "{{.Value}} на 1 потраченную"
+
+["bot.mads.roas_differs"]
+other = "Валюты разные"
+
+["bot.mads.roas_none"]
+other = "Заказов нет"
+
+["bot.mads.no_adsets"]
+other = "В этой кампании нет групп."
+
+["bot.mads.sev_alert"]
+other = "Срочно"
+
+["bot.mads.sev_warn"]
+other = "Проверьте"
+
+["bot.mads.sev_info"]
+other = "К сведению"
+
+["bot.mads.finding_nothing_running"]
+other = "Сейчас не идёт ни одна кампания. Кампаний в кабинете: {{.Campaigns}}."
+
+["bot.mads.finding_spend_no_sales"]
+other = "Кампания {{.Campaign}} потратила {{.Amount}}. Заказов от неё мы не видим."
+
+["bot.mads.finding_rejected_ad"]
+other = "Meta отклонила объявление {{.Ad}} в кампании {{.Campaign}}. Оно потратило {{.Amount}}."
+
+["bot.mads.finding_no_budget"]
+other = "У кампании {{.Campaign}} нет бюджета."
+
+["bot.mads.finding_price_jump"]
+other = "Одна покупка в кампании {{.Campaign}} подорожала на {{.Pct}} процентов: с {{.Previous}} до {{.Current}}."
+
+["bot.mads.finding_pixel_drop"]
+other = "Кампания {{.Campaign}} тратила деньги, а Meta не насчитала покупок. Неделей раньше было {{.Previous}}. В ваших заказах: {{.Orders}}. Проверьте датасет."
+
+["bot.mads.finding_purchases_mismatch"]
+other = "В кампании {{.Campaign}} Meta насчитала покупок: {{.Meta}}. В ваших заказах: {{.Orders}}."
+
+["bot.mads.finding_untagged_share"]
+other = "{{.Pct}} процентов оплаченных заказов без меток: {{.Untagged}} из {{.Total}}. Мы не можем сказать, какая реклама их привела."
+
+["bot.mads.finding_unmatched_meta"]
+other = "Заказов из Meta: {{.Orders}}, но в них нет кампании этого кабинета."
+
+["bot.mads.finding_unknown"]
+other = "Нужно проверить: {{.Code}}."
+
+["bot.mads.status_running"]
+other = "Идёт"
+
+["bot.mads.status_paused"]
+other = "Остановлена"
+
+["bot.mads.status_rejected"]
+other = "Отклонена"
+
+["bot.mads.status_no_budget"]
+other = "Нет бюджета"
+
+["bot.mads.status_ended"]
+other = "Завершена"
+
+["bot.mads.status_scheduled"]
+other = "Запланирована"
+
+["bot.mads.status_other"]
+other = "Требует внимания"
+
+["bot.mads.objective_sales_site"]
+other = "Продажи на сайте"
+
+["bot.mads.objective_leads"]
+other = "Заявки"
+
+["bot.mads.objective_traffic"]
+other = "Переходы"
+
+["bot.mads.objective_engagement"]
+other = "Взаимодействие"
+
+["bot.mads.objective_awareness"]
+other = "Охват"
+
+["bot.mads.objective_app"]
+other = "Приложение"
+
+["bot.mads.objective_other"]
+other = "Другая"
+
+["bot.mads.flag_purchases_mismatch"]
+other = "Покупки расходятся"
+
+["bot.mads.flag_spend_no_sales"]
+other = "Траты есть, заказов нет"
+
+["bot.mads.flag_meta_no_ours"]
+other = "Meta насчитала покупки, заказов у вас нет"
+
+["bot.mads.flag_ours_no_meta"]
+other = "Заказы есть, Meta не насчитала покупок"
+
+["bot.mads.flag_currency_differs"]
+other = "Продажи в другой валюте"
+
+["bot.mads.flag_unknown"]
+other = "Проверьте цифры"
+
+["bot.mads.btn"]
+other = "📈 Рекламный кабинет"
+
+["bot.mads.title"]
+other = "📈 <b>Рекламный кабинет</b>\nЭти экраны только читают ваш рекламный кабинет Meta. Они ничего в нём не меняют."
+
+["bot.mads.unavailable"]
+other = "<b>Meta пока не готова</b>\nПодключите Meta, выберите рекламный кабинет и разрешите чтение рекламы. Тогда здесь появятся ваши объявления."
+
+["bot.mads.graph_error"]
+other = "Meta не ответила. Попробуйте ещё раз."
+
+["bot.mads.period"]
+other = "Дни: с {{.Since}} по {{.Until}}."
+
+["bot.mads.filter_running"]
+other = "Идут · {{.Count}}"
+
+["bot.mads.filter_not_running"]
+other = "Не идут · {{.Count}}"
+
+["bot.mads.filter_all"]
+other = "Все · {{.Count}}"
+
+["bot.mads.f_status"]
+other = "Статус: {{.Value}}"
+
+["bot.mads.f_objective"]
+other = "Цель: {{.Value}}"
+
+["bot.mads.f_dates"]
+other = "Даты: {{.Value}}"
+
+["bot.mads.f_budget"]
+other = "Бюджет: {{.Value}}"
+
+["bot.mads.f_spend"]
+other = "Потрачено: {{.Amount}}"
+
+["bot.mads.f_reach"]
+other = "Охват: {{.Value}}"
+
+["bot.mads.f_revenue"]
+other = "Ваша выручка: {{.Value}}"
+
+["bot.mads.f_roas"]
+other = "Окупаемость: {{.Value}}"
+
+["bot.mads.adsets_btn"]
+other = "Группы объявлений ({{.Count}})"
+
+["bot.mads.adsets_title"]
+other = "<b>Группы объявлений</b>"
+
+["bot.mads.ads_title"]
+other = "<b>Объявления группы</b> {{.Name}}"
+
+["bot.mads.no_ads"]
+other = "В этой группе нет объявлений."
+
+["bot.hp.i.sa.ads"]
+other = "ваша реклама в Meta: сводка за неделю и кампании."

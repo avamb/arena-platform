@@ -8538,3 +8538,264 @@ other = "elige un evento y mira su embudo."
 
 ["bot.hp.i.gs.funnel"]
 other = "hasta qué paso llegaron los compradores de este evento y de dónde llegaron."
+
+["bot.mads.week_btn"]
+other = "Resumen de la semana"
+
+["bot.mads.camps_btn"]
+other = "Campañas"
+
+["bot.mads.loading"]
+other = "Cargando los anuncios…"
+
+["bot.mads.week_period"]
+other = "Días: del {{.Since}} al {{.Until}}. Cuenta: {{.Account}}."
+
+["bot.mads.week_spent"]
+other = "Gastado: {{.Amount}}. La semana anterior: {{.Previous}}."
+
+["bot.mads.week_purchases"]
+other = "Meta cuenta {{.Count}} compras. La semana anterior: {{.Previous}}."
+
+["bot.mads.week_orders"]
+other = "En tus pedidos pagados: {{.List}}"
+
+["bot.mads.orders_item"]
+other = "pedidos {{.Count}}, ingresos {{.Amount}}"
+
+["bot.mads.orders_none"]
+other = "no hay pedidos pagados"
+
+["bot.mads.week_campaigns"]
+other = "Campañas en marcha: {{.Running}}. En pausa: {{.Paused}}."
+
+["bot.mads.findings_title"]
+other = "Qué encontramos"
+
+["bot.mads.findings_none"]
+other = "No encontramos nada raro."
+
+["bot.mads.account"]
+other = "Cuenta de anuncios: {{.Name}} ({{.Currency}})"
+
+["bot.mads.days_btn"]
+other = "{{.Days}} días"
+
+["bot.mads.empty"]
+other = "No hay campañas en este periodo."
+
+["bot.mads.filter_empty"]
+other = "No hay nada en este grupo."
+
+["bot.mads.truncated"]
+other = "La lista está recortada. Solo se muestran las más grandes."
+
+["bot.mads.rec_title"]
+other = "Pedidos y etiquetas"
+
+["bot.mads.rec_counts"]
+other = "Pedidos pagados en el periodo: {{.Total}}. Con etiquetas: {{.Tagged}}. Sin etiquetas: {{.Untagged}}."
+
+["bot.mads.rec_unmatched"]
+other = "Pedidos de Meta sin campaña: {{.Orders}}."
+
+["bot.mads.utm_title"]
+other = "Cómo unir pedidos y campañas"
+
+["bot.mads.utm_text"]
+other = "En Meta abre el anuncio y busca el campo Parámetros de URL. Pega ahí esta línea. Meta rellena los números. Así cada pedido muestra qué campaña lo trajo."
+
+["bot.mads.dates_range"]
+other = "{{.From}} al {{.To}}"
+
+["bot.mads.dates_from"]
+other = "desde {{.From}}"
+
+["bot.mads.dates_to"]
+other = "hasta {{.To}}"
+
+["bot.mads.budget_daily"]
+other = "{{.Amount}} al día"
+
+["bot.mads.budget_lifetime"]
+other = "{{.Amount}} en total"
+
+["bot.mads.f_meta"]
+other = "Meta cuenta {{.Count}} compras"
+
+["bot.mads.f_ours"]
+other = "En tus pedidos: {{.Count}}"
+
+["bot.mads.roas_value"]
+other = "{{.Value}} por cada 1 gastada"
+
+["bot.mads.roas_differs"]
+other = "Las monedas son distintas"
+
+["bot.mads.roas_none"]
+other = "Sin pedidos"
+
+["bot.mads.no_adsets"]
+other = "Esta campaña no tiene grupos."
+
+["bot.mads.sev_alert"]
+other = "Urgente"
+
+["bot.mads.sev_warn"]
+other = "Revisa"
+
+["bot.mads.sev_info"]
+other = "Nota"
+
+["bot.mads.finding_nothing_running"]
+other = "Ahora no hay ninguna campaña en marcha. Campañas en la cuenta: {{.Campaigns}}."
+
+["bot.mads.finding_spend_no_sales"]
+other = "La campaña {{.Campaign}} gastó {{.Amount}}. No vemos pedidos de ella."
+
+["bot.mads.finding_rejected_ad"]
+other = "Meta rechazó el anuncio {{.Ad}} de la campaña {{.Campaign}}. Gastó {{.Amount}}."
+
+["bot.mads.finding_no_budget"]
+other = "La campaña {{.Campaign}} no tiene presupuesto."
+
+["bot.mads.finding_price_jump"]
+other = "Una compra en {{.Campaign}} subió un {{.Pct}} por ciento: de {{.Previous}} a {{.Current}}."
+
+["bot.mads.finding_pixel_drop"]
+other = "La campaña {{.Campaign}} gastó dinero y Meta no cuenta compras. La semana anterior contó {{.Previous}}. En tus pedidos: {{.Orders}}. Revisa el conjunto de datos."
+
+["bot.mads.finding_purchases_mismatch"]
+other = "En {{.Campaign}} Meta cuenta {{.Meta}} compras. En tus pedidos hay {{.Orders}}."
+
+["bot.mads.finding_untagged_share"]
+other = "El {{.Pct}} por ciento de tus pedidos pagados no tiene etiquetas: {{.Untagged}} de {{.Total}}. No podemos saber qué anuncio los trajo."
+
+["bot.mads.finding_unmatched_meta"]
+other = "Hay {{.Orders}} pedidos de Meta, pero no nombran ninguna campaña de esta cuenta."
+
+["bot.mads.finding_unknown"]
+other = "Algo que revisar: {{.Code}}."
+
+["bot.mads.status_running"]
+other = "En marcha"
+
+["bot.mads.status_paused"]
+other = "En pausa"
+
+["bot.mads.status_rejected"]
+other = "Rechazada"
+
+["bot.mads.status_no_budget"]
+other = "Sin presupuesto"
+
+["bot.mads.status_ended"]
+other = "Terminada"
+
+["bot.mads.status_scheduled"]
+other = "Programada"
+
+["bot.mads.status_other"]
+other = "Requiere atención"
+
+["bot.mads.objective_sales_site"]
+other = "Ventas en el sitio"
+
+["bot.mads.objective_leads"]
+other = "Contactos"
+
+["bot.mads.objective_traffic"]
+other = "Visitas"
+
+["bot.mads.objective_engagement"]
+other = "Interacción"
+
+["bot.mads.objective_awareness"]
+other = "Alcance"
+
+["bot.mads.objective_app"]
+other = "Aplicación"
+
+["bot.mads.objective_other"]
+other = "Otro"
+
+["bot.mads.flag_purchases_mismatch"]
+other = "Las compras no coinciden"
+
+["bot.mads.flag_spend_no_sales"]
+other = "Hay gasto, no hay pedidos"
+
+["bot.mads.flag_meta_no_ours"]
+other = "Meta cuenta compras, tú no tienes pedidos"
+
+["bot.mads.flag_ours_no_meta"]
+other = "Hay pedidos, Meta no cuenta compras"
+
+["bot.mads.flag_currency_differs"]
+other = "Ventas en otra moneda"
+
+["bot.mads.flag_unknown"]
+other = "Revisa las cifras"
+
+["bot.mads.btn"]
+other = "📈 Cuenta de anuncios"
+
+["bot.mads.title"]
+other = "📈 <b>Cuenta de anuncios</b>\nEstas pantallas solo leen tu cuenta de anuncios de Meta. No cambian nada en ella."
+
+["bot.mads.unavailable"]
+other = "<b>Meta aún no está lista</b>\nConecta Meta, elige una cuenta de anuncios y permite leer los anuncios. Entonces aquí verás tus anuncios."
+
+["bot.mads.graph_error"]
+other = "Meta no respondió. Inténtalo otra vez."
+
+["bot.mads.period"]
+other = "Días: del {{.Since}} al {{.Until}}."
+
+["bot.mads.filter_running"]
+other = "En curso · {{.Count}}"
+
+["bot.mads.filter_not_running"]
+other = "Detenidas · {{.Count}}"
+
+["bot.mads.filter_all"]
+other = "Todas · {{.Count}}"
+
+["bot.mads.f_status"]
+other = "Estado: {{.Value}}"
+
+["bot.mads.f_objective"]
+other = "Objetivo: {{.Value}}"
+
+["bot.mads.f_dates"]
+other = "Fechas: {{.Value}}"
+
+["bot.mads.f_budget"]
+other = "Presupuesto: {{.Value}}"
+
+["bot.mads.f_spend"]
+other = "Gastado: {{.Amount}}"
+
+["bot.mads.f_reach"]
+other = "Alcance: {{.Value}}"
+
+["bot.mads.f_revenue"]
+other = "Tus ingresos: {{.Value}}"
+
+["bot.mads.f_roas"]
+other = "Retorno: {{.Value}}"
+
+["bot.mads.adsets_btn"]
+other = "Grupos de anuncios ({{.Count}})"
+
+["bot.mads.adsets_title"]
+other = "<b>Grupos de anuncios</b>"
+
+["bot.mads.ads_title"]
+other = "<b>Anuncios del grupo</b> {{.Name}}"
+
+["bot.mads.no_ads"]
+other = "Este grupo no tiene anuncios."
+
+["bot.hp.i.sa.ads"]
+other = "tus anuncios en Meta: el resumen de la semana y las campañas."

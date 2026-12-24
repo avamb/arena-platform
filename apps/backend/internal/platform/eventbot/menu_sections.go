@@ -160,7 +160,7 @@ func (b *Bot) menuSectionCallback(ctx context.Context, chatID int64, msgID int, 
 			noRights()
 			return
 		}
-		text, rows = b.texts.T(loc, "bot.mn.ads_title", nil), b.adsSectionItems(loc).rows()
+		text, rows = b.texts.T(loc, "bot.mn.ads_title", nil), b.adsSectionItems(ctx, loc, id, jwt).rows()
 		helpScreen = hpAds
 	case "pro":
 		rows = b.promoSectionRows(loc, id)
@@ -235,11 +235,13 @@ func (b *Bot) ordersSectionItems(ctx context.Context, loc string, id *Identity, 
 	return items
 }
 
-// adsSectionItems: the funnel of the organization and of one event.
-func (b *Bot) adsSectionItems(loc string) screenItems {
+// adsSectionItems: the funnel of the organization and of one event, and the ad
+// account (ads_screens.go).
+func (b *Bot) adsSectionItems(ctx context.Context, loc string, id *Identity, jwt string) screenItems {
 	var items screenItems
 	items.add("sa.org", b.mnBtn(loc, "bot.fn.org_btn", funnelData(nil)))
 	items.add("sa.events", b.mnBtn(loc, "bot.fn.events_btn", funnelPrefix+":e:1"))
+	items.add("sa.ads", b.adsHubRow(ctx, loc, id, jwt))
 	return items
 }
 

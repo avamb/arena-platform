@@ -55,7 +55,7 @@ func helpScreens(t *testing.T, b *Bot, loc string) map[string]screenItems {
 
 	for who, id := range map[string]*Identity{"owner": owner2, "manager": manager, "operator": operator, "agent": agent} {
 		out["orders/"+who] = b.ordersSectionItems(ctx, loc, id, "")
-		out["ads/"+who] = b.adsSectionItems(loc)
+		out["ads/"+who] = b.adsSectionItems(ctx, loc, id, "jwt")
 		out["promo/"+who] = b.promoSectionItems(loc, id)
 		out["door/"+who] = b.doorSectionItems(loc, id)
 		out["settings/"+who] = b.settingsSectionItems(ctx, loc, id, "jwt")
@@ -79,7 +79,7 @@ func helpScreens(t *testing.T, b *Bot, loc string) map[string]screenItems {
 // every id of the registry is used by some screen.
 func TestScreenHelp_EveryItemHasALine(t *testing.T) {
 	t.Parallel()
-	b := menuTestBot(t, menuStub{})
+	b := menuTestBot(t, menuStub{meta: `{"enabled":true,"connection":{"status":"active"}}`})
 	known := map[string]bool{}
 	for _, id := range helpItemIDs {
 		known[id] = true
