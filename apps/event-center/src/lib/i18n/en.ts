@@ -2075,7 +2075,7 @@ export const en = {
   "funnel.from": "From",
   "funnel.to": "To",
   "funnel.lastDays": "Last {days} days",
-  "funnel.defaultWindow": "Last 30 days",
+  "funnel.today": "Today",
   "funnel.window": "From {from} to {to}",
   "funnel.stepsTitle": "From the first look to the payment",
   "funnel.viewOneSession": "A page view is for the event and not for one session. For this reason we do not show it for one session.",

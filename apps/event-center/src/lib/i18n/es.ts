@@ -2075,7 +2075,7 @@ export const es: Record<MessageKey, string> = {
   "funnel.from": "Desde",
   "funnel.to": "Hasta",
   "funnel.lastDays": "Últimos {days} días",
-  "funnel.defaultWindow": "Últimos 30 días",
+  "funnel.today": "Hoy",
   "funnel.window": "Del {from} al {to}",
   "funnel.stepsTitle": "Desde la primera visita hasta el pago",
   "funnel.viewOneSession": "Una visita pertenece a todo el evento, por eso no se muestra para una sola sesión.",
