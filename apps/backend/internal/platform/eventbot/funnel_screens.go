@@ -368,7 +368,7 @@ func (b *Bot) fnBtn(text, data string) []button {
 }
 
 // fnPage clamps the page and answers the bounds of its rows and the pager row.
-func (b *Bot) fnPage(loc, prefix string, n, per, page int) (lo, hi int, rows [][]button) {
+func (b *Bot) fnPage(_, prefix string, n, per, page int) (lo, hi int, rows [][]button) {
 	pages := max(1, (n+per-1)/per)
 	page = min(max(page, 1), pages)
 	lo, hi = (page-1)*per, min(page*per, n)
