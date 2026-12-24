@@ -31,7 +31,7 @@ iltabia|iltabia-wordpress-ggulpw-wordpress-1|iltabia-wordpress-ggulpw-wp_db-1|il
 "
 # Lampyris left WordPress on 2026-11-25 (its volume is gone); the last copies stay in R2 under lampyris/.
 
-# Another host (lampyrisevents) lists its own sites in /etc/wp-sites-backup.sites, same four fields per line, instead of the table above.
+# A host can list its own sites in /etc/wp-sites-backup.sites, same four fields per line, instead of the table above.
 [ -s /etc/wp-sites-backup.sites ] && SITES=$(cat /etc/wp-sites-backup.sites)
 
 umask 077
