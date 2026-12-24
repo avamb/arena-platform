@@ -2075,7 +2075,7 @@ export const ru: Record<MessageKey, string> = {
   "funnel.from": "С",
   "funnel.to": "По",
   "funnel.lastDays": "Последние {days} дн.",
-  "funnel.defaultWindow": "Последние 30 дней",
+  "funnel.today": "Сегодня",
   "funnel.window": "С {from} по {to}",
   "funnel.stepsTitle": "От первого взгляда до оплаты",
   "funnel.viewOneSession": "Просмотр относится ко всему мероприятию, поэтому для одного сеанса он не показан.",

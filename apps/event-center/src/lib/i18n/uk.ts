@@ -2026,7 +2026,7 @@ export const uk: Record<MessageKey, string> = {
   "funnel.from": "Від",
   "funnel.to": "До",
   "funnel.lastDays": "Останні {days} дн.",
-  "funnel.defaultWindow": "Останні 30 днів",
+  "funnel.today": "Сьогодні",
   "funnel.window": "Від {from} до {to}",
   "funnel.stepsTitle": "Від першого погляду до оплати",
   "funnel.viewOneSession": "Перегляд стосується заходу, а не одного сеансу. Тому ми не показуємо його для одного сеансу.",

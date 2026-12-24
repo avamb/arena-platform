@@ -224,7 +224,7 @@ export function SalesFunnel({
         </div>
       </form>
       <div className="funnel-presets">
-        {[7, 30, 90].map((d) => (
+        {[1, 7, 30, 90].map((d) => (
           <button
             key={d}
             type="button"
@@ -232,22 +232,9 @@ export function SalesFunnel({
             onClick={() => preset(d)}
             data-testid={`funnel-preset-${d}`}
           >
-            {t("funnel.lastDays", { days: d })}
+            {d === 1 ? t("funnel.today") : t("funnel.lastDays", { days: d })}
           </button>
         ))}
-        {(from !== "" || to !== "") && (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => {
-              setFrom("");
-              setTo("");
-            }}
-            data-testid="funnel-preset-reset"
-          >
-            {t("funnel.defaultWindow")}
-          </button>
-        )}
       </div>
 
       {funnel.isLoading && <Loading />}

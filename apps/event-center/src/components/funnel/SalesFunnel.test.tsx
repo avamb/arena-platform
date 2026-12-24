@@ -374,6 +374,19 @@ describe("the sales funnel block", () => {
     );
   });
 
+  it("has a today preset: one day in the venue's zone", async () => {
+    vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
+    const el = await mount();
+    await act(async () => {
+      byId(el, "funnel-preset-1").click();
+      await sleep(20);
+    });
+    await settle(el);
+    const last = vi.mocked(fetchEventFunnel).mock.calls.at(-1)?.[2];
+    expect(last?.from).toBe(last?.to);
+    expect(byId(el, "funnel-preset-1").textContent).toBe("Today");
+  });
+
   it("sets the window from a preset", async () => {
     vi.mocked(fetchEventFunnel).mockResolvedValue(funnel());
     const el = await mount();
