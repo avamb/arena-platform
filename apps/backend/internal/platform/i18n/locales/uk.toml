@@ -8521,3 +8521,204 @@ other = "Не вдалося підтвердити зміну. Перевірт
 
 ["bot.hp.i.gs.controllers"]
 other = "Відкриває перепустки контролерів на вході для цього заходу."
+
+["bot.mn.ads_btn"]
+other = "📊 Реклама і продажі"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Реклама і продажі</b>\nЗвідки приходять покупці й до якого кроку вони доходять."
+
+["bot.fn.card_btn"]
+other = "📊 Воронка продажу"
+
+["bot.fn.org_btn"]
+other = "📊 Воронка всієї організації"
+
+["bot.fn.events_btn"]
+other = "🎫 За заходами"
+
+["bot.fn.events_title"]
+other = "Виберіть захід."
+
+["bot.fn.events_empty"]
+other = "Заходів поки немає."
+
+["bot.fn.title_event"]
+other = "<b>Воронка продажу: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Воронка всієї організації: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "Від {{.From}} до {{.To}}"
+
+["bot.fn.session"]
+other = "Сеанс: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Сеанс: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "Усі сеанси"
+
+["bot.fn.pick_session"]
+other = "Виберіть сеанс."
+
+["bot.fn.one_session_note"]
+other = "Перегляд стосується заходу, а не одного сеансу. Тому ми не показуємо його для одного сеансу."
+
+["bot.fn.no_browser"]
+other = "Немає кроків у браузері (сайт працює через плагін): воронка починається з оформлення."
+
+["bot.fn.steps_title"]
+other = "Від першого погляду до оплати"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} дійшли, −{{.Lost}}% втрачено"
+
+["bot.fn.suspect"]
+other = "ще {{.Count}} схожі на ботів"
+
+["bot.fn.revenue"]
+other = "Оплачено: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "З реклами: {{.Ad}} · Meta без мітки: {{.Meta}} · Без реклами: {{.Other}}"
+
+["bot.fn.empty"]
+other = "За цей період ми не порахували жодних даних. Лічильники з’являться, коли покупці відкриють захід."
+
+["bot.fn.note"]
+other = "Це орієнтир, а не доказ для рекламного кабінету. Бот може виглядати як людина, а людина може вимкнути лічильник. Ми рахуємо відкриття, сеанси й вибрані місця й не знаємо відвідувача. Оформлення, сторінки оплати й оплати ми рахуємо за вашими замовленнями."
+
+["bot.fn.today"]
+other = "Сьогодні"
+
+["bot.fn.last_days"]
+other = "Останні {{.Days}} дн."
+
+["bot.fn.sources_btn"]
+other = "Звідки прийшли покупці"
+
+["bot.fn.links_btn"]
+other = "Відстежувані посилання й QR-коди"
+
+["bot.fn.gateway_btn"]
+other = "Сайти з плагіном"
+
+["bot.fn.delivery_btn"]
+other = "Надсилання до Meta і GA4"
+
+["bot.fn.outbound_btn"]
+other = "Переходи на каси"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Оновити назви кампаній"
+
+["bot.fn.kind_ad"]
+other = "Реклама"
+
+["bot.fn.kind_meta"]
+other = "Meta без мітки"
+
+["bot.fn.kind_other"]
+other = "Без реклами"
+
+["bot.fn.meta_hint"]
+other = "Meta без мітки: перехід з Facebook/Instagram без міток оголошення."
+
+["bot.fn.direct"]
+other = "Без кампанії"
+
+["bot.fn.campaign"]
+other = "Кампанія: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "Ці сайти продають через плагін. Вони не показують кроків до кошика. Їхня воронка починається з вибраних місць."
+
+["bot.fn.delivery_note"]
+other = "Скільки дій покупців ми надіслали до Meta і Google Analytics 4, скільки не дійшло й скільки чекає в черзі."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: надіслано {{.Sent}}, помилок {{.Failed}}, у черзі {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "пропущено {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Переходів на каси: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Частка відвідувачів: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "За цей період з вашого сайту ніхто не перейшов на касу."
+
+["bot.fn.out_by_day"]
+other = "За днями"
+
+["bot.fn.out_by_seller"]
+other = "За касами"
+
+["bot.fn.out_by_source"]
+other = "За джерелами"
+
+["bot.fn.out_direct"]
+other = "Прямі"
+
+["bot.fn.step_view"]
+other = "Побачили захід"
+
+["bot.fn.step_tickets_click"]
+other = "Натиснули «Квитки»"
+
+["bot.fn.step_session_open"]
+other = "Відкрили сеанс"
+
+["bot.fn.step_seats_chosen"]
+other = "Вибрали місця або квитки"
+
+["bot.fn.step_checkout_start"]
+other = "Почали оформлення"
+
+["bot.fn.step_accept_terms"]
+other = "Прийняли умови"
+
+["bot.fn.step_payment_open"]
+other = "Відкрили сторінку оплати"
+
+["bot.fn.step_add_payment_info"]
+other = "Ввели дані оплати"
+
+["bot.fn.step_paid"]
+other = "Оплатили"
+
+["bot.fn.conv_view_content"]
+other = "Перегляд заходу"
+
+["bot.fn.conv_tickets_click"]
+other = "Натискання «Квитки»"
+
+["bot.fn.conv_add_to_cart"]
+other = "Додавання до кошика"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Початок оформлення"
+
+["bot.fn.conv_accept_terms"]
+other = "Прийняття умов"
+
+["bot.fn.conv_add_payment_info"]
+other = "Введення даних оплати"
+
+["bot.fn.conv_purchase"]
+other = "Покупка"
+
+["bot.hp.i.sa.org"]
+other = "воронка всіх заходів разом."
+
+["bot.hp.i.sa.events"]
+other = "виберіть захід і перегляньте його воронку."
+
+["bot.hp.i.gs.funnel"]
+other = "до якого кроку дійшли покупці цього заходу і звідки вони прийшли."

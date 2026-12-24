@@ -115,6 +115,7 @@ func (b *Bot) homeKeyboardFor(id *Identity, gs *GettingStarted) *models.InlineKe
 	rows = append(rows, b.mnBtn(loc, "bot.wz.new_event_btn", "wz:new"), b.mnBtn(loc, "bot.btn_events", "el:new"))
 	if canViewSales(id) {
 		rows = append(rows, b.mnBtn(loc, "bot.mn.orders_btn", "mn:ord"))
+		rows = append(rows, b.mnBtn(loc, "bot.mn.ads_btn", funnelSectionData))
 	}
 	if len(b.promoSectionRows(loc, id)) > 0 {
 		rows = append(rows, b.mnBtn(loc, "bot.mn.promo_btn", "mn:pro"))
@@ -154,6 +155,13 @@ func (b *Bot) menuSectionCallback(ctx context.Context, chatID int64, msgID int, 
 		}
 		text, rows = b.texts.T(loc, "bot.mn.orders_title", nil), b.ordersSectionRows(ctx, loc, id, jwt)
 		helpScreen = hpOrders
+	case "ads":
+		if !canViewSales(id) {
+			noRights()
+			return
+		}
+		text, rows = b.texts.T(loc, "bot.mn.ads_title", nil), b.adsSectionItems(loc).rows()
+		helpScreen = hpAds
 	case "pro":
 		rows = b.promoSectionRows(loc, id)
 		if len(rows) == 0 {
@@ -224,6 +232,14 @@ func (b *Bot) ordersSectionItems(ctx context.Context, loc string, id *Identity, 
 	items.add("so.orders", b.mnBtn(loc, "bot.ord.btn", "or:new"))
 	items.add("so.refunds", b.queueMenuRow(loc, id))
 	items.add("so.disputes", b.disputeSectionRow(ctx, loc, id, jwt))
+	return items
+}
+
+// adsSectionItems: the funnel of the organization and of one event.
+func (b *Bot) adsSectionItems(loc string) screenItems {
+	var items screenItems
+	items.add("sa.org", b.mnBtn(loc, "bot.fn.org_btn", funnelData(nil)))
+	items.add("sa.events", b.mnBtn(loc, "bot.fn.events_btn", funnelPrefix+":e:1"))
 	return items
 }
 

@@ -8337,3 +8337,204 @@ other = "No se pudo confirmar el cambio. Comprueba la marca actual antes de volv
 
 ["bot.hp.i.gs.controllers"]
 other = "Abre los pases del personal de la puerta para este evento."
+
+["bot.mn.ads_btn"]
+other = "📊 Publicidad y ventas"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Publicidad y ventas</b>\nDe dónde llegan los compradores y hasta qué paso llegan."
+
+["bot.fn.card_btn"]
+other = "📊 Embudo de ventas"
+
+["bot.fn.org_btn"]
+other = "📊 Embudo de toda la organización"
+
+["bot.fn.events_btn"]
+other = "🎫 Por evento"
+
+["bot.fn.events_title"]
+other = "Elige un evento."
+
+["bot.fn.events_empty"]
+other = "Todavía no hay eventos."
+
+["bot.fn.title_event"]
+other = "<b>Embudo de ventas: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Embudo de toda la organización: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "Del {{.From}} al {{.To}}"
+
+["bot.fn.session"]
+other = "Sesión: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Sesión: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "Todas las sesiones"
+
+["bot.fn.pick_session"]
+other = "Elige una sesión."
+
+["bot.fn.one_session_note"]
+other = "Una visita pertenece a todo el evento, por eso no se muestra para una sola sesión."
+
+["bot.fn.no_browser"]
+other = "Sin pasos del navegador (el sitio vende con el plugin): el embudo empieza en el pago."
+
+["bot.fn.steps_title"]
+other = "Desde la primera visita hasta el pago"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} continuó, −{{.Lost}}% se perdió"
+
+["bot.fn.suspect"]
+other = "otros {{.Count}} parecen bots"
+
+["bot.fn.revenue"]
+other = "Pagado: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "De anuncios: {{.Ad}} · Meta sin etiqueta: {{.Meta}} · Sin anuncios: {{.Other}}"
+
+["bot.fn.empty"]
+other = "Todavía no se ha contado nada en este periodo. Los números aparecen cuando los compradores abren el evento."
+
+["bot.fn.note"]
+other = "Es una orientación, no una prueba para una cuenta de publicidad: un bot puede parecer una persona y una persona puede bloquear el contador. Las visitas, las sesiones abiertas y los asientos elegidos se cuentan sin saber quién es el visitante. Los pagos iniciados, las páginas de pago y los pagos se cuentan a partir de tus pedidos."
+
+["bot.fn.today"]
+other = "Hoy"
+
+["bot.fn.last_days"]
+other = "Últimos {{.Days}} días"
+
+["bot.fn.sources_btn"]
+other = "De dónde llegan los compradores"
+
+["bot.fn.links_btn"]
+other = "Enlaces con seguimiento y códigos QR"
+
+["bot.fn.gateway_btn"]
+other = "Sitios con el plugin"
+
+["bot.fn.delivery_btn"]
+other = "Envío a Meta y GA4"
+
+["bot.fn.outbound_btn"]
+other = "Clics a las taquillas"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Actualizar nombres de campañas"
+
+["bot.fn.kind_ad"]
+other = "Anuncio"
+
+["bot.fn.kind_meta"]
+other = "Meta sin etiqueta"
+
+["bot.fn.kind_other"]
+other = "Sin anuncio"
+
+["bot.fn.meta_hint"]
+other = "Meta sin etiqueta: visita desde Facebook/Instagram sin etiquetas de anuncio."
+
+["bot.fn.direct"]
+other = "Sin campaña"
+
+["bot.fn.campaign"]
+other = "Campaña: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "Estos sitios venden con el plugin y no muestran pasos antes del carrito, por eso su embudo empieza en los asientos elegidos."
+
+["bot.fn.delivery_note"]
+other = "Cuántos eventos de los compradores hemos enviado a Meta y a Google Analytics 4, cuántos han fallado y cuántos esperan en la cola."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: enviados {{.Sent}}, con error {{.Failed}}, en cola {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "omitidos {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Clics a las taquillas: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Porcentaje de visitantes: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "En este periodo nadie ha pasado de su sitio a una taquilla."
+
+["bot.fn.out_by_day"]
+other = "Por día"
+
+["bot.fn.out_by_seller"]
+other = "Por taquilla"
+
+["bot.fn.out_by_source"]
+other = "Por origen"
+
+["bot.fn.out_direct"]
+other = "Directo"
+
+["bot.fn.step_view"]
+other = "Vieron el evento"
+
+["bot.fn.step_tickets_click"]
+other = "Pulsaron «Entradas»"
+
+["bot.fn.step_session_open"]
+other = "Abrieron una sesión"
+
+["bot.fn.step_seats_chosen"]
+other = "Eligieron asientos o entradas"
+
+["bot.fn.step_checkout_start"]
+other = "Empezaron el pago"
+
+["bot.fn.step_accept_terms"]
+other = "Aceptaron las condiciones"
+
+["bot.fn.step_payment_open"]
+other = "Abrieron la página de pago"
+
+["bot.fn.step_add_payment_info"]
+other = "Introdujeron los datos de pago"
+
+["bot.fn.step_paid"]
+other = "Pagaron"
+
+["bot.fn.conv_view_content"]
+other = "Vieron el evento"
+
+["bot.fn.conv_tickets_click"]
+other = "Pulsaron «Entradas»"
+
+["bot.fn.conv_add_to_cart"]
+other = "Añadieron al carrito"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Empezaron el pago"
+
+["bot.fn.conv_accept_terms"]
+other = "Aceptaron las condiciones"
+
+["bot.fn.conv_add_payment_info"]
+other = "Datos de pago"
+
+["bot.fn.conv_purchase"]
+other = "Compra"
+
+["bot.hp.i.sa.org"]
+other = "el embudo de todos los eventos juntos."
+
+["bot.hp.i.sa.events"]
+other = "elige un evento y mira su embudo."
+
+["bot.hp.i.gs.funnel"]
+other = "hasta qué paso llegaron los compradores de este evento y de dónde llegaron."

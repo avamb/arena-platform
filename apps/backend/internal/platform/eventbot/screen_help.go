@@ -40,6 +40,7 @@ const (
 	hpShop     = "sh"   // the shop home
 	hpTrans    = "tr"   // the languages of the event's translations
 	hpOffers   = "eo"   // the shop products an event sells with its tickets
+	hpAds      = "ads"  // section: Ads and sales
 )
 
 // screenItem is one control of a screen. Rows are its buttons (several rows for
@@ -108,7 +109,8 @@ func (it screenItem) label() string {
 var helpItemIDs = []string{
 	"el.filters", "el.search", "el.event", "el.paging", "el.clear",
 	"ec.publish", "ec.link", "ec.s", "ec.e", "ec.p", "ec.m",
-	"gs.summary", "gs.orders", "gs.guests", "gs.controllers", "gs.csv", "gs.dates", "gs.shop",
+	"sa.org", "sa.events",
+	"gs.summary", "gs.funnel", "gs.orders", "gs.guests", "gs.controllers", "gs.csv", "gs.dates", "gs.shop",
 	"eo.add", "eo.offer",
 	"ge.edit", "ge.sessions", "ge.cat", "ge.seats", "ge.materials", "ge.sample", "ge.text", "ge.translations", "ge.promoter", "ge.series",
 	"tr.lang", "tr.machine",
@@ -309,7 +311,7 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 		name = b.texts.T(loc, "bot.eo.btn", nil)
 		path = []string{menu, events, b.texts.T(loc, "bot.hp.p_event", nil), event.Name, b.texts.T(loc, cardGroupTitleKey(cardGroupSales), nil), name}
 		back = eoData("o", eventID)
-	case hpOrders, hpPromoSec, hpDoor, hpSettings:
+	case hpOrders, hpPromoSec, hpDoor, hpSettings, hpAds:
 		if b.sectionHelpRefused(loc, id, screen) {
 			b.reply(ctx, chatID, &msgID, b.texts.T(loc, "bot.ec.no_rights", nil), b.backKeyboard(loc, "home"))
 			return
@@ -322,6 +324,8 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 			items, sec = b.promoSectionItems(loc, id), "promo_btn"
 		case hpDoor:
 			items, sec = b.doorSectionItems(loc, id), "door_btn"
+		case hpAds:
+			items, sec = b.adsSectionItems(loc), "ads_btn"
 		default:
 			items, sec = b.settingsSectionItems(ctx, loc, id, jwt), "settings_btn"
 		}
@@ -342,7 +346,7 @@ func (b *Bot) helpCallback(ctx context.Context, chatID int64, msgID int, from *m
 // the refusal of the screen, never a help text.
 func (b *Bot) sectionHelpRefused(loc string, id *Identity, screen string) bool {
 	switch screen {
-	case hpOrders:
+	case hpOrders, hpAds:
 		return !canViewSales(id)
 	case hpPromoSec:
 		return len(b.promoSectionItems(loc, id)) == 0

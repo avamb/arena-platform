@@ -8515,3 +8515,204 @@ other = "Не удалось подтвердить изменение. Пров
 
 ["bot.hp.i.gs.controllers"]
 other = "Открывает пропуска контролёров на входе для этого мероприятия."
+
+["bot.mn.ads_btn"]
+other = "📊 Реклама и продажи"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Реклама и продажи</b>\nОткуда приходят покупатели и до какого шага они доходят."
+
+["bot.fn.card_btn"]
+other = "📊 Воронка продаж"
+
+["bot.fn.org_btn"]
+other = "📊 Воронка по всей организации"
+
+["bot.fn.events_btn"]
+other = "🎫 По мероприятиям"
+
+["bot.fn.events_title"]
+other = "Выберите мероприятие."
+
+["bot.fn.events_empty"]
+other = "Мероприятий пока нет."
+
+["bot.fn.title_event"]
+other = "<b>Воронка продаж: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Воронка по всей организации: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "С {{.From}} по {{.To}}"
+
+["bot.fn.session"]
+other = "Сеанс: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Сеанс: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "Все сеансы"
+
+["bot.fn.pick_session"]
+other = "Выберите сеанс."
+
+["bot.fn.one_session_note"]
+other = "Просмотр относится ко всему мероприятию, поэтому для одного сеанса он не показан."
+
+["bot.fn.no_browser"]
+other = "Нет браузерных шагов (сайт на плагине): воронка начинается с оформления."
+
+["bot.fn.steps_title"]
+other = "От первого взгляда до оплаты"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} дошли, −{{.Lost}}% потеряно"
+
+["bot.fn.suspect"]
+other = "ещё {{.Count}} похожи на ботов"
+
+["bot.fn.revenue"]
+other = "Оплачено: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "С рекламы: {{.Ad}} · Meta без метки: {{.Meta}} · Без рекламы: {{.Other}}"
+
+["bot.fn.empty"]
+other = "За этот период пока ничего не посчитано. Цифры появятся, когда покупатели откроют мероприятие."
+
+["bot.fn.note"]
+other = "Это ориентир, а не доказательство для рекламного кабинета: бот может выглядеть как человек, а человек может отключить счётчик. Просмотры, открытые сеансы и выбранные места считаются без имён посетителей. Оформления, страницы оплаты и оплаты считаются по вашим заказам."
+
+["bot.fn.today"]
+other = "Сегодня"
+
+["bot.fn.last_days"]
+other = "Последние {{.Days}} дн."
+
+["bot.fn.sources_btn"]
+other = "Откуда пришли покупатели"
+
+["bot.fn.links_btn"]
+other = "Отслеживаемые ссылки и QR-коды"
+
+["bot.fn.gateway_btn"]
+other = "Сайты с плагином"
+
+["bot.fn.delivery_btn"]
+other = "Отправка в Meta и GA4"
+
+["bot.fn.outbound_btn"]
+other = "Переходы на кассы"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Обновить названия кампаний"
+
+["bot.fn.kind_ad"]
+other = "Реклама"
+
+["bot.fn.kind_meta"]
+other = "Meta без метки"
+
+["bot.fn.kind_other"]
+other = "Без рекламы"
+
+["bot.fn.meta_hint"]
+other = "Meta без метки: переход из Facebook/Instagram без меток объявления."
+
+["bot.fn.direct"]
+other = "Без кампании"
+
+["bot.fn.campaign"]
+other = "Кампания: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "Эти сайты продают через плагин и не показывают шагов до корзины, поэтому их воронка начинается с выбранных мест."
+
+["bot.fn.delivery_note"]
+other = "Сколько действий покупателей мы отправили в Meta и Google Analytics 4, сколько не дошло и сколько ждёт в очереди."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: отправлено {{.Sent}}, ошибок {{.Failed}}, в очереди {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "пропущено {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Переходов на кассы: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Доля посетителей: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "За этот период с вашего сайта никто не перешёл на кассу."
+
+["bot.fn.out_by_day"]
+other = "По дням"
+
+["bot.fn.out_by_seller"]
+other = "По кассам"
+
+["bot.fn.out_by_source"]
+other = "По источникам"
+
+["bot.fn.out_direct"]
+other = "Прямые"
+
+["bot.fn.step_view"]
+other = "Увидели мероприятие"
+
+["bot.fn.step_tickets_click"]
+other = "Нажали «Билеты»"
+
+["bot.fn.step_session_open"]
+other = "Открыли сеанс"
+
+["bot.fn.step_seats_chosen"]
+other = "Выбрали места или билеты"
+
+["bot.fn.step_checkout_start"]
+other = "Начали оформление"
+
+["bot.fn.step_accept_terms"]
+other = "Приняли условия"
+
+["bot.fn.step_payment_open"]
+other = "Открыли страницу оплаты"
+
+["bot.fn.step_add_payment_info"]
+other = "Ввели данные оплаты"
+
+["bot.fn.step_paid"]
+other = "Оплатили"
+
+["bot.fn.conv_view_content"]
+other = "Просмотр мероприятия"
+
+["bot.fn.conv_tickets_click"]
+other = "Нажатие «Билеты»"
+
+["bot.fn.conv_add_to_cart"]
+other = "Добавление в корзину"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Начало оформления"
+
+["bot.fn.conv_accept_terms"]
+other = "Принятие условий"
+
+["bot.fn.conv_add_payment_info"]
+other = "Ввод данных оплаты"
+
+["bot.fn.conv_purchase"]
+other = "Покупка"
+
+["bot.hp.i.sa.org"]
+other = "воронка по всем мероприятиям вместе."
+
+["bot.hp.i.sa.events"]
+other = "выберите мероприятие и посмотрите его воронку."
+
+["bot.hp.i.gs.funnel"]
+other = "до какого шага дошли покупатели этого мероприятия и откуда они пришли."

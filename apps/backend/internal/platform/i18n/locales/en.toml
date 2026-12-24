@@ -8505,3 +8505,204 @@ other = "Could not confirm the change. Check the current mark before trying agai
 
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."
+
+["bot.mn.ads_btn"]
+other = "📊 Ads and sales"
+
+["bot.mn.ads_title"]
+other = "📊 <b>Ads and sales</b>\nSee where buyers come from and how far they get."
+
+["bot.fn.card_btn"]
+other = "📊 Funnel"
+
+["bot.fn.org_btn"]
+other = "📊 Organization funnel"
+
+["bot.fn.events_btn"]
+other = "🎫 By event"
+
+["bot.fn.events_title"]
+other = "Choose an event."
+
+["bot.fn.events_empty"]
+other = "There are no events yet."
+
+["bot.fn.title_event"]
+other = "<b>Sales funnel: {{.Name}}</b>"
+
+["bot.fn.title_org"]
+other = "<b>Funnel of the whole organization: {{.Org}}</b>"
+
+["bot.fn.window"]
+other = "From {{.From}} to {{.To}}"
+
+["bot.fn.session"]
+other = "Session: {{.When}}"
+
+["bot.fn.session_btn"]
+other = "🗓 Session: {{.When}}"
+
+["bot.fn.all_sessions"]
+other = "All sessions"
+
+["bot.fn.pick_session"]
+other = "Choose a session."
+
+["bot.fn.one_session_note"]
+other = "A page view is for the event and not for one session. For this reason we do not show it for one session."
+
+["bot.fn.no_browser"]
+other = "No browser steps (the site sells through the plugin): the funnel starts at checkout."
+
+["bot.fn.steps_title"]
+other = "From the first look to the payment"
+
+["bot.fn.transition"]
+other = "→ {{.Share}} continued, −{{.Lost}}% lost"
+
+["bot.fn.suspect"]
+other = "{{.Count}} more look like bots"
+
+["bot.fn.revenue"]
+other = "Paid: <b>{{.Money}}</b>"
+
+["bot.fn.traffic"]
+other = "From ads: {{.Ad}} · Meta unlabeled: {{.Meta}} · Not from ads: {{.Other}}"
+
+["bot.fn.empty"]
+other = "We counted no data for this period. The counts show when buyers open the event."
+
+["bot.fn.note"]
+other = "This is a guide, not proof for an advertising account. A bot can look like a person, and a person can turn off the counter. We count opens, sessions and selected seats and we do not know the visitor. We count checkouts, payment pages and payments from your orders."
+
+["bot.fn.today"]
+other = "Today"
+
+["bot.fn.last_days"]
+other = "Last {{.Days}} days"
+
+["bot.fn.sources_btn"]
+other = "Where buyers came from"
+
+["bot.fn.links_btn"]
+other = "Tracked links and QR codes"
+
+["bot.fn.gateway_btn"]
+other = "Sites with the plugin"
+
+["bot.fn.delivery_btn"]
+other = "Sending to Meta and GA4"
+
+["bot.fn.outbound_btn"]
+other = "Clicks to box offices"
+
+["bot.fn.refresh_btn"]
+other = "🔄 Refresh campaign names"
+
+["bot.fn.kind_ad"]
+other = "Ad"
+
+["bot.fn.kind_meta"]
+other = "Meta unlabeled"
+
+["bot.fn.kind_other"]
+other = "Not an ad"
+
+["bot.fn.meta_hint"]
+other = "Meta unlabeled: visit from Facebook/Instagram without ad labels."
+
+["bot.fn.direct"]
+other = "Without a campaign"
+
+["bot.fn.campaign"]
+other = "Campaign: {{.Name}}"
+
+["bot.fn.gateway_note"]
+other = "These sites sell through the plugin. They show no steps before the cart. Their funnel starts at the selected seats."
+
+["bot.fn.delivery_note"]
+other = "How many buyer events we sent to Meta and Google Analytics 4, and how many failed or wait in the queue."
+
+["bot.fn.delivery_line"]
+other = "{{.Provider}}: sent {{.Sent}}, failed {{.Failed}}, in the queue {{.Pending}}"
+
+["bot.fn.skipped"]
+other = "skipped {{.Count}}"
+
+["bot.fn.out_total"]
+other = "Clicks to box offices: <b>{{.N}}</b>"
+
+["bot.fn.out_share"]
+other = "Share of visitors: <b>{{.Share}}</b>"
+
+["bot.fn.out_empty"]
+other = "No one went to a box office from your site in this period."
+
+["bot.fn.out_by_day"]
+other = "By day"
+
+["bot.fn.out_by_seller"]
+other = "By box office"
+
+["bot.fn.out_by_source"]
+other = "By source"
+
+["bot.fn.out_direct"]
+other = "Direct"
+
+["bot.fn.step_view"]
+other = "Saw the event"
+
+["bot.fn.step_tickets_click"]
+other = "Clicked \"Tickets\""
+
+["bot.fn.step_session_open"]
+other = "Opened a session"
+
+["bot.fn.step_seats_chosen"]
+other = "Selected seats or tickets"
+
+["bot.fn.step_checkout_start"]
+other = "Started checkout"
+
+["bot.fn.step_accept_terms"]
+other = "Accepted the terms"
+
+["bot.fn.step_payment_open"]
+other = "Opened the payment page"
+
+["bot.fn.step_add_payment_info"]
+other = "Entered payment details"
+
+["bot.fn.step_paid"]
+other = "Paid"
+
+["bot.fn.conv_view_content"]
+other = "Viewed the event"
+
+["bot.fn.conv_tickets_click"]
+other = "Clicked \"Tickets\""
+
+["bot.fn.conv_add_to_cart"]
+other = "Added to the cart"
+
+["bot.fn.conv_initiate_checkout"]
+other = "Started checkout"
+
+["bot.fn.conv_accept_terms"]
+other = "Accepted the terms"
+
+["bot.fn.conv_add_payment_info"]
+other = "Entered payment details"
+
+["bot.fn.conv_purchase"]
+other = "Purchase"
+
+["bot.hp.i.sa.org"]
+other = "the funnel of all events together."
+
+["bot.hp.i.sa.events"]
+other = "choose one event and see its funnel."
+
+["bot.hp.i.gs.funnel"]
+other = "how far buyers of this event got and where they came from."

@@ -107,10 +107,10 @@ func TestHomeKeyboard_RowsByRole(t *testing.T) {
 		id   *Identity
 		want []string
 	}{
-		{"owner", menuIdentity("org_admin", false, 1), []string{"wz:new", "el:new", "mn:ord", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
-		{"owner of two organizations", menuIdentity("org_admin", false, 2), []string{"wz:new", "el:new", "mn:ord", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
-		{"manager", menuIdentity("organizer", false, 1), []string{"wz:new", "el:new", "mn:ord", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
-		{"superadmin", menuIdentity("org_admin", true, 1), []string{"wz:new", "el:new", "mn:ord", "mn:pro", "mn:door", "mn:set", "help"}},
+		{"owner", menuIdentity("org_admin", false, 1), []string{"wz:new", "el:new", "mn:ord", "mn:ads", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
+		{"owner of two organizations", menuIdentity("org_admin", false, 2), []string{"wz:new", "el:new", "mn:ord", "mn:ads", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
+		{"manager", menuIdentity("organizer", false, 1), []string{"wz:new", "el:new", "mn:ord", "mn:ads", "mn:pro", "mn:door", "mn:set", "web:open", "help"}},
+		{"superadmin", menuIdentity("org_admin", true, 1), []string{"wz:new", "el:new", "mn:ord", "mn:ads", "mn:pro", "mn:door", "mn:set", "help"}},
 		{"agent", menuIdentity("agent", false, 1), []string{"wz:new", "el:new", "mn:door", "mn:set", "web:open", "help"}},
 	}
 	for _, c := range cases {
@@ -198,7 +198,7 @@ func TestFirstSteps_BlockAndButtons(t *testing.T) {
 	if !strings.Contains(text, "0 of 4 done") || strings.Count(text, "▫️") != 4 || strings.Contains(text, "✅") {
 		t.Errorf("four open: text %q", text)
 	}
-	if !sameList(rows[:4], []string{"og:h", "mn:pay", "wz:new", "ql:menu"}) || len(rows) != 12 {
+	if !sameList(rows[:4], []string{"og:h", "mn:pay", "wz:new", "ql:menu"}) || len(rows) != 13 {
 		t.Errorf("four open: rows %v", rows)
 	}
 
@@ -206,14 +206,14 @@ func TestFirstSteps_BlockAndButtons(t *testing.T) {
 	if !strings.Contains(text, "2 of 4 done") || strings.Count(text, "✅") != 2 {
 		t.Errorf("partly: text %q", text)
 	}
-	if !sameList(rows[:2], []string{"mn:pay", "ql:menu"}) || len(rows) != 10 {
+	if !sameList(rows[:2], []string{"mn:pay", "ql:menu"}) || len(rows) != 11 {
 		t.Errorf("partly: rows %v", rows)
 	}
 
 	complete := `{"getting_started":{"complete":true,"steps":[{"key":"org_data","done":true}]}}`
 	for name, s := range map[string]menuStub{"complete": {steps: complete}, "error": {}, "empty": {steps: `{"getting_started":{"complete":false,"steps":[]}}`}} {
 		text, rows := run(name, s, owner)
-		if text != "" || len(rows) != 8 || rows[0] != "wz:new" {
+		if text != "" || len(rows) != 9 || rows[0] != "wz:new" {
 			t.Errorf("%s: text %q rows %v", name, text, rows)
 		}
 	}
@@ -282,6 +282,7 @@ func TestHome_EveryOldFunctionWithinTwoPresses(t *testing.T) {
 	}
 	level2 := map[string][][]models.InlineKeyboardButton{
 		"mn:ord":  b.ordersSectionRows(ctx, "en", id, "jwt"),
+		"mn:ads":  b.adsSectionItems("en").rows(),
 		"mn:pro":  b.promoSectionRows("en", id),
 		"mn:door": b.doorSectionRows("en", id),
 		"mn:set":  b.settingsSectionRows(ctx, "en", id, "jwt"),

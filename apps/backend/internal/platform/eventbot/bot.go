@@ -658,6 +658,8 @@ func (b *Bot) handleCallback(ctx context.Context, cq *models.CallbackQuery) {
 		b.scannerPassCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, "sp:"))
 	case menuSectionPrefix:
 		b.menuSectionCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, menuSectionPrefix+":"))
+	case funnelPrefix:
+		b.funnelCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, funnelPrefix+":"))
 	case helpPrefix:
 		b.helpCallback(ctx, chatID, msgID, from, strings.TrimPrefix(cq.Data, helpPrefix+":"))
 	case "home":
