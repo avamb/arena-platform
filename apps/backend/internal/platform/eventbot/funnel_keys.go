@@ -12,7 +12,7 @@ var funnelKeys = func() []string {
 		"bot.fn.kind_ad", "bot.fn.kind_meta", "bot.fn.kind_other", "bot.fn.meta_hint", "bot.fn.direct", "bot.fn.campaign",
 		"bot.fn.gateway_note", "bot.fn.delivery_note", "bot.fn.delivery_line", "bot.fn.skipped",
 		"bot.fn.out_total", "bot.fn.out_share", "bot.fn.out_empty", "bot.fn.out_by_day", "bot.fn.out_by_seller",
-		"bot.fn.out_by_source", "bot.fn.out_direct",
+		"bot.fn.out_by_source", "bot.fn.out_direct", "bot.fn.charts_btn",
 	}
 	for _, step := range funnelSteps {
 		keys = append(keys, "bot.fn.step_"+step)

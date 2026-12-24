@@ -18,6 +18,7 @@ package eventbot
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -47,13 +48,16 @@ func canViewAds(id *Identity) bool {
 }
 
 // adsHubRow is the button of the section: only for a role that may open the
-// screens and an organization with a Meta connection.
+// screens and an organization with a Meta connection. When the connection cannot
+// be read the button stays: its screens say what is wrong.
 func (b *Bot) adsHubRow(ctx context.Context, loc string, id *Identity, jwt string) []button {
 	if !canViewAds(id) || b.arena == nil || jwt == "" {
 		return nil
 	}
 	m, err := b.arena.MetaIntegration(ctx, jwt, id.Current.OrgID)
-	if err != nil || !m.Enabled || m.Connection == nil {
+	if err != nil {
+		b.logger.Warn("eventbot: meta integration read failed", slog.String("org_id", id.Current.OrgID.String()), slog.String("error", err.Error()))
+	} else if !m.Enabled || m.Connection == nil {
 		return nil
 	}
 	return b.mnBtn(loc, "bot.mads.btn", adsHubData)
@@ -164,6 +168,9 @@ func (b *Bot) adsPress(ctx context.Context, chatID int64, msgID int, id *Identit
 			text, rows, back = b.adsInside(loc, st, rep)
 		}
 	}
+	if st.View == "w" || st.View == "c" {
+		rows = append(rows, b.chartsRows(chatID, loc, id, "/o/"+id.Current.OrgID.String()+"/ads/overview")...)
+	}
 	rows = append(rows, b.adsNav(loc, back))
 	b.reply(ctx, chatID, &msgID, clipMessage(text, maxMessageRunes), &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
@@ -223,7 +230,7 @@ func (b *Bot) adsError(ctx context.Context, chatID int64, msgID int, id *Identit
 func adsName(s string) string { return Esc(truncate(s, fnNameRunes)) }
 
 func (b *Bot) adsMoney(loc string, minor int64, currency string) string {
-	return Esc(FormatMoney(minor, currency, loc))
+	return Esc(FormatCurrencyMoney(minor, currency, loc))
 }
 
 // adsOursLine is "orders 3, revenue 45 EUR" for each currency.

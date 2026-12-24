@@ -8413,6 +8413,9 @@ other = "Hoy"
 ["bot.fn.last_days"]
 other = "Últimos {{.Days}} días"
 
+["bot.fn.charts_btn"]
+other = "📊 Gráficos"
+
 ["bot.fn.sources_btn"]
 other = "De dónde llegan los compradores"
 

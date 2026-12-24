@@ -176,6 +176,14 @@ func (b *Bot) funnelPress(ctx context.Context, chatID int64, msgID int, id *Iden
 	if st.View != "m" {
 		back = st.to("m", 1)
 	}
+	switch st.View {
+	case "m", "s", "r":
+		path := "/o/" + id.Current.OrgID.String()
+		if st.Event != nil {
+			path += "/events/" + st.Event.String()
+		}
+		rows = append(rows, b.chartsRows(chatID, loc, id, path+"/funnel")...)
+	}
 	rows = append(rows, []button{
 		{Text: "« " + b.texts.T(loc, "bot.btn_back", nil), CallbackData: back},
 		{Text: b.texts.T(loc, "bot.btn_home", nil), CallbackData: "home"},
@@ -237,13 +245,25 @@ func fnSessionWhen(s openapi.SalesFunnelSession) string {
 	return FormatWhen(start, tz)
 }
 
+// chartsRows is the "Charts" button: the web screen of path as a Telegram Mini
+// App, signed in through /tg. A web_app button works only in a private chat and
+// with an https address; a platform superadmin gets no web link. Who may see the
+// screen is checked by the caller.
+func (b *Bot) chartsRows(chatID int64, loc string, id *Identity, path string) [][]button {
+	base := strings.TrimRight(b.eventCenterURL, "/")
+	if chatID <= 0 || id.Superadmin || !strings.HasPrefix(base, "https://") {
+		return nil
+	}
+	return [][]button{{{Text: b.texts.T(loc, "bot.fn.charts_btn", nil), WebApp: &models.WebAppInfo{URL: base + "/tg?next=" + url.QueryEscape(path)}}}}
+}
+
 func (b *Bot) fnMoney(loc string, list []openapi.SalesFunnelMoney) string {
 	if len(list) == 0 {
 		return "—"
 	}
 	parts := make([]string, 0, len(list))
 	for _, m := range list {
-		parts = append(parts, Esc(FormatMoney(m.AmountMinor, m.Currency, loc)))
+		parts = append(parts, Esc(FormatCurrencyMoney(m.AmountMinor, m.Currency, loc)))
 	}
 	return strings.Join(parts, " + ")
 }

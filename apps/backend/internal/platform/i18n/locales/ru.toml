@@ -8591,6 +8591,9 @@ other = "Сегодня"
 ["bot.fn.last_days"]
 other = "Последние {{.Days}} дн."
 
+["bot.fn.charts_btn"]
+other = "📊 Графики"
+
 ["bot.fn.sources_btn"]
 other = "Откуда пришли покупатели"
 
