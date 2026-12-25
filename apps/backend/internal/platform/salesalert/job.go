@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesstate"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the self-scheduling worker job that runs the watch.
@@ -71,38 +71,21 @@ func NewWatcher(o Options) *Watcher {
 // ScheduleInitialJob seeds the queue once at worker start: a pending or
 // claimed run means the chain is alive and nothing is added.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	var cnt int64
-	if err := pool.QueryRow(ctx, `
-		SELECT count(*) FROM worker_jobs
-		 WHERE job_type = $1 AND status IN ('pending', 'claimed')`, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("salesalert: check initial job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())`, JobType); err != nil {
-		return fmt.Errorf("salesalert: enqueue initial job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }
 
-// NewHandler is the worker handler of sales_state.watch. It always schedules
-// the next run, even after a failed pass, so a broken pass never ends the
-// chain; the failure is logged and the job still succeeds.
+// NewHandler is the worker handler of sales_state.watch. It schedules the
+// next run before its work, so a broken pass never ends the chain; the failure is logged and the job still succeeds.
 func NewHandler(o Options) func(ctx context.Context, payload []byte) error {
 	w := NewWatcher(o)
 	return func(ctx context.Context, _ []byte) error {
+		if err := worker.ScheduleNext(ctx, w.pool, JobType, time.Now().Add(w.interval)); err != nil {
+			return err
+		}
 		if told, err := w.RunOnce(ctx, time.Now().UTC()); err != nil {
 			w.logger.Warn("sales state watch failed", "error", err.Error())
 		} else if told > 0 {
 			w.logger.Info("sales state watch told organizers", "alerts", told)
-		}
-		if _, err := w.pool.Exec(ctx, `
-			INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-			VALUES ($1, '{}', 3, 'pending', $2)`, JobType, time.Now().Add(w.interval)); err != nil {
-			return fmt.Errorf("salesalert: schedule next run: %w", err)
 		}
 		return nil
 	}
@@ -365,6 +348,6 @@ func enqueueEmail(ctx context.Context, db execer, p AlertEmailPayload) error {
 	}
 	_, err = db.Exec(ctx, `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeAlertEmail, body)
+		VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeAlertEmail, body, worker.LetterMaxAttempts)
 	return err
 }

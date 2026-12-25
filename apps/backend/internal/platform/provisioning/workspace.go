@@ -41,7 +41,7 @@ const OwnerRole = "org_admin"
 const passwordSetupTTL = 7 * 24 * time.Hour
 
 // passwordSetupEmailMaxAttempts matches the self-service password-reset job.
-const passwordSetupEmailMaxAttempts = 5
+const passwordSetupEmailMaxAttempts = worker.LetterMaxAttempts
 
 // ErrDuplicate means an organization with that name (or slug) already exists.
 var ErrDuplicate = errors.New("provisioning: an organization with that name already exists")

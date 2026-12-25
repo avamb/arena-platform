@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // Codes of the grant route.
@@ -151,7 +152,7 @@ func (e *Engine) GrantScanException(ctx context.Context, in ScanExceptionInput) 
 			NoticeID: uuid.NewString(), Kind: ScannedAlertKindException,
 			Note: shown, Until: out.ExpiresAt.UTC().Format(time.RFC3339)})
 		if _, err := tx.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-			VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeScannedAlertEmail, payload); err != nil {
+			VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeScannedAlertEmail, payload, worker.LetterMaxAttempts); err != nil {
 			return err
 		}
 		evPayload, _ := json.Marshal(map[string]any{"ticket_id": in.TicketID.String(), "org_id": in.OrgID.String(),

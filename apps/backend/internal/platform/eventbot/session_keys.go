@@ -21,6 +21,8 @@ var sessionKeys = []string{
 	"bot.ses.doors_q",
 	"bot.ses.doors_clear_btn",
 	"bot.ses.sale_times_saved",
+	"bot.ses.no_zone",
+	"bot.ses.no_zone_btn",
 	// The sales state of the session (sessions_sales_state.go, migration 0183).
 	"bot.ses.ss_line",
 	"bot.ses.ss_line_manual",

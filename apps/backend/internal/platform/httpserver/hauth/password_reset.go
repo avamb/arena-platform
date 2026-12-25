@@ -170,7 +170,7 @@ func (h *Handler) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: expiresAt,
 		Locale:    userRow.PreferredLocale,
 	}
-	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypePasswordResetEmail, jobPayload, 5)
+	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypePasswordResetEmail, jobPayload, worker.LetterMaxAttempts)
 	if enqErr != nil {
 		// Enqueue failure is treated as a transaction error: roll back so no
 		// orphaned token exists without a delivery job, then return 202 to

@@ -308,7 +308,7 @@ func (h *Handler) queueOrderResend(
 		if _, err := q.RequeueDeliveryJob(ctx, t.TicketID, &recipient); err != nil {
 			return 0, err
 		}
-		if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payloads[i], 5); err != nil {
+		if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payloads[i], worker.LetterMaxAttempts); err != nil {
 			return 0, err
 		}
 	}
