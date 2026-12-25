@@ -70,12 +70,14 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 - **A payment with a dispute at the buyer's bank is not refunded (`refunds/disputed.go`, 409 `refund.payment_disputed`).**
   - The disputes of payment P are its `payment_disputes` rows plus the
     `channel='manual'` rows whose order was paid with P's checkout.
-  - OPEN (`needs_response`, `draft_ready`, `submitted`, `under_review`) refuses
-    every refund, `details.reason="open"`. Only an inquiry
+  - OPEN (`needs_response`, `draft_ready`, `submitted`, `under_review`, and
+    `expired` until the provider says `lost`) refuses every refund,
+    `details.reason="open"`. A deadline that passed is not the bank's decision.
+    Only an inquiry
     (`is_inquiry` AND `is_charge_refundable`) may still be refunded.
-  - LOST (state `accepted` or `expired`, or outcome `lost`; never an inquiry)
-    counts its amount as money already returned. A refund that takes the live
-    refunds, its own amount and the loss past the payment is refused,
+  - LOST (`finalLossSQL`, the final loss of `disputes-evidence.md`) counts its
+    amount as money already returned. A refund that takes the live refunds,
+    its own amount and the loss past the payment is refused,
     `details.reason="lost"` with `details.remaining`.
   - A cart with goods: the loss comes off the WHOLE charge, for tickets and for
     goods alike, because nobody says which part the bank took. Each part keeps
@@ -97,6 +99,8 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   - The same chargeback recorded by the provider and entered by hand counts
     twice here on purpose: it can only refuse more. Platform staff clear it by
     setting the hand-entered one to `withdrawn`.
-  - Referral cashback: open retries later, lost ends `not_possible`.
+  - Referral cashback: an open dispute is waited out (`next_attempt_at`, every
+    6 hours, no attempt counted, no limit), lost ends `not_possible`.
+    `wait_reason` stays NULL: its CHECK (0196) knows only the older reasons.
   - Tests: `TestDisputeRefund_*`, `TestDisputeOpen_*`,
     `TestLostDispute_CartWithGoods`, `refunds.TestDisputeRefusal`.

@@ -39,7 +39,8 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
   - FINALLY lost (`refunds.finalLossSQL`): outcome `lost`, state `accepted`, or
     state `expired` once the provider's own status is `lost`. An inquiry is
     never a loss. A deadline arena saw pass is not final: the bank has not
-    decided and the dispute may be reopened (the refund rule does count it).
+    decided and the dispute may be reopened. The refund rule uses the same
+    definition and calls such a dispute open.
   - "Whole" (`refunds.MoneyGone`): at least one final loss, and losses plus
     refunds reach the payment, goods included (owner rule: 30 refunded and 70
     lost of 100). The sum never exceeds the payment. Only a part: nothing is
@@ -62,7 +63,16 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
   - `queueLossTx` leaves a journal mark (`arena.final_loss`). A dispute lost
     before this rule has none, so a refund that settles later on its order
     cancels nothing. An old loss still counts in the sum when a NEW loss of the
-    same payment is marked.
+    same payment is marked. A dispute arena first hears of when it is already
+    lost IS a transition and starts the check: the money is gone.
+  - Tickets not issued yet: `decideIssuanceTx` applies the same rule (accepted
+    refunds count there), issues nothing, releases the places and writes the
+    `v1.ticket.issuance_voided` row with reason `lost_dispute`.
+  - A loss corrected later (`lost`, then `won` or `withdrawn`, by the provider
+    or by staff) brings no ticket back: the places may be sold. The dispute's
+    card carries `tickets_stay_cancelled`, and `dispute.watch` sends the
+    operator one message (notice key `tickets_stay_cancelled`). Issue them
+    again by hand.
   - The job locks the payment and reads everything again. A payment that did
     not buy the order (`PaidByAnother`), an old checkout that does not say which
     of its payments did, or no checkout (a shop order, a renewal): nothing is
