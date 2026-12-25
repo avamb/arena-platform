@@ -41,12 +41,19 @@ type keepWorld struct {
 }
 
 func newKeepWorld(t *testing.T, user int64) *keepWorld {
+	return newKeepWorldVia(t, user, func(h http.Handler) http.Handler { return h })
+}
+
+// newKeepWorldVia is newKeepWorld whose bot reaches the API through front.
+func newKeepWorldVia(t *testing.T, user int64, front func(http.Handler) http.Handler) *keepWorld {
 	pool := onboardingIntegrationPool(t)
 	f := newBotInviteFixture(t, pool)
 	srv := buildBotIntegrationServer(t, pool)
 	api := httptest.NewServer(srv.router)
 	t.Cleanup(api.Close)
 	srv.cfg.AppPublicURL = api.URL
+	proxy := httptest.NewServer(front(srv.router))
+	t.Cleanup(proxy.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	mail := f.newEmail("keep")
 	if rec := f.invite(srv, f.ownerID, fmt.Sprintf(`{"email":%q,"role":"manager","locale":"ru"}`, mail)); rec.Code != http.StatusCreated {
@@ -83,7 +90,7 @@ func newKeepWorld(t *testing.T, user int64) *keepWorld {
 	}
 	w.tg = newStubTelegram(t)
 	bot, err := eventbot.New(eventbot.Options{Token: "123:test-token", Queries: gen.New(pool),
-		Arena:  eventbot.NewArenaClient(api.URL, botTestServiceToken, api.Client()),
+		Arena:  eventbot.NewArenaClient(proxy.URL, botTestServiceToken, proxy.Client()),
 		Minter: eventbot.NewTokenMinter(botTestJWTSecret, botTestJWTIssuer, botTestJWTAudience),
 		Texts:  eventbot.NewTexts(bundle), TelegramServerURL: w.tg.srv.URL, HTTPClient: w.tg.srv.Client(),
 		TicketsBaseURL: "https://tickets.test", MessageRateLimit: -1})

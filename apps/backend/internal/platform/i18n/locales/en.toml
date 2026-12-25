@@ -611,6 +611,39 @@ other = "I found no usable data on the poster. Please answer the questions."
 ["bot.wz.poster_read_off"]
 other = "I cannot read posters at this time. Please answer the questions. We saved the poster."
 
+["bot.wz.resume_partly"]
+other = "A part of the event “{{.Name}}” is on the site, and the remaining part is not saved. Continue with it, or start a new event? The part on the site stays there. To change it, open the event in the list."
+
+["bot.wz.open_ask"]
+other = "You have a new event that is not finished, “{{.Name}}”. Continue with it, or delete that draft and open the other event?"
+
+["bot.wz.open_ask_noname"]
+other = "You have a new event that is not finished and has no name. Continue with it, or delete that draft and open the other event?"
+
+["bot.wz.open_ask_edit"]
+other = "You have changes to the event “{{.Name}}” that are not on the site. Continue with them, or delete that draft and open the event again?"
+
+["bot.wz.open_ask_partly"]
+other = "A part of the event “{{.Name}}” is on the site, and the remaining part is not saved. Continue with it, or delete that draft and open the event that you selected? The part on the site stays there."
+
+["bot.wz.open_drop_btn"]
+other = "Delete the draft and open"
+
+["bot.wz.save_failed_partly"]
+other = "The event is created, but I cannot save date {{.When}}. {{.Reason}}\n\nThe dates before it are on the site. Press “Retry” and I will save the remaining dates, or press “Correct” to change the event first."
+
+["bot.wz.save_fix_btn"]
+other = "Correct"
+
+["bot.wz.err_cat_unnamed"]
+other = "A category has no name. Enter the tickets again and give each category a name."
+
+["bot.wz.err_step_undated"]
+other = "A price change has no date. Enter the date from which the new price applies."
+
+["bot.wz.price_free"]
+other = "free of charge"
+
 ["bot.wz.resume_btn"]
 other = "Continue"
 

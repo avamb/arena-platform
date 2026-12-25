@@ -437,6 +437,39 @@ other = "No he podido leer nada útil del cartel, así que responde tú a las pr
 ["bot.wz.poster_read_off"]
 other = "Ahora mismo no puedo leer carteles, así que responde tú a las preguntas. El cartel queda guardado."
 
+["bot.wz.resume_partly"]
+other = "Una parte del evento «{{.Name}}» ya está en la web y el resto no se ha guardado. ¿Continúas con él o empiezas uno nuevo? Lo que ya está en la web se queda: puedes cambiarlo desde la lista de eventos."
+
+["bot.wz.open_ask"]
+other = "Tienes un evento nuevo sin terminar, «{{.Name}}». ¿Continúas con él o descartas ese borrador y abres el otro evento?"
+
+["bot.wz.open_ask_noname"]
+other = "Tienes un evento nuevo sin terminar que aún no tiene nombre. ¿Continúas con él o descartas ese borrador y abres el otro evento?"
+
+["bot.wz.open_ask_edit"]
+other = "Tienes cambios del evento «{{.Name}}» que aún no están en la web. ¿Continúas con ellos o descartas ese borrador y abres el evento elegido?"
+
+["bot.wz.open_ask_partly"]
+other = "Una parte del evento «{{.Name}}» ya está en la web y el resto no se ha guardado. ¿Continúas con él o descartas ese borrador y abres el evento elegido? Lo que ya está en la web se queda."
+
+["bot.wz.open_drop_btn"]
+other = "Descartar y abrir"
+
+["bot.wz.save_failed_partly"]
+other = "El evento está creado, pero la fecha {{.When}} no se guardó. {{.Reason}}\n\nLas fechas anteriores ya están en la web. Pulsa “Reintentar” y guardaré el resto, o “Corregir” para cambiar algo antes."
+
+["bot.wz.save_fix_btn"]
+other = "Corregir"
+
+["bot.wz.err_cat_unnamed"]
+other = "Hay una categoría sin nombre. Introduce de nuevo las entradas y pon nombre a cada categoría."
+
+["bot.wz.err_step_undated"]
+other = "Hay un cambio de precio sin fecha. Indica desde qué día vale el nuevo precio."
+
+["bot.wz.price_free"]
+other = "gratis"
+
 ["bot.wz.resume_btn"]
 other = "Continuar"
 

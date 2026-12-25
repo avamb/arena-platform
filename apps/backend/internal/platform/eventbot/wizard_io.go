@@ -385,7 +385,9 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 			// What did go out is now what the site has: the card lists only
 			// what is still to send.
 			d.refreshChanged()
-			return SaveOutcome{FailedIdx: i, Reason: d.Saved.LastReason}
+			out := SaveOutcome{FailedIdx: i, Reason: d.Saved.LastReason}
+			w.afterStoppedSave(ctx, io, ws, d)
+			return out
 		}
 		d.Saved.Sessions[i] = SavedSession{ExternalRef: req.ExternalRef, SessionID: res.SessionID, Done: true}
 		if d.Saved.ActionID == 0 {

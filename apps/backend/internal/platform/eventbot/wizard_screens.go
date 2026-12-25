@@ -345,7 +345,7 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 	case stTChangeMore:
 		items := []string{}
 		for _, s := range d.tk().Schedule {
-			items = append(items, t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": FormatMoney(s.PriceMinor, d.currencyOrGuess(), loc)}))
+			items = append(items, t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": w.priceText(loc, s.PriceMinor, d.currencyOrGuess())}))
 		}
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_change_more", map[string]any{"List": strings.Join(items, ", ")}),
 			Buttons: nav([]Button{btn("bot.wz.t_change_more_btn", "more"), btn("bot.wz.t_change_done_btn", "done")})}, nil
@@ -480,6 +480,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 				for _, c := range changes {
 					label := t("bot.wz.edit_undo_btn", map[string]any{"What": w.undoLabel(loc, d, c.Key)})
 					rows = append(rows, []Button{{Label: truncate(label, 56), Data: "e:undo:" + c.Key}})
+				}
+			} else if d.Created {
+				for _, c := range changes {
+					if c.Field != "dates" {
+						continue
+					}
+					label := t("bot.wz.edit_undo_btn", map[string]any{"What": w.undoLabel(loc, d, c.Key)})
+					rows = append(rows, []Button{{Label: truncate(label, 56), Data: "e:drop:" + itoa(c.Idx+1)}})
 				}
 			}
 		} else {
@@ -636,9 +644,9 @@ func (w *Wizard) ticketsText(loc, cur string, tk *DraftTickets) string {
 			c := tk.Categories[0]
 			sched := ""
 			for _, s := range tk.Schedule {
-				sched += ", " + t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": FormatMoney(s.PriceMinor, cur, loc)})
+				sched += ", " + t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": w.priceText(loc, s.PriceMinor, cur)})
 			}
-			return t("bot.wz.summary_single", map[string]any{"Name": Esc(c.Name), "Price": FormatMoney(c.PriceMinor, cur, loc), "Schedule": sched})
+			return t("bot.wz.summary_single", map[string]any{"Name": Esc(c.Name), "Price": w.priceText(loc, c.PriceMinor, cur), "Schedule": sched})
 		}
 	case ModeParallel:
 		return t("bot.wz.summary_parallel", map[string]any{"List": w.categoriesList(loc, cur, tk)})
@@ -739,7 +747,7 @@ func isTicketStep(step string) bool {
 func (w *Wizard) categoriesList(loc, cur string, tk *DraftTickets) string {
 	parts := []string{}
 	for _, c := range tk.Categories {
-		p := Esc(c.Name) + " " + FormatMoney(c.PriceMinor, cur, loc)
+		p := Esc(c.Name) + " " + w.priceText(loc, c.PriceMinor, cur)
 		if sq := colorEmoji(c.Color); sq != "" {
 			p = sq + " " + p
 		}
