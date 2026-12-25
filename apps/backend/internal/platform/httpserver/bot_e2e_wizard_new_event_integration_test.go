@@ -173,6 +173,26 @@ func (w *newEventWorld) lost(data string) {
 	}
 }
 
+// lostFirst leaves a draft of two dates whose first one is on the site and
+// sold; the bot has just found it. The tests that go on from here are apart:
+// one account may press 120 buttons a minute.
+func (w *newEventWorld) lostFirst(name string) {
+	w.t.Helper()
+	w.open("wz:new", "")
+	w.head(name)
+	w.date("15.12.2099", "2099-12-15", true)
+	w.press("wz:more", "")
+	w.date("16.12.2099", "2099-12-16", false)
+	w.rest("50")
+	w.lost("wz:publish")
+	w.sold(name)
+	w.open("wz:new", unknownOutcome) // the site still does not answer
+	w.lose.Store(false)
+	if text := w.open("wz:new", name); !strings.Contains(text, "уже на сайте") {
+		w.t.Errorf("the resume screen does not say that a part is on the site:\n%s", text)
+	}
+}
+
 // sold sells a place of the only session of the event called name.
 func (w *newEventWorld) sold(name string) (ev, ses uuid.UUID) {
 	w.t.Helper()
@@ -239,22 +259,7 @@ func TestBotE2E_WizardNewEvent_LostAnswer(t *testing.T) {
 // person changes then reaches it, and its time stays.
 func TestBotE2E_WizardNewEvent_LostAnswerThenCorrections(t *testing.T) {
 	w := newNewEventWorld(t, 9306)
-	two := func(name string) {
-		w.open("wz:new", "")
-		w.head(name)
-		w.date("15.12.2099", "2099-12-15", true)
-		w.press("wz:more", "")
-		w.date("16.12.2099", "2099-12-16", false)
-		w.rest("50")
-		w.lost("wz:publish")
-		w.sold(name)
-		w.open("wz:new", unknownOutcome) // the site still does not answer
-		w.lose.Store(false)
-		if text := w.open("wz:new", name); !strings.Contains(text, "уже на сайте") {
-			t.Errorf("the resume screen does not say that a part is on the site:\n%s", text)
-		}
-	}
-	two("Autumn")
+	w.lostFirst("Autumn")
 	w.press("wz:resume", "Правка мероприятия")
 	w.press("wz:e:name", "")
 	w.say("Autumn, corrected", "Правка мероприятия")
@@ -277,23 +282,27 @@ func TestBotE2E_WizardNewEvent_LostAnswerThenCorrections(t *testing.T) {
 	w.press("wz:next", "Правка мероприятия")
 	w.press("wz:publish", "Что уйдёт на сайт")
 	w.press("wz:publish:go", "Готово")
-	corrected := []string{"Autumn, corrected 15.12 20:00 Входной билет=7000 published", "Autumn, corrected 19.12 20:00 Входной билет=7000 published"}
-	w.wantSite("after the corrections", corrected...)
+	w.wantSite("after the corrections", "Autumn, corrected 15.12 20:00 Входной билет=7000 published", "Autumn, corrected 19.12 20:00 Входной билет=7000 published")
 	w.untouched("after the corrections")
+}
 
-	// Started over: the date that is on the site stays, and only it.
-	two("Spring")
+// Started over: the date that is on the site stays, and only it.
+func TestBotE2E_WizardNewEvent_LostAnswerThenStartedOver(t *testing.T) {
+	w := newNewEventWorld(t, 93061)
+	w.lostFirst("Spring")
 	w.press("wz:restart", "")
 	w.head("Winter")
 	w.date("25.12.2099", "2099-12-25", true)
 	w.rest("90")
 	w.press("wz:publish", "Готово")
-	spring := "Spring 15.12 20:00 Входной билет=5000 published"
-	winter := "Winter 25.12 20:00 Входной билет=9000 published"
-	w.wantSite("after starting over", append(corrected, spring, winter)...)
+	w.wantSite("after starting over", "Spring 15.12 20:00 Входной билет=5000 published", "Winter 25.12 20:00 Входной билет=9000 published")
+	w.untouched("after starting over")
+}
 
-	// Dropped: the answer says what stays.
-	two("Summer")
+// Dropped: the answer says what stays.
+func TestBotE2E_WizardNewEvent_LostAnswerThenDropped(t *testing.T) {
+	w := newNewEventWorld(t, 93062)
+	w.lostFirst("Summer")
 	w.press("wz:resume", "Правка мероприятия")
 	if text := w.press("wz:cancel", ""); !strings.Contains(text, "Часть уже на сайте") {
 		t.Errorf("the question before leaving:\n%s", text)
@@ -301,7 +310,7 @@ func TestBotE2E_WizardNewEvent_LostAnswerThenCorrections(t *testing.T) {
 	if text := w.press("wz:cancel:drop", "Черновик удалён"); strings.Contains(text, "Ничего не сохранено") {
 		t.Errorf("the answer claims that nothing was saved:\n%s", text)
 	}
-	w.wantSite("after dropping the rest", append(corrected, spring, "Summer 15.12 20:00 Входной билет=5000 published", winter)...)
+	w.wantSite("after dropping the rest", "Summer 15.12 20:00 Входной билет=5000 published")
 	w.untouched("at the end")
 }
 
