@@ -60,6 +60,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // ErrReservationEnded: a completed checkout whose hold has already given its
@@ -89,7 +90,8 @@ func (h *Handler) convertReservationInTx(ctx context.Context, q *gen.Queries, re
 // q must be gen.New(tx) bound to an active transaction. The function neither
 // commits nor rolls back. It is idempotent: a reservation already in
 // 'converted' state returns nil, and so does an 'expired' or 'cancelled' one
-// unless its checkout is completed: that is ErrReservationEnded. The
+// unless its checkout is completed and still owes tickets: that is
+// ErrReservationEnded. The
 // checkout.convert_reservation job then ends in worker_dead_letter, which the
 // ops watchdog reports.
 func ConvertReservationInTx(ctx context.Context, q *gen.Queries, reservationID uuid.UUID) error {
@@ -117,9 +119,13 @@ func ConvertReservationInTx(ctx context.Context, q *gen.Queries, reservationID u
 	case "expired", "cancelled":
 		// The places went back to sale. Nothing to do for a purchase that
 		// ended too, but a completed checkout must never lose them quietly.
+		// Ticket issuance that was given up because the money went back closes
+		// the hold itself and leaves its mark.
 		var paid bool
-		if err := q.DB().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM checkout_sessions
-			WHERE reservation_id = $1 AND state = 'completed')`, reservationID).Scan(&paid); err != nil {
+		if err := q.DB().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM checkout_sessions cs
+			WHERE cs.reservation_id = $1 AND cs.state = 'completed'
+			  AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.resource_type = 'checkout_session'
+			      AND a.resource_id = cs.id::text AND a.action = $2))`, reservationID, refunds.AuditIssuanceVoided).Scan(&paid); err != nil {
 			return fmt.Errorf("convertReservationInTx: look for a completed checkout of reservation %s: %w", reservationID, err)
 		}
 		if paid {
