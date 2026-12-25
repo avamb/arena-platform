@@ -58,6 +58,8 @@ type stubPayPlusServer struct {
 	byPage  map[string]string       // page_request_uid → charge uid
 	refunds []stubPPRefund
 	seq     int
+	// ipn, when set, answers PaymentPages/ipn instead of the ledger.
+	ipn http.HandlerFunc
 }
 
 type stubPPCharge struct {
@@ -144,6 +146,13 @@ func (s *stubPayPlusServer) handle(w http.ResponseWriter, r *http.Request) {
 			"page_request_uid": page, "payment_page_link": "https://paymentsdev.payplus.test/" + page,
 		}))
 	case "PaymentPages/ipn":
+		s.mu.Lock()
+		ipn := s.ipn
+		s.mu.Unlock()
+		if ipn != nil {
+			ipn(w, r)
+			return
+		}
 		if txUID, _ := body["transaction_uid"].(string); txUID != "" {
 			// The charge with its related refunds: what a repeated refund
 			// call reads before it may send again.

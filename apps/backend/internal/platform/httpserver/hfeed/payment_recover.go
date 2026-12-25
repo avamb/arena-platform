@@ -377,6 +377,12 @@ func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uu
 	if cfgErr != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %s", provider, orgID, cfgErr.Message)
 	}
+	return s.lookupWithConfig(ctx, entry, cfg, reference)
+}
+
+// lookupWithConfig asks the provider about reference with one configuration.
+func (s *StripePaymentStarter) lookupWithConfig(ctx context.Context, entry payments.Entry, cfg gen.PaymentProviderConfigRow, reference string) (HostedPaymentLookup, error) {
+	provider := entry.Descriptor.Name
 	opts := s.opts
 	opts.Mode = cfg.Mode
 	module, err := entry.Build(payments.SecretsFromJSON(cfg.Secrets), opts)

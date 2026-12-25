@@ -49,6 +49,8 @@ type stubFlittServer struct {
 	mu     sync.Mutex
 	orders []map[string]any
 	key    string
+	// status answers /status/order_id; nil is "order not found".
+	status http.HandlerFunc
 }
 
 func newStubFlittServer(t *testing.T, paymentKey string) *stubFlittServer {
@@ -79,6 +81,13 @@ func newStubFlittServer(t *testing.T, paymentKey string) *stubFlittServer {
 			_, _ = fmt.Fprintf(w, `{"response":{"response_status":"success","checkout_url":"https://pay.flitt.test/merchants/x/index.html?token=%s","payment_id":"%d"}}`,
 				oid, time.Now().UnixNano()%1_000_000_000)
 		case strings.HasSuffix(r.URL.Path, "/status/order_id"):
+			s.mu.Lock()
+			status := s.status
+			s.mu.Unlock()
+			if status != nil {
+				status(w, r)
+				return
+			}
 			_, _ = w.Write([]byte(`{"response":{"response_status":"failure","error_code":1018,"error_message":"Order not found"}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)

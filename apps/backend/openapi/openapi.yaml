@@ -72141,15 +72141,27 @@ paths:
         provider's page, or the site's cancel button: an order that is not
         paid is closed and its places go back on sale at once.
 
-        Before anything is written, every open payment attempt of the
-        checkout is read back from the provider (AllPay `paymentstatus`):
+        Before anything is written, the payment provider is asked about every
+        open payment attempt of the checkout (AllPay, Flitt, PayPlus). The
+        order is cancelled only when the provider says that nobody paid. The
+        questions of one call take at most 10 seconds:
 
         * paid: the order is completed as paid and the answer is `paid`;
         * still processing: 409 `checkout.payment_in_progress`, nothing is
           cancelled;
-        * unpaid, unknown, or no answer from the provider: the order is
-          cancelled. A payment the provider confirms later is refunded in
-          full (`late_payment: refund_requested` on the order status);
+        * unpaid: the order is cancelled. A payment the provider confirms
+          later is refunded in full (`late_payment: refund_requested` on the
+          order status);
+        * not known (no answer, an error, an answer that says nothing
+          definite, no usable payment configuration): 409
+          `checkout.payment_in_progress` with `details.reason`
+          `provider_unreachable`. Nothing is cancelled and no place is
+          released, with `keep_hold` too. Ask again later; the order ends
+          with its hold in any case;
+        * already expired: the provider is asked too, for 15 minutes after
+          the order ended. Paid: the places are taken again when they are
+          free and the answer is `paid`, else the money goes back and the
+          answer is `expired`;
         * a provider whose hosted page cannot be read back (Stripe) and was
           handed out: 409 `checkout.payment_in_progress` until its page has
           ended, then the order is cancelled;
@@ -72157,7 +72169,8 @@ paths:
           widget cancels when its sheet closes): it is expired at the
           provider first. Expired: the cancel goes on (order cancelled,
           places released). The provider refuses because it is paid or a
-          payment is being processed, or does not answer: 409
+          payment is being processed, or does not answer (then with
+          `details.reason` `provider_unreachable`): 409
           `checkout.payment_in_progress`, nothing is cancelled.
 
         Idempotent: a repeat answers `cancelled: true` again and writes
@@ -72207,7 +72220,10 @@ paths:
         "409":
           description: |
             A payment may still land (`checkout.payment_in_progress`); show
-            the order status and ask again later.
+            the order status and ask again later. `details.reason`
+            `provider_unreachable` means that nobody could say whether the
+            order was paid: tell the buyer not to pay a second time and do
+            not start a new order.
           content:
             application/json:
               schema:

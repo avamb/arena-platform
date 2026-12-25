@@ -4,8 +4,9 @@
 // and the test/live rule of AllPay api16 against a live database and the real
 // router, only AllPay stubbed:
 //
-//   - the buyer's cancel frees the seats whatever AllPay answers (500, no
-//     answer at all), and the job closes the link afterwards;
+//   - the buyer's cancel frees the seats once AllPay has said that nobody paid
+//     (never while it is silent), without waiting for the link to be closed:
+//     the job closes it when AllPay is back;
 //   - "the buyer is paying now" (27), "already cancelled" (28) and "already
 //     paid" (15);
 //   - a checkout still waiting for its payment is never touched;
@@ -97,9 +98,10 @@ func wantLink(t *testing.T, pool *pgxpool.Pool, orderRef, outcome string, attemp
 	}
 }
 
-// The seats go back at once with AllPay failing or silent; the link is closed
-// when AllPay is back, and the payment itself stays as it was.
-func TestAllPayCancelLinks_SeatsAreFreeWhileAllPayIsDown(t *testing.T) {
+// While AllPay is silent the order keeps its seats (owner's rule, 2026-12-25).
+// After its answer they go back at once, the link still open; the link is
+// closed when AllPay is back, and the payment itself stays as it was.
+func TestAllPayCancelLinks_ClosedWhenAllPayIsBack(t *testing.T) {
 	for name, broken := range map[string]func(*stubAllPayServer, bool){
 		"http 500":  func(s *stubAllPayServer, on bool) { s.down = on },
 		"no answer": func(s *stubAllPayServer, on bool) { s.hang = on },
@@ -115,12 +117,19 @@ func TestAllPayCancelLinks_SeatsAreFreeWhileAllPayIsDown(t *testing.T) {
 			st := lateStartCheckout(t, srv, f, nil)
 			ref := st.CheckoutSession.ID
 			stub.set(func(s *stubAllPayServer) { broken(s, true) })
+			code, body := postCancel(t, srv, st.CheckoutToken)
+			wantCancelRefused(t, code, body, true)
+			if held := heldOf(t, ctx, pool, f.sessionID); held != 2 {
+				t.Fatalf("held = %d; the order keeps its places while AllPay is silent", held)
+			}
+			stub.set(func(s *stubAllPayServer) { broken(s, false) })
 			if code, body := postCancel(t, srv, st.CheckoutToken); code != http.StatusOK || body["cancelled"] != true {
 				t.Fatalf("cancel = %d %v", code, body)
 			}
 			if held := heldOf(t, ctx, pool, f.sessionID); held != 0 {
-				t.Fatalf("held = %d; the seats must be free while AllPay is down", held)
+				t.Fatalf("held = %d; the seats do not wait for the link to be closed", held)
 			}
+			stub.set(func(s *stubAllPayServer) { broken(s, true) })
 			if rep := cancelLinks(t, pool, f.orgID, stub); rep.Failed != 1 {
 				t.Fatalf("report = %+v", rep)
 			}
