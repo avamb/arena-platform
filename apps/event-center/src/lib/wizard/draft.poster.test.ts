@@ -8,6 +8,7 @@ import {
   loadDraft,
   newDraft,
   parseDraft,
+  recordDateWritten,
   recordPosterProgress,
   reduceDraft,
   saveDraft,
@@ -128,5 +129,27 @@ describe("recordPosterProgress", () => {
     saveDraft("o", typed, store);
     recordPosterProgress("other-org", "d1", { mediaId: MEDIA }, store);
     expect(loadDraft("o", store)?.poster.mediaId).toBe("");
+  });
+});
+
+describe("what a save has written", () => {
+  it("survives a reload, does not close the form, and counts from the start for another event", () => {
+    const map = new Map<string, string>();
+    const store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+    saveDraft("o", typed, store);
+    recordDateWritten("o", "another-draft", EVENT, 0, store);
+    expect(loadDraft("o", store)?.written).toEqual({ eventId: "", dates: 0 });
+    recordDateWritten("o", typed.id, EVENT, 1, store);
+    recordDateWritten("o", typed.id, EVENT, 0, store);
+    expect(loadDraft("o", store)).toMatchObject({ written: { eventId: EVENT, dates: 2 }, poster: { eventId: "" } });
+    recordDateWritten("o", typed.id, MEDIA, 0, store);
+    expect(loadDraft("o", store)?.written).toEqual({ eventId: MEDIA, dates: 1 });
+  });
+
+  it("reads a stored draft without it, or with a damaged one, as nothing written", () => {
+    const { written: _, ...older } = typed;
+    expect(parseDraft(older)?.written).toEqual({ eventId: "", dates: 0 });
+    expect(parseDraft({ ...typed, written: { eventId: EVENT, dates: 0 } })?.written).toEqual({ eventId: "", dates: 0 });
+    expect(parseDraft({ ...typed, written: null })?.written).toEqual({ eventId: "", dates: 0 });
   });
 });
