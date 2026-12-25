@@ -37,6 +37,10 @@ type Options struct {
 	Now func() time.Time
 	// CallTimeout bounds one provider call.
 	CallTimeout time.Duration
+	// CancelTicket cancels one ticket on the given transaction, without any
+	// refund (htickets.Handler.DisputeCanceller). Only the process that runs
+	// JobTicketsAfterLoss needs it.
+	CancelTicket CancelTicketFunc
 }
 
 // Service is the dispute engine.
@@ -46,6 +50,8 @@ type Service struct {
 	logger      *slog.Logger
 	now         func() time.Time
 	callTimeout time.Duration
+
+	cancelTicket CancelTicketFunc
 }
 
 // New builds a Service.
@@ -59,7 +65,8 @@ func New(o Options) *Service {
 	if o.CallTimeout <= 0 {
 		o.CallTimeout = 40 * time.Second
 	}
-	return &Service{db: o.DB, modules: o.Modules, logger: o.Logger, now: o.Now, callTimeout: o.CallTimeout}
+	return &Service{db: o.DB, modules: o.Modules, logger: o.Logger, now: o.Now, callTimeout: o.CallTimeout,
+		cancelTicket: o.CancelTicket}
 }
 
 // responder builds the dispute API of the dispute's configuration, nil when
@@ -229,6 +236,9 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 			return RecordResult{}, err
 		}
 		res.Created = true
+		if err := queueLossTx(ctx, tx, d.ID, false); err != nil {
+			return RecordResult{}, err
+		}
 		if !d.Open() {
 			// First seen already closed: nobody needs to be told it opened.
 			if _, err := tx.Exec(ctx, `INSERT INTO payment_dispute_notices (dispute_id, notice_key) VALUES ($1, 'opened')
@@ -275,7 +285,14 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		return res, nil
 	}
 	if !res.Created {
+		wasLost, err := refunds.DisputeFinallyLostTx(ctx, tx, d.ID)
+		if err != nil {
+			return RecordResult{}, err
+		}
 		if err := applyProviderState(ctx, tx, d, pd, now); err != nil {
+			return RecordResult{}, err
+		}
+		if err := queueLossTx(ctx, tx, d.ID, wasLost); err != nil {
 			return RecordResult{}, err
 		}
 	}

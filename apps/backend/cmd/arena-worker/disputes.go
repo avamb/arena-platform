@@ -2,8 +2,9 @@
 // dispute.build_package collects the facts and renders the evidence
 // package (and saves the provider draft, never the final answer),
 // dispute.send_email sends an answer the organizer approved to a provider
-// that takes disputes by e-mail, and dispute.watch tells the organization
-// about new disputes and coming deadlines.
+// that takes disputes by e-mail, dispute.tickets_after_loss cancels the
+// tickets of an order whose whole payment was finally lost, and dispute.watch
+// tells the organization about new disputes and coming deadlines.
 package main
 
 import (
@@ -32,15 +33,17 @@ func buildDisputeService(pool *pgxpool.Pool, cfg *config.Config, logger *slog.Lo
 			AllPayAPIBaseURL:  cfg.AllPayAPIBaseURL,
 			PayPlusAPIBaseURL: cfg.PayPlusAPIBaseURL,
 		}),
-		Logger: logger,
+		Logger:       logger,
+		CancelTicket: buildTicketCanceller(pool, logger).DisputeCanceller(),
 	})
 }
 
-// registerDisputeHandlers registers the three dispute jobs.
+// registerDisputeHandlers registers the dispute jobs.
 func registerDisputeHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, chats *salesnotify.Dispatcher, ops opsalert.Notifier, sender email.Sender, logger *slog.Logger) {
 	svc := buildDisputeService(pool, cfg, logger)
 	reg.Register(disputes.JobBuildPackage, svc.BuildJobHandler())
 	reg.Register(disputes.JobSendEmail, svc.EmailJobHandler(sender))
+	reg.Register(disputes.JobTicketsAfterLoss, svc.TicketsAfterLossHandler())
 	n := disputes.Notifier{Ops: ops, Sender: sender, EventCenterURL: cfg.EventCenterPublicURL}
 	if chats != nil {
 		n.Announcer = chats

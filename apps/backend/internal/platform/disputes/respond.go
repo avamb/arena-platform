@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
@@ -269,7 +270,9 @@ func (s *Service) queueEmail(ctx context.Context, d Dispute, pkg *Package, overr
 }
 
 // Accept gives the dispute up: the money stays with the buyer. Through the
-// provider's API for an API channel dispute; recorded only otherwise.
+// provider's API for an API channel dispute; recorded only otherwise. It is a
+// final loss: an accepted dispute of the whole payment cancels the order's
+// tickets (tickets_after_loss.go).
 func (s *Service) Accept(ctx context.Context, orgID, id uuid.UUID, actor Actor) (Dispute, error) {
 	d, err := s.Get(ctx, orgID, id)
 	if err != nil {
@@ -316,6 +319,10 @@ func (s *Service) Accept(ctx context.Context, orgID, id uuid.UUID, actor Actor) 
 			closed_at = COALESCE(closed_at, now()), accepted_at = now(), accepted_by = $2,
 			provider_status = CASE WHEN $3 <> '' THEN $3 ELSE provider_status END, updated_at = now()
 		WHERE id = $1`, id, actor.UserID, status); err != nil {
+		return Dispute{}, err
+	}
+	// cur was open under the row lock, so it was not lost before.
+	if err := queueLossTx(ctx, tx, id, false); err != nil {
 		return Dispute{}, err
 	}
 	if _, err := insertEvent(ctx, tx, cur, "accepted", "", status, actor, nil); err != nil {
@@ -395,6 +402,76 @@ func (s *Service) SetDeadline(ctx context.Context, orgID, id uuid.UUID, in Deadl
 	}
 	if _, err := insertEvent(ctx, tx, d, "deadline_set", "", "", actor, payload); err != nil {
 		return Dispute{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Dispute{}, err
+	}
+	return s.Get(ctx, orgID, id)
+}
+
+// ErrOutcomeWrongChannel: the bank's outcome of an API dispute comes from the
+// provider itself, never by hand.
+var ErrOutcomeWrongChannel = &ErrInvalid{Code: "dispute.wrong_channel", Message: "the outcome of this dispute comes from the payment provider; it cannot be set by hand"}
+
+// ErrInvalidOutcome: the outcome is not won, withdrawn or lost.
+var ErrInvalidOutcome = &ErrInvalid{Code: "dispute.invalid_outcome", Message: "outcome must be won, withdrawn or lost"}
+
+// OutcomeInput is the bank's decision on an e-mail or manual dispute, set by
+// a platform administrator from the provider's letter.
+type OutcomeInput struct {
+	Outcome string
+	Note    string
+}
+
+// SetOutcome closes an e-mail or manual dispute with the bank's decision
+// (such disputes often never get one from the provider): state closed, the
+// outcome, closed_at, and a 'note' event with the note. auditTx, when set,
+// writes the caller's audit row in the same transaction. An API dispute is
+// refused with ErrOutcomeWrongChannel. Setting it again replaces the outcome
+// (a correction is journaled the same way).
+func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in OutcomeInput, actor Actor,
+	auditTx func(ctx context.Context, tx pgx.Tx, before Dispute) error) (Dispute, error) {
+	switch in.Outcome {
+	case OutcomeWon, OutcomeWithdrawn, OutcomeLost:
+	default:
+		return Dispute{}, ErrInvalidOutcome
+	}
+	note := strings.TrimSpace(in.Note)
+	if len(note) > 2000 {
+		return Dispute{}, &ErrInvalid{Code: "dispute.invalid_request", Message: "note is limited to 2000 characters"}
+	}
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return Dispute{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := getDispute(ctx, tx, orgID, id, true)
+	if err != nil {
+		return Dispute{}, err
+	}
+	if d.Channel == ChannelAPI {
+		return Dispute{}, ErrOutcomeWrongChannel
+	}
+	wasLost, err := refunds.DisputeFinallyLostTx(ctx, tx, id)
+	if err != nil {
+		return Dispute{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE payment_disputes SET state = 'closed', outcome = $2,
+			closed_at = COALESCE(closed_at, now()), updated_at = now() WHERE id = $1`, id, in.Outcome); err != nil {
+		return Dispute{}, err
+	}
+	if err := queueLossTx(ctx, tx, id, wasLost); err != nil {
+		return Dispute{}, err
+	}
+	if _, err := insertEvent(ctx, tx, d, "note", "", "", actor, map[string]any{
+		"outcome_set": in.Outcome, "previous_state": d.State, "note": note,
+	}); err != nil {
+		return Dispute{}, err
+	}
+	if auditTx != nil {
+		if err := auditTx(ctx, tx, d); err != nil {
+			return Dispute{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Dispute{}, err
