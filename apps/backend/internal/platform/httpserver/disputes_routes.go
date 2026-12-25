@@ -48,6 +48,8 @@ func (s *Server) mountDisputeRoutes(r chi.Router) {
 		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/deadline", s.handleSetDisputeDeadline)
 		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/sent-by-organizer", s.handleDisputeSentByOrganizer)
 		pr.Put("/organizations/{org_id}/dispute-settings", s.handlePutDisputeSettings)
+		// Platform superadmin only (checked in the handler).
+		pr.Post("/organizations/{org_id}/disputes/{dispute_id}/outcome", s.handleSetDisputeOutcome)
 	})
 	r.Group(func(pr chi.Router) {
 		s.applyAuth(pr, "dispute.respond", "disputes")
@@ -100,6 +102,8 @@ func (s *Server) writeDisputeError(w http.ResponseWriter, r *http.Request, what 
 			status = http.StatusConflict
 		case "dispute.order_not_found":
 			status = http.StatusNotFound
+		case "dispute.provider_unavailable":
+			status = http.StatusServiceUnavailable
 		}
 		httputil.WriteJSON(w, status, httputil.ErrorEnvelope(inv.Code, inv.Message, r))
 	case errors.Is(err, disputes.ErrOutcomeUnknown):
@@ -223,6 +227,17 @@ func (s *Server) writeDisputeCard(w http.ResponseWriter, r *http.Request, svc *d
 			"advised":   d.LowValue && d.Open(),
 		},
 		"test_outcome_available": d.Channel == disputes.ChannelAPI && d.Open() && svc.ConfigIsTest(ctx, d),
+	}
+	stay, err := svc.TicketsStayCancelled(ctx, orgID, id)
+	if err != nil {
+		s.writeDisputeError(w, r, "read", err)
+		return
+	}
+	if stay.Cancelled > 0 {
+		body["tickets_stay_cancelled"] = stay.Cancelled
+	}
+	if stay.NotIssued > 0 {
+		body["tickets_never_issued"] = stay.NotIssued
 	}
 	for k, v := range extra {
 		body[k] = v

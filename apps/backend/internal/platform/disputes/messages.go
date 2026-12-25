@@ -18,7 +18,10 @@ type noticeTexts struct {
 	order, amount, reason, deadline, lowValue           string
 	packageReady, packageBuilding, nextAPI, nextEmail   string
 	open, expiredBody, closedBody                       string
-	reasons                                             map[string]string
+	// noRefund: while the dispute is open no refund of the payment goes
+	// out, and none should go out of the provider's dashboard either.
+	noRefund string
+	reasons  map[string]string
 }
 
 var noticeSets = map[string]noticeTexts{
@@ -42,6 +45,7 @@ var noticeSets = map[string]noticeTexts{
 		open:            "Open the dispute: %s",
 		expiredBody:     "The provider decides the dispute without your evidence.",
 		closedBody:      "The provider closed the dispute.",
+		noRefund:        "While the dispute is open, the money of this payment cannot be returned through us. Do not refund it in the payment provider's dashboard either: the buyer would get the money twice.",
 		reasons: map[string]string{
 			"fraud": "the buyer says they did not make the payment", "not_received": "the buyer says they did not get the tickets",
 			"not_recognized": "the buyer does not recognise the payment", "refund": "the buyer expected a refund",
@@ -68,6 +72,7 @@ var noticeSets = map[string]noticeTexts{
 		open:            "Открыть спор: %s",
 		expiredBody:     "Провайдер решит спор без ваших доказательств.",
 		closedBody:      "Провайдер закрыл спор.",
+		noRefund:        "Пока спор открыт, вернуть деньги по этому платежу через нас нельзя. Не возвращайте их и в кабинете платёжной системы: покупатель получит деньги дважды.",
 		reasons: map[string]string{
 			"fraud": "покупатель говорит, что не платил", "not_received": "покупатель говорит, что не получил билеты",
 			"not_recognized": "покупатель не узнал платёж", "refund": "покупатель ждал возврата",
@@ -94,6 +99,7 @@ var noticeSets = map[string]noticeTexts{
 		open:            "Abrir la disputa: %s",
 		expiredBody:     "El proveedor decidirá la disputa sin tus pruebas.",
 		closedBody:      "El proveedor cerró la disputa.",
+		noRefund:        "Mientras la disputa siga abierta, el dinero de este pago no se puede devolver a través de nosotros. Tampoco lo devuelvas en el panel del proveedor de pagos: el comprador recibiría el dinero dos veces.",
 		reasons: map[string]string{
 			"fraud": "el comprador dice que no hizo el pago", "not_received": "el comprador dice que no recibió las entradas",
 			"not_recognized": "el comprador no reconoce el pago", "refund": "el comprador esperaba una devolución",
@@ -183,6 +189,9 @@ func noticeText(key string, d Dispute, nf noticeFacts, base string) string {
 			b.WriteString(t.nextAPI)
 		} else {
 			b.WriteString(t.nextEmail)
+		}
+		if key == "opened" && !d.IsInquiry && !d.IsChargeRefundable {
+			b.WriteString("\n\n" + t.noRefund)
 		}
 		if d.LowValue && nf.Threshold > 0 {
 			b.WriteString("\n\n" + fmt.Sprintf(t.lowValue, esc(money(nf.Threshold, d.Currency))))

@@ -66,6 +66,30 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   409 `shop.partial_refund_review`) as long as nothing is left of the payment.
   A cashback counts only once it SUCCEEDED: a pending one may fail weeks later
   and nobody is told; its settle applies the rule again.
+- **"The whole payment is back" has two rules, and which one decides depends on a lost dispute.**
+  Without a final loss only the first column applies. The second one
+  (`refunds.MoneyGone`) is asked only when a dispute of the payment is finally
+  lost; it can only add a cancellation, never undo or block one of the first.
+
+  | | Refunds alone: `CheckoutTicketMoneyTx` | With a final loss: `MoneyGoneTx` |
+  | --- | --- | --- |
+  | Compared with | the ticket money, or the whole payment | the whole payment, goods included |
+  | Refund `succeeded` | counts | counts |
+  | Refund accepted, still pending | counts | does not count; its success asks again |
+  | Referral cashback | counts once `succeeded`, towards the whole payment | the same (with the provider's id) |
+  | External refund (outside arena) | does not count (it cancels its own ticket) | counts, but never on top of a dashboard refund that may be the same money: the larger one |
+  | Final loss | does not count | counts; hand-entered rows are not added to the provider's |
+  | Per-ticket refunds with `cancel_ticket` false | alone they cancel nothing (`ByUnnamed`) | count: the bank took the rest, no ticket stays |
+  | Several paying payments, none named | the untouched one pays for the tickets | tickets already issued: a person decides; not issued yet: a lost payment pays for nothing, the others decide |
+  | Used ticket | stays, review hold (`HoldUsedTicketsTx`) | the same |
+  | Order status | `refunded` | unchanged |
+  | Who asks | the settle, the dashboard event, the old webhook, the issuance | the job `dispute.tickets_after_loss`, the issuance |
+
+  Every place that makes a refund `succeeded` calls `QueueLossCheckTx`:
+  `markSettled` (a cashback too), the dashboard insert, `Resolve`, the external
+  refund, `applyInboundRefundEvent`.
+  A dispute lost later is a new event: when the whole payment was back already,
+  it still starts the check and cancels the tickets that were left valid.
 - **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
   The refund did not name it, so nothing checked it before. Under the ticket's
   row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place
@@ -75,7 +99,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   included, and since 2026-12-25 for a full refund made in the provider's
   dashboard or told through the old webhook (`KeepUsedTicketsTx`, called by
   `hcheckout.cancelCheckoutTicketsTx`; the hold text has one writer,
-  `holdUsedTicketsTx`). The kept ticket gets no `v1.ticket.refunded`. The order
+  `HoldUsedTicketsTx`, with the reason as a parameter: a lost dispute uses it too). The kept ticket gets no `v1.ticket.refunded`. The order
   is `refunded` all the same: once the whole ticket money is back,
   `ProjectOrderTx` does not count used tickets as a part that was kept, so a
   `refunded` order may have an active ticket. `v1.ticket.refunded` carries the ticket's own price for a ticket
@@ -109,5 +133,42 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   ticket cancellation, refund creation and the claim. NOT covered:
   `hscanner/scanner_callback.go` (internal, for tests) reads the status without
   the lock.
+- **A payment with a dispute at the buyer's bank is not refunded (`refunds/disputed.go`, 409 `refund.payment_disputed`).**
+  - The disputes of payment P are its `payment_disputes` rows plus the
+    `channel='manual'` rows whose order was paid with P's checkout.
+  - OPEN (`needs_response`, `draft_ready`, `submitted`, `under_review`, and
+    `expired` until the provider says `lost`) refuses every refund,
+    `details.reason="open"`. A deadline that passed is not the bank's decision.
+    Only an inquiry
+    (`is_inquiry` AND `is_charge_refundable`) may still be refunded.
+  - LOST (`finalLossSQL`, the final loss of `disputes-evidence.md`) counts its
+    amount as money already returned. A refund that takes the live refunds,
+    its own amount and the loss past the payment is refused,
+    `details.reason="lost"` with `details.remaining`.
+  - A cart with goods: the loss comes off the WHOLE charge, for tickets and for
+    goods alike, because nobody says which part the bank took. Each part keeps
+    its own ceiling (`TicketAmount`, the goods order). Whoever is refunded
+    first uses the rest.
+  - Called from `planBatch` (org route, retry, ticket cashback),
+    `MarkApprovedTx` (flat approve, shop, shop cashback), the flat create and
+    approve routes, the ticket cancel with `refund_mode` `automatic` and
+    `manual` (`none` still cancels), the shop refund (the late charge of a
+    subscription too), `Options`, the queue's `retryBlockedColumn`, and once
+    more in the claim right before the provider call (`blockDisputedAtClaim`).
+    A new path that sends or books money must call `CheckDisputesTx`.
+  - The claim stops a refund approved before the dispute. Never sent: `failed`
+    with `payment_disputed`, or `manual_review` when it cannot be retried and
+    the dispute is still open (it does not count against the budget). An
+    earlier call without an answer: `manual_review`, still counting.
+  - Records of money already gone (external refunds, dashboard events, the
+    sweep's look-up, `Resolve`) are never refused.
+  - The same chargeback recorded by the provider and entered by hand counts
+    twice here on purpose: it can only refuse more. Platform staff clear it by
+    setting the hand-entered one to `withdrawn`.
+  - Referral cashback: an open dispute is waited out (`next_attempt_at`, every
+    6 hours, no attempt counted, no limit), lost ends `not_possible`.
+    `wait_reason` stays NULL: its CHECK (0196) knows only the older reasons.
+  - Tests: `TestDisputeRefund_*`, `TestDisputeOpen_*`,
+    `TestLostDispute_CartWithGoods`, `refunds.TestDisputeRefusal`.
 - **The accounting workbook shows per ticket the sum of its succeeded refunds (`ListAccountingTickets`).** Provider and external refunds count, cashback and shop refunds do not, the rule of the "By sessions" sheet. `tickets.refund_price` is the amount of the refund that cancelled the ticket, not the total: it answers only for a ticket without a refund row. Settlement and reference are those of the latest refund.
 - **An order without tickets is refunded through ONE unit whose `ticket_id` is the order's id (`refunds/unissued.go`, 2026-12-25).** Only an order with a `late_payments` outcome `organizer_decides` and no tickets: `refund-options` answers one entry with status `not_issued` for the whole ticket money, the create route takes it back like a ticket, the row has `order_id`, `batch_id` and no `ticket_id`, `cancel_ticket` is false. Retry, the queue (`retryBlockedColumn`) and the replay check read the same unit (`Refund.refundUnit`). All the ticket money back makes the order `refunded`, a part `partially_refunded`. The goods' money is never part of it.

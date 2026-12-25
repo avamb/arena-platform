@@ -107,7 +107,9 @@ const liveAgainstBudget = `o.state NOT IN ('failed', 'rejected')
 
 // retryBlockedColumn mirrors planBatch for the one-ticket operation a retry
 // of r starts (a scanned ticket without a live exception included) (same ticket, same amount, r itself left out: a retry closes
-// a parked r first and a failed r counts for nothing).
+// a parked r first and a failed r counts for nothing). A dispute of the
+// payment (disputed.go) blocks it too: an open one always, a lost one by its
+// amount.
 var retryBlockedColumn = `NOT COALESCE((
 	-- The whole of an order without tickets (unissued.go): only the money counts.
 	SELECT ` + unissuedOrderSQL("r.order_id") + `
@@ -115,6 +117,11 @@ var retryBlockedColumn = `NOT COALESCE((
 	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
 	                   AND o.shop_order_id IS NULL AND ` + liveAgainstBudget + `), 0)
 	       - ` + externalOnPaymentListSQL + ` >= r.amount
+	   AND (SELECT pi.amount FROM payment_intents pi WHERE pi.id = r.payment_intent_id)
+	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
+	                   AND ` + liveAgainstBudget + `), 0)
+	       - ` + externalOnPaymentListSQL + ` - ` + disputeLostListSQL + ` >= r.amount
+	   AND NOT ` + disputeOpenListSQL + `
 	WHERE r.ticket_id IS NULL AND r.cancelled_ticket_id IS NULL AND r.batch_id IS NOT NULL), (
 	SELECT tk.status = 'active' AND NOT tk.review_hold AND oi.total IS NOT NULL
 	   AND NOT EXISTS (SELECT 1 FROM refunds o WHERE o.ticket_id = tk.id AND o.id <> r.id AND o.cancel_ticket
@@ -124,7 +131,8 @@ var retryBlockedColumn = `NOT COALESCE((
 	   AND (SELECT pi.amount FROM payment_intents pi WHERE pi.id = r.payment_intent_id)
 	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
 	                   AND ` + liveAgainstBudget + `), 0)
-	       - ` + externalOnPaymentListSQL + ` >= r.amount
+	       - ` + externalOnPaymentListSQL + ` - ` + disputeLostListSQL + ` >= r.amount
+	   AND NOT ` + disputeOpenListSQL + `
 	   AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.id = tk.id AND ` + ticketBlockedSQL + `
 	                   AND NOT EXISTS (SELECT 1 FROM refund_scan_exceptions sx WHERE sx.ticket_id = t.id AND sx.used_by_refund = r.id))
 	FROM tickets tk JOIN order_items oi ON oi.ticket_id = tk.id AND oi.order_id = r.order_id

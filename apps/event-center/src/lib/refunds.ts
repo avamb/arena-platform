@@ -49,6 +49,8 @@ export type RefundEntry =
   | "pick" // arena returns the money: the person chooses tickets
   | "nothing" // arena could, but nothing is left to return
   | "scanned_all" // every ticket with money left was scanned at the entrance
+  | "disputed" // the payment has an open dispute at the buyer's bank
+  | "disputed_lost" // a lost dispute already returned what was left
   | "site" // the seller's own site returns it
   | "unsupported" // arena cannot return through this provider
   | "none" // arena took no money for the order
@@ -58,6 +60,10 @@ export function refundEntry(o: OrderRefundOptions): RefundEntry {
   switch (o.route) {
     case "arena_provider":
       if (refundableTickets(o).length > 0) return "pick";
+      if (disputedTickets(o).length > 0) {
+        // An open dispute leaves money on the payment; a lost one took what was left.
+        return o.payment_left > 0 ? "disputed" : "disputed_lost";
+      }
       return scannedTickets(o).length > 0 ? "scanned_all" : "nothing";
     case "seller_site":
       return "site";
@@ -78,6 +84,11 @@ export function refundableTickets(o: OrderRefundOptions): OrderRefundTicketOptio
 /** Active tickets with money left that were scanned at the entrance: never refunded. */
 export function scannedTickets(o: OrderRefundOptions): OrderRefundTicketOption[] {
   return o.tickets.filter((t) => t.not_refundable_reason === "ticket_scanned");
+}
+
+/** Active tickets with money left held back by a dispute at the buyer's bank. */
+export function disputedTickets(o: OrderRefundOptions): OrderRefundTicketOption[] {
+  return o.tickets.filter((t) => t.not_refundable_reason === "payment_disputed");
 }
 
 /** Tickets whose refund is already under way. */

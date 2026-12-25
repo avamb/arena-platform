@@ -453,7 +453,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
 * v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
 * External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
+* A payment with an open dispute is never refunded, a lost one counts as returned from the whole charge (refunds/disputed.go, 409 refund.payment_disputed)
 * Ticket issuance takes LockPayment and reads the accepted refunds: all money back issues nothing (audit row = once-only marker), a part back issues on review_hold
+* "The whole payment is back" has two rules, one with a final dispute loss (table: CheckoutTicketMoneyTx, MoneyGoneTx); records that may be one return are never added up
 * Only the payment that completed the checkout may touch its tickets (Payment.PaidByAnother)
 * A ticket-money decision locks the ticket row before it reads the scan state (LockTicketTx)
 * A ticket cancelled only because the whole money is back is kept, on review_hold, when it was scanned (KeepScanned, KeepUsedTicketsTx); the order is refunded all the same
@@ -840,6 +842,8 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
 * Dispute traps found on the staging run (2026-11-02…
 * The payment provider's own receipt, and the seller…
 * Every buyer download and view of tickets is logged…
+* Finally lost disputes plus succeeded refunds that cover the whole payment cancel the order's tickets without a refund row (job dispute.tickets_after_loss; a new succeeded-refund path must call refunds.QueueLossCheckTx)
+* An API dispute past its deadline is read again by dispute.watch; a superadmin records its outcome only when the provider is silent (disputes/overdue.go)
 
 ### [Product analytics and sales funnel](docs/agents/analytics.md)
 

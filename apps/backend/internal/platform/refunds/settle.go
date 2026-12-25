@@ -96,9 +96,14 @@ func (e *Engine) finish(ctx, stop context.Context, r Refund, pay Payment) bool {
 // (which clears settled_at) still owes its publish.
 func (e *Engine) markSettled(ctx context.Context, r Refund) bool {
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE refunds SET settled_at = now()
+		tag, err := tx.Exec(ctx, `UPDATE refunds SET settled_at = now()
 			WHERE id = $1 AND state = $2 AND settled_at IS NULL`, r.ID, r.State)
-		return err
+		if err != nil || tag.RowsAffected() == 0 || r.State != StateSucceeded {
+			return err
+		}
+		// The money went back, a cashback included: with a lost dispute it may
+		// be the whole payment.
+		return QueueLossCheckTx(ctx, tx, r.PaymentIntentID)
 	}); err != nil {
 		e.logger.Error("refunds: marking the refund settled failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
 		return false
@@ -289,7 +294,7 @@ func (e *Engine) keepScanned(ctx context.Context, r Refund, ticket uuid.UUID) bo
 		if err := LockTicketTx(ctx, tx, ticket); err != nil {
 			return err
 		}
-		used, err := holdUsedTicketsTx(ctx, tx, r.ID, []uuid.UUID{ticket})
+		used, err := HoldUsedTicketsTx(ctx, tx, []uuid.UUID{ticket}, refundHoldReason(r.ID))
 		if err == nil && len(used) == 0 {
 			err = errors.New("the scan was taken back meanwhile")
 		}
@@ -423,8 +428,10 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	// A checkout without any ticket is not issued yet: "no active ticket left"
 	// says nothing about it, only the money returned does. Once all of it is
 	// back, tickets kept only because they were used at the gate (their hold
-	// says so) do not make the refund a partial one (allBack).
-	unissued, allBack := false, false
+	// says so) do not make the refund a partial one (allBack). As long as it is
+	// not, tickets that a lost dispute cancelled were not refunded by arena
+	// (partByBank): without them the order would say refunded for a part.
+	unissued, allBack, partByBank := false, false, false
 	if pay.ID != uuid.Nil {
 		var noTickets bool
 		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM tickets t
@@ -443,15 +450,18 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 				return err
 			}
 			allBack = returned.AllReturned && returned.ByUnnamed
+			partByBank = !returned.AllReturned
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE orders o
 		SET status = CASE WHEN $2::boolean OR EXISTS (SELECT 1 FROM tickets t
 		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active'
 		                                  AND NOT ($3::boolean AND t.review_hold AND starts_with(COALESCE(t.review_hold_reason, ''), $4)))
+		                  OR ($5::boolean AND EXISTS (SELECT 1 FROM order_events oe WHERE oe.order_id = o.id
+		                                AND oe.type = 'ticket_cancelled' AND oe.payload->>'reason' = '`+TicketLostReason+`'))
 		                  THEN 'partially_refunded' ELSE 'refunded' END,
 		    updated_at = now()
-		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack, usedTicketHoldPrefix); err != nil {
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack, usedTicketHoldPrefix, partByBank); err != nil {
 		return err
 	}
 	var already bool

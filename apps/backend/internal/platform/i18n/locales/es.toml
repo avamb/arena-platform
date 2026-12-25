@@ -3447,6 +3447,12 @@ other = "{{if .Ticket}}La entrada {{.Ticket}}{{else}}Esta entrada{{end}} ya se e
 ["bot.ref.err_scanned_nobody"]
 other = "{{if .Ticket}}La entrada {{.Ticket}}{{else}}Esta entrada{{end}} ya se escaneó en el acceso. No se puede devolver su dinero. No se devolvió nada. Arena no tiene la dirección de los propietarios de la organización, así que avisamos al operador de la plataforma.{{if .Next}} {{.Next}}{{end}}"
 
+["bot.ref.err_disputed"]
+other = "El banco del comprador tiene abierta una disputa sobre este pago. Hasta que se cierre, no se puede devolver el dinero: el comprador lo recibiría dos veces. Si la disputa ya se resolvió a tu favor por carta, escribe al soporte."
+
+["bot.ref.err_disputed_lost"]
+other = "El banco del comprador ya le devolvió todo el dinero de este pago o una parte. No se puede devolver este importe: el comprador lo recibiría dos veces. Ahora no se envió nada."
+
 ["bot.ref.still_sending"]
 other = "La devolución del pedido n.º {{.Num}} todavía se está enviando. Espera la respuesta aquí; hasta entonces no se puede cambiar nada."
 

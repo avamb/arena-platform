@@ -598,6 +598,10 @@ func (s *Service) refundLockedTx(ctx context.Context, tx pgx.Tx, q *gen.Queries,
 			e.Details = map[string]any{"refundable_minor": remaining}
 			return e
 		}
+		// A dispute at the buyer's bank refuses the refund (refunds/disputed.go).
+		if err := refunds.CheckDisputesTx(ctx, tx, pi.ID, amount); err != nil {
+			return disputeErr(err)
+		}
 		var reasonPtr, byPtr *string
 		if reason != "" {
 			reasonPtr = &reason
@@ -665,6 +669,18 @@ func RefundBalance(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow, paym
 // becomes refunded only when its whole total went back.
 func deliveryWithheld(o gen.ShopOrderRow) bool {
 	return o.ShippedAt != nil && o.ShippingFee > 0
+}
+
+// disputeErr turns a refunds dispute refusal into the shop's error with the
+// same status, code (refund.payment_disputed) and details; any other error
+// passes through.
+func disputeErr(err error) error {
+	if ref, ok := refunds.AsDisputeRefusal(err); ok {
+		e := newErr(ref.Status, ref.Code, ref.Message)
+		e.Details = ref.Details
+		return e
+	}
+	return err
 }
 
 func errKeyReused() *Error {

@@ -415,6 +415,8 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
     const key: Record<Exclude<typeof entry, "pick">, MessageKey> = {
       nothing: "refund.nothing",
       scanned_all: "refund.scannedAll",
+      disputed: "refund.disputed",
+      disputed_lost: "refund.disputedLost",
       site: "refund.site",
       unsupported: "refund.unsupported",
       none: "refund.none",
