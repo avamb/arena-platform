@@ -351,7 +351,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 		// Best-effort lazy construction. If the embedded templates fail
 		// to parse, fall back to nil so the hard-coded renderers below
 		// take over — never block delivery on a template-load error.
-		if r, err := templates.New(); err == nil {
+		if r, err := templates.Shared(); err == nil {
 			renderer = r
 		} else {
 			logger.Warn("delivery: failed to initialise embedded templates; falling back to legacy renderers",

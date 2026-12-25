@@ -491,6 +491,7 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * In a letter the brand is ArenaSoldOut.com and nothing else; brand_guard_test.go scans…
 * Letters are queued in the issuance transaction; a failure rolls the issuance back
 * A ticket PDF is the real layout or an error; user text for gofpdf goes through pdf.CleanText, pictures are normalised, MIME lines stay short
+* One parsed letter-template set per process: templates.Shared(), New is for tests
 
 ### [Seating, GA inventory and holds](docs/agents/seating-ga-inventory.md)
 

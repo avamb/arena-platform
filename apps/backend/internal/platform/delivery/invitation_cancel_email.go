@@ -64,7 +64,7 @@ func NewInvitationCancelEmailHandler(opts InvitationCancelEmailOptions) worker.H
 	}
 	renderer := opts.Templates
 	if renderer == nil {
-		r, err := templates.New()
+		r, err := templates.Shared()
 		if err != nil {
 			return func(context.Context, []byte) error {
 				return fmt.Errorf("delivery: invitation cancel e-mail templates unavailable: %w", err)

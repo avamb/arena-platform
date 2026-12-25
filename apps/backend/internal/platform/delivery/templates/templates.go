@@ -36,6 +36,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	texttemplate "text/template"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/directions"
@@ -895,6 +896,14 @@ type Renderer struct {
 	// known is the set of "<kind>.<locale>" pairs that were actually
 	// parsed. Used by ResolveLocale to fall back when a locale is missing.
 	known map[string]struct{}
+}
+
+var shared = sync.OnceValues(New)
+
+// Shared returns the one parsed set of the process; every production caller
+// uses it (a set of its own costs about 29 MB). New is for tests.
+func Shared() (*Renderer, error) {
+	return shared()
 }
 
 // New parses every embedded template. Returns an error only if a file is

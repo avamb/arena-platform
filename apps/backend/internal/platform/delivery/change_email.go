@@ -59,7 +59,7 @@ func NewChangeEmailHandler(opts ChangeEmailOptions) worker.HandlerFunc {
 	}
 	renderer := opts.Templates
 	if renderer == nil {
-		r, err := templates.New()
+		r, err := templates.Shared()
 		if err != nil {
 			// Without templates there is nothing honest to send; every job
 			// fails loudly and retries rather than mailing a bare stub.
