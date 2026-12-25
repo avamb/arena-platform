@@ -88,5 +88,21 @@ UPDATE tickets
 SET    status     = 'revoked',
        updated_at = now()
 WHERE  complimentary_issuance_id = $1
+  AND  status = 'active'
 RETURNING id, complimentary_issuance_id, session_id, tier_id, holder_email,
           status, issued_at, created_at, updated_at, seat_key, system_ticket_id, holder_name;
+
+-- name: LockComplimentaryIssuance :one
+-- One issuance FOR UPDATE; the caller locks the session row first.
+SELECT id, org_id, session_id, tier_id, qty, recipients, batch_id, status, issued_by, notes,
+       created_at, updated_at
+FROM   complimentary_issuances
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: LockComplimentaryTickets :exec
+-- Locks the tickets of an issuance in id order until the caller commits.
+SELECT id FROM tickets
+WHERE  complimentary_issuance_id = $1
+ORDER  BY id
+FOR UPDATE;

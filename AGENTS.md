@@ -438,6 +438,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
 * v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
 * External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
+* The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -535,6 +536,8 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
+* A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
+* What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -557,6 +560,8 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A VERIFIED venue is open to every organization (mi…
 * A city is found before it is created: citymatch.FindInCountry (any name, any language, slug, alias of its own country)
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
+* An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
+* The bulk price keeps the planned price steps unless windows is sent
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
@@ -678,6 +683,7 @@ Application tables, form schema, approval, the Telegram channel of the applicati
 * Organizer applications (onboarding, spec 08_archit…
 * The Telegram channel of the organizer application…
 * A new application reaches every platform superadmin personally (e-mail + event-center bot), not the ops chat (F-006)
+* In the bot channel an address is confirmed only by the code entered in the bot (telegramConfirmed), never test EmailConfirmedAt there; the bot link and notices need it too
 
 ### [Sales links, QR and attribution](docs/agents/sales-links-attribution.md)
 
