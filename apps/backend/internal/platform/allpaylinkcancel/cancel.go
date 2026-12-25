@@ -254,9 +254,14 @@ func (j *Job) Run(ctx context.Context) (rep Report, err error) {
 			break
 		}
 		if callErr == nil && outcome == payments.CancelAlreadyPaid {
-			callErr = j.settle(ctx, account, link)
-		}
-		if callErr == nil {
+			// AllPay has just answered, so a failure here never means that it
+			// is down: not a status that does not confirm the payment, nor
+			// arena's own database.
+			unreachable = 0
+			if callErr = j.settle(ctx, account, link); callErr != nil {
+				failedOrgs[link.OrgID] = true
+			}
+		} else if callErr == nil {
 			unreachable = 0
 		} else if !errors.Is(callErr, payments.ErrPaymentOrderNotFound) {
 			failedOrgs[link.OrgID] = true

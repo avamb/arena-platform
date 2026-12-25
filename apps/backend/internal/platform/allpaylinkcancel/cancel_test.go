@@ -207,6 +207,23 @@ func TestRun_StopsWhenAllPayIsDown(t *testing.T) {
 	}
 }
 
+// "Paid", but the payment cannot be settled: AllPay answered, so it is not down,
+// and every other organization is served.
+func TestRun_AFailedSettlementIsNotAnOutage(t *testing.T) {
+	var links []Link
+	for i := range 6 {
+		links = append(links, link(uuid.New(), fmt.Sprint(i), 0))
+	}
+	fake := &fakeAllPay{
+		answer: func(context.Context, string) (payments.CancelOutcome, error) { return payments.CancelAlreadyPaid, nil },
+		settle: func() error { return fmt.Errorf("%w: not paid yet", payments.ErrProviderUnreachable) },
+	}
+	j, _ := newJob(links, fake, nil)
+	if rep := run(t, j); len(fake.calls) != 6 || rep.Failed != 6 || rep.Skipped != 0 {
+		t.Errorf("%d calls, report %+v; want all 6 asked", len(fake.calls), rep)
+	}
+}
+
 // An AllPay that never answers is cut off per call and per pass; a call the
 // pass itself cut off is not counted as an attempt.
 func TestRun_IsBoundedInTime(t *testing.T) {

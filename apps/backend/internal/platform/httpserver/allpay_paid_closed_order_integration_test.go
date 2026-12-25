@@ -36,7 +36,9 @@ type closedOrder struct {
 	srv  *Server
 	cs   uuid.UUID
 	cart *lcCart
-	r    *hfeed.PaymentRecoverer
+	// seats are the numbered seats of the order, if it has any.
+	seats []string
+	r     *hfeed.PaymentRecoverer
 }
 
 func newClosedOrder(t *testing.T, goods bool) *closedOrder {
@@ -117,7 +119,7 @@ func (o *closedOrder) settledOnce(t *testing.T, refunded bool, hook []byte) {
 			t.Errorf("goods = %+v; want all 4 on the shelf", g)
 		}
 	} else {
-		lsWantPaid(t, s, 2)
+		lsWantPaid(t, s, 2, o.seats...)
 		if s.Outcome != "reacquired" || s.Late != 1 || issues != 1 || s.PlacesSold != 2 {
 			t.Errorf("%+v, %d ticket jobs; want one issue of 2 tickets", s, issues)
 		}
@@ -139,6 +141,15 @@ func (o *closedOrder) settledOnce(t *testing.T, refunded bool, hook []byte) {
 	if s2, g2, _ := read(); !reflect.DeepEqual(s, s2) || g != g2 {
 		t.Errorf("a late notice and another pass changed\n%+v %+v to\n%+v %+v", s, g, s2, g2)
 	}
+}
+
+func newClosedSeatsOrder(t *testing.T) *closedOrder {
+	t.Helper()
+	f := newLateSeatsFixture(t, "aps", 4, false)
+	o := &closedOrder{allpayFixture: f.allpayFixture, stub: f.stub, srv: f.srv, seats: []string{"A|1|1", "A|1|2"}}
+	_, o.cs = f.start(t, f.cart("", 0, o.seats...))
+	o.r = testPaymentRecoverer(o.pool, o.srv, o.stub)
+	return o
 }
 
 func forTicketsAndCart(t *testing.T, run func(*testing.T, bool)) {
@@ -389,4 +400,51 @@ func TestAllPayPaidClosed_RefundWaitsForADispute(t *testing.T) {
 			})
 		}
 	})
+}
+
+// The payment is found when nobody can go to the date any more: its places are
+// free, but they are not taken again and the money goes back once. A date that
+// has begun still sells.
+func TestAllPayPaidClosed_DateCancelledOrOver(t *testing.T) {
+	dates := map[string]string{
+		"cancelled":     `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
+		"date_deleted":  `UPDATE sessions SET deleted_at = now() WHERE id = $1`,
+		"event_deleted": `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"over":          `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
+		"begun":         `UPDATE sessions SET start_at = now() - interval '1 hour', end_at = now() + interval '1 hour' WHERE id = $1`,
+	}
+	orders := map[string]func(*testing.T) *closedOrder{
+		"general_admission": func(t *testing.T) *closedOrder { return newClosedOrder(t, false) },
+		"seats":             newClosedSeatsOrder,
+		"cart":              func(t *testing.T) *closedOrder { return newClosedOrder(t, true) },
+	}
+	for kind, build := range orders {
+		for date, sql := range dates {
+			for _, how := range []string{"notice", "job"} {
+				t.Run(kind+"/"+date+"/"+how, func(t *testing.T) {
+					o := build(t)
+					hook := lsNotice(t, o.allpayFixture, o.stub, o.cs.String())
+					o.close(t)
+					lsExec(t, o.allpayFixture, sql, o.sessionID)
+					if how == "job" {
+						o.pass(t)
+						wantLink(t, o.pool, o.cs.String(), "already_paid", 1)
+					} else if code, body := postAllPayWebhook(t, o.srv, o.configWebhookPath(), hook); code != http.StatusOK {
+						t.Fatalf("notice = %d %s", code, body)
+					}
+					o.settledOnce(t, date != "begun", hook)
+					want := "date_cancelled"
+					switch date {
+					case "over":
+						want = "date_over"
+					case "begun":
+						want = ""
+					}
+					if got := lsRead(t, o.allpayFixture, o.cs).Reason; got != want {
+						t.Errorf("reason = %q; want %q", got, want)
+					}
+				})
+			}
+		}
+	}
 }

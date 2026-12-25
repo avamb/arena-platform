@@ -96,7 +96,7 @@ func (a *AttemptAccount) SettlePaid(ctx context.Context) error {
 		return err
 	}
 	if lk.Result.State != payments.HostedPaymentSettled {
-		return fmt.Errorf("%w: hfeed: %s does not confirm the payment %s as paid", payments.ErrProviderUnreachable, a.entry.Descriptor.Name, a.ref)
+		return fmt.Errorf("hfeed: %s does not confirm the payment %s as paid", a.entry.Descriptor.Name, a.ref)
 	}
 	return a.apply(ctx, hcheckout.ConfirmedPaymentSource{OrgID: a.cfg.OrgID, ConfigID: lk.ConfigID, Provider: lk.Provider}, lk.Result.Event)
 }
