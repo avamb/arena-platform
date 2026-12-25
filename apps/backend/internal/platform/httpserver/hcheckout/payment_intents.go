@@ -1143,6 +1143,9 @@ type WebhookRoute struct {
 	// the delivery (per-config route only). A refund event is read back with
 	// THIS configuration, not the organization's preferred one.
 	ConfigID *uuid.UUID
+	// ConfigDeletedAt, when set, is when that configuration was deleted: it
+	// speaks only for payments started before (retired_config.go).
+	ConfigDeletedAt *time.Time
 	// Event, when set, is the module's own normalization of the VERIFIED
 	// body (per-config route, Capabilities.WebhookConfigRouteOnly). The
 	// state machine then runs on it instead of parsing the body.
@@ -1211,6 +1214,16 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		req = parsed
 	}
 
+	if later, err := h.namesPaymentAfterDeletion(ctx, route); err != nil {
+		h.logger.Error("webhook: looking up the payment of an event failed", slog.String("error", err.Error()))
+		h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"webhook.lookup_failed", "failed to locate payment intent", r))
+		return
+	} else if later {
+		h.writeApplyResult(w, r, route, ApplyResult{Outcome: ApplyNotOurs, EventType: req.EventType, Reason: "not an arena payment", ProviderPaymentID: req.ProviderPaymentID})
+		return
+	}
 	if route.Event != nil && route.Event.Kind == payments.EventRefundUpdated {
 		h.processRefundWebhook(w, r, route)
 		return

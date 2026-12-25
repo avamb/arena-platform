@@ -169,6 +169,8 @@ func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *
 		ExpectedOrgID: &orgID,
 		Provider:      entryDesc.Name,
 		ConfigID:      &configID,
+		// A deleted configuration settles only what was started on it.
+		ConfigDeletedAt: cfg.DeletedAt,
 		// The whole reason this route exists.
 		ForeignEventIsOK: true,
 	}

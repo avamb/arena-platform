@@ -44,6 +44,12 @@ func (e *Engine) ApplyProviderRefund(ctx context.Context, orgID uuid.UUID, provi
 	if err != nil {
 		return true, err
 	}
+	if res.Status == payments.RefundSucceeded && settledAtProvider(r) {
+		// Arena has this refund recorded as paid out. Nothing in a repeated
+		// success can change that, so the provider is not asked again: a key
+		// that no longer works must not raise an alarm about it.
+		return true, e.applyStatus(ctx, id, pay, res, true)
+	}
 	// The event body is only a hint: the refund is read back from the provider
 	// before anything is closed or parked. A read that fails answers an error,
 	// so the provider redelivers the event later.
@@ -69,6 +75,14 @@ func (e *Engine) ApplyProviderRefund(ctx context.Context, orgID uuid.UUID, provi
 		res = read
 	}
 	return true, e.applyStatus(ctx, id, pay, res, true)
+}
+
+// settledAtProvider reports whether the refund's money is recorded as returned:
+// it succeeded, or it is parked although the provider reported success (a
+// dashboard refund beyond the payment).
+func settledAtProvider(r Refund) bool {
+	return r.State == StateSucceeded ||
+		(r.State == StateManualReview && deref(r.ProviderStatus) == string(payments.RefundSucceeded))
 }
 
 // ErrProviderEventGivenUp: the event's refund could not be read back after

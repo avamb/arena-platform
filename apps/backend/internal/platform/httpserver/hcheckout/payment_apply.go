@@ -318,6 +318,9 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	if h.intentOutsideRoute(route, req.ProviderPaymentID, pi) {
 		return notOurs()
 	}
+	if h.startedAfterDeletion(route, pi.ID, pi.CreatedAt) {
+		return notOurs()
+	}
 
 	// Explicit rule (spec 65 §3.6): a payment_intents row created from a
 	// Checkout Session (hosted OR embedded, keyed by its cs_… id) is moved

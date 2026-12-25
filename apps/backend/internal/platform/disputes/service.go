@@ -162,6 +162,9 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		}
 	}
 
+	// unread: some payment of the organization could not be read, so "not our
+	// payment" is not certain.
+	unread := false
 	pi, err := s.findPayment(ctx, in.OrgID, in.Provider, pd.PaymentIntentID)
 	if err != nil {
 		return RecordResult{}, err
@@ -174,6 +177,7 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		case errors.Is(ferr, payments.ErrDisputeNotWritable), errors.Is(ferr, payments.ErrDisputeNotFound):
 			// A charge the key may not read, or one this account does not
 			// have: a redelivery would end the same way.
+			unread = errors.Is(ferr, payments.ErrDisputeNotWritable) && pd.PaymentIntentID == ""
 			s.logger.Warn("disputes: the charge of a dispute cannot be read",
 				slog.String("org_id", in.OrgID.String()), slog.String("provider", in.Provider))
 		case ferr != nil:
@@ -190,11 +194,14 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 	if pi == nil && pd.PaymentIntentID != "" && resp != nil {
 		// A payment whose charge reference was never stored (it is known
 		// only by its checkout id): resolve the latest few and look again.
-		if pi, err = s.resolveMissingChargeRefs(ctx, in.OrgID, in.Provider, resp, pd.PaymentIntentID); err != nil {
+		if pi, unread, err = s.resolveMissingChargeRefs(ctx, in.OrgID, in.Provider, resp, pd.PaymentIntentID); err != nil {
 			return RecordResult{}, err
 		}
 	}
 	if pi == nil {
+		if unread {
+			return RecordResult{}, s.recordUnresolved(ctx, in, pd)
+		}
 		return RecordResult{}, nil
 	}
 
@@ -425,18 +432,19 @@ func isUniqueViolation(err error) bool {
 
 // resolveMissingChargeRefs asks the provider for the charge reference of the
 // organization's latest succeeded payments that are known only by their
-// checkout id, stores what it learns and looks for ref again.
-func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, provider string, resp payments.DisputeResponder, ref string) (*paymentRef, error) {
+// checkout id, stores what it learns and looks for ref again. unread: one of
+// them could not be read, so ref may be its payment.
+func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, provider string, resp payments.DisputeResponder, ref string) (found *paymentRef, unread bool, err error) {
 	resolver, ok := resp.(payments.ChargeRefResolver)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	rows, err := s.db.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents
 		WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
 		  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - interval '180 days'
 		ORDER BY created_at DESC LIMIT 5`, orgID, provider)
 	if err != nil {
-		return nil, fmt.Errorf("disputes: list payments without a charge reference: %w", err)
+		return nil, false, fmt.Errorf("disputes: list payments without a charge reference: %w", err)
 	}
 	type cand struct {
 		id  uuid.UUID
@@ -447,31 +455,36 @@ func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID,
 		var c cand
 		if err := rows.Scan(&c.id, &c.ref); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		cands = append(cands, c)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, c := range cands {
 		cctx, cancel := context.WithTimeout(ctx, s.callTimeout)
 		got, rerr := resolver.ResolveChargeRef(cctx, c.ref)
 		cancel()
 		got = strings.TrimSpace(got)
+		if rerr != nil {
+			_, _, declined := payments.RefundDeclined(rerr)
+			unread = unread || !declined || errors.Is(rerr, payments.ErrCredentialRefused)
+		}
 		if rerr != nil || got == "" {
 			continue
 		}
 		if _, err := s.db.Exec(ctx, `UPDATE payment_intents SET provider_charge_ref = $2
 			WHERE id = $1 AND provider_charge_ref IS NULL`, c.id, got); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if got == ref {
-			return s.findPayment(ctx, orgID, provider, ref)
+			found, err = s.findPayment(ctx, orgID, provider, ref)
+			return found, false, err
 		}
 	}
-	return nil, nil
+	return nil, unread, nil
 }
 
 // ManualInput is a dispute the organizer enters from a provider's letter.

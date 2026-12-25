@@ -270,3 +270,133 @@ func TestPaymentNotCompleted_LiveDB_RefundedLatePaymentIsFinished(t *testing.T) 
 		t.Fatal("a refunded late payment is still reported")
 	}
 }
+
+// TestPaymentUnconfirmed_LiveDB_Ends: a full refund and the age end the alert,
+// each with its own words; a partial refund does not.
+func TestPaymentUnconfirmed_LiveDB_Ends(t *testing.T) {
+	pool := connectWatchdogTestDB(t)
+	ctx := context.Background()
+	f := newWDFixture(t, ctx, pool)
+	defer f.cleanup()
+	defer cleanupOpsAlerts(t, ctx, pool, "payment_unconfirmed:%")
+	store := paymentunconfirmed.NewPGStore(pool)
+	seen := func(chargeRef string) uuid.UUID {
+		t.Helper()
+		id := f.pcPayment(t, "stripe", "created", time.Hour)
+		if err := store.Save(ctx, id, paymentunconfirmed.Result{Outcome: "paid", ChargeRef: chargeRef, At: time.Now().Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	refund := func(id uuid.UUID, amount int64) {
+		t.Helper()
+		pcExec(t, pool, `INSERT INTO refunds (org_id, payment_intent_id, amount, currency, state) VALUES ($1, $2, $3, 'ILS', 'succeeded')`, f.orgID, id, amount)
+	}
+	early := func(ref string, amount int64) {
+		t.Helper()
+		pcExec(t, pool, `INSERT INTO early_provider_refunds (org_id, provider, provider_charge_ref, provider_refund_id, amount, currency)
+			VALUES ($1, 'stripe', $2, $3, $4, 'ILS')`, f.orgID, ref, "re_"+uuid.NewString(), amount)
+	}
+	refRecorded, refEarly := "pi_"+uuid.NewString(), "pi_"+uuid.NewString()
+	recorded, earlier, partial, aged := seen(refRecorded), seen(refEarly), seen(""), seen("")
+	fp := func(id uuid.UUID) string { return "payment_unconfirmed:" + id.String() }
+	pcRun(t, pool)
+	for _, id := range []uuid.UUID{recorded, earlier, partial, aged} {
+		if !pcOpen(t, pool, fp(id)) {
+			t.Fatal("no alert to end")
+		}
+	}
+	refund(recorded, 10000)
+	refund(partial, 13999)
+	early(refEarly, 6000)
+	pcRun(t, pool)
+	if !pcOpen(t, pool, fp(recorded)) || !pcOpen(t, pool, fp(earlier)) || !pcOpen(t, pool, fp(partial)) {
+		t.Fatal("a partial refund ended the alert")
+	}
+	refund(recorded, 4000)
+	early(refEarly, 8000)
+	pcExec(t, pool, `UPDATE payment_provider_checks SET paid_seen_at = now() - interval '15 days' WHERE payment_intent_id = $1`, aged)
+	out := pcRun(t, pool)
+	if pcOpen(t, pool, fp(recorded)) || pcOpen(t, pool, fp(earlier)) || pcOpen(t, pool, fp(aged)) || !pcOpen(t, pool, fp(partial)) {
+		t.Fatalf("open: recorded %v, early %v, aged %v, partial %v", pcOpen(t, pool, fp(recorded)), pcOpen(t, pool, fp(earlier)), pcOpen(t, pool, fp(aged)), pcOpen(t, pool, fp(partial)))
+	}
+	if strings.Count(out, "was refunded in full") != 2 || strings.Count(out, "still not settled in arena") != 1 || strings.Contains(out, "is settled in arena") {
+		t.Fatalf("the messages do not say what happened:\n%s", out)
+	}
+	if out := pcRun(t, pool); strings.Contains(out, aged.String()) || pcOpen(t, pool, fp(aged)) {
+		t.Fatal("the aged alert came back")
+	}
+}
+
+// TestPaymentUnconfirmed_LiveDB_RowLimitResolvesNothing: newer payments push an
+// open alert out of the row limit; that is not an end.
+func TestPaymentUnconfirmed_LiveDB_RowLimitResolvesNothing(t *testing.T) {
+	pool := connectWatchdogTestDB(t)
+	ctx := context.Background()
+	f := newWDFixture(t, ctx, pool)
+	defer f.cleanup()
+	defer cleanupOpsAlerts(t, ctx, pool, "payment_unconfirmed:%")
+	id := f.pcPayment(t, "stripe", "created", 3*time.Hour)
+	if err := paymentunconfirmed.NewPGStore(pool).Save(ctx, id, paymentunconfirmed.Result{Outcome: "paid", At: time.Now().Add(-2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	pcRun(t, pool)
+	pcExec(t, pool, `WITH p AS (INSERT INTO payment_intents (org_id, provider, provider_payment_id, amount, currency, state)
+			SELECT $1::uuid, 'stripe', 'cs_many_' || gen_random_uuid(), 100, 'ILS', 'created' FROM generate_series(1, 210) RETURNING id)
+		INSERT INTO payment_provider_checks (payment_intent_id, last_outcome, last_checked_at, paid_seen_at)
+		SELECT id, 'paid', now(), now() - interval '1 hour' FROM p`, f.orgID)
+	out := pcRun(t, pool)
+	if !pcOpen(t, pool, "payment_unconfirmed:"+id.String()) || strings.Contains(out, "resolved") {
+		t.Fatal("an alert outside the row limit was reported as ended")
+	}
+}
+
+// TestPaymentUnconfirmed_LiveDB_ProvidersTakeTurns: many due payments of one
+// provider leave room for another one's.
+func TestPaymentUnconfirmed_LiveDB_ProvidersTakeTurns(t *testing.T) {
+	pool := connectWatchdogTestDB(t)
+	ctx := context.Background()
+	f := newWDFixture(t, ctx, pool)
+	defer f.cleanup()
+	for range 10 {
+		f.pcPayment(t, "stripe", "created", time.Hour)
+	}
+	other := f.pcPayment(t, "flitt", "created", 5*time.Minute)
+	rows, err := paymentunconfirmed.NewPGStore(pool).Due(ctx, paymentunconfirmed.Providers(), time.Now(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 4 || !slices.ContainsFunc(rows, func(c paymentunconfirmed.Candidate) bool { return c.PaymentIntentID == other }) {
+		t.Fatalf("the batch %v leaves the other provider out", rows)
+	}
+}
+
+// TestPaymentUnconfirmed_LiveDB_OneChain: a repeated run queues no second next
+// run, and the run in progress does not stop the next one.
+func TestPaymentUnconfirmed_LiveDB_OneChain(t *testing.T) {
+	pool := connectWatchdogTestDB(t)
+	ctx := context.Background()
+	clean := func() { pcExec(t, pool, `DELETE FROM worker_jobs WHERE job_type = $1`, paymentunconfirmed.JobType) }
+	clean()
+	defer clean()
+	pcExec(t, pool, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at) VALUES ($1, '{}', 3, 'claimed', now())`, paymentunconfirmed.JobType)
+	pending := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND status = 'pending'`, paymentunconfirmed.JobType).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := paymentunconfirmed.ScheduleInitialJob(ctx, pool); err != nil || pending() != 0 {
+		t.Fatalf("a start-up beside a running job queued %d (%v)", pending(), err)
+	}
+	s := paymentunconfirmed.NewPGScheduler(pool)
+	for range 2 {
+		if err := s.ScheduleNext(ctx, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := pending(); n != 1 {
+		t.Fatalf("pending runs = %d, want 1", n)
+	}
+}

@@ -62261,7 +62261,9 @@ paths:
         A config that was switched off, is incomplete or was deleted still
         receives: an event its own secret verifies is processed as on an
         active config, because payments, refunds and disputes of that
-        account arrive after it stopped taking new payments.
+        account arrive after it stopped taking new payments. A deleted
+        config settles only payments started before it was deleted; an
+        event of a later one is acknowledged as not an arena payment.
 
         Everything after authentication — body shapes, event-type mapping,
         the `payment_status` gate on `checkout.session.completed`,

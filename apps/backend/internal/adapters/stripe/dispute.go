@@ -144,7 +144,7 @@ func (a *Adapter) ChargeFacts(ctx context.Context, chargeID string) (payments.Ch
 	}
 	body, _, err := a.doRequest(ctx, http.MethodGet, a.cfg.BaseURL+"/charges/"+url.PathEscape(chargeID), nil, "")
 	if err != nil {
-		return payments.ChargeFacts{}, err
+		return payments.ChargeFacts{}, disputeError(err)
 	}
 	var ch struct {
 		PaymentIntent                 string `json:"payment_intent"`

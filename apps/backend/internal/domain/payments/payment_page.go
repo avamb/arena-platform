@@ -26,6 +26,14 @@ const (
 	PaymentPageNoPayment PaymentPageState = "no_payment"
 )
 
+// PaymentPage is one answer about a payment page.
+type PaymentPage struct {
+	State PaymentPageState
+	// ChargeRef is the provider's id of the payment on a paid page (what
+	// payment_intents.provider_charge_ref holds): refund events name it.
+	ChargeRef string
+}
+
 // ErrNotAPaymentPage: the id is not one of this provider's payment pages, so
 // there is nothing to ask about, now or later.
 var ErrNotAPaymentPage = errors.New("payments: not a payment page id of this provider")
@@ -38,5 +46,5 @@ type PaymentPageReader interface {
 	// ReadPaymentPage reads the page. An error other than ErrNotAPaymentPage
 	// is an unknown outcome: no answer, refused keys, or an account that does
 	// not have a page arena created.
-	ReadPaymentPage(ctx context.Context, providerPaymentID string) (PaymentPageState, error)
+	ReadPaymentPage(ctx context.Context, providerPaymentID string) (PaymentPage, error)
 }

@@ -156,9 +156,20 @@ func TestHandler_GapsGrowAndClosedPagesStop(t *testing.T) {
 	}
 }
 
-func TestHandler_BoundsCallsAndTime(t *testing.T) {
-	var now, most atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+// TestHandler_HangingProviderIsLeftAlone: the worker does one job at a time, so
+// a provider that gives no answers costs a run a few seconds at most, and the
+// payments of another provider are still asked about.
+func TestHandler_HangingProviderIsLeftAlone(t *testing.T) {
+	if runBudget > 12*time.Second || DefaultCallTimeout > 4*time.Second {
+		t.Errorf("a run may take %s and a call %s", runBudget, DefaultCallTimeout)
+	}
+	var now, most, calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "status/order_id") {
+			_, _ = fmt.Fprint(w, `{"response":{"response_status":"success","order_status":"created"}}`)
+			return
+		}
+		calls.Add(1)
 		n := now.Add(1)
 		defer now.Add(-1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
@@ -166,19 +177,64 @@ func TestHandler_BoundsCallsAndTime(t *testing.T) {
 		<-r.Context().Done() // the provider hangs
 	}))
 	defer srv.Close()
-	st := &fakeStore{configs: []Config{stripeConfig("sk")}}
-	for i := range 12 {
+	cfg := stripeConfig("sk")
+	cfg.Secrets["merchant_id"], cfg.Secrets["payment_key"] = "1", "k"
+	st := &fakeStore{configs: []Config{cfg}}
+	for i := range 30 {
 		st.due = append(st.due, Candidate{PaymentIntentID: uuid.New(), Provider: "stripe", Reference: fmt.Sprintf("cs_%d", i)})
 	}
+	other := Candidate{PaymentIntentID: uuid.New(), Provider: "flitt", Reference: "order-1"}
+	st.due = append(st.due, other)
+	const timeout = 200 * time.Millisecond
 	start := time.Now()
-	_ = NewHandler(Options{Store: st, CallTimeout: 50 * time.Millisecond,
-		Modules: payments.Options{StripeAPIBaseURL: srv.URL}})(t.Context(), nil)
-	if len(st.saved) != 12 || most.Load() > concurrency || time.Since(start) > 20*time.Second {
-		t.Fatalf("saved %d, at once %d, took %s", len(st.saved), most.Load(), time.Since(start))
+	_ = NewHandler(Options{Store: st, CallTimeout: timeout,
+		Modules: payments.Options{StripeAPIBaseURL: srv.URL, FlittAPIBaseURL: srv.URL}})(t.Context(), nil)
+	if n := calls.Load(); n < maxUnreachable || n >= maxUnreachable+concurrency || most.Load() > concurrency {
+		t.Fatalf("the hanging provider was called %d times, %d at once", n, most.Load())
 	}
-	for _, r := range st.saved {
-		if r.Outcome != OutcomeError || r.Next == nil {
-			t.Fatalf("a hanging provider: %+v", r)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the run took %s", took)
+	}
+	if st.saved[other.PaymentIntentID].Outcome != OutcomeOpen {
+		t.Fatalf("the other provider's payment: %+v", st.saved[other.PaymentIntentID])
+	}
+	// Only the payments that were asked about are saved; the rest stay due.
+	if len(st.saved) != int(calls.Load())+1 {
+		t.Fatalf("saved %d payments after %d calls", len(st.saved), calls.Load())
+	}
+}
+
+// TestHandler_AccountInUseDecides: a retired configuration whose key is dead
+// does not turn an unpaid page into an error once the configuration in use
+// answered that nobody paid.
+func TestHandler_AccountInUseDecides(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("api-key") == "dead" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = fmt.Fprint(w, `{"message":"MISSING API_KEY"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"results":{"status":"success","code":0},"data":[]}`)
+	}))
+	defer srv.Close()
+	config := func(key string, inUse bool) Config {
+		return Config{ID: uuid.New(), Mode: "live", InUse: inUse,
+			Secrets: map[string]string{"api_key": key, "secret_key": "s", "payment_page_uid": "p"}}
+	}
+	row := Candidate{PaymentIntentID: uuid.New(), Provider: "payplus", Reference: "page-1"}
+	for _, tc := range []struct {
+		name    string
+		configs []Config
+		want    string
+	}{
+		{"in use answered, retired is dead", []Config{config("good", true), config("dead", false)}, OutcomeOpen},
+		{"retired is asked first", []Config{config("dead", false), config("good", true)}, OutcomeOpen},
+		{"in use is dead, retired answered", []Config{config("dead", true), config("good", false)}, OutcomeError},
+	} {
+		st := &fakeStore{due: []Candidate{row}, configs: tc.configs}
+		_ = NewHandler(Options{Store: st, Modules: payments.Options{PayPlusAPIBaseURL: srv.URL}})(t.Context(), nil)
+		if got := st.saved[row.PaymentIntentID]; got.Outcome != tc.want {
+			t.Errorf("%s: %+v, want %s", tc.name, got, tc.want)
 		}
 	}
 }

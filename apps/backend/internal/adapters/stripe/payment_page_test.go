@@ -30,8 +30,11 @@ func TestReadPaymentPage(t *testing.T) {
 			}))
 			defer srv.Close()
 			got, err := New(Config{SecretKey: "sk_test", BaseURL: srv.URL}).ReadPaymentPage(t.Context(), "cs_1")
-			if got != tc.want || (err != nil) != (tc.want == "") {
-				t.Fatalf("= %q, %v; want %q", got, err, tc.want)
+			if tc.name == "paid" && got.ChargeRef != "pi_1" {
+				t.Fatalf("charge reference = %q", got.ChargeRef)
+			}
+			if got.State != tc.want || (err != nil) != (tc.want == "") {
+				t.Fatalf("= %+v, %v; want %q", got, err, tc.want)
 			}
 		})
 	}

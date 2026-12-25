@@ -22,8 +22,13 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 // included (a payment failed by an earlier event, or closed by arena itself).
 // A payment whose paid notification did arrive is left out: an operator may
 // have closed it as failed after a refund.
+//
+// The providers take turns (turn is the payment's place among its provider's).
 const dueSQL = `
-	SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, COALESCE(c.attempts, 0), c.config_id
+	SELECT id, org_id, provider, provider_payment_id, attempts, config_id FROM (
+	SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, COALESCE(c.attempts, 0) AS attempts, c.config_id,
+	       row_number() OVER (PARTITION BY pi.provider
+	                          ORDER BY COALESCE(c.next_check_at, pi.created_at + $5::interval), pi.id) AS turn
 	  FROM payment_intents pi
 	  LEFT JOIN payment_provider_checks c ON c.payment_intent_id = pi.id
 	 WHERE pi.state NOT IN ('succeeded', 'manual_review')
@@ -34,7 +39,8 @@ const dueSQL = `
 	   AND NOT EXISTS (SELECT 1 FROM payment_intent_events e
 	                    WHERE e.payment_intent_id = pi.id
 	                      AND e.resulting_state IN ('succeeded', 'manual_review'))
-	 ORDER BY COALESCE(c.next_check_at, pi.created_at + $5::interval), pi.id
+	) due
+	 ORDER BY turn, provider
 	 LIMIT $6`
 
 // Due implements Store.
@@ -59,7 +65,7 @@ func (s *PGStore) Due(ctx context.Context, providers []string, now time.Time, li
 // retired ones, the newest first.
 func (s *PGStore) Configs(ctx context.Context, orgID uuid.UUID, provider string) ([]Config, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, mode, secrets
+		SELECT id, mode, is_active AND deleted_at IS NULL, secrets
 		  FROM payment_provider_configs
 		 WHERE org_id = $1 AND lower(provider) = lower($2)
 		 ORDER BY (mode = 'live') DESC, (deleted_at IS NULL) DESC, is_active DESC, created_at DESC, id
@@ -72,7 +78,7 @@ func (s *PGStore) Configs(ctx context.Context, orgID uuid.UUID, provider string)
 	for rows.Next() {
 		var c Config
 		var secrets json.RawMessage
-		if err := rows.Scan(&c.ID, &c.Mode, &secrets); err != nil {
+		if err := rows.Scan(&c.ID, &c.Mode, &c.InUse, &secrets); err != nil {
 			return nil, fmt.Errorf("paymentunconfirmed: scan payment configuration: %w", err)
 		}
 		c.Secrets = payments.SecretsFromJSON(secrets)
@@ -83,15 +89,18 @@ func (s *PGStore) Configs(ctx context.Context, orgID uuid.UUID, provider string)
 
 // Save implements Store in one statement of its own.
 func (s *PGStore) Save(ctx context.Context, id uuid.UUID, r Result) error {
-	var errText *string
+	var errText, charge *string
+	if r.ChargeRef != "" {
+		charge = &r.ChargeRef
+	}
 	if r.Outcome == OutcomeError {
 		errText = &r.Error
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO payment_provider_checks AS c
 		       (payment_intent_id, last_outcome, last_checked_at, next_check_at, last_error, config_id,
-		        paid_seen_at, unreadable_since)
-		VALUES ($1, $2, $3, $4, $5, $6,
+		        charge_ref, paid_seen_at, unreadable_since)
+		VALUES ($1, $2, $3, $4, $5, $6, $7,
 		        CASE WHEN $2 = 'paid' THEN $3::timestamptz END,
 		        CASE WHEN $2 = 'error' THEN $3::timestamptz END)
 		ON CONFLICT (payment_intent_id) DO UPDATE SET
@@ -101,10 +110,11 @@ func (s *PGStore) Save(ctx context.Context, id uuid.UUID, r Result) error {
 		       next_check_at    = EXCLUDED.next_check_at,
 		       last_error       = EXCLUDED.last_error,
 		       config_id        = COALESCE(EXCLUDED.config_id, c.config_id),
+		       charge_ref       = COALESCE(EXCLUDED.charge_ref, c.charge_ref),
 		       paid_seen_at     = COALESCE(c.paid_seen_at, EXCLUDED.paid_seen_at),
 		       unreadable_since = CASE WHEN EXCLUDED.unreadable_since IS NOT NULL
 		                               THEN COALESCE(c.unreadable_since, EXCLUDED.unreadable_since) END`,
-		id, r.Outcome, r.At, r.Next, errText, r.ConfigID)
+		id, r.Outcome, r.At, r.Next, errText, r.ConfigID, charge)
 	if err != nil {
 		return fmt.Errorf("paymentunconfirmed: save the answer: %w", err)
 	}

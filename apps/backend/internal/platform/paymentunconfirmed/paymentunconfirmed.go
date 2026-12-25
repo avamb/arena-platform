@@ -19,11 +19,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
@@ -42,9 +44,14 @@ const (
 	// concurrency is how many provider calls run at once.
 	concurrency = 4
 	// DefaultCallTimeout bounds one provider call.
-	DefaultCallTimeout = 8 * time.Second
-	// runBudget bounds the whole run; payments it did not reach stay due.
-	runBudget = 50 * time.Second
+	DefaultCallTimeout = 4 * time.Second
+	// runBudget bounds the whole run: the worker does one job at a time, so a
+	// provider that hangs must not hold ticket jobs. Payments the run did not
+	// reach stay due.
+	runBudget = 12 * time.Second
+	// maxUnreachable: after this many calls without an answer (a timeout or a
+	// network error) the provider is left alone until the next run.
+	maxUnreachable = 3
 	// minAge leaves a fresh page to its own notification.
 	minAge = 3 * time.Minute
 	// maxAge is when a payment is given up.
@@ -82,8 +89,10 @@ type Candidate struct {
 
 // Config is one payment configuration of an organization.
 type Config struct {
-	ID      uuid.UUID
-	Mode    string
+	ID   uuid.UUID
+	Mode string
+	// InUse: switched on and not deleted.
+	InUse   bool
 	Secrets map[string]string
 }
 
@@ -92,15 +101,19 @@ type Result struct {
 	Outcome string
 	// ConfigID is the configuration that answered.
 	ConfigID *uuid.UUID
-	Error    string
-	At       time.Time
+	// ChargeRef is the provider's id of a paid payment.
+	ChargeRef string
+	Error     string
+	At        time.Time
 	// Next is when to ask again; nil: never.
 	Next *time.Time
 }
 
 // Store is the database side. No method keeps a transaction open.
 type Store interface {
-	// Due lists payments to ask about now, the longest waiting first.
+	// Due lists payments to ask about now, the longest waiting of each
+	// provider first and the providers in turn, so that the payments of one
+	// that gives no answers cannot fill the batch.
 	Due(ctx context.Context, providers []string, now time.Time, limit int) ([]Candidate, error)
 	// Configs lists the organization's configurations of the provider in the
 	// order to try them, switched off and deleted ones included.
@@ -204,6 +217,7 @@ func (c *checker) run(ctx context.Context) (stats Stats, err error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, runBudget)
 	defer cancel()
+	down := &unreachable{count: map[string]int{}}
 	rows, err := c.o.Store.Due(ctx, c.providers, c.o.Now(), c.o.BatchSize)
 	if err != nil {
 		return stats, err
@@ -219,7 +233,7 @@ func (c *checker) run(ctx context.Context) (stats Stats, err error) {
 		go func() {
 			defer wg.Done()
 			for row := range feed {
-				res, ok := c.safeCheck(ctx, row)
+				res, ok := c.safeCheck(ctx, row, down)
 				if !ok {
 					continue
 				}
@@ -249,7 +263,7 @@ func (c *checker) run(ctx context.Context) (stats Stats, err error) {
 }
 
 // safeCheck keeps a panic of one payment away from the others.
-func (c *checker) safeCheck(ctx context.Context, row Candidate) (res Result, ok bool) {
+func (c *checker) safeCheck(ctx context.Context, row Candidate, down *unreachable) (res Result, ok bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			c.o.Logger.Error("payment.unconfirmed_check: panic",
@@ -257,14 +271,15 @@ func (c *checker) safeCheck(ctx context.Context, row Candidate) (res Result, ok 
 			ok = false
 		}
 	}()
-	return c.check(ctx, row)
+	return c.check(ctx, row, down)
 }
 
 // check asks about one payment and saves the answer. false: nothing was saved
-// (the run ended meanwhile, or the save failed) and the payment stays due.
-func (c *checker) check(ctx context.Context, row Candidate) (Result, bool) {
-	res := c.ask(ctx, row)
-	if ctx.Err() != nil {
+// (the run ended meanwhile, the provider is not asked any more in this run, or
+// the save failed) and the payment stays due.
+func (c *checker) check(ctx context.Context, row Candidate, down *unreachable) (Result, bool) {
+	res, asked := c.ask(ctx, row, down)
+	if !asked || ctx.Err() != nil {
 		// The run ended, not the provider: this says nothing about it.
 		return res, false
 	}
@@ -295,14 +310,19 @@ func (c *checker) check(ctx context.Context, row Candidate) (Result, bool) {
 // ask tries the organization's configurations of the provider until one of
 // them knows the payment. A configuration that fails does not stop the rest:
 // the payment may belong to one that was switched off or replaced since.
-func (c *checker) ask(ctx context.Context, row Candidate) Result {
-	failed := func(err error) Result { return Result{Outcome: OutcomeError, Error: errorText(err)} }
+//
+// false: the provider was not asked, because it gave no answers in this run.
+func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Result, bool) {
+	failed := func(err error) (Result, bool) { return Result{Outcome: OutcomeError, Error: errorText(err)}, true }
+	if down.is(row.Provider) {
+		return Result{}, false
+	}
 	configs, err := c.o.Store.Configs(ctx, row.OrgID, row.Provider)
 	if err != nil {
 		return failed(err)
 	}
 	var firstErr error
-	var noPayment *uuid.UUID
+	var noPayment, inUseNoPayment, called bool
 	for _, cfg := range answeredFirst(configs, row.ConfigID) {
 		reader, err := c.reader(row.Provider, cfg)
 		if err != nil {
@@ -312,39 +332,81 @@ func (c *checker) ask(ctx context.Context, row Candidate) Result {
 		if reader == nil {
 			continue
 		}
+		if down.is(row.Provider) {
+			// Another payment found out meanwhile. This one was asked about
+			// with some of the configurations only: nothing is concluded.
+			if !called {
+				return Result{}, false
+			}
+			break
+		}
+		called = true
 		callCtx, cancel := context.WithTimeout(ctx, c.o.CallTimeout)
-		state, err := reader.ReadPaymentPage(callCtx, row.Reference)
+		page, err := reader.ReadPaymentPage(callCtx, row.Reference)
 		cancel()
+		if ctx.Err() == nil {
+			down.note(row.Provider, err)
+		}
 		id := cfg.ID
 		switch {
 		case errors.Is(err, payments.ErrNotAPaymentPage):
-			return Result{Outcome: OutcomeNotAPage}
+			return Result{Outcome: OutcomeNotAPage}, true
 		case err != nil:
 			firstErr = cmpErr(firstErr, err)
 			continue
 		}
-		switch state {
+		switch page.State {
 		case payments.PaymentPagePaid:
-			return Result{Outcome: OutcomePaid, ConfigID: &id}
+			return Result{Outcome: OutcomePaid, ConfigID: &id, ChargeRef: chargeRef(page.ChargeRef)}, true
 		case payments.PaymentPageClosedUnpaid:
-			return Result{Outcome: OutcomeClosedUnpaid, ConfigID: &id}
+			return Result{Outcome: OutcomeClosedUnpaid, ConfigID: &id}, true
 		case payments.PaymentPageOpen:
-			return Result{Outcome: OutcomeOpen, ConfigID: &id}
+			return Result{Outcome: OutcomeOpen, ConfigID: &id}, true
 		default:
-			if noPayment == nil {
-				noPayment = &id
-			}
+			noPayment = true
+			inUseNoPayment = inUseNoPayment || cfg.InUse
 		}
 	}
 	switch {
+	case inUseNoPayment, noPayment && firstErr == nil:
+		// Nobody paid yet, as far as the accounts that answered know. The one
+		// the organization sells with is enough: a retired configuration whose
+		// key died must not make every open page an error.
+		return Result{Outcome: OutcomeOpen}, true
 	case firstErr != nil:
 		return failed(firstErr)
-	case noPayment != nil:
-		// Every account answered and none has a payment: nobody paid yet. The
-		// account is not known, so none is remembered.
-		return Result{Outcome: OutcomeOpen}
 	}
 	return failed(errors.New("the organization has no payment configuration of this provider with keys"))
+}
+
+// unreachable counts the calls of one run that got no answer, per provider.
+type unreachable struct {
+	mu    sync.Mutex
+	count map[string]int
+}
+
+func (u *unreachable) is(provider string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.count[provider] >= maxUnreachable
+}
+
+func (u *unreachable) note(provider string, err error) {
+	var netErr net.Error
+	if err == nil || (!errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &netErr) && !errors.Is(err, payments.ErrProviderUnreachable)) {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.count[provider]++
+}
+
+// chargeRef drops an id too long to be one.
+func chargeRef(ref string) string {
+	if ref = strings.TrimSpace(ref); len(ref) > 255 {
+		return ""
+	}
+	return ref
 }
 
 // cmpErr keeps the first error: configurations are tried in the order in which
@@ -420,23 +482,34 @@ type PGScheduler struct{ pool *pgxpool.Pool }
 // NewPGScheduler builds the production scheduler.
 func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler { return &PGScheduler{pool: pool} }
 
-// ScheduleNext implements Scheduler.
+// ScheduleNext implements Scheduler: it queues the next run unless one is
+// already pending, so a run repeated after a stale claim never grows a second
+// chain. The run that calls it is still claimed and does not count.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)`, JobType, at)
-	return err
+	return enqueue(ctx, s.pool, at, []string{"pending"})
 }
 
-// ScheduleInitialJob seeds the first run when none is queued.
+// ScheduleInitialJob seeds the first run at start-up unless one is pending or
+// running.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		SELECT $1, '{}', 3, 'pending', now()
-		 WHERE NOT EXISTS (SELECT 1 FROM worker_jobs
-		                    WHERE job_type = $1 AND status IN ('pending', 'claimed'))`, JobType)
+	return enqueue(ctx, pool, time.Now(), []string{"pending", "claimed"})
+}
+
+// enqueue inserts one run unless a job in one of the statuses exists. The
+// advisory lock makes check and insert one step for two workers.
+func enqueue(ctx context.Context, pool *pgxpool.Pool, at time.Time, unless []string) error {
+	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, JobType); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
+			SELECT $1::text, '{}', 3, 'pending', $2::timestamptz
+			WHERE NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1::text AND status = ANY($3::text[]))`,
+			JobType, at, unless)
+		return err
+	})
 	if err != nil {
-		return fmt.Errorf("paymentunconfirmed: schedule initial run: %w", err)
+		return fmt.Errorf("paymentunconfirmed: enqueue a run: %w", err)
 	}
 	return nil
 }

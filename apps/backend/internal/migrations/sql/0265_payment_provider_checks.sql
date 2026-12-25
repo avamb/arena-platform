@@ -15,6 +15,7 @@ CREATE TABLE payment_provider_checks (
     paid_seen_at      timestamptz,
     unreadable_since  timestamptz,
     last_error        text        CHECK (char_length(last_error) BETWEEN 1 AND 300),
+    charge_ref        text        CHECK (char_length(charge_ref) BETWEEN 1 AND 255),
     config_id         uuid        REFERENCES payment_provider_configs(id) ON DELETE SET NULL,
     created_at        timestamptz NOT NULL DEFAULT now()
 );
@@ -45,6 +46,8 @@ COMMENT ON COLUMN payment_provider_checks.unreadable_since IS
     'First failed question of the current run of failures. NULL after any answer.';
 COMMENT ON COLUMN payment_provider_checks.last_error IS
     'Why the last question failed. No buyer data.';
+COMMENT ON COLUMN payment_provider_checks.charge_ref IS
+    'The provider''s own id of the payment on a paid page. A refund event that arrives before the payment is known names it.';
 COMMENT ON COLUMN payment_provider_checks.config_id IS
     'The payment configuration that gave the last answer. It is asked first next time.';
 

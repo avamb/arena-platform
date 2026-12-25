@@ -34,8 +34,8 @@ func TestReadPaymentPage(t *testing.T) {
 			}))
 			defer srv.Close()
 			got, err := New(Config{MerchantID: "1", PaymentKey: "k", BaseURL: srv.URL}).ReadPaymentPage(t.Context(), "order-1")
-			if got != want || (err != nil) != (want == "") {
-				t.Fatalf("= %q, %v; want %q", got, err, want)
+			if got.State != want || (err != nil) != (want == "") {
+				t.Fatalf("= %+v, %v; want %q", got, err, want)
 			}
 		})
 	}
