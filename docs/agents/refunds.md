@@ -44,16 +44,26 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   even if its refund fails later, because the places may be sold again. A part
   returned that names no ticket: tickets and letters go out as usual, on
   `review_hold`, and the order is `partially_refunded`. "No active ticket" in
-  `ProjectOrderTx` does not mean refunded while no ticket exists at all.
+  `ProjectOrderTx` does not mean refunded while no ticket exists at all. Where
+  arena took money, the money decides, not an order status `refunded`: that
+  refund may have failed since, and the order then leaves `refunded` with its
+  tickets. A checkout that names none of its several succeeded payments is
+  issued while one of them is not returned in full. After issuance, refunds
+  without a ticket that together return the whole ticket money cancel the
+  remaining tickets, as one full refund does.
 - **Only the payment that completed the checkout may touch its tickets (`Payment.PaidByAnother`).**
   `checkout_sessions.payment_intent_id` names that payment. A refund of another
   payment of the same checkout is recorded with `order_id` NULL and changes no
   ticket, hold or order. An empty or foreign reference counts as "this payment
-  paid". New code that goes from a payment to `checkout_session_id` and then to
+  paid". Its refund is not blocked by scanned tickets either. New code that goes from a payment to `checkout_session_id` and then to
   tickets must check it.
 - **A decision about a ticket's money locks the ticket row BEFORE it reads the scan state (`refunds.LockTicketTx`).**
   The lock and the check are two statements: only a later statement sees a scan
   committed while the lock was awaited. Order: `LockPayment`, reservation,
   sessions, places, ledger, then tickets in id order (cancelling a whole
   checkout starts with `LockCheckoutTicketsTx`). A scan that arrives while the
-  provider call is in flight is still possible.
+  provider call is in flight is still possible. Covered: the door-control app,
+  MACS scan events and Bil24 SCAN_TICKET (each locks the ticket) against
+  ticket cancellation, refund creation and the claim. NOT covered:
+  `hscanner/scanner_callback.go` (internal, for tests) reads the status without
+  the lock.
