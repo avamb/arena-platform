@@ -790,7 +790,8 @@ const (
 	RefundHoldInProgress = "in_progress"
 	// RefundHoldPartialRefund: the order is parked in manual_review and part
 	// of its money already went back; the operator refunds the rest or
-	// reviews the order (409 shop.partial_refund_review).
+	// reviews the order (409 shop.partial_refund_review). Also an order whose
+	// whole payment went back while no refund names it (wholePaymentReturned).
 	RefundHoldPartialRefund = "partial_refund"
 	RefundHoldShipping      = "shipping_refunded"
 )
@@ -799,7 +800,8 @@ const (
 // when none does: RefundHoldInProgress for a refund of the goods that is not
 // settled yet (the money may still go back), RefundHoldPartialRefund for an
 // order parked in manual_review of which part of the money already went back
-// (a succeeded refund). A "Refer a friend" cashback never holds the goods. A
+// (a succeeded refund), and for goods of a cart whose whole payment went back
+// although no refund names them. A "Refer a friend" cashback never holds the goods. A
 // paid order can ship after a settled refund up to the goods value (SA-10).
 func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string, error) {
 	if o.PaymentIntentID == nil {
@@ -820,7 +822,27 @@ func refundHold(ctx context.Context, q *gen.Queries, o gen.ShopOrderRow) (string
 	if o.Status == StatusManualReview && totals.Accepted > 0 {
 		return RefundHoldPartialRefund, nil
 	}
+	if o.CheckoutSessionID != nil && o.Status != StatusRefunded && totals.Accepted < o.Total {
+		returned, err := wholePaymentReturned(ctx, q, *o.PaymentIntentID)
+		if err != nil {
+			return "", err
+		}
+		if returned {
+			return RefundHoldPartialRefund, nil
+		}
+	}
 	return "", nil
+}
+
+// wholePaymentReturned: nothing is left of the payment, whatever its refunds
+// name. In a cart with tickets a refund made in the provider's dashboard can
+// take the goods' money along without naming their order.
+func wholePaymentReturned(ctx context.Context, q *gen.Queries, paymentID uuid.UUID) (bool, error) {
+	var returned bool
+	err := q.DB().QueryRow(ctx, `SELECT pi.amount > 0 AND pi.amount <= COALESCE((SELECT SUM(r.amount) FROM refunds r
+			WHERE r.payment_intent_id = pi.id AND r.settlement = 'provider' AND r.state = 'succeeded'), 0)
+		FROM payment_intents pi WHERE pi.id = $1`, paymentID).Scan(&returned)
+	return returned, err
 }
 
 // requireNoRefundHold returns 409 while refundHold names a reason. Call it under

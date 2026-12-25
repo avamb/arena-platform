@@ -270,6 +270,9 @@ func (e *Engine) cancelTickets(ctx, stop context.Context, r Refund, pay Payment)
 		}
 	}
 	for _, t := range scope {
+		if r.Origin == OriginReferralCashback && !t.linked {
+			continue // a cashback speaks only for the tickets it cancelled
+		}
 		if t.own || !kept[t.id] {
 			covered = append(covered, t)
 		}
@@ -419,8 +422,8 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	}
 	// A checkout without any ticket is not issued yet: "no active ticket left"
 	// says nothing about it, only the money returned does. Once all of it is
-	// back, tickets left valid only because they were used at the gate do not
-	// make the refund a partial one (allBack).
+	// back, tickets kept only because they were used at the gate (their hold
+	// says so) do not make the refund a partial one (allBack).
 	unissued, allBack := false, false
 	if pay.ID != uuid.Nil {
 		var noTickets bool
@@ -445,10 +448,10 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	if _, err := tx.Exec(ctx, `UPDATE orders o
 		SET status = CASE WHEN $2::boolean OR EXISTS (SELECT 1 FROM tickets t
 		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active'
-		                                  AND NOT ($3::boolean AND `+ticketScannedSQL+`))
+		                                  AND NOT ($3::boolean AND t.review_hold AND starts_with(COALESCE(t.review_hold_reason, ''), $4)))
 		                  THEN 'partially_refunded' ELSE 'refunded' END,
 		    updated_at = now()
-		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack); err != nil {
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack, usedTicketHoldPrefix); err != nil {
 		return err
 	}
 	var already bool

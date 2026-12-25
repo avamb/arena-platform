@@ -228,18 +228,7 @@ func TestRefundUsedTickets_WholeRefundCancelsOnlyTheUnused(t *testing.T) {
 // used one stays.
 func TestRefundUsedTickets_MixedCart(t *testing.T) {
 	e := newUsedEnv(t)
-	shopID := uuid.New()
-	e.exec(t, `UPDATE payment_intents SET shop_amount = 1000, amount = 6000 WHERE id = $1`, e.f.pay)
-	e.exec(t, `INSERT INTO shop_orders (id, org_id, order_token, status, currency, subtotal, total, payment_intent_id, paid_at,
-			origin, checkout_session_id, pickup_session_id, delivery_kind)
-		VALUES ($1, $2, $3, 'paid', 'EUR', 1000, 1000, $4, now(), 'ticket_cart', $5, $6, 'pickup')`,
-		shopID, e.org, strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", ""), e.f.pay, e.f.cs, e.f.session)
-	t.Cleanup(func() {
-		e.exec(t, `UPDATE tickets SET refund_id = NULL WHERE order_id = $1`, e.f.order)
-		e.exec(t, `DELETE FROM outbox_events WHERE aggregate_id = $1`, shopID.String())
-		e.exec(t, `DELETE FROM refunds WHERE shop_order_id = $1`, shopID)
-		e.exec(t, `DELETE FROM shop_orders WHERE id = $1`, shopID)
-	})
+	shopID := e.goods(t)
 	e.exec(t, useTicketSQL["used_at"], e.f.tickets[1])
 	if code, body := e.wholeRefunds(t, 6000)["dashboard"].deliver(); code != http.StatusOK {
 		t.Fatalf("delivery = %d %v", code, body)

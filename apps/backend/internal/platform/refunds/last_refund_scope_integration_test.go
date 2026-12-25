@@ -222,3 +222,51 @@ func TestEngine_CashbackCompletesTheReturn(t *testing.T) {
 		})
 	}
 }
+
+// A cashback the provider has only accepted may still fail, and nobody is told
+// when it does: until it succeeds it completes nothing.
+func TestEngine_PendingCashbackCancelsNothing(t *testing.T) {
+	for _, outcome := range []payments.RefundStatus{payments.RefundSucceeded, payments.RefundFailed} {
+		t.Run(string(outcome), func(t *testing.T) {
+			f := newFixture(t, testPool(t), "pay03fake")
+			m := &fakeModule{partial: true}
+			e, got := f.announcing(m)
+			f.drive(t, e, f.part(t, 4500))
+			m.answers = []func(payments.RefundRequest) (payments.RefundResult, error){pending}
+			id := f.row(t, 500, `, state, origin, ticket_id`, `, 'provider_pending', 'referral_cashback', $5`, f.tickets[0])
+			if r, err := e.Drive(t.Context(), id); err != nil || !r.Accepted() || r.State != refunds.StateProviderPending {
+				t.Fatalf("cashback = %s, %v; want accepted and pending", r.State, err)
+			}
+			f.wantTickets(t, "partially_refunded", 2, 2)
+			res := payments.RefundResult{ProviderRefundID: "re_" + id.String(), Status: outcome}
+			m.lookup = res // the event is read back
+			if found, err := e.ApplyProviderRefund(t.Context(), f.org, "pay03fake", res.ProviderRefundID, res); err != nil || !found {
+				t.Fatalf("provider answer: %v, %v", found, err)
+			}
+			if r, err := e.GetRefund(t.Context(), id); err != nil || r.State != string(outcome) {
+				t.Fatalf("cashback after the answer = %s, %v; want %s", r.State, err, outcome)
+			}
+			if outcome == payments.RefundFailed {
+				f.wantTickets(t, "partially_refunded", 2, 2)
+				got.want(t, f.tickets[0])
+				return
+			}
+			f.wantTickets(t, "refunded", 0, 0)
+			got.want(t, f.tickets[0], 2500)
+			got.want(t, f.tickets[1], 2500)
+		})
+	}
+}
+
+// The cashback of a used ticket returns the last of the money: the used ticket
+// stays and is not announced as refunded, the other one goes.
+func TestEngine_CashbackOfAUsedTicketDoesNotAnnounceIt(t *testing.T) {
+	f := newFixture(t, testPool(t), "pay03fake")
+	e, got := f.announcing(&fakeModule{partial: true})
+	f.drive(t, e, f.part(t, 4500))
+	f.exec(t, `UPDATE tickets SET used_at = now() WHERE id = $1`, f.tickets[0])
+	f.drive(t, e, f.row(t, 500, `, state, origin, ticket_id`, `, 'provider_pending', 'referral_cashback', $5`, f.tickets[0]))
+	got.want(t, f.tickets[0])
+	got.want(t, f.tickets[1], 2500)
+	f.wantTickets(t, "refunded", 1, 1)
+}

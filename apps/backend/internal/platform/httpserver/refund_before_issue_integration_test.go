@@ -778,3 +778,22 @@ func TestRefundBeforeIssue_SeveralPaymentsBeforeAndAfter(t *testing.T) {
 		})
 	}
 }
+
+// An order cancelled before its issuance, nothing paid through arena: the
+// goods of the same cart do not wait for a payment for ever.
+func TestRefundBeforeIssue_CancelledOrderClosesItsGoods(t *testing.T) {
+	e := newRBIServer(t).env(t)
+	sale := e.sale(t, true, false)
+	e.exec(t, `UPDATE checkout_sessions SET payment_intent_id = NULL WHERE id = $1`, sale.cs)
+	e.exec(t, `UPDATE payment_intents SET state = 'failed' WHERE id = $1`, sale.pay)
+	e.exec(t, `UPDATE orders SET status = 'cancelled' WHERE id = $1`, sale.order)
+	e.exec(t, `UPDATE shop_orders SET status = 'pending_payment', paid_at = NULL WHERE checkout_session_id = $1`, sale.cs)
+	e.mustIssue(t, sale)
+	e.ledgerAgrees(t)
+	if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1`, sale.cs); n != 0 {
+		t.Errorf("%d tickets were issued for a cancelled order", n)
+	}
+	if st := e.str(t, `SELECT status FROM shop_orders WHERE checkout_session_id = $1`, sale.cs); st != "cancelled" {
+		t.Errorf("the goods order is %s, want cancelled", st)
+	}
+}

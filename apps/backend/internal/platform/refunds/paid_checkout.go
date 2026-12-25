@@ -126,7 +126,10 @@ func (m ReturnedTicketMoney) HoldReason() string {
 
 // TicketMoneyReturnedTx sums the accepted refunds (Refund.Accepted) of the
 // payment. A referral cashback refunds no ticket, but it is money of the
-// payment: once the whole payment is back, so is the ticket money. In a cart
+// payment: once the whole payment is back, so is the ticket money. It counts
+// only when it SUCCEEDED: a pending one may still fail weeks later, and nobody
+// is told about that (cashbackOnly), so it must not have cancelled a ticket.
+// Its settle after the success applies the rule again. In a cart
 // with goods a refund made in the provider's dashboard counts as ticket money
 // only when its amount says so (dashboardAllocation). The caller holds
 // LockPayment.
@@ -152,7 +155,7 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 	}
 	var total, tickets, unnamed int64
 	for _, r := range refunds {
-		if !r.Accepted() {
+		if !r.Accepted() || (r.Origin == OriginReferralCashback && r.State != StateSucceeded) {
 			continue
 		}
 		total += r.Amount

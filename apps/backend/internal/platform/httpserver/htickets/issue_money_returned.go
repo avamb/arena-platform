@@ -25,6 +25,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 const (
@@ -146,6 +147,12 @@ func (h *Handler) voidIssuanceTx(ctx context.Context, tx pgx.Tx, cs gen.Checkout
 		if _, err := q.UpdateReservationStateGuarded(ctx, res.ID, res.State, "cancelled"); err != nil {
 			return fmt.Errorf("close reservation: %w", err)
 		}
+	}
+	// Goods of the same cart that still wait for a payment nobody will make (an
+	// order cancelled before its issuance) go back on the shelf. Goods a payment
+	// was taken for are never touched here: their money goes back by a refund.
+	if err := shop.CloseLinkedShopOrderTx(ctx, q, cs.ID, shop.StatusCancelled); err != nil {
+		return fmt.Errorf("close the goods order: %w", err)
 	}
 	meta := map[string]any{
 		"reason": reason, "reservation_id": res.ID.String(), "reservation_state": res.State,

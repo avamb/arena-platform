@@ -62,10 +62,14 @@ type DashboardRefund struct {
 
 // failure_code of a dashboard refund row: why an operator is alerted.
 const (
-	DashboardPartial      = "dashboard_partial"
-	DashboardCapped       = "dashboard_capped"
-	DashboardOverPayment  = "dashboard_over_payment"
-	DashboardLegacyParked = "dashboard_with_parked_legacy_refund"
+	DashboardPartial = "dashboard_partial"
+	DashboardCapped  = "dashboard_capped"
+	// DashboardGoodsReturned: nothing is left of the payment of a cart with
+	// goods, but no refund names the goods; their order stays open and
+	// shop.refundHold keeps them on the shelf.
+	DashboardGoodsReturned = "dashboard_goods_returned"
+	DashboardOverPayment   = "dashboard_over_payment"
+	DashboardLegacyParked  = "dashboard_with_parked_legacy_refund"
 )
 
 // legacyParkedSQL selects refunds parked by migration 0138 before the refund
@@ -443,7 +447,9 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
-		case (!out.Full || goodsOpen) && shopOrderID == nil && !pay.PaidByAnother:
+		case goodsOpen:
+			code = DashboardGoodsReturned
+		case !out.Full && shopOrderID == nil && !pay.PaidByAnother:
 			code = DashboardPartial
 		}
 		if code != "" {

@@ -240,7 +240,7 @@ func TestShopPart_DashboardRefundOfWholePaymentNotCapped(t *testing.T) {
 		t.Fatalf("dashboard refund = %+v %v; want recorded", res, err)
 	}
 	if res.Capped || res.Refund.Amount != 6000 || !res.Full || res.Refund.ShopOrderID != nil ||
-		res.Refund.FailureCode == nil || *res.Refund.FailureCode != refunds.DashboardPartial {
+		res.Refund.FailureCode == nil || *res.Refund.FailureCode != "dashboard_goods_returned" {
 		t.Fatalf("dashboard refund = %+v; want 6000 recorded in full, the goods for operator review", res)
 	}
 }

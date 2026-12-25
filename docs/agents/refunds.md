@@ -60,8 +60,12 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   another amount may be the goods'). A referral cashback refunds no ticket but
   is money of the payment: the whole payment back, cashback included, means the
   ticket money is back. The dashboard path uses the same rule (`Full`); when it
-  takes the goods' money along without naming the shop order, the row keeps the
-  `dashboard_partial` alert.
+  takes the goods' money along without naming the shop order, the row gets
+  `dashboard_goods_returned` with an alert text about the goods, and
+  `shop.refundHold` keeps them on the shelf (`partial_refund`,
+  409 `shop.partial_refund_review`) as long as nothing is left of the payment.
+  A cashback counts only once it SUCCEEDED: a pending one may fail weeks later
+  and nobody is told; its settle applies the rule again.
 - **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
   The refund did not name it, so nothing checked it before. Under the ticket's
   row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place

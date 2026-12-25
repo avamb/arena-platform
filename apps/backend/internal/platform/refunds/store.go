@@ -55,6 +55,9 @@ func (r Refund) Accepted() bool {
 // cashbackOnly reports a "refer a friend" cashback that cancels no ticket
 // (spec 52): money only, so a provider's later failure has nothing for an
 // operator to undo, and a pending one may wait for the organizer's balance.
+// That holds because a pending cashback never counts as money returned
+// (TicketMoneyReturnedTx); one that succeeded may complete the return of the
+// whole payment, and its later reversal goes to manual review like any other.
 func (r Refund) cashbackOnly() bool {
 	return r.Origin == OriginReferralCashback && !r.CancelTicket
 }

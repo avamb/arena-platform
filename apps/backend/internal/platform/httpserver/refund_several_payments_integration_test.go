@@ -7,6 +7,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // secondPayment adds a second succeeded payment of the same 5000.
@@ -97,13 +98,61 @@ func (e *dashEnv) legacyWebhook(t *testing.T, payment uuid.UUID, amount int) {
 // the goods' order did not follow and an operator hears about it.
 func TestRefundDashboard_RestOfAMixedCartCancelsTheTicketsLeft(t *testing.T) {
 	e := newDashEnv(t, "DASHREST")
-	e.exec(t, `UPDATE payment_intents SET shop_amount = 1000, amount = 6000 WHERE id = $1`, e.f.pay)
+	shopID := e.goods(t)
+	goods := shop.New(e.srv.pgxPool, e.srv.logger)
+	handOver := func() string {
+		tx, err := e.srv.pgxPool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		var refused *shop.Error
+		_, err = goods.SetFulfillmentStep(t.Context(), tx, e.org, shopID, shop.StepHandedOver, shop.StepInput{Via: shop.ViaEventCenterWeb, ActorName: "door"})
+		if errors.As(err, &refused) {
+			return refused.Code
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}
 	e.book(t, e.f.pay, 2500, &e.f.tickets[0], true)
+	if code := handOver(); code != "" {
+		t.Fatalf("goods whose money is here are held: %s", code)
+	}
 	ref := e.dashboard(t, e.piRef, 3500)
 	e.state(t, "refunded active 0 held 0")
-	if _, code, amount, alert := e.row(t, ref); code != refunds.DashboardPartial || amount != 3500 || !alert {
+	if _, code, amount, alert := e.row(t, ref); code != "dashboard_goods_returned" || amount != 3500 || !alert {
 		t.Errorf("refund row = %q %d alert %v; want an alert about the goods", code, amount, alert)
 	}
+	view, err := goods.GetOrder(t.Context(), e.org, shopID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := handOver(); code != "shop.partial_refund_review" || view.RefundHold != "partial_refund" {
+		t.Errorf("goods whose money went back: hand-over %q, hold %q; want them kept", code, view.RefundHold)
+	}
+}
+
+// goods adds a paid order of 1000 for goods to the cart of the tickets.
+func (e *dashEnv) goods(t *testing.T) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	e.exec(t, `UPDATE payment_intents SET shop_amount = 1000, amount = 6000 WHERE id = $1`, e.f.pay)
+	e.exec(t, `INSERT INTO shop_orders (id, org_id, order_token, status, currency, subtotal, total, payment_intent_id, paid_at,
+			origin, checkout_session_id, pickup_session_id, delivery_kind)
+		VALUES ($1, $2, $3, 'paid', 'EUR', 1000, 1000, $4, now(), 'ticket_cart', $5, $6, 'pickup')`,
+		id, e.org, strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", ""), e.f.pay, e.f.cs, e.f.session)
+	e.exec(t, `INSERT INTO shop_order_items (order_id, product_title, variant_title, qty, unit_price_minor, total_minor, ordinal)
+		VALUES ($1, 'Poster', 'Large', 1, 1000, 1000, 1)`, id)
+	t.Cleanup(func() {
+		e.exec(t, `UPDATE tickets SET refund_id = NULL WHERE order_id = $1`, e.f.order)
+		e.exec(t, `DELETE FROM outbox_events WHERE aggregate_id = $1`, id.String())
+		e.exec(t, `DELETE FROM refunds WHERE shop_order_id = $1`, id)
+		e.exec(t, `DELETE FROM shop_order_items WHERE order_id = $1`, id)
+		e.exec(t, `DELETE FROM shop_orders WHERE id = $1`, id)
+	})
+	return id
 }
 
 // Money-only refunds returned the ticket money and the organizer kept the

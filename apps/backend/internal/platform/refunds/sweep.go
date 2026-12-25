@@ -632,6 +632,8 @@ func alertText(r Refund, ticketStatus string) string {
 			return head + fmt.Sprintf(" and was reversed by the provider afterwards: the money did not go back to the buyer. Check the provider dashboard and decide with the organizer what happens to the order's tickets. Order %s.", uuidString(r.OrderID))
 		case DashboardCapped:
 			return head + fmt.Sprintf(" for more than was left of the payment; it was recorded as what was left (%d %s). The order's tickets were cancelled only if that completed the whole payment; otherwise they are on review hold. Check the provider dashboard for the difference. Order %s.", r.Amount, esc(r.Currency), uuidString(r.OrderID))
+		case DashboardGoodsReturned:
+			return head + fmt.Sprintf(" and returned the rest of the whole payment, the goods' money included. The tickets are settled; the order of the goods is not: no refund names it. Do not hand the goods out, and check the goods order with the organizer. Ticket order %s.", uuidString(r.OrderID))
 		case DashboardOverPayment:
 			return head + fmt.Sprintf(" after the payment was already fully refunded; nothing was applied and it is parked for review. Check the provider dashboard: the buyer may have been refunded twice. Order %s.", uuidString(r.OrderID))
 		case DashboardLegacyParked:
@@ -882,8 +884,9 @@ func (e *Engine) applyStatus(ctx context.Context, id uuid.UUID, pay Payment, res
 				reason += ": " + res.FailureMessage
 			}
 			if cur.cashbackOnly() {
-				// A "refer a friend" cashback cancels no ticket, so there is
-				// nothing for an operator to put right: the provider's failure
+				// A "refer a friend" cashback cancels no ticket while it is
+				// pending (TicketMoneyReturnedTx counts it only once it
+				// succeeded), so there is nothing for an operator to put right: the provider's failure
 				// is final (Stripe cancels a refund it held for lack of
 				// balance after 45 days, failure_reason insufficient_funds).
 				// The reward reads the provider's code from the row (spec 52
