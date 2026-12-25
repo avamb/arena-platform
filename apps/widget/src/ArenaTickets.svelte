@@ -36,7 +36,7 @@
   import type { FeedSession, FeedEvent, Geometry, CategoryPrice, SeatStatusValue } from './types.js';
   import { emptyBuyerDraft } from './lib/checkout.js';
   import { cancelledNoticeText } from './lib/session-label.js';
-  import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutQuoteResponse, CheckoutShopItemsResponse, PublicShopItem } from './lib/checkout.js';
+  import type { BuyerFormValues, CheckoutPreparePayload, CheckoutQuotePayload, CheckoutStartPayload, CheckoutQuoteResponse, CheckoutShopItemsResponse, PublicShopItem } from './lib/checkout.js';
   import { buildBuyerPayload, buildCheckoutPayload, buildQuotePayload, getCheckoutI18n, parseConflictsFromApiError, conflictKeySet, filterCartWithoutConflicts } from './lib/checkout.js';
   import { cartTotal } from './lib/cart.js';
   import {
@@ -1724,6 +1724,29 @@
     return true;
   }
 
+  /**
+   * Another cart or buyer than the order an earlier press left waiting: that
+   * order is cancelled first. True when it is paid or settled: its status is
+   * shown and nothing new starts. After a refusal or no answer the new order
+   * goes on without it.
+   */
+  async function leftOrderSettled(payload: CheckoutStartPayload): Promise<boolean> {
+    const left = startAttempts.leftOrder(payload);
+    if (!left) return false;
+    const answer = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
+      cancelUnpaidOrder(left, resolvedApiBase, !!payload.hold_token),
+    ).catch(() => 'error');
+    if (answer === 'cancelled') forgetCheckoutToken(left);
+    if (answer !== 'status') return false;
+    startAttempts.drop();
+    checkoutToken = left;
+    cartSheetOpen = false;
+    orderUnpaidAfterMs = null;
+    stage = 'order-status';
+    await loadOrderStatus(left);
+    return true;
+  }
+
   async function handleCheckout(values: BuyerFormValues): Promise<void> {
     if (!selectedSession || !normFeedToken || shopPricePending || shopLocked || shopStepOffers) return;
     // The total on the button at the press, whatever changes while it is sent.
@@ -1810,25 +1833,7 @@
       if (consent) payload.consent = consent;
       // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
       sendInitiateCheckout();
-      // Another cart or buyer than the order an earlier press left waiting: that
-      // order goes first. Paid or settled: its status instead of a second one. A
-      // refusal or no answer: the new order goes on without it.
-      const left = startAttempts.leftOrder(payload);
-      if (left) {
-        const answer = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
-          cancelUnpaidOrder(left, resolvedApiBase, holdToken !== null),
-        ).catch(() => 'error');
-        if (answer === 'cancelled') forgetCheckoutToken(left);
-        if (answer === 'status') {
-          startAttempts.drop();
-          checkoutToken = left;
-          cartSheetOpen = false;
-          orderUnpaidAfterMs = null;
-          stage = 'order-status';
-          await loadOrderStatus(left);
-          return;
-        }
-      }
+      if (await leftOrderSettled(payload)) return;
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts);
       // The checkout started: the next cart is a new one for AddToCart.
       addToCartScheduler.cancel();
