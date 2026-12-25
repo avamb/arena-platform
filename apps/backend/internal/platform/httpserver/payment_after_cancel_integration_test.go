@@ -399,17 +399,14 @@ func TestPaymentAfterCancel_Races(t *testing.T) {
 		e.pacRecorded(t, s)
 	})
 	before, after := 0, 0
-	for round := range 24 {
+	for round := range 36 {
 		e := pacEnv(t, srv)
 		s, _ := e.pacStart(t, false)
 		e.stub.markPaid(t, s.cs.String())
 		var wg sync.WaitGroup
+		wg.Go(func() { e.pacPay(t, s) })
 		wg.Go(func() {
-			time.Sleep(time.Duration(round%6) * 3 * time.Millisecond)
-			e.pacPay(t, s)
-		})
-		wg.Go(func() {
-			time.Sleep(time.Duration(round/4) * 3 * time.Millisecond)
+			time.Sleep(time.Duration(round%12) * 12 * time.Millisecond)
 			e.pacCancel()
 		})
 		wg.Wait()
