@@ -326,8 +326,8 @@ func TestAccountConfirmationIntegration_ParallelConfirmationsHaveOneWinner(t *te
 			codes[i], _ = e.call(http.MethodPost, "/v1/auth/verify", "", fmt.Sprintf(`{"token":%q,"new_password":"parallel-password-%d"}`, token, i))
 		}()
 	}
-	// A reset link of the same person at the same moment either comes first or
-	// is closed; it never ends in a server error.
+	// A reset link of the same person at the same moment takes part too: the
+	// link that is used first closes all the others.
 	var resetCode int
 	wg.Add(1)
 	go func() {
@@ -338,24 +338,22 @@ func TestAccountConfirmationIntegration_ParallelConfirmationsHaveOneWinner(t *te
 	close(start)
 	wg.Wait()
 
-	winner := -1
-	for i, c := range codes {
+	password := ""
+	for i, c := range append(codes, resetCode) {
 		switch {
-		case c == http.StatusOK && winner < 0:
-			winner = i
+		case c == http.StatusOK && password == "":
+			password = fmt.Sprintf("parallel-password-%d", i)
+			if i == n {
+				password = "parallel-password-r"
+			}
 		case c != http.StatusGone:
-			t.Fatalf("codes = %v, want one 200 and the rest 410", codes)
+			t.Fatalf("codes = %v, reset = %d, want one 200 and the rest 410", codes, resetCode)
 		}
 	}
-	if winner < 0 {
-		t.Fatalf("codes = %v, want one 200", codes)
+	if password == "" {
+		t.Fatalf("codes = %v, reset = %d, want one 200", codes, resetCode)
 	}
-	if resetCode != http.StatusOK && resetCode != http.StatusGone {
-		t.Fatalf("reset = %d, want 200 or 410", resetCode)
-	}
-	// The confirmation closes the reset link: a reset that succeeded ran
-	// before it, so the winner's password is the last one.
-	if c, m := e.login(email, fmt.Sprintf("parallel-password-%d", winner)); c != http.StatusOK {
+	if c, m := e.login(email, password); c != http.StatusOK {
 		t.Fatalf("sign-in with the winner's password: %d %v", c, m)
 	}
 }
