@@ -23,9 +23,10 @@
 //     the sweeps, which ask nobody;
 //   - already expired: a provider that can be asked is asked too, for
 //     ReconcileMargin after the end (precheckExpiredOrder);
-//   - a provider arena cannot ask by reference (a Stripe hosted page) whose
-//     page was handed out: 409 checkout.payment_in_progress until that page
-//     has ended (payment_page_state.go), then the cancel goes on;
+//   - a Stripe hosted page is asked about only when it has ended
+//     (payment_page_state.go); until then it is 409
+//     checkout.payment_in_progress. Paid, but the answer lacks what a payment
+//     is applied with: the same 409, Stripe's notice settles it;
 //   - an open embedded session (spec 65, also a prepared order the widget
 //     cancels on sheet close): EXPIRED at the provider first. Expired (now
 //     or already): the cancel goes on. Refused because it is paid or a

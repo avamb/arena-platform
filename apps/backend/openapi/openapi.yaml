@@ -72162,9 +72162,8 @@ paths:
           the order ended. Paid: the places are taken again when they are
           free and the answer is `paid`, else the money goes back and the
           answer is `expired`;
-        * a provider whose hosted page cannot be read back (Stripe) and was
-          handed out: 409 `checkout.payment_in_progress` until its page has
-          ended, then the order is cancelled;
+        * a Stripe hosted page: 409 `checkout.payment_in_progress` while it
+          is open. When it has ended, Stripe is asked in the same way;
         * an open embedded payment (spec 65, also a prepared order the
           widget cancels when its sheet closes): it is expired at the
           provider first. Expired: the cancel goes on (order cancelled,

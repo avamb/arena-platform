@@ -389,11 +389,18 @@ func (s *StripePaymentStarter) lookupWithConfig(ctx context.Context, entry payme
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}
-	lookup, ok := module.(payments.HostedPaymentLookup)
-	if !ok {
-		return HostedPaymentLookup{}, fmt.Errorf("%s lookup: module %T cannot read a payment back", provider, module)
+	var res payments.HostedPaymentLookupResult
+	switch m := module.(type) {
+	case payments.HostedPaymentLookup:
+		res, err = m.LookupHostedPayment(ctx, reference)
+	case payments.PaymentPageReader:
+		var page payments.PaymentPage
+		if page, err = m.ReadPaymentPage(ctx, reference); err == nil {
+			res = pageAnswer(reference, page)
+		}
+	default:
+		err = fmt.Errorf("module %T cannot read a payment back", module)
 	}
-	res, err := lookup.LookupHostedPayment(ctx, reference)
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}

@@ -572,3 +572,167 @@ func TestCancelAsks_EmbeddedSilence(t *testing.T) {
 		t.Errorf("order %s; want it untouched", o.Status)
 	}
 }
+
+// caStripePage is a Stripe hosted page that has ended by arena's clock.
+type caStripePage struct {
+	f         *hostedOrgFixture
+	pool      *pgxpool.Pool
+	srv       *Server
+	stripe    *stubStripe
+	cs        uuid.UUID
+	page      string
+	token     string
+	cancelled func() (int, map[string]any)
+}
+
+func newCAStripePage(t *testing.T) *caStripePage {
+	t.Helper()
+	pool, ctx := integrationPool(t), t.Context()
+	f := newHostedOrgFixture(t, ctx, pool, "cah")
+	money := moneyChecksCleanup(pool, f.orgID)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM late_payments WHERE org_id = $1`, f.orgID)
+		money()
+		f.cleanup()
+	})
+	c := &caStripePage{f: f, pool: pool, stripe: newStubStripe(t)}
+	c.srv = buildHostedCheckoutServer(t, pool, c.stripe.baseURL())
+	c.cs, _, c.page = startHostedCheckout(t, ctx, c.srv, f)
+	if err := pool.QueryRow(ctx, `SELECT checkout_token FROM checkout_sessions WHERE id = $1`, c.cs).Scan(&c.token); err != nil {
+		t.Fatal(err)
+	}
+	c.cancelled = func() (int, map[string]any) { return postCancel(t, c.srv, c.token) }
+	return c
+}
+
+func (c *caStripePage) end(t *testing.T) {
+	t.Helper()
+	if _, err := c.pool.Exec(t.Context(), `UPDATE payment_intents SET page_expires_at = now() - interval '1 hour' WHERE checkout_session_id = $1`, c.cs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c *caStripePage) order(t *testing.T) (status string) {
+	t.Helper()
+	if err := c.pool.QueryRow(t.Context(), `SELECT status FROM orders WHERE checkout_session_id = $1`, c.cs).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+// issued counts the ticket jobs of the checkout.
+func (c *caStripePage) issued(t *testing.T) (n int) {
+	t.Helper()
+	if err := c.pool.QueryRow(t.Context(), `SELECT count(*) FROM worker_jobs
+		WHERE job_type = 'checkout.issue_tickets' AND payload->>'checkout_session_id' = $1`, c.cs.String()).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestCancelAsks_StripeHostedPage(t *testing.T) {
+	t.Run("open_page_is_409_whatever_stripe_says", func(t *testing.T) {
+		c := newCAStripePage(t)
+		c.stripe.setPage(c.page, "down")
+		code, body := c.cancelled()
+		wantCancelRefused(t, code, body, false)
+	})
+	for _, tc := range []struct {
+		state  string
+		silent bool
+	}{{"down", true}, {"open", false}, {"processing", false}, {"paid_unnamed", false}} {
+		t.Run("ended_"+tc.state, func(t *testing.T) {
+			c := newCAStripePage(t)
+			c.end(t)
+			c.stripe.setPage(c.page, tc.state)
+			code, body := c.cancelled()
+			wantCancelRefused(t, code, body, tc.silent)
+			if o, held := c.order(t), heldOf(t, t.Context(), c.pool, c.f.sessionID); o != "pending_payment" || held != 2 {
+				t.Fatalf("order %s holds %d places; want it untouched with 2", o, held)
+			}
+		})
+	}
+	t.Run("ended_unpaid_is_cancelled", func(t *testing.T) {
+		c := newCAStripePage(t)
+		c.end(t)
+		c.stripe.setPage(c.page, "expired")
+		if code, body := c.cancelled(); code != http.StatusOK || body["cancelled"] != true || heldOf(t, t.Context(), c.pool, c.f.sessionID) != 0 {
+			t.Fatalf("cancel = %d %v; want 200 cancelled and no place held", code, body)
+		}
+	})
+	// "delayed": Stripe's `completed` came before the money did, and the event
+	// about the money was lost.
+	for _, delayed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ended_paid", true: "ended_paid_delayed_method"}[delayed], func(t *testing.T) {
+			c := newCAStripePage(t)
+			if delayed {
+				if code, body := postSignedWebhook(t, c.srv, sessionCompletedEvent(c.page, "pi_"+c.page, "unpaid"), c.f.webhookSecret); code != http.StatusOK {
+					t.Fatalf("completed without the money = %d %s", code, body)
+				}
+			}
+			c.end(t)
+			c.stripe.setPage(c.page, "paid")
+			caWantPaid(t, c.srv, c.token, "cancel of a paid page")
+			caWantPaid(t, c.srv, c.token, "a repeated cancel")
+			// The notice comes after all.
+			if code, body := postSignedWebhook(t, c.srv, sessionCompletedEvent(c.page, "pi_"+c.page, "paid"), c.f.webhookSecret); code != http.StatusOK {
+				t.Fatalf("notice after it = %d %s", code, body)
+			}
+			var state, charge string
+			var late, refunds int
+			if err := c.pool.QueryRow(t.Context(), `SELECT state, COALESCE(provider_charge_ref, ''),
+				(SELECT count(*) FROM late_payments l WHERE l.payment_intent_id = p.id), (SELECT count(*) FROM refunds r WHERE r.payment_intent_id = p.id)
+				FROM payment_intents p WHERE checkout_session_id = $1`, c.cs).Scan(&state, &charge, &late, &refunds); err != nil {
+				t.Fatal(err)
+			}
+			if state != "succeeded" || charge != "pi_"+c.page || late != 0 || refunds != 0 || c.order(t) != "paid" || c.issued(t) != 1 {
+				t.Errorf("payment %s/%s, late %d, refunds %d, order %s, ticket jobs %d; want one paid order", state, charge, late, refunds, c.order(t), c.issued(t))
+			}
+		})
+	}
+	t.Run("another_amount_is_not_paid", func(t *testing.T) {
+		c := newCAStripePage(t)
+		c.end(t)
+		stubSessionCharges.Store(c.page, stubCharge{amount: 1, currency: "czk"})
+		c.stripe.setPage(c.page, "paid")
+		for range 2 {
+			code, body := c.cancelled()
+			wantCancelRefused(t, code, body, false)
+		}
+		if o := c.order(t); o == "paid" || o == "cancelled" {
+			t.Errorf("order = %s; another amount is an operator's", o)
+		}
+	})
+}
+
+func TestCancelAsks_StripeExpiredOrder(t *testing.T) {
+	expired := func(t *testing.T, c *caStripePage) {
+		t.Helper()
+		if code, body := c.cancelled(); code != http.StatusOK || body["status"] != "expired" || body["cancelled"] != false {
+			t.Fatalf("cancel = %d %v; want 200 expired", code, body)
+		}
+	}
+	start := func(t *testing.T, state string) *caStripePage {
+		c := newCAStripePage(t)
+		expireHold(t, t.Context(), c.pool, c.cs)
+		c.stripe.setPage(c.page, state)
+		return c
+	}
+	t.Run("unpaid", func(t *testing.T) { expired(t, start(t, "expired")) })
+	t.Run("paid", func(t *testing.T) {
+		c := start(t, "paid")
+		caWantPaid(t, c.srv, c.token, "cancel of an expired order paid in time")
+		if c.order(t) != "paid" || c.issued(t) != 1 {
+			t.Errorf("order %s, ticket jobs %d; want paid with one", c.order(t), c.issued(t))
+		}
+	})
+	t.Run("silent_for_15_minutes_only", func(t *testing.T) {
+		c := start(t, "down")
+		code, body := c.cancelled()
+		wantCancelRefused(t, code, body, true)
+		if _, err := c.pool.Exec(t.Context(), `UPDATE checkout_sessions SET expired_at = now() - interval '16 minutes' WHERE id = $1`, c.cs); err != nil {
+			t.Fatal(err)
+		}
+		expired(t, c)
+	})
+}

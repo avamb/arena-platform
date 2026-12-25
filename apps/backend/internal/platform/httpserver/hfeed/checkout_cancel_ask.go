@@ -10,6 +10,7 @@ package hfeed
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -58,19 +59,52 @@ type attemptReader interface {
 	LookupPaymentAttempt(ctx context.Context, pi gen.PaymentIntentRow) (HostedPaymentLookup, error)
 }
 
-// attemptReadable reports whether payments of the provider can be read back by
-// the reference arena filed them under.
-func attemptReadable(provider string) bool {
+// attemptReadable says how payments of the provider can be read back: open
+// means at any time (AllPay, Flitt, PayPlus), ended means only that the page
+// can be read once it is over (Stripe: an open page is not asked about, the
+// buyer may be paying on it).
+func attemptReadable(provider string) (open, ended bool) {
 	entry, ok := paymodules.Registry().Get(provider)
 	if !ok || entry.New == nil {
-		return false
+		return false, false
 	}
 	module, err := entry.Build(nil, payments.Options{})
 	if err != nil {
-		return false
+		return false, false
 	}
-	_, ok = module.(payments.HostedPaymentLookup)
-	return ok
+	_, open = module.(payments.HostedPaymentLookup)
+	_, page := module.(payments.PaymentPageReader)
+	return open, open || page
+}
+
+// pageReadBackType is the event type of a payment read from its page. It is
+// not one of the provider's own: an earlier "completed" event without the
+// money (a delayed payment method) must not make this one a repeat.
+const pageReadBackType = "payment_page.read_back_paid"
+
+// pageAnswer turns what a provider says about a payment page into the answer
+// of a lookup. A page still open is pending: it may take a payment. A paid page
+// without its amount, currency or payment id cannot be applied, so it is
+// pending too: the provider's own notice settles it.
+func pageAnswer(reference string, page payments.PaymentPage) payments.HostedPaymentLookupResult {
+	switch page.State {
+	case payments.PaymentPageClosedUnpaid:
+		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnpaid}
+	case payments.PaymentPageNoPayment:
+		return payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnknown}
+	case payments.PaymentPagePaid:
+		if page.AmountMinor > 0 && page.Currency != "" && page.ChargeRef != "" {
+			raw, _ := json.Marshal(map[string]any{
+				"source": "payment_page", "id": reference, "payment": page.ChargeRef, "amount": page.AmountMinor, "currency": page.Currency,
+			})
+			return payments.HostedPaymentLookupResult{State: payments.HostedPaymentSettled, Event: payments.NormalizedEvent{
+				Kind: payments.EventPaymentSucceeded, Type: pageReadBackType,
+				ProviderPaymentID: reference, ProviderChargeRef: page.ChargeRef, Status: string(page.State),
+				AmountMinor: page.AmountMinor, Currency: page.Currency, Raw: raw,
+			}}
+		}
+	}
+	return payments.HostedPaymentLookupResult{State: payments.HostedPaymentPending}
 }
 
 // LookupPaymentAttempt asks the provider about pi with the configuration the
@@ -161,6 +195,8 @@ func (h *Handler) precheckOpenPayments(ctx, askCtx context.Context, cs gen.Check
 
 	var ask, embedded []gen.PaymentIntentRow
 	for _, pi := range intents {
+		readable, readableOnceEnded := attemptReadable(pi.Provider)
+		hosted := derefOr(pi.HostedCheckoutURL) != ""
 		switch {
 		case pi.State == "succeeded":
 			return precheckPaid, nil
@@ -172,14 +208,18 @@ func (h *Handler) precheckOpenPayments(ctx, askCtx context.Context, cs gen.Check
 			unpaid = append(unpaid, pi.ID)
 		case isEmbeddedIntent(pi):
 			embedded = append(embedded, pi)
-		case attemptReadable(pi.Provider) && derefOr(pi.ProviderPaymentID) != "":
+		case readable && derefOr(pi.ProviderPaymentID) != "":
 			ask = append(ask, pi)
-		case derefOr(pi.HostedCheckoutURL) != "" && !pages[pi.ID].ended:
-			// A hosted page arena cannot ask about by reference (Stripe).
+		case hosted && !pages[pi.ID].ended:
+			// A hosted page of Stripe that still takes a payment.
 			inProgress = true
+		case hosted && readableOnceEnded:
+			ask = append(ask, pi)
+		case hosted:
+			// It has ended and nobody can say whether it was paid.
+			silent = true
 		default:
-			// No page was handed out, or it has ended: it takes no payment any
-			// more; one made before that and notified later is refunded in full.
+			// No page was ever handed out: nobody could pay.
 			unpaid = append(unpaid, pi.ID)
 		}
 	}
@@ -227,6 +267,13 @@ func (h *Handler) precheckOpenPayments(ctx, askCtx context.Context, cs gen.Check
 		unpaid = append(unpaid, pi.ID)
 	}
 	return precheckCancel, unpaid
+}
+
+// entryRecordsFirst reports whether the provider's attempts are recorded before
+// their page exists (AllPay): without a page address there may be a page.
+func entryRecordsFirst(provider string) bool {
+	entry, ok := hostedEntry(provider)
+	return ok && entry.Descriptor.Capabilities.ReferenceIsPaymentID
 }
 
 // askAttempts asks about all attempts at once, so that one provider that hangs
@@ -280,9 +327,7 @@ func (h *Handler) applyReadBack(ctx context.Context, log *slog.Logger, a attempt
 // precheckCancel: answer "expired".
 //
 // Only for ReconcileMargin after the order ended, so a provider that never
-// answers does not keep the buyer from a new order for ever. A page that
-// cannot be read by reference (Stripe) is not asked about: it answers
-// "expired" as before.
+// answers does not keep the buyer from a new order for ever.
 func (h *Handler) precheckExpiredOrder(ctx, askCtx context.Context, cs gen.CheckoutSessionRow) precheckVerdict {
 	if cs.ExpiredAt == nil || time.Since(*cs.ExpiredAt) > ReconcileMargin {
 		return precheckCancel
@@ -296,7 +341,8 @@ func (h *Handler) precheckExpiredOrder(ctx, askCtx context.Context, cs gen.Check
 	var ask []gen.PaymentIntentRow
 	for _, pi := range intents {
 		// A payment that arrived already was settled as a late one.
-		if isOpenIntent(pi) && attemptReadable(pi.Provider) && derefOr(pi.ProviderPaymentID) != "" {
+		_, readable := attemptReadable(pi.Provider)
+		if isOpenIntent(pi) && readable && (derefOr(pi.HostedCheckoutURL) != "" || isEmbeddedIntent(pi) || entryRecordsFirst(pi.Provider)) {
 			ask = append(ask, pi)
 		}
 	}
