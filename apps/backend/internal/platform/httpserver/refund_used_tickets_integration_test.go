@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 )
 
 var useTicketSQL = map[string]string{
@@ -226,6 +228,26 @@ func TestRefundUsedTickets_WholeRefundCancelsOnlyTheUnused(t *testing.T) {
 
 // A cart with goods: the goods' order is refunded, the unused ticket goes, the
 // used one stays.
+// REFUND_TICKET of a used ticket kept by a whole refund closes the ticket and
+// leaves the order refunded: all its money is back already.
+func TestRefundUsedTickets_GatewayRefundKeepsTheOrderRefunded(t *testing.T) {
+	e := newUsedEnv(t)
+	for _, id := range e.f.tickets {
+		e.exec(t, useTicketSQL["used_at"], id)
+	}
+	if code, body := e.wholeRefunds(t, 5000)["dashboard"].deliver(); code != http.StatusOK {
+		t.Fatalf("delivery = %d %v", code, body)
+	}
+	e.keptOnly(t, e.f.tickets[0], e.f.tickets[1])
+	res, err := e.srv.ticketsHandler().RefundTicketForGateway(t.Context(), htickets.GatewayRefundParams{
+		TicketID: e.f.tickets[0], OrgID: e.org, Reason: "site refund", Actor: "gateway:1",
+	})
+	if err != nil || res.OrderStatus != "refunded" {
+		t.Errorf("gateway refund: order status %q, err %v; want refunded", res.OrderStatus, err)
+	}
+	e.state(t, "refunded active 1 held 1")
+}
+
 func TestRefundUsedTickets_MixedCart(t *testing.T) {
 	e := newUsedEnv(t)
 	shopID := e.goods(t)

@@ -675,6 +675,9 @@ func (h *Handler) projectRefundOntoOrder(
 			status = "refunded"
 		}
 	}
+	if order.Status == orderStatusRefunded {
+		status = orderStatusRefunded // all its money went back earlier; the active tickets are the used ones it kept
+	}
 
 	if _, uErr := h.ticketQueries.UpdateOrderStatus(ctx, order.ID, order.OrgID, status, nil, nil); uErr != nil {
 		h.logger.Warn("bil24.refund_ticket: order status update failed",
