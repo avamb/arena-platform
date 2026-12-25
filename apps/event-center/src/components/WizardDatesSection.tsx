@@ -8,6 +8,7 @@
  * Times are the venue's. Nothing is written: the platform's check runs on the
  * bundle of every date (EventWizardScreen).
  */
+import { useState } from "react";
 import { ExternalFields, SalesModeChoice } from "@/components/ExternalSaleFields";
 import { TextField } from "@/components/FormField";
 import { WizardDayPick } from "@/components/WizardDayPick";
@@ -17,7 +18,7 @@ import { isSeatedDraft } from "@/lib/wizard/bundle";
 import { dateFieldKey, extSuffix, type DateErrorView } from "@/lib/wizard/dateErrors";
 import type { ExternalField } from "@/lib/externalSale";
 import { MAX_DATES, effectiveTickets } from "@/lib/wizard/datesDraft";
-import { venueCapacity, venueTimezone, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
+import { venueCapacity, venueTimezone, writtenState, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
 import { isKnownZone } from "@/lib/wizard/zones";
 import { makeId } from "@/lib/wizard/ids";
 
@@ -35,6 +36,8 @@ export function WizardDatesSection({ draft, dispatch, errors, defaultCategoryNam
   const seats = venueCapacity(draft.venue);
   // Sold by a hall plan: the places and the categories are the plan's ("Hall plan" section).
   const seated = isSeatedDraft(draft);
+  // The date (key) whose removal waits for a yes: it is, or may be, in the event already.
+  const [removing, setRemoving] = useState("");
 
   return (
     <fieldset className="org-form" data-testid="wizard-dates">
@@ -143,9 +146,27 @@ export function WizardDatesSection({ draft, dispatch, errors, defaultCategoryNam
               </div>
             )}
 
-            {draft.dates.length > 1 && (
+            {draft.dates.length > 1 && removing === key && (
+              <div className="notice" role="group" aria-labelledby={`wizard-date-${index}-remove-text`} data-testid={`wizard-date-${index}-remove-confirm`}>
+                <p id={`wizard-date-${index}-remove-text`}>
+                  {t(writtenState(draft, date.ref) === "unsure" ? "wizard.date.removeUnsure" : "wizard.date.removeSaved")}
+                </p>
+                <div className="actions">
+                  <button type="button" className="btn" onClick={() => dispatch({ type: "dateRemove", key })} data-testid={`wizard-date-${index}-remove-yes`}>
+                    {t("wizard.date.removeYes")}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setRemoving("")} data-testid={`wizard-date-${index}-remove-no`}>
+                    {t("wizard.date.removeNo")}
+                  </button>
+                </div>
+              </div>
+            )}
+            {draft.dates.length > 1 && removing !== key && (
               <div className="actions">
-                <button type="button" className="btn" onClick={() => dispatch({ type: "dateRemove", key })} data-testid={`wizard-date-${index}-remove`}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => (writtenState(draft, date.ref) === "no" ? dispatch({ type: "dateRemove", key }) : setRemoving(key))} data-testid={`wizard-date-${index}-remove`}>
                   {t("wizard.date.remove")}
                 </button>
               </div>
