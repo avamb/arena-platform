@@ -167,7 +167,8 @@ export interface PreparedCheckoutManager {
   destroy(): void;
 }
 
-function randomKey(): string {
+/** A fresh Idempotency-Key; works without crypto.randomUUID (an http page). */
+export function randomKey(): string {
   try {
     const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
     if (c?.randomUUID) return c.randomUUID();
