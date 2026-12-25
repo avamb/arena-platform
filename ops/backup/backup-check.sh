@@ -89,6 +89,9 @@ for s in marinabakanova ndarchdesign iltabia; do
   fi
 done
 
+# n8n on lead-parser (n8n-backup.sh there).
+[ -n "$(rclone lsf r2:arena-platform/n8n-encrypted --include 'n8n_*' --max-age 26h 2>/dev/null | head -1)" ] || add "R2 has no fresh n8n backup (older than 26h)"
+
 # Today's off-site run (03:45 UTC) writes one line per copy and per prune, so look at all of today's lines.
 if grep "^$(date -u +%F)" /var/log/offsite-backup.log 2>/dev/null | grep -q FAILED; then
   add "the last off-site run reported FAILED, see /var/log/offsite-backup.log"
