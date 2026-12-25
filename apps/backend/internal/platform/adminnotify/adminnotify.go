@@ -161,7 +161,9 @@ func FanoutTo(ctx context.Context, tx interface {
 	text := TelegramText(msg)
 	skipped := false
 	for _, a := range recipients {
-		if _, err := worker.EnqueueInTx(ctx, tx, JobTypeEmail, EmailPayload{
+		if strings.TrimSpace(a.Email) == "" {
+			// Only Telegram can reach this person.
+		} else if _, err := worker.EnqueueInTx(ctx, tx, JobTypeEmail, EmailPayload{
 			Kind: msg.Kind, Email: a.Email, UserID: a.UserID.String(), Title: msg.Title, Details: msg.Details,
 			Link: msg.Link, ButtonLabel: msg.ButtonLabel, WhatToDo: msg.WhatToDo,
 		}, jobAttempts); err != nil {

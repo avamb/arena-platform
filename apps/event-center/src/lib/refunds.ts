@@ -85,6 +85,13 @@ export function inProgressTickets(o: OrderRefundOptions): OrderRefundTicketOptio
   return o.tickets.filter((t) => t.in_progress);
 }
 
+/**
+ * The status of the one refundable entry of an order that was paid after its
+ * date was cancelled: there are no tickets, `ticket_id` is the order's id and
+ * the amount is the whole ticket money.
+ */
+export const NOT_ISSUED = "not_issued";
+
 /** "№349", or the first characters of the id for a ticket without a number. */
 export function ticketLabel(t: Pick<OrderRefundTicketOption, "ticket_number" | "ticket_id">): string {
   return t.ticket_number !== null && t.ticket_number !== undefined ? `№${t.ticket_number}` : t.ticket_id.slice(0, 8);

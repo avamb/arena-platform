@@ -6410,9 +6410,11 @@ type CheckoutStatusResponse struct {
 
 	// LatePayment Set when a payment arrived after the order stopped waiting for it
 	// (spec 62 П-15): `refund_requested` (the full amount goes back to
-	// the buyer's card), `operator_review` (the organizer returns it)
-	// or `reacquired` (the places were taken again and the order is
-	// paid). Omitted otherwise.
+	// the buyer's card), `operator_review` (the organizer returns it),
+	// `reacquired` (the places were taken again and the order is
+	// paid) or `organizer_decides` (the date was cancelled before the
+	// payment: no tickets are issued, the organizer contacts the buyer,
+	// and `status` is `needs_help` until a refund). Omitted otherwise.
 	LatePayment *string `json:"late_payment,omitempty"`
 
 	// MarketingOffer Always present. The mailing subscription the thank-you page may offer the buyer, or null when the order is not paid, the organizer does not offer mailings, the organization is deleted, or the order's buyer e-mail already has a pending or confirmed subscription to the organizer's mailings.
@@ -7294,7 +7296,7 @@ type CreateOrderRefundsRequest struct {
 		// Amount Minor units to return. Omitted means everything that is left on the ticket. A part is allowed only when the provider supports partial refunds.
 		Amount *int64 `json:"amount"`
 
-		// TicketId UUID of the ticket.
+		// TicketId UUID of the ticket, or of the order itself for an order without tickets (refund-options status `not_issued`).
 		TicketId openapi_types.UUID `json:"ticket_id"`
 	} `json:"items"`
 
@@ -15179,6 +15181,13 @@ type OrderDetail struct {
 	// Tickets Tickets issued for this order's line items, in line order.
 	Tickets []OrderTicketSummary `json:"tickets"`
 
+	// TicketsNotIssuedReason Why a paid order has no tickets: `date_cancelled`, the payment
+	// arrived after the date was cancelled or the event was deleted.
+	// No tickets were issued and none will be, and the money goes
+	// back only when the organizer refunds the order. Null for every
+	// other order.
+	TicketsNotIssuedReason *string `json:"tickets_not_issued_reason"`
+
 	// Total Order total, in minor currency units.
 	Total int `json:"total"`
 
@@ -15497,6 +15506,13 @@ type OrderListItem struct {
 	// Tickets The order's issued tickets in line order, for the expanded card of the list (EC-V3).
 	Tickets *[]OrderListTicket `json:"tickets,omitempty"`
 
+	// TicketsNotIssuedReason Why a paid order has no tickets: `date_cancelled`, the payment
+	// arrived after the date was cancelled or the event was deleted.
+	// No tickets were issued and none will be, and the money goes
+	// back only when the organizer refunds the order. Null for every
+	// other order.
+	TicketsNotIssuedReason *string `json:"tickets_not_issued_reason"`
+
 	// Total Order total, in minor currency units.
 	Total int `json:"total"`
 
@@ -15763,7 +15779,11 @@ type OrderRefundOptions struct {
 	// Route How the money goes back, see the schema description.
 	Route string `json:"route"`
 
-	// Tickets Every ticket of the order with what can still be returned.
+	// Tickets Every ticket of the order with what can still be returned. An order
+	// paid after its date was cancelled has no tickets: it has one entry
+	// with `status` `not_issued` for its whole ticket money, whose
+	// `ticket_id` is the order's id (it is sent back in the create call
+	// like any other).
 	Tickets []OrderRefundTicketOption `json:"tickets"`
 }
 
@@ -15883,10 +15903,10 @@ type OrderRefundTicketOption struct {
 	// SeatLabel The place as "sector / row / seat" with the parts that exist, null for a general-admission ticket.
 	SeatLabel *string `json:"seat_label"`
 
-	// Status Ticket status; only an active ticket can be refunded.
+	// Status Ticket status; only an active ticket can be refunded. `not_issued`: the order has no tickets and this entry is its whole ticket money.
 	Status string `json:"status"`
 
-	// TicketId UUID of the ticket.
+	// TicketId UUID of the ticket; the UUID of the order when `status` is `not_issued`.
 	TicketId openapi_types.UUID `json:"ticket_id"`
 
 	// TicketNumber The number printed on the ticket, null for a ticket without one.

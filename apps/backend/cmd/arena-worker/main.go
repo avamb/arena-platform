@@ -855,6 +855,11 @@ func registerOnboardingHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *c
 	// Legacy type: rows queued before the move to adminnotify have the same payload.
 	reg.Register(onboarding.JobTypeAdminTelegram, tgHandler)
 	reg.Register(adminnotify.JobTypeEmail, adminnotify.NewEmailHandler(buildEmailSender(cfg, logger), logger))
+	// A payment for a cancelled date: the owners of the organization decide.
+	reg.Register(latepayment.JobTypeOrganizerNotice, adminnotify.NewPaymentAfterCancelHandler(pool, adminnotify.PaymentAfterCancelOptions{
+		Options:        adminnotify.Options{Telegram: cfg.EventsTelegramBotToken != "", Logger: logger},
+		EventCenterURL: cfg.EventCenterPublicURL,
+	}))
 	reg.Register(onboarding.JobTypeSweep, onboarding.NewSweepHandler(svc, pool, logger))
 	// Hall plan intake events (spec 64 section 3.2) reach the same administrators
 	// through the same admin_notify jobs.

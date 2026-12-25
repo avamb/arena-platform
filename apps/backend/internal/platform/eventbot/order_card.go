@@ -134,6 +134,8 @@ func (b *Bot) orderCardText(loc string, d openapi.OrderDetail, meta *orderMeta, 
 			}
 			sb.WriteString("\n" + b.ticketLine(loc, t, tz))
 		}
+	} else if deref(d.TicketsNotIssuedReason) == "date_cancelled" {
+		sb.WriteString(b.texts.T(loc, "bot.ord.not_issued_date_cancelled", nil))
 	} else if isPaidStatus(d.Status) {
 		sb.WriteString(b.texts.T(loc, "bot.ord.no_tickets", nil))
 	}

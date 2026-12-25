@@ -108,7 +108,14 @@ const liveAgainstBudget = `o.state NOT IN ('failed', 'rejected')
 // retryBlockedColumn mirrors planBatch for the one-ticket operation a retry
 // of r starts (a scanned ticket without a live exception included) (same ticket, same amount, r itself left out: a retry closes
 // a parked r first and a failed r counts for nothing).
-const retryBlockedColumn = `NOT COALESCE((
+var retryBlockedColumn = `NOT COALESCE((
+	-- The whole of an order without tickets (unissued.go): only the money counts.
+	SELECT ` + unissuedOrderSQL("r.order_id") + `
+	   AND (SELECT pi.amount - pi.shop_amount FROM payment_intents pi WHERE pi.id = r.payment_intent_id)
+	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
+	                   AND o.shop_order_id IS NULL AND ` + liveAgainstBudget + `), 0)
+	       - ` + externalOnPaymentListSQL + ` >= r.amount
+	WHERE r.ticket_id IS NULL AND r.cancelled_ticket_id IS NULL AND r.batch_id IS NOT NULL), (
 	SELECT tk.status = 'active' AND NOT tk.review_hold AND oi.total IS NOT NULL
 	   AND NOT EXISTS (SELECT 1 FROM refunds o WHERE o.ticket_id = tk.id AND o.id <> r.id AND o.cancel_ticket
 	                   AND o.state NOT IN ('failed', 'rejected'))

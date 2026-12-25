@@ -5,7 +5,8 @@
 // hcheckout late_payment.go) when the money goes back — arena refunds it
 // (refund_requested) or the organizer must (operator_review). A payment whose
 // places were taken again needs no such letter: its ticket letter goes out as
-// for any paid order.
+// for any paid order. A payment for a cancelled date (organizer_decides) has a
+// letter of its own, which promises no refund.
 //
 // The letter is claimed (late_payments.buyer_notified_at) before the send and
 // the claim is given back when the send fails, so a redelivered job never
@@ -31,6 +32,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
@@ -108,7 +110,17 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 		}
 		var whiteLabel bool
 		var brand string
-		if lp.SessionID != nil {
+		kind := templates.TemplateKindLatePayment
+		if lp.Outcome == latepayment.OutcomeOrganizerDecides {
+			// The date is cancelled or deleted: its rows are read as they are.
+			kind = templates.TemplateKindPaymentDateCancelled
+			if err := dateCancelledData(ctx, opts.DB, lp, &data, &locale); err != nil {
+				return err
+			}
+			if lp.SessionID != nil {
+				whiteLabel, brand = whiteLabelForSession(ctx, opts.DB, logger, *lp.SessionID)
+			}
+		} else if lp.SessionID != nil {
 			if in, ierr := salesalert.LoadSessionInfo(ctx, opts.DB, lp.OrgID, *lp.SessionID); ierr == nil {
 				data.EventName = in.EventName
 				data.Branding.OrgName = in.OrgName
@@ -132,7 +144,7 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 		}
 		contact := sessionContactEmail(ctx, opts.DB, lp.OrgID, lateSession, logger)
 		data.Contact = templates.BuyerContact{Email: contact, OrderNumber: data.LatePayment.OrderNumber}
-		out, err := r.Render(templates.TemplateKindLatePayment, locale, data)
+		out, err := r.Render(kind, locale, data)
 		if err != nil {
 			return fmt.Errorf("delivery: render late payment letter: %w", err)
 		}
@@ -141,7 +153,7 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 			OrderID:         lp.OrderID,
 			Kind:            emailstatus.KindLatePayment,
 			Recipient:       to,
-			TemplateVersion: templateVersion(r, templates.TemplateKindLatePayment, locale),
+			TemplateVersion: templateVersion(r, kind, locale),
 		}
 		msg := email.Message{To: to, Subject: out.Subject, HTMLBody: out.HTMLBody, TextBody: out.TextBody}
 		style.applySender(&msg)
@@ -169,4 +181,35 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 			slog.String("payment_intent_id", piID.String()), slog.String("outcome", lp.Outcome))
 		return nil
 	}
+}
+
+// dateCancelledData fills the letter about a payment for a cancelled or
+// deleted date.
+func dateCancelledData(ctx context.Context, db sessionchange.DB, lp gen.LatePaymentLetterRow, data *templates.Data, locale *string) error {
+	if lp.SessionID == nil {
+		return nil
+	}
+	var in salesalert.SessionInfo
+	var eventID uuid.UUID
+	if err := db.QueryRow(ctx, `
+		SELECT e.id, e.name, s.start_at, COALESCE(v.name, ''), COALESCE(v.timezone, '')
+		  FROM sessions s
+		  JOIN events e ON e.id = s.event_id
+		  LEFT JOIN venues v ON v.id = s.venue_id
+		 WHERE s.id = $1 AND e.org_id = $2`, *lp.SessionID, lp.OrgID).
+		Scan(&eventID, &in.EventName, &in.Start, &in.Venue, &in.Timezone); err != nil {
+		return fmt.Errorf("delivery: read the cancelled date: %w", err)
+	}
+	data.EventName = in.EventName
+	data.LatePayment.When = in.When()
+	data.LatePayment.Venue = in.Venue
+	if *locale == "" {
+		*locale = lp.OrgLocale
+	}
+	contact, err := sessionchange.ResolveContact(ctx, db, eventID, lp.OrgID)
+	if err != nil {
+		return fmt.Errorf("delivery: read the organizer's contact: %w", err)
+	}
+	data.LatePayment.ContactPhone = contact.PublicPhone()
+	return nil
 }

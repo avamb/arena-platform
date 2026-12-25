@@ -353,6 +353,14 @@ type AffectedOrder struct {
 	ToIssuer bool
 }
 
+// ticketsPendingSQL is true for a paid order (alias o) whose tickets are still
+// being issued: it has none at all, and issuance has not been given up
+// (refunds.AuditIssuanceVoided).
+const ticketsPendingSQL = `(NOT EXISTS (SELECT 1 FROM tickets tp WHERE tp.checkout_session_id = o.checkout_session_id)
+         AND NOT EXISTS (SELECT 1 FROM audit_events av
+                          WHERE av.resource_type = 'checkout_session' AND av.resource_id = o.checkout_session_id::text
+                            AND av.action = 'v1.ticket.issuance_voided'))`
+
 const affectedOrdersSQL = `
 SELECT x.id, x.channel_id,
        CASE WHEN x.guest <> '' THEN x.guest ELSE x.issuer END AS email,
@@ -367,19 +375,23 @@ FROM (
                       AND btrim(t2.holder_email) <> '' LIMIT 1),
                   '') AS guest,
          COALESCE(` + issuerEmailSQL + `, '') AS issuer,
-         COUNT(t.id)::int AS tickets,
+         CASE WHEN COUNT(t.id) > 0 THEN COUNT(t.id)
+              ELSE (SELECT count(*) FROM order_items oi WHERE oi.order_id = o.id) END::int AS tickets,
          EXISTS (SELECT 1 FROM webhook_subscribers ws
                   WHERE ws.channel_id = o.channel_id AND ws.kind = 'bil24_wp' AND ws.active) AS has_site
   FROM   orders o
-  JOIN   tickets t ON t.order_id = o.id AND t.session_id = o.session_id AND t.status = 'active'
+  LEFT   JOIN tickets t ON t.order_id = o.id AND t.session_id = o.session_id AND t.status = 'active'
   WHERE  o.session_id = $1
     AND  o.status IN ('paid', 'partially_refunded')
+    AND  (t.id IS NOT NULL OR ` + ticketsPendingSQL + `)
   GROUP  BY o.id, o.channel_id, o.buyer_email, o.created_at, o.issued_by, o.source
 ) x
 ORDER  BY x.created_at, x.id`
 
 // AffectedOrders lists the orders whose buyers a change of the session must
-// reach: paid or partially refunded, with at least one ticket still active.
+// reach: paid or partially refunded, with at least one ticket still active, or
+// paid a moment ago with the tickets still being issued (Tickets then counts
+// the lines of the order).
 // Invitations are included — the guest holds a ticket too.
 func AffectedOrders(ctx context.Context, db DB, sessionID uuid.UUID) ([]AffectedOrder, error) {
 	rows, err := db.Query(ctx, affectedOrdersSQL, sessionID)
@@ -591,6 +603,24 @@ func Apply(ctx context.Context, tx DB, in Input) (Result, error) {
 		res.Queued++
 	}
 	return res, nil
+}
+
+// TellOrderTx queues the letter of a journaled cancellation for one more order,
+// once: its tickets were issued after the cancellation (ticket issuance runs
+// on a worker job). An order the cancellation already found has its notice.
+func TellOrderTx(ctx context.Context, tx DB, changeID, orderID uuid.UUID) error {
+	tag, err := tx.Exec(ctx, insertNoticeSQL, changeID, orderID, RouteArena)
+	if err != nil {
+		return fmt.Errorf("sessionchange: notice row: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if _, err := worker.EnqueueInTx(ctx, tx, JobTypeChangeEmail,
+		ChangeEmailPayload{ChangeID: changeID.String(), OrderID: orderID.String()}, changeEmailMaxAttempts); err != nil {
+		return fmt.Errorf("sessionchange: enqueue letter: %w", err)
+	}
+	return nil
 }
 
 // ChangeEmailPayload is the JSON payload of a session.change_email job.

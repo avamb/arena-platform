@@ -83,6 +83,8 @@ type ApplyResult struct {
 	CheckoutCompleted bool
 	// ShopOrderUpdated: a shop order of this payment was moved.
 	ShopOrderUpdated bool
+	// dateGone: the payment is recorded for a cancelled date (date_gone.go).
+	dateGone bool
 	// metric replaces the outcome label of a not-ours result; empty keeps it.
 	metric string
 }

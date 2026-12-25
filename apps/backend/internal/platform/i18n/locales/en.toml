@@ -2116,6 +2116,9 @@ other = "\n\n🎟 <b>Tickets: {{.N}}</b>"
 ["bot.ord.tickets_more"]
 other = "… and {{.N}} more"
 
+["bot.ord.not_issued_date_cancelled"]
+other = "\n\n⚠️ No tickets: the payment came after the date was cancelled. The money does not go back by itself, you decide on the refund."
+
 ["bot.ord.no_tickets"]
 other = "\n\n🎟 No tickets issued."
 

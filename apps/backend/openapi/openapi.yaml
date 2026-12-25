@@ -5354,10 +5354,10 @@ components:
         ticket_id:
           type: string
           format: uuid
-          description: UUID of the ticket.
+          description: UUID of the ticket; the UUID of the order when `status` is `not_issued`.
         status:
           type: string
-          description: Ticket status; only an active ticket can be refunded.
+          description: "Ticket status; only an active ticket can be refunded. `not_issued`: the order has no tickets and this entry is its whole ticket money."
         paid:
           type: [integer, "null"]
           format: int64
@@ -5420,7 +5420,12 @@ components:
           description: True when the provider can return less than the whole payment.
         tickets:
           type: array
-          description: Every ticket of the order with what can still be returned.
+          description: |
+            Every ticket of the order with what can still be returned. An order
+            paid after its date was cancelled has no tickets: it has one entry
+            with `status` `not_issued` for its whole ticket money, whose
+            `ticket_id` is the order's id (it is sent back in the create call
+            like any other).
           items:
             $ref: "#/components/schemas/OrderRefundTicketOption"
         active_refunds:
@@ -6299,7 +6304,7 @@ components:
               ticket_id:
                 type: string
                 format: uuid
-                description: UUID of the ticket.
+                description: UUID of the ticket, or of the order itself for an order without tickets (refund-options status `not_issued`).
               amount:
                 type: [integer, "null"]
                 format: int64
@@ -6973,6 +6978,14 @@ components:
             session_timezone:
               type: string
               description: IANA zone of the session's venue — render session_start_at in it.
+            tickets_not_issued_reason:
+              type: [string, "null"]
+              description: |
+                Why a paid order has no tickets: `date_cancelled`, the payment
+                arrived after the date was cancelled or the event was deleted.
+                No tickets were issued and none will be, and the money goes
+                back only when the organizer refunds the order. Null for every
+                other order.
             delivery_state:
               type: string
               description: |
@@ -7664,6 +7677,14 @@ components:
                 buyer opened the payment page and left); `hold_expired` —
                 expired or abandoned with no intent at all (the buyer never
                 started paying).
+            tickets_not_issued_reason:
+              type: [string, "null"]
+              description: |
+                Why a paid order has no tickets: `date_cancelled`, the payment
+                arrived after the date was cancelled or the event was deleted.
+                No tickets were issued and none will be, and the money goes
+                back only when the organizer refunds the order. Null for every
+                other order.
             channel:
               description: The sales channel of the order and how the buyer reached the checkout.
               allOf:
@@ -22826,9 +22847,11 @@ components:
           description: |
             Set when a payment arrived after the order stopped waiting for it
             (spec 62 П-15): `refund_requested` (the full amount goes back to
-            the buyer's card), `operator_review` (the organizer returns it)
-            or `reacquired` (the places were taken again and the order is
-            paid). Omitted otherwise.
+            the buyer's card), `operator_review` (the organizer returns it),
+            `reacquired` (the places were taken again and the order is
+            paid) or `organizer_decides` (the date was cancelled before the
+            payment: no tickets are issued, the organizer contacts the buyer,
+            and `status` is `needs_help` until a refund). Omitted otherwise.
         payment_url:
           type: string
           description: |
