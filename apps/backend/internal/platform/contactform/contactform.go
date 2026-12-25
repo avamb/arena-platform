@@ -56,6 +56,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sellerinfo"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker job that delivers one message.
@@ -195,6 +196,9 @@ const (
 	EmailNoAddress
 	// EmailRetrying: sending failed and the worker will try again.
 	EmailRetrying
+	// EmailFailed: the address was refused for good, or the mail server never
+	// confirmed the letter; it is not tried again.
+	EmailFailed
 )
 
 // message is one stored row plus what the job needs about its organization.
@@ -312,7 +316,7 @@ func (h *Handler) Handle(ctx context.Context, payload []byte) error {
 			for _, d := range m.DoneTo {
 				done[d] = true
 			}
-			var failed []string
+			var failed []error
 			for _, to := range targets {
 				if done[to] {
 					continue
@@ -320,23 +324,32 @@ func (h *Handler) Handle(ctx context.Context, payload []byte) error {
 				if err := h.sender.Send(ctx, emailadapter.Message{
 					To: to, From: from, FromName: fromName, ReplyTo: m.SenderEmail, Subject: subject, HTMLBody: htmlBody, TextBody: textBody,
 				}); err != nil {
-					failed = append(failed, err.Error())
-					continue
+					failed = append(failed, err)
+					if !emailadapter.IsOutcomeUnknown(err) {
+						// A refused address is asked again too, so the job ends
+						// as a dead letter once only refusals are left.
+						continue
+					}
+					// Possibly out: recorded below so a retry for another
+					// address does not mail this one again.
 				}
 				// Recorded at once: a retry after a later address failed
 				// must not mail this one again.
-				if _, err := h.pool.Exec(ctx, `UPDATE organizer_contact_messages SET email_done_to = array_append(email_done_to, $2) WHERE id = $1`, id, to); err != nil {
+				if _, err := h.pool.Exec(context.WithoutCancel(ctx), `UPDATE organizer_contact_messages SET email_done_to = array_append(email_done_to, $2) WHERE id = $1`, id, to); err != nil {
 					return fmt.Errorf("contactform: record mailed address: %w", err)
 				}
 			}
 			if len(failed) > 0 {
-				sendErr = fmt.Errorf("contactform: send message %s: %d of %d addresses failed: %s", id, len(failed), len(targets), failed[0])
+				sendErr = fmt.Errorf("contactform: send message %s: %d of %d addresses failed: %w", id, len(failed), len(targets), errors.Join(failed...))
 			} else {
 				mailed = true
 			}
 		}
 		if sendErr != nil {
 			leg = EmailRetrying
+			if worker.IsPermanent(sendErr) {
+				leg = EmailFailed
+			}
 			// Visible to the operator: the row keeps the last failure, the log
 			// names the message (ids only), and a job that runs out of retries
 			// reaches the ops watchdog as a dead letter.
@@ -416,19 +429,18 @@ func Purge(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
 }
 
 // NewPurgeHandler returns the worker handler for PurgeJobType. It schedules
-// the next run even when this one fails, so an error cannot stop the cadence.
+// the next run before its work, so an error cannot stop the cadence.
 func NewPurgeHandler(pool *pgxpool.Pool, logger *slog.Logger) func(ctx context.Context, payload []byte) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return func(ctx context.Context, _ []byte) error {
-		n, runErr := Purge(ctx, pool)
-		if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-VALUES ($1, '{}', 3, 'pending', $2)`, PurgeJobType, time.Now().Add(PurgeInterval)); err != nil {
-			return fmt.Errorf("contactform: schedule next purge: %w", err)
+		if err := worker.ScheduleNext(ctx, pool, PurgeJobType, time.Now().Add(PurgeInterval)); err != nil {
+			return err
 		}
-		if runErr != nil {
-			return runErr
+		n, err := Purge(ctx, pool)
+		if err != nil {
+			return err
 		}
 		if n > 0 {
 			logger.Info("contactform: old messages deleted", slog.Int64("deleted", n))
@@ -439,19 +451,7 @@ VALUES ($1, '{}', 3, 'pending', $2)`, PurgeJobType, time.Now().Add(PurgeInterval
 
 // ScheduleInitialPurge enqueues the first purge when none is pending.
 func ScheduleInitialPurge(ctx context.Context, pool *pgxpool.Pool) error {
-	var cnt int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND status IN ('pending', 'claimed')`,
-		PurgeJobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("contactform: check initial purge job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-VALUES ($1, '{}', 3, 'pending', now())`, PurgeJobType); err != nil {
-		return fmt.Errorf("contactform: enqueue initial purge job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, PurgeJobType)
 }
 
 // recipient is the channel's public e-mail when it is a valid address, else
@@ -611,6 +611,8 @@ func FormatTelegram(orgName, pageSlug, senderName, senderEmail, body string, leg
 		tail = "\n\nThis message was not e-mailed: Arena has no e-mail address to send it to. To answer the buyer, write to the address above."
 	case EmailRetrying:
 		tail = "\n\nThe e-mail copy could not be sent yet. Arena Sold Out keeps trying. To answer the buyer now, write to the address above."
+	case EmailFailed:
+		tail = "\n\nThe e-mail copy may not have arrived. To answer the buyer, write to the address above."
 	}
 	budget := telegramMaxUTF16 - utf16Len(head) - utf16Len(tail)
 	if budget < 0 {

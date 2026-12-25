@@ -373,8 +373,8 @@ func NewOutboxEventsDispatcher(opts OutboxEventsDispatcherOptions) (*OutboxEvent
 // queue triggers a pollInterval sleep before the next attempt. A failed
 // delivery also triggers a pollInterval sleep to avoid a hot-CPU retry loop.
 //
-// Run returns nil on clean shutdown. Non-nil errors indicate non-recoverable
-// conditions such as a closed pool.
+// Run returns nil on clean shutdown and only then: a claim that fails, a query
+// that ran out of its own time included, is logged and tried again.
 func (od *OutboxEventsDispatcher) Run(ctx context.Context) error {
 	defer func() {
 		od.logger.Info("outbox events dispatcher: shutdown complete")
@@ -408,7 +408,9 @@ func (od *OutboxEventsDispatcher) Run(ctx context.Context) error {
 
 		row, err := od.store.ClaimNext(ctx)
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Only the run context ends the loop. ClaimNext has its own 5 s
+			// limit, so a deadline error alone means a slow database.
+			if ctx.Err() != nil {
 				return nil
 			}
 			od.logger.Warn("outbox events dispatcher: claim next failed",

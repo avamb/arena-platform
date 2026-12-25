@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/reportdelivery"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // enqueueReportDeliveryJob creates a worker_jobs row of type "report.deliver"
@@ -49,7 +50,7 @@ func (h *Handler) enqueueReportDeliveryJob(ctx context.Context, reportID uuid.UU
 
 	var jobID string
 	if qErr := h.workerPool.QueryRow(ctx, insertJobSQL,
-		reportdelivery.JobType, body, 5,
+		reportdelivery.JobType, body, worker.LetterMaxAttempts,
 	).Scan(&jobID); qErr != nil {
 		h.logger.Warn("reportdelivery: enqueue worker_job failed",
 			slog.String("report_id", reportID.String()),

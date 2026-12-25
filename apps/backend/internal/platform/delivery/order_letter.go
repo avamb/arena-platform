@@ -34,6 +34,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/pdf"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/templates"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/withdrawal"
 )
 
@@ -147,6 +148,35 @@ func settleRecordedLetter(ctx context.Context, q *gen.Queries, logger *slog.Logg
 	return true, err
 }
 
+// failUnconfirmedLetter ends the jobs of a letter that an earlier run handed
+// over in full without learning the relay's answer (its worker died): the
+// letter may have gone out, so nobody sends it again. nil means there is no
+// such letter and the job goes on.
+func failUnconfirmedLetter(ctx context.Context, q *gen.Queries, logger *slog.Logger, jobID uuid.UUID) error {
+	unconfirmed, err := emailstatus.TicketLetterUnconfirmed(ctx, q.DB(), jobID)
+	if err != nil || !unconfirmed {
+		return err
+	}
+	outcome := errStoppedWaiting()
+	var recipient string
+	var ticketIDs []uuid.UUID
+	if err := q.DB().QueryRow(ctx, `
+		WITH ended AS (
+			UPDATE delivery_jobs dj SET status = 'failed', attempts = dj.attempts + 1, last_error = $2, updated_at = now()
+			FROM   delivery_jobs own
+			WHERE  own.id = $1 AND dj.email_letter_id = own.email_letter_id AND dj.status = 'processing'
+			RETURNING dj.ticket_id
+		)
+		SELECT COALESCE((SELECT l.recipient FROM email_letters l JOIN delivery_jobs dj ON dj.email_letter_id = l.id WHERE dj.id = $1), ''),
+		       ARRAY(SELECT ticket_id FROM ended)`, jobID, outcome.Error()).Scan(&recipient, &ticketIDs); err != nil {
+		return fmt.Errorf("delivery: end the jobs of an unconfirmed letter: %w", err)
+	}
+	if err := afterReissueLetter(ctx, q, logger, ticketIDs, recipient, false); err != nil {
+		logger.Error("delivery: reissue journal update failed after the letter", slog.String("error", err.Error()))
+	}
+	return outcome
+}
+
 // claimLetterMembers claims the eligible jobs for one e-mail, own job first.
 func claimLetterMembers(
 	ctx context.Context,
@@ -191,6 +221,11 @@ func toMembers(jobs []gen.DeliveryJobRow) []*letterMember {
 // reason, so the worker's retry can claim the whole letter again. Best effort:
 // a failure here is logged. The retry can reclaim an unconfirmed attempt.
 func releaseLetterMembers(ctx context.Context, q *gen.Queries, members []*letterMember, reason string, logger *slog.Logger) {
+	setLetterMembers(ctx, q, members, StatusPending, reason, logger)
+}
+
+// setLetterMembers writes one status with its reason on every claimed job.
+func setLetterMembers(ctx context.Context, q *gen.Queries, members []*letterMember, status, reason string, logger *slog.Logger) {
 	if q == nil {
 		return
 	}
@@ -198,8 +233,9 @@ func releaseLetterMembers(ctx context.Context, q *gen.Queries, members []*letter
 		if m.jobID == uuid.Nil {
 			continue
 		}
-		if _, err := q.UpdateDeliveryJobStatus(ctx, m.jobID, StatusPending, &reason); err != nil && logger != nil {
-			logger.Error("delivery: could not release delivery_job back to pending",
+		if _, err := q.UpdateDeliveryJobStatus(ctx, m.jobID, status, &reason); err != nil && logger != nil {
+			logger.Error("delivery: could not release delivery_job",
+				slog.String("status", status),
 				slog.String("delivery_job_id", m.jobID.String()),
 				slog.String("ticket_id", m.ticketID.String()),
 				slog.String("error", err.Error()),

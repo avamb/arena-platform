@@ -628,39 +628,3 @@ func testRecordedHandoff(t *testing.T, confirmed bool, wantSends int) {
 		}
 	}
 }
-
-func TestOrderLetter_DisconnectAfterDataReleasesEveryJob(t *testing.T) {
-	pool := presentationPool(t)
-	ctx := context.Background()
-	seed, cleanup := seedOrderOfThree(ctx, t, pool)
-	defer cleanup()
-
-	smtp := newSMTPCaptureServerWithReply(t, "")
-	q := gen.New(pool)
-	handler := NewHandler(HandlerOptions{
-		TicketQueries: q, DeliveryJobQueries: q, Sender: buildSMTPSender(smtp.Addr), Logger: testLogger(),
-	})
-	payload := Payload{TicketID: seed.TicketID.String(), Locale: "en"}
-	if err := handler(ctx, mustJSON(t, payload)); err == nil {
-		t.Fatal("expected the missing SMTP reply to trigger a retry")
-	}
-	select {
-	case <-smtp.Captured:
-	default:
-		t.Fatal("SMTP server did not receive the completed message")
-	}
-	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
-		if status != StatusPending {
-			t.Fatalf("delivery job %s: %s, want pending", id, status)
-		}
-	}
-	raw := runDeliveryWithPayload(ctx, t, pool, payload)
-	if count := len(attachmentNames(t, raw)); count != len(seed.JobIDs) {
-		t.Fatalf("attachment count = %d, want %d", count, len(seed.JobIDs))
-	}
-	for id, status := range jobStatuses(ctx, t, pool, seed.JobIDs) {
-		if status != StatusSent {
-			t.Errorf("delivery job %s: %s, want sent", id, status)
-		}
-	}
-}

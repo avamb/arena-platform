@@ -21,6 +21,7 @@ package eventbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -201,28 +202,65 @@ func (s *sessionDialogs) drop(ctx context.Context, id int64, d *sessionDialog) {
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
+// errNoVenueZone: a local time cannot be turned into an instant.
+var errNoVenueZone = errors.New("eventbot: the venue's time zone is unknown")
+
 // sesStart turns the chosen local date and time into the instant the session
-// starts at, in the venue's zone.
+// starts at, in the venue's zone. An unknown zone is an error, never UTC.
 func sesStart(date, hhmm, tz string) (time.Time, error) {
-	loc := time.UTC
-	if tz != "" {
-		l, err := time.LoadLocation(tz)
-		if err != nil {
-			return time.Time{}, err
-		}
-		loc = l
+	loc, ok := venueZone(tz)
+	if !ok {
+		return time.Time{}, errNoVenueZone
 	}
 	// allow:timeformat: parsing the organizer's own date and time, not a wire timestamp
 	return time.ParseInLocation("2006-01-02 15:04", date+" "+hhmm, loc)
 }
 
-func (i sesItem) localTime(tz string) string {
-	loc := time.UTC
-	if l, err := time.LoadLocation(tz); tz != "" && err == nil {
-		loc = l
+func (i sesItem) localTime(tz string) string { return sesClock(i.Start, tz) }
+
+// sesZoneReady makes sure the zone of the open session is known before a time
+// question starts; a zone the list could not read is read once more here.
+func (b *Bot) sesZoneReady(ctx context.Context, jwt string, dlg *sessionDialog) bool {
+	it := &dlg.Items[dlg.Cur]
+	if _, ok := venueZone(it.Tz); ok {
+		return true
 	}
-	// allow:timeformat: clock time shown on a chat button, not a wire timestamp
-	return i.Start.In(loc).Format("15:04")
+	it.Tz = b.readVenueZone(ctx, jwt, dlg.OrgID, it.ID)
+	_, ok := venueZone(it.Tz)
+	return ok
+}
+
+// readVenueZone reads the zone of a session's venue, "" when it cannot.
+func (b *Bot) readVenueZone(ctx context.Context, jwt string, orgID, sessionID uuid.UUID) string {
+	sum, err := b.arena.SessionSummary(ctx, jwt, orgID, sessionID)
+	if err != nil {
+		b.logger.Warn("eventbot: venue zone read failed", slog.String("session_id", sessionID.String()), slog.String("error", err.Error()))
+		return ""
+	}
+	return deref(sum.Session.VenueTimezone)
+}
+
+// sesNoZone refuses a time question or a typed time while the venue's zone is
+// unknown. retry is the press that starts the question again ("mv", "se",
+// "dr") and reads the zone anew.
+func (b *Bot) sesNoZone(ctx context.Context, chatID int64, msgID *int, loc string, dlg *sessionDialog, retry string) {
+	dlg.Step, dlg.Mode, dlg.Impact = sesStepCard, "", nil
+	b.sesReply(ctx, chatID, msgID, dlg, b.sesT(loc, "bot.ses.no_zone", nil), [][]Button{
+		{b.sesBtn(loc, "bot.ses.no_zone_btn", retry, nil)},
+		b.sesNav(loc, "card"), b.sesHomeRow(loc),
+	})
+}
+
+// sesMoveBlocked refuses the next step of a move while the zone is unknown.
+func (b *Bot) sesMoveBlocked(ctx context.Context, chatID int64, msgID *int, loc string, dlg *sessionDialog) bool {
+	if dlg.Mode != sesModeMove {
+		return false
+	}
+	if _, ok := venueZone(dlg.Items[dlg.Cur].Tz); ok {
+		return false
+	}
+	b.sesNoZone(ctx, chatID, msgID, loc, dlg, "mv")
+	return true
 }
 
 // sesKeyboard turns wizard-style buttons into inline buttons whose callbacks
@@ -727,6 +765,9 @@ func (b *Bot) sesComputeImpact(ctx context.Context, jwt, loc string, dlg *sessio
 // the confirmation.
 func (b *Bot) sesToConfirm(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, from *models.User, dlg *sessionDialog, note string) {
 	loc := id.Locale()
+	if b.sesMoveBlocked(ctx, chatID, msgID, loc, dlg) {
+		return
+	}
 	imp, err := b.sesComputeImpact(ctx, jwt, loc, dlg)
 	if err != nil {
 		b.sesFail(ctx, chatID, msgID, id, dlg, err)
@@ -872,12 +913,20 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 		if !b.sesCurOpen(dlg) {
 			return
 		}
+		if !b.sesZoneReady(ctx, jwt, dlg) {
+			b.sesNoZone(ctx, chatID, &msgID, loc, dlg, data)
+			return
+		}
 		it := dlg.Items[dlg.Cur]
 		dlg.Mode, dlg.Step, dlg.Impact, dlg.MessageSet = sesModeMove, sesStepDate, nil, false
 		dlg.Cal = &Draft{Version: draftSchemaVersion, Step: stSDate, Sessions: []DraftSession{{Timezone: it.Tz}}}
 		b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, "")
 	case data == "se" || data == "dr":
 		if !b.sesCurOpen(dlg) {
+			return
+		}
+		if !b.sesZoneReady(ctx, jwt, dlg) {
+			b.sesNoZone(ctx, chatID, &msgID, loc, dlg, data)
 			return
 		}
 		dlg.Mode, dlg.Impact, dlg.Step = "", nil, sesStepSalesEnd
@@ -942,7 +991,6 @@ func (b *Bot) sessionsCallback(ctx context.Context, chatID int64, msgID int, fro
 			b.sesShow(ctx, chatID, &msgID, id, jwt, from, dlg, "")
 		}
 	}
-	_ = loc
 }
 
 // The verdicts on the confirm screen's "go" press.
@@ -976,6 +1024,9 @@ func (b *Bot) sesCurOpen(dlg *sessionDialog) bool {
 // machinery and moves on once a date is settled.
 func (b *Bot) sesDateInput(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, from *models.User, dlg *sessionDialog, text, data string) {
 	loc := id.Locale()
+	if b.sesMoveBlocked(ctx, chatID, msgID, loc, dlg) {
+		return
+	}
 	out, handled, note := b.wizard.dateInput(loc, dlg.Cal, text, data)
 	if handled {
 		b.sesShow(ctx, chatID, msgID, id, jwt, from, dlg, note)
@@ -1022,6 +1073,9 @@ func (b *Bot) sesSaveContact(ctx context.Context, chatID int64, msgID *int, id *
 func (b *Bot) sesGo(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, from *models.User, dlg *sessionDialog) {
 	loc := id.Locale()
 	if dlg.Impact == nil || dlg.Step != sesStepConfirm {
+		return
+	}
+	if b.sesMoveBlocked(ctx, chatID, msgID, loc, dlg) {
 		return
 	}
 	message := dlg.Message

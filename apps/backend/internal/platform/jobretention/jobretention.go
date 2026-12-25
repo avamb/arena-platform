@@ -34,6 +34,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker_jobs.job_type this package handles.
@@ -113,14 +115,7 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler { return &PGScheduler{pool:
 
 // ScheduleNext implements Scheduler.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, JobType, at); err != nil {
-		return fmt.Errorf("jobretention: schedule next run: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // Options configures the handler returned by NewHandler.
@@ -162,6 +157,12 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 	}
 
 	return func(ctx context.Context, _ []byte) error {
+		// Before the work: a run that fails every retry must not end the chain.
+		if opts.Scheduler != nil {
+			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
+				return err
+			}
+		}
 		now := opts.Now()
 		done, err := deleteOlder(ctx, opts.Store, StatusDone, now.Add(-opts.DoneRetention), opts.BatchSize)
 		if err != nil {
@@ -180,11 +181,6 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 			}
 		}
 
-		if opts.Scheduler != nil {
-			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
-				return err
-			}
-		}
 		opts.Logger.Info("worker jobs cleanup complete", "deleted_done", done, "deleted_failed", failed)
 		return nil
 	}
@@ -213,15 +209,5 @@ func deleteOlder(ctx context.Context, store Store, status string, cutoff time.Ti
 // ScheduleInitialJob enqueues the first run at arena-worker startup unless
 // one is already pending or claimed.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		SELECT $1, '{}', 3, 'pending', now()
-		 WHERE NOT EXISTS (
-		       SELECT 1 FROM worker_jobs
-		        WHERE job_type = $1 AND status IN ('pending', 'claimed'))
-	`
-	if _, err := pool.Exec(ctx, q, JobType); err != nil {
-		return fmt.Errorf("jobretention: enqueue initial run: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }

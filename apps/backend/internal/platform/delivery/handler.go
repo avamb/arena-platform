@@ -24,7 +24,8 @@
 //     generate the PDF credential.
 //  9. Render transactional email (localised, feature #289 T-2).
 //  10. Record the letter and send via the injected email.Sender (real SMTP).
-//     Release the jobs and retry if the send returns an error.
+//     Release the jobs and retry if the send returns an error; end them as
+//     'failed' when no retry may follow (worker.IsPermanent).
 //  11. Update delivery_jobs to 'sent' after acceptance.
 //  12. Emit an audit-log entry.
 //
@@ -428,6 +429,9 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 				if err != nil || settled {
 					return err
 				}
+				if err := failUnconfirmedLetter(ctx, q, logger, deliveryJobID); err != nil {
+					return fmt.Errorf("delivery: letter of ticket %s: %w", ticketID, err)
+				}
 			}
 		}
 
@@ -442,7 +446,10 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			if tkErr != nil && !errors.Is(tkErr, pgx.ErrNoRows) {
 				return fmt.Errorf("delivery: get ticket %s: %w", ticketID, tkErr)
 			}
-			if tkErr == nil && tk.Status != "active" {
+			if tkErr != nil {
+				return worker.Permanent(fmt.Errorf("delivery: ticket %s not found", ticketID))
+			}
+			if tk.Status != "active" {
 				logger.Info("delivery: ticket is not active; skipping",
 					slog.String("ticket_id", ticketID.String()),
 					slog.String("ticket_status", tk.Status),
@@ -752,19 +759,32 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 			if deliveryJobID != uuid.Nil {
 				settled, err := settleRecordedLetter(recordCtx, opts.DeliveryJobQueries, logger, deliveryJobID)
 				if err != nil {
-					return errors.Join(sendErr, err)
+					err = errors.Join(sendErr, err)
+					if email.IsOutcomeUnknown(sendErr) {
+						return worker.Permanent(err)
+					}
+					return err
 				}
 				if settled {
 					return nil
 				}
 			}
-			_ = fail(sendErr)
+			permanent := worker.IsPermanent(sendErr)
+			if permanent && opts.DeliveryJobQueries != nil {
+				// Refused for good, or the relay has the letter and never
+				// answered: no job of this letter sends it again. A person can
+				// still resend the ticket.
+				setLetterMembers(recordCtx, opts.DeliveryJobQueries, members, StatusFailed, sendErr.Error(), logger)
+			} else {
+				_ = fail(sendErr)
+			}
 			if err := afterReissueLetter(recordCtx, opts.DeliveryJobQueries, logger, ticketIDs, recipientEmail, false); err != nil {
 				logger.Error("delivery: reissue journal update failed after the letter", slog.String("error", err.Error()))
 			}
 			logger.Warn("delivery: SMTP send failed; worker will retry",
 				slog.String("ticket_id", ticketID.String()),
 				slog.String("to", recipientEmail),
+				slog.Bool("permanent", permanent),
 				slog.String("error", sendErr.Error()),
 			)
 			return fmt.Errorf("delivery: send email to %s: %w", recipientEmail, sendErr)
