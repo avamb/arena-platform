@@ -153,7 +153,7 @@ func TestPR227_Step4_CheckoutConvertHasBothFunctions(t *testing.T) {
 	}
 
 	// convertReservationInTx must be idempotent (terminal states → skip).
-	if !strings.Contains(content, `"converted", "expired", "cancelled"`) {
+	if !strings.Contains(content, `case "converted":`) || !strings.Contains(content, `case "expired", "cancelled":`) {
 		t.Error("convertReservationInTx must skip reservations already in a terminal state (idempotent for webhook replays)")
 	}
 }
