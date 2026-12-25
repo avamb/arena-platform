@@ -72156,8 +72156,9 @@ paths:
           definite, no usable payment configuration): 409
           `checkout.payment_in_progress` with `details.reason`
           `provider_unreachable`. Nothing is cancelled and no place is
-          released, with `keep_hold` too. Ask again later; the order ends
-          with its hold in any case;
+          released, with `keep_hold` too. Ask again later. The order ends
+          by itself: with its hold, and an order with goods 15 minutes after
+          its payment page has ended;
         * already expired: the provider is asked too, for 15 minutes after
           the order ended. Paid: the places are taken again when they are
           free and the answer is `paid`, else the money goes back and the

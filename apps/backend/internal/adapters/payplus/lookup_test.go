@@ -17,14 +17,15 @@ func TestLookupHostedPayment(t *testing.T) {
 		want       payments.HostedPaymentState
 		kind       payments.EventKind
 		wantErr    bool
+		notFound   bool
 	}{
 		{name: "paid after a declined card", body: ok + `[{"transaction":{"uid":"a","status_code":"101"}},` + charge + `]}`, want: payments.HostedPaymentSettled, kind: payments.EventPaymentSucceeded},
 		{name: "paid and returned", body: ok + `[` + charge + `,{"transaction_type":"Refund","transaction":{"uid":"r","status_code":"000","amount":50}}]}`, want: payments.HostedPaymentSettled, kind: payments.EventPaymentManualReview},
 		{name: "paid without an amount", body: ok + `{"transaction":{"uid":"a","status_code":"000"}}}`, want: payments.HostedPaymentPending},
 		{name: "reserved only", body: ok + `{"transaction_type":"Approval","transaction":{"uid":"a","status_code":"000","amount":50,"currency":"ILS"}}}`, want: payments.HostedPaymentPending},
 		{name: "declined only", body: ok + `{"transaction":{"uid":"a","status_code":"101"}}}`, want: payments.HostedPaymentUnpaid},
-		{name: "nothing", body: ok + `[]}`, want: payments.HostedPaymentUnpaid},
-		{name: "not found", body: `{"results":{"status":"error","code":1,"description":"payment request not found"}}`, want: payments.HostedPaymentUnpaid},
+		{name: "nothing", body: ok + `[]}`, want: payments.HostedPaymentUnpaid, notFound: true},
+		{name: "not found", body: `{"results":{"status":"error","code":1,"description":"payment request not found"}}`, want: payments.HostedPaymentUnpaid, notFound: true},
 		{name: "unreadable data", body: ok + `{"items":[{"id":1}]}}`, wantErr: true},
 		{name: "no data", body: `{}`, wantErr: true},
 		{name: "keys refused", body: `{"message":"MISSING API_KEY"}`, status: 422, wantErr: true},
@@ -39,7 +40,7 @@ func TestLookupHostedPayment(t *testing.T) {
 			}))
 			defer srv.Close()
 			got, err := New(Config{APIKey: "k", SecretKey: "s", BaseURL: srv.URL}).LookupHostedPayment(t.Context(), "page-1")
-			if (err != nil) != tc.wantErr || (err == nil && got.State != tc.want) {
+			if (err != nil) != tc.wantErr || (err == nil && got.State != tc.want) || got.NotFound != tc.notFound {
 				t.Fatalf("= %+v, %v", got, err)
 			}
 			if ev := got.Event; ev.Kind != tc.kind || (tc.kind != "" && (ev.ProviderPaymentID != "page-1" || ev.ProviderChargeRef != "b" || ev.AmountMinor != 5000)) {

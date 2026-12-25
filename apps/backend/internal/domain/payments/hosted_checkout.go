@@ -216,6 +216,10 @@ type HostedPaymentLookupResult struct {
 	// status answer carries it (HostedPaymentUnpaid). Empty when the
 	// provider does not say; AllPay's paymentstatus never does.
 	URL string
+	// NotFound marks a HostedPaymentUnpaid that rests on "no such payment":
+	// the provider would say the same to another merchant's keys, so it counts
+	// only for the configuration the payment was started with, unchanged since.
+	NotFound bool
 	// Attempt is the last declined attempt of an existing order, when the
 	// provider reports one (HostedPaymentUnpaid). For the sales funnel only.
 	Attempt *PaymentAttempt

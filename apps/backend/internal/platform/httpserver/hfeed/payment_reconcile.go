@@ -35,7 +35,8 @@ const (
 	// ReconcileMinAge leaves a fresh page to its own notification first.
 	ReconcileMinAge = 3 * time.Minute
 	// ReconcileMargin extends payment lookup past the hold and gives AllPay
-	// time to settle before an expired page is confirmed unpaid.
+	// time to settle before an expired page is confirmed unpaid. The goods of
+	// a cart wait as long (gen.LinkedPaymentHoldsStockSQL).
 	ReconcileMargin = 15 * time.Minute
 )
 

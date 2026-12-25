@@ -20,8 +20,9 @@ import (
 //     without an amount or a currency, and an approved transaction that is not
 //     a charge (a reservation), are pending.
 //   - Declined attempts only, no transaction, or "not found": unpaid. PayPlus
-//     answers "not found" for a link of another merchant too, so the caller
-//     must ask with the configuration the link was created with.
+//     answers "not found" for a link of another merchant too, so the last two
+//     carry NotFound: the caller must ask with the configuration the link was
+//     created with, unchanged since.
 //   - An answer with data but no transaction arena can read is an error.
 //
 // Implements payments.HostedPaymentLookup.
@@ -31,12 +32,13 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 		return payments.HostedPaymentLookupResult{}, errors.New("payplus: LookupHostedPayment: no payment link id")
 	}
 	unpaid := payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnpaid}
+	notFound := payments.HostedPaymentLookupResult{State: payments.HostedPaymentUnpaid, NotFound: true}
 	pending := payments.HostedPaymentLookupResult{State: payments.HostedPaymentPending}
 	env, err := a.call(ctx, http.MethodPost, "PaymentPages/ipn", map[string]any{"payment_request_uid": ref})
 	if err != nil {
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && !apiErr.authRefusal() && apiErr.notFound() {
-			return unpaid, nil
+			return notFound, nil
 		}
 		return payments.HostedPaymentLookupResult{}, fmt.Errorf("payplus: LookupHostedPayment: %w", err)
 	}
@@ -46,7 +48,7 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 		// only when it says so itself: an empty list, object or null.
 		switch string(bytes.TrimSpace(env.Data)) {
 		case "[]", "{}", "null":
-			return unpaid, nil
+			return notFound, nil
 		}
 		return payments.HostedPaymentLookupResult{}, errors.New("payplus: LookupHostedPayment: no transactions arena can read in the answer")
 	}

@@ -19,8 +19,9 @@
 //     usable configuration, the attempts could not be read): 409
 //     checkout.payment_in_progress with details.reason provider_unreachable.
 //     Nothing is cancelled and no place is released, with keep_hold too
-//     (owner's rule, 2026-12-25). The order still ends with its hold, through
-//     the sweeps, which ask nobody;
+//     (owner's rule, 2026-12-25). The order still ends through the sweeps,
+//     which ask nobody: with its hold, and a cart with goods 15 minutes after
+//     its payment page (gen.LinkedPaymentHoldsStockSQL);
 //   - already expired: a provider that can be asked is asked too, for
 //     ReconcileMargin after the end (precheckExpiredOrder);
 //   - a Stripe hosted page is asked about only when it has ended

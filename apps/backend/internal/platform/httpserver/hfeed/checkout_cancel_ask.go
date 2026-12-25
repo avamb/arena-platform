@@ -14,10 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
@@ -135,13 +137,24 @@ func (s *StripePaymentStarter) LookupPaymentAttempt(ctx context.Context, pi gen.
 		if cfg.OrgID != pi.OrgID || cfg.Provider != entry.Descriptor.Name {
 			return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration %s is not one of attempt %s", cfg.ID, pi.ID)
 		}
-		return s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
+		lk, err := s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
+		if err == nil && lk.Result.NotFound && cfg.UpdatedAt.After(pi.CreatedAt) {
+			// The keys may be those of another merchant now, who does not know
+			// the payment. updated_at moves with any edit of the configuration:
+			// asking once too often is the safe side.
+			return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration %s was changed after attempt %s and does not know its payment", cfg.ID, pi.ID)
+		}
+		return lk, err
 	}
 	cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, s.orgQueries, pi.OrgID, entry.Descriptor.Name)
 	if cfgErr != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %s", pi.Provider, pi.OrgID, cfgErr.Message)
 	}
-	return s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
+	lk, err := s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
+	if err == nil && lk.Result.NotFound {
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: nobody recorded whose attempt %s is, and configuration %s does not know its payment", pi.ID, cfg.ID)
+	}
+	return lk, err
 }
 
 // attemptAnswer is what the provider said about one attempt.
@@ -261,7 +274,13 @@ func (h *Handler) precheckOpenPayments(ctx, askCtx context.Context, cs gen.Check
 	// early order: the widget cancels a prepared order on sheet close); only a
 	// session the provider closed lets the cancel go on.
 	for _, pi := range embedded {
-		if v := h.expireEmbeddedForCancel(askCtx, cs, pi); v != precheckCancel {
+		v, err := askOnce(askCtx, h.logger, "expire:"+pi.ID.String(), func() (precheckVerdict, error) {
+			return h.expireEmbeddedForCancel(askCtx, cs, pi), nil
+		})
+		if err != nil {
+			v = precheckUnreachable
+		}
+		if v != precheckCancel {
 			return v, nil
 		}
 		unpaid = append(unpaid, pi.ID)
@@ -274,6 +293,36 @@ func (h *Handler) precheckOpenPayments(ctx, askCtx context.Context, cs gen.Check
 func entryRecordsFirst(provider string) bool {
 	entry, ok := hostedEntry(provider)
 	return ok && entry.Descriptor.Capabilities.ReferenceIsPaymentID
+}
+
+// cancelAsks joins the questions about one attempt that are asked at the same
+// moment. It belongs to the process: a Handler is built for every request.
+var cancelAsks singleflight.Group
+
+// askOnce runs ask, or waits for the same question another request is asking
+// right now: a button pressed many times is one call to the provider. The
+// answer of a call that is over is never used again. A payment module that
+// panics has not answered: the panic is logged and becomes an error, it must
+// not end the process.
+func askOnce[T any](ctx context.Context, logger *slog.Logger, key string, ask func() (T, error)) (T, error) {
+	var none T
+	answers := cancelAsks.DoChan(key, func() (answer any, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.Error("public_checkout_cancel: the payment module panicked",
+					slog.String("question", key), slog.Any("panic", p), slog.String("stack", string(debug.Stack())))
+				answer, err = none, fmt.Errorf("hfeed: the payment module panicked: %v", p)
+			}
+		}()
+		return ask()
+	})
+	select {
+	case r := <-answers:
+		answer, _ := r.Val.(T)
+		return answer, r.Err
+	case <-ctx.Done():
+		return none, ctx.Err()
+	}
 }
 
 // askAttempts asks about all attempts at once, so that one provider that hangs
@@ -289,7 +338,9 @@ func (h *Handler) askAttempts(ctx context.Context, intents []gen.PaymentIntentRo
 			continue
 		}
 		wg.Go(func() {
-			out[i].lk, out[i].err = reader.LookupPaymentAttempt(ctx, pi)
+			out[i].lk, out[i].err = askOnce(ctx, h.logger, "read:"+pi.ID.String(), func() (HostedPaymentLookup, error) {
+				return reader.LookupPaymentAttempt(ctx, pi)
+			})
 		})
 	}
 	wg.Wait()
