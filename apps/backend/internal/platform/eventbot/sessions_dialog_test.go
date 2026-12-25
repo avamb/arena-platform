@@ -130,8 +130,8 @@ func TestSesStart_UsesTheVenueZone(t *testing.T) {
 	if _, err := sesStart("2099-07-15", "20:00", "Nowhere/Land"); err == nil {
 		t.Fatal("an unknown zone must be an error, never silently UTC")
 	}
-	if got, _ := sesStart("2099-07-15", "20:00", ""); !got.Equal(time.Date(2099, 7, 15, 20, 0, 0, 0, time.UTC)) {
-		t.Fatalf("no zone = UTC, got %s", got)
+	if got, err := sesStart("2099-07-15", "20:00", ""); err == nil {
+		t.Fatalf("no zone must be an error, got %s", got)
 	}
 }
 

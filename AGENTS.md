@@ -589,6 +589,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
 * The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 * "Ads and sales" screens (fn:, ma:) check the role on every press, cached data included, spend is for owner and superadmin only
+* What a press writes is what the screen showed: no time without the venue's zone (venueZone), a started invitation operation is a row of its own (invite_run) until it is complete, finished by hand or 30 days idle, a price schedule is read again before it is written whole
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 

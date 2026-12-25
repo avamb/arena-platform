@@ -16,6 +16,7 @@ var categoryKeys = []string{
 	"bot.cat.price_btn", "bot.cat.window_btn", "bot.cat.qty_btn", "bot.cat.cancel_btn",
 	"bot.cat.closed_done", "bot.cat.opened_done", "bot.cat.q_price", "bot.cat.err_price",
 	"bot.cat.price_confirm", "bot.cat.price_save_btn", "bot.cat.price_saved", "bot.cat.price_saved_window",
+	"bot.cat.price_stale",
 	"bot.cat.q_qty", "bot.cat.err_qty", "bot.cat.err_qty_below", "bot.cat.err_qty_seated",
 	"bot.cat.qty_saved", "bot.cat.window_screen", "bot.cat.window_from_btn", "bot.cat.window_until_btn",
 	"bot.cat.window_remove_btn", "bot.cat.q_wstart", "bot.cat.q_wend", "bot.cat.cap_note",
