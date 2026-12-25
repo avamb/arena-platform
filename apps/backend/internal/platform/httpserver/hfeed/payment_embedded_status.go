@@ -72,6 +72,9 @@ func (h *Handler) pendingEmbeddedPayment(ctx context.Context, cs gen.CheckoutSes
 	if open == nil || !isEmbeddedIntent(*open) {
 		return nil
 	}
+	if pages, err := h.paymentPages(ctx, cs.ID); err != nil || !pages[open.ID].payable {
+		return nil
+	}
 	rctx, cancel := context.WithTimeout(ctx, embeddedReadTimeout)
 	defer cancel()
 	sess, block, err := es.ReadEmbeddedCheckout(rctx, cs.OrgID, cs.ChannelID, open.Provider, *open.ProviderPaymentID)

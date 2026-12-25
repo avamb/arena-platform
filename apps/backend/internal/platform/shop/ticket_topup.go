@@ -232,7 +232,7 @@ func checkTopUpItems(ctx context.Context, q *gen.Queries, orgID, orderID uuid.UU
 
 // RecordTopUpPayment links a provider's known payment ID before the provider
 // call. The regular shop webhook can then find even a very early callback.
-func (s *Service) RecordTopUpPayment(ctx context.Context, o gen.ShopOrderRow, provider, paymentID string) (gen.PaymentIntentRow, error) {
+func (s *Service) RecordTopUpPayment(ctx context.Context, o gen.ShopOrderRow, provider, paymentID string, cfg gen.PaymentConfigRef) (gen.PaymentIntentRow, error) {
 	var intent gen.PaymentIntentRow
 	err := s.inTx(ctx, func(_ pgx.Tx, q *gen.Queries) error {
 		current, err := q.GetShopOrderForUpdate(ctx, o.ID, o.OrgID)
@@ -243,13 +243,19 @@ func (s *Service) RecordTopUpPayment(ctx context.Context, o gen.ShopOrderRow, pr
 			current.PaymentIntentID != nil || current.ExpiresAt == nil || !time.Now().Before(*current.ExpiresAt) {
 			return ErrTopUpUnavailable
 		}
-		intent, err = q.InsertHostedPaymentAttempt(ctx, nil, o.OrgID, provider, paymentID, current.Total, current.Currency)
+		intent, err = q.InsertHostedPaymentAttempt(ctx, nil, o.OrgID, provider, paymentID, current.Total, current.Currency, cfg)
 		if err != nil {
 			return err
 		}
 		return q.SetShopOrderPayment(ctx, o.ID, intent.ID, provider)
 	})
 	return intent, err
+}
+
+// SetPaymentConfig records the payment configuration a recorded attempt's page
+// is asked for with, before the provider is called.
+func (s *Service) SetPaymentConfig(ctx context.Context, orgID uuid.UUID, provider, paymentID string, cfg gen.PaymentConfigRef) error {
+	return s.q.SetPaymentIntentConfig(ctx, orgID, provider, paymentID, cfg)
 }
 
 func (s *Service) FinishTopUpPayment(ctx context.Context, o gen.ShopOrderRow, intentID uuid.UUID, paymentURL string) (gen.ShopOrderRow, string, error) {

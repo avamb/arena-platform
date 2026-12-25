@@ -70,11 +70,13 @@ type pageAttempt struct {
 	// reuseExisting: a row already recorded for providerPaymentID (a retry
 	// after a lost answer) is reused instead of inserted again.
 	reuseExisting bool
+	// config is the payment configuration the page was created with.
+	config gen.PaymentConfigRef
 }
 
 // newPageAttempt is the attempt of a page created by checkout/start or a
 // prepared order.
-func newPageAttempt(in hostedPaymentInput, provider, providerPaymentID, hostedURL string) pageAttempt {
+func newPageAttempt(in hostedPaymentInput, provider, providerPaymentID, hostedURL string, config gen.PaymentConfigRef) pageAttempt {
 	a := pageAttempt{
 		checkoutSessionID: in.Session.ID,
 		orgID:             in.CheckCtx.OrgID,
@@ -84,6 +86,7 @@ func newPageAttempt(in hostedPaymentInput, provider, providerPaymentID, hostedUR
 		currency:          in.Breakdown.Currency,
 		hostedURL:         hostedURL,
 		pageExpiresAt:     in.PageExpiresAt,
+		config:            config,
 	}
 	if in.KeepHold {
 		a.holdReservationID = in.Session.ReservationID
@@ -156,10 +159,10 @@ func insertPageAttempt(ctx context.Context, q *gen.Queries, a pageAttempt) (gen.
 	csID := a.checkoutSessionID
 	if a.hostedURL == "" {
 		return q.InsertEmbeddedPaymentIntentWithPage(ctx, &csID, a.orgID, a.provider, a.providerPaymentID,
-			a.amount, a.currency, page)
+			a.amount, a.currency, page, a.config)
 	}
 	return q.InsertHostedPaymentIntentWithPage(ctx, &csID, a.orgID, a.provider, a.providerPaymentID,
-		a.amount, a.currency, a.hostedURL, page)
+		a.amount, a.currency, a.hostedURL, page, a.config)
 }
 
 // refuseClosedHoldPage expires at the provider a page that was created for a

@@ -253,15 +253,15 @@ type Querier interface {
 
 	// Payment intents — SCA-aware payment state machine (feature #137)
 	InsertPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID *string, amount int64, currency string, initialState string, scaRedirectURL *string, clientSecret *string) (PaymentIntentRow, error)
-	InsertHostedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, hostedCheckoutURL string) (PaymentIntentRow, error)
+	InsertHostedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, hostedCheckoutURL string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	// П-19: a hosted payment attempt recorded before the provider call, its
 	// page filled once known, and the attempts that never got one.
-	InsertHostedPaymentAttempt(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string) (PaymentIntentRow, error)
+	InsertHostedPaymentAttempt(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, hostedCheckoutURL string) (bool, error)
 	ListStalledHostedPaymentAttempts(ctx context.Context, provider string, createdBefore time.Time, limit int32) ([]StalledHostedPaymentAttemptRow, error)
 	// Spec 65: an embedded checkout session, its hosted fallback and the
 	// checkout a new payment page is created for.
-	InsertEmbeddedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string) (PaymentIntentRow, error)
+	InsertEmbeddedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	MarkPaymentIntentSuperseded(ctx context.Context, id uuid.UUID) (bool, error)
 	GetCheckoutPaymentContext(ctx context.Context, checkoutSessionID uuid.UUID) (CheckoutPaymentContextRow, error)
 	GetPaymentIntentByID(ctx context.Context, id uuid.UUID) (PaymentIntentRow, error)

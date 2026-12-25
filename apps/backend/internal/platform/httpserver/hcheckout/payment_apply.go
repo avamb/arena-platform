@@ -83,6 +83,8 @@ type ApplyResult struct {
 	CheckoutCompleted bool
 	// ShopOrderUpdated: a shop order of this payment was moved.
 	ShopOrderUpdated bool
+	// metric replaces the outcome label of a not-ours result; empty keeps it.
+	metric string
 }
 
 // ApplyError is a failure while applying a payment event. Status is the HTTP
@@ -317,6 +319,17 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	// not tell the caller whether the id exists at all.
 	if h.intentOutsideRoute(route, req.ProviderPaymentID, pi) {
 		return notOurs()
+	}
+	if h.startedAfterDeletion(route, pi.ID, pi.CreatedAt) {
+		return notOurs()
+	}
+	speaks, err := h.configSpeaksFor(ctx, q, route, pi.ID)
+	if err != nil {
+		h.logger.Error("webhook: reading the mode of a payment failed", slog.String("error", err.Error()))
+		return applyPlan{}, nil, applyErr(http.StatusInternalServerError, "webhook.lookup_failed", "failed to locate payment intent", webhookOutcomeError)
+	}
+	if !speaks {
+		return applyPlan{}, otherModeResult(req), nil
 	}
 
 	// Explicit rule (spec 65 §3.6): a payment_intents row created from a

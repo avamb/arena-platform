@@ -58,7 +58,11 @@ WHERE  r.state IN ('draft', 'active')
                        AND (cs.state = 'manual_review'
                             OR EXISTS (SELECT 1 FROM payment_intents pi
                                        WHERE  pi.checkout_session_id = cs.id
-                                         AND  pi.state = 'succeeded'))))
+                                         AND  pi.state = 'succeeded'
+                                         AND  NOT (cs.state IN ('abandoned', 'expired')
+                                                   AND EXISTS (SELECT 1 FROM late_payments lp
+                                                               WHERE lp.payment_intent_id = pi.id
+                                                                 AND lp.outcome <> 'reacquired'))))))
        )
   AND NOT EXISTS (
           SELECT 1 FROM checkout_sessions cs
@@ -87,7 +91,9 @@ FOR UPDATE OF r SKIP LOCKED`
 // with a payment attempt in flight or succeeded; hcheckout's
 // checkoutOwnsHold re-checks it under lock) is never a candidate, and
 // neither is a hold of the click with a checkout in manual_review or a
-// succeeded payment attempt (same guard as holdclose's Release). They are
+// succeeded payment attempt (same guard as holdclose's Release), unless
+// that payment was settled as a late payment without taking places again, of a
+// checkout that is abandoned or expired: it owns no places. They are
 // filtered before the LIMIT, so they cannot fill every batch. Must be
 // called inside a transaction (FOR UPDATE SKIP LOCKED).
 func (q *Queries) GetExpiredReservationsHoldAware(ctx context.Context, limit int32, grace time.Duration, pageClosingProviders []string, minPageLifetime time.Duration) ([]ReservationRow, error) {
