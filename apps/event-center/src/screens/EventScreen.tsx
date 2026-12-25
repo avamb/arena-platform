@@ -1,3 +1,4 @@
+import { WizardSavedNotes } from "@/components/WizardSavedNotes";
 import { EventSalesSwitch } from "@/components/EventSalesSwitch";
 import { HelpPopover } from "@/components/HelpPopover";
 import { useEffect, useState, type ReactNode } from "react";
@@ -39,6 +40,8 @@ interface SessionRef {
   tz: string | null;
   venue: string | null;
   cancelled: boolean;
+  /** A draft date: buyers do not see it, whatever the event's own status is. */
+  draft?: boolean;
   /** Spec 63, L-3: the partner box office that sells this date; absent when the platform does. */
   external?: { url: string; seller_name: string };
 }
@@ -140,6 +143,7 @@ export function EventScreen() {
           tz: s.venue_timezone,
           venue: s.venue_name,
           cancelled: s.status === "cancelled",
+          draft: s.status === "draft",
           ...partnerOf(s.id),
         }))
       : (sessions.data?.sessions ?? []).map((s) => ({
@@ -148,6 +152,7 @@ export function EventScreen() {
           tz: null,
           venue: null,
           cancelled: s.status === "cancelled",
+          draft: s.status === "draft",
           ...partnerOf(s.id),
         }));
   const sample = sampleSession(refs);
@@ -322,6 +327,12 @@ export function EventScreen() {
                       <span className="card-meta">
                         {s.venue !== null && <span>{s.venue}</span>}
                         {s.cancelled && <Badge tone="bad">{t("event.cancelled")}</Badge>}
+                        {/* In a draft event every date is a draft and the event says so itself. */}
+                        {s.draft === true && event.status === "published" && (
+                          <span data-testid="session-draft">
+                            <Badge tone="neutral">{t("event.sessionDraft")}</Badge>
+                          </span>
+                        )}
                       </span>
                     </Link>
                     {/* A partner box office sells this date: its label and link stand where the sales figures would. */}
@@ -456,6 +467,8 @@ export function EventScreen() {
           </Link>
         )}
       </p>
+
+      <WizardSavedNotes key={`${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />
 
       {!canSales && (
         <p className="notice" data-testid="no-sales-note">

@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api/http";
 import type { ImportBil24SessionResponse } from "@/lib/api/types";
 import type { EventBundle } from "@/lib/wizard/bundle";
 import { clearDraftIfSaved, newDraft, reduceDraft, saveDraft, loadDraft, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
-import { classifySaveError, createSaver, newVenueBody, saveBlockers, type VenueApi } from "@/lib/wizard/save";
+import { LEFT_DRAFT, classifySaveError, createSaver, newVenueBody, saveBlockers, type VenueApi } from "@/lib/wizard/save";
 
 const NOW = new Date("2026-10-16T10:00:00Z");
 const VENUE = { id: "v-1", name: "E2E Hall", timezone: "Europe/Madrid", capacity: 200, country: "ES" };
@@ -56,7 +56,14 @@ describe("createSaver", () => {
   it("creates once and reports the saved ids; the bundle is an unpublished arena bundle with the draft's key", async () => {
     const post = vi.fn(async (_b: EventBundle) => ok);
     const out = await createSaver(post).save(complete(), "org-1");
-    expect(out).toEqual({ kind: "saved", eventId: ok.event_id, sessionId: ok.session_id, sessionIds: [ok.session_id], created: true });
+    expect(out).toEqual({
+      kind: "saved",
+      eventId: ok.event_id,
+      sessionId: ok.session_id,
+      sessionIds: [ok.session_id],
+      created: true,
+      dates: [{ sessionId: ok.session_id, onSale: false, warnings: [] }],
+    });
     expect(post).toHaveBeenCalledTimes(1);
     const b = post.mock.calls[0][0];
     expect(b.publish).toBe(false);
@@ -152,6 +159,52 @@ describe("several dates (F-004)", () => {
       "web:org-1:draft-1:1",
       "web:org-1:draft-1:2",
     ]);
+  });
+
+  const LEFT = { code: LEFT_DRAFT, message: "left a draft" };
+
+  it("a date added after the event was published is sent without publish and is on sale", async () => {
+    const post = vi
+      .fn<(b: EventBundle) => Promise<ImportBil24SessionResponse>>()
+      .mockResolvedValueOnce(answer(1))
+      .mockRejectedValueOnce(new ApiError(0, "network.timeout", "slow"))
+      .mockResolvedValueOnce({ ...answer(1), created: false })
+      .mockResolvedValueOnce({ ...answer(2), created: true });
+    const eventStatus = vi.fn<(id: string) => Promise<string>>().mockResolvedValueOnce("draft").mockResolvedValueOnce("published");
+    const saver = createSaver({ post, eventStatus });
+    const draft = complete(...SECOND);
+    expect((await saver.save(draft, "org-1")).kind).toBe("unknown");
+    const again = await saver.save(draft, "org-1");
+    expect(eventStatus.mock.calls).toEqual([[ok.event_id], [ok.event_id]]);
+    expect(post.mock.calls.map((c) => ("publish" in c[0] ? c[0].publish : "absent"))).toEqual([false, false, false, "absent"]);
+    expect(again).toMatchObject({ kind: "saved", dates: [{ onSale: false }, { onSale: true, warnings: [] }] });
+  });
+
+  it("a date added to a draft event is sent with publish false", async () => {
+    let n = 0;
+    const post = vi.fn(async (_b: EventBundle) => ({ ...answer(++n), created: true }));
+    const out = await createSaver({ post, eventStatus: async () => "draft" }).save(complete(...SECOND), "org-1");
+    expect(post.mock.calls.map((c) => c[0].publish)).toEqual([false, false]);
+    expect(out).toMatchObject({ kind: "saved", dates: [{ onSale: false }, { onSale: false }] });
+  });
+
+  it("sends no further date when the status of the event cannot be read", async () => {
+    const post = vi.fn(async (_b: EventBundle) => answer(1));
+    const eventStatus = async (): Promise<string> => {
+      throw new ApiError(503, "dependency.database_unavailable", "down");
+    };
+    const out = await createSaver({ post, eventStatus }).save(complete(...SECOND), "org-1");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ kind: "unknown", progress: { step: "date", dateIndex: 1, savedDates: 1, eventId: ok.event_id } });
+  });
+
+  it("keeps the warnings of the answer with their date, and a date left a draft is not on sale", async () => {
+    const post = vi
+      .fn<(b: EventBundle) => Promise<ImportBil24SessionResponse>>()
+      .mockResolvedValueOnce(answer(1))
+      .mockResolvedValueOnce({ ...answer(2), created: true, warnings: [LEFT] });
+    const out = await createSaver({ post, eventStatus: async () => "published" }).save(complete(...SECOND), "org-1");
+    expect(out).toMatchObject({ kind: "saved", dates: [{ warnings: [] }, { onSale: false, warnings: [LEFT] }] });
   });
 
   it("an answer that names another event is an unknown result", async () => {

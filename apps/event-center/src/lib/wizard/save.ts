@@ -5,8 +5,12 @@
  * `dry_run`) per date, in order — exactly what the Telegram bot does.
  *
  * What the server guarantees, and this file relies on (himports/import_arena.go):
- *  - `publish: false` (always sent by `buildBundle`) makes a DRAFT event and
- *    DRAFT sessions: nothing is on sale, nothing is published into a channel;
+ *  - `publish: false` makes a DRAFT event and DRAFT sessions: nothing is on
+ *    sale, nothing is published into a channel;
+ *  - an event may be published between two attempts of one save. A date added to
+ *    a published event WITHOUT `publish` goes on sale with it, and one added
+ *    with `false` stays a draft there, so the save reads the event's status
+ *    before it adds dates (`SaveDeps.eventStatus`);
  *  - `externalRef` is the idempotency key. A repeat call with the same key
  *    EDITS the session it created (200, `created: false`) and never makes a
  *    second one, so a retry after an unknown result is safe as long as it
@@ -21,6 +25,7 @@
 import { ApiError } from "@/lib/api/http";
 import type { CreateVenueRequest, ImportBil24SessionResponse } from "@/lib/api/types";
 import { buildBundle, type EventBundle } from "@/lib/wizard/bundle";
+import type { CheckWarning } from "@/lib/wizard/validation";
 import { parseCapacity, reduceDraft, type VenueChoice, type WizardDraft } from "@/lib/wizard/draft";
 
 /** Where a failed save stopped: the venue, or the date with this index. */
@@ -34,8 +39,21 @@ export interface SaveProgress {
   eventId: string;
 }
 
+/** What became of one date of a save. */
+export interface SavedDate {
+  sessionId: string;
+  /** The date was added to a published event and is on sale. */
+  onSale: boolean;
+  /** What the server said about the date it wrote. */
+  warnings: CheckWarning[];
+}
+
+/** The date is a draft in a published event: buyers do not see it. */
+export const LEFT_DRAFT = "import.session_left_draft";
+
 export type SaveOutcome =
-  | { kind: "saved"; eventId: string; sessionId: string; sessionIds: string[]; created: boolean }
+  /** `dates` has one entry per date of the draft, in its order. */
+  | { kind: "saved"; eventId: string; sessionId: string; sessionIds: string[]; created: boolean; dates: SavedDate[] }
   /** The server looked at the request and said no (400, 409, 422): fix and send again. */
   | { kind: "rejected"; status: number; code: string; message: string; requestId?: string; progress?: SaveProgress }
   /** 401/403: the person may not write here. */
@@ -73,6 +91,8 @@ export interface VenueApi {
 export interface SaveDeps {
   post: PostBundle;
   venues?: VenueApi;
+  /** The status of an event of the organization, read from the server, never from a cache. */
+  eventStatus?: (eventId: string) => Promise<string>;
 }
 
 export interface SaveHooks {
@@ -169,7 +189,7 @@ async function ensureVenue(
 }
 
 export function createSaver(deps: PostBundle | SaveDeps): Saver {
-  const { post, venues } = typeof deps === "function" ? { post: deps, venues: undefined } : deps;
+  const { post, venues, eventStatus }: SaveDeps = typeof deps === "function" ? { post: deps } : deps;
   let current: Promise<SaveOutcome> | null = null;
   return {
     inFlight: () => current !== null,
@@ -186,11 +206,15 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
         }
         let eventId = "";
         const sessionIds: string[] = [];
+        const dates: SavedDate[] = [];
         let created = false;
+        let eventPublished = false;
         for (let i = 0; i < d.dates.length; i++) {
           const progress = (): SaveProgress => ({ step: "date", dateIndex: i, savedDates: sessionIds.length, eventId });
           try {
-            const res = await post(buildBundle(d, { orgId, eventId: eventId === "" ? undefined : eventId }, i));
+            // The first date names the event; every other date joins it as it is now.
+            if (i === 1 && eventStatus !== undefined) eventPublished = (await eventStatus(eventId)) === "published";
+            const res = await post(buildBundle(d, { orgId, eventId: eventId === "" ? undefined : eventId, eventPublished }, i));
             if (typeof res?.event_id !== "string" || typeof res?.session_id !== "string") {
               return { kind: "unknown", status: 200, code: "http.unreadable_answer", progress: progress() };
             }
@@ -199,12 +223,18 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             }
             eventId = res.event_id;
             sessionIds.push(res.session_id);
+            const warnings = Array.isArray(res.warnings) ? res.warnings.map((w) => ({ code: w.code, message: w.message })) : [];
+            dates.push({
+              sessionId: res.session_id,
+              onSale: eventPublished && res.created !== false && !warnings.some((w) => w.code === LEFT_DRAFT),
+              warnings,
+            });
             if (i === 0) created = res.created !== false;
           } catch (err) {
             return withProgress(classifySaveError(err), progress());
           }
         }
-        return { kind: "saved", eventId, sessionId: sessionIds[0], sessionIds, created };
+        return { kind: "saved", eventId, sessionId: sessionIds[0], sessionIds, created, dates };
       };
       current = run().finally(() => {
         current = null;

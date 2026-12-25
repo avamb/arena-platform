@@ -107,7 +107,11 @@ export interface EventBundle {
   venue: BundleVenue;
   /** Absent for a date a partner box office sells (`actionEvent.externalSale`): such a date owns no categories. */
   categoryList: BundleCategory[];
-  publish: boolean;
+  /**
+   * `false` keeps the event and its dates drafts. Absent for a date added to an event that is already published:
+   * the server then puts the new date on sale with the event, while `false` would leave it a draft there.
+   */
+  publish?: false;
 }
 
 export interface BuildOptions {
@@ -116,6 +120,8 @@ export interface BuildOptions {
   orgId: string;
   /** The event an earlier date of this draft created (F-004): a later date joins it. */
   eventId?: string;
+  /** That event is published already (the save reads it before it sends the date). */
+  eventPublished?: boolean;
 }
 
 /** The wire form of a day, the bot's `DisplayDate`: DD.MM.YYYY. */
@@ -274,6 +280,7 @@ export function buildBundle(draft: WizardDraft, opts: BuildOptions, index = 0): 
   };
   // The server refuses a partner date that carries categories (409 session.sold_externally): leave the key out.
   if (external) delete (bundle as Partial<EventBundle>).categoryList;
+  if (opts.eventPublished === true) delete bundle.publish;
   return bundle;
 }
 

@@ -13,9 +13,9 @@
  * removed only after the server confirmed the save.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { checkEventBundle, createEventFromBundle } from "@/lib/api/endpoints";
+import { checkEventBundle, createEventFromBundle, fetchEventStatus } from "@/lib/api/endpoints";
 import { posterApi } from "@/components/EventPoster";
 import { usePosterPicker } from "@/components/PosterPicker";
 import { useWizardPoster } from "@/components/useWizardPoster";
@@ -50,6 +50,7 @@ import {
 import { makeId } from "@/lib/wizard/ids";
 import { checkErrorKey, checkWarningKey } from "@/lib/wizard/messages";
 import { createSaver, saveBlockers, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
+import { keepSavedNotes, savedNotes } from "@/lib/wizard/savedNotes";
 import { wizardVenueApi } from "@/lib/wizard/venueApi";
 import {
   createScheduler,
@@ -165,7 +166,12 @@ function Wizard() {
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const saver = useMemo(
-    () => createSaver({ post: (bundle) => createEventFromBundle(orgId, bundle), venues: wizardVenueApi(() => localeRef.current) }),
+    () =>
+      createSaver({
+        post: (bundle) => createEventFromBundle(orgId, bundle),
+        venues: wizardVenueApi(() => localeRef.current),
+        eventStatus: (eventId) => fetchEventStatus(orgId, eventId),
+      }),
     [orgId],
   );
   const [saveView, setSaveView] = useState<SaveView>({ phase: "idle" });
@@ -356,7 +362,11 @@ function Wizard() {
             if (aliveRef.current) dispatch({ type: "venueCreated", venue });
           },
         });
-        if (out.kind === "saved") savedSession = out.sessionId;
+        if (out.kind === "saved") {
+          savedSession = out.sessionId;
+          // Shown on the page that opens next: the seat map or the event card.
+          keepSavedNotes(orgId, out.eventId, savedNotes(sent, out.dates));
+        }
         return out;
       },
       onProgress: progress,
@@ -411,7 +421,8 @@ function Wizard() {
       try {
         const index = at === undefined ? 0 : Math.max(at.dateIndex, 0);
         const eventId = at === undefined || at.eventId === "" ? undefined : at.eventId;
-        const again = (await checkEventBundle(orgId, buildBundle(sent, { orgId, eventId }, index))) as CheckAnswer;
+        const eventPublished = eventId !== undefined && (await fetchEventStatus(orgId, eventId)) === "published";
+        const again = (await checkEventBundle(orgId, buildBundle(sent, { orgId, eventId, eventPublished }, index))) as CheckAnswer;
         fields = again.errors;
       } catch {
         fields = [];
@@ -606,6 +617,21 @@ function textOfError(e: CheckError, t: (key: MessageKey) => string): string {
   return key === null ? e.message : t(key);
 }
 
+/**
+ * The event of a save that stopped half way may be published by now: its other dates then go on sale as soon as they
+ * are saved. The status is read again when the person comes back to the tab.
+ */
+export function PublishedMeanwhile({ orgId, eventId }: { orgId: string; eventId: string }) {
+  const { t } = useI18n();
+  const status = useQuery({
+    queryKey: ["events", orgId, "status", eventId],
+    queryFn: () => fetchEventStatus(orgId, eventId),
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+  });
+  return status.data === "published" ? <p data-testid="wizard-event-published">{t("wizard.create.eventPublished")}</p> : null;
+}
+
 /** F-004: what is already saved when a save with several dates stops half way. */
 function partialLine(
   progress: SaveProgress | undefined,
@@ -630,11 +656,14 @@ function SaveFailure({
   const o = view.outcome;
   const partial = partialLine(o.progress, totalDates, t);
   const venueStep = o.progress?.step === "venue";
+  const eventId = o.progress?.eventId ?? "";
+  const published = eventId !== "" ? <PublishedMeanwhile orgId={orgId} eventId={eventId} /> : null;
   if (o.kind === "unknown") {
     return (
       <div className="notice notice-bad" role="alert" data-testid="wizard-save-unknown">
         <p>{t(venueStep ? "wizard.create.unknown.venue" : "wizard.create.unknown.title")}</p>
         {partial !== null && <p data-testid="wizard-save-partial">{partial}</p>}
+        {published}
         <p>{t("wizard.create.unknown.body")}</p>
         <Link to="/o/$orgId/events" params={{ orgId }} data-testid="wizard-save-open-list">
           {t("wizard.create.openList")}
@@ -658,6 +687,7 @@ function SaveFailure({
       ) : (
         <p>{t(venueStep ? "wizard.create.rejected.venue" : "wizard.create.rejected.title")}</p>
       )}
+      {published}
       <p>{key === null ? o.message : t(key)}</p>
       {view.fields.length > 0 && (
         <ul>

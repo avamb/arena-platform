@@ -49,6 +49,13 @@ describe("mapDateErrors", () => {
     const out = mapDateErrors(d.dates[1], effectiveTickets(d.dates, 1), [err("/categoryList/0/price"), err("/actionEvent/day")], true);
     expect([...out.byKey.keys()]).toEqual(["d2.tickets", "d2.day"]);
   });
+
+  it("puts a repeated category name under that category, or under the tickets of a date that sells the same as before", () => {
+    const d = draftOf({ type: "ticketMode", key: "d1", mode: "parallel", catKey: "k" }, { type: "dateAdd", key: "d2", defaultName: "Admission" });
+    const same = err("/categoryList/1/categoryPriceName", "import.duplicate_category");
+    expect([...mapDateErrors(d.dates[0], effectiveTickets(d.dates, 0), [same]).byKey.keys()]).toEqual([`d1.c:${d.dates[0].tickets.categories[1].key}.name`]);
+    expect([...mapDateErrors(d.dates[1], effectiveTickets(d.dates, 1), [same], true).byKey.keys()]).toEqual(["d2.tickets"]);
+  });
 });
 
 describe("dateClientErrors", () => {
