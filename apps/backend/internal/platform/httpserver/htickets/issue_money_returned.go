@@ -30,10 +30,12 @@ import (
 const (
 	orderStatusCancelled = "cancelled"
 	orderStatusRefunded  = "refunded"
+	orderStatusPaid      = "paid"
+	orderStatusPartially = "partially_refunded"
 
 	// auditIssuanceVoided is written once per checkout whose issuance was
 	// given up. The row is also the marker that its places were released.
-	auditIssuanceVoided = "v1.ticket.issuance_voided"
+	auditIssuanceVoided = refunds.AuditIssuanceVoided
 )
 
 // issuanceDecision says what issuance does with the checkout.
@@ -46,11 +48,18 @@ type issuanceDecision struct {
 	alreadyVoided bool
 	// holdReason is set when the tickets are issued on review hold.
 	holdReason string
+	// reopenStatus is set when the order says refunded although its money is
+	// not back (the refund failed or was reversed after it had been accepted):
+	// the status the order gets with its tickets.
+	reopenStatus string
 }
 
 // decideIssuanceTx reads the order and the payment's accepted refunds. The
-// caller holds the payment's refund lock and the issuance lock.
-func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, payment *uuid.UUID, order *gen.OrderRow) (issuanceDecision, error) {
+// caller holds the refund lock of every payment in payments (more than one
+// only for an old checkout that does not name its payment) and the issuance
+// lock. Where arena took money, the money decides, never the order's
+// "refunded": that status may come from a refund that failed later.
+func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, payments []uuid.UUID, order *gen.OrderRow, existing []gen.TicketRow) (issuanceDecision, error) {
 	var d issuanceDecision
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_events
 		WHERE resource_type = 'checkout_session' AND resource_id = $1 AND action = $2)`,
@@ -61,24 +70,52 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 		d.voidReason = "voided_before"
 		return d, nil
 	}
-	var returned refunds.ReturnedTicketMoney
-	if payment != nil {
-		var err error
-		if returned, err = refunds.TicketMoneyReturnedTx(ctx, tx, *payment); err != nil {
+	// The payment that still pays for the tickets: of several, one that was
+	// not touched before one that lost a part.
+	var kept *refunds.ReturnedTicketMoney
+	for _, id := range payments {
+		returned, err := refunds.TicketMoneyReturnedTx(ctx, tx, id)
+		if err != nil {
 			return d, fmt.Errorf("read returned money: %w", err)
 		}
+		if !returned.AllReturned && (kept == nil || (kept.Any && !returned.Any)) {
+			kept = &returned
+		}
 	}
+	refunded := order != nil && order.Status == orderStatusRefunded
 	switch {
 	case order != nil && order.Status == orderStatusCancelled:
 		d.voidReason = "order_cancelled"
-	case returned.AllReturned:
+	case len(payments) > 0 && kept == nil:
 		d.voidReason = "money_returned"
-	case order != nil && order.Status == orderStatusRefunded && len(returned.Unallocated) == 0:
+	case len(payments) == 0 && refunded:
 		d.voidReason = "order_refunded"
-	case len(returned.Unallocated) > 0:
-		d.holdReason = returned.HoldReason()
+	case kept != nil && len(kept.Unallocated) > 0:
+		d.holdReason = kept.HoldReason() // moves the order itself
+	case refunded:
+		d.reopenStatus = orderStatusPaid
+		if kept.Any {
+			d.reopenStatus = orderStatusPartially
+		}
+		for _, t := range existing {
+			if t.Status != "active" {
+				d.reopenStatus = orderStatusPartially
+			}
+		}
 	}
 	return d, nil
+}
+
+// reopenOrderTx takes an order out of "refunded" together with the tickets it
+// gets after all. The caller holds the order row.
+func (h *Handler) reopenOrderTx(ctx context.Context, tx pgx.Tx, order *gen.OrderRow, status string) error {
+	if _, err := tx.Exec(ctx, `UPDATE orders SET status = $2, updated_at = now() WHERE id = $1 AND status = 'refunded'`,
+		order.ID, status); err != nil {
+		return fmt.Errorf("order status: %w", err)
+	}
+	h.logger.Warn("tickets: issued for an order marked refunded, its refund did not go through",
+		slog.String("order_id", order.ID.String()), slog.String("order_status", status))
+	return nil
 }
 
 // voidIssuanceTx gives the issuance up: it releases the places that have no
@@ -210,8 +247,9 @@ func releaseSoldPlacesTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, res gen
 	if err != nil {
 		return 0, fmt.Errorf("release sold places: %w", err)
 	}
-	if n := tag.RowsAffected(); n > 0 {
-		if _, err := q.RestoreSoldCapacity(ctx, res.SessionID, nil, int32(n)); err != nil { //nolint:gosec // bounded by the order's places
+	n := int32(tag.RowsAffected()) //nolint:gosec // bounded by the order's places
+	if n > 0 {
+		if _, err := q.RestoreSoldCapacity(ctx, res.SessionID, nil, n); err != nil {
 			return 0, fmt.Errorf("restore capacity: %w", err)
 		}
 		return int(n), nil
@@ -224,7 +262,8 @@ func releaseSoldPlacesTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, res gen
 		return 0, nil // the places were released before
 	}
 	// A reservation without place rows: only the ledger knows about it.
-	if _, err := q.RestoreSoldCapacity(ctx, res.SessionID, res.TierID, int32(missing)); err != nil { //nolint:gosec // bounded by the order's places
+	places := int32(missing) //nolint:gosec // bounded by the order's places
+	if _, err := q.RestoreSoldCapacity(ctx, res.SessionID, res.TierID, places); err != nil {
 		return 0, fmt.Errorf("restore capacity: %w", err)
 	}
 	return missing, nil

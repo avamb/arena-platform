@@ -47,17 +47,40 @@ func PaidByAnotherPaymentTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID)
 
 // CompletingPaymentTx returns the payment that completed the checkout: the one
 // the checkout names, else its only succeeded payment, else nil (a free or
-// complimentary order, an order paid on the seller's site).
+// complimentary order, an order paid on the seller's site, or an old checkout
+// that names none of its several payments: PaidCheckoutPaymentsTx).
 func CompletingPaymentTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID) (*uuid.UUID, error) {
-	var id *uuid.UUID
-	err := tx.QueryRow(ctx, `SELECT COALESCE(
-		(SELECT pi.id FROM checkout_sessions cs
-		  JOIN payment_intents pi ON pi.checkout_session_id = cs.id AND pi.id::text = btrim(cs.payment_intent_id)
-		  WHERE cs.id = $1),
-		(SELECT (array_agg(pi.id))[1] FROM payment_intents pi
-		  WHERE pi.checkout_session_id = $1 AND pi.state = 'succeeded' HAVING count(*) = 1))`, checkoutID).Scan(&id)
-	return id, err
+	ids, err := PaidCheckoutPaymentsTx(ctx, tx, checkoutID)
+	if err != nil || len(ids) != 1 {
+		return nil, err
+	}
+	return &ids[0], nil
 }
+
+// PaidCheckoutPaymentsTx returns the payments that may have paid the
+// checkout, in id order: the one the checkout names, else every succeeded
+// payment of it. More than one is an old row that does not say which payment
+// bought the tickets. Empty: no money was taken through arena.
+func PaidCheckoutPaymentsTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `WITH named AS (
+			SELECT pi.id FROM checkout_sessions cs
+			JOIN payment_intents pi ON pi.checkout_session_id = cs.id AND pi.id::text = btrim(cs.payment_intent_id)
+			WHERE cs.id = $1)
+		SELECT id FROM named
+		UNION ALL
+		SELECT pi.id FROM payment_intents pi
+		WHERE pi.checkout_session_id = $1 AND pi.state = 'succeeded' AND NOT EXISTS (SELECT 1 FROM named)
+		ORDER BY id`, checkoutID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// AuditIssuanceVoided is the audit action (resource_type checkout_session) of
+// an order whose tickets will never be issued because its money went back or
+// it was cancelled. Issuance writes it once and reads it as its marker.
+const AuditIssuanceVoided = "v1.ticket.issuance_voided"
 
 // ReturnedPart is one accepted refund of ticket money that names no ticket.
 type ReturnedPart struct {
@@ -70,6 +93,8 @@ type ReturnedPart struct {
 type ReturnedTicketMoney struct {
 	// AllReturned: nothing of the ticket money is left.
 	AllReturned bool
+	// Any: some of the ticket money is back.
+	Any bool
 	// Unallocated are the refunds that name no ticket and no goods.
 	Unallocated []ReturnedPart
 }
@@ -127,6 +152,7 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 		}
 		tickets += r.Amount
 	}
+	out.Any = tickets > 0 || len(out.Unallocated) > 0
 	out.AllReturned = tickets >= pay.TicketAmount() || total >= pay.Amount
 	return out, nil
 }
