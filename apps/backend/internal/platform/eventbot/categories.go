@@ -43,6 +43,8 @@ package eventbot
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -89,6 +91,10 @@ type categoryDialog struct {
 	CardID *uuid.UUID `json:"card_id,omitempty"`
 	// Pending is the price (minor units) waiting for its confirmation press.
 	Pending int64 `json:"pending,omitempty"`
+	// Sched is the price schedule as it was when the confirmation was shown
+	// (scheduleMark): the press writes the whole schedule, so a schedule that
+	// changed since is shown again and never written over.
+	Sched string `json:"sched,omitempty"`
 	// Cal is the throwaway draft the wizard's calendar runs on.
 	Cal *Draft `json:"cal,omitempty"`
 	// SmartKind and SmartNums are the smart price preset previewed on screen
@@ -165,6 +171,21 @@ func withWindowPrice(ws []openapi.TierPriceWindow, i int, amount int64) []openap
 	return out
 }
 
+// scheduleMark identifies a schedule and the window in force at now: two reads
+// with one mark would be written the same way.
+func scheduleMark(ws []openapi.TierPriceWindow, now time.Time) string {
+	var sb strings.Builder
+	for _, w := range ws {
+		fmt.Fprintf(&sb, "%d-", w.ValidFrom.UnixMicro())
+		if w.ValidTo != nil {
+			fmt.Fprintf(&sb, "%d", w.ValidTo.UnixMicro())
+		}
+		fmt.Fprintf(&sb, "=%d;", w.PriceAmount)
+	}
+	sum := sha256.Sum256([]byte(sb.String()))
+	return fmt.Sprintf("%d:%x", activeWindow(ws, now), sum[:8])
+}
+
 // parseCategoryQuantity reads a whole number of places from 1 to
 // maxCategoryQuantity.
 func parseCategoryQuantity(raw string) (int32, bool) {
@@ -176,21 +197,16 @@ func parseCategoryQuantity(raw string) (int32, bool) {
 	return int32(n), true // #nosec G115 -- bounded above by maxCategoryQuantity
 }
 
-// categoryZone is the venue's zone, UTC when unknown.
-func categoryZone(tz string) *time.Location {
-	if tz != "" {
-		if l, err := time.LoadLocation(tz); err == nil {
-			return l
-		}
-	}
-	return time.UTC
-}
-
 // windowEdge turns a calendar day into the instant a window edge falls on, in
 // the venue's zone: the first day of sale starts at its midnight, the last day
-// "inclusive" ends at the midnight after it (the wizard's own convention).
+// "inclusive" ends at the midnight after it (the wizard's own convention). An
+// unknown zone gives no edge, never one in UTC.
 func windowEdge(iso, tz string, inclusiveEnd bool) (time.Time, bool) {
-	day, err := time.ParseInLocation(isoLayout, iso, categoryZone(tz))
+	zone, ok := venueZone(tz)
+	if !ok {
+		return time.Time{}, false
+	}
+	day, err := time.ParseInLocation(isoLayout, iso, zone)
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -201,9 +217,14 @@ func windowEdge(iso, tz string, inclusiveEnd bool) (time.Time, bool) {
 }
 
 // windowEdgeLabel prints a window edge as the organizer typed it: a bare date
-// for a midnight (the last day for an end), the date and clock otherwise.
+// for a midnight (the last day for an end), the date and clock otherwise. With
+// an unknown zone it is the date and clock in UTC, marked so.
 func windowEdgeLabel(t time.Time, tz string, isEnd bool) string {
-	local := t.In(categoryZone(tz))
+	zone, ok := venueZone(tz)
+	if !ok {
+		return FormatWhen(t, tz)
+	}
+	local := t.In(zone)
 	if local.Hour() == 0 && local.Minute() == 0 && local.Second() == 0 {
 		if isEnd {
 			local = local.AddDate(0, 0, -1)
@@ -485,7 +506,7 @@ func (b *Bot) categoryRenderList(ctx context.Context, chatID int64, editMsgID *i
 	for _, t := range pageItems {
 		st.IDs = append(st.IDs, t.Id)
 	}
-	st.CardID, st.Cal, st.Pending = nil, nil, 0
+	st.CardID, st.Cal, st.Pending, st.Sched = nil, nil, 0, ""
 	if editMsgID != nil {
 		st.MsgID = *editMsgID
 	}
@@ -626,7 +647,7 @@ func (b *Bot) categoryCardText(loc string, st categoryDialog, t openapi.TicketTi
 
 func (b *Bot) categoryRenderCard(ctx context.Context, chatID int64, editMsgID *int, id *Identity, st categoryDialog, t openapi.TicketTierItem, all []openapi.TicketTierItem, note string) {
 	loc := id.Locale()
-	st.CardID, st.Cal, st.Pending = &t.Id, nil, 0
+	st.CardID, st.Cal, st.Pending, st.Sched = &t.Id, nil, 0, ""
 	if editMsgID != nil {
 		st.MsgID = *editMsgID
 	}
@@ -785,6 +806,8 @@ func (b *Bot) categoryFail(ctx context.Context, chatID int64, msgID *int, id *Id
 
 // categoryApplyPrice writes the new price: the active scheduled window when
 // the category follows a schedule that covers now, the base price otherwise.
+// The schedule is written whole, so it is read again first: one that is not the
+// one the confirmation was shown for is not written over.
 func (b *Bot) categoryApplyPrice(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st categoryDialog, t openapi.TicketTierItem, tiers []openapi.TicketTierItem, amount int64) {
 	loc := id.Locale()
 	sched, err := b.arena.TierScheduleOf(ctx, jwt, st.OrgID, st.EventID, st.SessionID, t.Id)
@@ -792,8 +815,13 @@ func (b *Bot) categoryApplyPrice(ctx context.Context, chatID int64, msgID *int, 
 		b.ecError(ctx, chatID, msgID, id, err, "events:1")
 		return
 	}
+	now := time.Now()
+	if scheduleMark(sched.Windows, now) != st.Sched {
+		b.categoryShowCard(ctx, chatID, msgID, id, jwt, st, t.Id, b.texts.T(loc, "bot.cat.price_stale", nil)+"\n\n")
+		return
+	}
 	doneKey := "bot.cat.price_saved"
-	if i := activeWindow(sched.Windows, time.Now()); i >= 0 {
+	if i := activeWindow(sched.Windows, now); i >= 0 {
 		err = b.arena.PutTierSchedule(ctx, jwt, st.OrgID, st.EventID, st.SessionID, t.Id, withWindowPrice(sched.Windows, i, amount))
 		doneKey = "bot.cat.price_saved_window"
 	} else {
@@ -825,6 +853,13 @@ func (b *Bot) categoryWindowPress(ctx context.Context, chatID int64, msgID *int,
 		}))
 	case "ws", "we":
 		st.CardID = &t.Id
+		if _, ok := venueZone(st.Tz); !ok {
+			st.Tz = b.readVenueZone(ctx, jwt, st.OrgID, st.SessionID)
+			if _, ok := venueZone(st.Tz); !ok {
+				b.categoryNoZone(ctx, chatID, msgID, id, st, t, kind)
+				return
+			}
+		}
 		st.Cal = &Draft{Version: draftSchemaVersion, Step: stSDate, Sessions: []DraftSession{{Timezone: st.Tz}}}
 		next := catStepWStart
 		if kind == "we" {
@@ -839,6 +874,19 @@ func (b *Bot) categoryWindowPress(ctx context.Context, chatID int64, msgID *int,
 		}
 		b.categoryApplyWindow(ctx, chatID, msgID, id, jwt, st, t, tiers, step, "")
 	}
+}
+
+// categoryNoZone refuses a sale-window date while the venue's zone is unknown.
+// kind is the press that asks the question again ("ws", "we") and reads the
+// zone anew.
+func (b *Bot) categoryNoZone(ctx context.Context, chatID int64, msgID *int, id *Identity, st categoryDialog, t openapi.TicketTierItem, kind string) {
+	loc := id.Locale()
+	st.Cal = nil
+	b.saveCategoryState(ctx, id.Link.TelegramUserID, st, catStepWindow)
+	b.reply(ctx, chatID, msgID, b.texts.T(loc, "bot.ses.no_zone", nil), ctKeyboard([][]Button{
+		{b.ctBtn(loc, "bot.ses.no_zone_btn", kind+":"+t.Id.String(), nil)},
+		b.ctCardBack(loc, t.Id),
+	}))
 }
 
 // categoryShowCalendar draws the date question of one window edge.
@@ -905,12 +953,16 @@ func (b *Bot) categoryDateInput(ctx context.Context, chatID int64, msgID *int, i
 // categoryApplyWindow saves one edge of the window (iso "" removes it).
 func (b *Bot) categoryApplyWindow(ctx context.Context, chatID int64, msgID *int, id *Identity, jwt string, st categoryDialog, t openapi.TicketTierItem, tiers []openapi.TicketTierItem, step, iso string) {
 	loc := id.Locale()
-	key := "sale_window_start"
+	key, press := "sale_window_start", "ws"
 	if step == catStepWEnd {
-		key = "sale_window_end"
+		key, press = "sale_window_end", "we"
 	}
 	var value any
 	if iso != "" {
+		if _, ok := venueZone(st.Tz); !ok {
+			b.categoryNoZone(ctx, chatID, msgID, id, st, t, press)
+			return
+		}
 		edge, ok := windowEdge(iso, st.Tz, step == catStepWEnd)
 		if !ok {
 			b.categoryShowCalendar(ctx, chatID, msgID, id, st, t, step, b.texts.T(loc, "bot.wz.err_date", nil)+"\n\n")
@@ -1002,7 +1054,12 @@ func (b *Bot) categoryText(ctx context.Context, chatID int64, from *models.User,
 			}), back)
 			return true
 		}
-		st.Pending = amount
+		sched, err := b.arena.TierScheduleOf(ctx, jwt, st.OrgID, st.EventID, st.SessionID, t.Id)
+		if err != nil {
+			b.ecError(ctx, chatID, edit, id, err, "events:1")
+			return true
+		}
+		st.Pending, st.Sched = amount, scheduleMark(sched.Windows, time.Now())
 		b.saveCategoryState(ctx, from.ID, st, catStepPriceOK)
 		confirm := b.texts.T(loc, "bot.cat.price_confirm", map[string]any{
 			"Name": Esc(t.Name), "Old": Esc(FormatMoney(categoryPriceNow(t), t.Currency, loc)), "New": Esc(FormatMoney(amount, t.Currency, loc)),

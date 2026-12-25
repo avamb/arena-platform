@@ -72,9 +72,11 @@ var dialogOwners = map[string]dialogOwner{
 	resendDialogKind:  {owns: dataHasPrefix("or:r:"), leave: (*Bot).leaveResend},
 	// "Replace tickets" (spec 63): a bare "or:x" is the orders list's "clear
 	// the search" and ends it like any other press.
-	reissueDialogKind:       {owns: dataHasPrefix("or:x:"), leave: (*Bot).leaveReissue},
-	evsDialogKind:           {owns: prefixIs("ec"), leave: (*Bot).leaveEvStatus},
-	inviteDialogKind:        {owns: prefixIs("iv"), leave: (*Bot).leaveInvite},
+	reissueDialogKind: {owns: dataHasPrefix("or:x:"), leave: (*Bot).leaveReissue},
+	evsDialogKind:     {owns: prefixIs("ec"), leave: (*Bot).leaveEvStatus},
+	inviteDialogKind:  {owns: prefixIs("iv"), leave: (*Bot).leaveInvite},
+	// A started operation is parked, never dropped (invite_run.go).
+	inviteRunDialogKind:     {owns: inviteRunOwns, leave: (*Bot).parkInviteRun},
 	promoDialogKind:         {owns: prefixIs("pm"), leave: (*Bot).leavePromo},
 	promoterDialogKind:      {owns: prefixIs("pr"), leave: (*Bot).leavePromoter},
 	referralDialogKind:      {owns: prefixIs("rf"), leave: (*Bot).leaveReferral},
@@ -109,6 +111,7 @@ var dialogTexts = map[string]dialogTextHandler{
 	reissueDialogKind:       (*Bot).reissueText,
 	evsDialogKind:           (*Bot).evStatusText,
 	inviteDialogKind:        (*Bot).inviteText,
+	inviteRunDialogKind:     (*Bot).inviteRunText,
 	promoDialogKind:         (*Bot).promoText,
 	promoterDialogKind:      (*Bot).promoterText,
 	referralDialogKind:      (*Bot).referralText,
@@ -170,7 +173,7 @@ func (b *Bot) narrowOrderCancel(ctx context.Context, tg int64, data string) {
 // dialogOwnerOrder is the fixed order dialogs are ended in (a map has none).
 var dialogOwnerOrder = []string{
 	eventsDialogKind, ordersDialogKind, shopDialogKind, shopRefundDialogKind, refundDialogKind, scanExcDialogKind,
-	resendDialogKind, reissueDialogKind, evsDialogKind, inviteDialogKind, promoDialogKind,
+	resendDialogKind, reissueDialogKind, evsDialogKind, inviteDialogKind, inviteRunDialogKind, promoDialogKind,
 	promoterDialogKind, referralDialogKind, categoryDialogKind, seatLayoutDialogKind, seatCloseDialogKind, orgDataDialogKind, sesDialogKind,
 	materialsDialogKind, teamDialogKind, salesLinkDialogKind, salesLinkListDialogKind, tfDialogKind,
 	trDialogKind, disputeDialogKind, planIntakeDialogKind, scannerPassDialogKind,
