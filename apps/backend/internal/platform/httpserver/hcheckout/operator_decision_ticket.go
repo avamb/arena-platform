@@ -32,6 +32,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // ReviewConflictError refuses a decision about a ticket payment. Nothing was
@@ -263,8 +264,7 @@ func (h *Handler) issueReviewedTicketsTx(ctx context.Context, tx pgx.Tx, t ticke
 	q := gen.New(tx)
 	ord := t.ord
 	if ord != nil && ord.Status == ordering.StatusManualReview {
-		var err error
-		err = savepoint(ctx, tx, func(sp pgx.Tx) error {
+		err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 			moved, uerr := gen.New(sp).UpdateOrderStatus(ctx, ord.ID, pi.OrgID, ordering.StatusPendingPayment, nil, nil)
 			ord = &moved
 			return uerr
@@ -355,8 +355,8 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 	}
 	q := gen.New(tx)
 	if t.ord != nil {
-		status := t.ord.Status
-		if status == ordering.StatusManualReview {
+		switch t.ord.Status {
+		case ordering.StatusManualReview:
 			// ordering.Cancel closes a pending order only. Straight to
 			// cancelled, through no pending state that the one-open-order
 			// index could refuse.
@@ -368,7 +368,7 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 			if _, err := q.InsertOrderEvent(ctx, t.ord.ID, ordering.EventCancelled, ordering.ActorSystem, payload); err != nil {
 				return fmt.Errorf("record the order's cancellation: %w", err)
 			}
-		} else if status == ordering.StatusPendingPayment {
+		case ordering.StatusPendingPayment:
 			if _, err := ordering.Cancel(ctx, q, ordering.CancelInput{
 				OrderID: t.ord.ID, OrgID: t.ord.OrgID, Actor: ordering.ActorSystem, Reason: reason,
 			}); err != nil {
@@ -392,7 +392,9 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 			}
 		}
 	}
-	return nil
+	// A cart with goods never gets here; the rule holds for every checkout
+	// that ends without a purchase.
+	return shop.CloseLinkedShopOrderTx(ctx, q, t.cs.ID, shop.StatusCancelled)
 }
 
 // refundReview says whether a refund of pi is the way out of a review, and

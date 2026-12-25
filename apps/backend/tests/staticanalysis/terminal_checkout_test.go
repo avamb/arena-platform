@@ -207,6 +207,7 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.ConvertReservationInTx": "конвертация в билеты",
 	"hcheckout.applyPlanTx":            "подтверждение платежа",
 	"hcheckout.reholdForLatePaymentTx": "завершение по принятому платежу",
+	"hcheckout.issueReviewedTicketsTx": "подтверждение платежа, корзина без товаров",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",
 	"hcheckout.releaseHoldTx":          "низкоуровневая запись, места вызова проверяются",
