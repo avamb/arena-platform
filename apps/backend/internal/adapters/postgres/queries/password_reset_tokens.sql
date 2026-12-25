@@ -22,3 +22,9 @@ UPDATE password_reset_tokens
 SET used_at = now()
 WHERE token = $1 AND used_at IS NULL AND expires_at > now()
 RETURNING user_id;
+
+-- name: InvalidateUserPasswordResetTokens :exec
+-- Closes every password-reset token of the user that is still unused.
+UPDATE password_reset_tokens
+SET used_at = now()
+WHERE user_id = $1 AND used_at IS NULL;

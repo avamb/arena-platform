@@ -22,8 +22,9 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
 	InsertEmailVerificationToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
 	GetEmailVerificationToken(ctx context.Context, token string) (GetEmailVerificationTokenRow, error)
-	MarkEmailVerified(ctx context.Context, id uuid.UUID) (MarkEmailVerifiedRow, error)
-	MarkVerificationTokenUsed(ctx context.Context, token string) error
+	ConsumeEmailVerificationToken(ctx context.Context, token string) (uuid.UUID, error)
+	InvalidateUserVerificationTokens(ctx context.Context, userID uuid.UUID) error
+	LockUserEmailState(ctx context.Context, id uuid.UUID) (*time.Time, error)
 
 	// Refresh tokens — login session management (feature #115)
 	InsertRefreshToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
@@ -37,6 +38,7 @@ type Querier interface {
 	InsertPasswordResetToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
 	GetPasswordResetToken(ctx context.Context, token string) (GetPasswordResetTokenRow, error)
 	ConsumePasswordResetToken(ctx context.Context, token string) (uuid.UUID, error)
+	InvalidateUserPasswordResetTokens(ctx context.Context, userID uuid.UUID) error
 
 	// UpdateUserPassword — used by password reset confirm (feature #116)
 	UpdateUserPassword(ctx context.Context, id uuid.UUID, passwordHash string) error
