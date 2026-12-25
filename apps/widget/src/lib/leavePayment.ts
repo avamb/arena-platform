@@ -2,7 +2,8 @@
  * Leaving an unpaid order (the payment screen's "Back", the not-paid-yet
  * view's "Cancel and choose seats"). The cancel route is safe for an order
  * that was paid after all (it answers "paid" and cancels nothing) and refuses
- * with 409 while a payment is in progress.
+ * with 409 while a payment is in progress or while the payment provider cannot
+ * say whether the order was paid.
  */
 import { ApiError, postCheckoutCancel, type CheckoutCancelResponse } from '../api.js';
 
@@ -19,9 +20,11 @@ type CancelFn = (
  *    never the picker;
  *  - `in_progress`: 409, the payment page is still open (a Stripe hosted page
  *    always answers so until it expires): keep the token and stay;
+ *  - `checking`: 409 with the reason `provider_unreachable`, the order may be
+ *    paid and nobody could say so: keep the token, stay, start no new order;
  *  - `error`: nothing is known: keep the token and stay.
  */
-export type CancelAnswer = 'cancelled' | 'status' | 'in_progress' | 'error';
+export type CancelAnswer = 'cancelled' | 'status' | 'in_progress' | 'checking' | 'error';
 
 export async function cancelUnpaidOrder(
   checkoutToken: string,
@@ -34,7 +37,9 @@ export async function cancelUnpaidOrder(
     if (res?.status === 'cancelled') return 'cancelled';
     return 'status';
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) return 'in_progress';
+    if (err instanceof ApiError && err.status === 409) {
+      return err.details['reason'] === 'provider_unreachable' ? 'checking' : 'in_progress';
+    }
     return 'error';
   }
 }
@@ -46,7 +51,7 @@ export interface LeavePaymentHandlers {
   /** Paid or otherwise settled: show its status. */
   status(): void;
   /** 409 or a failure: the order and its token stay, the screen says why. */
-  stay(answer: 'in_progress' | 'error'): void;
+  stay(answer: 'in_progress' | 'checking' | 'error'): void;
 }
 
 /**

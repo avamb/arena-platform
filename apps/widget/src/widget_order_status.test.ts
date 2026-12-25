@@ -127,7 +127,9 @@ describe('pending order that is not paid yet', () => {
 
   it('a cancel goes back to the picker only on "cancelled", from the unpaid view and from the payment screen', () => {
     expect(widgetSource).toMatch(/function leaveUnpaidOrder[\s\S]*?cancelUnpaidOrder\(leaving, resolvedApiBase, hold !== null\)/);
-    expect(widgetSource).toContain("answer === 'in_progress' ? t.unpaid_payment_open");
+    expect(widgetSource).toContain('orderActionError = cancelRefusedText(answer);');
+    expect(widgetSource).toContain("if (answer === 'in_progress') return t.unpaid_payment_open;");
+    expect(widgetSource).toContain('return `${s.status_checking} ${s.try_later}`;');
     // The payment screen's Back: one strict path, with and without a hold.
     const cart = widgetSource.slice(widgetSource.indexOf('function backToCart'), widgetSource.indexOf('function leavePayment'));
     expect(cart).toContain('leavePayment(leaving, !!holdView.holdToken, backToPicker)');
@@ -135,7 +137,7 @@ describe('pending order that is not paid yet', () => {
     const leave = widgetSource.slice(widgetSource.indexOf('function leavePayment'), widgetSource.indexOf('function restartPayment'));
     expect(leave).toContain('leavePaymentScreen(leaving, resolvedApiBase, keepHold, () => checkoutToken === leaving');
     expect(leave).toMatch(/status: \(\) => \{[\s\S]*?void finishPayment\(\)/);
-    expect(leave).toContain("paymentBackError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic");
+    expect(leave).toContain('paymentBackError = cancelRefusedText(answer);');
     expect(widgetSource).toContain('data-testid="payment-back-error"');
     // Back to the contacts with a hold: the token is dropped only after "cancelled".
     const contacts = widgetSource.slice(

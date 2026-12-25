@@ -392,8 +392,9 @@ export async function postCheckoutPaymentInfo(checkoutToken: string, apiBase = '
  * @returns The order's status after the call (`cancelled`, `paid`, `expired`,
  *          `needs_help`, `refunded`) and whether it is cancelled; null when the
  *          answer has no readable body.
- * @throws ApiError. 409 `checkout.payment_in_progress`: Stripe refused, the
- *         money is going through.
+ * @throws ApiError. 409 `checkout.payment_in_progress`: the money is going
+ *         through; with `details.reason` `provider_unreachable` nobody could say
+ *         whether the order was paid, and nothing was cancelled.
  */
 export async function postCheckoutCancel(
   checkoutToken: string,
