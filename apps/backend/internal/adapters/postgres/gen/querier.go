@@ -373,7 +373,7 @@ type Querier interface {
 	UpdateRefundState(ctx context.Context, id uuid.UUID, newState string, providerRefundID *string, failureReason *string) (RefundRow, error)
 	InsertRefundEvent(ctx context.Context, refundID uuid.UUID, providerRefundID string, eventType string, eventPayload []byte, resultingState *string) (RefundEventRow, error)
 	GetRefundEvent(ctx context.Context, providerRefundID string, eventType string) (RefundEventRow, error)
-	CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID) ([]TicketRow, error)
+	CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID, keep ...uuid.UUID) ([]TicketRow, error)
 	// SumNonFailedRefundsByIntent aggregates committed refund amounts for over-refund protection (feature #361).
 	SumNonFailedRefundsByIntent(ctx context.Context, paymentIntentID uuid.UUID) (int64, error)
 

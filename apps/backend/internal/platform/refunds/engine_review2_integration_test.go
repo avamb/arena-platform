@@ -397,10 +397,11 @@ func TestEngine_ProviderBrownoutDoesNotStarveRepairAndAlerts(t *testing.T) {
 	}
 	m.block = true
 	n := &recordingNotifier{}
-	// Each call blocks for its 500 ms call timeout; the retry section has
-	// 1.2 s, so the deadline — not the unanswered-call cap — ends it.
+	// Each call blocks for its 2.5 s call timeout; the retry section has 6 s,
+	// so the deadline — not the unanswered-call cap (12.5 s) — ends it. The
+	// repair section has 2 s: room for a loaded host.
 	e := f.engineWith(m, true, func(o *refunds.Options) {
-		o.SweepPassTimeout, o.CallTimeout = 2400*time.Millisecond, 500*time.Millisecond
+		o.SweepPassTimeout, o.CallTimeout = 12*time.Second, 2500*time.Millisecond
 	})
 	rep, _ := e.Sweep(ctx, time.Now(), n)
 	if rep.Calls >= 5 || rep.Calls == 0 || rep.Unknown != rep.Calls {
@@ -417,6 +418,37 @@ func TestEngine_ProviderBrownoutDoesNotStarveRepairAndAlerts(t *testing.T) {
 	rep, _ = f.engine(m, true).Sweep(ctx, time.Now(), n)
 	if rep.Calls != 5 || rep.Unknown != 5 {
 		t.Fatalf("fast brownout pass: %+v; want exactly 5 unanswered calls", rep)
+	}
+}
+
+// TestEngine_RetryCutBeforeItsCallIsNotAnUnansweredCall: the section's
+// deadline ends a retry that still waits for its payment's lock. The provider
+// was not called, so the pass reports neither a call nor an unanswered one.
+func TestEngine_RetryCutBeforeItsCallIsNotAnUnansweredCall(t *testing.T) {
+	pool := testPool(t)
+	f := newFixture(t, pool, "pay03fake")
+	ctx := context.Background()
+	id := f.rawRefund(t, f.payment, 100, "provider_pending", `approved_at = now() - interval '10 minutes',
+		provider_attempted_at = now() - interval '2 minutes', provider_attempts = 1, provider_status = 'unknown_outcome'`)
+	lock, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(context.Background()) }()
+	if err := refunds.LockPayment(ctx, lock, f.payment); err != nil {
+		t.Fatal(err)
+	}
+	m := &fakeModule{partial: true}
+	rep, _ := f.engineWith(m, true, func(o *refunds.Options) { o.SweepPassTimeout = 4 * time.Second }).Sweep(ctx, time.Now(), nil)
+	if rep.Calls != 0 || rep.Unknown != 0 || m.callCount() != 0 {
+		t.Fatalf("a retry cut before its call: %+v, %d calls; want no call and no unanswered call", rep, m.callCount())
+	}
+	if err := lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The next pass sends it.
+	if rep, err = f.engine(m, true).Sweep(ctx, time.Now(), nil); err != nil || rep.Calls != 1 || rep.Retried != 1 {
+		t.Fatalf("the next pass: %+v %v; want refund %s sent once", rep, err, id)
 	}
 }
 

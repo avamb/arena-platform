@@ -62,10 +62,14 @@ type DashboardRefund struct {
 
 // failure_code of a dashboard refund row: why an operator is alerted.
 const (
-	DashboardPartial      = "dashboard_partial"
-	DashboardCapped       = "dashboard_capped"
-	DashboardOverPayment  = "dashboard_over_payment"
-	DashboardLegacyParked = "dashboard_with_parked_legacy_refund"
+	DashboardPartial = "dashboard_partial"
+	DashboardCapped  = "dashboard_capped"
+	// DashboardGoodsReturned: nothing is left of the payment of a cart with
+	// goods, but no refund names the goods; their order stays open and
+	// shop.refundHold keeps them on the shelf.
+	DashboardGoodsReturned = "dashboard_goods_returned"
+	DashboardOverPayment   = "dashboard_over_payment"
+	DashboardLegacyParked  = "dashboard_with_parked_legacy_refund"
 )
 
 // legacyParkedSQL selects refunds parked by migration 0138 before the refund
@@ -244,16 +248,23 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 		return out, nil
 	}
 	err = e.inTx(ctx, func(tx pgx.Tx) error {
-		pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents pi
+		var payID uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT pi.id FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`
-			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)))
+			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)).Scan(&payID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // not a payment of this organization
 		}
 		if err != nil {
 			return err
 		}
-		if err := LockPayment(ctx, tx, pay.ID); err != nil {
+		if err := LockPaymentGroupTx(ctx, tx, payID); err != nil {
+			return err
+		}
+		// Read under the lock: a refund of another payment of the checkout may
+		// have changed which one pays for the tickets.
+		pay, err := getPayment(ctx, tx, payID)
+		if err != nil {
 			return err
 		}
 		out.Found, out.Payment = true, pay
@@ -299,8 +310,10 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 				return nil
 			}
 		}
+		// A payment that did not complete the checkout bought nothing of the
+		// order: its refund names no order and asks nobody to attribute it.
 		var orderID *uuid.UUID
-		if pay.CheckoutSessionID != nil {
+		if pay.CheckoutSessionID != nil && !pay.PaidByAnother {
 			if err := tx.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1 AND org_id = $2`,
 				*pay.CheckoutSessionID, orgID).Scan(&orderID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -417,13 +430,28 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			}
 			out.Full = total >= pay.TicketAmount()
 		}
+		// goodsOpen: the ticket money is back, and with it money of goods that
+		// no refund names; the shop order did not follow.
+		goodsOpen := false
+		if !pay.PaidByAnother && pay.CheckoutSessionID != nil && shopOrderID == nil {
+			money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			all := money.AllReturned && money.ByUnnamed
+			goodsOpen = shared && all && !out.Full
+			// Of several payments another one may still pay a part of the tickets.
+			out.Full = all || (out.Full && !several)
+		}
 		code := ""
 		switch {
 		case len(legacy) > 0:
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
-		case !out.Full && shopOrderID == nil:
+		case goodsOpen:
+			code = DashboardGoodsReturned
+		case !out.Full && shopOrderID == nil && !pay.PaidByAnother:
 			code = DashboardPartial
 		}
 		if code != "" {
