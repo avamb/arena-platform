@@ -398,9 +398,10 @@ func (b *Bot) askBeforeOpening(ctx context.Context, chatID int64, msgID *int, fr
 	if err != nil {
 		return false, err
 	}
-	stop, closed, found := b.settleBefore(ctx, chatID, msgID, from, ws, d)
-	if stop {
-		return true, nil
+	closed, found := b.settleBefore(ctx, chatID, from, ws, d)
+	left := b.wizard.unknownLeft(ws.Locale, d)
+	if force && left != "" && !closed && !found {
+		b.send(ctx, chatID, left, nil)
 	}
 	// force is the answer to this question; what was found since is news.
 	if d == nil || closed || !d.holdsWork() || (force && !found) {
@@ -420,7 +421,7 @@ func (b *Bot) askBeforeOpening(ctx context.Context, chatID int64, msgID *int, fr
 		verb = "copy"
 	}
 	loc := ws.Locale
-	b.reply(ctx, chatID, msgID, b.texts.T(loc, key, map[string]any{"Name": Esc(d.Event.Name)}),
+	b.reply(ctx, chatID, msgID, joinNotes(left, b.texts.T(loc, key, map[string]any{"Name": Esc(d.Event.Name)})),
 		&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{
 			{{Text: b.texts.T(loc, "bot.wz.resume_btn", nil), CallbackData: "wz:resume"}},
 			{{Text: b.texts.T(loc, "bot.wz.open_drop_btn", nil), CallbackData: fmt.Sprintf("wz:%s!:%s", verb, eventID)}},

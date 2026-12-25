@@ -199,7 +199,7 @@ func TestLostAnswer_TheSameBundleIsSentAgain(t *testing.T) {
 func TestLostAnswer_WhatClearsTheMark(t *testing.T) {
 	for status, unknown := range map[int]bool{400: false, 409: false, 422: false, 429: false, 408: true, 500: true, 502: true, 504: true} {
 		r, site := newEvent(t)
-		site.failDay = map[string]error{"15.12.2026": &APIError{Status: status}}
+		site.failDay = map[string]error{"15.12.2026": &APIError{Status: status, Code: "import.refused"}}
 		out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
 		if out.Unknown != unknown || (r.d.Saved.Pending != nil) != unknown {
 			t.Errorf("%d: unknown %v, mark %v", status, out.Unknown, r.d.Saved.Pending != nil)

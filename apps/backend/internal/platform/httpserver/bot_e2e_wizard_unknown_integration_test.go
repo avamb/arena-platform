@@ -262,3 +262,159 @@ func TestBotE2E_WizardUnknown_RepeatAsNew(t *testing.T) {
 	w.wantCounts("after the copy", 2, 2, 2)
 	w.untouched("at the end")
 }
+
+// draftName is the name in the stored draft, "-" when there is no draft.
+func (w *newEventWorld) draftName() string {
+	w.t.Helper()
+	var name string
+	w.row(`SELECT coalesce((SELECT coalesce(state->'event'->>'name', '') FROM bot_drafts WHERE telegram_user_id = $1), '-')`, []any{w.user}, &name)
+	return name
+}
+
+// draftIs waits for the draft to be the one called name and answers its name.
+func (w *newEventWorld) draftIs(name string) (got string) {
+	w.t.Helper()
+	for i := 0; i < 50; i++ {
+		if got = w.draftName(); got == name {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return got
+}
+
+// deleteEvent deletes an event the way the event center does.
+func (w *newEventWorld) deleteEvent(ev uuid.UUID) {
+	w.t.Helper()
+	req, _ := http.NewRequest(http.MethodDelete, w.base+"/v1/organizations/"+w.org.String()+"/events/"+ev.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+w.jwt)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(res.Body)
+		w.t.Fatalf("delete: %d %s", res.StatusCode, body)
+	}
+}
+
+// exits are the ways out of a draft, and the draft that is there afterwards.
+var exits = []struct {
+	name  string
+	leave func(w *newEventWorld, other uuid.UUID)
+	draft string
+}{
+	{"delete the draft", func(w *newEventWorld, _ uuid.UUID) { w.try("wz:cancel"); w.try("wz:cancel:drop") }, "-"},
+	{"start over", func(w *newEventWorld, _ uuid.UUID) { w.open("wz:new", ""); w.try("wz:restart") }, ""},
+	{"edit another event", func(w *newEventWorld, other uuid.UUID) {
+		w.open("wz:edit:"+other.String(), "")
+		w.try("wz:edit!:" + other.String())
+	}, "Other"},
+	{"repeat another event", func(w *newEventWorld, other uuid.UUID) {
+		w.open("wz:copy:"+other.String(), "")
+		w.try("wz:copy!:" + other.String())
+	}, "Other"},
+}
+
+// lostDraft is another event, and a draft of a new one whose only save got no
+// answer.
+func (w *newEventWorld) lostDraft() (other uuid.UUID) {
+	w.t.Helper()
+	other, _ = w.event("Other", "15.12.2099", "18:00", "", []bil24compat.ImportSessionCategory{keepCat("Entry", 20, 40)})
+	w.open("wz:new", "")
+	w.head("Autumn")
+	w.date("16.12.2099", "2099-12-16", true)
+	w.rest("50")
+	w.lose.Store(true)
+	w.press("wz:publish", "")
+	w.settled()
+	w.wantCounts("after the lost answer", 2, 2, 2)
+	return other
+}
+
+func (w *newEventWorld) live(name string) (id uuid.UUID, n int) {
+	w.t.Helper()
+	w.row(`SELECT coalesce((array_agg(id))[1], '00000000-0000-0000-0000-000000000000'), count(*) FROM events WHERE org_id = $1 AND name = $2 AND deleted_at IS NULL`, []any{w.org, name}, &id, &n)
+	return id, n
+}
+
+// The event of a save without an answer was deleted: every way out works, and
+// the draft can be saved again as a new event.
+func TestBotE2E_WizardUnknown_TheEventIsDeleted(t *testing.T) {
+	for i, exit := range exits {
+		t.Run(exit.name, func(t *testing.T) {
+			w := newNewEventWorld(t, int64(93300+i))
+			other := w.lostDraft()
+			ev, _ := w.live("Autumn")
+			w.deleteEvent(ev)
+			w.lose.Store(false)
+			exit.leave(w, other)
+			if got := w.draftIs(exit.draft); got != exit.draft {
+				t.Fatalf("the draft is %q, want %q", got, exit.draft)
+			}
+			if _, n := w.live("Autumn"); n != 0 {
+				t.Errorf("leaving the draft made %d events", n)
+			}
+		})
+	}
+	t.Run("save again", func(t *testing.T) {
+		w := newNewEventWorld(t, 93310)
+		w.lostDraft()
+		ev, _ := w.live("Autumn")
+		w.deleteEvent(ev)
+		w.lose.Store(false)
+		w.try("wz:retry")
+		w.settled()
+		if _, n := w.live("Autumn"); n != 0 {
+			t.Fatalf("%d events were made before the person was told", n)
+		}
+		w.try("wz:publish")
+		w.settled()
+		if again, n := w.live("Autumn"); n != 1 || again == ev {
+			t.Fatalf("%d events after the second save", n)
+		}
+		if got := w.draftName(); got != "-" {
+			t.Errorf("the draft %q is still there", got)
+		}
+	})
+}
+
+// The import answers nothing but 500: what is on the site cannot be found
+// out, and still nobody is held in the draft.
+func TestBotE2E_WizardUnknown_TheImportIsDown(t *testing.T) {
+	for i, exit := range exits {
+		t.Run(exit.name, func(t *testing.T) {
+			w := newNewEventWorld(t, int64(93320+i))
+			other := w.lostDraft()
+			asked, sent := 0, 0
+			f := answerFunc(func(_ http.Handler, rw http.ResponseWriter, r *http.Request) bool {
+				if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/imports/event-bundle") {
+					return false
+				}
+				asked++
+				if isRealImport(r) {
+					sent++
+				}
+				rw.WriteHeader(http.StatusInternalServerError)
+				return true
+			})
+			w.answer.Store(&f)
+			m := w.tg.mark()
+			exit.leave(w, other)
+			if got := w.draftIs(exit.draft); got != exit.draft {
+				t.Fatalf("the draft is %q, want %q", got, exit.draft)
+			}
+			w.tg.mu.Lock()
+			said := strings.Join(w.tg.sent[m:], "\n")
+			w.tg.mu.Unlock()
+			if asked == 0 || sent != 0 {
+				t.Errorf("leaving asked %d times and sent %d dates", asked, sent)
+			}
+			if !strings.Contains(said, "мог остаться на сайте") || strings.Contains(said, "Ничего не сохранено") {
+				t.Errorf("what the person reads:\n%s", said)
+			}
+			w.wantCounts("at the end", 2, 2, 2)
+		})
+	}
+}

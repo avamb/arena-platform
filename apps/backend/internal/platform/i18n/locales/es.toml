@@ -485,6 +485,12 @@ other = "El evento está publicado, así que los compradores verán las fechas n
 ["bot.wz.published_meanwhile"]
 other = "Mientras tanto alguien publicó el evento. Los compradores verán esta fecha en cuanto la guardes. Si es lo que quieres, pulsa «Reintentar»."
 
+["bot.wz.unknown_left"]
+other = "No sé si la fecha {{.When}} se ha guardado: la web no ha respondido. Puede que esté en la web. Compruébalo en «📅 Mis eventos»."
+
+["bot.wz.unknown_left_event"]
+other = "No sé qué parte de «{{.Name}}» está ya en la web: no ha respondido. Puede que el evento esté allí. Compruébalo en «📅 Mis eventos»."
+
 ["bot.wz.unpublished_meanwhile"]
 other = "Mientras tanto alguien retiró el evento de la venta, así que no he enviado nada. Si pulsas «Reintentar», guardaré la fecha y el evento seguirá sin venderse."
 

@@ -3,6 +3,8 @@ package eventbot
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -299,5 +301,43 @@ func TestLostAnswer_ASuccessWithoutIDsIsNoAnswer(t *testing.T) {
 	}
 	if out := r.w.Save(context.Background(), io, r.ws, r.d, r.d.Key); !out.Done || len(site.sessions) != 2 {
 		t.Fatalf("save = %+v, %d dates", out, len(site.sessions))
+	}
+}
+
+// relaySite sends imports through the real client to a server of its own.
+type relaySite struct {
+	*createdSite
+	client *ArenaClient
+}
+
+func (s relaySite) ImportEventBundle(ctx context.Context, jwt string, org uuid.UUID, req bil24compat.ImportSessionRequest) (ImportResult, error) {
+	return s.client.ImportEventBundle(ctx, jwt, org, req)
+}
+
+// An answer without a code of the API is not a refusal, whatever its status:
+// something on the way gave it.
+func TestLostAnswer_AForeignRefusalIsNoAnswer(t *testing.T) {
+	const refusal = `{"error":{"code":"import.invalid_venue","message":"no"}}`
+	for _, c := range []struct {
+		status  int
+		body    string
+		unknown bool
+	}{
+		{404, "<html>not found</html>", true},
+		{413, "", true},
+		{403, `{"message":"blocked"}`, true},
+		{404, refusal, false},
+		{422, refusal, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.WriteHeader(c.status)
+			_, _ = rw.Write([]byte(c.body))
+		}))
+		r, site := newEvent(t)
+		out := r.w.Save(context.Background(), relaySite{site, NewArenaClient(srv.URL, "token", srv.Client())}, r.ws, r.d, r.d.Key)
+		srv.Close()
+		if out.Unknown != c.unknown || (r.d.Saved.Pending != nil) != c.unknown {
+			t.Errorf("%d %q: unknown %v, mark %v, want %v", c.status, c.body, out.Unknown, r.d.Saved.Pending != nil, c.unknown)
+		}
 	}
 }

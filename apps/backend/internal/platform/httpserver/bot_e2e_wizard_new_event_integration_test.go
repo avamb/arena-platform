@@ -227,8 +227,10 @@ func TestBotE2E_WizardNewEvent_LostAnswer(t *testing.T) {
 	w.wantSite("after the lost answer", spring)
 	w.sold("Spring")
 	// Nothing of the draft changes while the outcome is not known.
-	w.press("wz:cancel", unknownOutcome)
 	w.press("wz:retry", unknownOutcome)
+	w.press("wz:cancel", unknownOutcome) // leaving is possible, and says what is not known
+	w.press("wz:cancel:no", "Spring")
+	w.press("wz:publish", unknownOutcome)
 	w.lose.Store(false)
 	// All of it is there: that is a save like any other.
 	if text := w.press("wz:retry", "Готово"); strings.Contains(text, "не сохранён") {

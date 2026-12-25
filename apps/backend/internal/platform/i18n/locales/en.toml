@@ -659,6 +659,12 @@ other = "The event is on sale, so buyers see the new dates as soon as you save: 
 ["bot.wz.published_meanwhile"]
 other = "Someone published the event in the meantime. Buyers will see this date as soon as you save it. If this is what you want, press “Retry”."
 
+["bot.wz.unknown_left"]
+other = "I do not know if the site saved the date {{.When}}: it did not answer. The date can be on the site. Check it in “📅 My events”."
+
+["bot.wz.unknown_left_event"]
+other = "I do not know what the site has of “{{.Name}}”: it did not answer. The event can be there. Check it in “📅 My events”."
+
 ["bot.wz.unpublished_meanwhile"]
 other = "Someone took the event off sale in the meantime, so I sent nothing. If you press “Retry”, I save the date and the event stays off sale."
 

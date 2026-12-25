@@ -38,6 +38,34 @@ type keepWorld struct {
 	country string
 	city    string
 	base    string
+	sent    []sentUpdate
+}
+
+type sentUpdate struct {
+	at    time.Time
+	press bool
+}
+
+// withinLimits fails a test that comes near the bot's limits for one account
+// (120 presses and 30 messages a minute): on a faster machine it would meet
+// them. Such a test is split, one account each.
+func (w *keepWorld) withinLimits(upd string) {
+	w.t.Helper()
+	now := time.Now()
+	w.sent = append(w.sent, sentUpdate{at: now, press: strings.Contains(upd, `"callback_query"`)})
+	presses, messages := 0, 0
+	for _, s := range w.sent {
+		switch {
+		case now.Sub(s.at) > time.Minute:
+		case s.press:
+			presses++
+		default:
+			messages++
+		}
+	}
+	if presses > 100 || messages > 25 {
+		w.t.Fatalf("%d presses and %d messages in a minute from one account: split the test", presses, messages)
+	}
 }
 
 func newKeepWorld(t *testing.T, user int64) *keepWorld {
@@ -113,6 +141,7 @@ func (w *keepWorld) row(sql string, args []any, dst ...any) {
 // step sends one update, waits until the bot is quiet and returns all it said.
 func (w *keepWorld) step(upd string, expect string) string {
 	w.t.Helper()
+	w.withinLimits(upd)
 	m := w.tg.mark()
 	w.tg.push(upd)
 	w.tg.waitSince(w.t, m, expect)

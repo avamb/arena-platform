@@ -176,10 +176,7 @@ func (b *Bot) wizardStart(ctx context.Context, chatID int64, editMsgID *int, fro
 		b.wizardFail(ctx, chatID, editMsgID, loc, err)
 		return
 	}
-	stop, closed, found := b.settleBefore(ctx, chatID, editMsgID, from, ws, d)
-	if stop {
-		return
-	}
+	closed, found := b.settleBefore(ctx, chatID, from, ws, d)
 	if closed {
 		d, editMsgID = nil, nil // its last message says it is saved
 	}
@@ -192,13 +189,17 @@ func (b *Bot) wizardStart(ctx context.Context, chatID int64, editMsgID *int, fro
 			case d.Event.Name == "":
 				resumeKey = "bot.wz.resume_noname"
 			}
-			b.reply(ctx, chatID, editMsgID, b.texts.T(loc, resumeKey, map[string]any{"Name": Esc(d.Event.Name)}),
+			b.reply(ctx, chatID, editMsgID, joinNotes(b.wizard.unknownLeft(loc, d), b.texts.T(loc, resumeKey, map[string]any{"Name": Esc(d.Event.Name)})),
 				&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 					{Text: b.texts.T(loc, "bot.wz.resume_btn", nil), CallbackData: "wz:resume"},
 					{Text: b.texts.T(loc, "bot.wz.restart_btn", nil), CallbackData: "wz:restart"},
 				}}})
 			return
 		}
+	}
+	if left := b.wizard.unknownLeft(loc, d); left != "" {
+		b.send(ctx, chatID, left, nil)
+		editMsgID = nil
 	}
 	d = NewDraft()
 	if _, err := b.storeDraft(ctx, from.ID, ws, d); err != nil {
@@ -554,11 +555,11 @@ func (b *Bot) wizardApply(ctx context.Context, chatID int64, editMsgID *int, fro
 		if errors.Is(err, ErrCancelled) {
 			_ = b.queries.DeleteBotDraft(ctx, from.ID, ws.OrgID)
 			b.an.clearDraft(from.ID)
-			key := "bot.wz.cancelled"
-			if d.partlySaved() {
+			key, left := "bot.wz.cancelled", b.wizard.unknownLeft(loc, d)
+			if d.partlySaved() || left != "" {
 				key = "bot.wz.cancelled_partly"
 			}
-			b.reply(ctx, chatID, editMsgID, b.texts.T(loc, key, nil), nil)
+			b.reply(ctx, chatID, editMsgID, joinNotes(b.texts.T(loc, key, nil), left), nil)
 			b.showHome(ctx, chatID, nil, from, "")
 			return
 		}

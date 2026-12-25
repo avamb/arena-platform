@@ -107,9 +107,12 @@ func send(ctx context.Context, io SaveIO, ws WizSession, req bil24compat.ImportS
 func refusedByServer(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 &&
-		ae.Status != http.StatusRequestTimeout && ae.Code != "import.external_ref_conflict" &&
-		(ae.Status != http.StatusNotFound || ae.Code != "")
+		ae.Status != http.StatusRequestTimeout && ae.Code != "import.external_ref_conflict" && !foreignCode(ae.Code)
 }
+
+// foreignCode reports an answer the API did not give: it has no code, or the
+// one the client puts in its place (ArenaClient.do).
+func foreignCode(code string) bool { return code == "" || strings.HasPrefix(code, "http.") }
 
 // refOf is the key date i is saved under.
 func (d *Draft) refOf(org uuid.UUID, draftID string, i int) string {
@@ -161,8 +164,13 @@ func (d *Draft) unsettled() bool {
 	if !d.atRest() {
 		return false
 	}
-	tried := d.Saved.LastReason != "" || len(d.Saved.Sessions) > 0
-	return (len(d.OldRefs) > 0 && tried) || (d.Mode != ModeEdit && d.Saved.EventID != "")
+	return d.triedOldKeys() || (d.Mode != ModeEdit && d.Saved.EventID != "")
+}
+
+// triedOldKeys reports a draft stored before the keys that was saved at least
+// once, so its old keys may have dates.
+func (d *Draft) triedOldKeys() bool {
+	return len(d.OldRefs) > 0 && (d.Saved.LastReason != "" || len(d.Saved.Sessions) > 0)
 }
 
 // settled is what settle found out.
@@ -220,6 +228,9 @@ func (w *Wizard) settle(ctx context.Context, io SaveIO, ws WizSession, d *Draft,
 			d.Saved.Pending = nil
 			if i >= 0 {
 				d.Sessions[i].Ref = "" // the key is spent with its session
+			}
+			if d.Mode != ModeEdit && d.Saved.EventID == "" {
+				out.Notes = append(out.Notes, w.texts.T(ws.Locale, "bot.wz.created_deleted", nil))
 			}
 		case again:
 			stopped, err := w.checkPending(ctx, io, ws, d)
@@ -497,6 +508,10 @@ func (b *Bot) settleDraft(ctx context.Context, chatID int64, msgID *int, from *m
 	res := b.wizard.settle(ctx, b.arena, ws, d, saving)
 	b.keepDraft(ctx, from.ID, ws, d)
 	switch {
+	case strings.HasPrefix(data, "cancel") && !res.Found:
+		// Leaving sends nothing, so it needs no answer: its screen says what is
+		// not known (unknownLeft).
+		return true
 	case res.Open:
 		b.showUnknown(ctx, chatID, msgID, ws, d, res.When)
 		return false
@@ -530,23 +545,37 @@ func (b *Bot) allSaved(d *Draft) bool {
 }
 
 // settleBefore is settleDraft for a draft another one is about to replace. It
-// reports whether the caller stops (the person was told why), and whether the
-// draft turned out to be saved in full and is closed.
-func (b *Bot) settleBefore(ctx context.Context, chatID int64, msgID *int, from *models.User, ws WizSession, d *Draft) (stop, closed, found bool) {
+// reports whether the draft turned out to be saved in full and is closed, and
+// whether something of it was found. A draft that is still not settled may be
+// replaced: the question before it, and the word after it, say so (unknownLeft).
+func (b *Bot) settleBefore(ctx context.Context, chatID int64, from *models.User, ws WizSession, d *Draft) (closed, found bool) {
 	if d == nil || !d.unsettled() {
-		return false, false, false
+		return false, false
 	}
 	res := b.wizard.settle(ctx, b.arena, ws, d, false)
 	b.keepDraft(ctx, from.ID, ws, d)
-	if res.Open {
-		b.showUnknown(ctx, chatID, msgID, ws, d, res.When)
-		return true, false, false
-	}
-	if b.allSaved(d) {
+	if !res.Open && b.allSaved(d) {
 		b.wizardDone(ctx, chatID, from, ws, d, false)
-		return false, true, false
+		return true, false
 	}
-	return false, false, res.Found
+	return false, res.Found
+}
+
+// unknownLeft says what a draft leaves behind when nobody could find out what
+// is on the site, and where to look; "" when that is known.
+func (w *Wizard) unknownLeft(loc string, d *Draft) string {
+	if d == nil {
+		return ""
+	}
+	created := d.Mode != ModeEdit && d.Saved.EventID != "" // and not followed yet
+	if p := d.Saved.Pending; p != nil {
+		if i := d.dateOfRef(p.Ref); i >= 0 {
+			return w.texts.T(loc, "bot.wz.unknown_left", map[string]any{"When": dateLabel(d.Sessions[i])})
+		}
+	} else if !created && !d.triedOldKeys() {
+		return ""
+	}
+	return w.texts.T(loc, "bot.wz.unknown_left_event", map[string]any{"Name": Esc(d.Event.Name)})
 }
 
 // showUnknown says that the outcome of a save is not known.

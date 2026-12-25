@@ -56,7 +56,7 @@ var wizardKeys = []string{
 	"bot.wz.save_unknown_event",
 	"bot.wz.created_deleted",
 	"bot.wz.created_all_cancelled",
-	"bot.wz.preview_on_sale", "bot.wz.published_meanwhile", "bot.wz.unpublished_meanwhile",
+	"bot.wz.preview_on_sale", "bot.wz.published_meanwhile", "bot.wz.unpublished_meanwhile", "bot.wz.unknown_left", "bot.wz.unknown_left_event",
 	"bot.wz.open_event_btn",
 	"bot.wz.cancel_ask_partly",
 	"bot.wz.cancelled_partly",

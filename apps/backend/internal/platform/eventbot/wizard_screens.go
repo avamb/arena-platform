@@ -538,13 +538,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			if lines := w.changeLines(loc, ws.OrgName, d); len(lines) > 0 {
 				text = t(ask, nil) + "\n\n" + t("bot.wz.cancel_draft_has", map[string]any{"List": strings.Join(lines, "\n")})
 			}
+			text = joinNotes(w.unknownLeft(loc, d), text)
 			return Screen{Text: clipMessage(text, maxMessageRunes), Buttons: [][]Button{
 				{btn("bot.wz.cancel_keep_btn", "cancel:keep")},
 				{btn("bot.wz.cancel_drop_edit_btn", "cancel:drop")},
 				{btn("bot.wz.cancel_continue_btn", "cancel:no")},
 			}}, nil
 		}
-		return Screen{Text: t("bot.wz.cancel_ask_create", nil), Buttons: [][]Button{
+		return Screen{Text: joinNotes(w.unknownLeft(loc, d), t("bot.wz.cancel_ask_create", nil)), Buttons: [][]Button{
 			{btn("bot.wz.cancel_continue_btn", "cancel:no")},
 			{btn("bot.wz.cancel_keep_btn", "cancel:keep")},
 			{btn("bot.wz.cancel_drop_btn", "cancel:drop")},

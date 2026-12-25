@@ -379,6 +379,7 @@ The event-bundle import (source=arena) and its dry run, read-back, venue and cha
 * An import locks the sessions of its event by id (LockEventSessions), then writes the events row; never the event row first
 * An import and the status route publish by one rule (eventpublish): drafts go on sale with the event, a new date in a published event is scheduled unless publish is false (absent is not false)
 * Every categoryList entry is a category of its own: a repeated name without an id is 422 import.duplicate_category (tierMatch)
+* A key whose event is deleted answers 409 import.session_deleted, in the dry run and in the import (the sessions of a deleted event are not deleted themselves)
 
 ### [Payments, hosted checkout and payment webhooks](docs/agents/payments-checkout-webhooks.md)
 
