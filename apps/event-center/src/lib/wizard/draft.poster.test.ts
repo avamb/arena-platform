@@ -8,9 +8,10 @@ import {
   loadDraft,
   newDraft,
   parseDraft,
-  recordDateWritten,
   recordPosterProgress,
+  recordSaveStep,
   reduceDraft,
+  rekeyOf,
   saveDraft,
   type WizardDraft,
 } from "@/lib/wizard/draft";
@@ -133,23 +134,46 @@ describe("recordPosterProgress", () => {
 });
 
 describe("what a save has written", () => {
-  it("survives a reload, does not close the form, and counts from the start for another event", () => {
-    const map = new Map<string, string>();
-    const store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+  const ref = typed.dates[0].ref;
+  const none = { eventId: "", refs: [], unsure: [] };
+
+  it("survives a reload and does not close the form", () => {
+    const store = memoryStorage();
     saveDraft("o", typed, store);
-    recordDateWritten("o", "another-draft", EVENT, 0, store);
-    expect(loadDraft("o", store)?.written).toEqual({ eventId: "", dates: 0 });
-    recordDateWritten("o", typed.id, EVENT, 1, store);
-    recordDateWritten("o", typed.id, EVENT, 0, store);
-    expect(loadDraft("o", store)).toMatchObject({ written: { eventId: EVENT, dates: 2 }, poster: { eventId: "" } });
-    recordDateWritten("o", typed.id, MEDIA, 0, store);
-    expect(loadDraft("o", store)?.written).toEqual({ eventId: MEDIA, dates: 1 });
+    recordSaveStep("o", "another-draft", { type: "dateWritten", eventId: EVENT, ref }, store);
+    expect(loadDraft("o", store)?.written).toEqual(none);
+    recordSaveStep("o", typed.id, { type: "dateSent", ref }, store);
+    expect(loadDraft("o", store)?.written).toEqual({ eventId: "", refs: [], unsure: [ref] });
+    recordSaveStep("o", typed.id, { type: "dateWritten", eventId: EVENT, ref }, store);
+    recordSaveStep("o", typed.id, { type: "dateWritten", eventId: EVENT, ref }, store);
+    expect(loadDraft("o", store)).toMatchObject({ written: { eventId: EVENT, refs: [ref], unsure: [] }, poster: { eventId: "" } });
+  });
+
+  it("gives a draft stored before the keys the places of its dates, and marks the ones that were counted", () => {
+    const two = reduceDraft(typed, { type: "dateAdd", key: "n2", defaultName: "A" }, NOW);
+    const older = { ...two, dates: two.dates.map(({ ref: _, ...d }) => d), written: { eventId: EVENT, dates: 1 } };
+    const read = parseDraft(older);
+    expect(read?.dates.map((d) => d.ref)).toEqual(["1", "2"]);
+    expect(read?.written).toEqual({ eventId: EVENT, refs: ["1"], unsure: [] });
+    // Read again after a removal: the date that is left keeps its key.
+    const left = reduceDraft(read!, { type: "dateRemove", key: "d1" }, NOW);
+    expect(parseDraft(JSON.parse(JSON.stringify(left)))?.dates.map((d) => d.ref)).toEqual(["2"]);
   });
 
   it("reads a stored draft without it, or with a damaged one, as nothing written", () => {
     const { written: _, ...older } = typed;
-    expect(parseDraft(older)?.written).toEqual({ eventId: "", dates: 0 });
-    expect(parseDraft({ ...typed, written: { eventId: EVENT, dates: 0 } })?.written).toEqual({ eventId: "", dates: 0 });
-    expect(parseDraft({ ...typed, written: null })?.written).toEqual({ eventId: "", dates: 0 });
+    for (const raw of [older, { ...typed, written: { eventId: EVENT, dates: 0 } }, { ...typed, written: null }, { ...typed, written: { eventId: 1, refs: 2 } }]) {
+      expect(parseDraft(raw)?.written).toEqual(none);
+    }
+  });
+
+  it("new keys for a deleted event: the draft, its dates, nothing written, the picture kept", () => {
+    let d = reduceDraft(typed, { type: "posterUploaded", mediaId: MEDIA }, NOW);
+    d = reduceDraft(d, { type: "posterCreated", eventId: EVENT }, NOW);
+    d = reduceDraft(d, { type: "dateWritten", eventId: EVENT, ref }, NOW);
+    const next = reduceDraft(d, rekeyOf(d), NOW);
+    expect(next.id).not.toBe(d.id);
+    expect(next.dates[0].ref).not.toBe(ref);
+    expect(next).toMatchObject({ written: none, poster: { mediaId: MEDIA, eventId: "" }, event: { name: "Swan Lake" } });
   });
 });

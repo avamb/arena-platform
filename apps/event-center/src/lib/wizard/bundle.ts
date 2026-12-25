@@ -115,7 +115,7 @@ export interface EventBundle {
 }
 
 export interface BuildOptions {
-  /** The date's idempotency key; the default names the draft (`web:<org>:<draft>:<n>`). */
+  /** The date's idempotency key; the default names the draft and the date (`web:<org>:<draft>:<date ref>`). */
   externalRef?: string;
   orgId: string;
   /** The event an earlier date of this draft created (F-004): a later date joins it. */
@@ -263,7 +263,7 @@ export function buildBundle(draft: WizardDraft, opts: BuildOptions, index = 0): 
 
   const bundle: EventBundle = {
     source: "arena",
-    externalRef: opts.externalRef ?? `web:${opts.orgId}:${draft.id}:${index + 1}`,
+    externalRef: opts.externalRef ?? `web:${opts.orgId}:${draft.id}:${draft.dates[index].ref}`,
     action: {
       actionName: e.name.trim(),
       description: e.description.trim(),

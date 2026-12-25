@@ -40,17 +40,19 @@ import {
   isBlank,
   loadDraft,
   newDraft,
-  recordDateWritten,
   recordPosterProgress,
+  recordSaveStep,
   recordVenueCreated,
   reduceDraft,
+  rekeyOf,
   saveDraft,
+  writtenState,
   type DraftAction,
   type WizardDraft,
 } from "@/lib/wizard/draft";
 import { makeId } from "@/lib/wizard/ids";
 import { checkErrorKey, checkWarningKey } from "@/lib/wizard/messages";
-import { createSaver, saveBlockers, statusOrGone, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
+import { EVENT_GONE, createSaver, saveBlockers, statusOrGone, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
 import { keepSavedNotes, savedNotes } from "@/lib/wizard/savedNotes";
 import { wizardVenueApi } from "@/lib/wizard/venueApi";
 import {
@@ -229,6 +231,13 @@ function Wizard() {
             ? "published"
             : "draft";
 
+  // A deleted event took its keys with it: the check and the save go on with new ones, as a new event.
+  const busy = saveView.phase === "saving" || saveView.phase === "saved" || saveView.phase === "attachRetrying";
+  const eventGone = writtenId !== "" && eventStatus.data === EVENT_GONE;
+  useEffect(() => {
+    if (eventGone && !busy) setDraft((d) => (d.written.eventId === writtenId ? reduceDraft(d, rekeyOf(d)) : d));
+  }, [eventGone, busy, writtenId]);
+
   const { state, request, retry } = useBundleCheck(orgId);
   const blank = isBlank(draft);
   const seated = isSeatedDraft(draft);
@@ -366,13 +375,19 @@ function Wizard() {
     flow.mark("submit");
     posterBusyRef.current = true;
     const sent = draft;
+    // The id the draft is stored under; a deleted event changes it during the save.
+    let draftId = sent.id;
+    const step = (action: DraftAction) => {
+      recordSaveStep(orgId, draftId, action);
+      if (aliveRef.current) dispatch(action);
+    };
     const chosen = picker.state.phase === "ready" ? picker.state : null;
     setSaveView({ phase: "saving" });
     // The session the save made: a date sold by a hall plan opens its seat map next.
     let savedSession = "";
     const progress = (patch: { mediaId?: string; eventId?: string }) => {
       // Stored at once and under the draft own id: a screen that is gone must not lose an id.
-      recordPosterProgress(orgId, sent.id, patch);
+      recordPosterProgress(orgId, draftId, patch);
       if (!aliveRef.current) return;
       if (patch.mediaId !== undefined) dispatch({ type: "posterUploaded", mediaId: patch.mediaId });
       if (patch.eventId !== undefined) dispatch({ type: "posterCreated", eventId: patch.eventId });
@@ -385,13 +400,14 @@ function Wizard() {
       save: async () => {
         const out = await saver.save(sent, orgId, {
           shownPublished: eventNote === "published",
-          onDate: (eventId, index) => {
-            recordDateWritten(orgId, sent.id, eventId, index);
-            if (aliveRef.current) dispatch({ type: "dateWritten", eventId, index });
+          onStep: step,
+          onRekey: (action) => {
+            step(action);
+            draftId = action.id;
           },
           // The venue exists from now on: the draft names it, so a retry never creates a second one.
           onVenue: (venue) => {
-            recordVenueCreated(orgId, sent.id, venue);
+            recordVenueCreated(orgId, draftId, venue);
             void queryClient.invalidateQueries({ queryKey: ["venues", orgId] });
             if (aliveRef.current) dispatch({ type: "venueCreated", venue });
           },
@@ -407,7 +423,7 @@ function Wizard() {
     });
     posterBusyRef.current = false;
     if (!aliveRef.current) {
-      if (result.kind === "done") clearDraftIfSaved(orgId, sent.id);
+      if (result.kind === "done") clearDraftIfSaved(orgId, draftId);
       if (result.kind !== "upload_failed" && result.kind !== "save_failed") {
         void queryClient.invalidateQueries({ queryKey: ["events", orgId] });
       }
@@ -416,7 +432,7 @@ function Wizard() {
     if (result.kind === "done") {
       flow.mark("created");
       setSaveView({ phase: "saved" });
-      clearDraftIfSaved(orgId, sent.id);
+      clearDraftIfSaved(orgId, draftId);
       await queryClient.invalidateQueries({ queryKey: ["events", orgId] });
       // The first date a partner box office sells has no seats to paint, whatever plan the draft names.
       const seatedFirst = isSeatedDraft(sent) && sent.dates[0].sales !== "external";
@@ -467,6 +483,10 @@ function Wizard() {
       } catch {
         fields = [];
       }
+    }
+    // What the note says may be old by now, or the status could not be read at all: ask again.
+    if (outcome.kind !== "statusChanged" && at !== undefined && at.eventId !== "") {
+      await queryClient.invalidateQueries({ queryKey: ["events", orgId, "status", at.eventId] });
     }
     if (aliveRef.current) setSaveView({ phase: "failed", outcome, fields });
   };
@@ -680,9 +700,11 @@ function partialLine(
   t: (key: MessageKey, params?: Record<string, string | number>) => string,
 ): string | null {
   const total = draft.dates.length;
-  const saved = draft.written.dates;
-  if (progress === undefined || progress.step !== "date" || saved === 0 || saved >= total) return null;
-  return t("wizard.create.partial", { saved, total, n: Math.max(progress.dateIndex, saved) + 1 });
+  const left = draft.dates.flatMap((e, i) => (writtenState(draft, e.ref) === "yes" ? [] : [i]));
+  const saved = total - left.length;
+  if (progress === undefined || progress.step !== "date" || saved === 0 || left.length === 0) return null;
+  // The date that failed, or the next one that is not saved when the failed one is.
+  return t("wizard.create.partial", { saved, total, n: (left.includes(progress.dateIndex) ? progress.dateIndex : left[0]) + 1 });
 }
 
 function SaveFailure({

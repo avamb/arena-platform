@@ -11,7 +11,10 @@ function draftOf(...actions: DraftAction[]): WizardDraft {
 
 describe("buildBundle", () => {
   it("names the draft in the idempotency key", () => {
-    expect(buildBundle(draftOf(), opts).externalRef).toBe("web:org-1:draft-1:1");
+    const d = draftOf();
+    expect(buildBundle(d, opts).externalRef).toBe(`web:org-1:draft-1:${d.dates[0].ref}`);
+    // Made once with the date: another draft has another key.
+    expect(draftOf().dates[0].ref).not.toBe(d.dates[0].ref);
     expect(buildBundle(draftOf(), { ...opts, externalRef: "x" }).externalRef).toBe("x");
   });
 
@@ -97,8 +100,8 @@ describe("buildBundle", () => {
       { type: "dateDay", key: "d2", value: "2027-03-06" },
     );
     const [a, b] = buildBundles(d, opts);
-    expect(a.externalRef).toBe("web:org-1:draft-1:1");
-    expect(b.externalRef).toBe("web:org-1:draft-1:2");
+    expect(a.externalRef).toBe(`web:org-1:draft-1:${d.dates[0].ref}`);
+    expect(b.externalRef).toBe("web:org-1:draft-1:d2");
     // The new date starts like the one before: its time, its places and its categories.
     expect(b.actionEvent.time).toBe("19:00");
     expect(b.categoryList).toEqual(a.categoryList);
