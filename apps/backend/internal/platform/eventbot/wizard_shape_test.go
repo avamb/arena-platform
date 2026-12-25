@@ -378,7 +378,9 @@ func TestLine_ASaleThatWouldEndBeforeItStartsIsNotSent(t *testing.T) {
 		}
 		return tk
 	}
-	until := func(day string, limit int) DraftCategory { return DraftCategory{SellUntil: "2026-12-" + day, SellLimit: limit} }
+	until := func(day string, limit int) DraftCategory {
+		return DraftCategory{SellUntil: "2026-12-" + day, SellLimit: limit}
+	}
 	last := time.Date(2026, 12, 9, 0, 0, 0, 0, prague)
 	lastEnds := datedLine(5, 7)
 	lastEnds[2].SaleWindowEnd = &last
