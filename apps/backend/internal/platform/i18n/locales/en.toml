@@ -4174,7 +4174,7 @@ other = "We did not change session {{.When}}. The category “{{.Name}}” has a
 other = "We did not change session {{.When}}. With these dates the sales of the category “{{.Name}}” would end before they start. Enter other dates, or change the dates in the web event center."
 
 ["bot.wz.end_kept"]
-other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Date}} {{.Count}}”. To remove the date, open the web event center."
+other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Example}} {{.Count}}”. To remove the date, open the web event center."
 
 ["bot.wz.preview_warn_rename"]
 other = "Session {{.When}}: these categories get a new name: {{.List}}. The tickets sold in them get the new name too."

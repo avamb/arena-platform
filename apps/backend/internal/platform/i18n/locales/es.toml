@@ -3999,7 +3999,7 @@ other = "La sesión {{.When}} no se cambió: la categoría «{{.Name}}» tiene u
 other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la categoría «{{.Name}}» terminaría antes de empezar. Indica otras fechas o cámbialas en el centro de eventos web."
 
 ["bot.wz.end_kept"]
-other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Date}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Example}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
 
 ["bot.wz.preview_warn_rename"]
 other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."

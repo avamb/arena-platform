@@ -349,6 +349,19 @@ func TestLine_ANumberAloneDoesNotReplaceAStoredDay(t *testing.T) {
 		t.Errorf("category = %+v", c)
 	}
 
+	// The example names a day the step can end on: not before the end of the step ahead of it.
+	r2, _, _ := loadTiers(t, datedLine(5, 10)...)
+	r2.press("e:tickets", stTCatName)
+	r2.text("A", stTCatPrice)
+	r2.text("10", stTCatUntil)
+	r2.text("12.12.2026", stTCatName)
+	r2.text("B", stTCatPrice)
+	r2.text("20", stTCatLast)
+	r2.press("next", stTCatUntil)
+	if note := r2.text("12", stTCatUntil); !strings.Contains(note, "10.12.2026.") || !strings.Contains(note, "«12.12.2026 12»") {
+		t.Errorf("note = %q", note)
+	}
+
 	// One entered before the day was set elsewhere.
 	mine := DraftTickets{Mode: ModeSequence, Categories: []DraftCategory{{Name: "A", SellLimit: 5}, {Name: "B", SellLimit: 5}, {Name: "C"}}}
 	r, _, d = loadTiers(t, datedLine(5, 10)...)
