@@ -490,6 +490,7 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * Letters and the e-ticket know 14 languages since spec 63 L-4; the 7 site languages ship only buyer kinds, parity test + glossary (docs/letter_translation_glossary.md)
 * In a letter the brand is ArenaSoldOut.com and nothing else; brand_guard_test.go scans…
 * Letters are queued in the issuance transaction; a failure rolls the issuance back
+* One parsed letter-template set per process: templates.Shared(), New is for tests
 
 ### [Seating, GA inventory and holds](docs/agents/seating-ga-inventory.md)
 
