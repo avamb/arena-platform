@@ -44,6 +44,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -224,6 +225,23 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// The payment's refund lock comes first, as for every refund writer: a
+	// refund the provider accepted is visible to decideIssuanceTx below, or it
+	// waits for this commit and finds the tickets (issue_money_returned.go).
+	payments, err := refunds.PaidCheckoutPaymentsTx(ctx, tx, cs.ID)
+	if err != nil {
+		return nil, fmt.Errorf("IssueTicketsForCheckout: find the payment of %s: %w", cs.ID, err)
+	}
+	if len(payments) > 1 {
+		h.logger.Warn("tickets: the checkout names none of its several payments; one that is not returned in full pays for the tickets",
+			slog.String("checkout_session_id", cs.ID.String()), slog.Int("payments", len(payments)))
+	}
+	for _, id := range payments { // in id order, as every caller that locks several
+		if err := refunds.LockPayment(ctx, tx, id); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: lock the payment of %s: %w", cs.ID, err)
+		}
+	}
+
 	lockKey := issuanceLockKey(cs.ID)
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: acquire advisory lock for %s: %w",
@@ -247,26 +265,6 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	} else if !errors.Is(ordErr, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: get order for %s: %w", cs.ID.String(), ordErr)
 	}
-	if order != nil {
-		// Buyer cancellation locks the checkout before the order. Take the FK
-		// lock in the same order, before acquiring the order lock below.
-		var checkoutID uuid.UUID
-		if err := tx.QueryRow(ctx, "SELECT id FROM checkout_sessions WHERE id = $1 FOR KEY SHARE", cs.ID).Scan(&checkoutID); err != nil {
-			return nil, fmt.Errorf("IssueTicketsForCheckout: lock checkout %s: %w", cs.ID, err)
-		}
-		// Serialize with scanner-message updates before minting any ticket. The
-		// later ticket/order link can then take its NOWAIT safety lock without
-		// failing an otherwise valid paid issuance under note-update contention.
-		if _, err := tx.Exec(ctx, "SELECT id FROM orders WHERE id = $1 FOR SHARE", order.ID); err != nil {
-			return nil, fmt.Errorf("IssueTicketsForCheckout: lock order %s: %w", order.ID, err)
-		}
-	}
-
-	var holderEmail *string
-	if order != nil {
-		holderEmail = order.BuyerEmail
-	}
-
 	// ── Quantity-aware idempotency check ─────────────────────────────────────
 	// Compare existing ticket count to the expected total.
 	// A non-zero count < expected means a previous attempt was interrupted
@@ -286,6 +284,53 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 		// No write happened — rollback is a cheap no-op.
 		_ = tx.Rollback(ctx)
 		return existing, nil
+	}
+
+	// ── Money returned before the tickets ────────────────────────────────────
+	decision, err := decideIssuanceTx(ctx, tx, cs.ID, payments, order, existing)
+	if err != nil {
+		return nil, fmt.Errorf("IssueTicketsForCheckout: decide on %s: %w", cs.ID, err)
+	}
+	if decision.voidReason != "" {
+		if !decision.alreadyVoided {
+			if err := h.voidIssuanceTx(ctx, tx, cs, order, decision.voidReason, len(existing), expectedCount-len(existing)); err != nil {
+				return nil, fmt.Errorf("IssueTicketsForCheckout: give up the issuance of %s: %w", cs.ID, err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return nil, fmt.Errorf("IssueTicketsForCheckout: commit tx for %s: %w", cs.ID, err)
+			}
+		}
+		return existing, nil
+	}
+	if order != nil {
+		// Buyer cancellation locks the checkout before the order. Take the FK
+		// lock in the same order, before acquiring the order lock below.
+		var checkoutID uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM checkout_sessions WHERE id = $1 FOR KEY SHARE", cs.ID).Scan(&checkoutID); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: lock checkout %s: %w", cs.ID, err)
+		}
+		// Serialize with scanner-message updates before minting any ticket. The
+		// later ticket/order link can then take its NOWAIT safety lock without
+		// failing an otherwise valid paid issuance under note-update contention.
+		// A run that also moves the order (tickets on review hold, an order
+		// wrongly marked refunded) locks it for the update at once.
+		lockOrder := "SELECT status FROM orders WHERE id = $1 FOR SHARE"
+		if decision.holdReason != "" || decision.reopenStatus != "" {
+			lockOrder = "SELECT status FROM orders WHERE id = $1 FOR UPDATE"
+		}
+		var status string
+		if err := tx.QueryRow(ctx, lockOrder, order.ID).Scan(&status); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: lock order %s: %w", order.ID, err)
+		}
+		if status != order.Status && (status == orderStatusCancelled || status == orderStatusRefunded) {
+			// The order moved after the decision above: the retry decides anew.
+			return nil, fmt.Errorf("IssueTicketsForCheckout: order %s became %s during the issuance", order.ID, status)
+		}
+	}
+
+	var holderEmail *string
+	if order != nil {
+		holderEmail = order.BuyerEmail
 	}
 
 	// ── Gap-fill: insert only missing ordinals ───────────────────────────────
@@ -431,6 +476,17 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	default:
 		if err := h.enqueueDeliveryJobsTx(ctx, tx, newTickets); err != nil {
 			return nil, fmt.Errorf("IssueTicketsForCheckout: queue letters for %s: %w", cs.ID.String(), err)
+		}
+	}
+
+	if decision.reopenStatus != "" {
+		if err := h.reopenOrderTx(ctx, tx, order, decision.reopenStatus); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: reopen the order of %s: %w", cs.ID, err)
+		}
+	}
+	if decision.holdReason != "" {
+		if err := holdIssuedTicketsTx(ctx, tx, txQ, cs.ID, order, decision.holdReason); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: hold the tickets of %s: %w", cs.ID, err)
 		}
 	}
 

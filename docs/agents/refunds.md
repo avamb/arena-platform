@@ -34,4 +34,79 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 - **A cancellation with `refund_mode=automatic` writes its refund in the cancel transaction (task 30, `htickets/cancel.go`).** `POST /v1/tickets/{id}/cancel` takes `refunds.LockPayment` first, then cancels the ticket, checks the payment budget, checks the ticket's own ceiling (`refunds.TicketPriceLeftTx`: `order_items.total`, the line's service-charge share included, less the refunds of the ticket that still count under `ticket_id` OR `cancelled_ticket_id`; a ticket without an order line is capped by the payment only), inserts the `requested` refund with `cancelled_ticket_id`, checks the scan rule again and links the refund on the ticket, all in ONE transaction. A refund that cannot be booked refuses the whole request and the ticket stays active: 422 `ticket.refund_amount_exceeds_refundable` when the payment has no room (also when the budget was lost to a refund that committed first), 422 `ticket.refund_amount_exceeds_ticket` (`details.remaining`) above the ticket's ceiling, 409 `refund.ticket_scanned`. Only the admin console sends `refund_mode=automatic` (the operator types the amount); the event center and the bot refund through the refund engine, whose per-ticket cap is the same `order_items.total`. `refund_task_failed` stays in the answer and is always false. Never go back to "cancel, commit, then insert the refund": a failure between the two left a cancelled ticket without its refund.
 - **`v1.ticket.cancelled` and `v1.ticket.refunded` are written in the transaction of their step (task 27).** `CancelTicketInTx` writes `v1.ticket.cancelled` as its LAST step on the caller's transaction (`hscanner.AppendTicketCancelledEventTx` is the only writer; an error rolls the cancellation back with 500 `ticket.event_failed`), so the scanner pipeline and MACS never miss a committed cancellation. There is no after-commit publish of it any more (operator cancel, external refund, invitation cancel). The refund engine writes `v1.ticket.refunded` through its `AppendRefunded` option on the transaction that claims `refunded_published_at`; a failure leaves the claim unset and the sweep's repair publishes later. A new caller of `CancelTicketInTx` gets the event for free and must not publish it again. Exception on purpose: the legacy `POST /v1/refunds/webhook` publishes its refund events AFTER its cancellation commits and only logs a failure, because it has already answered the refund as succeeded and a replay does nothing (an outbox error must not leave refunded tickets admitting).
 - **Money returned outside arena and arena's own refunds see each other (task 19, `refunds/external.go`).** An external row (`settlement='external'`, external-refund route or Bil24 REFUND_TICKET) names its order and ticket, never the payment, and no migration changes that. (1) Every payment budget adds the external rows of the payment's order, found through the payment's checkout (`externalOnPaymentSQL`): `planBatch`, `overBudget`, `Options`, `Resolve`, the dashboard path, the queue's retry verdict (`externalOnPaymentListSQL`) and the hand-written `gen.SumNonFailedRefundsByIntent` (flat create and approve, automatic cancel). `TestBudgetPredicate_ExternalRefundsCountAgainstThePayment` keeps the gen text equal: change both together. (2) The external-refund route answers 409 `refund.in_flight` (`details.refund_id`) while a provider refund of the ticket, or of the whole payment (no ticket named), is `requested`, `approved`, `provider_pending` or `manual_review` (`refunds.LiveProviderRefundTx`, under the payment locks). A refund of ANOTHER ticket of the order does not block: that ticket's price caps it. (3) `RefundTicketForGateway` runs its own transaction: `refunds.LockCheckoutPaymentsTx` (every succeeded payment of the checkout, id order, BEFORE the sessions row), then `refunds.StopUnsentForExternalTx` moves the never-sent refunds of the ticket or of the whole payment (`requested`, `approved`, or `provider_pending` with no attempt) to `manual_review` with `failure_code='external_refund_overlap'`, `cancel_ticket=false`, `reviewAlertSQL`, and the payment's provider when the row had none (so the sweep alerts it and it stops counting against the budget), audit `v1.refund.external_overlap_stop`; then the cancellation. The site's refund is always booked: the money is already gone. A SENT refund is left alone; the ops watchdog check `external_refund_overlap` raises one CRITICAL per external row (fingerprint `external_refund_overlap:<external refund id>`) while a sent, accepted or confirmed provider refund of the same ticket or of the whole payment exists, and clears 7 days after the external row was written (no ack table). (4) `recordCancelRefundTx` caps a positive amount at `order_items.total` less the refunds of the ticket that still count, under `ticket_id` or `cancelled_ticket_id` (`refunds.TicketPriceLeftTx`; no order line, no cap): `htickets.ErrGatewayRefundExceedsPrice`, which the Bil24 shim turns into `hbil24.ErrRefundPriceExceedsTicket`, and REFUND_TICKET answers `-2` with nothing cancelled. Tests: `httpserver.TestExternalRefundOverlap_*`, `httpserver.TestCancelAutomaticRefund_*`, `refunds.TestExternalBudget_*` (create, options, claim park, queue retry), `refunds.TestTicketPriceLeft_CountsBothTicketColumns`, `opswatchdog.TestExternalRefundOverlap_LiveDB_RaiseAndClear`, `hbil24.TestRefundTicket_PriceAboveTheTicketIsInvalidRequest`. The web event center has no text of its own for `refund.in_flight` yet (it shows the generic notice).
+- **Ticket issuance and refunds of one payment run one after the other, under `refunds.LockPayment` (`htickets/issue_money_returned.go`, `refunds/paid_checkout.go`).**
+  Issuance finds the payment that completed the checkout, takes its refund
+  lock and then reads the accepted refunds (`TicketMoneyReturnedTx`; pending
+  with a provider id counts, a requested or approved one does not). All ticket
+  money returned, or the order cancelled: nothing is issued, the places go back
+  on sale and ONE audit row `v1.ticket.issuance_voided` is written. That row is
+  also the once-only marker, so never delete it: a voided order stays voided
+  even if its refund fails later, because the places may be sold again. A part
+  returned that names no ticket: tickets and letters go out as usual, on
+  `review_hold`, and the order is `partially_refunded`. "No active ticket" in
+  `ProjectOrderTx` does not mean refunded while no ticket exists at all. Where
+  arena took money, the money decides, not an order status `refunded`: that
+  refund may have failed since, and the order then leaves `refunded` with its
+  tickets. ONE rule before and after issuance (`CheckoutTicketMoneyTx`): once
+  the ticket money is back in full no ticket of the checkout stays active,
+  whichever refund came last and whether it names a ticket; a part back that
+  names no ticket holds them. The exception: money-only per-ticket refunds
+  (`cancel_ticket` false) alone never cancel anything. A checkout that names
+  none of its several succeeded payments: an untouched one pays for the
+  tickets and a refund of another changes nothing; without one, the first that
+  lost only a part does; all back in full means the money is back. A refund
+  that names no ticket counts for this decision only when its amount is ticket
+  money (`ReturnedTicketMoney.ByUnnamed`; in a mixed cart a dashboard refund of
+  another amount may be the goods'). A referral cashback refunds no ticket but
+  is money of the payment: the whole payment back, cashback included, means the
+  ticket money is back. The dashboard path uses the same rule (`Full`); when it
+  takes the goods' money along without naming the shop order, the row gets
+  `dashboard_goods_returned` with an alert text about the goods, and
+  `shop.refundHold` keeps them on the shelf (`partial_refund`,
+  409 `shop.partial_refund_review`) as long as nothing is left of the payment.
+  A cashback counts only once it SUCCEEDED: a pending one may fail weeks later
+  and nobody is told; its settle applies the rule again.
+- **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
+  The refund did not name it, so nothing checked it before. Under the ticket's
+  row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place
+  is not released, it goes on `review_hold` with a text that says so. A failed
+  check leaves the refund unsettled for the sweep. This holds for every ticket
+  the engine cancels without being named, a refund of the whole payment
+  included, and since 2026-12-25 for a full refund made in the provider's
+  dashboard or told through the old webhook (`KeepUsedTicketsTx`, called by
+  `hcheckout.cancelCheckoutTicketsTx`; the hold text has one writer,
+  `holdUsedTicketsTx`). The kept ticket gets no `v1.ticket.refunded`. The order
+  is `refunded` all the same: once the whole ticket money is back,
+  `ProjectOrderTx` does not count used tickets as a part that was kept, so a
+  `refunded` order may have an active ticket. `v1.ticket.refunded` carries the ticket's own price for a ticket
+  the refund does not name, and a ticket announced by another refund that
+  cancelled it is not announced again (`notAnnouncedTx`); two money-only refunds
+  of one ticket are two announcements.
+- **The old webhook `POST /v1/refunds/webhook` applies an event in ONE transaction (`applyInboundRefundEvent`).**
+  The `refund_events` row, the refund's state, the tickets and the order status
+  commit together under the payments' refund lock. An error answers 500 and
+  keeps nothing, so the provider's next delivery repeats the event; written
+  separately, a failed ticket step was lost, because a replay is a duplicate.
+  Only the outbox events are published after the commit, on purpose.
+- **A decision that depends on several payments locks all of them (`refunds.LockPaymentGroupTx`).**
+  Every succeeded payment of the checkout, in id order, as the FIRST payment
+  lock of the transaction; read `PaidByAnother` again after it. With only its
+  own lock, two dashboard refunds at once each see the other payment untouched.
+- **Only the payment that completed the checkout may touch its tickets (`Payment.PaidByAnother`).**
+  `checkout_sessions.payment_intent_id` names that payment (an old row that
+  names none: the rule of several payments above). A refund of another
+  payment of the same checkout is recorded with `order_id` NULL and changes no
+  ticket, hold or order. An empty or foreign reference with one payment counts as
+  "this payment paid". Its refund is not blocked by scanned tickets either. New code that goes from a payment to `checkout_session_id` and then to
+  tickets must check it.
+- **A decision about a ticket's money locks the ticket row BEFORE it reads the scan state (`refunds.LockTicketTx`).**
+  The lock and the check are two statements: only a later statement sees a scan
+  committed while the lock was awaited. Order: `LockPayment`, reservation,
+  sessions, places, ledger, then tickets in id order (cancelling a whole
+  checkout starts with `LockCheckoutTicketsTx`). A scan that arrives while the
+  provider call is in flight is still possible. Covered: the door-control app,
+  MACS scan events and Bil24 SCAN_TICKET (each locks the ticket) against
+  ticket cancellation, refund creation and the claim. NOT covered:
+  `hscanner/scanner_callback.go` (internal, for tests) reads the status without
+  the lock.
 - **The accounting workbook shows per ticket the sum of its succeeded refunds (`ListAccountingTickets`).** Provider and external refunds count, cashback and shop refunds do not, the rule of the "By sessions" sheet. `tickets.refund_price` is the amount of the refund that cancelled the ticket, not the total: it answers only for a ticket without a refund row. Settlement and reference are those of the latest refund.

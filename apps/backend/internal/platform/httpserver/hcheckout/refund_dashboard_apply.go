@@ -46,19 +46,30 @@ func savepoint(ctx context.Context, tx pgx.Tx, fn func(sp pgx.Tx) error) error {
 	return nil
 }
 
-// cancelCheckoutTicketsTx cancels every active ticket of the checkout
-// session and releases their places, on the caller's transaction. The
+// cancelCheckoutTicketsTx cancels every active ticket of the checkout session
+// that was not used at the gate and releases their places, on the caller's
+// transaction. A used ticket keeps its place and goes on review hold
+// (refunds.KeepUsedTicketsTx); kept is how many there are. The
 // cancellation itself must succeed (an error is returned and the caller
 // rolls everything back); each place release and the artifact revocation
 // run behind their own SAVEPOINT, so one inconsistent seat row is logged
 // and skipped (the money is already back) without poisoning the rest.
-func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund gen.RefundRow, checkoutSessionID uuid.UUID) ([]gen.TicketRow, error) {
+func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund gen.RefundRow, checkoutSessionID uuid.UUID) (cancelled []gen.TicketRow, kept int, err error) {
+	// The sessions row, then the tickets: the order of every cancellation.
+	used, err := refunds.KeepUsedTicketsTx(ctx, tx, checkoutSessionID, refund.ID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("lock and check the tickets: %w", err)
+	}
+	if len(used) > 0 {
+		h.logger.Error("refund_webhook: THE MONEY OF USED TICKETS WAS RETURNED; they were not cancelled and wait for review",
+			slog.String("event", "refund_of_used_ticket"), slog.String("refund_id", refund.ID.String()), slog.Int("tickets", len(used)))
+	}
 	txq := h.refundQueries.WithTx(tx)
 	reason := "inbound provider refund " + refund.ID.String()
 	refundID := refund.ID
-	cancelled, err := txq.CancelTicketsByCheckoutSession(ctx, checkoutSessionID, reason, &refundID)
+	cancelled, err = txq.CancelTicketsByCheckoutSession(ctx, checkoutSessionID, reason, &refundID, used...)
 	if err != nil {
-		return nil, fmt.Errorf("cancel tickets: %w", err)
+		return nil, 0, fmt.Errorf("cancel tickets: %w", err)
 	}
 	rowReleases := 0
 	legacyByTier := map[string]int32{}
@@ -109,19 +120,21 @@ func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund
 	}); err != nil {
 		h.logger.Error("refund_webhook: revoking ticket artifacts failed", slog.String("error", err.Error()))
 	}
-	return cancelled, nil
+	return cancelled, len(used), nil
 }
 
 // dashboardApply is the consequence of a refund made in the provider's
 // dashboard, run INSIDE the transaction that recorded it: a full ticket
-// refund cancels the order's tickets and projects the order status (refunded
+// refund cancels the order's tickets that were not used and projects the order status (refunded
 // plus its order_events row), an unallocated one flags the tickets for review. A
 // failure rolls the refund row back too, so the provider's redelivery
 // starts from nothing instead of finding a recorded refund whose tickets
 // are still valid.
 func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 	return func(ctx context.Context, tx pgx.Tx, res refunds.DashboardRefund) error {
-		if res.Payment.CheckoutSessionID == nil {
+		// Another payment completed the checkout: this one bought none of its
+		// tickets, so its refund is only recorded.
+		if res.Payment.CheckoutSessionID == nil || res.Payment.PaidByAnother {
 			return nil
 		}
 		cs := *res.Payment.CheckoutSessionID
@@ -144,7 +157,7 @@ func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 		if h.refundQueries == nil {
 			return fmt.Errorf("refund queries are not wired")
 		}
-		cancelled, err := h.cancelCheckoutTicketsTx(ctx, tx, row, cs)
+		cancelled, _, err := h.cancelCheckoutTicketsTx(ctx, tx, row, cs)
 		if err != nil {
 			return err
 		}

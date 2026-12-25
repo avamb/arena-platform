@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -195,6 +196,33 @@ func (h *Handler) handleBil24ScanTicket(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
+	// From here the ticket row is locked: its status, the barcode and the mark
+	// are one transaction, so a cancellation or a refund of the ticket is
+	// either seen below or waits for this scan and sees it.
+	commit := func() error { return nil }
+	if barcode.TicketID != nil {
+		tx, locked, lErr := h.lockScanTicket(ctx, barcode.ID, *barcode.TicketID)
+		if tx != nil {
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		}
+		if lErr != nil {
+			h.logger.Error("bil24_compat: SCAN_TICKET: ticket lock failed",
+				slog.String("ticket_id", barcode.TicketID.String()),
+				slog.String("error", lErr.Error()),
+			)
+			writeBil24JSON(w, http.StatusOK, bil24Error(
+				req.Command, ResultCodeInternalError,
+				h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+					"bil24.internal", "failed to resolve ticket", nil),
+			))
+			return
+		}
+		if tx != nil {
+			sq, barcode = h.barcodeQueries.WithTx(tx), locked
+			commit = func() error { return tx.Commit(ctx) }
+		}
+	}
+
 	// A cancelled or transferred ticket is not admitted even when its barcode
 	// row is still 'active' (the barcode revoke is a separate step and can lag
 	// or fail). The ticket status is the authority. A review_hold is a flag on
@@ -302,17 +330,14 @@ func (h *Handler) handleBil24ScanTicket(w http.ResponseWriter, r *http.Request, 
 			))
 			return
 		}
-		h.logger.Error("bil24_compat: SCAN_TICKET: mark scanned failed",
-			slog.String("barcode_id", barcode.ID.String()),
-			slog.String("error", err.Error()),
-		)
-		writeBil24JSON(w, http.StatusOK, bil24Error(
-			req.Command, ResultCodeInternalError,
-			h.localizeDesc(req.Locale, gwDefaultLocale(channel),
-				"bil24.internal", "failed to record scan", nil),
-		))
+		h.scanNotRecorded(w, req, channel, barcode.ID, err)
 		return
 	}
+	if err := commit(); err != nil {
+		h.scanNotRecorded(w, req, channel, barcode.ID, err)
+		return
+	}
+	sq = h.scanQuerier()
 
 	h.logger.Info("bil24_compat: SCAN_TICKET: scan recorded",
 		slog.String("barcode_id", scanned.ID.String()),
@@ -347,6 +372,38 @@ func (h *Handler) handleBil24ScanTicket(w http.ResponseWriter, r *http.Request, 
 	}
 
 	writeBil24JSON(w, http.StatusOK, bil24OK(req.Command, scanResult))
+}
+
+// scanNotRecorded answers a scan whose mark was not written: nobody is let in.
+func (h *Handler) scanNotRecorded(w http.ResponseWriter, req bil24Request, channel gen.SalesChannelRow, barcodeID uuid.UUID, err error) {
+	h.logger.Error("bil24_compat: SCAN_TICKET: mark scanned failed",
+		slog.String("barcode_id", barcodeID.String()),
+		slog.String("error", err.Error()),
+	)
+	writeBil24JSON(w, http.StatusOK, bil24Error(
+		req.Command, ResultCodeInternalError,
+		h.localizeDesc(req.Locale, gwDefaultLocale(channel),
+			"bil24.internal", "failed to record scan", nil),
+	))
+}
+
+// lockScanTicket opens the scan's transaction, locks the ticket row
+// (refunds.LockTicketTx, the lock every money decision takes) and re-reads
+// the barcode under it. tx is nil for a handler without a database (an
+// injected querier); the caller rolls back a tx it gets, with an error too.
+func (h *Handler) lockScanTicket(ctx context.Context, barcodeID, ticketID uuid.UUID) (pgx.Tx, gen.BarcodeRow, error) {
+	if h.scanQ != nil || h.barcodeQueries == nil || h.orderDeps.Pool == nil {
+		return nil, gen.BarcodeRow{}, nil
+	}
+	tx, err := h.orderDeps.Pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, gen.BarcodeRow{}, err
+	}
+	if err := refunds.LockTicketTx(ctx, tx, ticketID); err != nil {
+		return tx, gen.BarcodeRow{}, err
+	}
+	barcode, err := h.barcodeQueries.WithTx(tx).GetBarcodeByID(ctx, barcodeID)
+	return tx, barcode, err
 }
 
 // scanQuerier returns the ScanQuerier used by handleBil24ScanTicket. The

@@ -151,7 +151,8 @@ type SweepReport struct {
 	// Notices: buyer letters queued again (PAY-07).
 	Notices int
 	// Calls is the number of provider calls the pass made; Unknown how many
-	// of the retries ended without an answer.
+	// of the retry calls ended without an answer (never more than Calls: a
+	// retry that failed before its call is logged, not counted here).
 	Calls, Unknown int
 }
 
@@ -247,8 +248,11 @@ func (e *Engine) retryPass(ctx context.Context, now time.Time, rep *SweepReport,
 	if err != nil {
 		return err
 	}
+	// notCalled: retries that failed before their call (the database, the
+	// section's deadline). They end the section like unanswered calls do.
+	notCalled := 0
 	for _, id := range retry {
-		if *budget <= 0 || rep.Unknown >= maxUnknownPerPass || ctx.Err() != nil {
+		if *budget <= 0 || rep.Unknown+notCalled >= maxUnknownPerPass || ctx.Err() != nil {
 			break
 		}
 		r, called, derr := e.drive(ctx, id)
@@ -256,8 +260,10 @@ func (e *Engine) retryPass(ctx context.Context, now time.Time, rep *SweepReport,
 			if called {
 				*budget--
 				rep.Calls++
+				rep.Unknown++
+			} else {
+				notCalled++
 			}
-			rep.Unknown++
 			e.logger.Error("refunds: sweep retry failed", "refund_id", id.String(), "error", derr.Error())
 			continue
 		}
@@ -632,6 +638,8 @@ func alertText(r Refund, ticketStatus string) string {
 			return head + fmt.Sprintf(" and was reversed by the provider afterwards: the money did not go back to the buyer. Check the provider dashboard and decide with the organizer what happens to the order's tickets. Order %s.", uuidString(r.OrderID))
 		case DashboardCapped:
 			return head + fmt.Sprintf(" for more than was left of the payment; it was recorded as what was left (%d %s). The order's tickets were cancelled only if that completed the whole payment; otherwise they are on review hold. Check the provider dashboard for the difference. Order %s.", r.Amount, esc(r.Currency), uuidString(r.OrderID))
+		case DashboardGoodsReturned:
+			return head + fmt.Sprintf(" and returned the rest of the whole payment, the goods' money included. The tickets are settled; the order of the goods is not: no refund names it. Do not hand the goods out, and check the goods order with the organizer. Ticket order %s.", uuidString(r.OrderID))
 		case DashboardOverPayment:
 			return head + fmt.Sprintf(" after the payment was already fully refunded; nothing was applied and it is parked for review. Check the provider dashboard: the buyer may have been refunded twice. Order %s.", uuidString(r.OrderID))
 		case DashboardLegacyParked:
@@ -882,8 +890,9 @@ func (e *Engine) applyStatus(ctx context.Context, id uuid.UUID, pay Payment, res
 				reason += ": " + res.FailureMessage
 			}
 			if cur.cashbackOnly() {
-				// A "refer a friend" cashback cancels no ticket, so there is
-				// nothing for an operator to put right: the provider's failure
+				// A "refer a friend" cashback cancels no ticket while it is
+				// pending (TicketMoneyReturnedTx counts it only once it
+				// succeeded), so there is nothing for an operator to put right: the provider's failure
 				// is final (Stripe cancels a refund it held for lack of
 				// balance after 45 days, failure_reason insufficient_funds).
 				// The reward reads the provider's code from the row (spec 52
