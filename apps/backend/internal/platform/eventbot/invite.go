@@ -807,6 +807,8 @@ func (b *Bot) inviteFailureWhy(loc string, err error, id *Identity) (why string,
 	switch {
 	case errors.Is(err, errInviteNotSaved):
 		return b.texts.T(loc, "bot.inv.why_not_saved", nil), false
+	case inviteFailureTemporary(err):
+		// Below: a 5xx may carry an "invitation." code too.
 	case code == invCodeNotEnough || code == invCodeCapacityExceeded:
 		return b.texts.T(loc, "bot.inv.why_full", nil), true
 	case code == invCodeSessionCancelled:
@@ -820,6 +822,13 @@ func (b *Bot) inviteFailureWhy(loc string, err error, id *Identity) (why string,
 	}
 	b.logger.Error("eventbot: issuing an invitation failed", slog.Int64("telegram_user_id", id.Link.TelegramUserID), slog.String("error", err.Error()))
 	return b.texts.T(loc, "bot.inv.why_error", nil), false
+}
+
+// inviteFailureTemporary reports an answer that says nothing about the
+// invitation: the server failed or asks to come back later.
+func inviteFailureTemporary(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && (ae.Status >= 500 || ae.Status == http.StatusTooManyRequests)
 }
 
 // ─── typed text ───────────────────────────────────────────────────────────────

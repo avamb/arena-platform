@@ -292,8 +292,13 @@ func TestInviteRun_SaysWhatIsKnownOfEachGuest(t *testing.T) {
 	// The server says there is no place: b has no invitation, and that is known.
 	e.api.set(func() { e.api.refuse = map[string]string{"b@example.com": "409 invitation.not_enough_places"} })
 	e.press("iv:go")
-	if text := e.onRun("refused"); strings.Contains(text, T("bot.inv.partial_unknown")) || !inOrder(text, T("bot.inv.partial_left"), "b@example.com", "c@example.com") {
+	text, data := lastCall(t, e.tg)
+	if strings.Contains(text, T("bot.inv.partial_unknown")) || !inOrder(text, T("bot.inv.partial_done"), "a@example.com", T("bot.inv.partial_left"), "b@example.com", "c@example.com") {
 		t.Errorf("a definite refusal: %q", text)
+	}
+	// Nothing is unknown any more: the operation is over and a new one can start.
+	if trContains(data, "iv:go") || !trContains(data, "iv:i") || e.row() {
+		t.Errorf("a definite refusal: buttons %v, stored %v", data, e.row())
 	}
 }
 
@@ -359,16 +364,37 @@ func TestInviteRun_NoRequestWithoutAStoredOperation(t *testing.T) {
 	}
 }
 
-// Refused before anybody could be issued: nothing is left to continue.
-func TestInviteRun_ARefusalOfTheFirstGuestEndsIt(t *testing.T) {
-	e := newIrEnv(t)
-	e.api.refuse = map[string]string{"a@example.com": "422 invitation.session_cancelled"}
-	e.offer("iv:go")
-	e.press("iv:go")
-	e.offer("iv:new")
-	e.press("iv:new")
-	if _, data := lastCall(t, e.tg); !trContains(data, "iv:i") || trContains(data, "iv:go") {
-		t.Errorf("buttons %v", data)
+// A definite refusal ends the operation, whoever is issued already; a failure
+// that says nothing about the invitation keeps it.
+func TestInviteRun_WhatARefusalDoes(t *testing.T) {
+	for _, c := range []struct {
+		guest, answer string
+		ends          bool
+	}{
+		{"a@example.com", "422 invitation.session_cancelled", true},
+		{"b@example.com", "422 invitation.session_cancelled", true},
+		{"b@example.com", "409 invitation.not_enough_places", true},
+		{"b@example.com", "404 tier.not_found", true},
+		{"b@example.com", "429 rate_limited", false},
+		{"b@example.com", "500 invitation.issue_failed", false},
+		{"b@example.com", "503 unavailable", false},
+	} {
+		e := newIrEnv(t)
+		e.api.refuse = map[string]string{c.guest: c.answer}
+		e.offer("iv:go")
+		e.press("iv:go")
+		text, data := lastCall(t, e.tg)
+		if e.row() == c.ends || trContains(data, "iv:go") == c.ends {
+			t.Errorf("%s for %s: stored %v, buttons %v", c.answer, c.guest, e.row(), data)
+		}
+		if temporary := strings.Contains(text, e.b.texts.T("en", "bot.inv.why_error", nil)); temporary == c.ends {
+			t.Errorf("%s for %s: %q", c.answer, c.guest, text)
+		}
+		e.offer("iv:new")
+		e.press("iv:new")
+		if _, data := lastCall(t, e.tg); trContains(data, "iv:i") != c.ends {
+			t.Errorf("%s for %s: the next entry has %v", c.answer, c.guest, data)
+		}
 	}
 }
 

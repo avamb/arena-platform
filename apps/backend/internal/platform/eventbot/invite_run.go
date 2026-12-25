@@ -6,8 +6,8 @@ package eventbot
 // only the operation's own request ids make a repeat safe. The operation
 // therefore moves out of the "invite" dialog, which ends with any other screen
 // and after 30 minutes, into a dialog of its own (kind "invite_run"). It ends
-// when every guest is issued, when the server refused it before anybody could
-// have been issued, or when the person finishes it after a warning.
+// when every guest is issued, when the server gives a definite refusal and no
+// guest's result is unknown, or when the person finishes it after a warning.
 //
 // It holds the guests' addresses, so it is not kept longer than it can be of
 // use: 30 days after the last action on it, or until the Telegram account is
@@ -206,15 +206,20 @@ func (b *Bot) showInviteRun(ctx context.Context, chatID int64, msgID *int, id *I
 	if head == "" {
 		head = b.texts.T(loc, "bot.inv.started", vars)
 	}
-	text := head
-	if issued, _ := inviteOutcome(st); len(issued) > 0 {
-		text += "\n\n" + b.texts.T(loc, "bot.inv.partial_done", map[string]any{"List": b.issuedLines(issued)})
-	}
-	b.reply(ctx, chatID, msgID, clipMessage(text+b.openGuestsText(loc, st), maxMessageRunes), b.invMarkup(
+	b.reply(ctx, chatID, msgID, clipMessage(head+b.allGuestsText(loc, st), maxMessageRunes), b.invMarkup(
 		[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.retry_btn", "iv:go")},
 		[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.list_btn", "iv:l")},
 		finish, home,
 	))
+}
+
+// allGuestsText lists every guest by result, the issued ones first.
+func (b *Bot) allGuestsText(loc string, st inviteDialog) string {
+	text := ""
+	if issued, _ := inviteOutcome(st); len(issued) > 0 {
+		text = "\n\n" + b.texts.T(loc, "bot.inv.partial_done", map[string]any{"List": b.issuedLines(issued)})
+	}
+	return text + b.openGuestsText(loc, st)
 }
 
 // openGuestsText lists the guests with an unknown result apart from those
@@ -366,10 +371,11 @@ func (b *Bot) sendInvitations(ctx context.Context, chatID int64, editMsgID *int,
 	head := b.texts.T(loc, "bot.inv.partial", map[string]any{
 		"Done": len(issued), "N": len(st.Rcpt), "Why": why,
 	})
-	if unknown, _ := inviteOpenGuests(st); final && len(issued) == 0 && len(unknown) == 0 {
-		// Refused with nobody issued: there is nothing to continue or to lose.
+	if unknown, _ := inviteOpenGuests(st); final && len(unknown) == 0 {
+		// A definite refusal, and it is known who has a ticket and who has none:
+		// the answer names both, and a new operation is free to start.
 		b.dropInviteRun(ctx, tg)
-		b.reply(ctx, chatID, editMsgID, clipMessage(head+b.openGuestsText(loc, st), maxMessageRunes), b.inviteAfterMarkup(loc))
+		b.reply(ctx, chatID, editMsgID, clipMessage(head+b.allGuestsText(loc, st), maxMessageRunes), b.inviteAfterMarkup(loc))
 		return
 	}
 	b.showInviteRun(ctx, chatID, editMsgID, id, st, head)
