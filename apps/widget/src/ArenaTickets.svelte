@@ -2404,7 +2404,7 @@
         status={orderStatus}
         locale={normLocale}
         expiresAt={holdExpiresAt}
-        onRecover={handleRecover}
+        onRecover={statusOnly ? undefined : handleRecover}
         onChooseAgain={!statusOnly && recoverRefused ? chooseAgainAfterExpiry : undefined}
         chooseSeats={recoverSeats}
         onRetry={statusOnly ? undefined : handleRetry}
