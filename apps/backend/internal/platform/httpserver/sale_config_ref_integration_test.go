@@ -89,8 +89,8 @@ func TestSaleConfig_EveryNewPaymentNamesTheSelectedConfig(t *testing.T) {
 			secrets := `{"api_key":"sk_live_x","webhook_secret":"whsec_live","publishable_key":"pk_live_x"}`
 			if name == "recorded attempt" || name == "subscription charge" {
 				provider = "allpay"
-				secrets = `{"merchant_id":"live-login","api_key":"live-key"}`
-				mustExec(t, ctx, pool, `UPDATE payment_provider_configs SET provider = 'allpay', secrets = '{"merchant_id":"test-login","api_key":"test-key"}' WHERE id = $1`, f.configID)
+				secrets = `{"merchant_id":"live-login","secret_key":"live-key"}`
+				mustExec(t, ctx, pool, `UPDATE payment_provider_configs SET provider = 'allpay', secrets = '{"merchant_id":"test-login","secret_key":"test-key"}' WHERE id = $1`, f.configID)
 				mustExec(t, ctx, pool, `UPDATE sales_channels SET provider = 'allpay' WHERE id = $1`, f.channelID)
 			}
 			check := func(what string) {
