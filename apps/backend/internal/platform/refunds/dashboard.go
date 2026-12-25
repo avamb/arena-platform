@@ -299,8 +299,10 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 				return nil
 			}
 		}
+		// A payment that did not complete the checkout bought nothing of the
+		// order: its refund names no order and asks nobody to attribute it.
 		var orderID *uuid.UUID
-		if pay.CheckoutSessionID != nil {
+		if pay.CheckoutSessionID != nil && !pay.PaidByAnother {
 			if err := tx.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1 AND org_id = $2`,
 				*pay.CheckoutSessionID, orgID).Scan(&orderID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -423,7 +425,7 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
-		case !out.Full && shopOrderID == nil:
+		case !out.Full && shopOrderID == nil && !pay.PaidByAnother:
 			code = DashboardPartial
 		}
 		if code != "" {

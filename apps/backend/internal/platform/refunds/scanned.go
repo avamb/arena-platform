@@ -321,9 +321,28 @@ func (e *Engine) TicketScannedIgnoringExceptions(ctx context.Context, ticketID u
 // scanned is failed (nothing was sent) and the attempt is journaled.
 func (e *Engine) blockScannedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Refund, uuid.UUID, error) {
 	var ticket uuid.UUID
+	// The tickets are locked first: a scan being written right now is waited
+	// for and seen by the check below, a later one waits for this claim.
+	rows, err := tx.Query(ctx, `SELECT t.id FROM refunds r
+		JOIN payment_intents pi ON pi.id = r.payment_intent_id
+		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
+		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL
+		                       AND t.checkout_session_id = pi.checkout_session_id))
+		WHERE r.id = $1 AND r.state = 'provider_pending' AND r.provider_refund_id IS NULL AND r.provider_attempts = 0
+		  AND `+refundIgnoresScanSQL+` IS NOT TRUE`, id)
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+	if err := lockTicketsTx(ctx, tx, ids); err != nil {
+		return nil, uuid.Nil, err
+	}
 	// A refund of the whole payment (no ticket of its own) is held to every
 	// ticket sold with that payment, a cancelled one included.
-	err := tx.QueryRow(ctx, `SELECT t.id FROM refunds r
+	err = tx.QueryRow(ctx, `SELECT t.id FROM refunds r
 		JOIN payment_intents pi ON pi.id = r.payment_intent_id
 		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
 		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL

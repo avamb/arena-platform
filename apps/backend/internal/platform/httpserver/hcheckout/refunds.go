@@ -43,7 +43,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
@@ -1239,9 +1238,9 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 			// A shop-order refund returns goods money: it never cancels or
 			// holds the tickets of the same payment.
 			if updated.Amount < pi.TicketAmount() {
-				h.applyPartialInboundRefundHold(ctx, updated, *pi.CheckoutSessionID)
+				h.applyPartialInboundRefundHold(ctx, updated, pi.ID, *pi.CheckoutSessionID)
 			} else {
-				h.applyFullInboundRefundCancellation(ctx, updated, *pi.CheckoutSessionID)
+				h.applyFullInboundRefundCancellation(ctx, updated, pi.ID, *pi.CheckoutSessionID)
 			}
 		}
 	}
@@ -1259,24 +1258,18 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 // inventory in one transaction (AB-49 step 6 — the defensive secondary
 // trigger; a refund started in the provider's dashboard must also stop
 // the tickets from admitting and return the places to sale).
-func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund gen.RefundRow, checkoutSessionID uuid.UUID) {
+// It runs under the payment's refund lock, so it never overlaps with the
+// ticket issuance of the same payment.
+func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund gen.RefundRow, paymentID, checkoutSessionID uuid.UUID) {
 	if h.pool == nil || h.refundQueries == nil {
 		return
 	}
-	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		h.logger.Error("refund_webhook: begin cancellation tx failed",
-			slog.String("refund_id", refund.ID.String()),
-			slog.String("error", err.Error()),
-		)
-		return
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	txq := h.refundQueries.WithTx(tx)
-
-	reason := "inbound provider refund " + refund.ID.String()
-	refundID := refund.ID
-	cancelled, err := txq.CancelTicketsByCheckoutSession(ctx, checkoutSessionID, reason, &refundID)
+	var cancelled []gen.TicketRow
+	applied, err := h.inboundRefundTx(ctx, paymentID, func(tx pgx.Tx) error {
+		var err error
+		cancelled, err = h.cancelCheckoutTicketsTx(ctx, tx, refund, checkoutSessionID)
+		return err
+	})
 	if err != nil {
 		h.logger.Error("refund_webhook: ticket cancellation failed",
 			slog.String("refund_id", refund.ID.String()),
@@ -1285,64 +1278,7 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 		)
 		return
 	}
-
-	// Release each ticket's seat / GA unit and restore ledger capacity.
-	// The ledger scope mirrors checkout conversion: released rows mean
-	// session-level (nil tier) capacity; row-less legacy tickets restore
-	// per-tier. Release failures are logged but do NOT abort — the
-	// tickets are already refunded at the provider; keeping them
-	// admitting because a seat row is inconsistent would be worse.
-	rowReleases := 0
-	legacyByTier := map[string]int32{}
-	legacyTiers := map[string]*uuid.UUID{}
-	for _, t := range cancelled {
-		outcome, relErr := htickets.ReleaseCancelledTicketInventoryTx(ctx, txq, t)
-		if relErr != nil {
-			h.logger.Error("refund_webhook: seat release failed",
-				slog.String("ticket_id", t.ID.String()),
-				slog.String("error", relErr.Error()),
-			)
-			continue
-		}
-		if outcome.RowReleased() {
-			rowReleases++
-		} else {
-			key := ""
-			if t.TierID != nil {
-				key = t.TierID.String()
-			}
-			legacyByTier[key]++
-			legacyTiers[key] = t.TierID
-		}
-	}
-	if len(cancelled) > 0 && h.inventoryQueries != nil {
-		invQ := h.inventoryQueries.WithTx(tx)
-		if rowReleases > 0 {
-			if _, invErr := invQ.RestoreSoldCapacity(ctx, cancelled[0].SessionID, nil, int32(rowReleases)); invErr != nil {
-				h.logger.Error("refund_webhook: session-level capacity restore failed",
-					slog.String("checkout_session_id", checkoutSessionID.String()),
-					slog.String("error", invErr.Error()),
-				)
-			}
-		}
-		for key, n := range legacyByTier {
-			if _, invErr := invQ.RestoreSoldCapacity(ctx, cancelled[0].SessionID, legacyTiers[key], n); invErr != nil {
-				h.logger.Error("refund_webhook: per-tier capacity restore failed",
-					slog.String("tier", key),
-					slog.String("error", invErr.Error()),
-				)
-			}
-		}
-	}
-
-	// Revoke barcodes + credentials so refunded tickets stop scanning.
-	htickets.RevokeTicketArtifactsTx(ctx, h.logger, h.ticketQueries, h.ticketQueries, tx, cancelled)
-
-	if err := tx.Commit(ctx); err != nil {
-		h.logger.Error("refund_webhook: cancellation tx commit failed",
-			slog.String("refund_id", refund.ID.String()),
-			slog.String("error", err.Error()),
-		)
+	if !applied {
 		return
 	}
 
@@ -1350,7 +1286,6 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 		slog.String("refund_id", refund.ID.String()),
 		slog.String("checkout_session_id", checkoutSessionID.String()),
 		slog.Int("cancelled_count", len(cancelled)),
-		slog.Int("rows_released", rowReleases),
 	)
 
 	// Publish Bil24-compatible scanner refund events (feature #143) and
@@ -1374,25 +1309,55 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 	}
 }
 
+// inboundRefundTx runs fn in one transaction under the payment's refund lock.
+// applied is false, and fn is not run, when another payment completed the
+// checkout: a refund of this one touches no ticket.
+func (h *Handler) inboundRefundTx(ctx context.Context, paymentID uuid.UUID, fn func(tx pgx.Tx) error) (applied bool, err error) {
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := refunds.LockPayment(ctx, tx, paymentID); err != nil {
+		return false, err
+	}
+	other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, paymentID)
+	if err != nil || other {
+		return false, err
+	}
+	if err := fn(tx); err != nil {
+		return false, err
+	}
+	return true, tx.Commit(ctx)
+}
+
 // applyPartialInboundRefundHold handles a PARTIAL inbound provider
 // refund: no automatic cancellation (an agent must not invent a
 // proportional-allocation rule) — every active ticket of the order is
 // flagged for human review, loudly. The hold is a review flag, never an
 // admission state, and is never sent to the scanning service.
-func (h *Handler) applyPartialInboundRefundHold(ctx context.Context, refund gen.RefundRow, checkoutSessionID uuid.UUID) {
-	if h.ticketQueries == nil {
+func (h *Handler) applyPartialInboundRefundHold(ctx context.Context, refund gen.RefundRow, paymentID, checkoutSessionID uuid.UUID) {
+	if h.pool == nil || h.ticketQueries == nil {
 		return
 	}
 	reason := "partial inbound refund " + refund.ID.String() +
 		" (" + strconv.FormatInt(refund.Amount, 10) + " " + refund.Currency +
 		") — attribute to specific tickets"
-	held, err := h.ticketQueries.SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, reason)
+	var held int64
+	applied, err := h.inboundRefundTx(ctx, paymentID, func(tx pgx.Tx) error {
+		var err error
+		held, err = h.ticketQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, reason)
+		return err
+	})
 	if err != nil {
 		h.logger.Error("refund_webhook: review hold failed",
 			slog.String("refund_id", refund.ID.String()),
 			slog.String("checkout_session_id", checkoutSessionID.String()),
 			slog.String("error", err.Error()),
 		)
+		return
+	}
+	if !applied {
 		return
 	}
 	// ERROR level deliberately: this REQUIRES operator attention (the

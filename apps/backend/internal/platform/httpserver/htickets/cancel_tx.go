@@ -220,6 +220,20 @@ func (h *Handler) CancelTicketInTx(ctx context.Context, tx pgx.Tx, p CancelTicke
 		}
 	}
 
+	// The ticket row next, before its scan state is read: a scan being written
+	// right now is waited for and then seen by the check below, a later one
+	// waits for this cancellation.
+	if lerr := refunds.LockTicketTx(ctx, tx, p.TicketID); lerr != nil {
+		h.logger.Error("ticket.cancel: ticket lock failed",
+			slog.String("id", p.TicketID.String()), slog.String("error", lerr.Error()))
+		return out, &CancelTicketError{
+			Status:  http.StatusInternalServerError,
+			Code:    "ticket.cancel_failed",
+			Message: "failed to cancel ticket",
+			Err:     lerr,
+		}
+	}
+
 	if p.ScanGuard && (p.RefundMode == "manual" || p.RefundMode == "automatic") {
 		var blocked bool
 		var gerr error

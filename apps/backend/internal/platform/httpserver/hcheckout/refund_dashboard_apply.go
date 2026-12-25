@@ -53,6 +53,10 @@ func savepoint(ctx context.Context, tx pgx.Tx, fn func(sp pgx.Tx) error) error {
 // run behind their own SAVEPOINT, so one inconsistent seat row is logged
 // and skipped (the money is already back) without poisoning the rest.
 func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund gen.RefundRow, checkoutSessionID uuid.UUID) ([]gen.TicketRow, error) {
+	// The sessions row, then the tickets: the order of every cancellation.
+	if err := refunds.LockCheckoutTicketsTx(ctx, tx, checkoutSessionID); err != nil {
+		return nil, fmt.Errorf("lock tickets: %w", err)
+	}
 	txq := h.refundQueries.WithTx(tx)
 	reason := "inbound provider refund " + refund.ID.String()
 	refundID := refund.ID
@@ -121,7 +125,9 @@ func (h *Handler) cancelCheckoutTicketsTx(ctx context.Context, tx pgx.Tx, refund
 // are still valid.
 func (h *Handler) dashboardApply(out *dashboardOutcome) refunds.DashboardApply {
 	return func(ctx context.Context, tx pgx.Tx, res refunds.DashboardRefund) error {
-		if res.Payment.CheckoutSessionID == nil {
+		// Another payment completed the checkout: this one bought none of its
+		// tickets, so its refund is only recorded.
+		if res.Payment.CheckoutSessionID == nil || res.Payment.PaidByAnother {
 			return nil
 		}
 		cs := *res.Payment.CheckoutSessionID

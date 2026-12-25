@@ -655,9 +655,10 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 	// flag the active tickets for review in the same transaction (AB-49).
 	// A product refund is already attributed by its shop order.
 	// A refund of the ticket-cancel route names its ticket (fourth review,
-	// H-1), even when the route could not link it.
+	// H-1), even when the route could not link it. A payment that did not
+	// complete the checkout bought none of its tickets.
 	if updated.Accepted() && updated.TicketID == nil && updated.ShopOrderID == nil && !updated.fromTicketCancel() &&
-		updated.Amount < pay.TicketAmount() && pay.CheckoutSessionID != nil {
+		updated.Amount < pay.TicketAmount() && pay.CheckoutSessionID != nil && !pay.PaidByAnother {
 		attributed, err := ticketsLinkedTo(ctx, tx, updated.ID)
 		if err != nil {
 			return Refund{}, err

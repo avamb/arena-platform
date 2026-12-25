@@ -130,7 +130,8 @@ type scopeTicket struct {
 //     refund owns — the set stays the same however many times it is
 //     settled, so a cancellation that failed half-way is finished later;
 //   - a partial order-level refund covers nothing (its tickets were put on
-//     review hold when the provider accepted it).
+//     review hold when the provider accepted it), and so does any order-level
+//     refund of a payment that did not complete the checkout (PaidByAnother).
 func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scopeTicket, error) {
 	var out []scopeTicket
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
@@ -152,7 +153,7 @@ func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scop
 			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', false
 				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
 				WHERE t.id = $2 AND (t.refund_id = $1 OR t.refund_id IS NULL)`, r.ID, *r.CancelledTicketID)
-		case pay.CheckoutSessionID != nil && r.Amount >= pay.TicketAmount():
+		case pay.CheckoutSessionID != nil && !pay.PaidByAnother && r.Amount >= pay.TicketAmount():
 			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', true
 				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
 				WHERE t.checkout_session_id = $1
@@ -281,6 +282,9 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	if r.OrderID == nil && pay.CheckoutSessionID == nil {
 		return nil
 	}
+	if pay.PaidByAnother && r.TicketID == nil && !r.fromTicketCancel() {
+		return nil // this payment did not buy the order
+	}
 	orderID := r.OrderID
 	if orderID == nil {
 		var id uuid.UUID
@@ -302,12 +306,29 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM orders WHERE id = $1 FOR UPDATE`, *orderID); err != nil {
 		return err
 	}
+	// A checkout without any ticket is not issued yet: "no active ticket left"
+	// says nothing about it, only the money returned does.
+	unissued := false
+	if pay.ID != uuid.Nil {
+		var noTickets bool
+		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM tickets t
+			JOIN orders o ON o.checkout_session_id = t.checkout_session_id WHERE o.id = $1)`, *orderID).Scan(&noTickets); err != nil {
+			return err
+		}
+		if noTickets {
+			returned, err := TicketMoneyReturnedTx(ctx, tx, pay.ID)
+			if err != nil {
+				return err
+			}
+			unissued = !returned.AllReturned
+		}
+	}
 	if _, err := tx.Exec(ctx, `UPDATE orders o
-		SET status = CASE WHEN EXISTS (SELECT 1 FROM tickets t
+		SET status = CASE WHEN $2::boolean OR EXISTS (SELECT 1 FROM tickets t
 		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
 		                  THEN 'partially_refunded' ELSE 'refunded' END,
 		    updated_at = now()
-		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID); err != nil {
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued); err != nil {
 		return err
 	}
 	var already bool
