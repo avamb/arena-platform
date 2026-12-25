@@ -506,6 +506,9 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 			// sweep finishes it (TestRefundBeforeIssue_SettledBeforeTheConversion).
 			if e.n(t, `SELECT count(*) FROM refunds WHERE id = $1 AND settled_at IS NULL`, id) == 1 {
 				bySweep++
+				if !unconverted {
+					t.Error("the refund is unsettled although the hold was converted before it")
+				}
 				e.refundSweep(t)
 			}
 			e.ledgerAgrees(t)
@@ -543,6 +546,12 @@ func TestRefundBeforeIssue_SettledBeforeTheConversion(t *testing.T) {
 	}
 	if n := unsettled(); n != 1 {
 		t.Fatalf("%d unsettled refunds before the conversion, want 1", n)
+	}
+	// A repair that comes too early does no harm.
+	e.refundSweep(t)
+	e.ledgerAgrees(t)
+	if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, sale.cs); n != 2 {
+		t.Errorf("%d active tickets before the conversion, want both", n)
 	}
 	e.convert(t, sale)
 	e.refundSweep(t)
