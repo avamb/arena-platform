@@ -1,7 +1,8 @@
 // Package pdf renders the e-ticket PDF for a single issued ticket.
 //
-// This package is intentionally a pure renderer: Render performs no IO and
-// has no global state. The caller resolves every dependency (organization
+// This package is intentionally a pure renderer: Render performs no IO (a
+// picture it cannot draw is logged) and its only global state is a small cache
+// of prepared pictures. The caller resolves every dependency (organization
 // logo and event poster bytes via the media adapter, holder information from
 // the order, session metadata, the ticket's EAN-13 credential) and passes
 // them in through the Ticket struct.
@@ -306,7 +307,8 @@ func Render(ctx context.Context, ticket Ticket) ([]byte, error) {
 }
 
 // RenderFormat renders the ticket in the requested layout. The function is
-// pure: it performs no network or filesystem IO and holds no global state.
+// pure: it performs no network or filesystem IO. Text is passed through
+// CleanText and pictures are reduced to their print size before layout.
 //
 // It is also byte-deterministic — the same (ticket, format) pair renders to
 // the same bytes — with ONE known exception: when a ticket carries a logo
@@ -331,7 +333,7 @@ func RenderFormat(ctx context.Context, ticket Ticket, format Format) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	return renderWithSpec(ticket, spec)
+	return renderWithSpec(prepareTicket(ticket), spec)
 }
 
 // RenderMany renders every ticket as its own page of ONE PDF, in the order
@@ -355,7 +357,11 @@ func RenderMany(ctx context.Context, tickets []Ticket) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return renderPagesWithSpec(tickets, spec)
+	prepared := make([]Ticket, len(tickets))
+	for i, t := range tickets {
+		prepared[i] = prepareTicket(t)
+	}
+	return renderPagesWithSpec(prepared, spec)
 }
 
 // pinnedTimestamp is the fixed sentinel stamped into every render as the PDF
@@ -620,7 +626,7 @@ func decodeImageInfo(b []byte) (imageInfo, bool) {
 }
 
 // SupportsImage reports whether b is an image this renderer can actually
-// draw — a decodable PNG or JPEG.
+// draw — a PNG or JPEG that decodes and is within the pixel limit.
 //
 // It exists so a caller that FETCHES artwork (the delivery worker pulling
 // an event poster out of the media store) can ask the renderer itself
@@ -629,15 +635,14 @@ func decodeImageInfo(b []byte) (imageInfo, bool) {
 // error: OrgLogo and PosterImage are both optional, and the page prints
 // without them.
 func SupportsImage(b []byte) bool {
-	_, ok := decodeImageInfo(b)
-	return ok
+	return preparePicture(b, posterPicture) != nil
 }
 
 // fitBox scales a (w,h) pixel image into a boxW x boxH box, preserving the
 // aspect ratio (letterboxing rather than cropping). The ported WordPress
 // renderer centre-CROPS the poster to a fixed 320:335 ratio before handing it
-// to mPDF; this package has no image pipeline and will not re-encode
-// organizer artwork, so it fits inside the same box instead — the poster
+// to mPDF; this package never crops organizer artwork, so it fits inside the
+// same box instead — the poster
 // column's width is what the layout depends on, and a letterboxed poster is
 // honest where a stretched one is not.
 func fitBox(imgW, imgH int, boxW, boxH float64) (w, h float64) {
