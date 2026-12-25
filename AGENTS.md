@@ -408,6 +408,9 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
 * A payment that finds its checkout on another hold (/recover) completes that hold at an equal amount, else releases it and refunds (recovered_payment.go)
+* A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
+* A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
+* A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 
 ### [Meta integration](docs/agents/meta-integration.md)
 

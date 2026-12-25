@@ -7396,6 +7396,13 @@ export interface paths {
          *     the response cannot be used to probe which ids belong to whom. The
          *     only work done before the signature check is one primary-key read.
          *
+         *     A config that was switched off, is incomplete or was deleted still
+         *     receives: an event its own secret verifies is processed as on an
+         *     active config, because payments, refunds and disputes of that
+         *     account arrive after it stopped taking new payments. A deleted
+         *     config settles only payments started before it was deleted; an
+         *     event of a later one is acknowledged as not an arena payment.
+         *
          *     Everything after authentication — body shapes, event-type mapping,
          *     the `payment_status` gate on `checkout.session.completed`,
          *     idempotency, and the state machine — is identical to
@@ -23750,7 +23757,7 @@ export interface components {
             test_outcome_available: boolean;
             /** @description Set by the rebuild route — the evidence was saved as a draft at the provider. */
             draft_saved?: boolean;
-            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable). */
+            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, dispute_not_found when the payment key belongs to another account, closed_for_evidence, provider_unavailable). */
             draft_error?: string | null;
         };
         /** @description The organizer's answer. */
@@ -75548,9 +75555,9 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.invalid_signature` — the signature did not verify
-             *     against this config's secret, the expected signature header was
-             *     absent, or the config has no signing secret stored.
+             * @description `webhook.invalid_signature` — on an active config the signature
+             *     did not verify against its secret, the expected signature header
+             *     was absent, or the config has no signing secret stored.
              */
             401: {
                 headers: {
@@ -75561,10 +75568,11 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.config_not_found` — unknown, deleted, inactive or
-             *     not-fully-configured config. Deliberately detail-free and
-             *     identical for every one of those cases, so the endpoint cannot
-             *     be used to enumerate config ids.
+             * @description `webhook.config_not_found` — unknown config, or a switched off,
+             *     incomplete or deleted one whose own secret does not verify the
+             *     delivery. Deliberately detail-free and identical for every one
+             *     of those cases, so the endpoint cannot be used to enumerate
+             *     config ids.
              */
             404: {
                 headers: {
@@ -99836,7 +99844,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
+            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable) or belongs to an account without this dispute (dispute.not_found_at_provider), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
             422: {
                 headers: {
                     [name: string]: unknown;

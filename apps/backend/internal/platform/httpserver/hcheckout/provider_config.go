@@ -309,13 +309,13 @@ func (h *Handler) webhookSecretsFromOrgConfig(ctx context.Context, body []byte, 
 	default:
 		return legacyOrgSecrets{}
 	}
-	out := map[string]string{}
+	out, configs := map[string]string{}, map[string]uuid.UUID{}
 	for _, provider := range legacyWebhookProviders() {
 		if cfg, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider); cfgErr == nil {
 			if secret := WebhookSecretFromConfig(cfg); secret != "" {
-				out[provider] = secret
+				out[provider], configs[provider] = secret, cfg.ID
 			}
 		}
 	}
-	return legacyOrgSecrets{OrgID: &orgID, Secrets: out}
+	return legacyOrgSecrets{OrgID: &orgID, Secrets: out, Configs: configs}
 }

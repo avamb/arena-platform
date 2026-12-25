@@ -95,6 +95,7 @@ const (
 	fpPaidNoTickets     = "paid_no_tickets"
 	fpPaymentNotDone    = "payment_not_completed"
 	fpManualReview      = "manual_review"
+	fpPayUnconfirmed    = "payment_unconfirmed"
 	fpCancelRefundMiss  = "cancel_refund_missing"
 	fpExtRefundOverlap  = "external_refund_overlap"
 	fpLag               = "lag"
@@ -259,6 +260,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"paid_no_tickets", r.checkPaidNoTickets},
 		{"payment_not_completed", r.checkPaymentNotCompleted},
 		{"manual_review", r.checkManualReview},
+		{"payment_unconfirmed", r.checkPaymentUnconfirmed},
 		{"cancel_refund_missing", r.checkCancelRefundMissing},
 		{"external_refund_overlap", r.checkExternalRefundOverlap},
 		{"dead_letters", r.checkDeadLetters},
