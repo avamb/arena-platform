@@ -156,6 +156,26 @@ func TestHandler_GapsGrowAndClosedPagesStop(t *testing.T) {
 	}
 }
 
+// hangingCalls counts the calls to the hanging provider where they are made. The
+// stub server cannot do it: the client gives up and starts the next call before
+// the handler of the previous one has returned.
+type hangingCalls struct {
+	next             http.RoundTripper
+	now, most, calls atomic.Int32
+}
+
+func (h *hangingCalls) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.Path, "status/order_id") { // the other provider
+		return h.next.RoundTrip(r)
+	}
+	h.calls.Add(1)
+	n := h.now.Add(1)
+	defer h.now.Add(-1)
+	for m := h.most.Load(); n > m && !h.most.CompareAndSwap(m, n); m = h.most.Load() {
+	}
+	return h.next.RoundTrip(r)
+}
+
 // TestHandler_HangingProviderIsLeftAlone: the worker does one job at a time, so
 // a provider that gives no answers costs a run a few seconds at most, and the
 // payments of another provider are still asked about.
@@ -163,16 +183,15 @@ func TestHandler_HangingProviderIsLeftAlone(t *testing.T) {
 	if runBudget > 12*time.Second || DefaultCallTimeout > 4*time.Second {
 		t.Errorf("a run may take %s and a call %s", runBudget, DefaultCallTimeout)
 	}
-	var now, most, calls atomic.Int32
+	const atOnce = 4 // written out: the limit must not move with the constant
+	// The payment modules call through the default transport.
+	hanging := &hangingCalls{next: http.DefaultTransport}
+	http.DefaultTransport = hanging
+	t.Cleanup(func() { http.DefaultTransport = hanging.next })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "status/order_id") {
 			_, _ = fmt.Fprint(w, `{"response":{"response_status":"success","order_status":"created"}}`)
 			return
-		}
-		calls.Add(1)
-		n := now.Add(1)
-		defer now.Add(-1)
-		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 		}
 		<-r.Context().Done() // the provider hangs
 	}))
@@ -185,12 +204,12 @@ func TestHandler_HangingProviderIsLeftAlone(t *testing.T) {
 	}
 	other := Candidate{PaymentIntentID: uuid.New(), Provider: "flitt", Reference: "order-1"}
 	st.due = append(st.due, other)
-	const timeout = 200 * time.Millisecond
+	const timeout = time.Second
 	start := time.Now()
 	_ = NewHandler(Options{Store: st, CallTimeout: timeout,
 		Modules: payments.Options{StripeAPIBaseURL: srv.URL, FlittAPIBaseURL: srv.URL}})(t.Context(), nil)
-	if n := calls.Load(); n < maxUnreachable || n >= maxUnreachable+concurrency || most.Load() > concurrency {
-		t.Fatalf("the hanging provider was called %d times, %d at once", n, most.Load())
+	if n := hanging.calls.Load(); n < maxUnreachable || n >= maxUnreachable+atOnce || hanging.most.Load() > atOnce {
+		t.Fatalf("the hanging provider was called %d times, %d at once", n, hanging.most.Load())
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the run took %s", took)
@@ -199,8 +218,8 @@ func TestHandler_HangingProviderIsLeftAlone(t *testing.T) {
 		t.Fatalf("the other provider's payment: %+v", st.saved[other.PaymentIntentID])
 	}
 	// Only the payments that were asked about are saved; the rest stay due.
-	if len(st.saved) != int(calls.Load())+1 {
-		t.Fatalf("saved %d payments after %d calls", len(st.saved), calls.Load())
+	if len(st.saved) != int(hanging.calls.Load())+1 {
+		t.Fatalf("saved %d payments after %d calls", len(st.saved), hanging.calls.Load())
 	}
 }
 
