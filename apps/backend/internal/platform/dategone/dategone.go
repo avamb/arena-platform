@@ -123,7 +123,7 @@ func RecordTx(ctx context.Context, tx pgx.Tx, p Payment) error {
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	for _, job := range []string{latepayment.JobTypeEmail, latepayment.JobTypeOrganizerNotice} {
+	for _, job := range []string{latepayment.JobTypeDateCancelledEmail, latepayment.JobTypeOrganizerNotice} {
 		if _, err := worker.EnqueueInTx(ctx, tx, job, latepayment.JobPayload{PaymentIntentID: p.ID.String()}, worker.LetterMaxAttempts); err != nil {
 			return fmt.Errorf("dategone: queue %s: %w", job, err)
 		}

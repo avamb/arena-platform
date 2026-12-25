@@ -42,8 +42,7 @@ type dateGoneResult struct {
 // once, the audit row says that nothing will be issued, and the late_payments
 // row makes the order refundable without tickets.
 //
-// Goods of the cart are paid for and are settled by the caller:
-// не про неоплаченную покупку.
+// Goods of the cart are paid for and are settled by the caller.
 func (h *Handler) settleDateGoneTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, pi gen.PaymentIntentRow,
 	cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow, paidAt *time.Time, paidPayload map[string]any) (dateGoneResult, error) {
 	ord, superseded, ok, err := dateGoneOrder(ctx, q, cs)

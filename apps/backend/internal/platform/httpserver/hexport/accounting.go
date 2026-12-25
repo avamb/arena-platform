@@ -8,7 +8,9 @@ package hexport
 // Three sheets over the sessions that start in the range: per session and
 // currency (the very cards of GET .../summary, read through
 // horders.LoadOrgSummary), per session, category, price and promo code, and
-// one row per ticket with the buyer and the refund. Test orders are in none
+// one row per ticket with the buyer and the refund, followed by one row per
+// order paid after its date was cancelled (no ticket, status not_issued and the
+// reason), so the sheets agree on the money. Test orders are in none
 // of them. The file holds buyers' names and contacts, so a person downloads it
 // and an organization API key does not. Every download is audited.
 
@@ -55,6 +57,7 @@ var (
 		csvexport.ColBuyer, csvexport.ColEmail, csvexport.ColPhone, csvexport.ColCategory,
 		csvexport.ColPricePaid, csvexport.ColCurrency, csvexport.ColTicketStatus, csvexport.ColInvitation,
 		csvexport.ColRefundAmount, csvexport.ColRefundSettlement, csvexport.ColRefundRef, csvexport.ColTest,
+		csvexport.ColStatusReason,
 	}
 	// Columns that must stay text in the file: identifiers and contacts.
 	accountingTextCols = map[csvexport.Column]bool{
@@ -104,13 +107,18 @@ func (h *Handler) HandleAccountingXLSX(w http.ResponseWriter, r *http.Request) {
 	}
 	ids := horders.OrgSummarySessionIDs(summary)
 	var tickets []gen.AccountingTicketRow
+	var unissued []gen.AccountingUnissuedOrderRow
 	if len(ids) > 0 {
 		total, err := h.queries.CountAccountingTickets(ctx, ids)
 		if err != nil {
 			h.internal(w, r, "count", err)
 			return
 		}
-		if h.tooManyRows(w, r, total) {
+		if unissued, err = h.queries.ListAccountingUnissuedOrders(ctx, ids, h.maxRows+1); err != nil {
+			h.internal(w, r, "orders without tickets", err)
+			return
+		}
+		if h.tooManyRows(w, r, total+int64(len(unissued))) {
 			return
 		}
 		after := int64(0)
@@ -136,7 +144,7 @@ func (h *Handler) HandleAccountingXLSX(w http.ResponseWriter, r *http.Request) {
 	book, err := xlsxexport.BuildBook([]xlsxexport.Sheet{
 		{Name: names[0], Columns: accountingColumns(locale, accountingSessionCols), Rows: accountingSessionRows(summary)},
 		{Name: names[1], Columns: accountingColumns(locale, accountingPriceCols), Rows: accountingPriceRows(summary)},
-		{Name: names[2], Columns: accountingColumns(locale, accountingTicketCols), Rows: accountingTicketRows(tickets)},
+		{Name: names[2], Columns: accountingColumns(locale, accountingTicketCols), Rows: append(accountingTicketRows(tickets), accountingUnissuedRows(unissued)...)},
 	})
 	if err != nil {
 		h.internal(w, r, "workbook", err)
@@ -145,7 +153,7 @@ func (h *Handler) HandleAccountingXLSX(w http.ResponseWriter, r *http.Request) {
 	h.auditAccounting(r, orgID, summary, len(tickets), locale)
 
 	w.Header().Set("Content-Type", xlsxexport.ContentType)
-	w.Header().Set("X-Row-Count", strconv.Itoa(len(tickets)))
+	w.Header().Set("X-Row-Count", strconv.Itoa(len(tickets)+len(unissued)))
 	w.Header().Set("Content-Disposition", `attachment; filename="`+accountingFileName(f, time.Now())+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -229,6 +237,27 @@ func accountingTicketRows(tickets []gen.AccountingTicketRow) [][]csvexport.Cell 
 			// Test orders are left out of the workbook, so this is always
 			// "no"; the column keeps the layout of the CSV exports.
 			csvexport.YesNo(false),
+			csvexport.Text(""),
+		})
+	}
+	return rows
+}
+
+// statusNotIssued is the ticket status of an order without tickets.
+const statusNotIssued = "not_issued"
+
+func accountingUnissuedRows(orders []gen.AccountingUnissuedOrderRow) [][]csvexport.Cell {
+	rows := make([][]csvexport.Cell, 0, len(orders))
+	for _, o := range orders {
+		loc := venueLocation(o.VenueTimezone)
+		rows = append(rows, []csvexport.Cell{
+			csvexport.Text(""), csvexport.Number(o.OrderNumber), csvexport.DateTimePtr(o.PaidAt, loc),
+			csvexport.Text(o.EventName), csvexport.DateTime(o.SessionStart, loc),
+			csvexport.TextPtr(o.BuyerName), csvexport.TextPtr(o.BuyerEmail), csvexport.TextPtr(o.BuyerPhone),
+			csvexport.Text(""), csvexport.Money(o.Total), csvexport.Text(o.Currency),
+			csvexport.Text(statusNotIssued), csvexport.YesNo(false),
+			csvexport.MoneyPtr(o.RefundAmount), csvexport.TextPtr(o.RefundSettlement), csvexport.TextPtr(o.RefundRef),
+			csvexport.YesNo(false), csvexport.Text(o.Reason),
 		})
 	}
 	return rows

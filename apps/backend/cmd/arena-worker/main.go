@@ -706,7 +706,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	reg.Register(marketing.JobTypeConfirmEmail, delivery.NewMarketingConfirmHandler(growthLetters))
 	// Spec 62 П-15: the letter about a payment that came after its order
 	// had closed (the money goes back).
-	reg.Register(latepayment.JobTypeEmail, delivery.NewLatePaymentEmailHandler(growthLetters))
+	latePaymentLetter := delivery.NewLatePaymentEmailHandler(growthLetters)
+	reg.Register(latepayment.JobTypeEmail, latePaymentLetter)
+	reg.Register(latepayment.JobTypeDateCancelledEmail, latePaymentLetter)
 
 	// event.email_note_test mails the organizer a sample ticket letter with
 	// the event's own note (EC-31). A preview: never recorded as a buyer letter.

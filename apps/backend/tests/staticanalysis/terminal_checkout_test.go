@@ -211,6 +211,7 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.closeLiveHoldTx":        "платёж уже succeeded и держит товары, закрытие ничего бы не закрыло: ещё удержанные товары той же транзакцией возвращает refundLateLinkedOrderTx или оставляет оператору applyLinkedShopTx, а закрытые раньше и в платёж не вошедшие уже на полке",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",
+	"hcheckout.settleDateGoneTx":       "платёж уже succeeded (сеанс отменён): оплаченные им товары той же транзакцией проводит applyLinkedShopTx",
 	"hcheckout.releaseHoldTx":          "низкоуровневая запись, места вызова проверяются",
 	"httpserver.ExpireHostedPage":      "закрытие страницы провайдера",
 	"hbilling.closeStripePayment":      "закрытие страницы оплаты счёта",

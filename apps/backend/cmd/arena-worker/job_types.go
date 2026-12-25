@@ -119,6 +119,7 @@ func letterJobTypes() []string {
 		delivery.JobType,
 		delivery.JobTypeInvitationCancelEmail,
 		disputes.JobSendEmail,
+		latepayment.JobTypeDateCancelledEmail,
 		latepayment.JobTypeEmail,
 		latepayment.JobTypeOrganizerNotice,
 		marketing.JobTypeConfirmEmail,

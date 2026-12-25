@@ -654,6 +654,10 @@ type RefundData struct {
 	// longer admit: each of them carries TicketLine.Void, the others stay
 	// valid.
 	SomeTicketsCancelled bool
+	// OrderNumber is set when no refund of the letter names a ticket (an order
+	// paid after its date was cancelled has none): the lines then name the
+	// order instead.
+	OrderNumber string
 }
 
 // EventPickup describes the goods collected at the ticket's session.

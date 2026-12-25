@@ -415,6 +415,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* Rolling back only the image: the letter of a payment for a cancelled date has its own job type, the old worker never sends the old promise (0266)
 * A payment after its date was cancelled or its event deleted: order paid, no tickets, no automatic refund, the organizer decides (dategone, late_payments organizer_decides, 0266)
 * Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 
@@ -463,6 +464,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
 * An order without tickets is refunded as one unit whose ticket_id is the order's id (status not_issued, refunds/unissued.go)
+* A refund of an order without tickets obeys disputes; the accounting workbook lists the order as not_issued, orderexport stays ticket-only
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -486,6 +488,7 @@ Billing tables, rating, collect, reconcile, credits, invoices and the price-list
 * Platform invoices, credit packs and how their mone…
 * Organizer credit packs and platform invoices are c…
 * White label of a brand (spec 08_architecture/53, m…
+* An order paid after its date was cancelled costs no fee: collect and reconcile leave it out together
 
 ### [Ticket delivery, e-mail letters and PDF](docs/agents/delivery-email-pdf.md)
 
@@ -766,6 +769,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 * The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
+* The widget shows a final screen for needs_help with late_payment organizer_decides (its status date_cancelled), other needs_help stays pending
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

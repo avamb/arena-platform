@@ -2074,7 +2074,7 @@
       // the old order instead of the ticket picker, so a buyer could not buy
       // a second master class (first production events, 2026-09-20). The
       // return page itself keeps working: its token is in the URL.
-      if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled') {
+      if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'date_cancelled') {
         forgetCheckoutToken(token);
       }
       if (status === 'paid') {

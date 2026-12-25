@@ -55,11 +55,18 @@ const ReasonProviderRefundUnavailable = "provider_refund_unavailable"
 // late payment. Payload: {"payment_intent_id": "<uuid>"}.
 const JobTypeEmail = "checkout.late_payment_email"
 
+// JobTypeDateCancelledEmail is the same letter for a payment for a cancelled
+// date (OutcomeOrganizerDecides). It is a type of its own so that a worker of
+// the version before it, after a rollback of the image, has no handler for it:
+// the job waits and fails there instead of sending the old letter, which
+// promises a refund nobody makes. Payload: JobPayload.
+const JobTypeDateCancelledEmail = "checkout.payment_after_cancel_email"
+
 // JobTypeOrganizerNotice is the worker job that tells the owners of the
 // organization about a payment for a cancelled date, once. Payload: JobPayload.
 const JobTypeOrganizerNotice = "checkout.payment_after_cancel_notice"
 
-// JobPayload is the payload of both jobs.
+// JobPayload is the payload of these jobs.
 type JobPayload struct {
 	PaymentIntentID string `json:"payment_intent_id"`
 }

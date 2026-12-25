@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -26,9 +27,11 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/adminnotify"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/xlsxexport/xlsxtest"
 )
 
 // pacStart starts an unpaid checkout of two tickets.
@@ -120,7 +123,7 @@ func (e *rbiEnv) pacRecorded(t *testing.T, s rbiSale) {
 	if n := e.n(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND action = 'v1.ticket.issuance_voided'`, s.cs.String()); n != 1 {
 		t.Errorf("%d audit rows, want 1", n)
 	}
-	if a, b := pacJobs(t, e.pool, latepayment.JobTypeEmail, s.pay.String()), pacJobs(t, e.pool, latepayment.JobTypeOrganizerNotice, s.pay.String()); a != 1 || b != 1 {
+	if a, b := pacJobs(t, e.pool, latepayment.JobTypeDateCancelledEmail, s.pay.String()), pacJobs(t, e.pool, latepayment.JobTypeOrganizerNotice, s.pay.String()); a != 1 || b != 1 {
 		t.Errorf("letters %d, notices %d; want one of each", a, b)
 	}
 }
@@ -301,6 +304,20 @@ func TestPaymentAfterCancel_OrganizerRefundAndRetry(t *testing.T) {
 		e.mustPacCancel(t)
 		e.mustPacPay(t, s)
 		e.pacRefund(t, s)
+		// The buyer's letter names the order: there was never a ticket.
+		batch := e.str(t, `SELECT id::text FROM refund_batches WHERE order_id = $1 ORDER BY created_at LIMIT 1`, s.order)
+		number := fmt.Sprint(e.n(t, `SELECT system_id FROM orders WHERE id = $1`, s.order))
+		mail := &recordingSender{}
+		letter := delivery.NewRefundEmailHandler(delivery.RefundEmailOptions{HandlerOptions: delivery.HandlerOptions{Sender: mail, TicketQueries: gen.New(e.pool), CredentialQueries: gen.New(e.pool)}, DB: e.pool})
+		e.exec(t, `UPDATE checkout_sessions SET buyer_locale = 'en' WHERE id = $1`, s.cs)
+		if err := letter(t.Context(), []byte(fmt.Sprintf(`{"batch_id":%q}`, batch))); err != nil || len(mail.sent()) != 1 {
+			t.Fatalf("refund letter: %v, sent %d", err, len(mail.sent()))
+		}
+		for _, body := range []string{mail.sent()[0].HTMLBody, mail.sent()[0].TextBody} {
+			if !strings.Contains(body, "Order "+number) || strings.Contains(body, "Refunded tickets") || strings.Contains(body, "Ticket :") || strings.Contains(body, "Ticket <") {
+				t.Errorf("the refund letter speaks of tickets: %s", body)
+			}
+		}
 	})
 	t.Run("retry of a refused refund", func(t *testing.T) {
 		e := pacEnv(t, srv)
@@ -398,6 +415,68 @@ func TestPaymentAfterCancel_Races(t *testing.T) {
 		e.mustPacPay(t, s)
 		e.pacRecorded(t, s)
 	})
+	// check says which of the two orders of events happened and that it is
+	// complete either way.
+	check := func(t *testing.T, e *rbiEnv, s rbiSale) (paidBefore bool) {
+		t.Helper()
+		e.mustPacPay(t, s) // the provider repeats
+		if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n == 1 {
+			e.pacRecorded(t, s)
+			if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 0 {
+				t.Error("two letters for one order")
+			}
+			return false
+		}
+		e.convert(t, s)
+		e.mustIssue(t, s)
+		e.ledgerAgrees(t)
+		if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 1 {
+			t.Errorf("paid before the cancellation, %d cancellation letters, want 1", n)
+		}
+		if n := e.n(t, `SELECT count(*) FROM delivery_jobs d JOIN tickets t ON t.id = d.ticket_id WHERE t.checkout_session_id = $1`, s.cs); n != 0 {
+			t.Errorf("%d ticket letters", n)
+		}
+		return true
+	}
+	// Both wait for the row of the date, in a known order: the first to queue
+	// gets it first.
+	for _, paymentFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("payment first %v", paymentFirst), func(t *testing.T) {
+			e := pacEnv(t, srv)
+			s, _ := e.pacStart(t, false)
+			e.stub.markPaid(t, s.cs.String())
+			tx, err := e.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background()) //nolint:errcheck
+			if _, err := tx.Exec(t.Context(), `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, e.f.sessionID); err != nil {
+				t.Fatal(err)
+			}
+			steps := []func(){func() { e.pacPay(t, s) }, func() { e.pacCancel() }}
+			if !paymentFirst {
+				steps[0], steps[1] = steps[1], steps[0]
+			}
+			var wg sync.WaitGroup
+			for i, step := range steps {
+				wg.Go(step)
+				deadline := time.Now().Add(15 * time.Second)
+				for e.n(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) <= int64(i) {
+					if time.Now().After(deadline) {
+						t.Fatalf("step %d does not wait for the date", i)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+			if got := check(t, e, s); got != paymentFirst {
+				t.Errorf("paid before the cancellation = %v, want %v", got, paymentFirst)
+			}
+		})
+	}
 	before, after := 0, 0
 	for round := range 36 {
 		e := pacEnv(t, srv)
@@ -410,29 +489,181 @@ func TestPaymentAfterCancel_Races(t *testing.T) {
 			e.pacCancel()
 		})
 		wg.Wait()
-		e.mustPacPay(t, s) // the provider repeats
-		if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n == 1 {
+		if check(t, e, s) {
+			before++
+		} else {
 			after++
-			e.pacRecorded(t, s)
-			if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 0 {
-				t.Errorf("round %d: two letters for one order", round)
-			}
-			continue
-		}
-		before++
-		e.convert(t, s)
-		e.mustIssue(t, s)
-		e.ledgerAgrees(t)
-		if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 1 {
-			t.Errorf("round %d: paid before the cancellation, %d cancellation letters, want 1", round, n)
-		}
-		if n := e.n(t, `SELECT count(*) FROM delivery_jobs d JOIN tickets t ON t.id = d.ticket_id WHERE t.checkout_session_id = $1`, s.cs); n != 0 {
-			t.Errorf("round %d: %d ticket letters", round, n)
 		}
 	}
 	t.Logf("paid before the cancellation %d, after %d", before, after)
-	if before == 0 || after == 0 {
-		t.Logf("the rounds met only one of the two orders of events")
+}
+
+// A dispute at the buyer's bank holds the refund of such an order like any
+// other, in the options, in the refund itself and in the queue; a loss looks
+// for no tickets.
+func TestPaymentAfterCancel_Dispute(t *testing.T) {
+	srv := newRBIServer(t)
+	newOrder := func(t *testing.T) (*ltEnv, rbiSale, string) {
+		lt := srv.lost(t)
+		e := lt.rbiEnv
+		t.Cleanup(func() {
+			_, _ = e.pool.Exec(context.Background(), `DELETE FROM session_change_notices WHERE change_id IN (SELECT id FROM session_changes WHERE session_id = $1)`, e.f.sessionID)
+			_, _ = e.pool.Exec(context.Background(), `DELETE FROM session_changes WHERE session_id = $1`, e.f.sessionID)
+		})
+		s, _ := e.pacStart(t, false)
+		e.mustPacCancel(t)
+		e.mustPacPay(t, s)
+		return lt, s, "/v1/organizations/" + e.f.orgID.String()
+	}
+	unit := func(t *testing.T, e *ltEnv, s rbiSale, org string) map[string]any {
+		t.Helper()
+		_, opts := e.call(http.MethodGet, org+"/orders/"+s.order.String()+"/refund-options", nil)
+		units, _ := opts["tickets"].([]any)
+		if len(units) != 1 {
+			t.Fatalf("options = %v", opts)
+		}
+		return units[0].(map[string]any)
+	}
+	refund := func(e *ltEnv, s rbiSale, org string, amount int64) (int, map[string]any) {
+		item := map[string]any{"ticket_id": s.order}
+		if amount > 0 {
+			item["amount"] = amount
+		}
+		return e.call(http.MethodPost, org+"/orders/"+s.order.String()+"/refunds", map[string]any{"items": []map[string]any{item}, "reason": "r"})
+	}
+	refused := func(t *testing.T, code int, out map[string]any, reason string) {
+		t.Helper()
+		if code != http.StatusConflict || !strings.Contains(fmt.Sprint(out), "refund.payment_disputed") || drDetail(out, "reason") != reason {
+			t.Errorf("refund = %d %v, want 409 refund.payment_disputed %s", code, out, reason)
+		}
+	}
+	// failedRefund is a refund the provider refused before the dispute.
+	failedRefund := func(t *testing.T, e *ltEnv, s rbiSale, org string) string {
+		t.Helper()
+		code, out := refund(e, s, org, 0)
+		if code != http.StatusAccepted {
+			t.Fatalf("refund = %d %v", code, out)
+		}
+		id := out["refunds"].([]any)[0].(map[string]any)["id"].(string)
+		e.exec(t, `UPDATE refunds SET state = 'failed', failed_at = now(), provider_refund_id = NULL, succeeded_at = NULL, settled_at = NULL WHERE id = $1`, id)
+		e.exec(t, `UPDATE orders SET status = 'paid' WHERE id = $1`, s.order)
+		return id
+	}
+	retryable := func(t *testing.T, e *ltEnv, org string) string {
+		t.Helper()
+		_, q := e.call(http.MethodGet, org+"/refunds/queue", nil)
+		text := fmt.Sprint(q)
+		if i := strings.Index(text, "retryable:"); i >= 0 {
+			return strings.Fields(text[i+len("retryable:"):])[0]
+		}
+		return text
+	}
+
+	t.Run("open", func(t *testing.T) {
+		e, s, org := newOrder(t)
+		id := failedRefund(t, e, s, org)
+		if got := retryable(t, e, org); got != "true" {
+			t.Fatalf("retryable before the dispute = %s", got)
+		}
+		e.mustEvent(t, s, dpID(), "needs_response", s.paid)
+		if u := unit(t, e, s, org); u["refundable"] != float64(0) || u["not_refundable_reason"] != "payment_disputed" {
+			t.Errorf("unit = %v", u)
+		}
+		code, out := refund(e, s, org, 0)
+		refused(t, code, out, "open")
+		if got := retryable(t, e, org); got != "false" {
+			t.Errorf("retryable under an open dispute = %s", got)
+		}
+		code, out = e.call(http.MethodPost, org+"/refunds/"+id+"/retry", map[string]any{})
+		refused(t, code, out, "open")
+	})
+	t.Run("lost in full", func(t *testing.T) {
+		e, s, org := newOrder(t)
+		failedRefund(t, e, s, org)
+		d := e.mustEvent(t, s, dpID(), "lost", s.paid)
+		if u := unit(t, e, s, org); u["refundable"] != float64(0) || u["refunded"] != float64(0) || u["not_refundable_reason"] != "payment_disputed" {
+			t.Errorf("unit = %v", u)
+		}
+		code, out := refund(e, s, org, 0)
+		refused(t, code, out, "lost")
+		if got := retryable(t, e, org); got != "false" {
+			t.Errorf("retryable after the loss = %s", got)
+		}
+		e.mustWork(t)
+		if n := e.notes(t, d, disputes.LossNoOrder); n != 1 {
+			t.Errorf("%d notes that the order has no tickets, want 1", n)
+		}
+	})
+	t.Run("lost in part", func(t *testing.T) {
+		e, s, org := newOrder(t)
+		failedRefund(t, e, s, org)
+		part := s.paid / 4
+		e.mustEvent(t, s, dpID(), "lost", part)
+		if u := unit(t, e, s, org); u["refundable"] != float64(s.tickets-part) || u["not_refundable_reason"] != nil {
+			t.Errorf("unit = %v, want %d", u, s.tickets-part)
+		}
+		code, out := refund(e, s, org, s.tickets-part+1)
+		refused(t, code, out, "lost")
+		if got := retryable(t, e, org); got != "false" {
+			t.Errorf("a retry of the whole amount after a part was lost = %s", got)
+		}
+		// The rest goes back; on an order whose provider refunded nothing yet.
+		e, s, org = newOrder(t)
+		e.mustEvent(t, s, dpID(), "lost", part)
+		if code, out := refund(e, s, org, s.tickets-part); code != http.StatusAccepted {
+			t.Fatalf("the rest = %d %v", code, out)
+		}
+		e.refundSweep(t)
+		if got := e.stub.refundsOf(s.cs.String()); len(got) != 1 || got[0] != s.tickets-part {
+			t.Errorf("the provider returned %v, want one refund of %d", got, s.tickets-part)
+		}
+	})
+}
+
+// The accounting workbook names the order without tickets, its money and its
+// refund, and the sheet adds up to the session summary.
+func TestPaymentAfterCancel_AccountingExport(t *testing.T) {
+	e := pacEnv(t, newRBIServer(t))
+	s, _ := e.pacStart(t, true)
+	e.mustPacCancel(t)
+	e.mustPacPay(t, s)
+	org := "/v1/organizations/" + e.f.orgID.String()
+	sheet := func() (row []string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, org+"/exports/accounting.xlsx?locale=en", nil)
+		req.Header.Set("Authorization", "Bearer "+e.token)
+		rec := httptest.NewRecorder()
+		e.srv.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("workbook = %d %s", rec.Code, rec.Body)
+		}
+		sheets := xlsxtest.OpenBook(t, rec.Body.Bytes())
+		cards, tickets := sheets[0].Values(), sheets[2].Values()
+		if len(cards) != 2 || len(tickets) != 2 {
+			t.Fatalf("session rows %v, ticket rows %v; want one of each", cards, tickets)
+		}
+		row = tickets[1]
+		refunded := row[13]
+		if refunded == "" {
+			refunded = "0.00"
+		}
+		if row[9] != cards[1][8] || refunded != cards[1][9] {
+			t.Errorf("the ticket sheet has %s paid and %s refunded, the session %s and %s", row[9], refunded, cards[1][8], cards[1][9])
+		}
+		if rec.Header().Get("X-Row-Count") != "1" {
+			t.Errorf("X-Row-Count = %s", rec.Header().Get("X-Row-Count"))
+		}
+		return row
+	}
+	money := func(minor int64) string { return fmt.Sprintf("%d.%02d", minor/100, minor%100) }
+	number := fmt.Sprint(e.n(t, `SELECT system_id FROM orders WHERE id = $1`, s.order))
+	row := sheet()
+	if row[0] != "" || row[1] != number || row[9] != money(s.tickets) || row[11] != "not_issued" || row[13] != "" || row[17] != "date_cancelled" {
+		t.Errorf("row before the refund = %v", row)
+	}
+	e.pacRefund(t, s)
+	if row = sheet(); row[13] != money(s.tickets) || row[14] != "provider" || row[15] == "" {
+		t.Errorf("row after the refund = %v", row)
 	}
 }
 
@@ -505,6 +736,9 @@ func TestPaymentAfterCancel_LettersAndNotice(t *testing.T) {
 	e.exec(t, `UPDATE memberships SET status = 'suspended' WHERE org_id = $1`, e.f.orgID)
 	if err := notice(t.Context(), payload); err != nil {
 		t.Fatal(err)
+	}
+	if st := e.str(t, `SELECT organizer_notice FROM late_payments WHERE payment_intent_id = $1`, s.pay); st != "unreachable" {
+		t.Errorf("organizer_notice = %q, want unreachable", st)
 	}
 	fp := "organizer_unreachable:" + s.pay.String()
 	t.Cleanup(func() {

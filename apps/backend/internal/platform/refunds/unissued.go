@@ -28,21 +28,27 @@ func unissuedOrderSQL(order string) string {
 	AND NOT EXISTS (SELECT 1 FROM tickets ut WHERE ut.order_id = ` + order + `))`
 }
 
-func isUnissuedOrder(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) (bool, error) {
+// IsUnissuedOrder reports whether the order is paid and will never have
+// tickets, because its payment came after the date was cancelled.
+func IsUnissuedOrder(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) (bool, error) {
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT `+unissuedOrderSQL("$1::uuid"), orderID).Scan(&ok)
 	return ok, err
 }
 
 // unissuedOption is the one unit of an order without tickets. paymentLeft is
-// what is left of its ticket money.
-func unissuedOption(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, pay Payment, paymentLeft int64) (*TicketOption, error) {
-	ok, err := isUnissuedOrder(ctx, tx, orderID)
+// what is left of its ticket money, withoutLost the same before a lost dispute
+// is subtracted (Options). A dispute shows as the reason, like on a ticket.
+func unissuedOption(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, pay Payment, paymentLeft, withoutLost int64, hold DisputeHold) (*TicketOption, error) {
+	ok, err := IsUnissuedOrder(ctx, tx, orderID)
 	if err != nil || !ok {
 		return nil, err
 	}
 	paid := pay.TicketAmount()
-	t := &TicketOption{TicketID: orderID, Status: StatusNotIssued, Paid: &paid, Refunded: paid - paymentLeft, Refundable: paymentLeft}
+	t := &TicketOption{TicketID: orderID, Status: StatusNotIssued, Paid: &paid, Refunded: paid - withoutLost, Refundable: paymentLeft}
+	if (hold.Open && paymentLeft > 0) || (paymentLeft <= 0 && withoutLost > 0) {
+		t.Refundable, t.NotRefundableReason = 0, FailurePaymentDisputed
+	}
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refunds
 		WHERE order_id = $1 AND ticket_id IS NULL AND shop_order_id IS NULL AND settlement = 'provider'
 		  AND state IN ('requested', 'approved', 'provider_pending'))`, orderID).Scan(&t.InProgress)
@@ -58,7 +64,7 @@ func wholeOrder(in BatchInput) bool {
 // planWholeOrder is planBatch's part for an order without tickets. remaining
 // is what is left of the order's ticket money.
 func planWholeOrder(ctx context.Context, tx pgx.Tx, in BatchInput, remaining int64) ([]plannedRefund, error) {
-	ok, err := isUnissuedOrder(ctx, tx, in.OrderID)
+	ok, err := IsUnissuedOrder(ctx, tx, in.OrderID)
 	if err != nil {
 		return nil, err
 	}

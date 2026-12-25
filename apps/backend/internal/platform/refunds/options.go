@@ -162,7 +162,7 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 		}
 		rows.Close()
 		if len(out.Tickets) == 0 {
-			whole, err := unissuedOption(ctx, tx, ord.ID, pay, paymentLeft)
+			whole, err := unissuedOption(ctx, tx, ord.ID, pay, paymentLeft, withoutLost, hold)
 			if err != nil {
 				return err
 			}

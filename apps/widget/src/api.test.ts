@@ -207,4 +207,13 @@ describe('getCheckoutStatus — public status normalization (spec 62 P-16, P-2)'
     const res = await getCheckoutStatus('tok', 'https://api.example.test');
     expect(res.status).toBe(want);
   });
+
+  it('a payment for a cancelled date is final, other needs_help orders keep waiting', async () => {
+    const read = async (late_payment?: string): Promise<string> => {
+      mockFetchResponse({ ok: true, body: { ...base, status: 'needs_help', late_payment } });
+      return (await getCheckoutStatus('tok', 'https://api.example.test')).status;
+    };
+    expect(await read('organizer_decides')).toBe('date_cancelled');
+    expect(await read('operator_review')).toBe('pending');
+  });
 });

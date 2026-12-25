@@ -279,3 +279,88 @@ func (q *Queries) ListAccountingTickets(ctx context.Context, sessionIDs []uuid.U
 	}
 	return items, rows.Err()
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ListAccountingUnissuedOrders
+// ─────────────────────────────────────────────────────────────────────────────
+
+const listAccountingUnissuedOrders = `-- name: ListAccountingUnissuedOrders :many
+SELECT o.system_id AS order_number, o.paid_at, lp.late_case AS reason,
+       s.start_at AS session_start, v.timezone AS venue_timezone, e.name AS event_name,
+       o.buyer_name, o.buyer_email, o.buyer_phone, o.currency, o.total,
+       rs.returned AS refund_amount, rf.settlement AS refund_settlement, rf.ref AS refund_ref
+FROM      late_payments lp
+JOIN      orders   o ON o.id = lp.order_id
+JOIN      sessions s ON s.id = o.session_id
+JOIN      events   e ON e.id = s.event_id
+LEFT JOIN venues   v ON v.id = s.venue_id
+LEFT JOIN LATERAL (
+    SELECT sum(r.amount)::bigint AS returned
+    FROM   refunds r
+    LEFT   JOIN payment_intents pi ON pi.id = r.payment_intent_id
+    WHERE  (r.order_id = o.id OR (r.order_id IS NULL AND pi.checkout_session_id = o.checkout_session_id))
+      AND  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+) rs ON true
+LEFT JOIN LATERAL (
+    SELECT r.settlement,
+           COALESCE(NULLIF(r.provider_refund_id, ''),
+                    CASE WHEN r.settlement = 'external' THEN NULLIF(r.reason, '') END) AS ref
+    FROM   refunds r
+    LEFT   JOIN payment_intents pi ON pi.id = r.payment_intent_id
+    WHERE  (r.order_id = o.id OR (r.order_id IS NULL AND pi.checkout_session_id = o.checkout_session_id))
+      AND  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+    ORDER  BY r.succeeded_at DESC NULLS LAST, r.id
+    LIMIT  1
+) rf ON true
+WHERE  o.session_id = ANY($1::uuid[])
+  AND  lp.outcome = 'organizer_decides'
+  AND  NOT o.is_test
+  AND  o.status IN ('paid', 'partially_refunded', 'refunded')
+  AND  NOT EXISTS (SELECT 1 FROM tickets t WHERE t.order_id = o.id)
+ORDER  BY o.system_id
+LIMIT  $2`
+
+// AccountingUnissuedOrderRow is one paid order without tickets of the
+// accounting workbook.
+type AccountingUnissuedOrderRow struct {
+	OrderNumber      int64      `json:"order_number"`
+	PaidAt           *time.Time `json:"paid_at"`
+	Reason           string     `json:"reason"`
+	SessionStart     time.Time  `json:"session_start"`
+	VenueTimezone    *string    `json:"venue_timezone"`
+	EventName        string     `json:"event_name"`
+	BuyerName        *string    `json:"buyer_name"`
+	BuyerEmail       *string    `json:"buyer_email"`
+	BuyerPhone       *string    `json:"buyer_phone"`
+	Currency         string     `json:"currency"`
+	Total            int64      `json:"total"`
+	RefundAmount     *int64     `json:"refund_amount"`
+	RefundSettlement *string    `json:"refund_settlement"`
+	RefundRef        *string    `json:"refund_ref"`
+}
+
+// ListAccountingUnissuedOrders lists the orders of the given sessions that were
+// paid after the date was cancelled: they have no ticket, but their payment and
+// refunds are in the session summary, so the workbook names them.
+func (q *Queries) ListAccountingUnissuedOrders(ctx context.Context, sessionIDs []uuid.UUID, limit int64) ([]AccountingUnissuedOrderRow, error) {
+	rows, err := q.db.Query(ctx, listAccountingUnissuedOrders, sessionIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AccountingUnissuedOrderRow
+	for rows.Next() {
+		var i AccountingUnissuedOrderRow
+		if err := rows.Scan(&i.OrderNumber, &i.PaidAt, &i.Reason, &i.SessionStart, &i.VenueTimezone, &i.EventName,
+			&i.BuyerName, &i.BuyerEmail, &i.BuyerPhone, &i.Currency, &i.Total,
+			&i.RefundAmount, &i.RefundSettlement, &i.RefundRef); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	return items, rows.Err()
+}

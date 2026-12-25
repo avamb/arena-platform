@@ -95,7 +95,8 @@ func notifyPaymentAfterCancelTx(ctx context.Context, tx pgx.Tx, paymentID uuid.U
 	}
 	reachable := owners[:0]
 	for _, o := range owners {
-		if strings.TrimSpace(o.Email) != "" || len(o.Chats) > 0 {
+		// A chat counts only when this process can write to it.
+		if strings.TrimSpace(o.Email) != "" || (opts.Telegram && len(o.Chats) > 0) {
 			reachable = append(reachable, o)
 		}
 	}

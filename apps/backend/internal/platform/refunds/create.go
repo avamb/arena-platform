@@ -524,18 +524,19 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 	if err != nil {
 		return nil, err
 	}
-	if ref := DisputeRefusal(hold, paymentTaken, batchTotal, pay.Amount); ref != nil {
-		return nil, ref
-	}
 	// Match Options: product refunds spend the charge but leave the ticket
 	// allocation available. The charge still caps the sum of all refunds.
 	ticketTaken := paymentTaken - shopTaken
 	remaining := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
 	if whole {
+		// The amount comes before the dispute check, which needs it.
 		if plan, err = planWholeOrder(ctx, tx, in, remaining); err != nil {
 			return nil, err
 		}
 		batchTotal = plan[0].Amount
+	}
+	if ref := DisputeRefusal(hold, paymentTaken, batchTotal, pay.Amount); ref != nil {
+		return nil, ref
 	}
 	if batchTotal > remaining {
 		return nil, refusal(http.StatusConflict, CodeAmountExceeds, "the refunds would exceed the payment",

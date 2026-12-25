@@ -36,7 +36,8 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
-// NewLatePaymentEmailHandler builds the handler of latepayment.JobTypeEmail.
+// NewLatePaymentEmailHandler builds the handler of latepayment.JobTypeEmail and
+// of latepayment.JobTypeDateCancelledEmail.
 func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 	logger := opts.logger()
 	return func(ctx context.Context, payload []byte) error {
