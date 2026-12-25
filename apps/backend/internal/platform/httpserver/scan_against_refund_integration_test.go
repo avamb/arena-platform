@@ -208,3 +208,106 @@ func TestScanAgainstRefund_ClaimWaitsForTheScan(t *testing.T) {
 		})
 	}
 }
+
+// The Bil24 gate reads the ticket's status and marks its barcode under the
+// ticket's lock: a scan sent while the ticket is being cancelled waits and is
+// refused; the answers of the protocol stay as they were.
+func TestScanAgainstRefund_Bil24ScanWaitsForTheCancellation(t *testing.T) {
+	ctx := context.Background()
+	e := newScanEnv(t)
+	gate := New(Options{Config: e.srv.cfg, Pool: e.srv.pool, PgxPool: e.srv.pgxPool, WorkerPool: e.srv.pgxPool,
+		Auth: e.srv.stub, Verifier: e.srv.verifier, Bil24CompatEnabled: true})
+	var codes [2]string
+	for i, ticket := range e.f.tickets {
+		codes[i] = "SAR-" + uuid.NewString()
+		e.exec(t, `INSERT INTO barcodes (authority_id, external_ref, ticket_id, status)
+			SELECT id, $1, $2, 'active' FROM barcode_authorities WHERE type = 'platform' ORDER BY created_at LIMIT 1`, codes[i], ticket)
+	}
+	t.Cleanup(func() {
+		_, _ = e.srv.pgxPool.Exec(ctx, `DELETE FROM barcodes WHERE ticket_id = ANY($1)`, e.f.tickets[:])
+	})
+	scan := func(i int) (int, map[string]any) {
+		m := decodeBil24Response(t, postBil24(gate, `{"command":"SCAN_TICKET","ticketId":"`+codes[i]+`"}`))
+		rc, _ := m["resultCode"].(float64)
+		return int(rc), m
+	}
+
+	tx, err := e.srv.pgxPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := refunds.LockTicketTx(ctx, tx, e.f.tickets[0]); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		rc   int
+		body map[string]any
+	}
+	done := make(chan answer, 1)
+	go func() { rc, m := scan(0); done <- answer{rc, m} }()
+	select {
+	case a := <-done:
+		t.Fatalf("answered %v while the ticket was being cancelled", a.body)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tickets SET status = 'cancelled', cancelled_at = now() WHERE id = $1`, e.f.tickets[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a := <-done; a.rc != ResultCodeInvalidRequest {
+		t.Fatalf("scan of the cancelled ticket = %v, want %d", a.body, ResultCodeInvalidRequest)
+	}
+	if n := e.count(t, `SELECT count(*) FROM barcodes WHERE external_ref = $1 AND status = 'active' AND scanned_at IS NULL`, codes[0]); n != 1 {
+		t.Error("a refused scan marked the barcode")
+	}
+
+	if rc, m := scan(1); rc != 0 || m["scanStatus"] != "OK" || m["scannedAt"] == nil {
+		t.Fatalf("first scan = %v", m)
+	}
+	if rc, m := scan(1); rc != ResultCodeInvalidRequest {
+		t.Fatalf("second scan = %v", m)
+	}
+	if n := e.count(t, `SELECT count(*) FROM barcodes WHERE external_ref = $1 AND status = 'scanned'`, codes[1]); n != 1 {
+		t.Error("the scan was not recorded")
+	}
+}
+
+// The extra payment of an order bought none of its tickets: they may be
+// scanned, and its money still goes back.
+func TestRefundOfExtraPayment_ScannedTicketsDoNotBlockIt(t *testing.T) {
+	ctx := context.Background()
+	e := newScanEnv(t)
+	e.exec(t, `UPDATE checkout_sessions SET payment_intent_id = $2 WHERE id = $1`, e.f.cs, e.f.pay.String())
+	e.exec(t, `UPDATE tickets SET used_at = now() WHERE order_id = $1`, e.f.order)
+	var extra, id uuid.UUID
+	if err := e.srv.pgxPool.QueryRow(ctx, `INSERT INTO payment_intents (checkout_session_id, org_id, provider, provider_payment_id, provider_charge_ref, amount, currency, state, succeeded_at)
+		VALUES ($1, $2, 'stripe', $3, $4, 5000, 'EUR', 'succeeded', now()) RETURNING id`,
+		e.f.cs, e.org, "cs_sar_"+uuid.NewString(), "pi_sar_"+uuid.NewString()[:8]).Scan(&extra); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.srv.pgxPool.Exec(ctx, `DELETE FROM refunds WHERE payment_intent_id = $1`, extra) })
+	engine := e.srv.refundEngine()
+	if _, scanned, err := engine.ScannedTicketOfPayment(ctx, e.f.pay); err != nil || !scanned {
+		t.Fatalf("the paying payment: scanned %v, %v", scanned, err)
+	}
+	if _, scanned, err := engine.ScannedTicketOfPayment(ctx, extra); err != nil || scanned {
+		t.Fatalf("the extra payment: scanned %v, %v", scanned, err)
+	}
+	if err := e.srv.pgxPool.QueryRow(ctx, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency, reason, state, settlement, provider, approved_at)
+		VALUES ($1, $2, 5000, 'EUR', 'extra', 'provider_pending', 'provider', 'stripe', now()) RETURNING id`, extra, e.org).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, scanned, err := engine.ScannedTicketForRefund(ctx, id); err != nil || scanned {
+		t.Fatalf("the refund of the extra payment: scanned %v, %v", scanned, err)
+	}
+	r, err := engine.Drive(ctx, id)
+	if err != nil || r.State != refunds.StateSucceeded || e.calls.Load() != 1 {
+		t.Fatalf("refund = %s after %d calls, %v", r.State, e.calls.Load(), err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM tickets t JOIN orders o ON o.id = t.order_id WHERE o.id = $1 AND o.status = 'paid' AND t.status = 'active' AND NOT t.review_hold`, e.f.order); n != 2 {
+		t.Errorf("%d good tickets of a paid order, want 2", n)
+	}
+}
