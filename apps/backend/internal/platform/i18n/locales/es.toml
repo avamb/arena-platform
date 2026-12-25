@@ -3870,7 +3870,7 @@ other = "<b>{{.What}} · paso {{.N}} de {{.Total}}</b>"
 other = "Nada cambia hasta que respondas la última pregunta."
 
 ["bot.wz.t_date_all_note"]
-other = "«Para todas las sesiones» da la forma de venta de la primera («{{.Value}}») a las sesiones que se venden igual."
+other = "«Para todas las sesiones» da la forma de venta de la primera («{{.Value}}») a las sesiones que se venden igual y tienen categorías con los mismos nombres."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Los cambios de precio y las etapas de venta posteriores al {{.Date}} no encajan en esta fecha. Los quité o los moví al {{.Date}} ({{.Count}})."
@@ -3972,7 +3972,7 @@ other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. Las ent
 other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. En su lugar habrá otras nuevas: {{.New}}. Un nombre nuevo es una categoría nueva. Las entradas vendidas siguen siendo válidas."
 
 ["bot.wz.preview_footer"]
-other = "Pulsa «Publicar» para enviarlo. Las entradas vendidas no cambian: un precio nuevo se aplica a las próximas compras."
+other = "Pulsa «Publicar» para enviarlo. El precio de las entradas vendidas no cambia: un precio nuevo se aplica a las próximas compras."
 
 ["bot.wz.preview_publish_btn"]
 other = "✅ Publicar"
@@ -3992,6 +3992,21 @@ other = "La sesión {{.When}} no se cambió: en las categorías que se cerraría
 ["bot.wz.refuse_shape"]
 other = "La sesión {{.When}} no se cambió: se vende de otra forma, o su serie tiene otras categorías u otro orden. Cámbialo en el centro de eventos web."
 
+["bot.wz.refuse_end_kept"]
+other = "La sesión {{.When}} no se cambió: la categoría «{{.Name}}» tiene un último día de venta y un número de entradas solo no lo quita. Indica la fecha con el número o quita la fecha en el centro de eventos web."
+
+["bot.wz.refuse_period"]
+other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la categoría «{{.Name}}» terminaría antes de empezar. Indica otras fechas o cámbialas en el centro de eventos web."
+
+["bot.wz.end_kept"]
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Date}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+
+["bot.wz.preview_warn_rename"]
+other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."
+
+["bot.wz.preview_rename_item"]
+other = "{{.Old}} → {{.New}}, entradas vendidas: {{.Count}}"
+
 ["bot.wz.refuse_nothing_free"]
 other = "La sesión {{.When}} no se cambió: ninguna categoría abierta tendría plazas libres. Indica más plazas. Para parar la venta, usa «Sesiones» en la ficha."
 
@@ -4002,7 +4017,7 @@ other = "Sesión {{.When}}: estas categorías reciben más plazas: {{.List}}. Co
 other = "El precio de esta sesión cambia por etapas y su serie tiene este número de categorías: {{.Count}}. Aquí puedes cambiar sus nombres, precios, límites de entradas y fechas de fin. Para añadir, quitar o mover una categoría, abre el centro de eventos web."
 
 ["bot.wz.t_date_all_skips"]
-other = "«Para todas las sesiones» no cambia estas sesiones: {{.List}}. Se venden de otra forma o su serie de categorías es distinta. Cámbialas una por una."
+other = "«Para todas las sesiones» no cambia estas sesiones: {{.List}}. Se venden de otra forma, o sus categorías tienen otros nombres o fechas. Cámbialas una por una."
 
 ["bot.wz.refuse_closed_name"]
 other = "La sesión {{.When}} no se cambió: una categoría con uno de estos nombres está cerrada. Pon otro nombre a la categoría o abre la cerrada en la lista de categorías de la sesión."

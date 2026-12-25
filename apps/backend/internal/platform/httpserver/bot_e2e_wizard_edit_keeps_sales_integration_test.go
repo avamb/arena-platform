@@ -87,6 +87,15 @@ func keepLine(limit int32, until string) []bil24compat.ImportSessionCategory {
 	return []bil24compat.ImportSessionCategory{early, keepCat("Regular", 20, 0)}
 }
 
+// keepLine3 is a line of three whose first two categories end on these days.
+func keepLine3(first, second string) []bil24compat.ImportSessionCategory {
+	one, two := 1, 2
+	early, middle := keepCat("Early", 15, 40), keepCat("Middle", 18, 0)
+	early.NextCategoryIndex, early.SellEndTime = &one, first
+	middle.NextCategoryIndex, middle.SellStartTime, middle.SellEndTime = &two, first, second
+	return []bil24compat.ImportSessionCategory{early, middle, keepCat("Regular", 20, 0)}
+}
+
 func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 	w := newKeepWorld(t, 9213)
 	const byDay = "2099-12-02T00:00:00+02:00"
@@ -158,6 +167,9 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 	}{
 		{name: "a name of a line in another place", says: "в веб-ивент-центре", cats: keepLine(10, ""), answers: []string{"Regular"}},
 		{name: "one more in a line", says: "в веб-ивент-центре", cats: keepLine(10, ""), answers: []string{"Early", "15", "10", "Second", "20", "!next"}},
+		{name: "a number alone in place of a stored day", says: "Одно число билетов его не убирает", cats: keepLine(0, byDay), answers: []string{"Early", "15", "10"}},
+		{name: "a sale that would end before it starts", says: "закончилась бы раньше", cats: keepLine3(byDay, "2099-12-11T00:00:00+02:00"),
+			answers: []string{"Early", "15", "05.12.2099", "!dc:2099-12-05", "Middle", "18", "!next", "05.12.2099", "!dc:2099-12-05", "Regular", "20", "!last", "!publish"}},
 		{name: "nothing left to sell", says: "не осталось бы свободных мест", cats: two, before: sell("Adult", 40, 0),
 			answers: []string{"Adult", "20", "40", "!more", "Child", "10", "19", "!done", "!publish"}},
 	} {
@@ -206,15 +218,20 @@ func TestBotE2E_WizardForAllSessionsKeepsOtherWaysOfSelling(t *testing.T) {
 	w.take(beside, "Entry", 5, 0)
 	date(beside, "", keepCat("Entry", 20, 0)) // closes the other one
 	other := date(uuid.Nil, "23.12.2099", keepCat("Adult", 20, 40), keepCat("Child", 10, 20))
-	was := w.dates(other, true)
+	named := date(uuid.Nil, "24.12.2099", keepCat("Balcony", 20, 40))
+	w.take(named, "Balcony", 4, 0)
+	was, wasNamed := w.dates(other, true), w.dates(named, true)
 
 	w.edit(ev)
 	w.press("wz:td:all", "")
-	if got := w.answers("Admission", "25", "!no"); !strings.Contains(got, "не меняет эти сеансы: 23.12.2099 12:00.") {
+	if got := w.answers("Admission", "25", "!no"); !strings.Contains(got, "не меняет эти сеансы: 23.12.2099 12:00, 24.12.2099 12:00.") {
 		t.Errorf("the date left alone is not named:\n%s", got)
 	}
-	w.publish()
+	if preview := w.publish(); !strings.Contains(preview, "«Entry» → «Admission», продано билетов: 5. Проданные в них билеты тоже получат новое название.") {
+		t.Errorf("the preview does not tell of the sold tickets:\n%s", preview)
+	}
 	w.sameDates("for all sessions", other, was, true)
+	w.sameDates("for all sessions, another name", named, wasNamed, true)
 	for label, ses := range map[string]uuid.UUID{"the first": first, "a closed category beside": beside} {
 		var name string
 		var places int

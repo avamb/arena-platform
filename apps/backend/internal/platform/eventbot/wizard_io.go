@@ -113,21 +113,27 @@ func existingDateBundle(d *Draft, idx int) bil24compat.ImportSessionRequest {
 		req.CategoryList = seatedCategories(tk)
 	default:
 		loc, _ := zoneOf(VenueRef{Timezone: s.Timezone}) // known: a date without a zone is not Dirty
-		req.CategoryList = saleCategories(tk, s.Capacity, loc)
+		req.CategoryList = storedSale(tk, d.siteTickets(idx), s.Capacity, loc)
 		if sw, closes := d.placeSwapOf(idx); closes {
 			for i := range req.CategoryList {
 				req.CategoryList[i].Availability = i32(sw.Places[i])
 			}
 		}
-		if tk.Mode != ModeParallel && len(tk.Categories) > 0 && tk.Categories[0].TierID != "" {
-			// The person is not asked for the places of the date: they stay.
-			req.CategoryList[0].Availability = 0
-			for i := 0; tk.Mode == ModeSequence && i <= d.siteTickets(idx).Selling && i < len(req.CategoryList); i++ {
-				req.CategoryList[i].SellStartTime = "" // on sale already, or has been
-			}
-		}
 	}
 	return req
+}
+
+// storedSale is saleCategories for a date that has these categories already.
+func storedSale(tk, site DraftTickets, capacity int, loc *time.Location) []bil24compat.ImportSessionCategory {
+	list := saleCategories(tk, capacity, loc)
+	if tk.Mode != ModeParallel && len(list) > 0 && tk.Categories[0].TierID != "" {
+		// The person is not asked for the places of the date: they stay.
+		list[0].Availability = 0
+		for i := 0; tk.Mode == ModeSequence && i <= site.Selling && i < len(list); i++ {
+			list[i].SellStartTime = "" // on sale already, or has been
+		}
+	}
+	return list
 }
 
 // keptCategories repeats a date's categories without changing any of them,

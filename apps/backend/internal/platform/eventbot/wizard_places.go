@@ -164,6 +164,26 @@ func (w *Wizard) grownNote(loc string, d *Draft, i int) string {
 	return w.texts.T(loc, "bot.wz.preview_warn_grows", map[string]any{"When": dateLabel(d.Sessions[i]), "List": strings.Join(parts, ", ")})
 }
 
+// renameNote names the categories of date i that keep their id under a new
+// name, with the tickets sold in them: those show the new name too.
+func (w *Wizard) renameNote(loc string, d *Draft, i int) string {
+	was := map[string]DraftCategory{}
+	for _, c := range d.siteTickets(i).Categories {
+		was[c.TierID] = c
+	}
+	var parts []string
+	for _, c := range d.ticketsOf(i).Categories {
+		old, ok := was[c.TierID]
+		if ok && c.TierID != "" && strings.TrimSpace(old.Name) != strings.TrimSpace(c.Name) {
+			parts = append(parts, w.texts.T(loc, "bot.wz.preview_rename_item", map[string]any{"Old": quoted(loc, old.Name), "New": quoted(loc, c.Name), "Count": old.Sold}))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return w.texts.T(loc, "bot.wz.preview_warn_rename", map[string]any{"When": dateLabel(d.Sessions[i]), "List": strings.Join(parts, "; ")})
+}
+
 // swapNotes tells what a save does with the places of date i.
 func (w *Wizard) swapNotes(loc string, d *Draft, i int) []string {
 	when := dateLabel(d.Sessions[i])
@@ -221,8 +241,11 @@ func (d *Draft) newCategories(i int) bool {
 func (w *Wizard) refusal(loc string, d *Draft, i int) string {
 	s := d.Sessions[i]
 	entered := s.SessionID != "" && s.Dirty && s.External == nil && !s.seated()
-	if entered && !fitsSite(*d.ticketsOf(i), d.siteTickets(i)) {
-		return w.texts.T(loc, "bot.wz.refuse_shape", map[string]any{"When": dateLabel(s)})
+	if entered {
+		zone, _ := zoneOf(VenueRef{Timezone: s.Timezone})
+		if why, name := setProblem(*d.ticketsOf(i), d.siteTickets(i), zone); why != "" {
+			return w.texts.T(loc, "bot.wz."+why, map[string]any{"When": dateLabel(s), "Name": Esc(name)})
+		}
 	}
 	if sw, ok := d.placeSwapOf(i); ok && sw.Refused != "" {
 		return w.texts.T(loc, "bot.wz."+sw.Refused, map[string]any{"When": dateLabel(s), "Count": sw.Taken})

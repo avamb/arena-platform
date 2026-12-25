@@ -60,6 +60,7 @@ func withoutTierIDs(t DraftTickets) DraftTickets {
 // closed mark, its own sale period): what is left is what a person sets.
 func (c DraftCategory) site() DraftCategory {
 	c.Sold, c.Quantity, c.Used, c.Closed, c.SaleFrom, c.SaleTo = 0, 0, 0, false, "", ""
+	c.StoredFrom, c.StoredTo = "", ""
 	return c
 }
 
@@ -148,6 +149,7 @@ func (d *Draft) startTickets(n int, src DraftTickets, carry bool) string {
 	src = cloneTickets(src)
 	d.Scratch.PrevCats, d.Scratch.PrevSchedule = nil, nil
 	if carry {
+		src = askedAs(src)
 		d.Scratch.PrevCats, d.Scratch.PrevSchedule = src.Categories, src.Schedule
 	}
 	d.Scratch.Work = &DraftTickets{Mode: src.Mode}
@@ -181,18 +183,20 @@ func (w *Wizard) endTickets(loc string, d *Draft) string {
 }
 
 // commitTickets writes the working copy to the date it was entered for, or
-// to every date it fits (fitsSite) and names the others. The copy stays in
-// Scratch so "back" can re-enter it.
+// to the first date and every date like it (likeSample) that can take it, and
+// names the others. The copy stays in Scratch so "back" can re-enter it.
 func (d *Draft) commitTickets() (skipped []string) {
 	work := cloneTickets(*d.Scratch.Work)
 	if d.Scratch.WorkAll {
+		first := d.firstLive()
 		for _, i := range d.liveDates() {
-			if !fitsSite(work, d.siteTickets(i)) {
+			site, t := d.siteTickets(i), cloneTickets(work)
+			carryOwnTierIDs(&t, &site)
+			loc, _ := zoneOf(VenueRef{Timezone: d.Sessions[i].Timezone})
+			if why, _ := setProblem(t, site, loc); i != first && (why != "" || !d.likeSample(i)) {
 				skipped = append(skipped, dateLabel(d.Sessions[i]))
 				continue
 			}
-			t := cloneTickets(work)
-			carryOwnTierIDs(&t, d.Sessions[i].Tickets)
 			d.setDateTickets(i, t)
 		}
 		d.Tickets = cloneTickets(*d.ticketsOf(d.firstLive()))

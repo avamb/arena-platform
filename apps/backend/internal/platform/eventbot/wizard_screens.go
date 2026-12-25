@@ -308,7 +308,7 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		}
 		// "For all dates" takes the first date's way of selling (one category,
 		// at once, one after another) for every date: say so before the press.
-		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, d.ticketsOf(d.firstLive()).Mode)})
+		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, askedAs(*d.ticketsOf(d.firstLive())).Mode)})
 		if d.anySeated() {
 			allNote = t("bot.wz.t_date_seated_note", nil)
 		}

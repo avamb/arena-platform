@@ -134,6 +134,8 @@ func markSiteState(tk *DraftTickets, tiers []openapi.TicketTierItem, s openapi.S
 			to = nil
 		}
 		c.SaleFrom, c.SaleTo = instantMark(from), instantMark(to)
+		c.StoredFrom, c.StoredTo = instantMark(t.SaleWindowStart), instantMark(t.SaleWindowEnd)
+		c.Sold = int(derefInt32(t.Sold))
 	}
 }
 
@@ -417,14 +419,148 @@ func outOfTurn(line []DraftCategory, i int, name string) bool {
 	return false
 }
 
-// siteLine is the line of the existing date the ticket questions are for (the
-// first date of "for all dates"), nil when a line may be entered freely.
-func (d *Draft) siteLine() []DraftCategory {
+// setProblem is the text key of a set an existing date cannot take, and the
+// category it is about; "" when it can. tk carries the ids of the site.
+func setProblem(tk, site DraftTickets, loc *time.Location) (key, category string) {
+	if !fitsSite(tk, site) {
+		return "refuse_shape", ""
+	}
+	if !hasCategories(site) {
+		return "", ""
+	}
+	for _, c := range tk.Categories {
+		if takesClosedName(c.Name, site) {
+			return "refuse_closed_name", ""
+		}
+	}
+	if tk.Mode != ModeSequence {
+		return "", ""
+	}
+	for i, c := range tk.Categories {
+		if endIsKept(site, i) && c.SellUntil == "" {
+			return "refuse_end_kept", c.Name
+		}
+	}
+	for i, c := range storedSale(tk, site, 0, loc) {
+		from, to := c.SellStartTime, c.SellEndTime
+		if from == "" {
+			from = site.Categories[i].StoredFrom
+		}
+		if to == "" {
+			to = site.Categories[i].StoredTo
+		}
+		start, err1 := time.Parse(time.RFC3339, from)
+		end, err2 := time.Parse(time.RFC3339, to)
+		if err1 == nil && err2 == nil && !end.After(start) {
+			return "refuse_period", tk.Categories[i].Name
+		}
+	}
+	return "", ""
+}
+
+// endIsKept reports a stored last day of sale that a number of tickets alone
+// would leave in place: the import changes such a day but never clears it. A
+// category that has had its turn is over, so its day no longer matters.
+func endIsKept(site DraftTickets, i int) bool {
+	return site.Mode == ModeSequence && i >= site.Selling && i < len(site.Categories) && site.Categories[i].SellUntil != ""
+}
+
+// savedEnd is the stored last day of the category of a line being entered, ""
+// when a number of tickets alone may end it.
+func (d *Draft) savedEnd() string {
+	i, ok := d.workDate()
+	if !ok || d.siteLine() == nil {
+		return ""
+	}
+	site, n := d.siteTickets(i), len(d.tk().Categories)
+	if !endIsKept(site, n) {
+		return ""
+	}
+	return site.Categories[n].SellUntil
+}
+
+// takesClosedName reports a name that belongs to a closed category beside the
+// ones on sale: under that name a category would not be sold, or two could not
+// be told apart.
+func takesClosedName(name string, site DraftTickets) bool {
+	anyOpen, taken := false, false
+	for _, c := range site.Categories {
+		anyOpen = anyOpen || !c.Closed
+		if sameName(c.Name, name) {
+			if !c.Closed {
+				return false
+			}
+			taken = true
+		}
+	}
+	return anyOpen && taken
+}
+
+// askedAs is a date's categories as the questions change them: one category on
+// sale with closed ones beside it is one category.
+func askedAs(t DraftTickets) DraftTickets {
+	if at, one := soldAlone(t); one && t.Mode == ModeParallel {
+		t.Mode, t.Categories = ModeSingle, t.Categories[at:at+1]
+	}
+	return t
+}
+
+// likeSample reports that date i has the categories the first date has on the
+// site, by name. "For all dates" changes only such dates: a new name given to a
+// category goes to the tickets sold in it. A date without categories takes any.
+func (d *Draft) likeSample(i int) bool {
+	site := d.siteTickets(i)
+	if !hasCategories(site) {
+		return true
+	}
+	a, b := saleNames(d.siteTickets(d.firstLive())), saleNames(site)
+	if len(a) != len(b) {
+		return false
+	}
+	for j := range a {
+		if a[j] != b[j] {
+			return false
+		}
+	}
+	return true
+}
+
+// saleNames is the names of the categories a date sells, for a comparison: a
+// line in its order, any other set sorted, closed categories aside unless
+// everything is closed.
+func saleNames(t DraftTickets) []string {
+	var open, all []string
+	for _, c := range t.Categories {
+		n := strings.ToLower(strings.TrimSpace(c.Name))
+		all = append(all, n)
+		if !c.Closed {
+			open = append(open, n)
+		}
+	}
+	if len(open) > 0 {
+		all = open
+	}
+	if t.Mode != ModeSequence {
+		sort.Strings(all)
+	}
+	return all
+}
+
+// workDate is the date the ticket questions are for, the first one of "for all
+// dates".
+func (d *Draft) workDate() (int, bool) {
 	i := d.Scratch.WorkFor - 1
 	if d.Scratch.WorkAll {
 		i = d.firstLive()
 	}
-	if d.Scratch.Work == nil || d.Scratch.Work.Mode != ModeSequence || i < 0 || i >= len(d.Sessions) {
+	return i, d.Scratch.Work != nil && i >= 0 && i < len(d.Sessions)
+}
+
+// siteLine is the line of the existing date the ticket questions are for, nil
+// when a line may be entered freely.
+func (d *Draft) siteLine() []DraftCategory {
+	i, ok := d.workDate()
+	if !ok || d.Scratch.Work.Mode != ModeSequence {
 		return nil
 	}
 	site := d.siteTickets(i)
@@ -435,12 +571,12 @@ func (d *Draft) siteLine() []DraftCategory {
 }
 
 // otherWays is the dates "for all dates" leaves as they are because they sell
-// in another way than the first one.
+// in another way than the first one or have categories of other names.
 func (d *Draft) otherWays() []string {
 	var out []string
-	first := *d.ticketsOf(d.firstLive())
+	first := askedAs(*d.ticketsOf(d.firstLive()))
 	for _, i := range d.liveDates() {
-		if !sameWay(first, d.siteTickets(i)) {
+		if !sameWay(first, d.siteTickets(i)) || !d.likeSample(i) {
 			out = append(out, dateLabel(d.Sessions[i]))
 		}
 	}

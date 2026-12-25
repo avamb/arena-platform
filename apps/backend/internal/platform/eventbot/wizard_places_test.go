@@ -123,8 +123,10 @@ func TestRefresh_ClosingOpeningAndPeriodsAreChanges(t *testing.T) {
 	x.f.tiers[x.s2.Id][0] = closed(x.f.tiers[x.s2.Id][0])
 	x.d = reload(t, x)
 	x.r.press("e:tickets", stTDate)
-	x.r.press("td:2", stTCatName)
-	enterParallel(x.r, "Дополнительный детский", "60", "20")
+	x.r.press("td:2", stTName) // one category is on sale
+	x.r.text("Дополнительный детский", stTPrice)
+	x.r.text("60", stTChanges)
+	x.r.press("no", stEditMenu)
 	x.f.tiers[x.s2.Id][0].IsOpen = nil
 	if found := refresh(t, x, freshPlan); !found.clash {
 		t.Error("opened: not noticed")
