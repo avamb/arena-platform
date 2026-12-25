@@ -2120,6 +2120,9 @@ other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pe
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pedido(s) pagado(s) y {{.Tickets}} entrada(s) vendida(s), y los compradores tienen entradas válidas. El evento se queda en el archivo."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>«{{.Name}}» no se puede eliminar ahora.</b>\n\nNo hay entradas vendidas, pero alguien tiene plazas en el carrito o está pagando, o un pedido espera tu decisión. Revisa los pedidos e inténtalo más tarde."
+
 ["bot.evs.delete_word"]
 other = "ELIMINAR"
 
