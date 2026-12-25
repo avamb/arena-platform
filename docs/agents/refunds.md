@@ -54,7 +54,30 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   (`cancel_ticket` false) alone never cancel anything. A checkout that names
   none of its several succeeded payments: an untouched one pays for the
   tickets and a refund of another changes nothing; without one, the first that
-  lost only a part does; all back in full means the money is back.
+  lost only a part does; all back in full means the money is back. A refund
+  that names no ticket counts for this decision only when its amount is ticket
+  money (`ReturnedTicketMoney.ByUnnamed`; in a mixed cart a dashboard refund of
+  another amount may be the goods'). A referral cashback refunds no ticket but
+  is money of the payment: the whole payment back, cashback included, means the
+  ticket money is back. The dashboard path uses the same rule (`Full`); when it
+  takes the goods' money along without naming the shop order, the row keeps the
+  `dashboard_partial` alert.
+- **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
+  The refund did not name it, so nothing checked it before. Under the ticket's
+  row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place
+  is not released, it goes on `review_hold` with a text that says so, and the
+  order stays `partially_refunded`. A failed check leaves the refund unsettled
+  for the sweep. This holds for every ticket the engine cancels without being
+  named, a refund of the whole payment included. A full refund made in the
+  provider's dashboard, or told through the old webhook, still cancels used
+  tickets too. `v1.ticket.refunded` carries the ticket's own price for a ticket
+  the refund does not name, and a ticket announced by another refund that
+  cancelled it is not announced again (`notAnnouncedTx`); two money-only refunds
+  of one ticket are two announcements.
+- **A decision that depends on several payments locks all of them (`refunds.LockPaymentGroupTx`).**
+  Every succeeded payment of the checkout, in id order, as the FIRST payment
+  lock of the transaction; read `PaidByAnother` again after it. With only its
+  own lock, two dashboard refunds at once each see the other payment untouched.
 - **Only the payment that completed the checkout may touch its tickets (`Payment.PaidByAnother`).**
   `checkout_sessions.payment_intent_id` names that payment (an old row that
   names none: the rule of several payments above). A refund of another

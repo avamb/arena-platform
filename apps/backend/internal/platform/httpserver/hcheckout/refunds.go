@@ -1272,6 +1272,9 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 			return err
 		}
 		if several && !money.AllReturned {
+			if len(money.Unallocated) == 0 {
+				return nil // what is back of the other payment names its tickets
+			}
 			_, err = h.refundQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, money.HoldReason())
 			return err
 		}
@@ -1326,7 +1329,7 @@ func (h *Handler) inboundRefundTx(ctx context.Context, paymentID uuid.UUID, fn f
 		return false, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := refunds.LockPayment(ctx, tx, paymentID); err != nil {
+	if err := refunds.LockPaymentGroupTx(ctx, tx, paymentID); err != nil {
 		return false, err
 	}
 	other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, paymentID)

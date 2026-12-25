@@ -253,7 +253,12 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 		if err != nil {
 			return err
 		}
-		if err := LockPayment(ctx, tx, pay.ID); err != nil {
+		if err := LockPaymentGroupTx(ctx, tx, pay.ID); err != nil {
+			return err
+		}
+		// Read again under the lock: a refund of another payment of the
+		// checkout may have changed which one pays for the tickets.
+		if pay, err = getPayment(ctx, tx, pay.ID); err != nil {
 			return err
 		}
 		out.Found, out.Payment = true, pay
@@ -419,13 +424,18 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			}
 			out.Full = total >= pay.TicketAmount()
 		}
-		if out.Full && !pay.PaidByAnother && pay.CheckoutSessionID != nil {
-			// Of several payments another one may still pay a part of the tickets.
+		// goodsOpen: the ticket money is back, and with it money of goods that
+		// no refund names; the shop order did not follow.
+		goodsOpen := false
+		if !pay.PaidByAnother && pay.CheckoutSessionID != nil && shopOrderID == nil {
 			money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
 			if err != nil {
 				return err
 			}
-			out.Full = !several || money.AllReturned
+			all := money.AllReturned && money.ByUnnamed
+			goodsOpen = shared && all && !out.Full
+			// Of several payments another one may still pay a part of the tickets.
+			out.Full = all || (out.Full && !several)
 		}
 		code := ""
 		switch {
@@ -433,7 +443,7 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
-		case !out.Full && shopOrderID == nil && !pay.PaidByAnother:
+		case (!out.Full || goodsOpen) && shopOrderID == nil && !pay.PaidByAnother:
 			code = DashboardPartial
 		}
 		if code != "" {

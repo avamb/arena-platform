@@ -106,7 +106,11 @@ type ReturnedTicketMoney struct {
 	AllReturned bool
 	// Any: some of the ticket money is back.
 	Any bool
-	// Unallocated are the refunds that name no ticket and no goods.
+	// ByUnnamed: AllReturned, and a refund that names no ticket is part of
+	// that sum. Only then do the refunds together decide about the tickets.
+	ByUnnamed bool
+	// Unallocated are the refunds that name no ticket and no goods. In a cart
+	// with goods some of them may be the goods' money.
 	Unallocated []ReturnedPart
 }
 
@@ -121,9 +125,11 @@ func (m ReturnedTicketMoney) HoldReason() string {
 }
 
 // TicketMoneyReturnedTx sums the accepted refunds (Refund.Accepted) of the
-// payment. A referral cashback refunds no ticket. In a cart with goods a
-// refund made in the provider's dashboard counts as ticket money only when
-// its amount says so (dashboardAllocation). The caller holds LockPayment.
+// payment. A referral cashback refunds no ticket, but it is money of the
+// payment: once the whole payment is back, so is the ticket money. In a cart
+// with goods a refund made in the provider's dashboard counts as ticket money
+// only when its amount says so (dashboardAllocation). The caller holds
+// LockPayment.
 func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) (ReturnedTicketMoney, error) {
 	var out ReturnedTicketMoney
 	pay, err := getPayment(ctx, tx, paymentID)
@@ -134,7 +140,7 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 		return out, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT `+refundColumns+` FROM refunds
-		WHERE payment_intent_id = $1 AND settlement = 'provider' AND origin <> '`+OriginReferralCashback+`'
+		WHERE payment_intent_id = $1 AND settlement = 'provider'
 		  AND state IN ('succeeded', 'provider_pending')
 		ORDER BY created_at, id`, paymentID)
 	if err != nil {
@@ -144,13 +150,13 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 	if err != nil {
 		return out, err
 	}
-	var total, tickets int64
+	var total, tickets, unnamed int64
 	for _, r := range refunds {
 		if !r.Accepted() {
 			continue
 		}
 		total += r.Amount
-		if r.ShopOrderID != nil {
+		if r.ShopOrderID != nil || r.Origin == OriginReferralCashback {
 			continue
 		}
 		named := r.TicketID != nil || r.CancelledTicketID != nil
@@ -162,9 +168,17 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 			continue // it may be the goods' money
 		}
 		tickets += r.Amount
+		if !named {
+			unnamed += r.Amount
+		}
 	}
 	out.Any = tickets > 0 || len(out.Unallocated) > 0
-	out.AllReturned = tickets >= pay.TicketAmount() || total >= pay.Amount
+	switch {
+	case tickets >= pay.TicketAmount():
+		out.AllReturned, out.ByUnnamed = true, unnamed > 0
+	case total >= pay.Amount:
+		out.AllReturned, out.ByUnnamed = true, len(out.Unallocated) > 0
+	}
 	return out, nil
 }
 
@@ -185,6 +199,7 @@ func CheckoutTicketMoneyTx(ctx context.Context, tx pgx.Tx, payments []uuid.UUID)
 		switch {
 		case m.AllReturned:
 			all.Any = true
+			all.ByUnnamed = all.ByUnnamed || m.ByUnnamed
 			all.Unallocated = append(all.Unallocated, m.Unallocated...)
 		case !m.Any:
 			return m, nil
@@ -213,6 +228,29 @@ func PaymentCheckoutMoneyTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID,
 	}
 	money, err = CheckoutTicketMoneyTx(ctx, tx, payments)
 	return money, len(payments) > 1, err
+}
+
+// LockPaymentGroupTx takes LockPayment on the payment and on every succeeded
+// payment of its checkout, in id order. A decision about tickets that several
+// payments may have paid needs all of them, or two refunds at once would each
+// miss the other. It must be the first payment lock of the transaction.
+func LockPaymentGroupTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) error {
+	rows, err := tx.Query(ctx, `SELECT o.id FROM payment_intents pi
+		JOIN payment_intents o ON o.id = pi.id OR (o.checkout_session_id = pi.checkout_session_id AND o.state = 'succeeded')
+		WHERE pi.id = $1 ORDER BY o.id`, paymentID)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := LockPayment(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // originProviderDashboard is refunds.origin of a refund made in the

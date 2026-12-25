@@ -30,7 +30,9 @@ func TestSharedDashboardRefundAllocatesAnExactPart(t *testing.T) {
 		{name: "tickets", shopAmount: 1000, refundAmount: 5000, wantTicketCancelled: true},
 		{name: "both parts", shopAmount: 1000, refundAmount: 6000, wantTicketCancelled: true, alsoGoods: true},
 		{name: "equal parts", shopAmount: 5000, refundAmount: 5000, wantReview: true},
-		{name: "capped to an exact part", shopAmount: 1000, refundAmount: 6000, priorAmount: 1000, wantReview: true},
+		// The whole payment is back: the tickets go, and the capped amount and
+		// the goods' order are for an operator.
+		{name: "capped to an exact part", shopAmount: 1000, refundAmount: 6000, priorAmount: 1000, wantTicketCancelled: true, wantReview: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,12 +131,13 @@ func TestSharedDashboardRefundAllocatesAnExactPart(t *testing.T) {
 			if ticketStatus != wantOrderStatus {
 				t.Fatalf("ticket order = %s, want %s", ticketStatus, wantOrderStatus)
 			}
+			wantHeld := tt.wantReview && !tt.wantTicketCancelled
 			for _, id := range e.f.tickets {
 				var status string
 				var held bool
 				err := e.f.pool.QueryRow(ctx, `SELECT status, review_hold FROM tickets WHERE id = $1`, id).Scan(&status, &held)
-				if err != nil || status != wantTicketStatus || held != tt.wantReview {
-					t.Fatalf("ticket = %s/%t, want %s/%t, error = %v", status, held, wantTicketStatus, tt.wantReview, err)
+				if err != nil || status != wantTicketStatus || held != wantHeld {
+					t.Fatalf("ticket = %s/%t, want %s/%t, error = %v", status, held, wantTicketStatus, wantHeld, err)
 				}
 			}
 		})

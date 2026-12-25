@@ -33,12 +33,16 @@ func (h *Handler) RefundCanceller() refunds.CancelTicketFunc {
 			ActorType:    "system",
 			ActorLabel:   refundEngineActor,
 			RefundID:     &refundID,
+			ScanGuard:    req.KeepScanned,
 		})
 		if cErr == nil {
 			return nil
 		}
-		if cErr.Code == "ticket.not_active" {
+		switch cErr.Code {
+		case "ticket.not_active":
 			return errors.Join(refunds.ErrTicketNotActive, cErr)
+		case refunds.CodeTicketScanned:
+			return errors.Join(refunds.ErrTicketScanned, cErr)
 		}
 		return cErr
 	}
