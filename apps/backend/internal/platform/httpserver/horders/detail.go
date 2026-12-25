@@ -59,7 +59,7 @@ const (
 // here equals the one on every export and PDF of that ticket.
 func ticketEntry(r gen.OrderTicketDetailRow, currency string) map[string]any {
 	barcode := ean13.PlatformCode(r.SystemTicketID)
-	if r.BarcodeStr != nil && *r.BarcodeStr != "" {
+	if r.BarcodeStr != nil {
 		barcode = *r.BarcodeStr
 	}
 	m := map[string]any{

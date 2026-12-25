@@ -64,6 +64,8 @@ Rules that bite in every session (details in the items named in the index):
 
 ## Tests
 
+- Check the local DB port with `docker port arena_postgres 5432` before integration tests. Host mappings vary between stands.
+
 - Event publication regressions must include a wizard-created `draft` session. The `evStatusFixture.event` helper defaults to `scheduled` and otherwise masks publication leaving dates in draft. Publishing schedules only validated active draft dates atomically with the event and audit; a repeated status request stays a no-op.
 - Tests that need live services (PostgreSQL etc.) MUST go behind the
   `integration` build tag - the repo convention. An untagged live-DB test
