@@ -15,6 +15,9 @@ package stripe
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +32,10 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
-var _ payments.DisputeResponder = (*Adapter)(nil)
+var (
+	_ payments.DisputeResponder = (*Adapter)(nil)
+	_ payments.KeyFingerprinter = (*Adapter)(nil)
+)
 
 // defaultFilesBaseURL is Stripe's file upload host. A test BaseURL (a stub)
 // serves uploads too.
@@ -121,6 +127,13 @@ func normalizeDisputeEvent(ev *payments.NormalizedEvent, kind payments.EventKind
 	ev.Currency = d.Currency
 }
 
+// KeyFingerprint implements payments.KeyFingerprinter.
+func (a *Adapter) KeyFingerprint() string {
+	mac := hmac.New(sha256.New, []byte(a.cfg.SecretKey))
+	_, _ = mac.Write([]byte("arena-stripe-key"))
+	return hex.EncodeToString(mac.Sum(nil)[:8])
+}
+
 // GetDispute implements payments.DisputeResponder.
 func (a *Adapter) GetDispute(ctx context.Context, disputeID string) (payments.Dispute, error) {
 	if strings.TrimSpace(disputeID) == "" {
@@ -144,7 +157,7 @@ func (a *Adapter) ChargeFacts(ctx context.Context, chargeID string) (payments.Ch
 	}
 	body, _, err := a.doRequest(ctx, http.MethodGet, a.cfg.BaseURL+"/charges/"+url.PathEscape(chargeID), nil, "")
 	if err != nil {
-		return payments.ChargeFacts{}, err
+		return payments.ChargeFacts{}, disputeError(err)
 	}
 	var ch struct {
 		PaymentIntent                 string `json:"payment_intent"`

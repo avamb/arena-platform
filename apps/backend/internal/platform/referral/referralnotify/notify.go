@@ -15,11 +15,12 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/referral"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // letterMaxAttempts is how often the owners' letter is tried (the value
 // referral.letterMaxAttempts gives its own letters).
-const letterMaxAttempts = 5
+const letterMaxAttempts = worker.LetterMaxAttempts
 
 // OrgAnnouncer posts a text to an organization's own sales chats
 // (salesnotify.Dispatcher.AnnounceToOrg).

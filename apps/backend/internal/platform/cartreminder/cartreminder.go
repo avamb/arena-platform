@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // Worker jobs.
@@ -152,7 +153,7 @@ func claim(ctx context.Context, pool *pgxpool.Pool, orderID, orgID, checkoutID u
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, $2::jsonb, 5, 'pending', $3)`, JobTypeEmail, body, now); err != nil {
+		VALUES ($1, $2::jsonb, $4, 'pending', $3)`, JobTypeEmail, body, now, worker.LetterMaxAttempts); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)
@@ -161,23 +162,13 @@ func claim(ctx context.Context, pool *pgxpool.Pool, orderID, orgID, checkoutID u
 // scheduleNext queues the next pass unless one is already pending, so a
 // retried pass never forks a second chain.
 func scheduleNext(ctx context.Context, pool *pgxpool.Pool, at time.Time) error {
-	_, err := pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		SELECT $1, '{}', 3, 'pending', $2
-		WHERE  NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1 AND status = 'pending')`,
-		JobTypeSweep, at)
-	return err
+	return worker.ScheduleNext(ctx, pool, JobTypeSweep, at)
 }
 
 // ScheduleInitialJob seeds the chain at worker start; a pending or claimed
 // pass means it is alive and nothing is added.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		SELECT $1, '{}', 3, 'pending', now()
-		WHERE  NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1 AND status IN ('pending', 'claimed'))`,
-		JobTypeSweep)
-	return err
+	return worker.ScheduleInitial(ctx, pool, JobTypeSweep)
 }
 
 // NewSweepHandler is the self-scheduling worker handler of JobTypeSweep. The
@@ -189,7 +180,7 @@ func NewSweepHandler(pool *pgxpool.Pool, logger *slog.Logger) func(ctx context.C
 	return func(ctx context.Context, _ []byte) error {
 		now := time.Now().UTC()
 		if err := scheduleNext(ctx, pool, now.Add(Every)); err != nil {
-			logger.Warn("cartreminder: could not schedule the next pass", slog.String("error", err.Error()))
+			return err // the retry queues it: a lost insert would end the chain
 		}
 		n, err := Sweep(ctx, pool, now)
 		if n > 0 {

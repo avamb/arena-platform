@@ -594,6 +594,9 @@ func (b *Bot) handleMessage(ctx context.Context, m *models.Message) {
 		b.replyIdentityError(ctx, chatID, from, err)
 		return
 	}
+	if text != "" && b.offerInviteRun(ctx, chatID, from, true) {
+		return // a text nothing else takes: the started invitations are offered again
+	}
 	b.send(ctx, chatID, b.texts.T(id.Locale(), "bot.unknown_input", nil), b.homeKeyboard(ctx, id, jwt))
 }
 
@@ -848,7 +851,11 @@ func (b *Bot) showHome(ctx context.Context, chatID int64, editMsgID *int, from *
 	}
 	gs := b.firstSteps(ctx, id, jwt)
 	text := prefix + b.texts.T(id.Locale(), "bot.menu_title", map[string]any{"Org": Esc(id.Current.OrgName)}) + b.firstStepsText(id.Locale(), gs) + b.archivedNote(id)
-	b.reply(ctx, chatID, editMsgID, text, b.homeKeyboardFor(id, gs))
+	kb := b.homeKeyboardFor(id, gs)
+	if row := b.inviteRunMenuRow(ctx, id); row != nil { // unfinished invitations come first
+		kb.InlineKeyboard = append([][]button{row}, kb.InlineKeyboard...)
+	}
+	b.reply(ctx, chatID, editMsgID, text, kb)
 }
 
 func (b *Bot) showHelp(ctx context.Context, chatID int64, editMsgID *int, from *models.User) {

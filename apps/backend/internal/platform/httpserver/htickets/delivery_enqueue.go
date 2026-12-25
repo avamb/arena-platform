@@ -28,6 +28,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // buyerLocaleCache memoises checkout-session → buyer locale lookups for one
@@ -270,7 +271,7 @@ func (h *Handler) enqueueDeliveryJobs(ctx context.Context, dq *gen.Queries, db r
 			RETURNING id::text`
 		var jobID string
 		if qErr := db.QueryRow(ctx, insertJobSQL,
-			delivery.JobType, body, 5,
+			delivery.JobType, body, worker.LetterMaxAttempts,
 		).Scan(&jobID); qErr != nil {
 			if strict {
 				return fmt.Errorf("delivery: enqueue worker_job for ticket %s: %w", ticketID, qErr)
@@ -343,7 +344,7 @@ func (h *Handler) EnqueueComplimentaryDeliveryJobs(ctx context.Context, tickets 
 			RETURNING id::text`
 		var jobID string
 		if qErr := h.workerPool.QueryRow(ctx, insertJobSQL,
-			delivery.JobType, body, 5,
+			delivery.JobType, body, worker.LetterMaxAttempts,
 		).Scan(&jobID); qErr != nil {
 			h.logger.Warn("complimentary delivery: enqueue worker_job failed",
 				slog.String("ticket_id", ticketID.String()),

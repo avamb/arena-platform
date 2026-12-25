@@ -126,11 +126,11 @@ func scanPaymentIntentEventRow(row interface {
 const insertPaymentIntent = `-- name: InsertPaymentIntent :one
 INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
-    state, sca_redirect_url, client_secret
+    state, sca_redirect_url, client_secret, provider_config_id, provider_mode
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
-    COALESCE(NULLIF($7, ''), 'created'), $8, $9
+    COALESCE(NULLIF($7, ''), 'created'), $8, $9, $10, $11
 )
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
@@ -145,6 +145,8 @@ RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount
 // be set later via UpdatePaymentIntentState).
 // initialState defaults to 'created' when the empty string is passed.
 // scaRedirectURL and clientSecret are optional; pass nil when not applicable.
+// A payment taken with a payment configuration is inserted with
+// InsertPaymentIntentWithConfig.
 func (q *Queries) InsertPaymentIntent(
 	ctx context.Context,
 	checkoutSessionID *uuid.UUID,
@@ -157,9 +159,28 @@ func (q *Queries) InsertPaymentIntent(
 	scaRedirectURL *string,
 	clientSecret *string,
 ) (PaymentIntentRow, error) {
+	return q.InsertPaymentIntentWithConfig(ctx, checkoutSessionID, orgID, provider, providerPaymentID,
+		amount, currency, initialState, scaRedirectURL, clientSecret, PaymentConfigRef{})
+}
+
+// InsertPaymentIntentWithConfig is InsertPaymentIntent with the payment
+// configuration the payment was started with.
+func (q *Queries) InsertPaymentIntentWithConfig(
+	ctx context.Context,
+	checkoutSessionID *uuid.UUID,
+	orgID uuid.UUID,
+	provider string,
+	providerPaymentID *string,
+	amount int64,
+	currency string,
+	initialState string,
+	scaRedirectURL *string,
+	clientSecret *string,
+	cfg PaymentConfigRef,
+) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, insertPaymentIntent,
 		checkoutSessionID, orgID, provider, providerPaymentID, amount, currency,
-		initialState, scaRedirectURL, clientSecret,
+		initialState, scaRedirectURL, clientSecret, cfg.id(), cfg.mode(),
 	)
 	return scanPaymentIntentRow(row)
 }
@@ -171,9 +192,9 @@ func (q *Queries) InsertPaymentIntent(
 const insertHostedPaymentIntent = `-- name: InsertHostedPaymentIntent :one
 INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
-    state, hosted_checkout_url
+    state, hosted_checkout_url, provider_config_id, provider_mode
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'created', $7)
+VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8, $9)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
@@ -199,10 +220,11 @@ func (q *Queries) InsertHostedPaymentIntent(
 	amount int64,
 	currency string,
 	hostedCheckoutURL string,
+	cfg PaymentConfigRef,
 ) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, insertHostedPaymentIntent,
 		checkoutSessionID, orgID, provider, providerPaymentID, amount, currency,
-		hostedCheckoutURL,
+		hostedCheckoutURL, cfg.id(), cfg.mode(),
 	)
 	return scanPaymentIntentRow(row)
 }

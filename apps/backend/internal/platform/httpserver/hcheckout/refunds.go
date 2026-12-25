@@ -1120,6 +1120,20 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The secret speaks only for payments of its configuration's mode.
+	if refund.PaymentIntentID != nil {
+		speaks, err := h.configSpeaksFor(ctx, h.refundQueries, webhookRoute{SignerConfigID: signer.ConfigID}, *refund.PaymentIntentID)
+		if err != nil {
+			h.logger.Error("refund_webhook: reading the mode of a payment failed", slog.String("error", err.Error()))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("refund_webhook.lookup_failed", "failed to locate refund", r))
+			return
+		}
+		if !speaks {
+			h.writeNotOurPayment(w, r, req.EventType, webhookOutcomeRejected)
+			return
+		}
+	}
+
 	// A refund the engine drives (refunds.provider set, PAY-03) is never
 	// moved by this legacy route: its state follows the provider's answer
 	// and the sweep, and a webhook flipping it to failed would free its

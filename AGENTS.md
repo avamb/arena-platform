@@ -305,7 +305,15 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Configuration is validated PER BINARY: every cmd//…
 * The event watcher's message tells the operator whi…
 * The outbox fan-out keeps per-leg state, a failing…
-* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat); issue_tickets has 20 attempts
+* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat) for every job type; issue_tickets has 20 attempts
+* Every job that mails a person has worker.LetterMaxAttempts = 12 attempts (about an hour) and is listed in letterJobTypes
+* A failure no retry can cure is worker.Permanent(err) or an error with Permanent() bool: wrap send errors with %w
+* A letter whose outcome is unknown (handed over, no answer) is never sent again by itself; a rerun finds it by delivery job or JobLetterID
+* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes and seedPeriodicJobs (repeated every 5 minutes)
+* worker.Run and the outbox dispatcher leave the loop only on a shutdown (check ctx.Err(), not the query's error); otherwise the process exits 1
+* A claimed job without attempts left is dead-lettered by the reaper
+* ticket.redeliver_sweep queues lost ticket letters again (1 to 48 h old, at most twice)
+* ops.watchdog also watches the queues: stalled outbox, periodic job without a next run, letters waiting
 
 ### [Organization isolation, permissions and accounts](docs/agents/org-isolation-permissions.md)
 
@@ -400,6 +408,9 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
 * A payment that finds its checkout on another hold (/recover) completes that hold at an equal amount, else releases it and refunds (recovered_payment.go)
+* A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
+* A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
+* A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -599,6 +610,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
 * The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 * "Ads and sales" screens (fn:, ma:) check the role on every press, cached data included, spend is for owner and superadmin only
+* What a press writes is what the screen showed: no time without the venue's zone (venueZone), a started invitation operation is a row of its own (invite_run) until it is complete, finished by hand or 30 days idle, a price schedule is read again before it is written whole
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 

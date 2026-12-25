@@ -91,13 +91,12 @@ func TestIssueTickets_FifthFailure_NextAttemptMinutesAway(t *testing.T) {
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}))
 	w, err := worker.New(worker.Options{
-		Queue:               &oneJobQueue{PGQueue: worker.NewPGQueue(pool), pool: pool, jobID: jobID},
-		Registry:            reg,
-		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
-		PollInterval:        20 * time.Millisecond,
-		RetryBackoffJobType: issuejob.JobType,
-		RetryBackoffBase:    10 * time.Second,
-		RetryBackoffMax:     10 * time.Minute,
+		Queue:            &oneJobQueue{PGQueue: worker.NewPGQueue(pool), pool: pool, jobID: jobID},
+		Registry:         reg,
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PollInterval:     20 * time.Millisecond,
+		RetryBackoffBase: 10 * time.Second,
+		RetryBackoffMax:  10 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("worker.New: %v", err)
