@@ -151,7 +151,8 @@ type SweepReport struct {
 	// Notices: buyer letters queued again (PAY-07).
 	Notices int
 	// Calls is the number of provider calls the pass made; Unknown how many
-	// of the retries ended without an answer.
+	// of the retry calls ended without an answer (never more than Calls: a
+	// retry that failed before its call is logged, not counted here).
 	Calls, Unknown int
 }
 
@@ -247,8 +248,11 @@ func (e *Engine) retryPass(ctx context.Context, now time.Time, rep *SweepReport,
 	if err != nil {
 		return err
 	}
+	// notCalled: retries that failed before their call (the database, the
+	// section's deadline). They end the section like unanswered calls do.
+	notCalled := 0
 	for _, id := range retry {
-		if *budget <= 0 || rep.Unknown >= maxUnknownPerPass || ctx.Err() != nil {
+		if *budget <= 0 || rep.Unknown+notCalled >= maxUnknownPerPass || ctx.Err() != nil {
 			break
 		}
 		r, called, derr := e.drive(ctx, id)
@@ -256,8 +260,10 @@ func (e *Engine) retryPass(ctx context.Context, now time.Time, rep *SweepReport,
 			if called {
 				*budget--
 				rep.Calls++
+				rep.Unknown++
+			} else {
+				notCalled++
 			}
-			rep.Unknown++
 			e.logger.Error("refunds: sweep retry failed", "refund_id", id.String(), "error", derr.Error())
 			continue
 		}
