@@ -247,6 +247,16 @@ func (s *Service) Approve(ctx context.Context, id uuid.UUID, actor Actor, review
 	}
 	a := app.Answers
 	now := s.now()
+	// The bot link needs the code entered in the bot. Without it the approval
+	// goes on and the owner connects Telegram from the event center.
+	confirmed, err := telegramConfirmed(ctx, tx, app.ID)
+	if err != nil {
+		return nil, err
+	}
+	var telegramUserID *int64
+	if confirmed {
+		telegramUserID = app.TelegramUserID
+	}
 	// ContactEmail and ContactPhone stay empty on purpose: the applicant's
 	// e-mail is their login and their phone is their own number, neither is a
 	// public contact of the organization. A published contact is set by the
@@ -269,7 +279,7 @@ func (s *Service) Approve(ctx context.Context, id uuid.UUID, actor Actor, review
 		OwnerFirstName:     a.String("first_name"),
 		OwnerLastName:      a.String("last_name"),
 		PaymentProvider:    a.String("payment_provider"),
-		TelegramUserID:     app.TelegramUserID,
+		TelegramUserID:     telegramUserID,
 		TelegramUsername:   nullIfEmptyPtr(a.String("telegram_username")),
 		Now:                now,
 	})
@@ -313,6 +323,10 @@ WHERE applicant_email = $2 AND id <> $1 AND purged_at IS NULL AND status IN ('dr
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
+	}
+	if app.TelegramUserID != nil && !ws.TelegramLinked {
+		s.logger.Info("onboarding: approved without a bot link",
+			slog.String("application_id", app.ID.String()), slog.Bool("code_entered", confirmed))
 	}
 	s.writeAudit(ctx, actor, "v1.admin.onboarding.approve", app.ID, map[string]any{
 		"org_id": ws.OrgID.String(), "org_slug": ws.Slug, "automatic": actor.Type == "system",

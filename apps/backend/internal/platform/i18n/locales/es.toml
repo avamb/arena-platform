@@ -1432,6 +1432,9 @@ other = "✅ ¡Gracias! La solicitud está enviada. La revisaremos y te escribir
 ["bot.onb.approved"]
 other = "🎉 ¡Tu solicitud está aprobada! La organización <b>{{.Org}}</b> está lista. Todo lo que necesitas para tus eventos se hace aquí, en el bot: pulsa el botón para abrir el menú. El e-mail con el enlace de contraseña es solo para el panel web, que necesitarás más adelante, así que por ahora puedes ignorarlo.\n\n📲 Las entradas se comprueban en la puerta con la aplicación escáner: usa el botón «📲 Escáner de entradas» de abajo. También está en el menú, en «🚪 Entrada al evento». Al crear un evento, indica la hora de apertura de la entrada: los asistentes llegarán antes y no habrá cola al escanear."
 
+["bot.onb.decision_by_email"]
+other = "Hay una decisión sobre tu solicitud. Te la hemos enviado por e-mail."
+
 ["bot.onb.rejected"]
 other = "Lamentablemente no podemos abrir una organización con esta solicitud. Si crees que es un error, escríbenos por e-mail."
 

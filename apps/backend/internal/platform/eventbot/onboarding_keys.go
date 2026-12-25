@@ -49,6 +49,7 @@ var onbKeys = []string{
 	"bot.onb.site_link",
 	"bot.onb.submitted",
 	"bot.onb.approved",
+	"bot.onb.decision_by_email",
 	"bot.onb.rejected",
 }
 

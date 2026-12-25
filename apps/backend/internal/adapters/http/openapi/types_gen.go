@@ -14387,7 +14387,7 @@ type OnboardingApplication struct {
 	// Email Contact e-mail.
 	Email string `json:"email"`
 
-	// EmailConfirmed True once the confirmation link was opened.
+	// EmailConfirmed True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count.
 	EmailConfirmed bool `json:"email_confirmed"`
 
 	// ExpiresAt When an unfinished draft expires.
@@ -14479,6 +14479,9 @@ type OnboardingBotFormSchema struct {
 type OnboardingBotNotice struct {
 	// ApplicationId UUID of the application.
 	ApplicationId openapi_types.UUID `json:"application_id"`
+
+	// ByEmail True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty.
+	ByEmail bool `json:"by_email"`
 
 	// Locale Language to write in.
 	Locale string `json:"locale"`

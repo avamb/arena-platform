@@ -16079,7 +16079,7 @@ export interface paths {
         };
         /**
          * Bot - the account's open application
-         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired.
+         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired. When a link confirmed the address and the code was not entered in the bot, the answer is an unconfirmed draft without answers.
          */
         get: operations["getBotOnboardingApplication"];
         put?: never;
@@ -16221,7 +16221,7 @@ export interface paths {
         put?: never;
         /**
          * Bot - claim decisions to announce
-         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once).
+         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once). An application whose code was not entered in the bot is never returned.
          */
         post: operations["claimBotOnboardingNotices"];
         delete?: never;
@@ -43800,7 +43800,7 @@ export interface components {
             locale: string;
             /** @description Contact e-mail. */
             email: string;
-            /** @description True once the confirmation link was opened. */
+            /** @description True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count. */
             email_confirmed: boolean;
             /** @description The first step with a gap, or `review`. */
             current_step: string;
@@ -44245,6 +44245,8 @@ export interface components {
             org_name: string;
             /** @description For info_requested: the operator's question. */
             message: string;
+            /** @description True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty. */
+            by_email: boolean;
         };
         /** @description Decisions claimed by this call; each is delivered once. */
         OnboardingBotNoticesResponse: {
@@ -102573,7 +102575,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The application is locked (onboarding.locked) */
+            /** @description The application is locked (onboarding.locked), or a link confirmed the address and the code was not entered in the bot (onboarding.email_not_confirmed) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102636,7 +102638,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The e-mail is already confirmed or the application is no longer a draft (onboarding.wrong_state) */
+            /** @description The code was already entered in the bot or the application is closed (onboarding.wrong_state) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102699,6 +102701,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The application is closed (onboarding.wrong_state) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The code is wrong or expired (onboarding.code_invalid) */
             422: {
                 headers: {
@@ -102753,7 +102764,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description E-mail not confirmed (onboarding.email_not_confirmed) or locked (onboarding.locked) */
+            /** @description The code was not entered in the bot (onboarding.email_not_confirmed) or locked (onboarding.locked) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102816,7 +102827,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The e-mail is not confirmed yet, the application is closed or the site URL is not configured (onboarding.wrong_state) */
+            /** @description The code was not entered in the bot, the application is closed or the site URL is not configured (onboarding.wrong_state) */
             409: {
                 headers: {
                     [name: string]: unknown;
