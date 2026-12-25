@@ -6,14 +6,19 @@ package disputes
 //
 //   - dispute.watch asks the provider about it now and then and applies the
 //     answer as an ordinary provider event.
-//   - When the provider cannot be asked (no answer, no key, the dispute is
-//     unknown there), a platform superadmin records the outcome (SetOutcome).
+//   - When the provider cannot be asked (no key, the dispute is unknown there,
+//     no answer to two questions some time apart), a platform superadmin
+//     records the outcome (SetOutcome).
+//
+// A deadline arena guessed (due_by_source 'default') sends no reminder of
+// "expired"; the dispute is overdue here only guessedDueMargin after it.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,14 +40,33 @@ const (
 	rereadPerPass = 5
 	// rereadTimeout bounds one question.
 	rereadTimeout = 10 * time.Second
+
+	// guessedDueMargin is how long after a guessed deadline a dispute counts as
+	// overdue. The guess is DefaultDueAfter (7 days) from the opening, while
+	// providers give up to about three weeks to answer: 37 days leave room for
+	// that and for a dispute recorded late, and still end the block of refunds.
+	guessedDueMargin = 30 * 24 * time.Hour
+
+	// noticeSilent is the payment_dispute_notices key whose sent_at is the
+	// first of the questions in a row that the provider did not answer. Any
+	// answer deletes it.
+	noticeSilent = "provider_silent"
+	// silentPause is the least time between two unanswered questions before
+	// staff may record the outcome: one short outage is not enough.
+	silentPause = 30 * time.Minute
 )
 
+// ErrProviderSilentOnce refuses a hand-made outcome after the first question
+// that the provider did not answer.
+var ErrProviderSilentOnce = &ErrInvalid{Code: "dispute.provider_unavailable", Message: "the payment provider did not answer about this dispute; repeat in 30 minutes, and if it still does not answer, the outcome is recorded"}
+
 // overdueSQL is true for an API dispute that is not decided although its
-// deadline passed; $1 is now. A deadline arena guessed ('default') is none.
-const overdueSQL = `(channel = 'api' AND provider_dispute_id IS NOT NULL
+// deadline passed; $1 is now. A guessed deadline passes guessedDueMargin later.
+var overdueSQL = `(channel = 'api' AND provider_dispute_id IS NOT NULL
 	AND state IN ('needs_response', 'draft_ready', 'submitted', 'under_review', 'expired')
 	AND lower(provider_status) <> 'lost'
-	AND (state = 'expired' OR (due_by < $1::timestamptz AND due_by_source <> 'default')))`
+	AND (state = 'expired' OR (due_by < $1::timestamptz AND (due_by_source <> 'default'
+	     OR due_by < $1::timestamptz - make_interval(secs => ` + strconv.FormatInt(int64(guessedDueMargin/time.Second), 10) + `)))))`
 
 // rereadOverdue asks the provider about a few overdue disputes, the ones not
 // asked for the longest time first. A failure is logged and repeated later.
@@ -118,10 +142,42 @@ func (s *Service) askProvider(ctx context.Context, d Dispute) (payments.Dispute,
 // reread asks the provider and applies news as an ordinary provider event.
 func (s *Service) reread(ctx context.Context, d Dispute, now time.Time) error {
 	pd, err := s.askProvider(ctx, d)
+	if _, nerr := s.noteAnswer(ctx, d, err, now); nerr != nil {
+		err = errors.Join(err, nerr)
+	}
 	if err != nil {
 		return err
 	}
 	return s.applyReread(ctx, d, pd, now)
+}
+
+// answered reports whether err still is an answer about the dispute: it does
+// not exist there, or this key may not read it. Asking again changes nothing.
+func answered(err error) bool {
+	return err == nil || errors.Is(err, payments.ErrDisputeNotFound) || errors.Is(err, payments.ErrDisputeNotWritable) || errors.Is(err, errNoProviderAPI)
+}
+
+// noteAnswer remembers how a question ended. It returns when the provider was
+// first found silent, nil when it answered or was silent for the first time.
+func (s *Service) noteAnswer(ctx context.Context, d Dispute, askErr error, now time.Time) (*time.Time, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err() // cut off by the caller, not by the provider
+	}
+	if answered(askErr) {
+		_, err := s.db.Exec(ctx, `DELETE FROM payment_dispute_notices WHERE dispute_id = $1 AND notice_key = $2`, d.ID, noticeSilent)
+		return nil, err
+	}
+	tag, err := s.db.Exec(ctx, `INSERT INTO payment_dispute_notices (dispute_id, notice_key, sent_at) VALUES ($1, $2, $3)
+		ON CONFLICT DO NOTHING`, d.ID, noticeSilent, now)
+	if err != nil || tag.RowsAffected() == 1 {
+		return nil, err
+	}
+	var since time.Time
+	err = s.db.QueryRow(ctx, `SELECT sent_at FROM payment_dispute_notices WHERE dispute_id = $1 AND notice_key = $2`, d.ID, noticeSilent).Scan(&since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil // answered by a parallel question
+	}
+	return &since, err
 }
 
 func (s *Service) applyReread(ctx context.Context, d Dispute, pd payments.Dispute, now time.Time) error {
@@ -145,7 +201,10 @@ func (s *Service) applyReread(ctx context.Context, d Dispute, pd payments.Disput
 
 // providerSilent asks the provider about an API dispute whose outcome is to be
 // recorded by hand and returns why it could not say. When it did answer, the
-// answer is applied and the hand-made outcome is refused.
+// answer is applied and the hand-made outcome is refused. No answer counts only
+// when an earlier question had none either (ErrProviderSilentOnce until then):
+// this question is remembered, so a provider that never answers again is no
+// dead end.
 func (s *Service) providerSilent(ctx context.Context, d Dispute) (string, error) {
 	if ok, err := outcomeByHand(ctx, s.db, d, s.now()); err != nil {
 		return "", err
@@ -153,6 +212,10 @@ func (s *Service) providerSilent(ctx context.Context, d Dispute) (string, error)
 		return "", ErrOutcomeWrongChannel
 	}
 	pd, err := s.askProvider(ctx, d)
+	since, nerr := s.noteAnswer(ctx, d, err, s.now())
+	if nerr != nil {
+		return "", nerr
+	}
 	switch {
 	case err == nil:
 		if aerr := s.applyReread(ctx, d, pd, s.now()); aerr != nil {
@@ -160,15 +223,16 @@ func (s *Service) providerSilent(ctx context.Context, d Dispute) (string, error)
 				slog.String("dispute_id", d.ID.String()), slog.String("error", aerr.Error()))
 		}
 		return "", ErrOutcomeWrongChannel
-	case ctx.Err() != nil:
-		return "", ctx.Err()
 	case errors.Is(err, payments.ErrDisputeNotFound):
 		return "dispute_unknown", nil
-	case errors.Is(err, payments.ErrDisputeNotWritable), errors.Is(err, errNoProviderAPI):
+	case answered(err):
 		return "no_access", nil
 	}
 	s.logger.Warn("disputes: the provider did not answer about an overdue dispute",
 		slog.String("dispute_id", d.ID.String()), slog.String("error", err.Error()))
+	if since == nil || s.now().Sub(*since) < silentPause {
+		return "", ErrProviderSilentOnce
+	}
 	return "unavailable", nil
 }
 

@@ -190,7 +190,10 @@ type disputeOutcomeBody struct {
 // manual dispute from the provider's letter. An open dispute refuses every
 // refund of its payment (refunds/disputed.go); such disputes often never get
 // an outcome from the provider, and this closes them. An API dispute gets its
-// outcome from the provider only (409 dispute.wrong_channel).
+// outcome from the provider (409 dispute.wrong_channel). Only when its deadline
+// passed and the provider, asked first, does not know it, may not be asked, or
+// was silent twice (503 dispute.provider_unavailable after the first time), the
+// outcome is taken from here (disputes/overdue.go).
 func (s *Server) handleSetDisputeOutcome(w http.ResponseWriter, r *http.Request) {
 	if !auth.HasSuperadminOrgAccess(r.Context()) {
 		httputil.WriteJSON(w, http.StatusForbidden, httputil.ErrorEnvelope("dispute.superadmin_only",

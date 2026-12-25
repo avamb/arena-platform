@@ -15266,8 +15266,11 @@ export interface paths {
          *     The outcome of a dispute of the provider's API (channel `api`) comes
          *     from the provider. It is accepted here only when the dispute's deadline
          *     passed, the decision never came, and the provider, asked at that
-         *     moment, does not answer or does not know the dispute. If it answers,
-         *     its answer is applied and this request is refused.
+         *     moment, does not know the dispute, or did not answer now nor at least
+         *     30 minutes before (until then `dispute.provider_unavailable`). If it
+         *     answers, its answer is applied and this request is refused. A deadline
+         *     the provider never named counts as passed 30 days after the date arena
+         *     assumed.
          */
         post: operations["postV1OrganizationsOrgIdDisputesDisputeIdOutcome"];
         delete?: never;
@@ -100100,7 +100103,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Disputes are not available on this server (dispute.unavailable). */
+            /** @description The payment provider did not answer about this dispute; repeat in 30 minutes, then the outcome is recorded (dispute.provider_unavailable). Or disputes are not available on this server (dispute.unavailable). */
             503: {
                 headers: {
                     [name: string]: unknown;

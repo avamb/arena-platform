@@ -88,6 +88,8 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   Every place that makes a refund `succeeded` calls `QueueLossCheckTx`:
   `markSettled` (a cashback too), the dashboard insert, `Resolve`, the external
   refund, `applyInboundRefundEvent`.
+  A dispute lost later is a new event: when the whole payment was back already,
+  it still starts the check and cancels the tickets that were left valid.
 - **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
   The refund did not name it, so nothing checked it before. Under the ticket's
   row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place

@@ -345,6 +345,72 @@ func TestDisputeReview_OverdueDispute(t *testing.T) {
 		})
 	}
 	const wrong = "dispute.wrong_channel"
+	// silentEarlier moves the first unanswered question half an hour back.
+	silentEarlier := func(t *testing.T, d uuid.UUID) {
+		t.Helper()
+		if tag, err := pool.Exec(ctx, `UPDATE payment_dispute_notices SET sent_at = now() - interval '31 minutes'
+			WHERE dispute_id = $1 AND notice_key = 'provider_silent'`, d); err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("no unanswered question is remembered: %v", err)
+		}
+	}
+	t.Run("the_watch_was_not_answered_earlier", func(t *testing.T) {
+		e, _, d := overdue(t, "stripe_over_silent")
+		w.stripe.disputeAPI(true, "")
+		watch(t, 0)
+		silentEarlier(t, d)
+		if st, out := e.setOutcome(d, "withdrawn", w.superadmin, "letter"); st != http.StatusOK {
+			t.Errorf("= %d %v, want 200", st, out)
+		}
+	})
+	// The provider named no deadline, so arena guessed one.
+	guessed := func(t *testing.T, label, ago string) (*drEnv, *pay03Fixture, uuid.UUID) {
+		t.Helper()
+		e, f, d := overdue(t, label)
+		if _, err := pool.Exec(ctx, `UPDATE payment_disputes SET due_by_source = 'default', due_by = now() - $2::interval WHERE id = $1`, d, ago); err != nil {
+			t.Fatal(err)
+		}
+		return e, f, d
+	}
+	t.Run("a_guessed_deadline_within_the_margin", func(t *testing.T) {
+		e, _, d := guessed(t, "stripe_guess_early", "29 days")
+		w.stripe.disputeAPI(false, "won")
+		reads := w.stripe.disputeReads()
+		watch(t, 0)
+		if st, out := e.setOutcome(d, "won", w.superadmin, "letter"); st != http.StatusConflict || prom0113Code(out) != wrong {
+			t.Errorf("= %d %v, want 409", st, out)
+		}
+		if n := w.stripe.disputeReads() - reads; n != 0 || state(t, d) != "needs_response//needs_response" {
+			t.Errorf("%d questions, dispute %s; want none and no change", n, state(t, d))
+		}
+	})
+	t.Run("a_guessed_deadline_after_the_margin", func(t *testing.T) {
+		e, f, d := guessed(t, "stripe_guess_late", "31 days")
+		w.stripe.disputeAPI(false, "needs_response")
+		reads := w.stripe.disputeReads()
+		watch(t, 0)
+		var expired int
+		_ = pool.QueryRow(ctx, `SELECT count(*) FROM payment_dispute_notices WHERE dispute_id = $1 AND notice_key = 'expired'`, d).Scan(&expired)
+		if n := w.stripe.disputeReads() - reads; n != 1 || expired != 0 || state(t, d) != "needs_response//needs_response" {
+			t.Fatalf("%d questions, %d expired notices, dispute %s; want one, none, undecided", n, expired, state(t, d))
+		}
+		w.stripe.disputeAPI(false, "won")
+		watch(t, 25*time.Hour)
+		if st, out := e.refundTicket(f, 0); st != http.StatusAccepted || state(t, d) != "closed/won/won" {
+			t.Errorf("dispute %s, refund %d %v; want won and 202", state(t, d), st, out)
+		}
+	})
+	t.Run("a_guessed_deadline_and_a_silent_provider", func(t *testing.T) {
+		e, f, d := guessed(t, "stripe_guess_hand", "31 days")
+		w.stripe.disputeAPI(true, "")
+		watch(t, 0)
+		silentEarlier(t, d)
+		if st, out := e.setOutcome(d, "withdrawn", w.superadmin, "letter"); st != http.StatusOK {
+			t.Fatalf("= %d %v, want 200", st, out)
+		}
+		if st, out := e.refundTicket(f, 0); st != http.StatusAccepted {
+			t.Errorf("refund afterwards = %d %v, want 202", st, out)
+		}
+	})
 	t.Run("by_hand_only_when_the_provider_is_silent", func(t *testing.T) {
 		e, f, d := overdue(t, "stripe_over_hand")
 		w.stripe.disputeAPI(false, "under_review")
@@ -361,8 +427,24 @@ func TestDisputeReview_OverdueDispute(t *testing.T) {
 		if st, out := e.setOutcome(d, "won", w.superadmin, ""); st != http.StatusBadRequest {
 			t.Errorf("no reason = %d %v, want 400", st, out)
 		}
+		silentOnce := func(when string) {
+			t.Helper()
+			if st, out := e.setOutcome(d, "won", w.superadmin, "bank letter"); st != http.StatusServiceUnavailable || prom0113Code(out) != "dispute.provider_unavailable" {
+				t.Fatalf("%s = %d %v, want 503", when, st, out)
+			}
+		}
+		silentOnce("the first silence")
+		silentOnce("a second press at once")
+		silentEarlier(t, d)
+		w.stripe.disputeAPI(false, "under_review")
+		if st, out := e.setOutcome(d, "won", w.superadmin, "letter"); st != http.StatusConflict || prom0113Code(out) != wrong {
+			t.Fatalf("the provider answers again = %d %v, want 409", st, out)
+		}
+		w.stripe.disputeAPI(true, "")
+		silentOnce("silence after an answer")
+		silentEarlier(t, d)
 		if st, out := e.setOutcome(d, "won", w.superadmin, "bank letter"); st != http.StatusOK {
-			t.Fatalf("the provider is silent = %d %v, want 200", st, out)
+			t.Fatalf("the provider is silent for long = %d %v, want 200", st, out)
 		}
 		var audits, notes int
 		_ = pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = 'v1.dispute.outcome_set' AND resource_id = $1 AND metadata->>'admin_reason' = 'bank letter'`, d.String()).Scan(&audits)

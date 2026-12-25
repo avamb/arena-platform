@@ -434,6 +434,10 @@ func applyProviderState(ctx context.Context, q querier, d Dispute, pd payments.D
 	// An expired dispute the provider still waits an answer for is open
 	// again: its outcome and the expiry notices go.
 	reopened := d.State == StateExpired && state != StateExpired && outcome == ""
+	// The provider speaks about the dispute again (overdue.go).
+	if _, err := q.Exec(ctx, `DELETE FROM payment_dispute_notices WHERE dispute_id = $1 AND notice_key = $2`, d.ID, noticeSilent); err != nil {
+		return err
+	}
 	if reopened {
 		if _, err := q.Exec(ctx, `DELETE FROM payment_dispute_notices WHERE dispute_id = $1
 			AND (notice_key LIKE 'due_%' OR notice_key = 'expired')`, d.ID); err != nil {

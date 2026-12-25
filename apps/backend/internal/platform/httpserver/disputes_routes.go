@@ -102,6 +102,8 @@ func (s *Server) writeDisputeError(w http.ResponseWriter, r *http.Request, what 
 			status = http.StatusConflict
 		case "dispute.order_not_found":
 			status = http.StatusNotFound
+		case "dispute.provider_unavailable":
+			status = http.StatusServiceUnavailable
 		}
 		httputil.WriteJSON(w, status, httputil.ErrorEnvelope(inv.Code, inv.Message, r))
 	case errors.Is(err, disputes.ErrOutcomeUnknown):

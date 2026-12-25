@@ -110,7 +110,12 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     `dispute.watch` asks the provider again (each dispute every 6 h, after two
     weeks once a day; 5 per pass; notice key `provider_reread` holds the time)
     and applies news through `RecordProviderEvent`. An unchanged answer is
-    ignored, or an expired dispute would reopen and expire again. When the
-    provider does not answer or does not know the dispute, the outcome route
-    accepts a superadmin's decision; it asks the provider first.
+    ignored, or an expired dispute would reopen and expire again. The outcome
+    route asks the provider first and accepts a superadmin's decision when the
+    dispute is unknown there or this key may not read it, or when an earlier
+    question (`provider_silent`, at least 30 minutes old, written by the watch
+    and by the route, deleted by any answer) had no answer either; the first
+    silence is 503 `dispute.provider_unavailable`. A guessed deadline
+    (`due_by_source` `default`) counts as passed only 30 days later
+    (`guessedDueMargin`), for these two alone: it never expires a dispute.
   - Tests: `httpserver.TestLostDispute_*`.
