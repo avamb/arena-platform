@@ -55,6 +55,32 @@ describe('paid order panel', () => {
   });
 });
 
+// The seats of an ended hold are not taken again: the expired order needs a way
+// back to the picker, and a recovered one a way on and a way out.
+describe('expired order after "Reclaim seats"', () => {
+  it('a final refusal (409, 400) offers the picker with fresh availability instead of the same button', () => {
+    expect(widgetSource).toContain('recoverRefused = refused?.status === 409 || refused?.status === 400');
+    expect(widgetSource).toContain('onChooseAgain={!statusOnly && recoverRefused ? chooseAgainAfterExpiry : undefined}');
+    expect(widgetSource).toMatch(/function chooseAgainAfterExpiry[\s\S]*?handleRetry\(\)[\s\S]*?resolveAndLoadFromFeed/);
+    expect(orderStatusSource).toMatch(/\{#if onChooseAgain\}[\s\S]*?data-testid="choose-seats-again"[\s\S]*?\{:else if onRecover\}/);
+  });
+
+  it('a recovered order shows "continue / cancel" at once', () => {
+    const recover = widgetSource.slice(widgetSource.indexOf('async function handleRecover'), widgetSource.indexOf('function chooseAgainAfterExpiry'));
+    expect(recover).toMatch(/orderUnpaidAfterMs = 0;[\s\S]*getCheckoutStatus/);
+  });
+
+  it('localizes the new words in every supported locale', () => {
+    for (const key of ['recover_seats_gone', 'recover_choose_again'] as const) {
+      for (const locale of SUPPORTED_LOCALES) {
+        const label = CHECKOUT_I18N[locale]?.[key];
+        expect(label, `${key} missing for ${locale}`).toBeTruthy();
+        if (locale !== 'en') expect(label, `${key} not translated for ${locale}`).not.toBe(CHECKOUT_I18N.en[key]);
+      }
+    }
+  });
+});
+
 // A pending order seen after Back, a restored tab or a return without payment
 // was an endless "Processing your order…" spinner with no way on or out.
 describe('pending order that is not paid yet', () => {

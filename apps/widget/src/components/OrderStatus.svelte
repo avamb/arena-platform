@@ -32,6 +32,9 @@
     expiresAt?: string | null;
     /** Called when buyer clicks "Reclaim seats" (expired state). */
     onRecover?: () => void;
+    /** Set once a recovery was refused for good: replaces "Reclaim seats"
+     * with a way back to the picker (expired state). */
+    onChooseAgain?: () => void;
     /** Called when buyer clicks "Try again" (failed state). */
     onRetry?: () => void;
     /** Called when buyer clicks "Resend tickets" (paid state). */
@@ -74,6 +77,7 @@
     locale = 'en',
     expiresAt = null,
     onRecover,
+    onChooseAgain,
     onRetry,
     onSendAgain,
     onDone,
@@ -334,7 +338,17 @@
         <p class="action-error" role="alert">{actionError}</p>
       {/if}
 
-      {#if onRecover}
+      {#if onChooseAgain}
+        <button
+          type="button"
+          class="action-btn primary"
+          onclick={onChooseAgain}
+          disabled={actionLoading}
+          data-testid="choose-seats-again"
+        >
+          {t.recover_choose_again}
+        </button>
+      {:else if onRecover}
         <button
           type="button"
           class="action-btn primary"
