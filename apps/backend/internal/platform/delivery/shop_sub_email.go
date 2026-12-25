@@ -201,6 +201,11 @@ func (h *shopSubEmail) handle(ctx context.Context, payload []byte) error {
 	} else if sent {
 		return nil
 	}
+	if unconfirmed, err := shopsub.LetterSentTx(ctx, tx, sub.ID, shopsub.EventLetterUnconfirmed, key); err != nil {
+		return err
+	} else if unconfirmed {
+		return fmt.Errorf("delivery: subscription letter %s: %w", p.Kind, errStoppedWaiting())
+	}
 
 	if p.Kind == shopsub.EmailKindUnpaidChat {
 		if sub.Status != shopsub.StatusPaused {
@@ -225,9 +230,13 @@ func (h *shopSubEmail) handle(ctx context.Context, payload []byte) error {
 		if err := h.opts.Sender.Send(ctx, msg); err != nil {
 			h.logger.Warn("delivery: subscription letter send failed; worker will retry",
 				slog.String("subscription_id", subID.String()), slog.String("kind", p.Kind))
+			if email.IsOutcomeUnknown(err) {
+				h.recordUnconfirmed(ctx, tx, sub.ID, p)
+			}
 			return fmt.Errorf("delivery: send subscription letter %s: %w", p.Kind, err)
 		}
 	}
+	ctx = context.WithoutCancel(ctx) // the letter is out: record it even during a shutdown
 	if err := shopsub.RecordLetterSentTx(ctx, tx, sub.ID, p); err != nil {
 		h.logger.Error("delivery: could not record the subscription letter", slog.String("subscription_id", subID.String()),
 			slog.String("kind", p.Kind), slog.String("error", err.Error()))
@@ -240,6 +249,21 @@ func (h *shopSubEmail) handle(ctx context.Context, payload []byte) error {
 	}
 	h.logger.Info("delivery: subscription letter sent", slog.String("subscription_id", subID.String()), slog.String("kind", p.Kind))
 	return nil
+}
+
+// recordUnconfirmed journals that the mail server has the letter and never
+// answered, so no later run of a job with the same key sends it again.
+func (h *shopSubEmail) recordUnconfirmed(ctx context.Context, tx pgx.Tx, subID uuid.UUID, p shopsub.LetterPayload) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
+	defer cancel()
+	err := shopsub.RecordLetterUnconfirmedTx(rctx, tx, subID, p)
+	if err == nil {
+		err = tx.Commit(rctx)
+	}
+	if err != nil {
+		h.logger.Error("delivery: could not record the unconfirmed subscription letter",
+			slog.String("subscription_id", subID.String()), slog.String("kind", p.Kind), slog.String("error", err.Error()))
+	}
 }
 
 // shopSubStorefront is the storefront origin of an organization: its own

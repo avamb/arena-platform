@@ -353,7 +353,7 @@ func NewReferralReversalEmailHandler(opts ReferralReversalEmailOptions) worker.H
 			},
 		}
 		sent := 0
-		var firstErr error
+		var errs []error
 		for _, rc := range recipients {
 			data.RecipientEmail = rc.email
 			out, rerr := renderer.Render(templates.TemplateKindReferralReversalOrganizer, rc.locale, data)
@@ -362,9 +362,7 @@ func NewReferralReversalEmailHandler(opts ReferralReversalEmailOptions) worker.H
 			}
 			if serr := opts.Sender.Send(ctx, email.Message{To: rc.email, Subject: out.Subject, HTMLBody: out.HTMLBody, TextBody: out.TextBody}); serr != nil {
 				logger.Warn("delivery: referral reversal e-mail not sent", slog.String("org_id", rw.OrgID.String()))
-				if firstErr == nil {
-					firstErr = serr
-				}
+				errs = append(errs, serr)
 				continue
 			}
 			sent++
@@ -372,7 +370,7 @@ func NewReferralReversalEmailHandler(opts ReferralReversalEmailOptions) worker.H
 		// A retry would mail again everybody who already has it: retry only
 		// when nobody got the letter.
 		if sent == 0 {
-			return firstErr
+			return fanOutError(errs)
 		}
 		return nil
 	}
@@ -441,7 +439,7 @@ func NewReferralPayoutEmailHandler(opts ReferralPayoutEmailOptions) worker.Handl
 			},
 		}
 		sent := 0
-		var firstErr error
+		var errs []error
 		for _, rc := range recipients {
 			data.RecipientEmail = rc.email
 			out, rerr := renderer.Render(templates.TemplateKindReferralPayoutOrganizer, rc.locale, data)
@@ -450,16 +448,14 @@ func NewReferralPayoutEmailHandler(opts ReferralPayoutEmailOptions) worker.Handl
 			}
 			if serr := opts.Sender.Send(ctx, email.Message{To: rc.email, Subject: out.Subject, HTMLBody: out.HTMLBody, TextBody: out.TextBody}); serr != nil {
 				logger.Warn("delivery: referral payout e-mail not sent", slog.String("org_id", p.OrgID.String()))
-				if firstErr == nil {
-					firstErr = serr
-				}
+				errs = append(errs, serr)
 				continue
 			}
 			sent++
 		}
 		// A retry would mail again everybody who already has it.
 		if sent == 0 {
-			return firstErr
+			return fanOutError(errs)
 		}
 		return nil
 	}

@@ -148,7 +148,7 @@ func (h *Handler) HandleInvitationReissue(w http.ResponseWriter, r *http.Request
 				if _, err := q.InsertDeliveryJob(ctx, p.NewTicketID, &recipient); err != nil {
 					return err
 				}
-				if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payload, 5); err != nil {
+				if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payload, worker.LetterMaxAttempts); err != nil {
 					return err
 				}
 			}
@@ -227,7 +227,7 @@ func (h *Handler) HandleInvitationReissueResend(w http.ResponseWriter, r *http.R
 			h.writeReissueError(w, r, err)
 			return
 		}
-		if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payloads[i], 5); err != nil {
+		if _, err := worker.EnqueueInTx(ctx, tx, delivery.JobType, payloads[i], worker.LetterMaxAttempts); err != nil {
 			h.writeReissueError(w, r, err)
 			return
 		}

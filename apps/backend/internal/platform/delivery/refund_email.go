@@ -149,12 +149,16 @@ func (h *refundEmail) handle(ctx context.Context, payload []byte) error {
 	}
 	if waiting {
 		if _, err := h.opts.DB.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-			SELECT $1, $2::jsonb, 5, 'pending', now() + $3::interval
+			SELECT $1, $2::jsonb, $5, 'pending', now() + $3::interval
 			WHERE NOT EXISTS (SELECT 1 FROM worker_jobs WHERE job_type = $1 AND status = 'pending' AND payload->>'batch_id' = $4)`,
-			refunds.JobTypeBuyerEmail, payload, refundLetterRecheck, batchID.String()); err != nil {
+			refunds.JobTypeBuyerEmail, payload, refundLetterRecheck, batchID.String(), worker.LetterMaxAttempts); err != nil {
 			return fmt.Errorf("delivery: postpone refund e-mail: %w", err)
 		}
 		return nil
+	}
+
+	if done, err := h.settleEarlierRun(ctx, batchID); err != nil || done {
+		return err
 	}
 
 	rows, err := h.opts.DB.Query(ctx, claimBuyerNoticeSQL, batchID)
@@ -209,11 +213,18 @@ func (h *refundEmail) handle(ctx context.Context, payload []byte) error {
 	}
 	letter.TicketNumbers = letterTicketNumbers(ctx, h.opts.DB, refundTickets)
 	if sendErr := sendRecorded(ctx, h.opts.Sender, h.opts.DB, h.logger, letter, msg, nil); sendErr != nil {
-		h.release(ctx, ids)
+		if worker.IsPermanent(sendErr) {
+			// The sweep queues an unmailed refund's letter again unless it is
+			// given up: a refused address stays refused, and a letter the
+			// relay never confirmed must not go out twice.
+			h.giveUp(ctx, ids)
+		} else {
+			h.release(ctx, ids)
+		}
 		h.logger.Warn("delivery: refund e-mail send failed; worker will retry", slog.String("batch_id", batchID.String()))
 		return fmt.Errorf("delivery: send refund e-mail for batch %s: %w", batchID, sendErr)
 	}
-	if err := h.markNotified(ctx, ids); err != nil {
+	if err := h.markNotified(context.WithoutCancel(ctx), ids); err != nil {
 		// The letter is out; a lost mark would mail it again after the claim
 		// goes stale, which is the lesser evil than reporting a failure that
 		// retries a sent letter right now.
@@ -236,6 +247,42 @@ func (h *refundEmail) done(ctx context.Context, ids []uuid.UUID, reason string) 
 func (h *refundEmail) markNotified(ctx context.Context, ids []uuid.UUID) error {
 	_, err := h.opts.DB.Exec(ctx, `UPDATE refunds SET buyer_notified_at = now() WHERE id = ANY($1)`, ids)
 	return err
+}
+
+// settleEarlierRun looks at the letter an earlier run of this job handed over
+// before its worker died. Its refunds are still claimed and unmailed, so
+// without this the sweep would queue a second letter for them later.
+func (h *refundEmail) settleEarlierRun(ctx context.Context, batchID uuid.UUID) (bool, error) {
+	attempt, _, _ := worker.AttemptFromContext(ctx)
+	earlier, err := emailstatus.EarlierHandoff(ctx, h.opts.DB, worker.JobIDFromContext(ctx), attempt)
+	if err != nil || earlier == emailstatus.HandoffNone {
+		return false, err
+	}
+	rows, err := h.opts.DB.Query(ctx, `SELECT id FROM refunds WHERE batch_id = $1 AND buyer_notified_at IS NULL
+		AND buyer_notice_claimed_at IS NOT NULL AND buyer_notice_letter_id IS NOT NULL`, batchID)
+	if err != nil {
+		return false, fmt.Errorf("delivery: read the refunds of an earlier letter: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return false, fmt.Errorf("delivery: read the refunds of an earlier letter: %w", err)
+	}
+	if earlier == emailstatus.HandoffAccepted {
+		return true, h.markNotified(ctx, ids)
+	}
+	h.giveUp(ctx, ids)
+	return true, fmt.Errorf("delivery: refund e-mail for batch %s: %w", batchID, errStoppedWaiting())
+}
+
+// giveUp ends the letter of these refunds: the sweep does not queue it again
+// and the order card says the buyer was not told.
+func (h *refundEmail) giveUp(ctx context.Context, ids []uuid.UUID) {
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := h.opts.DB.Exec(gctx, `UPDATE refunds SET buyer_notice_given_up_at = now()
+		WHERE id = ANY($1) AND buyer_notified_at IS NULL AND buyer_notice_given_up_at IS NULL`, ids); err != nil {
+		h.logger.Error("delivery: could not give up the refund e-mail", slog.String("error", err.Error()))
+	}
 }
 
 // release gives the claim back so the retry (or the next job) can take it.

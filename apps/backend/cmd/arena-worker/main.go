@@ -274,7 +274,8 @@ func run() error {
 	if outboxDispErr != nil {
 		return fmt.Errorf("init outbox events dispatcher: %w", outboxDispErr)
 	}
-	go func() { _ = outboxEventsDisp.Run(rootCtx) }()
+	outboxDispErrCh := make(chan error, 1)
+	go func() { outboxDispErrCh <- outboxEventsDisp.Run(rootCtx) }()
 	logger.Info("outbox events dispatcher started",
 		"webhook_url", cfg.OutboxWebhookURL,
 		"signed", cfg.OutboxSigningSecret != "",
@@ -381,6 +382,10 @@ func run() error {
 		logger.Warn("could not schedule initial reservation expire sweep job", "error", err.Error())
 	} else {
 		logger.Info("reservation expire sweep job scheduled at startup")
+	}
+	if err := worker.ScheduleInitial(rootCtx, pool.Pool, delivery.JobTypeRedeliverSweep); err != nil {
+		// Non-fatal: a lost ticket letter goes out again a little later.
+		logger.Warn("could not schedule initial ticket redeliver sweep job", "error", err.Error())
 	}
 	scheduleRefundSweep(rootCtx, pool.Pool, logger)
 	scheduleAllPayRefundSweep(rootCtx, pool.Pool, logger)
@@ -525,39 +530,14 @@ func run() error {
 	go func() { runErrCh <- w.Run(rootCtx) }()
 
 	// 10. Wait for shutdown signal or fatal error ------------------------------
-	select {
-	case <-rootCtx.Done():
-		logger.Info("shutdown signal received; stopping worker")
-	case err := <-runErrCh:
-		// Worker.Run returned on its own — propagate any unexpected error.
-		if err != nil {
-			return fmt.Errorf("worker run: %w", err)
-		}
-		logger.Info("worker run exited cleanly without signal")
-		// Shut down the metrics server too before returning.
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutCancel()
-		_ = metricsSrv.Shutdown(shutCtx)
-		return nil
-	case err := <-metricsSrvErrCh:
-		// Metrics server crashed — surface the error but keep going;
-		// the job queue must not stop just because the scrape port is busy.
-		logger.Error("metrics server failed", "error", err)
-	}
+	// A loop that ended on its own takes the whole process down (non-zero
+	// exit) after the same orderly shutdown a signal gets.
+	fatalErr := waitForStop(rootCtx, runErrCh, outboxDispErrCh, metricsSrvErrCh, logger)
+	stop()
 
 	// 11. Graceful shutdown ---------------------------------------------------
 	if err := w.Stop(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		logger.Warn("worker stop returned error", "error", err.Error())
-	}
-
-	// Drain runErrCh so the goroutine doesn't leak after Stop returns.
-	select {
-	case err := <-runErrCh:
-		if err != nil {
-			logger.Warn("worker exited with error", "error", err.Error())
-		}
-	case <-time.After(cfg.ShutdownTimeout):
-		logger.Warn("worker goroutine did not exit within shutdown timeout")
 	}
 
 	// Shut down the metrics/healthz HTTP server gracefully.
@@ -583,22 +563,25 @@ func run() error {
 		logger.Warn("outbox events dispatcher stop returned error", "error", err.Error())
 	}
 
+	if fatalErr != nil {
+		return fatalErr
+	}
 	logger.Info("arena-worker stopped cleanly")
 	return nil
 }
 
-// buildWorkerOptions maps the config onto the worker loop. The retry pause
-// for checkout.issue_tickets grows up to WORKER_RETRY_BACKOFF_MAX.
+// buildWorkerOptions maps the config onto the worker loop. The pause before a
+// failed job's next attempt grows from WORKER_RETRY_BACKOFF_BASE up to
+// WORKER_RETRY_BACKOFF_MAX, for every job type.
 func buildWorkerOptions(cfg *config.Config, pool *database.Pool, registry *worker.Registry, logger *slog.Logger) worker.Options {
 	return worker.Options{
-		Pool:                pool,
-		Registry:            registry,
-		Logger:              logger,
-		PollInterval:        cfg.WorkerPollInterval,
-		RetryBackoffJobType: issuejob.JobType,
-		RetryBackoffBase:    cfg.WorkerRetryBackoffBase,
-		RetryBackoffMax:     cfg.WorkerRetryBackoffMax,
-		ShutdownTimeout:     cfg.ShutdownTimeout,
+		Pool:             pool,
+		Registry:         registry,
+		Logger:           logger,
+		PollInterval:     cfg.WorkerPollInterval,
+		RetryBackoffBase: cfg.WorkerRetryBackoffBase,
+		RetryBackoffMax:  cfg.WorkerRetryBackoffMax,
+		ShutdownTimeout:  cfg.ShutdownTimeout,
 	}
 }
 
@@ -723,6 +706,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 			"env", "CONTACT_FORM_TURNSTILE_SECRET/CONTACT_FORM_TURNSTILE_SITE_KEY")
 	}
 	reg.Register(delivery.JobType, delivery.NewHandler(deliveryOpts))
+	// ticket.redeliver_sweep queues a ticket letter again when its job gave up
+	// during a long mail outage or was never queued.
+	reg.Register(delivery.JobTypeRedeliverSweep, delivery.NewRedeliverSweepHandler(pool, logger))
 	// session.change_email is the letter Arena writes to a buyer whose session
 	// moved or was cancelled (sessionchange.Apply queues it in the move's own
 	// transaction). It shares the sender, media store and queries of
@@ -1047,6 +1033,8 @@ func registerOpsWatchdogHandler(reg *worker.Registry, pool *pgxpool.Pool, cfg *c
 		Interval:         opswatchdog.DefaultInterval,
 		Scheduler:        opswatchdog.NewPGScheduler(pool),
 		HeartbeatHourUTC: cfg.OpsWatchdogHeartbeatHourUTC,
+		PeriodicJobTypes: periodicJobTypes(cfg),
+		LetterJobTypes:   letterJobTypes(),
 	}))
 	logger.Info("ops.watchdog handler registered",
 		"interval", opswatchdog.DefaultInterval.String(),

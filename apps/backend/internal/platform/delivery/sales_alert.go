@@ -92,7 +92,7 @@ func NewSalesAlertHandler(opts SalesAlertOptions) worker.HandlerFunc {
 			}
 		}
 		sent := 0
-		var firstErr error
+		var errs []error
 		for _, rc := range recipients {
 			data.RecipientEmail = rc.email
 			out, rerr := renderer.Render(templates.TemplateKindSalesAlert, rc.locale, data)
@@ -101,9 +101,7 @@ func NewSalesAlertHandler(opts SalesAlertOptions) worker.HandlerFunc {
 			}
 			if serr := opts.Sender.Send(ctx, email.Message{To: rc.email, Subject: out.Subject, HTMLBody: out.HTMLBody, TextBody: out.TextBody}); serr != nil {
 				logger.Warn("delivery: sales alert not sent", slog.String("org_id", orgID.String()), slog.String("kind", p.Kind))
-				if firstErr == nil {
-					firstErr = serr
-				}
+				errs = append(errs, serr)
 				continue
 			}
 			sent++
@@ -111,7 +109,7 @@ func NewSalesAlertHandler(opts SalesAlertOptions) worker.HandlerFunc {
 		// A retry would mail again everybody who already has it: retry only
 		// when nobody got the alert.
 		if sent == 0 {
-			return firstErr
+			return fanOutError(errs)
 		}
 		return nil
 	}

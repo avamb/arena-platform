@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobTypeGeneralLink is the worker job of one general link request: it finds
@@ -102,7 +103,7 @@ func (s *Service) EnqueueGeneral(ctx context.Context, in GeneralLinkInput) error
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at, created_at)
-		VALUES ($1, $2::jsonb, 5, 'pending', now(), $3)`, JobTypeGeneralLink, body, now); err != nil {
+		VALUES ($1, $2::jsonb, $4, 'pending', now(), $3)`, JobTypeGeneralLink, body, now, worker.LetterMaxAttempts); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -237,7 +238,7 @@ func insertGeneralLetter(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, channe
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO worker_jobs (job_type, payload, idempotency_key, max_attempts, status, scheduled_at)
-		VALUES ($1, $2::jsonb, $3, 5, 'pending', now())`, JobTypeLinkEmail, body, key)
+		VALUES ($1, $2::jsonb, $3, $4, 'pending', now())`, JobTypeLinkEmail, body, key, worker.LetterMaxAttempts)
 	return err
 }
 
