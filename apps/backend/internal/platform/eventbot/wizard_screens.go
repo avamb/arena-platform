@@ -275,12 +275,15 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		prev := d.Sessions[d.Cur-1]
 		ptk := d.ticketsOf(d.Cur - 1)
 		rows := [][]Button{}
-		if !prev.seated() {
+		again := ""
+		if _, _, ok := copyOfTickets(*ptk); prev.seated() || !ok {
+			again = "\n\n" + t("bot.wz.s_tickets_no_copy", nil)
+		} else {
 			rows = append(rows, []Button{{Label: t("bot.wz.s_tickets_same_btn", map[string]any{"Prev": dateLabel(prev)}), Data: "st:same"}})
 		}
 		rows = append(rows, []Button{btn("bot.wz.s_tickets_own_btn", "st:own")})
 		return Screen{Text: header(2, "bot.wz.title_when") + t("bot.wz.ask_s_tickets", map[string]any{
-			"N": d.Cur + 1, "Prev": dateLabel(prev), "List": w.ticketsText(loc, d.currencyOrGuess(), ptk)}),
+			"N": d.Cur + 1, "Prev": dateLabel(prev), "List": w.ticketsText(loc, d.currencyOrGuess(), ptk)}) + again,
 			Buttons: nav(rows...)}, nil
 
 	case stSConfirm:
@@ -288,25 +291,32 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 
 	case stTDate:
 		rows := [][]Button{}
-		for i, s := range d.Sessions {
+		for _, i := range d.editableDates() {
+			s := d.Sessions[i]
 			label := dateLabel(s)
 			if s.VenueName != "" {
 				label += " · " + s.VenueName
 			}
 			rows = append(rows, []Button{{Label: truncate(label, 56), Data: "td:" + itoa(i+1)}})
 		}
-		if !d.anySeated() {
+		if !d.anySeated() && !d.anyWebOnly() {
 			rows = append(rows, []Button{btn("bot.wz.t_date_all_btn", "td:all")})
 		}
-		now := w.ticketsText(loc, d.currencyOrGuess(), d.ticketsOf(0))
+		now := w.ticketsText(loc, d.currencyOrGuess(), d.ticketsOf(d.firstLive()))
 		if d.ticketsDiffer() {
 			now = w.ticketsByDate(loc, d)
 		}
 		// "For all dates" takes the first date's way of selling (one category,
 		// at once, one after another) for every date: say so before the press.
-		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, d.ticketsOf(0).Mode)})
+		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, askedAs(*d.ticketsOf(d.firstLive())).Mode)})
 		if d.anySeated() {
 			allNote = t("bot.wz.t_date_seated_note", nil)
+		}
+		if d.anyWebOnly() {
+			allNote = t("bot.wz."+d.lockedKey("t_date_web_note", "t_date_no_zone_note"), nil)
+		}
+		if !d.anySeated() && !d.anyWebOnly() {
+			allNote = joinNotes(allNote, w.skippedDates(loc, d.otherWays()))
 		}
 		return Screen{Text: clipMessage(header(3, "bot.wz.title_tickets")+now+"\n\n"+t("bot.wz.ask_t_date", nil)+"\n"+allNote, maxMessageRunes), Buttons: nav(rows...)}, nil
 
@@ -350,14 +360,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		return Screen{Text: text, Buttons: nav([]Button{btn("bot.wz.t_kind_parallel", "kind:parallel")}, []Button{btn("bot.wz.t_kind_sequence", "kind:sequence")})}, nil
 
 	case stTCatName:
-		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_name", map[string]any{"N": len(d.tk().Categories) + 1}), Buttons: nav()}, nil
+		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_name", map[string]any{"N": len(d.tk().Categories) + 1}), Buttons: nav(w.lineRows(ws, d)...)}, nil
 	case stTCatPrice:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_price", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), Buttons: nav()}, nil
 	case stTCatPlaces:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_places", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), Buttons: nav()}, nil
 	case stTCatLast:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_last", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}),
-			Buttons: nav([]Button{btn("bot.wz.t_cat_last_btn", "last")}, []Button{btn("bot.wz.t_cat_next_btn", "next")})}, nil
+			Buttons: nav(append([][]Button{{btn("bot.wz.t_cat_last_btn", "last")}, {btn("bot.wz.t_cat_next_btn", "next")}}, w.lineRows(ws, d)...)...)}, nil
 	case stTCatUntil:
 		return w.dateQuestion(loc, d, header(3, "bot.wz.title_tickets"), t("bot.wz.ask_t_cat_until", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), nav), nil
 
@@ -489,8 +499,13 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			[]Button{{Label: mark("promoter", "bot.wz.edit_b_promoter"), Data: "e:promoter"}, {Label: mark("currency", "bot.wz.edit_b_currency"), Data: "e:currency"}},
 			[]Button{{Label: mark("dates", "bot.wz.edit_b_date"), Data: "e:date"}, ticketsBtn},
 			[]Button{btn("bot.ses.open_btn", "e:sessions")},
-			[]Button{btn("bot.wz.edit_exit_btn", "cancel")},
 		)
+		if d.anyWebOnly() || len(w.refusals(loc, d)) > 0 {
+			if row := w.webEventRow(ws, d); row != nil {
+				rows = append(rows, row)
+			}
+		}
+		rows = append(rows, []Button{btn("bot.wz.edit_exit_btn", "cancel")})
 		// A card listing many dates with their own categories stays under
 		// Telegram's message limit.
 		return Screen{Text: clipMessage(text, maxMessageRunes), Buttons: rows}, nil
@@ -562,7 +577,9 @@ func (w *Wizard) Summary(loc string, d *Draft) string {
 	b.WriteString(t("bot.wz.summary_event", map[string]any{"Name": Esc(d.Event.Name), "Age": d.Event.Age, "Promoter": promoter, "Poster": poster}))
 	b.WriteString("\n")
 	sessions := []string{}
-	for i, s := range d.Sessions {
+	live := d.liveDates()
+	for _, i := range live {
+		s := d.Sessions[i]
 		key := "bot.wz.summary_session"
 		if d.extOf(i) != nil {
 			key = "bot.wz.summary_session_ext" // a partner sells it: no places to tell
@@ -571,7 +588,7 @@ func (w *Wizard) Summary(loc string, d *Draft) string {
 			"When": DisplayDate(s.Date) + " " + s.Time, "Venue": Esc(s.VenueName), "Capacity": s.Capacity,
 		}))
 	}
-	b.WriteString(t("bot.wz.summary_sessions", map[string]any{"N": len(d.Sessions), "List": strings.Join(sessions, "; ")}))
+	b.WriteString(t("bot.wz.summary_sessions", map[string]any{"N": len(live), "List": strings.Join(sessions, "; ")}))
 	b.WriteString("\n")
 	if d.anyExternal() {
 		// A partner sells the tickets: who, and where, instead of categories.
@@ -580,7 +597,7 @@ func (w *Wizard) Summary(loc string, d *Draft) string {
 		// The dates sell different categories: each date on its own line.
 		b.WriteString(w.ticketsByDate(loc, d))
 	} else {
-		b.WriteString(w.ticketsText(loc, cur, d.ticketsOf(0)))
+		b.WriteString(w.ticketsText(loc, cur, d.ticketsOf(d.firstLive())))
 	}
 	if len(d.Channels) > 1 {
 		names := []string{}
@@ -610,6 +627,12 @@ func (w *Wizard) ticketsText(loc, cur string, tk *DraftTickets) string {
 		// A date read back with no category yet sells nothing.
 		return t("bot.wz.summary_no_categories", nil)
 	}
+	if tk.NoZone {
+		return t("bot.wz.summary_no_zone", nil)
+	}
+	if tk.WebOnly {
+		return t("bot.wz.summary_web_only", nil)
+	}
 	switch tk.Mode {
 	case ModeSingle:
 		if len(tk.Categories) > 0 {
@@ -631,10 +654,9 @@ func (w *Wizard) ticketsText(loc, cur string, tk *DraftTickets) string {
 // ticketsByDate lists the categories date by date: "Categories differ by
 // date:" and a line per date.
 func (w *Wizard) ticketsByDate(loc string, d *Draft) string {
-	cur := d.currencyOrGuess()
 	lines := []string{w.texts.T(loc, "bot.wz.summary_tickets_by_date", nil)}
-	for i, s := range d.Sessions {
-		lines = append(lines, "• "+dateLabel(s)+": "+w.ticketsText(loc, cur, d.ticketsOf(i)))
+	for _, i := range d.liveDates() {
+		lines = append(lines, "• "+dateLabel(d.Sessions[i])+": "+w.ticketsText(loc, d.dateCurrency(i), d.ticketsOf(i)))
 	}
 	return strings.Join(lines, "\n")
 }

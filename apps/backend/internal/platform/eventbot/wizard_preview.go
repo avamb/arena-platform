@@ -55,9 +55,8 @@ func (w *Wizard) previewScreen(loc, orgName string, d *Draft) Screen {
 // it under its own warning (wizard_conflict.go).
 func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 	t := func(key string, data map[string]any) string { return w.texts.T(loc, key, data) }
-	cur := d.currencyOrGuess()
 	plan := d.sendPlan()
-	currency := contains(d.Changed, "currency")
+	currency := d.currencyChanged()
 	var lines, warns, same, already []string
 	for _, c := range d.changes() {
 		if c.Field != "dates" && c.Field != "tickets" {
@@ -65,6 +64,9 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		}
 	}
 	for i, s := range d.Sessions {
+		if s.Gone {
+			continue
+		}
 		label := dateLabel(s)
 		if i < len(d.Saved.Sessions) && d.Saved.Sessions[i].Done {
 			already = append(already, label)
@@ -90,10 +92,14 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		case s.External != nil && s.Dirty:
 			// The partner block of this date is listed with the other changes.
 		case s.Dirty:
-			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, cur, tk)}))
+			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, d.dateCurrency(i), tk)}))
 			warns = append(warns, w.closedCategories(loc, d, i)...)
+			if note := w.renameNote(loc, d, i); note != "" {
+				warns = append(warns, note)
+			}
+			warns = append(warns, w.swapNotes(loc, d, i)...)
 		default:
-			lines = append(lines, "• "+t("bot.wz.preview_date_resent", map[string]any{"When": label}))
+			lines = append(lines, "• "+t("bot.wz.preview_date_currency", map[string]any{"When": label, "Currency": d.dateCurrency(i)}))
 		}
 	}
 	text := t("bot.wz.preview_title", nil) + strings.Join(lines, "\n")
@@ -133,7 +139,7 @@ func (w *Wizard) closedCategories(loc string, d *Draft, i int) []string {
 	}
 	var closed []string
 	for _, c := range loaded.Tickets.Categories {
-		if c.TierID != "" && !kept[c.TierID] {
+		if c.TierID != "" && !kept[c.TierID] && !c.Closed {
 			closed = append(closed, quoted(loc, c.Name))
 		}
 	}
@@ -148,13 +154,7 @@ func (w *Wizard) closedCategories(loc string, d *Draft, i int) []string {
 	if len(closed) > 1 || len(created) > 1 {
 		key += "_many"
 	}
-	text := w.texts.T(loc, key, data)
-	if len(created) > 0 && now.Mode == ModeParallel {
-		// A closed category keeps its places (it is closed, never deleted),
-		// and a date sold "at once" gets the new categories' places on top.
-		text += " " + w.texts.T(loc, "bot.wz.preview_warn_places", nil)
-	}
-	return []string{text}
+	return []string{w.texts.T(loc, key, data)}
 }
 
 // quoted puts a name in the quotation marks of the language.

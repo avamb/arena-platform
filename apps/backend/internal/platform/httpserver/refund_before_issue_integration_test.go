@@ -453,7 +453,7 @@ func TestRefundBeforeIssue_CancelledOrder(t *testing.T) {
 // Three issue jobs against one refund, whole or a part, in every order.
 func TestRefundBeforeIssue_Race(t *testing.T) {
 	s := newRBIServer(t)
-	var issuedFirst, refundedFirst int
+	var issuedFirst, refundedFirst, bySweep int
 	for i := range 30 {
 		full, unconverted := i%3 != 2, i%2 == 1
 		if !t.Run(fmt.Sprintf("%02d_full=%v_unconverted=%v", i, full, unconverted), func(t *testing.T) {
@@ -502,19 +502,67 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 			} else {
 				issuedFirst++
 			}
+			// Settled between the tickets and the conversion of their hold: the
+			// sweep finishes it (TestRefundBeforeIssue_SettledBeforeTheConversion).
+			if e.n(t, `SELECT count(*) FROM refunds WHERE id = $1 AND settled_at IS NULL`, id) == 1 {
+				bySweep++
+				if !unconverted {
+					t.Error("the refund is unsettled although the hold was converted before it")
+				}
+				e.refundSweep(t)
+			}
 			e.ledgerAgrees(t)
-			if got := e.str(t, `SELECT status || ' ' || (SELECT count(*) FROM tickets t WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
-				FROM orders o WHERE id = $1`, sale.order); got != "refunded 0" {
-				t.Errorf("order and active tickets = %s, want refunded 0", got)
-			}
-			if n := e.n(t, `SELECT count(*) FROM session_seats WHERE session_id = $1 AND status = 'available'`, e.f.sessionID); n != 5 {
-				t.Errorf("%d of 5 places on sale", n)
-			}
+			e.cancelled(t, sale)
 		}) {
 			return
 		}
 	}
-	t.Logf("full refunds: %d after the tickets, %d before them", issuedFirst, refundedFirst)
+	t.Logf("full refunds: %d after the tickets, %d before them, %d finished by the sweep", issuedFirst, refundedFirst, bySweep)
+}
+
+// cancelled: the order is refunded, no ticket is valid, every place is on sale.
+func (e *rbiEnv) cancelled(t *testing.T, s rbiSale) {
+	t.Helper()
+	if got := e.str(t, `SELECT status || ' ' || (SELECT count(*) FROM tickets t WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
+		FROM orders o WHERE id = $1`, s.order); got != "refunded 0" {
+		t.Errorf("order and active tickets = %s, want refunded 0", got)
+	}
+	if n := e.n(t, `SELECT count(*) FROM session_seats WHERE session_id = $1 AND status = 'available'`, e.f.sessionID); n != 5 {
+		t.Errorf("%d of 5 places on sale", n)
+	}
+}
+
+// The tickets are issued, their hold is not converted yet, and the whole
+// payment goes back: the places are not sold, so they cannot be released. The
+// refund stays unsettled, and the sweep cancels the tickets after the
+// conversion.
+func TestRefundBeforeIssue_SettledBeforeTheConversion(t *testing.T) {
+	e := newRBIServer(t).env(t)
+	sale := e.sale(t, false, true)
+	e.mustIssue(t, sale)
+	e.mustRefund(t, sale, sale.paid)
+	unsettled := func() int64 {
+		return e.n(t, `SELECT count(*) FROM refunds WHERE payment_intent_id = $1 AND state = 'succeeded' AND settled_at IS NULL`, sale.pay)
+	}
+	if n := unsettled(); n != 1 {
+		t.Fatalf("%d unsettled refunds before the conversion, want 1", n)
+	}
+	// A repair that comes too early does no harm.
+	e.refundSweep(t)
+	e.ledgerAgrees(t)
+	if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, sale.cs); n != 2 {
+		t.Errorf("%d active tickets before the conversion, want both", n)
+	}
+	e.convert(t, sale)
+	e.refundSweep(t)
+	e.ledgerAgrees(t)
+	e.cancelled(t, sale)
+	if n := unsettled(); n != 0 {
+		t.Errorf("%d refunds are still unsettled after the sweep", n)
+	}
+	if n := e.n(t, `SELECT count(*) FROM refunds WHERE payment_intent_id = $1`, sale.pay); n != 1 {
+		t.Errorf("%d refunds, want one", n)
+	}
 }
 
 func rbiStripeRefundEvent(refundID, charge string, amount int64) []byte {

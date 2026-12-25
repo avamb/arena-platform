@@ -83,7 +83,7 @@ func TestDateTickets_LoadKeepsEachDatesOwnCategories(t *testing.T) {
 		t.Fatalf("date 2 bundle ids = %s want %s", got, want)
 	}
 	req := BuildBundle(d, 1, 0, "", "ref")
-	if req.CategoryList[0].CategoryPriceName != "Ребёнок от 6 лет + взрослый" || req.CategoryList[0].Availability != 11 || req.ActionEvent.ArenaSessionID != x.s2.Id.String() {
+	if req.CategoryList[0].CategoryPriceName != "Ребёнок от 6 лет + взрослый" || req.CategoryList[0].Availability != 0 || req.ActionEvent.ArenaSessionID != x.s2.Id.String() {
 		t.Fatalf("date 2 bundle = %+v", req)
 	}
 
@@ -257,6 +257,8 @@ func TestDateTickets_BackToTheCardKeepsTheDate(t *testing.T) {
 // own id for the category of the same name.
 func TestDateTickets_ForAllDatesCarriesEachDatesOwnIDs(t *testing.T) {
 	x := loadTwoDates(t)
+	x.f.tiers[x.s2.Id][0].Name = x.f.tiers[x.s1.Id][0].Name
+	x.d = reload(t, x)
 	r, d := x.r, x.d
 	r.press("e:tickets", stTDate)
 	r.press("td:all", stTCatName)
@@ -281,14 +283,14 @@ func TestDateTickets_ForAllDatesCarriesEachDatesOwnIDs(t *testing.T) {
 	}
 }
 
-// A change of the event itself rides on the first date only; a changed
-// currency (stored per date) is posted with every date.
+// A change of the event itself posts no date; a changed currency (stored per
+// date) is posted with every date.
 func TestDateTickets_SendPlan(t *testing.T) {
 	x := loadTwoDates(t)
 	r, d := x.r, x.d
 	r.press("e:name", stEvName)
 	r.text("Новое имя", stEditMenu)
-	if got := d.sendPlan(); !got[0] || got[1] {
+	if got := d.sendPlan(); got[0] || got[1] {
 		t.Fatalf("name change plan = %v", got)
 	}
 	r.press("e:currency", stXCurrency)

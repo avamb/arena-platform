@@ -10,8 +10,8 @@ package eventbot
 // Two things could go wrong, and neither is allowed to:
 //
 //  1. «Publish changes» of some other part writing the old description back.
-//     It cannot: BuildBundle sends the description only when the working copy
-//     differs from the loaded one (Draft.bundleDescription), and a press on the
+//     It cannot: eventPatch sends the description only when the working copy
+//     differs from the loaded one (Draft.descriptionChanged), and a press on the
 //     button leaves both untouched. The sync below keeps that true after a save
 //     and also brings the screens up to the saved text.
 //  2. The «changed elsewhere» check (wizard_conflict.go compares updated_at
