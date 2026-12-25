@@ -287,8 +287,17 @@ func (c goodsCart) arrive(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID, amou
 	c.stub.paidOrder(c.f.login, *pis[0].ProviderPaymentID, amount, "ILS")
 }
 
+// cancel is the buyer's cancel. It needs AllPay to know the page and to say that
+// nobody paid.
 func (c goodsCart) cancel(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) {
 	t.Helper()
+	pis, err := gen.New(pool).ListPaymentIntentsByCheckout(t.Context(), csID)
+	if err != nil || len(pis) != 1 {
+		t.Fatalf("payments of the checkout = %d, err %v", len(pis), err)
+	}
+	ref := *pis[0].ProviderPaymentID
+	c.stub.paidOrder(c.f.login, ref, pis[0].Amount, "ILS")
+	c.stub.set(func(s *stubAllPayServer) { s.ledger[ref].status = 0 })
 	var token string
 	if err := pool.QueryRow(t.Context(), `SELECT checkout_token FROM checkout_sessions WHERE id = $1`, csID).Scan(&token); err != nil {
 		t.Fatal(err)
