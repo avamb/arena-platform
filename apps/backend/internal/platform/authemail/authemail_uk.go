@@ -14,14 +14,15 @@ const verifyHTMLUk = `<!DOCTYPE html>
 <html lang="uk">
 <head><meta charset="UTF-8"><title>Підтвердіть електронну пошту</title></head>
 <body style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#1a1a2e">
-  <h1 style="color:#1a1a2e">Підтвердіть адресу електронної пошти</h1>
+  <h1 style="color:#1a1a2e">Підтвердіть пошту й оберіть пароль</h1>
   <p>Дякуємо за реєстрацію на платформі ArenaSoldOut.com.</p>
-  <p>Натисніть кнопку нижче, щоб підтвердити адресу електронної пошти.
+  <p>Натисніть кнопку нижче. На сторінці, що відкриється, оберіть пароль для входу.
+     Так ви підтвердите адресу електронної пошти. Новий пароль замінить той, що був указаний під час реєстрації.
      Посилання дійсне до <strong>%s</strong>.</p>
   <p style="margin:24px 0">
     <a href="%s"
        style="background:#1a73e8;color:#fff;padding:12px 24px;border-radius:4px;text-decoration:none;font-weight:bold;display:inline-block">
-      Підтвердити пошту
+      Підтвердити й обрати пароль
     </a>
   </p>
   <p style="font-size:12px;color:#666">
@@ -29,7 +30,7 @@ const verifyHTMLUk = `<!DOCTYPE html>
     <span style="word-break:break-all">%s</span>
   </p>
   <p style="font-size:11px;color:#999">
-    Якщо ви не реєструвалися на платформі ArenaSoldOut.com, просто проігноруйте цей лист.
+    Якщо ви не реєструвалися на ArenaSoldOut.com, не звертайте уваги на цей лист.
   </p>
   <hr>
   <p style="font-size:11px;color:#999">ArenaSoldOut.com &mdash; автоматичне повідомлення</p>
@@ -96,11 +97,11 @@ const footerTextUk = "\n--\nArena Platform -- автоматичне повід�
 
 func renderVerifyTextUk(rawURL, expiry string) string {
 	var b bytes.Buffer
-	b.WriteString("Підтвердіть адресу електронної пошти ArenaSoldOut.com\n\n")
+	b.WriteString("Підтвердіть пошту й оберіть пароль на ArenaSoldOut.com\n\n")
 	b.WriteString("Дякуємо за реєстрацію на платформі ArenaSoldOut.com.\n\n")
-	fmt.Fprintf(&b, "Перейдіть за посиланням нижче, щоб підтвердити адресу електронної пошти.\nПосилання дійсне до %s.\n\n", expiry)
+	fmt.Fprintf(&b, "Перейдіть за посиланням нижче. На сторінці, що відкриється, оберіть пароль для входу.\nТак ви підтвердите адресу електронної пошти. Новий пароль замінить той, що був указаний під час реєстрації.\nПосилання дійсне до %s.\n\n", expiry)
 	fmt.Fprintf(&b, "%s\n\n", rawURL)
-	b.WriteString("Якщо ви не реєструвалися на платформі ArenaSoldOut.com, просто проігноруйте цей лист.\n")
+	b.WriteString("Якщо ви не реєструвалися на ArenaSoldOut.com, не звертайте уваги на цей лист.\n")
 	b.WriteString(footerTextUk)
 	return b.String()
 }

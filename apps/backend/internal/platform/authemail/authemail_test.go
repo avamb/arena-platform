@@ -184,3 +184,28 @@ func TestPasswordEmailPurposes_SubjectAndNoSecretsInLogs(t *testing.T) {
 		})
 	}
 }
+
+// The button of the registration e-mail leads to a page that confirms the
+// address and asks for a password, and the text says so in every language.
+func TestVerificationEmail_SaysAPasswordIsChosen(t *testing.T) {
+	t.Parallel()
+	const link = "https://app.example.test/verify-email?token=abc"
+	for locale, want := range map[string][]string{
+		"en": {"Confirm", "choose a password", "If you did not register on ArenaSoldOut.com, ignore this e-mail."},
+		"ru": {"Подтвердите e-mail", "выберите пароль", "Если вы не регистрировались на ArenaSoldOut.com, не обращайте внимания на это письмо."},
+		"uk": {"Підтвердіть пошту", "оберіть пароль", "Якщо ви не реєструвалися на ArenaSoldOut.com, не звертайте уваги на цей лист."},
+	} {
+		subject, htmlBody, text := renderVerificationEmail(locale, link, time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC))
+		for _, w := range want {
+			if !strings.Contains(htmlBody, w) || !strings.Contains(text, w) {
+				t.Errorf("%s: %q is missing in the letter", locale, w)
+			}
+		}
+		if !strings.Contains(subject, "ArenaSoldOut.com") || len([]rune(subject)) > 65 {
+			t.Errorf("%s: subject %q", locale, subject)
+		}
+		if strings.Contains(htmlBody, "%!") || strings.Contains(text, "%!") || strings.Count(htmlBody, link) != 2 {
+			t.Errorf("%s: the letter is not filled in: %s", locale, text)
+		}
+	}
+}
