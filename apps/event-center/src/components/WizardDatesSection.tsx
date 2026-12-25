@@ -18,7 +18,7 @@ import { isSeatedDraft } from "@/lib/wizard/bundle";
 import { dateFieldKey, extSuffix, type DateErrorView } from "@/lib/wizard/dateErrors";
 import type { ExternalField } from "@/lib/externalSale";
 import { MAX_DATES, effectiveTickets } from "@/lib/wizard/datesDraft";
-import { venueCapacity, venueTimezone, writtenState, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
+import { mustResend, venueCapacity, venueTimezone, writtenState, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
 import { isKnownZone } from "@/lib/wizard/zones";
 import { makeId } from "@/lib/wizard/ids";
 
@@ -149,12 +149,20 @@ export function WizardDatesSection({ draft, dispatch, errors, defaultCategoryNam
             {draft.dates.length > 1 && removing === key && (
               <div className="notice" role="group" aria-labelledby={`wizard-date-${index}-remove-text`} data-testid={`wizard-date-${index}-remove-confirm`}>
                 <p id={`wizard-date-${index}-remove-text`}>
-                  {t(writtenState(draft, date.ref) === "unsure" ? "wizard.date.removeUnsure" : "wizard.date.removeSaved")}
+                  {t(
+                    mustResend(draft, date.ref)
+                      ? "wizard.date.removeResend"
+                      : writtenState(draft, date.ref) === "unsure"
+                        ? "wizard.date.removeUnsure"
+                        : "wizard.date.removeSaved",
+                  )}
                 </p>
                 <div className="actions">
-                  <button type="button" className="btn" onClick={() => dispatch({ type: "dateRemove", key })} data-testid={`wizard-date-${index}-remove-yes`}>
-                    {t("wizard.date.removeYes")}
-                  </button>
+                  {!mustResend(draft, date.ref) && (
+                    <button type="button" className="btn" onClick={() => dispatch({ type: "dateRemove", key })} data-testid={`wizard-date-${index}-remove-yes`}>
+                      {t("wizard.date.removeYes")}
+                    </button>
+                  )}
                   <button type="button" className="btn" onClick={() => setRemoving("")} data-testid={`wizard-date-${index}-remove-no`}>
                     {t("wizard.date.removeNo")}
                   </button>

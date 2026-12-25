@@ -25,7 +25,7 @@ const NOW = new Date("2026-10-16T10:00:00Z");
 const WAIT = { timeout: 8000, interval: 50 };
 const roots: Root[] = [];
 
-type Bundle = { externalRef: string; publish?: boolean; actionEvent: { day: string } };
+type Bundle = { externalRef: string; publish?: boolean; actionEvent: { day: string }; action: { arenaEventId?: string } };
 /** The server of a test: the status of the event, the dates written, and what fails. */
 const server = {
   eventId: EVENT,
@@ -36,6 +36,12 @@ const server = {
   posts: [] as Bundle[],
   /** The sessions by the key that made them: a repeat of a key edits its session. */
   days: new Map<string, string>(),
+  /** The answer to the next write is lost, after the write was made. */
+  loseAnswerOnce: false,
+  /** Something on the way answers the list with a page of its own. */
+  proxy404: false,
+  /** Every event made: a bundle of an unknown key that names no event makes one. */
+  made: 0,
   /** The keys of a deleted event start with this; the server refuses them. */
   deleted: "",
 };
@@ -54,18 +60,24 @@ async function answer(url: string, init?: RequestInit): Promise<Response> {
     }
     server.posts.push(bundle);
     if (refused) return json({ error }, 409);
-    if (server.failSecondOnce !== 0 && server.days.size === 1 && !server.days.has(bundle.externalRef)) {
+    if (server.failSecondOnce !== 0 && bundle.action.arenaEventId !== undefined && !server.days.has(bundle.externalRef)) {
       const status = server.failSecondOnce;
       server.failSecondOnce = 0;
       return json({ error: { code: "x", message: "" } }, status);
     }
     // The first date of a new key makes a new event.
     if (server.status === "deleted") Object.assign(server, { status: "draft", eventId: NEW_EVENT });
+    if (!server.days.has(bundle.externalRef) && bundle.action.arenaEventId === undefined) server.made += 1;
     server.days.set(bundle.externalRef, bundle.actionEvent.day);
+    if (server.loseAnswerOnce) {
+      server.loseAnswerOnce = false;
+      return down();
+    }
     const index = [...server.days.keys()].indexOf(bundle.externalRef);
     return json({ event_id: server.eventId, session_id: SESSIONS[index], created: false, warnings: [] });
   }
   if (at.pathname.endsWith("/events")) {
+    if (server.proxy404) return new Response("<html>Not found</html>", { status: 404, headers: { "Content-Type": "text/html" } });
     return server.statusFails ? down() : json({ events: server.status === "deleted" ? [] : [{ id: server.eventId, org_id: "org", name: "Concert", status: server.status }] });
   }
   if (at.pathname.endsWith("/sessions")) {
@@ -161,7 +173,7 @@ beforeEach(() => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   localStorage.clear();
   sessionStorage.clear();
-  Object.assign(server, { eventId: EVENT, status: "draft", statusFails: false, sessionsFail: false, failSecondOnce: 0, posts: [], days: new Map(), deleted: "" });
+  Object.assign(server, { eventId: EVENT, status: "draft", statusFails: false, sessionsFail: false, failSecondOnce: 0, posts: [], days: new Map(), deleted: "", loseAnswerOnce: false, proxy404: false, made: 0 });
 });
 afterEach(() => {
   closeTab();
@@ -304,5 +316,82 @@ describe("the keys of the dates", { timeout: 30_000 }, () => {
     expect(at(box, "wizard-save-rejected")?.textContent).toBeUndefined();
     expect(server.days.size).toBe(2);
     expect(localStorage.getItem(draftStorageKey("org"))).toBeNull();
+  });
+
+  it("a page of a proxy with 404 is not a deleted event: nothing changes until the status is read", async () => {
+    store(1);
+    server.proxy404 = true;
+    const box = await open();
+    await until(() => expect(at(box, "wizard-event-unread") ?? at(box, "wizard-create-note")).not.toBeNull());
+    // The check of the form has time to end: the press must stay closed for the status alone.
+    await until(() => expect(at(box, "wizard-status")?.className).toContain("notice-ok"));
+    expect(loadDraft("org")).toMatchObject({ id: "draft-1", written: { eventId: EVENT } });
+    expect(at(box, "wizard-event-unread")).not.toBeNull();
+    expect((at(box, "wizard-create") as HTMLButtonElement).disabled).toBe(true);
+
+    server.proxy404 = false;
+    await act(async () => at(box, "wizard-event-read")?.click());
+    await press(box);
+    await until(() => expect(at(box, "card")).not.toBeNull());
+    expect(server.made).toBe(0);
+  });
+
+  it("the same page at the press: nothing is sent, the keys stay, and the form asks to read the status", async () => {
+    store(1);
+    const box = await open();
+    await until(() => expect((at(box, "wizard-create") as HTMLButtonElement).disabled).toBe(false));
+    server.proxy404 = true;
+    await press(box);
+    await until(() => expect(at(box, "card") ?? at(box, "wizard-save-unknown") ?? at(box, "wizard-save-rejected")).not.toBeNull());
+    expect(server.posts).toEqual([]);
+    expect(at(box, "wizard-event-unread")).not.toBeNull();
+    expect(loadDraft("org")).toMatchObject({ id: "draft-1", written: { eventId: EVENT } });
+  });
+
+  it("the first date with a lost answer stays until it is sent again, so there is one event", async () => {
+    store(0);
+    server.loseAnswerOnce = true;
+    const first = await open();
+    await press(first);
+    await until(() => expect(at(first, "wizard-save-unknown")).not.toBeNull());
+    expect(server.made).toBe(1);
+    closeTab();
+
+    const box = await open();
+    await act(async () => at(box, "wizard-date-0-remove")?.click());
+    await act(async () => at(box, "wizard-date-0-remove-yes")?.click());
+    const asked = at(box, "wizard-date-0-remove-confirm")?.textContent;
+    // The second date is refused: the person is still in the form, with the first one saved.
+    server.failSecondOnce = 422;
+    await press(box);
+    await until(() => expect(at(box, "card") ?? at(box, "wizard-save-partial") ?? at(box, "wizard-save-rejected")).not.toBeNull());
+    expect(server.made).toBe(1);
+    expect(asked).toContain("you cannot remove it yet");
+
+    // The answer came: the date can be removed now, and the other one joins the same event.
+    expect(at(box, "wizard-date-0-remove-yes")).not.toBeNull();
+    await act(async () => at(box, "wizard-date-0-remove-yes")?.click());
+    await press(box);
+    await until(() => expect(at(box, "card")).not.toBeNull());
+    expect(server.made).toBe(1);
+  });
+
+  it("a first date the server refused can be removed at once, and a lost one leaves with the whole form", async () => {
+    store(0);
+    server.loseAnswerOnce = true;
+    const box = await open();
+    await press(box);
+    await until(() => expect(at(box, "wizard-save-unknown")).not.toBeNull());
+    await act(async () => at(box, "wizard-clear")?.click());
+    expect(loadDraft("org")).toBeNull();
+    closeTab();
+
+    store(0);
+    const draft = loadDraft("org")!;
+    const refused = reduceDraft(reduceDraft(draft, { type: "dateSent", ref: "1" }), { type: "dateRefused", ref: "1" });
+    saveDraft("org", refused);
+    const again = await open();
+    await act(async () => at(again, "wizard-date-0-remove")?.click());
+    expect(at(again, "wizard-date-1")).toBeNull();
   });
 });

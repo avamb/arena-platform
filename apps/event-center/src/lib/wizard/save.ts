@@ -206,14 +206,23 @@ async function ensureVenue(
 /** The status of an event that is not there any more: the save then makes a new one. */
 export const EVENT_GONE = "gone";
 
-/** `read` for one event, with a deleted event as a status of its own. */
+/**
+ * `read` for one event, with a deleted event as a status of its own. Only `event.not_found` says that: the list was
+ * read and the event is not in it (`fetchEventStatus`). Any other 404 is an answer of something on the way.
+ */
 export async function statusOrGone(read: () => Promise<string>): Promise<string> {
   try {
     return await read();
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404) return EVENT_GONE;
+    if (err instanceof ApiError && err.status === 404 && err.code === "event.not_found") return EVENT_GONE;
     throw err;
   }
+}
+
+/** A status that could not be read refuses nothing: only a missing right is told apart. */
+function unreadStatus(err: unknown): SaveFailure {
+  const f = classifySaveError(err);
+  return f.kind === "rejected" ? { kind: "unknown", status: f.status, code: f.code } : f;
 }
 
 /** How the written dates stand now; all null when that could not be read. */
@@ -271,7 +280,7 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             }
             fresh = true;
           } catch (err) {
-            return withProgress(classifySaveError(err), at);
+            return withProgress(unreadStatus(err), at);
           }
         }
         for (let i = 0; i < d.dates.length; i++) {
@@ -301,7 +310,7 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             hooks?.onStep?.({ type: "dateWritten", eventId, ref });
             if (i === 0) created = res.created !== false;
           } catch (err) {
-            const failure = classifySaveError(err);
+            const failure = sent ? classifySaveError(err) : unreadStatus(err);
             // A refusal says nothing of an earlier attempt whose answer was lost.
             if (sent && known === "no" && failure.kind !== "unknown") hooks?.onStep?.({ type: "dateRefused", ref });
             return withProgress(failure, progress());

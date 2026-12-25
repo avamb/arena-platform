@@ -484,6 +484,10 @@ function Wizard() {
         fields = [];
       }
     }
+    // What the note says may be old by now, or the status could not be read at all: ask again.
+    if (outcome.kind !== "statusChanged" && at !== undefined && at.eventId !== "") {
+      await queryClient.invalidateQueries({ queryKey: ["events", orgId, "status", at.eventId] });
+    }
     if (aliveRef.current) setSaveView({ phase: "failed", outcome, fields });
   };
 

@@ -122,6 +122,14 @@ export function writtenState(d: WizardDraft, ref: string): "no" | "yes" | "unsur
   return d.written.refs.includes(ref) ? "yes" : d.written.unsure.includes(ref) ? "unsure" : "no";
 }
 
+/**
+ * True while the date may not be removed: its answer was lost before the event had a known id. That date is the only
+ * way back to the event it may have made, so without it the next date would make a second event.
+ */
+export function mustResend(d: WizardDraft, ref: string): boolean {
+  return d.written.eventId === "" && writtenState(d, ref) === "unsure";
+}
+
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
 
 function parseWritten(raw: unknown, dates: readonly DateEntry[]): WrittenRef {
