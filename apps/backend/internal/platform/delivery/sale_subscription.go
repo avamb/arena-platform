@@ -94,7 +94,7 @@ func saleRenderer(opts SaleLetterOptions) (*templates.Renderer, error) {
 	if opts.Templates != nil {
 		return opts.Templates, nil
 	}
-	return templates.New()
+	return templates.Shared()
 }
 
 // sendSaleLetter renders kind for the subscription and sends it.

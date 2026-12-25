@@ -18,6 +18,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"mime/multipart"
@@ -519,8 +520,7 @@ func buildMIMEMessage(from string, msg Message) ([]byte, error) {
 			return nil, fmt.Errorf("buildMIMEMessage: create attachment part %q: %w",
 				att.Filename, err)
 		}
-		encoded := base64.StdEncoding.EncodeToString(att.Data)
-		if _, err := ap.Write([]byte(encoded)); err != nil {
+		if err := writeBase64Lines(ap, att.Data); err != nil {
 			return nil, fmt.Errorf("buildMIMEMessage: write attachment %q: %w",
 				att.Filename, err)
 		}
@@ -530,6 +530,25 @@ func buildMIMEMessage(from string, msg Message) ([]byte, error) {
 		return nil, fmt.Errorf("buildMIMEMessage: close multipart writer: %w", err)
 	}
 	return buf.Bytes(), nil
+}
+
+// base64LineLen is the RFC 2045 limit of an encoded line.
+const base64LineLen = 76
+
+// writeBase64Lines writes data as base64 in CRLF-ended lines: SMTP servers
+// refuse or cut a line over 998 octets (RFC 5322).
+func writeBase64Lines(w io.Writer, data []byte) error {
+	encoded := base64.StdEncoding.EncodeToString(data)
+	var b bytes.Buffer
+	b.Grow(len(encoded) + 2*(len(encoded)/base64LineLen+1))
+	for len(encoded) > base64LineLen {
+		b.WriteString(encoded[:base64LineLen])
+		b.WriteString("\r\n")
+		encoded = encoded[base64LineLen:]
+	}
+	b.WriteString(encoded)
+	_, err := w.Write(b.Bytes())
+	return err
 }
 
 // writeQPPart adds one quoted-printable text part of the given content type to w.
@@ -609,6 +628,9 @@ func truncateStr(s string, n int) string {
 // and each encoded-word goes on its own continuation line.
 func encodeHeaderText(v string) string {
 	encoded := mime.BEncoding.Encode("utf-8", v)
+	if encoded == v && len(v) > maxPlainHeader {
+		encoded = encodedWords(v)
+	}
 	if !strings.Contains(encoded, "?= =?") {
 		return encoded
 	}
@@ -616,6 +638,23 @@ func encodeHeaderText(v string) string {
 	// prefix the first line would already exceed 78: start the value on its
 	// own continuation line as well.
 	return "\r\n " + strings.ReplaceAll(encoded, "?= =?", "?=\r\n =?")
+}
+
+// maxPlainHeader is the longest ASCII value written unencoded: it keeps the
+// header line under the 998-octet limit.
+const maxPlainHeader = 900
+
+// encodedWords splits a long ASCII value into RFC 2047 encoded-words, which
+// mime leaves alone for ASCII and which decode back without added spaces.
+func encodedWords(v string) string {
+	const chunk = 45
+	words := []string{}
+	for len(v) > 0 {
+		n := min(chunk, len(v))
+		words = append(words, "=?utf-8?b?"+base64.StdEncoding.EncodeToString([]byte(v[:n]))+"?=")
+		v = v[n:]
+	}
+	return strings.Join(words, " ")
 }
 
 // MaxFromNameRunes caps the display name of the From header.
