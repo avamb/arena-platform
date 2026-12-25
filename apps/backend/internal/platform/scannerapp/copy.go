@@ -285,8 +285,13 @@ func (s copyScope) namesIncluded(now time.Time) bool {
 }
 
 func (s copyScope) session() CopySession {
+	opens := s.sess.DoorsOpenAt
+	if opens == nil {
+		t := s.sess.StartAt.Add(-time.Hour)
+		opens = &t
+	}
 	return CopySession{
-		StartAt: s.sess.StartAt.UTC(), EndAt: s.sess.EndAt.UTC(), DoorsOpenAt: utcPtr(s.sess.DoorsOpenAt),
+		StartAt: s.sess.StartAt.UTC(), EndAt: s.sess.EndAt.UTC(), DoorsOpenAt: utcPtr(opens),
 		Status: s.sess.Status, ExitEnabled: s.sess.ScanExitEnabled,
 	}
 }
