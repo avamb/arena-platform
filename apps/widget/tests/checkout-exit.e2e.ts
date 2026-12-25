@@ -566,42 +566,121 @@ for (const [label, device] of [
       expect(p.statusCalls).toEqual(['ck-401', 'ck-401', 'ck-401-new']);
     });
 
-    for (const fromBank of [false, true]) {
-      test(`a status unread for two minutes ${fromBank ? 'after the bank: still no way to a new order' : 'without a return from the bank: a new order can be started'}`, async ({ page }) => {
-        const p = await mockPlatform(page, 'hosted', 'ck-stuck');
-        p.statusFailures = Array<number>(100).fill(503);
-        await page.clock.install();
-        if (!fromBank) {
-          await page.addInitScript(([k]) => sessionStorage.setItem(k, 'ck-stuck'), [STORAGE_KEY] as const);
-        }
-        await page.goto(fromBank ? `${DEMO}?checkout_token=ck-stuck` : DEMO);
+    test('paid on the page, reloaded, the status stays unread: no way to pay a second time', async ({ page }) => {
+      await page.addInitScript(fakeStripe);
+      await page.clock.install();
+      const p = await mockPlatform(page, 'elements', 'ck-stuck');
+      await choseOneTicketAndPay(page);
+      const pay = page.getByTestId('payment-screen').getByTestId('pay-button');
+      await expect(pay).toBeEnabled({ timeout: 15_000 });
+      // Stripe takes the money; from here on the platform answers nothing but 500.
+      p.statusFailures = Array<number>(200).fill(500);
+      await pay.click();
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __confirmCalls: number }).__confirmCalls)).toBe(1);
+      await page.reload();
+
+      const widget = page.locator('#widget-exit');
+      await expect(widget.getByText('do not pay again')).toBeVisible({ timeout: 15_000 });
+      for (let i = 0; i < 12; i++) {
+        const seen = p.statusCalls.length;
+        await page.clock.runFor(15_000);
+        await expect.poll(() => p.statusCalls.length).toBeGreaterThan(seen);
+        await page.waitForTimeout(100);
+      }
+      // Three minutes later: the warning, "Check again", and nothing else to press.
+      await expect(widget.getByText('do not pay again')).toBeVisible();
+      await expect(widget.getByRole('button')).toHaveCount(1);
+      await expect(widget.getByRole('button')).toHaveText('Check again');
+      await expect(widget.getByRole('link')).toHaveCount(0);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-stuck');
+      expect(p.starts).toBe(1);
+      expect(p.cancelCalls).toEqual([]);
+      // The platform is back: the order the buyer paid.
+      p.statusFailures = [];
+      p.status.set('ck-stuck', 'paid');
+      await widget.getByRole('button').click();
+      await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
+    });
+
+    for (const [cancel, outcome] of [
+      ['cancelled', 'then the new order starts'],
+      ['offline', 'no answer: the new order starts all the same'],
+      ['paid', 'it is paid: its status, no new order'],
+    ] as const) {
+      test(`an order found at another total is cancelled before another buyer's order (${outcome})`, async ({ page }) => {
+        const p = await mockPlatform(page, 'hosted', 'ck-new');
+        const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+        const log: string[] = [];
+        page.on('request', (r) => {
+          if (/\/checkout\/(start|[^/]+\/cancel)$/.test(r.url())) log.push(r.url().endsWith('start') ? 'start' : 'cancel');
+        });
+        // The mailing tick earns a reward the platform cannot price at first.
+        await page.route(`**/v1/public/feeds/${FEED_TOKEN}/events/${EVENT_ID}`, (route) => {
+          const detail = eventDetail() as { event: { sessions: Record<string, unknown>[] } };
+          detail.event.sessions[0]!['marketing_optin'] = { enabled: true, org_name: 'Org', discount: { type: 'percent', value: 10 } };
+          return route.fulfill(json(detail));
+        });
+        let quotes = 0;
+        await page.route('**/checkout/quote', (route) => {
+          quotes += 1;
+          return quotes === 1
+            ? route.fulfill(json({ error: { code: 'unavailable', message: 'busy' } }, 503))
+            : route.fulfill(
+                json({ pricing: { subtotal: 2500, discount: 250, platform_fee: 0, total: 2250, currency: 'EUR' }, marketing_discount_applied: true }),
+              );
+        });
+        // The first answer is lost; the repeated start finds that order, at 23.00.
+        const keys: string[] = [];
+        await page.route('**/checkout/start', (route) => {
+          const key = route.request().headers()['idempotency-key'] ?? '';
+          keys.push(key);
+          if (keys.length === 1) return route.abort('internetdisconnected');
+          if (key !== keys[0]) return route.fallback();
+          return route.fulfill(
+            json({ checkout_session: {}, checkout_token: 'ck-held', redirect_url: `${HOSTED}?cs=ck-held`, expires_at: new Date(Date.now() + 1_800_000).toISOString(), pricing: { total: 2300, currency: 'EUR' } }, 201),
+          );
+        });
+        p.price = 2250;
+        p.cancelOffline = cancel === 'offline';
+        p.cancelPaid = cancel === 'paid';
+
+        await page.goto(DEMO);
         const widget = page.locator('#widget-exit');
-        const leave = widget.getByTestId('start-new-order');
-        /** Lets `n` more reads fail, each after the longest pause. */
-        const fail = async (n: number): Promise<void> => {
-          for (let i = 0; i < n; i++) {
-            const seen = p.statusCalls.length;
-            await page.clock.runFor(15_000);
-            await expect.poll(() => p.statusCalls.length).toBeGreaterThan(seen);
-            await page.waitForTimeout(100);
-          }
-        };
-        await expect(widget.getByText('Checking your payment')).toBeVisible({ timeout: 15_000 });
-        await fail(6);
-        await expect(widget.getByTestId('check-again')).toBeVisible();
-        await expect(leave).toHaveCount(0);
-        await fail(4);
-        if (fromBank) {
-          await expect(widget.getByText('Checking your payment')).toBeVisible();
-          await expect(leave).toHaveCount(0);
-          return;
+        const sheet = widget.locator('.sheet');
+        const plus = widget.getByRole('button', { name: 'Increase quantity for Standard' });
+        await plus.waitFor({ timeout: 15_000 });
+        if ((await widget.locator('.mini-cart-btn').count()) === 0) await plus.click();
+        await widget.locator('.mini-cart-btn').click();
+        await sheet.locator('.cta-btn').click();
+        await sheet.locator('input[type="email"]').fill('buyer@example.com');
+        const tick = sheet.getByTestId('marketing-optin-box');
+        await tick.check();
+        await expect.poll(() => quotes).toBe(1);
+        const pay = sheet.locator('button[type="submit"]');
+        await pay.click();
+        await expect.poll(() => keys.length).toBe(1);
+        await expect(pay).toBeEnabled();
+        // Priced now: 22.50 on the button.
+        await tick.uncheck();
+        await tick.check();
+        await expect(pay).toContainText('€22.5');
+        await pay.click();
+        await expect(sheet.getByTestId('price-changed')).toContainText('€23');
+        expect(keys[1]).toBe(keys[0]);
+        expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBe('ck-held');
+
+        p.price = 2300;
+        await sheet.locator('input[type="email"]').fill('other@example.com');
+        await pay.click();
+        if (cancel === 'paid') {
+          await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
+          expect(log).toEqual(['start', 'start', 'cancel']);
+        } else {
+          await page.waitForURL(/fake-hosted-pay\?cs=ck-new/);
+          expect(log).toEqual(['start', 'start', 'cancel', 'start']);
+          expect(keys[2]).not.toBe(keys[0]);
         }
-        await expect(widget.getByText('do not pay again')).toBeVisible();
-        await leave.click();
-        await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
-        const reads = p.statusCalls.length;
-        await page.clock.runFor(60_000);
-        expect(p.statusCalls).toHaveLength(reads);
+        expect(new URL(page.url()).search).not.toContain('ck-held');
       });
     }
 

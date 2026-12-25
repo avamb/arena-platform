@@ -77,8 +77,6 @@
     checking?: boolean;
     /** "Check again" on that view (after the first few failed reads). */
     onCheckAgain?: () => void;
-    /** "Start a new order" on that view: the way out when the status stays unread. */
-    onStartNew?: () => void;
   }
 
   const {
@@ -101,7 +99,6 @@
     onChooseSeats,
     checking = false,
     onCheckAgain,
-    onStartNew,
   }: Props = $props();
 
   // The not-paid-yet view of a pending order (see unpaidAfterMs). The parent
@@ -237,9 +234,6 @@
       <p class="status-message">{checking ? s.status_checking : t.status_pending}</p>
       {#if onCheckAgain}
         <button type="button" class="action-btn secondary" onclick={onCheckAgain} data-testid="check-again">{s.check_again}</button>
-      {/if}
-      {#if onStartNew}
-        <button type="button" class="action-btn secondary" onclick={onStartNew} data-testid="start-new-order">{s.start_new}</button>
       {/if}
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} aria-live="polite" data-testid="hold-countdown">

@@ -148,6 +148,22 @@ describe('a lost answer to a body without a total (the reward was not priced yet
     expect(sent[2]).toEqual(sent[0]);
   });
 
+  it('that waiting order is named when the buyer goes on with another one', async () => {
+    replay({ pricing: { total: 4700, currency: 'EUR' } });
+    const t = tab();
+    await t.pay(cart());
+    expect(t.attempts.leftOrder(cart({ locale: 'en' }))).toBeNull(); // its token is not known
+    const refusal = (await t.pay(cart({ expected_total: 4500 }))) as unknown as ApiError;
+    expect(refusal.details.checkout_token).toBe('tok');
+    expect(t.attempts.leftOrder(cart({ expected_total: 4700 }))).toBeNull();
+    expect(t.attempts.leftOrder(cart({ ga_items: [{ tier_id: 't1', quantity: 3 }] }))).toBe('tok');
+    expect(t.attempts.leftOrder(cart({ buyer: { email: 'c@d.cz', name: 'A' } }))).toBe('tok');
+    clock += START_ATTEMPT_TTL_MS + 1;
+    expect(t.attempts.leftOrder(cart({ expected_total: 4700 }))).toBe('tok');
+    t.attempts.drop();
+    expect(t.attempts.leftOrder(cart({ locale: 'en' }))).toBeNull();
+  });
+
   it('a total agreed to, then another one: a new key', async () => {
     const t = tab();
     replies = ['lost', 'lost'];

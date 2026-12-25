@@ -34,6 +34,10 @@ export interface StartAttempts {
   take(url: string, payload: CheckoutStartPayload): StartAttempt;
   /** An answer arrived: 2xx and a definite refusal end the attempt, a 5xx keeps it. */
   answered(attempt: StartAttempt, status: number): void;
+  /** The attempt's order exists but costs another total: it waits for the next press. */
+  waiting(attempt: StartAttempt, token: string): void;
+  /** The token of that waiting order when `payload` would not open it but start another. */
+  leftOrder(payload: CheckoutStartPayload): string | null;
   /** The buyer left the order. */
   drop(): void;
 }
@@ -62,8 +66,17 @@ export function createStartAttempts(
   const now = deps.now ?? Date.now;
   const newKey = deps.newKey ?? randomKey;
   let current: StartAttempt | null = null;
+  let order: { of: StartAttempt; token: string } | null = null;
+  const fresh = (a: StartAttempt): boolean => now() - a.startedAt <= START_ATTEMPT_TTL_MS;
 
   return {
+    waiting(attempt, token) {
+      order = { of: attempt, token };
+    },
+    leftOrder(payload) {
+      if (!current || order?.of !== current) return null;
+      return fresh(current) && current.match.endsWith(`\n${orderPart(payload)}`) ? null : order.token;
+    },
     take(url, payload) {
       const match = `${url}\n${orderPart(payload)}`;
       const expected = payload.expected_total;
@@ -71,7 +84,7 @@ export function createStartAttempts(
       // a total goes again even when the sheet names one by now: a new key would
       // meet the order the lost answer may have created.
       const agreed = current?.expected === undefined || current.expected === expected;
-      if (!current || current.match !== match || !agreed || now() - current.startedAt > START_ATTEMPT_TTL_MS) {
+      if (!current || current.match !== match || !agreed || !fresh(current)) {
         current = { key: newKey(), body: JSON.stringify(payload), startedAt: now(), match, expected };
       }
       return current;

@@ -87,18 +87,6 @@ describe('the view', () => {
     expect(later).toContain(ERROR_I18N.ru!.check_again);
   });
 
-  it('"Start a new order" keeps the warning next to it, in every language', () => {
-    expect(render(OrderStatus, { props: { ...props, onCheckAgain: () => {} } }).body).not.toContain('start-new-order');
-    const labels = Object.entries(ERROR_I18N).map(([lang, w]) => {
-      const html = render(OrderStatus, { props: { ...props, locale: lang, onStartNew: () => {} } }).body;
-      expect(html, lang).toContain(w.status_checking);
-      expect(w.start_new, lang).toBeTruthy();
-      expect(html, lang).toContain(w.start_new);
-      return w.start_new;
-    });
-    expect(new Set(labels).size).toBe(7);
-  });
-
   it('has its words in every language, about e-mail and never about a failure', () => {
     const mail = /e-mail|correo|электронную почту|אימייל/i;
     for (const [lang, w] of Object.entries(ERROR_I18N)) {
@@ -129,10 +117,10 @@ describe('ArenaTickets.svelte', () => {
     expect(load).toMatch(/if \(isLostAnswer\(recoveryErr\)\) \{\n\s*askLater\(\);\n\s*return;/);
   });
 
-  it('a new order is offered only when nobody came back from the bank or paid here', () => {
-    expect(load).toContain('mayBePaid ||= fromBank;');
-    expect(load).toMatch(/leave: !mayBePaid && !statusOnly && Date\.now\(\) - since >= LEAVE_UNREAD_AFTER_MS/);
-    expect(src).toMatch(/async function finishPayment\(\)[\s\S]{0,200}mayBePaid = true;/);
+  it('the checking view has "Check again" and nothing else to press', () => {
+    const at = src.indexOf("{:else if stage === 'order-status' && statusRetry}");
+    const view = src.slice(at, src.indexOf('{:else if', at + 1));
+    expect(view.match(/\bon[A-Z]\w+=/g)).toEqual(['onCheckAgain=']);
   });
 
   it('401 and 404 keep their own ways', () => {

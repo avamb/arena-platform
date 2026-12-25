@@ -309,10 +309,11 @@ export async function postCheckoutStart(
   const priced = answer.shop ?? answer.pricing;
   const shown = payload.expected_total;
   if (attempt && attempt.expected === undefined && shown !== undefined && priced && priced.total !== shown) {
+    attempts?.waiting(attempt, answer.checkout_token);
     throw new ApiError('postCheckoutStart: another total', {
       status: 409,
       code: 'checkout.price_changed',
-      details: { actual_total: priced.total, currency: priced.currency },
+      details: { actual_total: priced.total, currency: priced.currency, checkout_token: answer.checkout_token },
     });
   }
   if (attempt) attempts?.answered(attempt, res.status);

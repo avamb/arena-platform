@@ -58,7 +58,7 @@
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
   import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
   import { createStartAttempts } from './lib/startAttempt.js';
-  import { CHECK_AGAIN_AFTER, LEAVE_UNREAD_AFTER_MS, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
+  import { CHECK_AGAIN_AFTER, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
   import { withTimeout } from './lib/timeout.js';
   import { keepPriceFix, priceFixFrom, shownAmounts, type PriceFix } from './lib/priceChange.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
@@ -263,7 +263,6 @@
   function forgetCheckoutToken(owner: string | null): void {
     startAttempts.drop();
     statusRetry = null;
-    mayBePaid = false;
     clearCheckoutToken(undefined, tokenScope);
     if (owner) clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, owner);
   }
@@ -561,11 +560,8 @@
   let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
   // Set while the order status could not be read (lib/statusRetry.ts).
-  let statusRetry = $state.raw<{ failures: number; since: number; leave: boolean; run: () => void } | null>(null);
+  let statusRetry = $state.raw<{ failures: number; run: () => void } | null>(null);
   let statusBusy = $state(false);
-  // The order on screen may well be paid (a return from the bank, a payment
-  // that went through here): no way to a new order while its status is unread.
-  let mayBePaid = false;
   // When a pending order on the status view turns into "not paid yet" with
   // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
   // null: the plain spinner (status-only, or a payment going through here).
@@ -1814,6 +1810,25 @@
       if (consent) payload.consent = consent;
       // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
       sendInitiateCheckout();
+      // Another cart or buyer than the order an earlier press left waiting: that
+      // order goes first. Paid or settled: its status instead of a second one. A
+      // refusal or no answer: the new order goes on without it.
+      const left = startAttempts.leftOrder(payload);
+      if (left) {
+        const answer = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
+          cancelUnpaidOrder(left, resolvedApiBase, holdToken !== null),
+        ).catch(() => 'error');
+        if (answer === 'cancelled') forgetCheckoutToken(left);
+        if (answer === 'status') {
+          startAttempts.drop();
+          checkoutToken = left;
+          cartSheetOpen = false;
+          orderUnpaidAfterMs = null;
+          stage = 'order-status';
+          await loadOrderStatus(left);
+          return;
+        }
+      }
       const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts);
       // The checkout started: the next cart is a new one for AddToCart.
       addToCartScheduler.cancel();
@@ -1929,6 +1944,10 @@
         // notice, and the next "Pay" agrees to it.
         conflictKeys = new Set();
         priceFix = keepPriceFix(priceFix, newPrice, priceKey);
+        // Found by a repeated start: the order is there, waiting for the buyer's
+        // "Pay". A reload shows it, another cart cancels it (startAttempt.ts).
+        const token = (err as ApiError).details.checkout_token;
+        if (typeof token === 'string') rememberCheckoutToken(token);
       } else if (err instanceof ApiError && isPromoErrorCode(err.code)) {
         // The quote said yes but start says no (a cap was used up in between,
         // or the buyer's e-mail is over the per-customer limit, which a quote
@@ -1994,17 +2013,14 @@
    */
   async function loadOrderStatus(token: string, resume = false, fromBank = false): Promise<void> {
     statusBusy = true;
-    mayBePaid ||= fromBank;
     // Nothing is known about the order: keep the token and ask again. The view
-    // says "checking"; only much later, and only when the order is not likely
-    // to be paid, it lets the buyer choose to start a new one.
+    // says "checking" and has no way to a new order, however long it takes: the
+    // buyer may have paid, and the page cannot know it. Not even through the
+    // cancel route: with a provider that does not answer it cancels a paid order.
     const askLater = (): void => {
       orderStatus = null;
-      const since = statusRetry?.since ?? Date.now();
       statusRetry = {
         failures: (statusRetry?.failures ?? 0) + 1,
-        since,
-        leave: !mayBePaid && !statusOnly && Date.now() - since >= LEAVE_UNREAD_AFTER_MS,
         run: () => void loadOrderStatus(token, resume, fromBank),
       };
     };
@@ -2203,7 +2219,6 @@
       if (answer === 'status') {
         // Paid or otherwise settled after all: the plain status, never "cancel".
         orderUnpaidAfterMs = null;
-        mayBePaid = true;
         void loadOrderStatus(leaving);
         return;
       }
@@ -2231,7 +2246,6 @@
             if (s.status !== 'pending') {
               alive = false;
               clearInterval(timer);
-              mayBePaid = true;
               await loadOrderStatus(token);
             }
           },
@@ -2338,7 +2352,6 @@
   async function finishPayment(): Promise<void> {
     clearPaymentBlock();
     orderUnpaidAfterMs = null;
-    mayBePaid = true;
     stage = 'order-status';
     if (checkoutToken) await loadOrderStatus(checkoutToken);
   }
@@ -2535,7 +2548,6 @@
         onCheckAgain={statusRetry.failures < CHECK_AGAIN_AFTER ? undefined : () => {
           if (!statusBusy) statusRetry?.run();
         }}
-        onStartNew={statusRetry.leave ? chooseAgainAfterExpiry : undefined}
       />
     </div>
 
