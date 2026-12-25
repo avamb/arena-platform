@@ -299,7 +299,11 @@ func TestBotE2E_DescriptionIsFormattedAndPreviewedBeforeItIsSaved(t *testing.T) 
 	saveEdit := func() {
 		t.Helper()
 		press("wz:publish", "Что уйдёт на сайт")
+		m := tg.mark()
 		press("wz:publish:go", "Сохранено")
+		// The event's card follows and ends the screens before it: a press
+		// before it is there would be a press of an old screen.
+		tg.waitSince(t, m, "Продано")
 	}
 
 	// ── B: the model changed a number. The bot shows the text as typed with a

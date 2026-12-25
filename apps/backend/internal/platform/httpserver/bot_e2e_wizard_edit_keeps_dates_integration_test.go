@@ -243,7 +243,9 @@ func (w *keepWorld) eventText(ev uuid.UUID) (name, description, rating string) {
 func (w *keepWorld) publish() string {
 	w.t.Helper()
 	preview := w.press("wz:publish", "Что уйдёт на сайт")
+	m := w.tg.mark()
 	w.press("wz:publish:go", "Сохранено")
+	w.tg.waitSince(w.t, m, "Продано") // the event's card follows
 	return preview
 }
 

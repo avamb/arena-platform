@@ -13,7 +13,8 @@ package eventbot
 //  2. When the save starts (wizardSave), because a change may land between the
 //     preview and the press. Anything new brings the preview back.
 //
-// «Save anyway» answers what the preview said; it never skips the read. Of the
+// «Save anyway» answers the version the preview showed (Draft.ShownStamp); it
+// never skips the read, and a later version is asked about again. Of the
 // event it writes only the parts the person changed (Draft.adoptEvent).
 //
 // A failed read never lets the save through: the person is told the check did
@@ -61,12 +62,6 @@ func (b *Bot) checkEditedElsewhere(ctx context.Context, ws WizSession, d *Draft)
 		b.logger.Warn("eventbot: the changed-elsewhere check could not read the event",
 			slog.String("event_id", eventID.String()), slog.String("error", routeOnly(err)))
 		return openapi.EventItem{}, editCheckFailed
-	}
-	if d.Loaded == nil {
-		// A draft stored before the loaded event was kept: what differs from
-		// the site now is what the save writes.
-		d.Loaded = &DraftLoaded{Event: draftEventOf(ev), Currency: d.Currency, Dates: map[string]DraftLoadedDate{}}
-		d.refreshChanged()
 	}
 	if d.Event.UpdatedAt != "" && !sameEditStamp(ev.UpdatedAt, d.Event.UpdatedAt) {
 		return ev, editChangedElsewhere
@@ -227,7 +222,18 @@ func (b *Bot) renderCheckedPreview(ctx context.Context, chatID int64, editMsgID 
 		b.keepDraft(ctx, chatID, ws, d)
 		return note, false
 	}
+	if refused := b.wizard.refusals(ws.Locale, d); len(refused) > 0 {
+		// Nothing to publish as it stands: the card is where it is put right.
+		d.Step = stEditMenu
+		b.keepDraft(ctx, chatID, ws, d)
+		return joinNotes(note, newsNote(refused)), false
+	}
 	if res == editChangedElsewhere || d.anyClash() {
+		d.ShownStamp = ""
+		if res == editChangedElsewhere {
+			d.ShownStamp = editStamp(ev.UpdatedAt)
+		}
+		b.keepDraft(ctx, chatID, ws, d)
 		b.reply(ctx, chatID, editMsgID, b.conflictPreviewText(ws, d, ev, res == editChangedElsewhere, note), b.conflictKeyboard(ws.Locale))
 		return note, true
 	}
@@ -260,8 +266,10 @@ func (b *Bot) saveGate(ctx context.Context, chatID int64, editMsgID *int, tgID i
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.wz.edit_check_failed", map[string]any{"Name": Esc(d.Event.Name)}), b.checkFailedKeyboard(loc))
 		return false
 	}
-	ask := !force && (res == editChangedElsewhere || d.anyClash())
-	if ask || found.anything() || !d.publishable() {
+	// "Save anyway" answers the version of the event the person was shown.
+	later := res == editChangedElsewhere && !sameEditStamp(ev.UpdatedAt, d.ShownStamp)
+	ask := later || (!force && (res == editChangedElsewhere || d.anyClash()))
+	if ask || found.anything() || !d.publishable() || len(b.wizard.refusals(loc, d)) > 0 {
 		d.Step = stPreview
 		b.keepDraft(ctx, tgID, ws, d)
 		b.wizardRender(ctx, chatID, editMsgID, ws, d, newsNote(found.news))

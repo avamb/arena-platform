@@ -51,13 +51,16 @@ type arenaMatch struct {
 	Before sessionchange.Session
 }
 
-// lockArenaSession locks the addressed session's row before anything is
-// written (lock order: sessions first) and reads its context again under the
+// lockArenaSession locks the addressed session's event and the session before
+// anything is written (import_lock.go) and reads its context again under the
 // lock, so a move, a venue change or a deletion committed meanwhile is what
 // the import keeps or changes. A new session has nothing to lock.
 func lockArenaSession(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, m *arenaMatch) error {
 	if m.SessionID == uuid.Nil {
 		return nil
+	}
+	if err := lockEventThenSession(ctx, tx, m.SessionID, m.Ctx.EventID); err != nil {
+		return err
 	}
 	before, err := sessionchange.Load(ctx, tx, m.SessionID, true)
 	if err != nil {

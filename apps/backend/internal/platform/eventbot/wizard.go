@@ -150,6 +150,9 @@ type Draft struct {
 	// Loaded is the edited event as it was read from arena: what an undo on
 	// the card goes back to (wizard_undo.go). Nil for a new event.
 	Loaded *DraftLoaded `json:"loaded,omitempty"`
+	// ShownStamp is the event's updated_at of the "changed elsewhere" screen
+	// the person saw last: "Save anyway" answers that version and no later one.
+	ShownStamp string `json:"shown_stamp,omitempty"`
 	// Paused is set when the person opened the menu with the draft half
 	// way (menu_keyboard.go): a typed text or a poster is then not taken as
 	// an answer until a wizard button continues the draft.
@@ -247,6 +250,9 @@ type DraftSession struct {
 	// was read back (ModeEdit); nil for a date the platform sells and for a
 	// date the draft adds (those follow Draft.External).
 	External *DraftExternal `json:"external,omitempty"`
+	// StartsAt is the start of an existing date as an instant (RFC 3339, UTC),
+	// which is the same whatever zone Date and Time are shown in.
+	StartsAt string `json:"starts_at,omitempty"`
 	// SaleCurrency is the currency an existing date sells in, as last read.
 	SaleCurrency string `json:"sale_currency,omitempty"`
 	// Gone marks an existing date that was cancelled or deleted elsewhere: it
@@ -267,6 +273,11 @@ type DraftTickets struct {
 	// WebOnly marks prices and categories the bot does not change
 	// (wizard_shape.go): Categories then only names them.
 	WebOnly bool `json:"web_only,omitempty"`
+	// NoZone goes with WebOnly when the reason is that the time zone of the
+	// date's venue is not known: a day has no instant then.
+	NoZone bool `json:"no_zone,omitempty"`
+	// Advanced marks a line whose first category has handed its places on.
+	Advanced bool `json:"advanced,omitempty"`
 }
 
 // DraftCategory is one category.
@@ -300,6 +311,17 @@ type DraftCategory struct {
 	// of Goods affects them.
 	Goods bool `json:"goods,omitempty"`
 	Sold  int  `json:"sold,omitempty"`
+	// What the site says about an existing category and the questions do not
+	// ask (site() leaves it out of a comparison): Quantity is how many places
+	// it owns and Used how many of them are sold or held; Closed is a category
+	// closed by hand or left out of a later list, and never a step of a line
+	// that waits for its turn; SaleFrom and SaleTo are a sale period of its
+	// own (RFC 3339, "" = none).
+	Quantity int    `json:"quantity,omitempty"`
+	Used     int    `json:"used,omitempty"`
+	Closed   bool   `json:"closed,omitempty"`
+	SaleFrom string `json:"sale_from,omitempty"`
+	SaleTo   string `json:"sale_to,omitempty"`
 }
 
 // DraftPriceStep is one "from date → price" row of the single category.
@@ -1230,6 +1252,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		switch data {
 		case "same":
 			prev := d.Sessions[d.Cur-1]
+			if !prev.zoneKnown() {
+				return d.reject("no_zone_same", t("bot.wz.no_zone_same", nil)), nil
+			}
 			s := d.session()
 			s.CountryID, s.CountryName, s.CountryISO2, s.Currency = prev.CountryID, prev.CountryName, prev.CountryISO2, prev.Currency
 			s.CityID, s.CityName, s.VenueID, s.VenueName, s.Timezone = prev.CityID, prev.CityName, prev.VenueID, prev.VenueName, prev.Timezone
@@ -1411,6 +1436,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			d.tk().Schedule = nil
 			d.ticketsDone()
 		case "yes":
+			if !d.workZonesKnown() {
+				return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
+			}
 			d.goTo(stTChangeDate)
 		}
 
@@ -1511,6 +1539,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		until, limit, ok := ParseCategoryEnd(text)
 		if !ok {
 			return d.reject("err_cat_end", t("bot.wz.err_cat_end", nil)), nil
+		}
+		if until != "" && !d.workZonesKnown() {
+			return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
 		}
 		if prev := lastUntil(d.tk().Categories); until != "" && prev != "" && until < prev {
 			return d.reject("err_until_order", t("bot.wz.err_until_order", map[string]any{"Name": Esc(d.Scratch.Cat.Name)})), nil
@@ -1680,7 +1711,8 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			d.startEdit("promoter", stEvPromoter)
 		case "e:currency":
 			if d.anyWebOnly() {
-				return d.reject("web_only_currency", t("bot.wz.web_only_currency", nil)), nil
+				key := d.lockedKey("web_only_currency", "no_zone_currency")
+				return d.reject(key, t("bot.wz."+key, nil)), nil
 			}
 			d.startEdit("currency", stXCurrency)
 		case "e:date":
@@ -1695,7 +1727,8 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				break
 			}
 			if !d.openTicketsEdit() {
-				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
+				key := d.lockedKey("web_only_tickets", "no_zone_tickets")
+				return d.reject(key, t("bot.wz."+key, nil)), nil
 			}
 		}
 
@@ -1706,7 +1739,8 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				break // a date sold by a plan is re-priced on its own
 			}
 			if d.anyWebOnly() {
-				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
+				key := d.lockedKey("web_only_tickets", "no_zone_tickets")
+				return d.reject(key, t("bot.wz."+key, nil)), nil
 			}
 			d.goTo(d.startTickets(0, *d.ticketsOf(d.firstLive()), true))
 			break
@@ -1719,8 +1753,12 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			if d.Sessions[n-1].Gone {
 				return "", nil
 			}
-			if d.ticketsOf(n - 1).WebOnly {
-				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
+			if tk := d.ticketsOf(n - 1); tk.WebOnly {
+				key := "web_only_tickets"
+				if tk.NoZone {
+					key = "no_zone_tickets"
+				}
+				return d.reject(key, t("bot.wz."+key, nil)), nil
 			}
 			if d.Sessions[n-1].seated() {
 				d.startSeatPrices(n)
@@ -1738,16 +1776,20 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		prev := d.ticketsOf(d.Cur - 1)
 		switch data {
 		case "st:same":
-			if d.Sessions[d.Cur-1].seated() || prev.WebOnly {
+			copied, skipped, ok := copyOfTickets(*prev)
+			if d.Sessions[d.Cur-1].seated() || !ok {
 				return "", nil // a plan's categories, or a set the bot would copy in part
+			}
+			if copied.dayBound() && !d.Sessions[d.Cur].zoneKnown() {
+				return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
 			}
 			// The copy keeps nothing that would end after the new date: a
 			// price change or a stage end later than it is dropped or moved
 			// onto the date, as the "own categories" questions would demand.
-			copied := withoutTierIDs(*prev)
 			if n := fitTicketsToDate(&copied, d.Sessions[d.Cur].Date); n > 0 {
 				note = t("bot.wz.s_tickets_trimmed", map[string]any{"Count": n, "Date": DisplayDate(d.Sessions[d.Cur].Date)})
 			}
+			note = joinNotes(note, w.skippedNote(loc, skipped))
 			d.setDateTickets(d.Cur, copied)
 			d.Sessions[d.Cur].CopiedFrom = dateLabel(d.Sessions[d.Cur-1])
 			d.goTo(stSConfirm)

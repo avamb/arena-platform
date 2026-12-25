@@ -4100,9 +4100,6 @@ other = "{{.When}}: Arena closes the categories {{.Old}}. Tickets sold in them s
 
 ["bot.wz.preview_warn_renamed_many"]
 other = "{{.When}}: Arena closes the categories {{.Old}}. New ones open instead: {{.New}}. A new name makes a new category. Tickets sold stay valid."
-["bot.wz.preview_warn_places"]
-other = "The closed category keeps its tickets. The date will have more tickets in total."
-
 
 ["bot.wz.preview_footer"]
 other = "Press “Publish” to send it. Sold tickets do not change. The new price applies to the next tickets that buyers buy."
@@ -4112,6 +4109,54 @@ other = "✅ Publish"
 
 ["bot.wz.preview_back_btn"]
 other = "← Back to the card"
+
+["bot.wz.preview_warn_taken"]
+other = "Session {{.When}}: some places are taken in the categories that close: {{.Count}}. The new categories get this number of places: {{.List}}."
+
+["bot.wz.preview_warn_taken_before"]
+other = "Session {{.When}}: the categories closed earlier have taken places: {{.Count}}. Make sure that the new number of places allows for them."
+
+["bot.wz.refuse_no_places"]
+other = "We did not change session {{.When}}. The categories that would close have taken places: {{.Count}}. Too few places stay for the new ones. Give the categories their old names, or enter more places."
+
+["bot.wz.refuse_line_part"]
+other = "We did not change session {{.When}}. The first category of the line has already ended. Keep the names of all categories, or change all of them."
+
+["bot.wz.refuse_closed_name"]
+other = "We did not change session {{.When}}. One of these names belongs to a closed category. Give the category another name, or open the closed one in the list of categories of the session."
+
+["bot.wz.fresh_no_zone"]
+other = "The time zone of the venue of session {{.When}} is not known. Your changes of its categories will not go to the site."
+
+["bot.wz.no_zone_note"]
+other = "The time zone of the venue of one session is not known. You cannot change the prices and categories of this session here. You can change the rest."
+
+["bot.wz.no_zone_tickets"]
+other = "The bot does not know the time zone of the venue of this session, so it does not change the prices and categories. Check the venue in the web event center."
+
+["bot.wz.no_zone_currency"]
+other = "The currency goes with the prices of all sessions, and the time zone of the venue of one session is not known. The bot does not change the currency now."
+
+["bot.wz.no_zone_same"]
+other = "The time zone of the venue of the previous session is not known. Select the venue from the list."
+
+["bot.wz.no_zone_steps"]
+other = "The time zone of the venue is not known, so the bot cannot set a price or an end of sales by date. Continue without dates, or select another venue."
+
+["bot.wz.t_date_no_zone_note"]
+other = "Sessions at a venue with an unknown time zone are not in this list."
+
+["bot.wz.summary_no_zone"]
+other = "the time zone of the venue is not known, the bot does not change the prices"
+
+["bot.wz.venue_unknown"]
+other = "venue not found"
+
+["bot.wz.s_tickets_no_copy"]
+other = "The bot cannot copy these categories in full. Enter the categories of the new session."
+
+["bot.wz.s_tickets_closed_skipped"]
+other = "The bot did not copy the closed categories: {{.List}}."
 
 ["bot.wz.warn_currency_locked"]
 other = "The currency of the session stays the same: the session already has tickets."

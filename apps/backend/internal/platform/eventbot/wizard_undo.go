@@ -205,9 +205,8 @@ func ticketsEqual(a, b DraftTickets) bool {
 		return false
 	}
 	for i := range a.Categories {
-		x, y := a.Categories[i], b.Categories[i]
-		x.Sold, y.Sold = 0, 0 // a sale is not a change of the category
-		if x != y {
+		// A sale or a closed mark is not a change the person made.
+		if a.Categories[i].site() != b.Categories[i].site() {
 			return false
 		}
 	}

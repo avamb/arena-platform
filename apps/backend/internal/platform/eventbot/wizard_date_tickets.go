@@ -47,10 +47,72 @@ func cloneTickets(t DraftTickets) DraftTickets {
 // adds can never address a category of another date.
 func withoutTierIDs(t DraftTickets) DraftTickets {
 	t = cloneTickets(t)
+	t.WebOnly, t.NoZone, t.Advanced = false, false, false
 	for i := range t.Categories {
-		t.Categories[i].TierID = ""
+		c := t.Categories[i].site()
+		c.TierID = ""
+		t.Categories[i] = c
 	}
 	return t
+}
+
+// site is the category without what only the site knows about it (sales, the
+// closed mark, its own sale period): what is left is what a person sets.
+func (c DraftCategory) site() DraftCategory {
+	c.Sold, c.Quantity, c.Used, c.Closed, c.SaleFrom, c.SaleTo = 0, 0, 0, false, "", ""
+	return c
+}
+
+// copyOfTickets is a set of categories as a new date or a new event takes it:
+// without ids and without the closed categories (skipped names them). It
+// reports false for a set that has to be entered anew: one the bot does not
+// say in full, one whose category has a sale period of its own, and one that
+// is left with nothing to sell on its own.
+func copyOfTickets(t DraftTickets) (out DraftTickets, skipped []string, ok bool) {
+	if t.WebOnly {
+		return DraftTickets{}, nil, false
+	}
+	kept := make([]DraftCategory, 0, len(t.Categories))
+	for _, c := range t.Categories {
+		if c.Closed {
+			skipped = append(skipped, c.Name)
+			continue
+		}
+		if c.SaleFrom != "" || c.SaleTo != "" {
+			return DraftTickets{}, nil, false
+		}
+		kept = append(kept, c)
+	}
+	if len(kept) == 0 || allAddon(kept) {
+		return DraftTickets{}, nil, false
+	}
+	t.Categories = kept
+	return withoutTierIDs(t), skipped, true
+}
+
+// skippedNote says which closed categories a copy left out, "" for none.
+func (w *Wizard) skippedNote(loc string, names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	list := make([]string, 0, len(names))
+	for _, n := range names {
+		list = append(list, quoted(loc, n))
+	}
+	return w.texts.T(loc, "bot.wz.s_tickets_closed_skipped", map[string]any{"List": strings.Join(list, ", ")})
+}
+
+// dayBound reports a set with a price change or an end on a calendar day.
+func (t DraftTickets) dayBound() bool {
+	if len(t.Schedule) > 0 {
+		return true
+	}
+	for _, c := range t.Categories {
+		if c.SellUntil != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // openTicketsEdit is "Prices and categories" on the card of an edited event:
@@ -313,13 +375,14 @@ func hasCategories(t DraftTickets) bool { return len(t.Categories) > 0 }
 // shows them once instead of date by date.
 func sameTicketsShape(a, b DraftTickets) bool {
 	if a.WebOnly || b.WebOnly {
-		return a.WebOnly == b.WebOnly // neither is listed in the bot
+		return a.WebOnly == b.WebOnly && a.NoZone == b.NoZone // neither is listed in the bot
 	}
 	if a.Mode != b.Mode || len(a.Categories) != len(b.Categories) || len(a.Schedule) != len(b.Schedule) {
 		return false
 	}
 	for i := range a.Categories {
 		x, y := a.Categories[i], b.Categories[i]
+		x, y = x.site(), y.site()
 		x.TierID, y.TierID = "", ""
 		x.Name, y.Name = strings.ToLower(strings.TrimSpace(x.Name)), strings.ToLower(strings.TrimSpace(y.Name))
 		if x != y {
@@ -385,6 +448,13 @@ func (d *Draft) dateCurrency(i int) string {
 
 // dateLabel is how a date is named on a button or in a line: "18.12.2026
 // 18:00".
+//
+// The day and the time of an existing date whose venue has no known zone are
+// in UTC, and the label says so.
 func dateLabel(s DraftSession) string {
-	return DisplayDate(s.Date) + " " + s.Time
+	label := DisplayDate(s.Date) + " " + s.Time
+	if s.SessionID != "" && !s.zoneKnown() {
+		label += " UTC"
+	}
+	return label
 }

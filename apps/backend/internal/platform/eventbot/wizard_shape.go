@@ -11,6 +11,7 @@ package eventbot
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -28,10 +29,18 @@ const (
 // readTickets reads the categories of a date the platform sells, exactly as
 // the site has them, and marks a set the questions cannot say in full. places
 // is what categories sold in turn own together, 0 for any other set.
-func readTickets(ctx context.Context, io EditIO, ws WizSession, eventID uuid.UUID, s openapi.SessionItem, loc *time.Location) (tk DraftTickets, places int, err error) {
+//
+// zoned is false when the zone of the venue is not known: no day of a price or
+// of a category can be read then, so the set is only named (NoZone).
+func readTickets(ctx context.Context, io EditIO, ws WizSession, eventID uuid.UUID, s openapi.SessionItem, loc *time.Location, zoned bool) (tk DraftTickets, places int, err error) {
 	tiers, err := io.TiersWithLinks(ctx, ws.JWT, ws.OrgID, eventID, s.Id)
 	if err != nil || len(tiers) == 0 {
 		return DraftTickets{}, 0, err
+	}
+	for _, t := range tiers {
+		if t.Quantity == nil && t.GaUnitCount != nil && *t.GaUnitCount > 0 {
+			return DraftTickets{}, 0, errPlacesUnread
+		}
 	}
 	sort.SliceStable(tiers, func(i, j int) bool { return tiers[i].SortOrder < tiers[j].SortOrder })
 	rules, err := io.SmartPriceRules(ctx, ws.JWT, ws.OrgID, s.Id)
@@ -50,7 +59,12 @@ func readTickets(ctx context.Context, io EditIO, ws WizSession, eventID uuid.UUI
 		// Sold by a seating plan: the plan owns the places and the
 		// categories, the wizard changes the prices (wizard_seated.go).
 		out := loadSeatedTickets(tiers)
-		out.WebOnly = webOnly
+		out.WebOnly, out.NoZone = webOnly || !zoned, !zoned
+		return out, 0, nil
+	}
+	if !zoned {
+		out := webOnlyTickets(tiers)
+		out.NoZone = true
 		return out, 0, nil
 	}
 	out, fits := ticketsShape(tiers, s.StartAt, loc)
@@ -74,7 +88,70 @@ func readTickets(ctx context.Context, io EditIO, ws WizSession, eventID uuid.UUI
 	if out.Mode == ModeSequence {
 		places = linePlaces(out, tiers)
 	}
+	markSiteState(&out, tiers, s)
 	return out, places, nil
+}
+
+// errPlacesUnread: the server listed the categories without their counters, so
+// how many places are taken is not known.
+var errPlacesUnread = errors.New("eventbot: the place counters of the categories could not be read")
+
+// markSiteState adds what the questions do not ask: the places of each
+// category and how many are taken, which are closed, and a sale period a
+// category has of its own.
+func markSiteState(tk *DraftTickets, tiers []openapi.TicketTierItem, s openapi.SessionItem) {
+	byID := map[string]openapi.TicketTierItem{}
+	anyOpen := false
+	for _, t := range tiers {
+		byID[t.Id.String()] = t
+		anyOpen = anyOpen || tierOpen(t)
+	}
+	for i := range tk.Categories {
+		c := &tk.Categories[i]
+		t := byID[c.TierID]
+		switch {
+		case t.Quantity != nil:
+			c.Quantity = int(*t.Quantity)
+		case t.Capacity != nil:
+			c.Quantity = int(*t.Capacity)
+		}
+		c.Used = int(derefInt32(t.Sold) + derefInt32(t.Held))
+		// In a line only one category is open at a time: the others wait for
+		// their turn or have had it, and a line is closed as a whole.
+		c.Closed = !tierOpen(t) && (tk.Mode != ModeSequence || !anyOpen)
+		if tk.Mode == ModeSequence && i > 0 && tierOpen(t) {
+			tk.Advanced = true
+		}
+		// The period the bot gives a step itself is not one of its own.
+		var from, to *time.Time
+		if from = t.SaleWindowStart; from != nil && i > 0 && tk.Mode == ModeSequence {
+			prev := byID[tk.Categories[i-1].TierID]
+			if tk.Categories[i-1].SellLimit == 0 && prev.SaleWindowEnd != nil && prev.SaleWindowEnd.Equal(*from) {
+				from = nil
+			}
+		}
+		if to = t.SaleWindowEnd; to != nil && (c.SellUntil != "" || to.Equal(s.StartAt) || to.Equal(s.SalesEndAt)) {
+			to = nil
+		}
+		c.SaleFrom, c.SaleTo = instantMark(from), instantMark(to)
+	}
+}
+
+// tierOpen reports a category on sale; an answer without the flag is an open one.
+func tierOpen(t openapi.TicketTierItem) bool { return t.IsOpen == nil || *t.IsOpen }
+
+func derefInt32(n *int32) int32 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+func instantMark(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // ticketsShape reads categories into one of the wizard's three shapes, price
@@ -216,6 +293,18 @@ func (d *Draft) anyWebOnly() bool {
 		}
 	}
 	return false
+}
+
+// lockedKey is the text for prices the bot does not change: web when a date's
+// prices are set up in the web event center, noZone when the only reason is a
+// venue without a known time zone.
+func (d *Draft) lockedKey(web, noZone string) string {
+	for _, i := range d.liveDates() {
+		if tk := d.ticketsOf(i); tk.WebOnly && !tk.NoZone {
+			return web
+		}
+	}
+	return noZone
 }
 
 // liveDates is the draft's dates that still stand on the site or are new, by

@@ -94,6 +94,7 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		case s.Dirty:
 			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, d.dateCurrency(i), tk)}))
 			warns = append(warns, w.closedCategories(loc, d, i)...)
+			warns = append(warns, w.swapNotes(loc, d, i)...)
 		default:
 			lines = append(lines, "• "+t("bot.wz.preview_date_currency", map[string]any{"When": label, "Currency": d.dateCurrency(i)}))
 		}
@@ -135,7 +136,7 @@ func (w *Wizard) closedCategories(loc string, d *Draft, i int) []string {
 	}
 	var closed []string
 	for _, c := range loaded.Tickets.Categories {
-		if c.TierID != "" && !kept[c.TierID] {
+		if c.TierID != "" && !kept[c.TierID] && !c.Closed {
 			closed = append(closed, quoted(loc, c.Name))
 		}
 	}
@@ -150,13 +151,7 @@ func (w *Wizard) closedCategories(loc string, d *Draft, i int) []string {
 	if len(closed) > 1 || len(created) > 1 {
 		key += "_many"
 	}
-	text := w.texts.T(loc, key, data)
-	if len(created) > 0 && now.Mode == ModeParallel {
-		// A closed category keeps its places (it is closed, never deleted),
-		// and a date sold "at once" gets the new categories' places on top.
-		text += " " + w.texts.T(loc, "bot.wz.preview_warn_places", nil)
-	}
-	return []string{text}
+	return []string{w.texts.T(loc, key, data)}
 }
 
 // quoted puts a name in the quotation marks of the language.

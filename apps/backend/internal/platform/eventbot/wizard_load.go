@@ -63,7 +63,11 @@ func (w *Wizard) LoadEventDraft(ctx context.Context, io EditIO, ws WizSession, e
 	}
 	sort.SliceStable(live, func(i, j int) bool { return live[i].StartAt.Before(live[j].StartAt) })
 
-	byVenue, err := w.venuesByID(ctx, ws)
+	ids := make([]string, 0, len(live))
+	for _, s := range live {
+		ids = append(ids, s.VenueId.String())
+	}
+	byVenue, err := w.venuesOf(ctx, ws, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -104,7 +108,8 @@ func (w *Wizard) LoadEventDraft(ctx context.Context, io EditIO, ws WizSession, e
 			d.Sessions = append(d.Sessions, ds)
 			continue
 		}
-		own, places, err := readTickets(ctx, io, ws, eventID, s, zoneOf(v))
+		loc, zoned := zoneOf(v)
+		own, places, err := readTickets(ctx, io, ws, eventID, s, loc, zoned)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -132,7 +137,7 @@ func (w *Wizard) LoadEventDraft(ctx context.Context, io EditIO, ws WizSession, e
 		notes = append(notes, w.texts.T(ws.Locale, "bot.wz.edit_tickets_differ", nil))
 	}
 	if d.anyWebOnly() {
-		notes = append(notes, w.texts.T(ws.Locale, "bot.wz.web_only_note", nil))
+		notes = append(notes, w.texts.T(ws.Locale, "bot.wz."+d.lockedKey("web_only_note", "no_zone_note"), nil))
 	}
 	return d, notes, nil
 }
@@ -168,9 +173,9 @@ func CopyDraft(src *Draft) *Draft {
 	d.Cur = 0
 	d.External = src.External.clone() // a copy keeps who sells the tickets
 	// A copy sells one set of categories on every date: the first date's.
-	d.Tickets = withoutTierIDs(src.Tickets)
-	if src.copyAsksTickets() {
-		d.Tickets = DraftTickets{}
+	d.Tickets = DraftTickets{}
+	if copied, _, ok := copyOfTickets(src.Tickets); ok && !src.copyAsksTickets() {
+		d.Tickets = copied
 	}
 	d.Changed = nil
 	d.Loaded = nil
@@ -184,10 +189,14 @@ func CopyDraft(src *Draft) *Draft {
 }
 
 // copyAsksTickets reports an event whose copy is asked for its tickets anew:
-// the categories of a seating plan belong to the plan, and a set the bot
-// cannot say in full (DraftTickets.WebOnly) would be copied in part.
+// the categories of a seating plan belong to the plan, and a set the bot would
+// copy in part is entered anew (copyOfTickets).
 func (d *Draft) copyAsksTickets() bool {
-	return d.anySeated() || d.Tickets.WebOnly
+	if d.anySeated() {
+		return true
+	}
+	_, _, ok := copyOfTickets(d.Tickets)
+	return hasCategories(d.Tickets) && !ok
 }
 
 func deref(s *string) string {

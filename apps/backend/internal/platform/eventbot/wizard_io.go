@@ -37,7 +37,7 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 		return existingDateBundle(d, idx)
 	}
 	tk := withoutTierIDs(*d.ticketsOf(idx))
-	loc := draftZone(s)
+	loc, zoned := zoneOf(VenueRef{Timezone: s.Timezone})
 	req := bil24compat.ImportSessionRequest{
 		Source:      bil24compat.SourceArena,
 		ExternalRef: externalRef,
@@ -61,7 +61,8 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 	}
 	// Sales end and doors open (migration 0128): offsets from the start,
 	// sent as instants in the venue's zone.
-	if day, err := time.ParseInLocation("2006-01-02 15:04", s.Date+" "+s.Time, loc); err == nil {
+	// Without the zone they stay out and the import takes the start.
+	if day, err := time.ParseInLocation("2006-01-02 15:04", s.Date+" "+s.Time, loc); err == nil && zoned {
 		req.ActionEvent.SellEndTime, req.ActionEvent.DoorsOpenTime = saleTimesOnWire(day, s)
 	}
 	for _, c := range d.Channels {
@@ -84,9 +85,6 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 	req.CategoryList = saleCategories(tk, s.Capacity, loc)
 	return req
 }
-
-// draftZone is the zone of the date's venue, UTC when it is not known.
-func draftZone(s DraftSession) *time.Location { return zoneOf(VenueRef{Timezone: s.Timezone}) }
 
 // existingDateBundle changes the categories, the partner box office or the
 // currency of a date that exists, and nothing else: the bundle names the
@@ -114,8 +112,17 @@ func existingDateBundle(d *Draft, idx int) bil24compat.ImportSessionRequest {
 	case s.seated():
 		req.CategoryList = seatedCategories(tk)
 	default:
-		req.CategoryList = saleCategories(tk, s.Capacity, draftZone(s))
-		if tk.Mode != ModeParallel && d.sameHead(s.SessionID, tk) {
+		loc, _ := zoneOf(VenueRef{Timezone: s.Timezone}) // known: a date without a zone is not Dirty
+		req.CategoryList = saleCategories(tk, s.Capacity, loc)
+		sw, closes := d.placeSwapOf(idx)
+		switch {
+		case closes && sw.Places != nil:
+			for i := range req.CategoryList {
+				req.CategoryList[i].Availability = i32(sw.Places[i])
+			}
+		case closes:
+			req.CategoryList[0].Availability = i32(sw.Head)
+		case tk.Mode != ModeParallel && d.sameHead(s.SessionID, tk):
 			// The person is not asked for the places of the date: they stay.
 			req.CategoryList[0].Availability = 0
 		}
@@ -364,6 +371,11 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 	for i := range d.Sessions {
 		if d.Saved.Sessions[i].Done || !plan[i] {
 			continue
+		}
+		if why := w.refusal(ws.Locale, d, i); why != "" {
+			d.Saved.LastReason = why
+			d.refreshChanged()
+			return SaveOutcome{FailedIdx: i, Reason: why}
 		}
 		ref := fmt.Sprintf("tg:%s:%s:%d", ws.OrgID.String(), draftID, i+1)
 		req := BuildBundle(d, i, d.Saved.ActionID, posterURL, ref)

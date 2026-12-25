@@ -118,6 +118,8 @@ func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int,
 		copyKey := "bot.wz.copy_intro"
 		if d.copyAsksTickets() {
 			copyKey, notes = "bot.wz.copy_intro_no_tickets", nil
+		} else if _, skipped, ok := copyOfTickets(d.Tickets); ok && len(skipped) > 0 {
+			notes = append(notes, b.wizard.skippedNote(loc, skipped))
 		}
 		d = CopyDraft(d)
 		// The remembered channels belong to the Telegram account, not to this

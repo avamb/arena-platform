@@ -77,11 +77,11 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 		need[i] = s.SessionID != "" && !s.Gone && (p || currency)
 		needed = needed || need[i]
 	}
-	if !existing || (scope == freshPlan && !needed) {
+	if !existing || (scope == freshPlan && !needed && d.Loaded != nil) {
 		return freshFound{}, nil
 	}
 	forgive := func(err error) (freshFound, error) {
-		if needed {
+		if needed || d.Loaded == nil {
 			return freshFound{}, err
 		}
 		return freshFound{}, nil
@@ -93,6 +93,30 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 	byID := map[string]openapi.SessionItem{}
 	for _, s := range sessions {
 		byID[s.Id.String()] = s
+	}
+	loaded := d.Loaded
+	if loaded == nil {
+		// A draft stored without the event it started from: what the site has
+		// now takes its place, so everything the person entered is a change.
+		ev, err := io.GetEvent(ctx, ws.JWT, eventID)
+		if err != nil {
+			return freshFound{}, err
+		}
+		loaded = &DraftLoaded{Event: draftEventOf(ev), Currency: d.Currency}
+		for _, ds := range d.Sessions {
+			if s, ok := byID[ds.SessionID]; ok && string(s.Status) != "cancelled" {
+				loaded.Currency = s.Currency
+				break
+			}
+		}
+		if d.Currency != loaded.Currency {
+			currency = true
+			for i, ds := range d.Sessions {
+				if ds.SessionID != "" && !ds.Gone {
+					need[i], needed = true, true
+				}
+			}
+		}
 	}
 	// Everything is read before anything is changed.
 	var venues map[string]VenueRef
@@ -107,9 +131,9 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 			continue
 		}
 		v := VenueRef{ID: ds.VenueID, Name: ds.VenueName, CityID: ds.CityID, Timezone: ds.Timezone, CountryISO2: ds.CountryISO2}
-		if s.VenueId.String() != ds.VenueID {
+		if s.VenueId.String() != ds.VenueID || !ds.zoneKnown() {
 			if venues == nil {
-				if venues, err = w.venuesByID(ctx, ws); err != nil {
+				if venues, err = w.venuesOf(ctx, ws, venueIDs(sessions)); err != nil {
 					return forgive(err)
 				}
 			}
@@ -119,7 +143,8 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 		if need[i] || scope == freshAll {
 			tk := DraftTickets{Mode: d.ticketsOf(i).Mode}
 			if at.date.External == nil {
-				read, places, err := readTickets(ctx, io, ws, eventID, s, zoneOf(v))
+				loc, zoned := zoneOf(v)
+				read, places, err := readTickets(ctx, io, ws, eventID, s, loc, zoned)
 				if err != nil {
 					if need[i] {
 						return freshFound{}, err
@@ -140,6 +165,7 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 	}
 
 	var found freshFound
+	d.Loaded = loaded
 	for i, at := range site {
 		if at == nil {
 			continue
@@ -153,14 +179,12 @@ func (w *Wizard) refreshDates(ctx context.Context, io EditIO, ws WizSession, d *
 		// The event's currency is its first date's, as when it was opened.
 		if s := d.Sessions[d.firstLive()]; s.SessionID != "" && s.SaleCurrency != "" {
 			d.Currency = s.SaleCurrency
-			if d.Loaded != nil {
-				d.Loaded.Currency = s.SaleCurrency
-			}
+			d.Loaded.Currency = s.SaleCurrency
 		}
 	case d.anyWebOnly():
 		// A new currency goes with every price of the event.
 		d.Currency = d.Loaded.Currency
-		found.news = append(found.news, w.texts.T(ws.Locale, "bot.wz.fresh_currency_web", nil))
+		found.news = append(found.news, w.texts.T(ws.Locale, "bot.wz."+d.lockedKey("fresh_currency_web", "no_zone_currency"), nil))
 	}
 	if len(d.Sessions) > 0 {
 		d.Tickets = cloneTickets(*d.ticketsOf(d.firstLive()))
@@ -174,40 +198,59 @@ func (d *Draft) currencyChanged() bool {
 	return d.Mode == ModeEdit && d.Loaded != nil && d.fieldChanged("currency")
 }
 
-// venuesByID is every venue the organization may use.
-func (w *Wizard) venuesByID(ctx context.Context, ws WizSession) (map[string]VenueRef, error) {
-	venues, err := w.refs.Venues(ctx, ws.JWT, ws.OrgID)
-	if err != nil {
-		return nil, err
+func venueIDs(sessions []openapi.SessionItem) []string {
+	out := make([]string, 0, len(sessions))
+	for _, s := range sessions {
+		out = append(out, s.VenueId.String())
 	}
-	// An event may sit at a venue another organization owns and the platform
-	// verified: its name and zone come from the shared list.
-	venues = append(venues, w.sharedVenues(ctx, ws, "", "")...)
-	out := make(map[string]VenueRef, len(venues))
-	for _, v := range venues {
-		out[v.ID] = v
-	}
-	return out, nil
+	return out
 }
 
-func zoneOf(v VenueRef) *time.Location {
+// zoneOf is the zone of a venue. It reports false when the zone is not known;
+// UTC then only stands in for it on a screen that says so (dateLabel), and
+// nothing worked out from it is sent.
+func zoneOf(v VenueRef) (*time.Location, bool) {
 	if v.Timezone != "" {
 		if l, err := time.LoadLocation(v.Timezone); err == nil {
-			return l
+			return l, true
 		}
 	}
-	return time.UTC
+	return time.UTC, false
+}
+
+// zoneKnown reports whether the date's venue has a known time zone.
+func (s DraftSession) zoneKnown() bool {
+	_, ok := zoneOf(VenueRef{Timezone: s.Timezone})
+	return ok
+}
+
+// workZonesKnown reports whether every date the ticket questions are for has a
+// venue with a known zone, so a calendar day means an instant there.
+func (d *Draft) workZonesKnown() bool {
+	if d.Scratch.Work != nil && !d.Scratch.WorkAll {
+		if i := d.Scratch.WorkFor - 1; i >= 0 && i < len(d.Sessions) {
+			return d.Sessions[i].zoneKnown()
+		}
+	}
+	for _, i := range d.liveDates() {
+		if !d.Sessions[i].zoneKnown() {
+			return false
+		}
+	}
+	return true
 }
 
 // siteDateOf reads a session of the site into the draft's form, its
 // categories aside.
 func siteDateOf(s openapi.SessionItem, v VenueRef) DraftSession {
-	start := s.StartAt.In(zoneOf(v))
+	loc, _ := zoneOf(v)
+	start := s.StartAt.In(loc)
 	ds := DraftSession{
 		SessionID:    s.Id.String(),
 		Date:         start.Format(isoLayout),
 		Time:         start.Format("15:04"), // allow:timeformat: wall-clock time of the draft
-		VenueID:      v.ID,
+		StartsAt:     instantMark(&s.StartAt),
+		VenueID:      s.VenueId.String(),
 		VenueName:    v.Name,
 		CityID:       v.CityID,
 		Timezone:     v.Timezone,
@@ -253,7 +296,8 @@ func (w *Wizard) adoptDate(loc string, d *Draft, i int, at siteDate, planned boo
 	}
 	n := at.date
 	s.Date, s.Time, s.SalesEndMin, s.DoorsMin, s.SaleCurrency = n.Date, n.Time, n.SalesEndMin, n.DoorsMin, n.SaleCurrency
-	if s.VenueID != n.VenueID {
+	s.StartsAt = n.StartsAt
+	if s.VenueID != n.VenueID || s.Timezone != n.Timezone {
 		s.VenueID, s.VenueName, s.CityID, s.Timezone, s.CountryISO2 = n.VenueID, n.VenueName, n.CityID, n.Timezone, n.CountryISO2
 		s.CityName, s.CountryID, s.CountryName = "", "", ""
 	}
@@ -281,9 +325,6 @@ func (w *Wizard) adoptTickets(loc string, d *Draft, i int, at siteDate) (line st
 
 	var before DraftLoadedDate
 	known := false
-	if d.Loaded == nil {
-		d.Loaded = &DraftLoaded{Event: d.Event, Currency: d.Currency}
-	}
 	if d.Loaded.Dates == nil {
 		d.Loaded.Dates = map[string]DraftLoadedDate{}
 	}
@@ -295,7 +336,8 @@ func (w *Wizard) adoptTickets(loc string, d *Draft, i int, at siteDate) (line st
 		s.Dirty, s.Clash = false, false
 	}
 	switch {
-	case !s.Dirty:
+	case !s.Dirty || d.savedDone(i):
+		// Not changed here, or written by this draft already.
 		takeSite()
 		return "", false
 	case sellerChanged || planChanged:
@@ -303,6 +345,9 @@ func (w *Wizard) adoptTickets(loc string, d *Draft, i int, at siteDate) (line st
 		return t("bot.wz.fresh_dropped", map[string]any{"When": dateLabel(*s)}), false
 	case fresh.WebOnly:
 		takeSite()
+		if fresh.NoZone {
+			return t("bot.wz.fresh_no_zone", map[string]any{"When": dateLabel(*s)}), false
+		}
 		return t("bot.wz.fresh_web", map[string]any{"When": dateLabel(*s)}), false
 	}
 	if s.External == nil {
@@ -334,9 +379,19 @@ func (w *Wizard) adoptTickets(loc string, d *Draft, i int, at siteDate) (line st
 func (w *Wizard) dateWords(loc string, was, now DraftSession) (string, string) {
 	t := func(key string, data map[string]any) string { return w.texts.T(loc, key, data) }
 	a, b := []string{dateLabel(was)}, []string{dateLabel(now)}
+	if was.sameStart(now) {
+		a = []string{dateLabel(now)} // only the zone it is shown in differs
+	}
 	add := func(x, y string) { a, b = append(a, x), append(b, y) }
-	if was.VenueID != now.VenueID {
-		add(Esc(was.VenueName), Esc(now.VenueName))
+	// A draft may hold no venue id for a date whose venue it could not read.
+	if was.VenueID != "" && was.VenueID != now.VenueID {
+		name := func(s DraftSession) string {
+			if s.VenueName == "" {
+				return t("bot.wz.venue_unknown", nil)
+			}
+			return Esc(s.VenueName)
+		}
+		add(name(was), name(now))
 	}
 	if was.SalesEndMin != now.SalesEndMin {
 		label := t("bot.wz.ack_sales_end", nil) + ": "
@@ -353,6 +408,16 @@ func (w *Wizard) dateWords(loc string, was, now DraftSession) (string, string) {
 		add(label+doors(was), label+doors(now))
 	}
 	return strings.Join(a, " · "), strings.Join(b, " · ")
+}
+
+// sameStart reports that a date starts at the same moment in both. A date
+// stored before the moment was kept is compared by its day and time, which say
+// nothing when the zone they were read in is not known.
+func (s DraftSession) sameStart(now DraftSession) bool {
+	if s.StartsAt != "" {
+		return s.StartsAt == now.StartsAt
+	}
+	return !s.zoneKnown() || !now.zoneKnown()
 }
 
 // clashLines names the dates whose categories the person changed while the
@@ -401,7 +466,8 @@ func sameSiteTickets(a, b DraftTickets) bool {
 			return false
 		}
 		if !sameName(x.Name, y.Name) || x.PriceMinor != y.PriceMinor || x.SellUntil != y.SellUntil ||
-			x.SellLimit != y.SellLimit || x.Addon != y.Addon || x.Goods != y.Goods {
+			x.SellLimit != y.SellLimit || x.Addon != y.Addon || x.Goods != y.Goods ||
+			x.Closed != y.Closed || x.SaleFrom != y.SaleFrom || x.SaleTo != y.SaleTo {
 			return false
 		}
 		if a.Mode == ModeParallel && x.Places != y.Places {

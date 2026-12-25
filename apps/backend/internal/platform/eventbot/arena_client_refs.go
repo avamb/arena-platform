@@ -67,6 +67,17 @@ func (c *ArenaClient) Venues(ctx context.Context, jwt string, orgID uuid.UUID) (
 	return items, nil
 }
 
+// VenueByID reads one venue, an archived one too.
+func (c *ArenaClient) VenueByID(ctx context.Context, jwt, id string) (VenueRef, error) {
+	var out struct {
+		Venue openapi.VenueItem `json:"venue"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/venues/"+url.PathEscape(id), jwt, nil, &out); err != nil {
+		return VenueRef{}, err
+	}
+	return venueRefFrom(out.Venue), nil
+}
+
 func venueRefFrom(v openapi.VenueItem) VenueRef {
 	r := VenueRef{ID: v.Id.String(), Name: v.Name}
 	if v.CityId != nil {

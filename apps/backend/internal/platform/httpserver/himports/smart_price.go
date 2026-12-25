@@ -727,6 +727,9 @@ func (h *Handler) smartImportOnce(ctx context.Context, orgID, sessionID uuid.UUI
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
+	if err := lockEventThenSession(ctx, tx, sessionID, uuid.Nil); err != nil {
+		return nil, err
+	}
 	if err := q.LockSmartSession(ctx, sessionID); err != nil {
 		return nil, err
 	}

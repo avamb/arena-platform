@@ -275,12 +275,15 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		prev := d.Sessions[d.Cur-1]
 		ptk := d.ticketsOf(d.Cur - 1)
 		rows := [][]Button{}
-		if !prev.seated() && !ptk.WebOnly {
+		again := ""
+		if _, _, ok := copyOfTickets(*ptk); prev.seated() || !ok {
+			again = "\n\n" + t("bot.wz.s_tickets_no_copy", nil)
+		} else {
 			rows = append(rows, []Button{{Label: t("bot.wz.s_tickets_same_btn", map[string]any{"Prev": dateLabel(prev)}), Data: "st:same"}})
 		}
 		rows = append(rows, []Button{btn("bot.wz.s_tickets_own_btn", "st:own")})
 		return Screen{Text: header(2, "bot.wz.title_when") + t("bot.wz.ask_s_tickets", map[string]any{
-			"N": d.Cur + 1, "Prev": dateLabel(prev), "List": w.ticketsText(loc, d.currencyOrGuess(), ptk)}),
+			"N": d.Cur + 1, "Prev": dateLabel(prev), "List": w.ticketsText(loc, d.currencyOrGuess(), ptk)}) + again,
 			Buttons: nav(rows...)}, nil
 
 	case stSConfirm:
@@ -310,7 +313,7 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			allNote = t("bot.wz.t_date_seated_note", nil)
 		}
 		if d.anyWebOnly() {
-			allNote = t("bot.wz.t_date_web_note", nil)
+			allNote = t("bot.wz."+d.lockedKey("t_date_web_note", "t_date_no_zone_note"), nil)
 		}
 		return Screen{Text: clipMessage(header(3, "bot.wz.title_tickets")+now+"\n\n"+t("bot.wz.ask_t_date", nil)+"\n"+allNote, maxMessageRunes), Buttons: nav(rows...)}, nil
 
@@ -620,6 +623,9 @@ func (w *Wizard) ticketsText(loc, cur string, tk *DraftTickets) string {
 	if len(tk.Categories) == 0 {
 		// A date read back with no category yet sells nothing.
 		return t("bot.wz.summary_no_categories", nil)
+	}
+	if tk.NoZone {
+		return t("bot.wz.summary_no_zone", nil)
 	}
 	if tk.WebOnly {
 		return t("bot.wz.summary_web_only", nil)
