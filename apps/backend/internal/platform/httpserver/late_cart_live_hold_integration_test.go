@@ -67,6 +67,9 @@ type lcGoods struct {
 	Stock int // on the shelf
 	Held  int // reserved and not released by the stock journal
 	Sold  int // sale moves
+	// The stock journal of the order, in pieces. A closed order must have
+	// released exactly what it reserved, a paid one keeps its last reserve.
+	Reserved, Released int
 }
 
 func (c *lcCart) goods(t *testing.T) lcGoods {
@@ -76,31 +79,38 @@ func (c *lcCart) goods(t *testing.T) lcGoods {
 		(SELECT COALESCE(sum(i.qty), 0) FROM shop_order_items i JOIN shop_orders h ON h.id = i.order_id
 		  WHERE i.variant_id = v.id AND (h.status = 'pending_payment'
 		     OR (h.status = 'manual_review' AND h.review_reason = 'payment_unconfirmed'))),
-		(SELECT count(*) FROM shop_stock_moves WHERE order_id = o.id AND reason = 'sale')
+		(SELECT count(*) FROM shop_stock_moves WHERE order_id = o.id AND reason = 'sale'),
+		(SELECT COALESCE(-sum(delta), 0) FROM shop_stock_moves WHERE order_id = o.id AND reason = 'reserve'),
+		(SELECT COALESCE(sum(delta), 0) FROM shop_stock_moves WHERE order_id = o.id AND reason = 'release')
 		FROM shop_orders o, shop_variants v WHERE o.checkout_session_id = $1 AND v.id = $2`, c.cs, c.variant).
-		Scan(&s.Order, &s.Stock, &s.Held, &s.Sold); err != nil {
+		Scan(&s.Order, &s.Stock, &s.Held, &s.Sold, &s.Reserved, &s.Released); err != nil {
 		t.Fatalf("read the goods: %v", err)
 	}
 	return s
 }
 
 func TestLateCart_LiveHoldIsPaidOnce(t *testing.T) {
-	for name, prepare := range map[string]func(*testing.T, *lcCart){
-		"the order expired first": func(t *testing.T, c *lcCart) {
+	for _, tc := range []struct {
+		name               string
+		prepare            func(*testing.T, *lcCart)
+		reserved, released int
+	}{
+		{"the order expired first", func(t *testing.T, c *lcCart) {
 			lsExec(t, c.allpayFixture, `UPDATE orders SET status = 'expired' WHERE checkout_session_id = $1`, c.cs)
-		},
-		"after recover": func(t *testing.T, c *lcCart) { c.recovered(t) },
+		}, 1, 0},
+		// Given back with the first hold and reserved again for the payment.
+		{"after recover", func(t *testing.T, c *lcCart) { c.recovered(t) }, 2, 1},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			c := newLiveCart(t)
-			prepare(t, c)
+			tc.prepare(t, c)
 			c.paid(t)
 			s := lsRead(t, c.allpayFixture, c.cs)
 			lsWantPaid(t, s, 2)
 			if s.Outcome != "reacquired" || s.PlacesSold != 2 {
 				t.Errorf("%+v; want a reacquired late payment of 2 places", s)
 			}
-			if g := c.goods(t); g != (lcGoods{Order: "paid", Stock: 3, Sold: 1}) {
+			if g := c.goods(t); g != (lcGoods{Order: "paid", Stock: 3, Sold: 1, Reserved: tc.reserved, Released: tc.released}) {
 				t.Errorf("goods = %+v; want one paid sale of one piece", g)
 			}
 		})
@@ -142,8 +152,8 @@ func TestLateCart_RefusedOnALiveHoldIsRefundedOnce(t *testing.T) {
 			if s.PlacesHeld != tc.held || s.PlacesSold != 0 {
 				t.Errorf("places held = %d, sold = %d; want %d and 0", s.PlacesHeld, s.PlacesSold, tc.held)
 			}
-			if g := c.goods(t); g != (lcGoods{Order: "cancelled", Stock: 4}) {
-				t.Errorf("goods = %+v; want a cancelled order that holds nothing", g)
+			if g := c.goods(t); g != (lcGoods{Order: "cancelled", Stock: 4, Reserved: 1, Released: 1}) {
+				t.Errorf("goods = %+v; want a cancelled order that holds nothing, released once", g)
 			}
 		})
 	}

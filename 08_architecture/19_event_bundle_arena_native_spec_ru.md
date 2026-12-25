@@ -110,6 +110,10 @@ snake_case-гардрейла):
    409 `import.category_bound_elsewhere`); иначе поиск тарифа этого сеанса по
    `lower(btrim(name))`; не найден → создаётся. Тарифы сеанса, отсутствующие в пакете, не
    трогаются, предупреждение `import.tier_not_in_payload` с их ID.
+   Каждая запись пакета — отдельная категория: повтор названия без ID → 422
+   `import.duplicate_category` на второй записи (регистр и пробелы по краям не учитываются;
+   исключение — разные `planCategoryIndex`). Две записи с одним ID — одна категория со значениями
+   последней записи и предупреждением `import.category_repeated`.
 6. Далее — общий путь существующего `executeImport`: `upsertTiers`, `syncInventoryLedger`
    (вместимость GA = сумма `availability`), `applyPublish` при `publish:true`.
 7. `session_external_refs` пишется в той же транзакции, что и создание сеанса.
@@ -201,8 +205,15 @@ CREATE UNIQUE INDEX session_external_refs_session_uq ON session_external_refs (s
   `bil24wire.Dispatcher` → вебхук `event.created` подписчику `bil24_wp` канала → сайт запускает
   синк → `GET_ALL_ACTIONS` отдаёт `actionId/actionEventId/venueId/categoryPriceId` из `compat_ids`,
   `day/time` в `venue.timezone`, `bigPosterUrl` = `/v1/media-files/{poster_media_id}`.
-- `publish:false` → черновик, в `GET_ALL_ACTIONS` не виден; сайт публикует повторным пакетом с
-  `publish:true`.
+- `publish:false` или поля нет, мероприятие новое или черновик → черновик, в `GET_ALL_ACTIONS` не
+  виден; сайт публикует повторным пакетом с `publish:true`.
+- Мероприятие уже опубликовано, пакет создаёт в нём новый сеанс:
+  - поля `publish` нет (или `null`), цены есть → сеанс `scheduled`, он сразу в продаже;
+  - `publish:true` → то же;
+  - `publish:false` → сеанс остаётся черновиком, в ответе предупреждение
+    `import.session_left_draft`.
+- Сеанс, который уже был черновиком в опубликованном мероприятии, остаётся черновиком без
+  `publish:true`, с тем же предупреждением. Пробный прогон (`dry_run=true`) отвечает так же.
 - Покупка билетов на такое мероприятие идёт через шлюз как на любое другое; `order.paid` в MACS
   несёт `actionEvent.id = compat_ids.action_event_id` (≥ 1e9) — MACS создаёт своё событие сам.
 

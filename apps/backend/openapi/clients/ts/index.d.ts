@@ -41934,7 +41934,15 @@ export interface components {
              */
             categoryPriceId: number;
             /**
-             * @description Tier display name.
+             * @description Tier display name. For source=arena an entry without arenaTierId
+             *     and categoryPriceId may not repeat the name of another entry
+             *     (case and outer spaces do not count): 422
+             *     import.duplicate_category on the second one. Entries with
+             *     different planCategoryIndex values are the exception. Two entries
+             *     with one id stay one category, with the values of the last entry,
+             *     and the answer carries the warning import.category_repeated. An
+             *     entry without a name gets "Category" and a number that no other
+             *     entry has.
              * @example Parter
              */
             categoryPriceName?: string;
@@ -42083,8 +42091,17 @@ export interface components {
             svg?: string;
             /**
              * @description When true, the imported event and session are pushed through the
-             *     standard publish gate. A gate rejection is reported as a warning and
-             *     never fails the import.
+             *     standard publish gate: every session of the event needs a price or
+             *     a partner box office that sells it. The other draft sessions of
+             *     the event then go on sale with it. A gate rejection is reported as
+             *     a warning (import.publish_skipped) and never fails the import.
+             *     When false or absent, the import asks for no publication: a new
+             *     event and its sessions stay drafts. The two differ for a session
+             *     created in an event that is already published: without the field
+             *     it goes on sale with the event (`scheduled`), with false it is a
+             *     draft. A session that is already a draft there stays a draft
+             *     unless publish is true. A session left a draft in a published
+             *     event is reported by the warning import.session_left_draft.
              */
             publish?: boolean;
             /**
@@ -101311,7 +101328,9 @@ export interface operations {
              *     `externalRef`), `import.external_ref_invalid` (empty after trim
              *     or over 200 characters), `import.arena_id_out_of_range`
              *     (source=arena, a supplied `*Id` is below 1e9),
-             *     `import.end_time_invalid`, `import.invalid_sell_start_time` or
+             *     `import.end_time_invalid`, `import.invalid_sell_start_time`,
+             *     `import.duplicate_category` (source=arena, two entries of
+             *     `categoryList` with one name and no id) or
              *     `import.venue_name_required` (source=arena, neither `venueId` nor
              *     `venueName` present and no matched session to inherit a venue
              *     from); for a seated source=arena bundle also

@@ -2,6 +2,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useI18n } from "@/lib/i18n";
 import { useEmbedded, useSeatsTab } from "@/lib/seatManager/embed";
 import { SeatManager } from "@/components/seatManager/SeatManager";
+import { WizardSavedNotes } from "@/components/WizardSavedNotes";
 import { ExternalLine } from "@/components/ExternalSaleFields";
 import { useIsExternalSession } from "@/lib/useExternalSession";
 import { useOrg } from "@/screens/OrgLayout";
@@ -61,6 +62,7 @@ export function SessionSeatsScreen() {
             </Link>
           </p>
           <h1 id="seats-title">{t("seats.title")}</h1>
+          <WizardSavedNotes key={`${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />
         </>
       )}
       <SeatManager

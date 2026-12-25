@@ -19,6 +19,7 @@ import (
 	catalogdomain "github.com/abhteam/arena_new/apps/backend/internal/domain/catalog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventpublish"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventslug"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventtext"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
@@ -1241,15 +1242,15 @@ func (h *Handler) HandleUpdateEventStatus(w http.ResponseWriter, r *http.Request
 	// least one ticket tier. Half-finished events stay resumable in draft.
 	var publishSessions []uuid.UUID
 	if req.Status == "published" && h.sessionQueries != nil && h.tierQueries != nil {
-		sessions, sErr := h.sessionQueries.ListSessionsByEvent(ctx, eventID)
-		if sErr != nil {
-			h.logger.Error("event: publish gate list sessions failed", slog.String("error", sErr.Error()))
+		gate, gErr := eventpublish.Inspect(ctx, h.sessionQueries, eventID)
+		if gErr != nil {
+			h.logger.Error("event: publish gate failed", slog.String("error", gErr.Error()))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 				"event.publish_gate_failed", "failed to inspect sessions for publish gate", r,
 			))
 			return
 		}
-		if len(sessions) == 0 {
+		if gate.Sessions == 0 {
 			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 				"event.publish_requires_session",
 				"cannot publish an event that has no session",
@@ -1259,24 +1260,10 @@ func (h *Handler) HandleUpdateEventStatus(w http.ResponseWriter, r *http.Request
 			return
 		}
 		var untieredSessionIDs []string
-		for _, sess := range sessions {
-			tiers, tErr := h.tierQueries.ListTicketTiersBySession(ctx, sess.ID)
-			if tErr != nil {
-				h.logger.Error("event: publish gate list tiers failed", slog.String("error", tErr.Error()))
-				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-					"event.publish_gate_failed", "failed to inspect tiers for publish gate", r,
-				))
-				return
-			}
-			// A partner sells an external session: it owns no categories by
-			// design, so the gate must not ask for one (spec 63 §14.4).
-			if len(tiers) == 0 && sess.SalesMode != gen.SessionSalesModeExternal {
-				untieredSessionIDs = append(untieredSessionIDs, sess.ID.String())
-			}
-			if sess.Status == "draft" {
-				publishSessions = append(publishSessions, sess.ID)
-			}
+		for _, id := range gate.Unpriced {
+			untieredSessionIDs = append(untieredSessionIDs, id.String())
 		}
+		publishSessions = gate.Drafts
 		if len(untieredSessionIDs) > 0 {
 			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 				"event.publish_requires_priced_tier",
