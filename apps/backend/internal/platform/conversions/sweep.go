@@ -14,6 +14,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat/money"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // EventOrderPaid is the outbox event the leg reacts to.
@@ -334,15 +335,9 @@ type PGScheduler struct{ pool *pgxpool.Pool }
 // NewPGScheduler wraps a pool.
 func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler { return &PGScheduler{pool: pool} }
 
-// ScheduleNext inserts a pending job due at at.
+// ScheduleNext inserts a pending job due at at unless one is already pending.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)`, JobType, at)
-	if err != nil {
-		return fmt.Errorf("conversions: schedule next sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // HandlerOptions configures NewHandler.
@@ -363,14 +358,15 @@ func NewHandler(o HandlerOptions) func(ctx context.Context, payload []byte) erro
 		o.Interval = DefaultInterval
 	}
 	return func(ctx context.Context, _ []byte) error {
-		n, err := RunOnce(ctx, o.Store, o.Senders, o.Logger, time.Now())
-		if err != nil {
-			return err
-		}
+		// Before the work: a run that fails every retry must not end the chain.
 		if o.Scheduler != nil {
 			if err := o.Scheduler.ScheduleNext(ctx, time.Now().Add(o.Interval)); err != nil {
 				return err
 			}
+		}
+		n, err := RunOnce(ctx, o.Store, o.Senders, o.Logger, time.Now())
+		if err != nil {
+			return err
 		}
 		if n > 0 {
 			o.Logger.Info("conversions sweep complete", "handled", n)
@@ -381,13 +377,5 @@ func NewHandler(o HandlerOptions) func(ctx context.Context, payload []byte) erro
 
 // ScheduleInitialJob seeds the first sweep unless one is already queued.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	var cnt int64
-	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND status IN ('pending', 'claimed')`, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("conversions: check initial sweep job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	return NewPGScheduler(pool).ScheduleNext(ctx, time.Now())
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }

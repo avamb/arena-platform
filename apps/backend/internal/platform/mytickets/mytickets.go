@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesubscribe"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobTypeLinkEmail is the worker job that mints the token and mails the link
@@ -201,7 +202,7 @@ func (s *Service) RequestLink(ctx context.Context, in LinkInput) error {
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-			VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeLinkEmail, body); err != nil {
+			VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeLinkEmail, body, worker.LetterMaxAttempts); err != nil {
 			return err
 		}
 	}

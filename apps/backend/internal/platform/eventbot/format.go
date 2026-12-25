@@ -56,11 +56,26 @@ func formatMinor(minor int64, exp int, currency, locale string) string {
 	return out + " " + strings.ToUpper(strings.TrimSpace(currency))
 }
 
+// venueZone is the zone a venue's times are read and written in. ok is false
+// when the zone is unknown: a time may then be SHOWN in UTC, with "UTC" beside
+// it, and is never written.
+func venueZone(tz string) (loc *time.Location, ok bool) {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return time.UTC, false
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.UTC, false
+	}
+	return loc, true
+}
+
 // FormatWhen renders a session start in the venue's zone: "15.10.2026 20:00".
 // An unknown or empty zone falls back to UTC and says so.
 func FormatWhen(t time.Time, tz string) string {
-	loc, err := time.LoadLocation(strings.TrimSpace(tz))
-	if tz == "" || err != nil {
+	loc, ok := venueZone(tz)
+	if !ok {
 		// allow:timeformat: human-readable date for an organizer's chat message, not a wire timestamp
 		return t.UTC().Format("02.01.2006 15:04") + " UTC"
 	}

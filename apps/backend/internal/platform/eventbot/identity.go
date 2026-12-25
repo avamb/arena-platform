@@ -82,6 +82,9 @@ func (b *Bot) resolveIdentity(ctx context.Context, telegramUserID int64) (*Ident
 		return nil, "", err
 	}
 	if link.RevokedAt != nil {
+		// Nobody is left to continue a started invitation operation, and it holds
+		// the guests' addresses (invite_run.go).
+		b.dropInviteRun(ctx, telegramUserID)
 		return nil, "", ErrNotLinked
 	}
 	jwt, err := b.minter.Mint(link.UserID)

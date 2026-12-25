@@ -5,7 +5,10 @@
 // The letter row is written BEFORE the relay sees the message (its id goes
 // into the X-Mailin-custom header, which Brevo echoes on every webhook
 // event), marked sent with the relay's message id once accepted, and deleted
-// when the send returns an error and the letter is still unconfirmed.
+// when the send returns an error and the letter is still unconfirmed. The one
+// exception is an unknown outcome (email.OutcomeUnknownError: the relay has the
+// whole message and never answered): the record stays, and neither this job nor
+// a later run of it sends the letter again.
 // Ticket delivery requires the record before handoff.
 package delivery
 
@@ -24,6 +27,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/pdf"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery/templates"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // letterRecordTimeout bounds each bookkeeping statement around a send.
@@ -61,6 +65,26 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 			Filename: a.Filename, Bytes: len(a.Data), SHA256: emailstatus.FileDigest(a.Data),
 		})
 	}
+	if db != nil && len(jobIDs) == 0 {
+		// A job that runs again after its worker died must not repeat a letter
+		// the relay already has. Ticket letters are found through their
+		// delivery jobs instead (settleRecordedLetter).
+		jobID := worker.JobIDFromContext(ctx)
+		if attempt, _, ok := worker.AttemptFromContext(ctx); ok && jobID != "" {
+			earlier, err := emailstatus.EarlierHandoff(ctx, db, jobID, attempt)
+			if err != nil {
+				return err
+			}
+			switch earlier {
+			case emailstatus.HandoffAccepted:
+				logger.Info("delivery: an earlier run of this job already sent the letter", slog.String("kind", l.Kind))
+				return nil
+			case emailstatus.HandoffUnconfirmed:
+				return errStoppedWaiting()
+			}
+			l.ID = emailstatus.JobLetterID(jobID, attempt)
+		}
+	}
 	var letterID uuid.UUID
 	if len(jobIDs) > 0 && (db == nil || l.OrgID == uuid.Nil || l.Recipient == "") {
 		return errors.New("delivery: missing context for ticket letter record")
@@ -83,9 +107,19 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 
 	var receipt email.Receipt
 	var err error
-	if len(jobIDs) == 0 {
+	switch {
+	case letterID == uuid.Nil:
 		receipt, err = email.SendWithReceipt(ctx, sender, msg)
-	} else {
+	case len(jobIDs) == 0:
+		receipt, err = email.SendWithReceiptBeforeHandoff(ctx, sender, msg, func() error {
+			hctx, cancel := context.WithTimeout(ctx, letterRecordTimeout)
+			defer cancel()
+			if err := emailstatus.MarkHandedOver(hctx, db, letterID); err != nil {
+				logger.Warn("delivery: could not record the hand-over", slog.String("kind", l.Kind), slog.String("error", err.Error()))
+			}
+			return nil
+		})
+	default:
 		receipt, err = email.SendWithReceiptBeforeHandoff(ctx, sender, msg, func() error {
 			hctx, cancel := context.WithTimeout(ctx, letterRecordTimeout)
 			defer cancel()
@@ -97,13 +131,13 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 			if tag.RowsAffected() != int64(len(jobIDs)) {
 				return fmt.Errorf("delivery: linked %d of %d jobs to letter %s", tag.RowsAffected(), len(jobIDs), letterID)
 			}
-			return nil
+			return emailstatus.MarkHandedOver(hctx, db, letterID)
 		})
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), letterRecordTimeout)
 	defer cancel()
 	if err != nil {
-		if letterID != uuid.Nil {
+		if letterID != uuid.Nil && !email.IsOutcomeUnknown(err) {
 			if aerr := emailstatus.Abandon(rctx, db, letterID); aerr != nil {
 				logger.Warn("delivery: could not drop the unsent letter", slog.String("error", aerr.Error()))
 			}
@@ -125,6 +159,24 @@ func sendRecorded(ctx context.Context, sender email.Sender, db emailstatus.DB, l
 		}
 	}
 	return nil
+}
+
+// errStoppedWaiting is the outcome of a letter whose worker stopped between the
+// hand-over and the relay's answer: unknown, so it is not sent again.
+func errStoppedWaiting() error {
+	return &email.OutcomeUnknownError{Err: errors.New("the worker stopped while waiting for the answer")}
+}
+
+// fanOutError is what a job that mails several people returns when nobody got
+// the letter. An address whose letter may be out decides for the whole job: a
+// retry would mail it again.
+func fanOutError(errs []error) error {
+	for _, err := range errs {
+		if email.IsOutcomeUnknown(err) {
+			return worker.Permanent(err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ticketLetterContext finds the organization and the order of a ticket for

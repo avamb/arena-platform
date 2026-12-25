@@ -37,6 +37,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -213,7 +214,7 @@ func (h *Handler) HandleAdminResendTicketDelivery(w http.ResponseWriter, r *http
 		RETURNING id::text`
 	var workerJobID string
 	if qErr := h.workerPool.QueryRow(ctx, insertJobSQL,
-		delivery.JobType, body, 5,
+		delivery.JobType, body, worker.LetterMaxAttempts,
 	).Scan(&workerJobID); qErr != nil {
 		h.logger.Error("admin_ticket_delivery: enqueue worker_job failed",
 			slog.String("ticket_id", ticketID.String()),

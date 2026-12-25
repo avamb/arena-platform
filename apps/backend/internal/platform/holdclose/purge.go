@@ -67,14 +67,15 @@ func NewPurgeHandler(opts PurgeOptions) func(ctx context.Context, payload []byte
 		opts.Now = time.Now
 	}
 	return func(ctx context.Context, _ []byte) error {
-		n, err := RunPurge(ctx, opts.Purger, opts.Now())
-		if err != nil {
-			return err
-		}
+		// Before the work: a run that fails every retry must not end the chain.
 		if opts.Scheduler != nil {
 			if serr := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); serr != nil {
 				return fmt.Errorf("holdclose: schedule next purge: %w", serr)
 			}
+		}
+		n, err := RunPurge(ctx, opts.Purger, opts.Now())
+		if err != nil {
+			return err
 		}
 		opts.Logger.Info("hold visitor hash purge complete", "purged", n)
 		return nil
