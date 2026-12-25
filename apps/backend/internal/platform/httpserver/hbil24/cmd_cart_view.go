@@ -591,7 +591,8 @@ func (h *Handler) writeCartHoldError(
 		// The organizer's sales state of the session (migration 0183).
 		writeBil24JSON(w, http.StatusOK, salesStateRefusal(req.Command,
 			h.localizeDesc(req.Locale, cc.locale, salesStateDescKey(err), salesStateDescFallback(err), nil), err))
-	case errors.Is(err, hcheckout.ErrSessionCancelled):
+	case errors.Is(err, hcheckout.ErrSessionCancelled),
+		errors.Is(err, hcheckout.ErrSessionNotScheduled):
 		// The session itself is cancelled: its categories still exist, so
 		// the gate refuses on the session's status. Same answer
 		// CREATE_ORDER_EXT gives: 101 sales_closed.

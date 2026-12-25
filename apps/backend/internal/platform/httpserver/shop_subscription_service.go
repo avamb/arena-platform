@@ -78,9 +78,22 @@ func (m SubscriptionTokenModules) TokenModule(ctx context.Context, orgID, config
 }
 
 // CurrentTokenModule is the AllPay configuration the organization takes
-// payments on now (the same selection as every other payment of the org).
+// payments on now: the sale selection, for a new card and for a renewal
+// charge alike, because both sell goods.
 func (m SubscriptionTokenModules) CurrentTokenModule(ctx context.Context, orgID uuid.UUID) (shopsub.TokenModule, error) {
-	cfg, perr := hcheckout.ResolveProviderConfig(ctx, m.q, orgID, shopsub.CardProvider)
+	return m.resolvedTokenModule(ctx, orgID, hcheckout.ResolveSaleProviderConfig)
+}
+
+// IssuedLinkModule is the AllPay configuration payment links that already
+// exist are closed through.
+func (m SubscriptionTokenModules) IssuedLinkModule(ctx context.Context, orgID uuid.UUID) (shopsub.TokenModule, error) {
+	return m.resolvedTokenModule(ctx, orgID, hcheckout.ResolveProviderConfig)
+}
+
+func (m SubscriptionTokenModules) resolvedTokenModule(ctx context.Context, orgID uuid.UUID,
+	resolve func(context.Context, *gen.Queries, uuid.UUID, string) (gen.PaymentProviderConfigRow, *hcheckout.ProviderConfigError),
+) (shopsub.TokenModule, error) {
+	cfg, perr := resolve(ctx, m.q, orgID, shopsub.CardProvider)
 	if perr != nil {
 		if perr.Transient {
 			return shopsub.TokenModule{}, fmt.Errorf("shop subscription: resolve the %s configuration: %s", shopsub.CardProvider, perr.Message)

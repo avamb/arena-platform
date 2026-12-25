@@ -70,7 +70,20 @@ func paidAmountMismatch(ev payments.NormalizedEvent, amount int64, currency stri
 		return fmt.Sprintf("the provider reports a payment in %s, arena asked for %s",
 			strings.ToUpper(ev.Currency), strings.ToUpper(currency))
 	case ev.AmountMinor != amount:
-		return fmt.Sprintf("the provider reports %d minor units paid, arena asked for %d", ev.AmountMinor, amount)
+		return fmt.Sprintf(paidAmountText, ev.AmountMinor, amount)
 	}
 	return ""
+}
+
+// paidAmountText is payment_intents.failure_message of a payment charged with
+// another amount in the right currency. paidAtLeast reads it back.
+const paidAmountText = "the provider reports %d minor units paid, arena asked for %d"
+
+// paidAtLeast reports whether a payment parked for its amount is known to have
+// brought at least its own amount. Another currency, or a notice without an
+// amount, is not known.
+func paidAtLeast(pi gen.PaymentIntentRow) bool {
+	var paid, asked int64
+	_, err := fmt.Sscanf(derefStr(pi.FailureMessage), paidAmountText, &paid, &asked)
+	return err == nil && paid >= pi.Amount
 }

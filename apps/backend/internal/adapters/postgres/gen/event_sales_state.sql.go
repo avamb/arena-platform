@@ -17,7 +17,7 @@ SELECT s.event_id,
        count(*) FILTER (WHERE s.end_at > now())::bigint   AS future_sessions,
        min(s.start_at) FILTER (WHERE s.end_at > now())    AS next_session_at,
        COALESCE(bool_or(
-           s.end_at > now() AND s.sales_end_at > now()
+           s.status <> 'draft' AND s.end_at > now() AND s.sales_end_at > now()
            AND NOT EXISTS (SELECT 1 FROM session_sales_states st WHERE st.session_id = s.id)
            AND EXISTS (
                SELECT 1
@@ -31,7 +31,7 @@ SELECT s.event_id,
                  AND  (tt.sale_window_end   IS NULL OR tt.sale_window_end   >= now()))
        ), false)                                          AS selling,
        COALESCE(bool_or(
-           s.end_at > now()
+           s.status <> 'draft' AND s.end_at > now()
            AND NOT EXISTS (SELECT 1 FROM session_sales_states st
                             WHERE st.session_id = s.id AND st.state = 'sold_out')
            AND EXISTS (
@@ -43,7 +43,9 @@ SELECT s.event_id,
                  AND  tt.deleted_at IS NULL)
        ), false)                                          AS places_left,
        count(*) FILTER (WHERE s.end_at > now()
-                          AND s.sales_mode = 'external')::bigint AS future_external_sessions
+                          AND s.status <> 'draft' AND s.sales_mode = 'external')::bigint AS future_external_sessions,
+       count(*) FILTER (WHERE s.end_at > now()
+                          AND s.status = 'draft')::bigint AS future_draft_sessions
 FROM   sessions s
 WHERE  s.event_id = ANY($1::uuid[])
   AND  s.deleted_at IS NULL
@@ -64,6 +66,9 @@ type EventSalesFacts struct {
 	// sells (sessions.sales_mode = 'external', migration 0221). They own no
 	// seats, so they never count as selling nor as having places left.
 	FutureExternalSessions int64 `json:"future_external_sessions"`
+	// FutureDraftSessions counts the future sessions still in draft. Nobody
+	// can buy them, so they never count as selling nor as having places left.
+	FutureDraftSessions int64 `json:"future_draft_sessions"`
 }
 
 // ListEventSalesFacts returns the sales facts of the given events keyed by
@@ -77,7 +82,7 @@ func (q *Queries) ListEventSalesFacts(ctx context.Context, eventIDs []uuid.UUID)
 	out := make(map[uuid.UUID]EventSalesFacts, len(eventIDs))
 	for rows.Next() {
 		var f EventSalesFacts
-		if err := rows.Scan(&f.EventID, &f.SessionCount, &f.FutureSessions, &f.NextSessionAt, &f.Selling, &f.PlacesLeft, &f.FutureExternalSessions); err != nil {
+		if err := rows.Scan(&f.EventID, &f.SessionCount, &f.FutureSessions, &f.NextSessionAt, &f.Selling, &f.PlacesLeft, &f.FutureExternalSessions, &f.FutureDraftSessions); err != nil {
 			return nil, err
 		}
 		out[f.EventID] = f

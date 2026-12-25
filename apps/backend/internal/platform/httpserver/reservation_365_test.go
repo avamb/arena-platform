@@ -182,9 +182,11 @@ func TestReservation365_Step5_CancelHandlerGuardedTransition(t *testing.T) {
 	}
 	cancelSection := content[cancelIdx:]
 
-	t.Run("uses_guarded_update", func(t *testing.T) {
-		if !strings.Contains(cancelSection, "UpdateReservationStateGuarded") {
-			t.Error("reservations.go HandleCancelReservation: must use UpdateReservationStateGuarded to prevent double-release")
+	t.Run("uses_the_shared_guarded_release", func(t *testing.T) {
+		// releaseHoldTx (hold_api.go, step 6) is the guarded transition
+		// followed by the capacity release.
+		if !strings.Contains(cancelSection, "releaseHoldTx(") {
+			t.Error("reservations.go HandleCancelReservation: must release through releaseHoldTx to prevent double-release")
 		}
 	})
 
@@ -193,22 +195,6 @@ func TestReservation365_Step5_CancelHandlerGuardedTransition(t *testing.T) {
 		// the handler must respond 409 Conflict with code reservation.state_changed.
 		if !strings.Contains(cancelSection, "reservation.state_changed") {
 			t.Error("reservations.go HandleCancelReservation: must return 409 with error code 'reservation.state_changed' when guarded UPDATE loses the race")
-		}
-	})
-
-	t.Run("capacity_released_after_guarded_transition", func(t *testing.T) {
-		// ReleaseCapacity call must appear AFTER UpdateReservationStateGuarded to ensure
-		// capacity is released exactly once (only by the winner of the race).
-		guardedIdx := strings.Index(cancelSection, "UpdateReservationStateGuarded(")
-		releaseIdx := strings.Index(cancelSection, ".ReleaseCapacity(")
-		if guardedIdx < 0 {
-			t.Fatal("UpdateReservationStateGuarded( not found in HandleCancelReservation")
-		}
-		if releaseIdx < 0 {
-			t.Fatal(".ReleaseCapacity( not found in HandleCancelReservation")
-		}
-		if releaseIdx < guardedIdx {
-			t.Error("reservations.go HandleCancelReservation: .ReleaseCapacity( appears BEFORE UpdateReservationStateGuarded( — double-release on concurrent cancel/expire")
 		}
 	})
 }
@@ -271,13 +257,12 @@ func TestReservation365_Step7_ProcessorImportsErrors(t *testing.T) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 func TestReservation365_Step8_DoubleReleaseStructurallyPrevented(t *testing.T) {
-	// Verify all three race-sensitive callers use the guarded variant.
+	// Verify the race-sensitive releases use the guarded variant.
 	cases := []struct {
 		filename string
 		section  string // empty = whole file
 	}{
 		{"reservation_processor.go", "expireReservation"},
-		{"reservations.go", "HandleCancelReservation"},
 		{"hold_api.go", "ReleaseHold"},
 	}
 
