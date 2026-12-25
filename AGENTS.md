@@ -746,6 +746,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
+* The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

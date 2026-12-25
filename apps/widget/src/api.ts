@@ -76,6 +76,34 @@ export class ApiError extends Error {
   }
 }
 
+// ─── Requests ────────────────────────────────────────────────────────────────
+
+function feedUrl(apiBase: string, feedToken: string, path: string): string {
+  return `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}${path}`;
+}
+
+function checkoutUrl(apiBase: string, checkoutToken: string, path: string): string {
+  return `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}${path}`;
+}
+
+function jsonBody(body: unknown): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+/** The JSON of a 2xx answer; an {@link ApiError} named after the call otherwise. */
+async function answer<T>(request: Promise<Response>, label: string): Promise<T> {
+  const res = await request;
+  if (!res.ok) throw await apiErrorFromResponse(res, label);
+  return res.json() as Promise<T>;
+}
+
+/** The same for the catalogue reads, whose error is a plain Error. */
+async function publicRead<T>(request: Promise<Response>, label: string): Promise<T> {
+  const res = await request;
+  if (!res.ok) throw new Error(`${label} HTTP ${res.status}: ${res.statusText}`);
+  return res.json() as Promise<T>;
+}
+
 // ─── Feed event detail ───────────────────────────────────────────────────────
 
 /**
@@ -93,12 +121,7 @@ export async function fetchFeedEvent(
   eventId: string,
   apiBase = '',
 ): Promise<FeedEventDetailResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/events/${encodeURIComponent(eventId)}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetchFeedEvent HTTP ${res.status}: ${res.statusText}`);
-  }
-  return res.json() as Promise<FeedEventDetailResponse>;
+  return publicRead(fetch(feedUrl(apiBase, feedToken, `/events/${encodeURIComponent(eventId)}`)), 'fetchFeedEvent');
 }
 
 /**
@@ -116,12 +139,7 @@ export async function fetchFeedEvents(
   feedToken: string,
   apiBase = '',
 ): Promise<FeedEventsListResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/events`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetchFeedEvents HTTP ${res.status}: ${res.statusText}`);
-  }
-  return res.json() as Promise<FeedEventsListResponse>;
+  return publicRead(fetch(feedUrl(apiBase, feedToken, '/events')), 'fetchFeedEvents');
 }
 
 // ─── Thank-you blocks ────────────────────────────────────────────────────────
@@ -132,10 +150,7 @@ export async function fetchFeedEvents(
  * "draw nothing".
  */
 export async function fetchFeedSite(feedToken: string, apiBase = ''): Promise<FeedSiteResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/site`;
-  const res = await fetch(url);
-  if (!res.ok) throw await apiErrorFromResponse(res, 'fetchFeedSite');
-  return res.json() as Promise<FeedSiteResponse>;
+  return answer(fetch(feedUrl(apiBase, feedToken, '/site')), 'fetchFeedSite');
 }
 
 /**
@@ -149,12 +164,7 @@ export async function postCheckoutMarketing(
   body: { text_version: string; page_url?: string },
   apiBase = '',
 ): Promise<{ status: 'pending' | 'already_confirmed' }> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/marketing`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const res = await fetch(checkoutUrl(apiBase, checkoutToken, '/marketing'), jsonBody(body));
   if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutMarketing');
   return res.json().catch(() => ({ status: 'pending' })) as Promise<{ status: 'pending' | 'already_confirmed' }>;
 }
@@ -176,14 +186,11 @@ export async function postCheckoutMarketing(
 export async function fetchSessionSchema(sessionId: string, apiBase = ''): Promise<SchemaResponse> {
   const url = `${apiBase}/v1/event-sessions/${encodeURIComponent(sessionId)}/schema`;
 
-  const res = await fetch(url, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`fetchSessionSchema HTTP ${res.status}: ${res.statusText}`);
-  }
+  const schema = await publicRead<SchemaResponse>(fetch(url, { cache: 'no-store' }), 'fetchSessionSchema');
 
   // S1a: fold the per-seat category truth into geometry + category_prices once,
   // so every consumer sees one price per seat.
-  return applySeatCategoryOverlay((await res.json()) as SchemaResponse);
+  return applySeatCategoryOverlay(schema);
 }
 
 // ─── Seat status (snapshot + delta) ─────────────────────────────────────────
@@ -197,11 +204,7 @@ export async function fetchSessionSchema(sessionId: string, apiBase = ''): Promi
  */
 export async function fetchSeatStatus(sessionId: string, apiBase = ''): Promise<SeatStatusResponse> {
   const url = `${apiBase}/v1/event-sessions/${encodeURIComponent(sessionId)}/seat-status`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetchSeatStatus HTTP ${res.status}: ${res.statusText}`);
-  }
-  return res.json() as Promise<SeatStatusResponse>;
+  return publicRead(fetch(url), 'fetchSeatStatus');
 }
 
 /**
@@ -221,11 +224,7 @@ export async function fetchSeatStatusDelta(
   const url =
     `${apiBase}/v1/event-sessions/${encodeURIComponent(sessionId)}/seat-status` +
     `?since_version=${sinceVersion}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`fetchSeatStatusDelta HTTP ${res.status}: ${res.statusText}`);
-  }
-  return res.json() as Promise<SeatStatusResponse>;
+  return publicRead(fetch(url), 'fetchSeatStatusDelta');
 }
 
 // ─── Checkout (WID-D) ────────────────────────────────────────────────────────
@@ -291,7 +290,7 @@ export async function postCheckoutStart(
   apiBase = '',
   attempts?: StartAttempts,
 ): Promise<CheckoutStartResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/checkout/start`;
+  const url = feedUrl(apiBase, feedToken, '/checkout/start');
   const attempt = attempts?.take(url, payload);
   const res = await fetch(url, {
     method: 'POST',
@@ -304,6 +303,19 @@ export async function postCheckoutStart(
   }
   // A 2xx whose body breaks off is a lost answer too: settled only once read.
   const answer = (await res.json()) as CheckoutStartResponse;
+  // The body named no total (an earlier press, before the sheet had one), and
+  // the order costs something else than the sheet shows now: said like a price
+  // change. The attempt stays, so the next press opens this very order.
+  const priced = answer.shop ?? answer.pricing;
+  const shown = payload.expected_total;
+  if (attempt && attempt.expected === undefined && shown !== undefined && priced && priced.total !== shown) {
+    attempts?.waiting(attempt, answer.checkout_token);
+    throw new ApiError('postCheckoutStart: another total', {
+      status: 409,
+      code: 'checkout.price_changed',
+      details: { actual_total: priced.total, currency: priced.currency, checkout_token: answer.checkout_token },
+    });
+  }
   if (attempt) attempts?.answered(attempt, res.status);
   return answer;
 }
@@ -324,14 +336,11 @@ export async function postCheckoutPrepare(
   apiBase: string,
   idempotencyKey: string,
 ): Promise<CheckoutStartResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/checkout/start`;
-  const res = await fetch(url, {
-    method: 'POST',
+  const init: RequestInit = {
+    ...jsonBody(payload),
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutPrepare');
-  return res.json() as Promise<CheckoutStartResponse>;
+  };
+  return answer(fetch(feedUrl(apiBase, feedToken, '/checkout/start'), init), 'postCheckoutPrepare');
 }
 
 /**
@@ -349,14 +358,7 @@ export async function postCheckoutBuyer(
   payload: CheckoutBuyerPayload,
   apiBase = '',
 ): Promise<CheckoutBuyerResponse> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/buyer`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutBuyer');
-  return res.json() as Promise<CheckoutBuyerResponse>;
+  return answer(fetch(checkoutUrl(apiBase, checkoutToken, '/buyer'), jsonBody(payload)), 'postCheckoutBuyer');
 }
 
 /** Replace shop lines on an unpaid checkout (spec 71 §6.1). */
@@ -365,14 +367,8 @@ export async function putCheckoutShopItems(
   payload: CheckoutShopItemsPayload,
   apiBase = '',
 ): Promise<CheckoutShopItemsResponse> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/shop-items`;
-  const res = await fetch(url, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'putCheckoutShopItems');
-  return res.json() as Promise<CheckoutShopItemsResponse>;
+  const init: RequestInit = { ...jsonBody(payload), method: 'PUT' };
+  return answer(fetch(checkoutUrl(apiBase, checkoutToken, '/shop-items'), init), 'putCheckoutShopItems');
 }
 
 /**
@@ -382,12 +378,7 @@ export async function putCheckoutShopItems(
  * are complete. Empty body, best effort; the caller ignores failures.
  */
 export async function postCheckoutPaymentInfo(checkoutToken: string, apiBase = ''): Promise<void> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/payment-info`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
+  const res = await fetch(checkoutUrl(apiBase, checkoutToken, '/payment-info'), jsonBody({}));
   if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutPaymentInfo');
 }
 
@@ -409,7 +400,7 @@ export async function postCheckoutCancel(
   apiBase = '',
   opts: { keepalive?: boolean; keepHold?: boolean } = {},
 ): Promise<CheckoutCancelResponse | null> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/cancel`;
+  const url = checkoutUrl(apiBase, checkoutToken, '/cancel');
   // Spec 67 §4.5: `keep_hold` cancels the order and leaves the places in the hold.
   const init: RequestInit = { method: 'POST', keepalive: opts.keepalive === true };
   if (opts.keepHold === true) {
@@ -451,15 +442,10 @@ export async function postCheckoutQuote(
   apiBase = '',
   signal?: AbortSignal,
 ): Promise<CheckoutQuoteResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/checkout/quote`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutQuote');
-  return res.json() as Promise<CheckoutQuoteResponse>;
+  return answer(
+    fetch(feedUrl(apiBase, feedToken, '/checkout/quote'), { ...jsonBody(payload), signal }),
+    'postCheckoutQuote',
+  );
 }
 
 /**
@@ -487,42 +473,9 @@ export async function getCheckoutStatus(
   // `include=payment` asks the platform to re-supply the embedded-payment
   // block while the order is pending (spec 65 §3.7). The answer carries a
   // client secret, so it is never cached.
-  const query = opts.includePayment ? '?include=payment' : '';
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}${query}`;
+  const url = checkoutUrl(apiBase, checkoutToken, opts.includePayment ? '?include=payment' : '');
   const res = opts.includePayment ? await fetch(url, { cache: 'no-store' }) : await fetch(url);
-  if (!res.ok) {
-    let detail = '';
-    let code: string | undefined;
-    let details: Record<string, unknown> | undefined;
-    try {
-      // WID-T4: parse the nested envelope just like postCheckoutStart/postCheckoutRecover.
-      // Arena backend sends {"error": {"code": "...", "message": "...", "details": {...}}}.
-      const body = (await res.json()) as { error?: unknown; message?: string };
-      const errBody = body.error;
-      if (errBody !== null && typeof errBody === 'object') {
-        // Standard arena-backend nested envelope.
-        const nested = errBody as { code?: string; message?: string; details?: Record<string, unknown> };
-        detail = nested.message ?? '';
-        code = nested.code;
-        details = nested.details;
-      } else if (typeof errBody === 'string') {
-        // Legacy flat-string fallback: {"error": "code_string", ...}
-        detail = errBody;
-        code = errBody || undefined;
-        const d = (body as Record<string, unknown>)['details'];
-        if (d !== null && d !== undefined && typeof d === 'object') {
-          details = d as Record<string, unknown>;
-        }
-      } else if (typeof body.message === 'string') {
-        // Last-resort fallback: {"message": "..."}
-        detail = body.message;
-      }
-    } catch { /* ignore non-JSON bodies */ }
-    throw new ApiError(
-      `getCheckoutStatus HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
-      { status: res.status, code, details },
-    );
-  }
+  if (!res.ok) throw await apiErrorFromResponse(res, 'getCheckoutStatus');
   const body = (await res.json()) as CheckoutStatusResponse;
   // The platform now also answers needs_help / refunded (spec 62 P-16). This
   // widget has no screen for them: keep its earlier behaviour, where an order
@@ -552,10 +505,10 @@ export async function postCheckoutHosted(
   checkoutToken: string,
   apiBase = '',
 ): Promise<{ redirect_url: string }> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/hosted`;
-  const res = await fetch(url, { method: 'POST' });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutHosted');
-  const body = (await res.json()) as { redirect_url?: string };
+  const body = await answer<{ redirect_url?: string }>(
+    fetch(checkoutUrl(apiBase, checkoutToken, '/hosted'), { method: 'POST' }),
+    'postCheckoutHosted',
+  );
   return { redirect_url: body.redirect_url ?? '' };
 }
 
@@ -579,41 +532,7 @@ export async function postCheckoutRecover(
   checkoutToken: string,
   apiBase = '',
 ): Promise<CheckoutRecoverResponse> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/recover`;
-  const res = await fetch(url, { method: 'POST' });
-  if (!res.ok) {
-    let detail = '';
-    let code: string | undefined;
-    let details: Record<string, unknown> | undefined;
-    try {
-      // Arena backend sends the nested envelope: {"error": {"code": "...", "message": "...", "details": {...}}}
-      const body = (await res.json()) as { error?: unknown; message?: string };
-      const errBody = body.error;
-      if (errBody !== null && typeof errBody === 'object') {
-        // Standard arena-backend nested envelope.
-        const nested = errBody as { code?: string; message?: string; details?: Record<string, unknown> };
-        detail = nested.message ?? '';
-        code = nested.code;
-        details = nested.details;
-      } else if (typeof errBody === 'string') {
-        // Legacy flat-string fallback: {"error": "code_string", ...}
-        detail = errBody;
-        code = errBody || undefined;
-        const d = (body as Record<string, unknown>)['details'];
-        if (d !== null && d !== undefined && typeof d === 'object') {
-          details = d as Record<string, unknown>;
-        }
-      } else if (typeof body.message === 'string') {
-        // Last-resort fallback: {"message": "..."}
-        detail = body.message;
-      }
-    } catch { /* ignore non-JSON error bodies */ }
-    throw new ApiError(
-      `postCheckoutRecover HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
-      { status: res.status, code, details },
-    );
-  }
-  return res.json() as Promise<CheckoutRecoverResponse>;
+  return answer(fetch(checkoutUrl(apiBase, checkoutToken, '/recover'), { method: 'POST' }), 'postCheckoutRecover');
 }
 
 // ─── Sale subscription ("notify me when sales open") ─────────────────────────
@@ -635,12 +554,8 @@ export async function postSaleSubscription(
   payload: SaleSubscriptionPayload,
   apiBase = '',
 ): Promise<SaleSubscriptionResponse> {
-  const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/sessions/${encodeURIComponent(sessionId)}/sale-subscriptions`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const url = feedUrl(apiBase, feedToken, `/sessions/${encodeURIComponent(sessionId)}/sale-subscriptions`);
+  const res = await fetch(url, jsonBody(payload));
   if (!res.ok) throw await apiErrorFromResponse(res, 'postSaleSubscription');
   // The 202 is the whole answer; a body that does not parse must not turn it into a failure.
   return res.json().catch(() => ({ status: 'check_email' })) as Promise<SaleSubscriptionResponse>;
@@ -659,8 +574,5 @@ export async function postSaleSubscription(
  * @throws ApiError when the response is non-2xx.
  */
 export async function getCheckoutReferral(checkoutToken: string, apiBase = ''): Promise<ReferralCode> {
-  const url = `${apiBase}/v1/public/checkout/${encodeURIComponent(checkoutToken)}/referral`;
-  const res = await fetch(url);
-  if (!res.ok) throw await apiErrorFromResponse(res, 'getCheckoutReferral');
-  return res.json() as Promise<ReferralCode>;
+  return answer(fetch(checkoutUrl(apiBase, checkoutToken, '/referral')), 'getCheckoutReferral');
 }
