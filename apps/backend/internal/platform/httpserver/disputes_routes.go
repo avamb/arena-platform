@@ -226,6 +226,14 @@ func (s *Server) writeDisputeCard(w http.ResponseWriter, r *http.Request, svc *d
 		},
 		"test_outcome_available": d.Channel == disputes.ChannelAPI && d.Open() && svc.ConfigIsTest(ctx, d),
 	}
+	stay, err := svc.TicketsStayCancelled(ctx, orgID, id)
+	if err != nil {
+		s.writeDisputeError(w, r, "read", err)
+		return
+	}
+	if stay > 0 {
+		body["tickets_stay_cancelled"] = stay
+	}
 	for k, v := range extra {
 		body[k] = v
 	}

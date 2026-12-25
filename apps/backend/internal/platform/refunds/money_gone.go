@@ -49,6 +49,9 @@ func (m MoneyGone) Total() int64 { return min(m.Lost+m.Refunded, m.Paid) }
 // of that.
 func (m MoneyGone) Whole() bool { return m.Lost > 0 && m.Paid > 0 && m.Total() >= m.Paid }
 
+// FinalLossSQL is finalLossSQL for the disputes package.
+const FinalLossSQL = finalLossSQL
+
 // moneyGoneSQL answers (lost, refunded, paid) for the payment $1. The refunds
 // of one ticket count up to its price: the same return may be recorded twice,
 // by the seller and by the provider.

@@ -342,8 +342,9 @@ func TestLostDispute_WhatIsNotAFinalLoss(t *testing.T) {
 		if st := e.str(t, `SELECT state FROM payment_disputes WHERE id = $1`, d); st != disputes.StateExpired || e.jobs(t) != 0 {
 			t.Fatalf("state %s, %d jobs", st, e.jobs(t))
 		}
-		if code, out := e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": 100, "currency": "ILS"}); code != http.StatusConflict {
-			t.Errorf("refund after the deadline = %d %v, want 409", code, out)
+		if code, out := e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": 100, "currency": "ILS"}); code != http.StatusConflict ||
+			drDetail(out, "reason") != refunds.DisputeReasonOpen {
+			t.Errorf("refund after the deadline = %d %v, want 409 open: the bank has not decided", code, out)
 		}
 		e.mustEvent(t, s, id, "lost", s.paid)
 		e.mustWork(t)
@@ -1059,4 +1060,104 @@ func TestLostDispute_RollbackInTheMiddle(t *testing.T) {
 	}
 	e.mustWork(t)
 	e.want(t, s, "paid", 0)
+}
+
+// The tickets were not issued yet when the money was gone: none is issued.
+func TestLostDispute_BeforeTheTicketsAreIssued(t *testing.T) {
+	srv := newRBIServer(t)
+	for _, tc := range []struct {
+		name         string
+		refund, lost int64 // halves of the payment
+		tickets      int64
+	}{{"whole_loss", 0, 2, 0}, {"refund_and_loss", 1, 1, 0}, {"a_part", 0, 1, 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := srv.lost(t)
+			s := e.sale(t, false, false)
+			half := s.paid / 2
+			order := "paid"
+			if tc.refund > 0 {
+				e.mustRefund(t, s, tc.refund*half)
+				order = "partially_refunded"
+			}
+			rows := e.refunds(t, s)
+			e.mustEvent(t, s, dpID(), "lost", tc.lost*half)
+			if _, err := e.work(t, e.svc); err != nil {
+				t.Fatal(err)
+			}
+			e.mustIssue(t, s)
+			e.mustIssue(t, s)
+			e.want(t, s, order, tc.tickets)
+			void, places := int64(1), int64(5)
+			if tc.tickets > 0 {
+				void, places = 0, 3
+			}
+			if n := e.n(t, `SELECT count(*) FROM audit_events WHERE resource_type = 'checkout_session' AND resource_id = $1
+				AND action = 'v1.ticket.issuance_voided' AND metadata->>'reason' = 'lost_dispute'`, s.cs.String()); n != void {
+				t.Errorf("%d audit rows about the voided issuance, want %d", n, void)
+			}
+			if n := e.n(t, `SELECT count(*) FROM session_seats WHERE session_id = $1 AND status = 'available'`, e.f.sessionID); n != places {
+				t.Errorf("%d places on sale, want %d", n, places)
+			}
+			if n := e.refunds(t, s); n != rows {
+				t.Errorf("%d refund rows, had %d", n, rows)
+			}
+		})
+	}
+}
+
+// A loss corrected to "won" after the tickets were cancelled: they stay
+// cancelled, and the operator is told once.
+func TestLostDispute_CorrectedAfterwards(t *testing.T) {
+	srv := newRBIServer(t)
+	for _, cancelled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("provider_tickets_cancelled=%v", cancelled), func(t *testing.T) {
+			e := srv.lost(t)
+			s, id := e.sold(t, false), dpID()
+			lost, left := s.paid, int64(0)
+			if !cancelled {
+				lost, left = s.paid/2, 2
+			}
+			d := e.mustEvent(t, s, id, "lost", lost)
+			e.mustWork(t)
+			e.mustEvent(t, s, id, "won", lost)
+			ops := &embeddedRecordingNotifier{}
+			for range 2 {
+				if _, err := e.svc.RunWatch(context.Background(), disputes.Notifier{Ops: ops}, time.Now().UTC()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			told := 0
+			for _, text := range ops.all() {
+				if strings.Contains(text, d.String()) && strings.Contains(text, "stay cancelled") && strings.Contains(text, "by hand") {
+					told++
+				}
+			}
+			if want := map[bool]int{true: 1, false: 0}[cancelled]; told != want {
+				t.Errorf("%d messages, want %d: %v", told, want, ops.all())
+			}
+			if n := e.jobs(t); n != 0 {
+				t.Errorf("%d jobs", n)
+			}
+			e.want(t, s, "paid", left)
+		})
+	}
+	t.Run("outcome_route", func(t *testing.T) {
+		w := newDRWorld(t)
+		pp := w.env("payplus_corrected", "payplus", false)
+		f := pp.order()
+		d := pp.disputeOf(f)
+		svc := disputes.New(disputes.Options{DB: w.srv.pgxPool, CancelTicket: w.srv.ticketsHandler().DisputeCanceller()})
+		t.Cleanup(func() {
+			_, _ = w.srv.pgxPool.Exec(context.Background(), `DELETE FROM worker_jobs WHERE job_type = $1 AND payload->>'dispute_id' = $2`, disputes.JobTicketsAfterLoss, d.String())
+		})
+		if st, out := pp.setOutcome(d, "lost", w.superadmin, "letter"); st != http.StatusOK || out["tickets_stay_cancelled"] != nil {
+			t.Fatalf("lost = %d %v", st, out)
+		}
+		if res, err := svc.CancelTicketsAfterLoss(context.Background(), d); err != nil || len(res.Cancelled) != 2 {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if st, out := pp.setOutcome(d, "won", w.superadmin, "second letter"); st != http.StatusOK || out["tickets_stay_cancelled"] != float64(2) {
+			t.Fatalf("won = %d, tickets_stay_cancelled %v; want 2", st, out["tickets_stay_cancelled"])
+		}
+	})
 }

@@ -7,7 +7,9 @@
 // cancels them itself.
 //
 //   - Nothing of the ticket money is left (or the order is cancelled): no
-//     ticket is issued and the places go back on sale, once.
+//     ticket is issued and the places go back on sale, once. Finally lost
+//     disputes count with the refunds: the whole payment may have gone back
+//     through both (refunds.MoneyGone). The order then keeps its status.
 //   - A part went back and names no ticket: the tickets are issued as usual,
 //     on review hold, and the order is partially_refunded.
 package htickets
@@ -73,10 +75,21 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 	// The payment that still pays for the tickets: of several, one that was
 	// not touched before one that lost a part.
 	var kept *refunds.ReturnedTicketMoney
+	lostDispute := false
 	for _, id := range payments {
 		returned, err := refunds.TicketMoneyReturnedTx(ctx, tx, id)
 		if err != nil {
 			return d, fmt.Errorf("read returned money: %w", err)
+		}
+		if !returned.AllReturned {
+			gone, err := refunds.MoneyGoneTx(ctx, tx, id)
+			if err != nil {
+				return d, fmt.Errorf("read lost disputes: %w", err)
+			}
+			gone.Refunded = returned.Total // accepted ones count here
+			if gone.Whole() {
+				returned.AllReturned, lostDispute = true, true
+			}
 		}
 		if !returned.AllReturned && (kept == nil || (kept.Any && !returned.Any)) {
 			kept = &returned
@@ -88,6 +101,9 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 		d.voidReason = "order_cancelled"
 	case len(payments) > 0 && kept == nil:
 		d.voidReason = "money_returned"
+		if lostDispute {
+			d.voidReason = "lost_dispute"
+		}
 	case len(payments) == 0 && refunded:
 		d.voidReason = "order_refunded"
 	case kept != nil && len(kept.Unallocated) > 0:

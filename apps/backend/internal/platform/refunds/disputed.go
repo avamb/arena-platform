@@ -8,19 +8,18 @@
 // manual rows (entered from a provider's letter) whose order was paid with
 // P's checkout.
 //
-//   - OPEN: state needs_response, draft_ready, submitted or under_review,
-//     except an inquiry the provider still lets the merchant refund. Every
-//     refund is refused with refund.payment_disputed, details.reason "open".
-//   - LOST: the amount of every dispute that is not an inquiry and ended
-//     against the merchant (state accepted or expired, or outcome lost,
-//     accepted or expired) counts as money already returned. A refund that
-//     would take the live refunds plus the lost amount past the payment is
-//     refused, details.reason "lost" with details.remaining.
+//   - OPEN: state needs_response, draft_ready, submitted or under_review, and
+//     expired while the provider has not said "lost": a deadline that passed is
+//     not the bank's decision, and the dispute may be reopened. Every refund is
+//     refused with refund.payment_disputed, details.reason "open". Only an
+//     inquiry the provider still lets the merchant refund is not open.
+//   - LOST (finalLossSQL): the bank decided against the merchant, or the
+//     merchant accepted; never an inquiry. The amount counts as money already
+//     returned. A refund that would take the live refunds plus the lost amount
+//     past the payment is refused, details.reason "lost" with
+//     details.remaining. A final loss also decides about the tickets
+//     (money_gone.go).
 //   - won and withdrawn never block.
-//   - FINALLY LOST is narrower (finalLossSQL): the bank, or the merchant by
-//     accepting, ended it. It decides about tickets (disputes package), never
-//     about money: a deadline arena saw pass is counted as lost money above,
-//     but the bank has not decided yet and the dispute may be reopened.
 //
 // A cart with tickets and goods is one charge, and a dispute is about the
 // whole charge: nobody says which part the bank took. The lost amount is
@@ -62,7 +61,7 @@ const (
 )
 
 // openDisputeStatesSQL lists the states of a dispute still in progress.
-const openDisputeStatesSQL = `('needs_response', 'draft_ready', 'submitted', 'under_review')`
+const openDisputeStatesSQL = `('needs_response', 'draft_ready', 'submitted', 'under_review', 'expired')`
 
 // disputesOfPaymentSQL selects the disputes of the payment named by the SQL
 // expression pay ("$1", "r.payment_intent_id"). A dispute stated in another
@@ -81,10 +80,7 @@ func disputesOfPaymentSQL(pay string) string {
 }
 
 // openDisputeSQL is true for an open dispute row aliased d.
-const openDisputeSQL = `(d.state IN ` + openDisputeStatesSQL + ` AND NOT (d.is_inquiry AND d.is_charge_refundable))`
-
-// lostDisputeSQL is true for a lost dispute row aliased d.
-const lostDisputeSQL = `(NOT d.is_inquiry AND (d.state IN ('accepted', 'expired') OR d.outcome IN ('lost', 'accepted', 'expired')))`
+const openDisputeSQL = `(d.state IN ` + openDisputeStatesSQL + ` AND NOT (d.is_inquiry AND d.is_charge_refundable) AND NOT ` + finalLossSQL + `)`
 
 // finalLossSQL is true for a dispute row aliased d that is FINALLY lost: the
 // provider said so, or the merchant accepted it. "Submitted" waits for the
@@ -96,12 +92,12 @@ const finalLossSQL = `(NOT d.is_inquiry AND (COALESCE(d.outcome, '') = 'lost' OR
 // refunds row aliased r (the queue's retry verdict, list.go).
 var (
 	disputeOpenListSQL = `EXISTS (SELECT 1 FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + openDisputeSQL + `)`
-	disputeLostListSQL = `COALESCE((SELECT SUM(d.amount_minor) FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + lostDisputeSQL + `), 0)`
+	disputeLostListSQL = `COALESCE((SELECT SUM(d.amount_minor) FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + finalLossSQL + `), 0)`
 )
 
 // disputeHoldSQL answers one row (open, lost) for the payment $1.
 var disputeHoldSQL = `SELECT COALESCE(bool_or(` + openDisputeSQL + `), false),
-	COALESCE(SUM(d.amount_minor) FILTER (WHERE ` + lostDisputeSQL + `), 0)::bigint
+	COALESCE(SUM(d.amount_minor) FILTER (WHERE ` + finalLossSQL + `), 0)::bigint
 	FROM (` + disputesOfPaymentSQL("$1") + `) d`
 
 // DisputeHold is what the disputes of one payment mean for its refunds.

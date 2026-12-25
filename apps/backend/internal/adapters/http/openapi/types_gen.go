@@ -8491,6 +8491,9 @@ type DisputeCard struct {
 
 	// TestOutcomeAvailable The payment key is a test one, so submit may ask for a test outcome.
 	TestOutcomeAvailable bool `json:"test_outcome_available"`
+
+	// TicketsStayCancelled Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand.
+	TicketsStayCancelled *int `json:"tickets_stay_cancelled,omitempty"`
 }
 
 // DisputeDeadlineRequest The deadline and address from the provider's letter.

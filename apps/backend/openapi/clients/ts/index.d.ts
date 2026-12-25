@@ -15228,7 +15228,8 @@ export interface paths {
          *     counts the disputed amount as money already returned to the buyer. A
          *     `lost` outcome that, with the refunds made, returns the whole payment
          *     also cancels the order's active tickets that were not scanned; no
-         *     refund is recorded.
+         *     refund is recorded. Correcting a loss later does not bring the tickets
+         *     back: the answer then carries `tickets_stay_cancelled`.
          */
         post: operations["postV1OrganizationsOrgIdDisputesDisputeIdOutcome"];
         delete?: never;
@@ -23738,6 +23739,8 @@ export interface components {
             low_value: components["schemas"]["DisputeLowValue"];
             /** @description The payment key is a test one, so submit may ask for a test outcome. */
             test_outcome_available: boolean;
+            /** @description Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand. */
+            tickets_stay_cancelled?: number;
             /** @description Set by the rebuild route — the evidence was saved as a draft at the provider. */
             draft_saved?: boolean;
             /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable). */

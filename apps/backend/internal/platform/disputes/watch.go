@@ -88,6 +88,9 @@ func (s *Service) RunWatch(ctx context.Context, n Notifier, now time.Time) (int,
 	if _, err := s.failStaleEmails(ctx); err != nil {
 		return 0, err
 	}
+	if err := s.tellStayCancelled(ctx, n); err != nil {
+		return 0, err
+	}
 	// Only disputes that can still owe a notice, newest first, so a backlog
 	// of old ones never hides a new one.
 	rows, err := s.db.Query(ctx, `SELECT `+disputeColumns+` FROM payment_disputes

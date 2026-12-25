@@ -315,8 +315,8 @@ func (s *Service) cancelLostTicketTx(ctx context.Context, tx pgx.Tx, d Dispute, 
 	if orderID != nil {
 		if _, err := sp.Exec(ctx, `INSERT INTO order_events (order_id, type, actor, payload)
 			VALUES ($1, $2, 'system', jsonb_build_object('ticket_id', $3::text, 'dispute_id', $4::text,
-			        'refund_mode', 'none', 'reason', 'lost_dispute'))`,
-			*orderID, orderEventTicketCancelled, ticketID.String(), d.ID.String()); err != nil {
+			        'refund_mode', 'none', 'reason', $5::text))`,
+			*orderID, orderEventTicketCancelled, ticketID.String(), d.ID.String(), reasonLostEvent); err != nil {
 			return false, err
 		}
 	}
