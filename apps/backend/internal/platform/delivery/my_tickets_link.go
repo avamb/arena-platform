@@ -124,7 +124,7 @@ func NewMyTicketsLinkHandler(opts MyTicketsLinkOptions) worker.HandlerFunc {
 		}
 		r := opts.Templates
 		if r == nil {
-			if r, err = templates.New(); err != nil {
+			if r, err = templates.Shared(); err != nil {
 				return err
 			}
 		}

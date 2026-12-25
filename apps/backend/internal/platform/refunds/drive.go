@@ -678,6 +678,12 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 		if err != nil {
 			return Refund{}, err
 		}
+		if !attributed && updated.speaksForTheOrder(pay) {
+			// Nothing is left to attribute: settle cancels the tickets.
+			if attributed, err = completesTicketMoneyTx(ctx, tx, updated, pay); err != nil {
+				return Refund{}, err
+			}
+		}
 		if !attributed {
 			reason := "partial refund " + updated.ID.String() + " (" + strconv.FormatInt(updated.Amount, 10) + " " +
 				updated.Currency + ") — attribute it to specific tickets"

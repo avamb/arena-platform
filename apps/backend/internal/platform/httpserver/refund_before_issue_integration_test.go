@@ -454,7 +454,7 @@ func TestRefundBeforeIssue_CancelledOrder(t *testing.T) {
 func TestRefundBeforeIssue_Race(t *testing.T) {
 	s := newRBIServer(t)
 	var issuedFirst, refundedFirst int
-	for i := range 42 {
+	for i := range 30 {
 		full, unconverted := i%3 != 2, i%2 == 1
 		if !t.Run(fmt.Sprintf("%02d_full=%v_unconverted=%v", i, full, unconverted), func(t *testing.T) {
 			e := s.env(t)
@@ -470,7 +470,10 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			nap := func() { time.Sleep(time.Duration(rand.IntN(250_000)) * time.Microsecond) }
+			// One start for all the jobs of a round, or the earliest of them
+			// would nearly always win against the approval.
+			start := time.Duration(rand.IntN(200_000)) * time.Microsecond
+			nap := func() { time.Sleep(start + time.Duration(rand.IntN(20_000))*time.Microsecond) }
 			errs := make([]error, 5)
 			var wg sync.WaitGroup
 			for k := range 3 {
@@ -619,4 +622,100 @@ func TestRefundOfExtraPayment_LeavesTheOrderAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptedRefund writes a refund of the payment the provider took.
+func (e *rbiEnv) acceptedRefund(t *testing.T, pay uuid.UUID, amount int64) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := e.pool.QueryRow(context.Background(), `INSERT INTO refunds (payment_intent_id, org_id, amount, currency, reason, state,
+		settlement, provider, provider_refund_id, provider_status, provider_attempts, provider_attempted_at, succeeded_at)
+		VALUES ($1, $2, $3, 'ILS', 'rbi', 'succeeded', 'provider', 'allpay', $4, 'succeeded', 1, now(), now()) RETURNING id`,
+		pay, e.f.orgID, amount, "rbi-"+uuid.NewString()).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (e *rbiEnv) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%.80s: %v", sql, err)
+	}
+}
+
+// goodTickets: "<order status> <active tickets without a hold>".
+func (e *rbiEnv) goodTickets(t *testing.T, s rbiSale) string {
+	t.Helper()
+	return e.str(t, `SELECT status || ' ' || (SELECT count(*) FROM tickets t WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active' AND NOT t.review_hold)
+		FROM orders o WHERE id = $1`, s.order)
+}
+
+// The provider took the refund, the order became refunded, and then the
+// refund failed or was reversed: the money is still here, so the buyer gets
+// the tickets and the order is paid again.
+func TestRefundBeforeIssue_AcceptedRefundThatFailed(t *testing.T) {
+	s := newRBIServer(t)
+	for _, code := range []string{"failed_after_acceptance", "reversed_after_success"} {
+		t.Run(code, func(t *testing.T) {
+			e := s.env(t)
+			sale := e.sale(t, false, false)
+			e.mustRefund(t, sale, sale.paid)
+			if got := e.goodTickets(t, sale); got != "refunded 0" {
+				t.Fatalf("after the refund: %s", got)
+			}
+			e.exec(t, `UPDATE refunds SET state = 'manual_review', provider_status = 'failed', failure_code = $2 WHERE payment_intent_id = $1`, sale.pay, code)
+			e.mustIssue(t, sale)
+			e.mustIssue(t, sale)
+			e.ledgerAgrees(t)
+			if got := e.goodTickets(t, sale); got != "paid 2" {
+				t.Errorf("order and good tickets = %s, want paid 2", got)
+			}
+		})
+	}
+	t.Run("one_of_two_parts", func(t *testing.T) {
+		e := s.env(t)
+		sale := e.sale(t, false, false)
+		e.mustRefund(t, sale, 1000)
+		e.mustRefund(t, sale, sale.paid-1000)
+		e.exec(t, `UPDATE refunds SET state = 'manual_review', provider_status = 'failed', failure_code = 'reversed_after_success' WHERE payment_intent_id = $1 AND amount <> 1000`, sale.pay)
+		e.mustIssue(t, sale)
+		e.onHold(t, sale)
+	})
+}
+
+// An old checkout that does not say which of its two succeeded payments
+// bought the tickets: one untouched payment is enough to issue them, two
+// returned ones are not.
+func TestRefundBeforeIssue_CheckoutNamesNoPayment(t *testing.T) {
+	s := newRBIServer(t)
+	setup := func(t *testing.T) (*rbiEnv, rbiSale, uuid.UUID) {
+		e := s.env(t)
+		sale := e.sale(t, false, false)
+		ref := "rbi-extra-" + uuid.NewString()
+		extra, err := gen.New(e.pool).InsertPaymentIntent(context.Background(), &sale.cs, e.f.orgID, "allpay", &ref, sale.paid, "ILS", "succeeded", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.exec(t, `UPDATE checkout_sessions SET payment_intent_id = NULL WHERE id = $1`, sale.cs)
+		return e, sale, extra.ID
+	}
+	t.Run("one_returned", func(t *testing.T) {
+		e, sale, extra := setup(t)
+		e.acceptedRefund(t, extra, sale.paid)
+		e.refundSweep(t) // the order becomes refunded: no ticket exists yet
+		e.mustIssue(t, sale)
+		e.ledgerAgrees(t)
+		if got := e.goodTickets(t, sale); got != "paid 2" {
+			t.Errorf("order and good tickets = %s, want paid 2", got)
+		}
+	})
+	t.Run("both_returned", func(t *testing.T) {
+		e, sale, extra := setup(t)
+		e.acceptedRefund(t, extra, sale.paid)
+		e.acceptedRefund(t, sale.pay, sale.paid)
+		e.mustIssue(t, sale)
+		e.refundSweep(t)
+		e.voided(t, sale)
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // loadCursor returns the stored (ts, id) cursor for key, defaulting to "now,
@@ -117,9 +118,19 @@ func (r *runner) checkPaidNoTickets(ctx context.Context) error {
 		  FROM orders o
 		  JOIN organizations org ON org.id = o.org_id
 		  JOIN events ev ON ev.id = o.event_id
-		 WHERE o.status = 'paid'
+		 -- partially_refunded: a part of the money went back before the tickets
+		 -- were issued, the rest still has to be delivered.
+		 WHERE o.status IN ('paid', 'partially_refunded')
 		   AND o.paid_at IS NOT NULL
 		   AND o.paid_at < $1
+		   -- Issuance gave the order up for good (its money went back): nothing
+		   -- will ever be issued, whatever the status says.
+		   AND NOT EXISTS (
+		         SELECT 1 FROM audit_events a
+		          WHERE a.resource_type = 'checkout_session'
+		            AND a.resource_id = o.checkout_session_id::text
+		            AND a.action = $3
+		       )
 		   -- ANY ticket counts, whatever its status. Filtering on 'active' made
 		   -- every refunded or cancelled order — and, on the day, every order
 		   -- whose tickets had been scanned at the door — look like "paid but
@@ -131,7 +142,7 @@ func (r *runner) checkPaidNoTickets(ctx context.Context) error {
 		 ORDER BY o.paid_at ASC
 		 LIMIT $2
 	`
-	rows, err := r.pool.Query(ctx, q, cutoff, checkRowLimit)
+	rows, err := r.pool.Query(ctx, q, cutoff, checkRowLimit, refunds.AuditIssuanceVoided)
 	if err != nil {
 		return fmt.Errorf("paid_no_tickets: query: %w", err)
 	}

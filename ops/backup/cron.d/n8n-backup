@@ -1,0 +1,2 @@
+# Encrypted backup of n8n on lead-parser to R2. Times are server time (Europe/Madrid).
+40 3 * * * root /usr/local/bin/n8n-backup.sh

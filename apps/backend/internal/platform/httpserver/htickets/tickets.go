@@ -228,12 +228,16 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	// The payment's refund lock comes first, as for every refund writer: a
 	// refund the provider accepted is visible to decideIssuanceTx below, or it
 	// waits for this commit and finds the tickets (issue_money_returned.go).
-	payment, err := refunds.CompletingPaymentTx(ctx, tx, cs.ID)
+	payments, err := refunds.PaidCheckoutPaymentsTx(ctx, tx, cs.ID)
 	if err != nil {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: find the payment of %s: %w", cs.ID, err)
 	}
-	if payment != nil {
-		if err := refunds.LockPayment(ctx, tx, *payment); err != nil {
+	if len(payments) > 1 {
+		h.logger.Warn("tickets: the checkout names none of its several payments; one that is not returned in full pays for the tickets",
+			slog.String("checkout_session_id", cs.ID.String()), slog.Int("payments", len(payments)))
+	}
+	for _, id := range payments { // in id order, as every caller that locks several
+		if err := refunds.LockPayment(ctx, tx, id); err != nil {
 			return nil, fmt.Errorf("IssueTicketsForCheckout: lock the payment of %s: %w", cs.ID, err)
 		}
 	}
@@ -283,7 +287,7 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	}
 
 	// ── Money returned before the tickets ────────────────────────────────────
-	decision, err := decideIssuanceTx(ctx, tx, cs.ID, payment, order)
+	decision, err := decideIssuanceTx(ctx, tx, cs.ID, payments, order, existing)
 	if err != nil {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: decide on %s: %w", cs.ID, err)
 	}
@@ -308,10 +312,10 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 		// Serialize with scanner-message updates before minting any ticket. The
 		// later ticket/order link can then take its NOWAIT safety lock without
 		// failing an otherwise valid paid issuance under note-update contention.
-		// Tickets issued on review hold also move the order, so that run locks
-		// it for the update at once.
+		// A run that also moves the order (tickets on review hold, an order
+		// wrongly marked refunded) locks it for the update at once.
 		lockOrder := "SELECT status FROM orders WHERE id = $1 FOR SHARE"
-		if decision.holdReason != "" {
+		if decision.holdReason != "" || decision.reopenStatus != "" {
 			lockOrder = "SELECT status FROM orders WHERE id = $1 FOR UPDATE"
 		}
 		var status string
@@ -475,6 +479,11 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 		}
 	}
 
+	if decision.reopenStatus != "" {
+		if err := h.reopenOrderTx(ctx, tx, order, decision.reopenStatus); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: reopen the order of %s: %w", cs.ID, err)
+		}
+	}
 	if decision.holdReason != "" {
 		if err := holdIssuedTicketsTx(ctx, tx, txQ, cs.ID, order, decision.holdReason); err != nil {
 			return nil, fmt.Errorf("IssueTicketsForCheckout: hold the tickets of %s: %w", cs.ID, err)

@@ -45,6 +45,7 @@ func installCheckoutShopFixture(t *testing.T, pool *pgxpool.Pool, f *hostedOrgFi
 			`DELETE FROM outbox_events WHERE aggregate_id IN (SELECT id::text FROM shop_orders WHERE org_id = $1)`,
 			`DELETE FROM shop_stock_moves WHERE org_id = $1`,
 			`DELETE FROM shop_orders WHERE org_id = $1`,
+			`DELETE FROM shop_sales WHERE org_id = $1`,
 			`DELETE FROM event_shop_offers WHERE org_id = $1`,
 			`DELETE FROM shop_variants WHERE product_id IN (SELECT id FROM shop_products WHERE org_id = $1)`,
 			`DELETE FROM shop_products WHERE org_id = $1`,
