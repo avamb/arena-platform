@@ -2106,6 +2106,24 @@ type AuthTelegramMiniappResponse struct {
 	UserId openapi_types.UUID `json:"user_id"`
 }
 
+// AuthVerifyCheckResponse defines model for AuthVerifyCheckResponse.
+type AuthVerifyCheckResponse struct {
+	// ExpiresAt ISO 8601 / RFC 3339 time until which the token works
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// PasswordRequired Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+	PasswordRequired bool `json:"password_required"`
+}
+
+// AuthVerifyConfirmBody defines model for AuthVerifyConfirmBody.
+type AuthVerifyConfirmBody struct {
+	// NewPassword Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+	NewPassword string `json:"new_password"`
+
+	// Token One-time verification token received in the registration e-mail
+	Token string `json:"token"`
+}
+
 // AuthVerifyResponse defines model for AuthVerifyResponse.
 type AuthVerifyResponse struct {
 	// Email Verified email address
@@ -14387,7 +14405,7 @@ type OnboardingApplication struct {
 	// Email Contact e-mail.
 	Email string `json:"email"`
 
-	// EmailConfirmed True once the confirmation link was opened.
+	// EmailConfirmed True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count.
 	EmailConfirmed bool `json:"email_confirmed"`
 
 	// ExpiresAt When an unfinished draft expires.
@@ -14479,6 +14497,9 @@ type OnboardingBotFormSchema struct {
 type OnboardingBotNotice struct {
 	// ApplicationId UUID of the application.
 	ApplicationId openapi_types.UUID `json:"application_id"`
+
+	// ByEmail True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty.
+	ByEmail bool `json:"by_email"`
 
 	// Locale Language to write in.
 	Locale string `json:"locale"`
@@ -32977,6 +32998,9 @@ type PostV1AuthStepUpJSONRequestBody = AuthStepUpRequest
 
 // PostV1AuthTelegramMiniappJSONRequestBody defines body for PostV1AuthTelegramMiniapp for application/json ContentType.
 type PostV1AuthTelegramMiniappJSONRequestBody = AuthTelegramMiniappRequest
+
+// PostV1AuthVerifyJSONRequestBody defines body for PostV1AuthVerify for application/json ContentType.
+type PostV1AuthVerifyJSONRequestBody = AuthVerifyConfirmBody
 
 // PostV1AuthWebLinkJSONRequestBody defines body for PostV1AuthWebLink for application/json ContentType.
 type PostV1AuthWebLinkJSONRequestBody = AuthWebLinkRequest

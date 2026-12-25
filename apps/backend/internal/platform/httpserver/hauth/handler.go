@@ -17,6 +17,9 @@ import (
 const (
 	loginRateLimitAttempts = 5
 	loginRateLimitWindow   = 15 * time.Minute
+	// loginFailuresPerAddress is how many failed sign-ins one client address
+	// may make within loginRateLimitWindow, over all e-mail addresses.
+	loginFailuresPerAddress = 60
 )
 
 // Exported constants for use by the httpserver shim layer (auth_shims.go).
@@ -48,6 +51,9 @@ type Handler struct {
 	jwtAudience           string
 	maxConcurrentSessions int
 	rateLimiter           ratelimit.Limiter
+	// loginFailures counts failed sign-ins per client address (login.go). Nil
+	// allows every request.
+	loginFailures *ratelimit.SlidingWindow
 	// trustedProxyCount is forwarded to httputil.TrustedClientIP so that the
 	// rate-limit key is derived from the real client IP rather than from the
 	// client-controlled X-Forwarded-For header. See config.TrustedProxyCount.
@@ -69,6 +75,10 @@ type Handler struct {
 	// accountLimits count requests on register, password reset and e-mail
 	// verification (account_limits.go).
 	accountLimits accountLimiters
+}
+
+func newLoginFailures() *ratelimit.SlidingWindow {
+	return ratelimit.New(ratelimit.Config{MaxAttempts: loginFailuresPerAddress, Window: loginRateLimitWindow})
 }
 
 // New creates a Handler. jwtSecret, issuer, and audience must be fully resolved
@@ -100,6 +110,7 @@ func New(
 			MaxAttempts: loginRateLimitAttempts,
 			Window:      loginRateLimitWindow,
 		}),
+		loginFailures:  newLoginFailures(),
 		webSessionIdle: DefaultWebSessionIdle,
 		stepUpLimiter:  newStepUpLimiter(),
 		webLinkLimiter: newWebLinkLimiter(),
@@ -131,6 +142,7 @@ func NewWithLimiter(
 		maxConcurrentSessions: maxSessions,
 		trustedProxyCount:     trustedProxies,
 		rateLimiter:           limiter,
+		loginFailures:         newLoginFailures(),
 		webSessionIdle:        DefaultWebSessionIdle,
 		stepUpLimiter:         newStepUpLimiter(),
 		webLinkLimiter:        newWebLinkLimiter(),

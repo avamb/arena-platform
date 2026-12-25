@@ -336,7 +336,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
 * An existing account that was never used gets a NEW membership only with a fresh secret (accountclaim)
-* Register, password reset and e-mail verification are rate limited, and register never says an address is taken
+* An e-mail is confirmed only with a password chosen through the letter (GET verify writes nothing); a grant by user_id needs a confirmed account (RequireConfirmed)
+* Register, password reset, e-mail verification and failed sign-ins per client address are rate limited, and register never says an address is taken
 * A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
 * A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
@@ -677,6 +678,7 @@ Application tables, form schema, approval, the Telegram channel of the applicati
 * Organizer applications (onboarding, spec 08_archit…
 * The Telegram channel of the organizer application…
 * A new application reaches every platform superadmin personally (e-mail + event-center bot), not the ops chat (F-006)
+* In the bot channel an address is confirmed only by the code entered in the bot (telegramConfirmed), never test EmailConfirmedAt there; the bot link and notices need it too
 
 ### [Sales links, QR and attribution](docs/agents/sales-links-attribution.md)
 

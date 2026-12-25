@@ -15,6 +15,7 @@ import { mobileFormStyles } from "./login";
  *      regardless of whether the email is known (anti-enumeration).
  *   2. ?token=<hex>   -> "Set new password" form posts to
  *      POST /v1/auth/password-reset/confirm with the token + new password.
+ *      The same form (SetPasswordForm) serves /verify-email.
  *
  * Mobile fitness (M-3):
  *   - Reuses the same minHeight 44 inputs / submit + 360 px-safe layout
@@ -159,6 +160,70 @@ function RequestForm() {
 }
 
 function ConfirmForm(props: { readonly token: string }) {
+  return <SetPasswordForm token={props.token} endpoint="/v1/auth/password-reset/confirm" copy={resetCopy} />;
+}
+
+/** What the "choose a password" form says and how its test ids start. */
+export interface SetPasswordCopy {
+  readonly testId: string;
+  readonly heading: string;
+  readonly intro: string;
+  readonly submit: string;
+  readonly submitting: string;
+  readonly done: string;
+  /** Text for an answer code the page explains itself; undefined keeps "code: message". */
+  readonly describeError?: (code: string) => string | undefined;
+}
+
+const resetCopy: SetPasswordCopy = {
+  testId: "password-reset-confirm",
+  heading: "Select a new password",
+  intro: "Select a strong password (8–72 characters). The link works one time.",
+  submit: "Update password",
+  submitting: "Updating…",
+  done: "We saved your new password.",
+};
+
+/**
+ * Sends the token of an e-mailed link with the chosen password. Returns null
+ * when the password is saved, otherwise the text to show.
+ */
+export async function postNewPassword(
+  endpoint: string,
+  token: string,
+  password: string,
+  describeError?: SetPasswordCopy["describeError"],
+): Promise<string | null> {
+  const parsed = confirmSchema.safeParse({ password });
+  if (!parsed.success) {
+    return parsed.error.issues[0]?.message ?? "This password is not correct. Check it and try again.";
+  }
+  try {
+    const res = await fetch(`${config.apiBaseUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", ...clientChannelHeaders },
+      body: JSON.stringify({ token, new_password: parsed.data.password }),
+      credentials: "omit",
+    });
+    if (res.ok) return null;
+    const body = (await safeJson(res)) as { error?: { code?: string; message?: string } } | null;
+    const code = body?.error?.code ?? `http.${res.status}`;
+    const msg = body?.error?.message ?? `HTTP ${res.status}`;
+    return describeError?.(code) ?? `${code}: ${msg}`;
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : "We could not reach the server. Please try again.";
+  }
+}
+
+/**
+ * The "choose a password" form of an e-mailed one-time link. Used by the
+ * password reset and by the e-mail confirmation (/verify-email).
+ */
+export function SetPasswordForm(props: {
+  readonly token: string;
+  readonly endpoint: string;
+  readonly copy: SetPasswordCopy;
+}) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -167,46 +232,46 @@ function ConfirmForm(props: { readonly token: string }) {
   const onSubmit = async (ev: FormEvent<HTMLFormElement>) => {
     ev.preventDefault();
     setError(null);
-    const parsed = confirmSchema.safeParse({ password });
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "This password is not correct. Check it and try again.");
-      return;
-    }
     setSubmitting(true);
-    try {
-      const res = await fetch(`${config.apiBaseUrl}/v1/auth/password-reset/confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json", ...clientChannelHeaders },
-        body: JSON.stringify({ token: props.token, new_password: parsed.data.password }),
-        credentials: "omit",
-      });
-      if (!res.ok) {
-        const body = (await safeJson(res)) as { error?: { code?: string; message?: string } } | null;
-        const code = body?.error?.code ?? `http.${res.status}`;
-        const msg = body?.error?.message ?? `HTTP ${res.status}`;
-        setError(`${code}: ${msg}`);
-        return;
-      }
-      setDone(true);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We could not reach the server. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
+    const failure = await postNewPassword(props.endpoint, props.token, password, props.copy.describeError);
+    setSubmitting(false);
+    if (failure === null) setDone(true);
+    else setError(failure);
   };
 
+  return (
+    <SetPasswordView
+      copy={props.copy}
+      password={password}
+      error={error}
+      done={done}
+      submitting={submitting}
+      onPassword={setPassword}
+      onSubmit={onSubmit}
+    />
+  );
+}
+
+export function SetPasswordView(props: {
+  readonly copy: SetPasswordCopy;
+  readonly password: string;
+  readonly error: string | null;
+  readonly done: boolean;
+  readonly submitting: boolean;
+  readonly onPassword: (value: string) => void;
+  readonly onSubmit: (ev: FormEvent<HTMLFormElement>) => void;
+}) {
+  const { copy, password, error, done, submitting } = props;
   return (
     <section
       aria-labelledby="reset-confirm-heading"
       style={mobileFormStyles.pageStyle}
-      data-testid="password-reset-confirm"
+      data-testid={copy.testId}
     >
       <h1 id="reset-confirm-heading" style={headingStyle}>
-        Select a new password
+        {copy.heading}
       </h1>
-      <p style={subStyle}>
-        Select a strong password (8–72 characters). The link works one time.
-      </p>
+      <p style={subStyle}>{copy.intro}</p>
       {error !== null ? (
         <div role="alert" aria-live="assertive" style={mobileFormStyles.alertStyle} data-testid="reset-error">
           {error}
@@ -214,14 +279,14 @@ function ConfirmForm(props: { readonly token: string }) {
       ) : null}
       {done ? (
         <div role="status" aria-live="polite" style={successStyle} data-testid="reset-confirm-done">
-          We saved your new password. Now you can{" "}
+          {copy.done} Now you can{" "}
           <Link to="/login" style={mobileFormStyles.linkStyle}>
             sign in
           </Link>
           .
         </div>
       ) : (
-        <form onSubmit={onSubmit} style={formStyle} noValidate>
+        <form onSubmit={props.onSubmit} style={formStyle} noValidate>
           <label style={labelStyle}>
             <span>New password</span>
             <input
@@ -229,7 +294,7 @@ function ConfirmForm(props: { readonly token: string }) {
               inputMode="text"
               autoComplete="new-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => props.onPassword(e.target.value)}
               style={mobileFormStyles.inputStyle}
               data-testid="reset-password"
               minLength={8}
@@ -242,7 +307,7 @@ function ConfirmForm(props: { readonly token: string }) {
             style={mobileFormStyles.submitStyle}
             data-testid="reset-submit"
           >
-            {submitting ? "Updating…" : "Update password"}
+            {submitting ? copy.submitting : copy.submit}
           </button>
         </form>
       )}
