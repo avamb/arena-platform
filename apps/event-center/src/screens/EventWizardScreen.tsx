@@ -13,9 +13,9 @@
  * removed only after the server confirmed the save.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
-import { checkEventBundle, createEventFromBundle } from "@/lib/api/endpoints";
+import { checkEventBundle, createEventFromBundle, fetchEventStatus, listSessions } from "@/lib/api/endpoints";
 import { posterApi } from "@/components/EventPoster";
 import { usePosterPicker } from "@/components/PosterPicker";
 import { useWizardPoster } from "@/components/useWizardPoster";
@@ -40,6 +40,7 @@ import {
   isBlank,
   loadDraft,
   newDraft,
+  recordDateWritten,
   recordPosterProgress,
   recordVenueCreated,
   reduceDraft,
@@ -49,7 +50,8 @@ import {
 } from "@/lib/wizard/draft";
 import { makeId } from "@/lib/wizard/ids";
 import { checkErrorKey, checkWarningKey } from "@/lib/wizard/messages";
-import { createSaver, saveBlockers, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
+import { createSaver, saveBlockers, statusOrGone, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
+import { keepSavedNotes, savedNotes } from "@/lib/wizard/savedNotes";
 import { wizardVenueApi } from "@/lib/wizard/venueApi";
 import {
   createScheduler,
@@ -165,7 +167,13 @@ function Wizard() {
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const saver = useMemo(
-    () => createSaver({ post: (bundle) => createEventFromBundle(orgId, bundle), venues: wizardVenueApi(() => localeRef.current) }),
+    () =>
+      createSaver({
+        post: (bundle) => createEventFromBundle(orgId, bundle),
+        venues: wizardVenueApi(() => localeRef.current),
+        eventStatus: (eventId) => fetchEventStatus(orgId, eventId),
+        sessionStatuses: async (eventId) => new Map((await listSessions(orgId, eventId)).sessions.map((s) => [s.id, s.status])),
+      }),
     [orgId],
   );
   const [saveView, setSaveView] = useState<SaveView>({ phase: "idle" });
@@ -196,6 +204,30 @@ function Wizard() {
     [flow],
   );
   useEffect(() => saveDraft(orgId, draft), [orgId, draft]);
+
+  // An earlier press may have written the event: its dates go on sale at once when it is published by now.
+  const writtenId = draft.written.eventId;
+  const eventStatusKey = ["events", orgId, "status", writtenId];
+  const eventStatus = useQuery({
+    queryKey: eventStatusKey,
+    queryFn: () => statusOrGone(() => fetchEventStatus(orgId, writtenId)),
+    enabled: writtenId !== "",
+    staleTime: 0,
+    // Read when the form opens and again when the person comes back to the tab.
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+  });
+  // What the note beside the button says, and the only thing the press agrees to.
+  const eventNote: "draft" | "published" | "reading" | "unread" =
+    writtenId === ""
+      ? "draft"
+      : eventStatus.isError
+        ? "unread"
+        : eventStatus.data === undefined || (eventStatus.isFetching && !eventStatus.isFetchedAfterMount)
+          ? "reading"
+          : eventStatus.data === "published"
+            ? "published"
+            : "draft";
 
   const { state, request, retry } = useBundleCheck(orgId);
   const blank = isBlank(draft);
@@ -309,7 +341,9 @@ function Wizard() {
   // Poster first: the person chose a poster or "Continue without a poster" (a person who may not upload is never asked).
   const posterUploading = poster.view.upload.phase === "uploading";
   const posterDecided = posterStepSettled(posterCan, draft.posterDecision);
+  const statusShown = eventNote === "draft" || eventNote === "published";
   const canCreate =
+    statusShown &&
     checkSettled && nothingWrong && blockers.length === 0 && !saving && !created && !posterUnsettled && posterDecided && !posterUploading;
   useEffect(() => {
     if (posterDecided && !blank) flow.mark("poster");
@@ -319,7 +353,8 @@ function Wizard() {
   }, [flow, canCreate]);
   let createHint: string | null = null;
   if (blockers[0] === "venueCreate") createHint = t("wizard.create.hint.venueCreate");
-  else if (!checkSettled) createHint = t("wizard.create.hint.checking");
+  else if (eventNote === "unread") createHint = null; // the note beside the button says it, with its own button
+  else if (!checkSettled || !statusShown) createHint = t("wizard.create.hint.checking");
   else if (!nothingWrong) createHint = t("wizard.create.hint.invalid");
   else if (posterUnsettled) createHint = t("wizard.create.hint.poster");
   else if (posterUploading) createHint = t("wizard.create.hint.posterUploading");
@@ -349,6 +384,11 @@ function Wizard() {
       eventId: sent.poster.eventId,
       save: async () => {
         const out = await saver.save(sent, orgId, {
+          shownPublished: eventNote === "published",
+          onDate: (eventId, index) => {
+            recordDateWritten(orgId, sent.id, eventId, index);
+            if (aliveRef.current) dispatch({ type: "dateWritten", eventId, index });
+          },
           // The venue exists from now on: the draft names it, so a retry never creates a second one.
           onVenue: (venue) => {
             recordVenueCreated(orgId, sent.id, venue);
@@ -356,7 +396,11 @@ function Wizard() {
             if (aliveRef.current) dispatch({ type: "venueCreated", venue });
           },
         });
-        if (out.kind === "saved") savedSession = out.sessionId;
+        if (out.kind === "saved") {
+          savedSession = out.sessionId;
+          // Shown on the page that opens next: the seat map or the event card.
+          keepSavedNotes(orgId, out.eventId, savedNotes(sent, out.dates));
+        }
         return out;
       },
       onProgress: progress,
@@ -404,6 +448,12 @@ function Wizard() {
       return;
     }
     const outcome = result.outcome;
+    if (outcome.kind === "statusChanged" && outcome.progress !== undefined) {
+      // The note beside the button says what the save has just read.
+      const queryKey = ["events", orgId, "status", outcome.progress.eventId];
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, outcome.status);
+    }
     // The draft stays whole. A refusal is explained field by field with the platform own check.
     let fields: CheckError[] = [];
     const at = outcome.progress;
@@ -411,7 +461,8 @@ function Wizard() {
       try {
         const index = at === undefined ? 0 : Math.max(at.dateIndex, 0);
         const eventId = at === undefined || at.eventId === "" ? undefined : at.eventId;
-        const again = (await checkEventBundle(orgId, buildBundle(sent, { orgId, eventId }, index))) as CheckAnswer;
+        const eventPublished = eventId !== undefined && (await fetchEventStatus(orgId, eventId)) === "published";
+        const again = (await checkEventBundle(orgId, buildBundle(sent, { orgId, eventId, eventPublished }, index))) as CheckAnswer;
         fields = again.errors;
       } catch {
         fields = [];
@@ -526,7 +577,7 @@ function Wizard() {
         </div>
       )}
 
-      {saveView.phase === "failed" && <SaveFailure view={saveView} orgId={orgId} totalDates={draft.dates.length} t={t} />}
+      {saveView.phase === "failed" && <SaveFailure view={saveView} orgId={orgId} draft={draft} t={t} />}
       {saveView.phase === "posterUploadFailed" && (
         <div className="notice notice-bad" role="alert" data-testid="wizard-poster-upload-failed" data-kind={saveView.failure.kind}>
           <p>{t(saveView.failure.kind === "rejected" ? "wizard.create.uploadRejected" : "wizard.create.uploadFailed")}</p>
@@ -568,9 +619,25 @@ function Wizard() {
         </div>
       )}
 
-      <p className="field-hint" data-testid="wizard-create-note">
-        {t("wizard.create.note")}
-      </p>
+      {/* One note at a time: a draft, or on sale at once. Nothing is said until the status is read. */}
+      {!created && eventNote === "draft" && (
+        <p className="field-hint" data-testid="wizard-create-note">
+          {t("wizard.create.note")}
+        </p>
+      )}
+      {!created && eventNote === "published" && (
+        <p className="notice" role="status" data-testid="wizard-event-published">
+          {t("wizard.create.eventPublished")}
+        </p>
+      )}
+      {!created && eventNote === "unread" && (
+        <div className="notice notice-bad" role="alert" data-testid="wizard-event-unread">
+          <p>{t("wizard.create.statusUnread")}</p>
+          <button type="button" className="btn" onClick={() => void eventStatus.refetch()} disabled={eventStatus.isFetching} data-testid="wizard-event-read">
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
       <div className="actions">
         <button
           type="button"
@@ -609,27 +676,37 @@ function textOfError(e: CheckError, t: (key: MessageKey) => string): string {
 /** F-004: what is already saved when a save with several dates stops half way. */
 function partialLine(
   progress: SaveProgress | undefined,
-  totalDates: number,
+  draft: WizardDraft,
   t: (key: MessageKey, params?: Record<string, string | number>) => string,
 ): string | null {
-  if (progress === undefined || progress.step !== "date" || progress.savedDates === 0) return null;
-  return t("wizard.create.partial", { saved: progress.savedDates, total: totalDates, n: progress.dateIndex + 1 });
+  const total = draft.dates.length;
+  const saved = draft.written.dates;
+  if (progress === undefined || progress.step !== "date" || saved === 0 || saved >= total) return null;
+  return t("wizard.create.partial", { saved, total, n: Math.max(progress.dateIndex, saved) + 1 });
 }
 
 function SaveFailure({
   view,
   orgId,
-  totalDates,
+  draft,
   t,
 }: {
   view: Extract<SaveView, { phase: "failed" }>;
   orgId: string;
-  totalDates: number;
+  draft: WizardDraft;
   t: (key: MessageKey, params?: Record<string, string | number>) => string;
 }) {
   const o = view.outcome;
-  const partial = partialLine(o.progress, totalDates, t);
+  const partial = partialLine(o.progress, draft, t);
   const venueStep = o.progress?.step === "venue";
+  if (o.kind === "statusChanged") {
+    return (
+      <div className="notice notice-bad" role="alert" data-testid="wizard-save-status-changed">
+        {partial !== null && <p data-testid="wizard-save-partial">{partial}</p>}
+        <p>{t("wizard.create.statusChanged")}</p>
+      </div>
+    );
+  }
   if (o.kind === "unknown") {
     return (
       <div className="notice notice-bad" role="alert" data-testid="wizard-save-unknown">

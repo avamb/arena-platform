@@ -377,6 +377,8 @@ The event-bundle import (source=arena) and its dry run, read-back, venue and cha
 * An event is read back as importable bundles by GET…
 * A bundle with arenaSessionId and no day/time keeps the stored start and end; a start without endTime keeps the length
 * An import locks the sessions of its event by id (LockEventSessions), then writes the events row; never the event row first
+* An import and the status route publish by one rule (eventpublish): drafts go on sale with the event, a new date in a published event is scheduled unless publish is false (absent is not false)
+* Every categoryList entry is a category of its own: a repeated name without an id is 422 import.duplicate_category (tierMatch)
 
 ### [Payments, hosted checkout and payment webhooks](docs/agents/payments-checkout-webhooks.md)
 
