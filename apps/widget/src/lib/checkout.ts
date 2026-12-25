@@ -852,6 +852,8 @@ export interface CheckoutI18nStrings {
   unpaid_note: string;
   /** Link back to the open payment page of that order. */
   unpaid_continue: string;
+  /** The same view when the order has no payment page to go back to. */
+  unpaid_note_ended: string;
   /** Cancels the unpaid order and shows the picker again. */
   unpaid_choose_seats: string;
   /** The expired order's seats are not held any more: shown when recovery is refused. */
@@ -994,6 +996,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     continue_to_payment: 'Continue to payment',
     unpaid_title: 'Your order is not paid yet',
     unpaid_note: 'You can continue the payment, or cancel the order and choose again.',
+    unpaid_note_ended: 'If you have paid, wait for the confirmation. If not, choose the tickets again.',
     unpaid_continue: 'Continue payment',
     unpaid_choose_seats: 'Cancel and choose seats',
     recover_seats_gone: 'Your seats are not held any more. Choose the seats again.',
@@ -1079,6 +1082,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     continue_to_payment: 'Перейти к оплате',
     unpaid_title: 'Заказ ещё не оплачен',
     unpaid_note: 'Можно продолжить оплату или отменить заказ и выбрать заново.',
+    unpaid_note_ended: 'Если вы оплатили заказ, дождитесь подтверждения. Если нет, выберите билеты ещё раз.',
     unpaid_continue: 'Продолжить оплату',
     unpaid_choose_seats: 'Отменить и выбрать места',
     recover_seats_gone: 'Ваши места больше не забронированы. Выберите места ещё раз.',
@@ -1165,6 +1169,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     continue_to_payment: 'Pokračovat k platbě',
     unpaid_title: 'Objednávka zatím není zaplacena',
     unpaid_note: 'Můžete pokračovat v platbě, nebo objednávku zrušit a vybrat znovu.',
+    unpaid_note_ended: 'Pokud jste zaplatili, počkejte na potvrzení. Pokud ne, vyberte si vstupenky znovu.',
     unpaid_continue: 'Pokračovat v platbě',
     unpaid_choose_seats: 'Zrušit a vybrat místa',
     recover_seats_gone: 'Vaše místa už nejsou rezervována. Vyberte si místa znovu.',
@@ -1251,6 +1256,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     continue_to_payment: 'המשך לתשלום',
     unpaid_title: 'ההזמנה עדיין לא שולמה',
     unpaid_note: 'אפשר להמשיך בתשלום, או לבטל את ההזמנה ולבחור מחדש.',
+    unpaid_note_ended: 'אם שילמת, יש להמתין לאישור. אם לא, יש לבחור את הכרטיסים שוב.',
     unpaid_continue: 'להמשיך בתשלום',
     unpaid_choose_seats: 'לבטל ולבחור מקומות',
     recover_seats_gone: 'המקומות שלך כבר לא שמורים. יש לבחור את המקומות שוב.',
@@ -1336,6 +1342,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     continue_to_payment: 'Continuar al pago',
     unpaid_title: 'Tu pedido aún no está pagado',
     unpaid_note: 'Puedes continuar con el pago, o cancelar el pedido y elegir de nuevo.',
+    unpaid_note_ended: 'Si has pagado, espera la confirmación. Si no, elige las entradas de nuevo.',
     unpaid_continue: 'Continuar el pago',
     unpaid_choose_seats: 'Cancelar y elegir asientos',
     recover_seats_gone: 'Tus asientos ya no están reservados. Elige los asientos de nuevo.',

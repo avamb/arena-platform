@@ -191,7 +191,7 @@
     <div class="status-unpaid" role="status" data-testid="order-unpaid">
       <div class="status-icon warning" aria-hidden="true">!</div>
       <h2 class="status-title">{t.unpaid_title}</h2>
-      <p class="status-message">{t.unpaid_note}</p>
+      <p class="status-message">{paymentUrl ? t.unpaid_note : t.unpaid_note_ended}</p>
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} data-testid="hold-countdown">
           ⏱ {holdCountdown} {t.remaining}
@@ -208,13 +208,13 @@
       {#if onChooseSeats}
         <button
           type="button"
-          class="action-btn secondary"
+          class="action-btn {paymentUrl ? 'secondary' : 'primary'}"
           onclick={onChooseSeats}
           disabled={actionLoading}
           aria-busy={actionLoading}
           data-testid="choose-other-seats"
         >
-          {t.unpaid_choose_seats}
+          {paymentUrl ? t.unpaid_choose_seats : t.recover_choose_tickets}
         </button>
       {/if}
     </div>

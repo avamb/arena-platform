@@ -102,6 +102,11 @@ describe('pending order that is not paid yet', () => {
     expect(unpaid).not.toContain('spinner');
   });
 
+  it('without a payment page never promises to continue, and offers the tickets again', () => {
+    expect(orderStatusSource).toContain('{paymentUrl ? t.unpaid_note : t.unpaid_note_ended}');
+    expect(orderStatusSource).toContain('{paymentUrl ? t.unpaid_choose_seats : t.recover_choose_tickets}');
+  });
+
   it('never on a status-only widget, and the pending status keeps being asked', () => {
     expect(widgetSource).toContain('unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}');
     expect(widgetSource).toContain('onChooseSeats={statusOnly ? undefined : leaveUnpaidOrder}');
@@ -147,7 +152,7 @@ describe('pending order that is not paid yet', () => {
   });
 
   it('localizes the new words in every supported locale', () => {
-    for (const key of ['unpaid_title', 'unpaid_note', 'unpaid_continue', 'unpaid_choose_seats', 'unpaid_payment_open'] as const) {
+    for (const key of ['unpaid_title', 'unpaid_note', 'unpaid_note_ended', 'unpaid_continue', 'unpaid_choose_seats', 'unpaid_payment_open'] as const) {
       for (const locale of SUPPORTED_LOCALES) {
         const label = CHECKOUT_I18N[locale]?.[key];
         expect(label, `${key} missing for ${locale}`).toBeTruthy();
