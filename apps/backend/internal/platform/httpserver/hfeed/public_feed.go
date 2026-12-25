@@ -32,6 +32,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -940,6 +941,9 @@ func (h *Handler) HandlePublicFeedEvent(w http.ResponseWriter, r *http.Request) 
 			// 0183). Non-fatal: without them sales_state is "" and the
 			// categories still report their own availability.
 			salesNow := time.Now().UTC()
+			// A date still in draft is not offered: it is not on sale either
+			// (GetPublicCheckoutContext, hcheckout.CheckSessionSalesOpen).
+			sessions = slices.DeleteFunc(sessions, func(s gen.SessionRow) bool { return s.Status == "draft" })
 			sessionIDs := make([]uuid.UUID, 0, len(sessions))
 			for _, sess := range sessions {
 				sessionIDs = append(sessionIDs, sess.ID)

@@ -78,15 +78,16 @@ func TestRecoverGA_EmbeddedFormThatEndedIsNotOffered(t *testing.T) {
 	}
 }
 
-// A provider whose page arena cannot read back (Stripe): the page of the ended
-// hold must not keep the recovered hold.
+// Stripe says that the page of the ended hold closed unpaid: it must not keep
+// the recovered hold.
 func TestRecoverGA_LeavingFreesThePlacesAtOnce(t *testing.T) {
 	pool, ctx := integrationPool(t), t.Context()
 	f := newHostedOrgFixture(t, ctx, pool, "lpl")
 	defer f.cleanup()
 	defer moneyChecksCleanup(pool, f.orgID)()
-	srv := buildHostedCheckoutServer(t, pool, newStubStripe(t).baseURL())
-	cs, _, _ := startHostedCheckout(t, ctx, srv, f)
+	stripe := newStubStripe(t)
+	srv := buildHostedCheckoutServer(t, pool, stripe.baseURL())
+	cs, _, page := startHostedCheckout(t, ctx, srv, f)
 	row, err := gen.New(pool).GetCheckoutSessionByID(ctx, cs)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +106,7 @@ func TestRecoverGA_LeavingFreesThePlacesAtOnce(t *testing.T) {
 	if heldOf(t, ctx, pool, f.sessionID) == 0 {
 		t.Fatal("the recovered hold holds nothing")
 	}
+	stripe.setPage(page, "expired")
 	if code, body := postCancel(t, srv, token); code != http.StatusOK || body["cancelled"] != true {
 		t.Fatalf("cancel of a recovered order = %d %v; want 200 cancelled", code, body)
 	}

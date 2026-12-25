@@ -418,6 +418,9 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * Rolling back only the image: the letter of a payment for a cancelled date has its own job type, the old worker never sends the old promise (0266)
 * A cancelled event (events.cancelled_at) is a cancelled date for a payment: LockEventSessions first, no letters, earliest known time decides, unknown time never voids an issued order
 * A payment after its date was cancelled or its event deleted: order paid, no tickets, no automatic refund, the organizer decides (dategone, late_payments organizer_decides, 0266)
+* The buyer's cancel closes an order only when the provider said nobody paid; silence is 409 with details.reason provider_unreachable (checkout_cancel_ask.go)
+* A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
+* An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409), two payments under review do not block each other; /checkout/{id}/complete needs a succeeded payment of that checkout
 * Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 
 ### [Meta integration](docs/agents/meta-integration.md)
@@ -466,6 +469,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
 * An order without tickets is refunded as one unit whose ticket_id is the order's id (status not_issued, refunds/unissued.go)
 * A refund of an order without tickets obeys disputes; the accounting workbook lists the order as not_issued, orderexport stays ticket-only
+* A full refund closes a ticket payment under review (checkout, order, hold); a part refund is refused
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -567,6 +571,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A closed hold keeps no seat links: its seats are read from the order's items (LoadHeldUnits), taken again whole or refunded, and /recover refuses them
 * A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
 * What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
+* DELETE /v1/reservations/{id} refuses a hold with an open order or a payable attempt; a completed checkout without its hold is an error of the convert job
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -592,6 +597,7 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
 * The bulk price keeps the planned price steps unless windows is sent
 * A cancellation also reaches an order paid a moment ago whose tickets are still being issued (AffectedOrders, TicketsPending)
+* A draft date inside a published event is neither shown nor sold (409 session.not_scheduled); PATCH the session to scheduled
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
@@ -738,6 +744,7 @@ Platform promo codes: validation path, answers, attempts, bot and web promo scre
 * Web promo codes (4-3, apps/event-center) reuse the…
 * A promo code's answers carry sessions and warnings…
 * Every check of a promo code leaves a row in promo_…
+* A code limited to categories discounts only its own lines (ordering.SplitMoney), a late payment keeps the stored lines
 
 ### [Hosted pages, widget and buyer-facing pages](docs/agents/public-pages-widget.md)
 

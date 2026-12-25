@@ -181,7 +181,8 @@ type createRefundRequest struct {
 // HandleCreateRefund serves POST /v1/refunds.
 //
 // Creates a new refund request in the 'requested' state after validating:
-//   - The payment intent exists and is in the 'succeeded' state.
+//   - The payment intent exists and is in the 'succeeded' state, or is a
+//     ticket payment under review that is refunded in full.
 //   - The refund currency matches the payment intent currency.
 //   - The requested amount does not exceed the remaining refundable balance
 //     (intent.amount − SUM of all non-failed refunds for that intent).
@@ -324,8 +325,19 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 
 	// Guard: the payment intent must be in the 'succeeded' state.
 	// Refunding a non-succeeded intent (created, processing, failed, …) is
-	// invalid because the charge was never fully captured.
-	if pi.State != "succeeded" {
+	// invalid because the charge was never fully captured. A ticket payment
+	// under review is refunded in full: its approval closes the review.
+	inReview, reviewErr := h.refundReview(ctx, tx, pi, req.Amount)
+	if reviewErr != nil {
+		if !h.writeReviewConflict(w, r, reviewErr) {
+			h.logger.Error("refund: review check failed", slog.String("error", reviewErr.Error()))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"refund.pi_lookup_failed", "failed to look up payment intent", r,
+			))
+		}
+		return
+	}
+	if pi.State != "succeeded" && !inReview {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
 			"refund.intent_not_succeeded",
 			"refunds can only be created for succeeded payment intents",
@@ -658,8 +670,19 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Re-validate: intent must still be in 'succeeded' state.
-	if pi.State != "succeeded" {
+	// Re-validate: intent must still be in 'succeeded' state, or the refund is
+	// the way out of its review.
+	inReview, reviewErr := h.refundReview(ctx, tx, pi, refund.Amount)
+	if reviewErr != nil {
+		if !h.writeReviewConflict(w, r, reviewErr) {
+			h.logger.Error("refund: approve review check failed", slog.String("error", reviewErr.Error()))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"refund.pi_lookup_failed", "failed to look up payment intent", r,
+			))
+		}
+		return
+	}
+	if pi.State != "succeeded" && !inReview {
 		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
 			"refund.intent_not_succeeded",
 			"cannot approve refund: payment intent is no longer in succeeded state",
@@ -732,6 +755,21 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 	if derr := refunds.CheckDisputesTx(ctx, tx, piID, 0); derr != nil {
 		h.writeDisputeCheckError(w, r, derr)
 		return
+	}
+
+	if inReview {
+		closed, closeErr := h.closeReviewForRefundTx(ctx, tx, pi)
+		if closeErr != nil {
+			if !h.writeReviewConflict(w, r, closeErr) {
+				h.logger.Error("refund: approve could not close the review",
+					slog.String("id", id.String()), slog.String("error", closeErr.Error()))
+				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+					"refund.transition_failed", "failed to approve refund", r,
+				))
+			}
+			return
+		}
+		pi = closed
 	}
 
 	needsManualReview := h.refundNeedsManualReviewWithPI(ctx, refund, pi)

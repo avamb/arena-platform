@@ -179,7 +179,7 @@ func TestPR204_Step4_ConvertFileExists(t *testing.T) {
 	}
 
 	// Must be idempotent for already-converted/terminal reservations.
-	if !strings.Contains(content, `"converted", "expired", "cancelled"`) {
+	if !strings.Contains(content, `case "converted":`) || !strings.Contains(content, `case "expired", "cancelled":`) {
 		t.Error("convertReservationTx must skip already-converted/expired/cancelled reservations (idempotent)")
 	}
 

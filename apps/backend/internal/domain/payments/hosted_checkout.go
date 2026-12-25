@@ -216,15 +216,20 @@ type HostedPaymentLookupResult struct {
 	// status answer carries it (HostedPaymentUnpaid). Empty when the
 	// provider does not say; AllPay's paymentstatus never does.
 	URL string
+	// NotFound marks a HostedPaymentUnpaid that rests on "no such payment":
+	// the provider would say the same to another merchant's keys, so it counts
+	// only for the configuration the payment was started with, unchanged since.
+	NotFound bool
 	// Attempt is the last declined attempt of an existing order, when the
 	// provider reports one (HostedPaymentUnpaid). For the sales funnel only.
 	Attempt *PaymentAttempt
 }
 
-// HostedPaymentLookup is implemented by a provider with
-// Capabilities.ReferenceIsPaymentID: it reads one hosted payment back by the
-// reference arena filed it under. The checkout.payment_recover job uses it
-// when arena lost the provider's answer to CreateCheckoutSession.
+// HostedPaymentLookup is implemented by a provider whose payments can be read
+// back by payment_intents.provider_payment_id. The buyer's cancel asks it
+// before it closes an order. The checkout.payment_recover job uses it too, for
+// a provider with Capabilities.ReferenceIsPaymentID, when arena lost the
+// answer to CreateCheckoutSession. An error is an unknown outcome.
 type HostedPaymentLookup interface {
 	LookupHostedPayment(ctx context.Context, reference string) (HostedPaymentLookupResult, error)
 }

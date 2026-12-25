@@ -60,6 +60,47 @@ func TestAB41_SelectProviderConfig(t *testing.T) {
 	}
 }
 
+// TestSelectSaleProviderConfig: a new sale never falls back from a live
+// config, whatever its state, to a test one.
+func TestSelectSaleProviderConfig(t *testing.T) {
+	t.Parallel()
+	test := cfgRow("stripe", "test", "configured", true)
+	deleted := cfgRow("stripe", "live", "configured", false)
+	now := time.Now()
+	deleted.DeletedAt = &now
+	for _, tc := range []struct {
+		name     string
+		rows     []gen.PaymentProviderConfigRow
+		kyb      string
+		wantCode string
+		wantMode string
+	}{
+		{"only test", []gen.PaymentProviderConfigRow{test}, "verified", "", "test"},
+		{"live usable", []gen.PaymentProviderConfigRow{test, cfgRow("stripe", "live", "configured", true)}, "verified", "", "live"},
+		{"live inactive", []gen.PaymentProviderConfigRow{test, cfgRow("Stripe", "live", "configured", false)}, "verified", ErrCodeProviderInactive, ""},
+		{"live incomplete", []gen.PaymentProviderConfigRow{cfgRow("stripe", "live", "missing_required_fields", true), test}, "verified", ErrCodeProviderMissingFields, ""},
+		{"live without kyb", []gen.PaymentProviderConfigRow{test, cfgRow("stripe", "live", "configured", true)}, "pending", ErrCodeProviderKYBRequired, ""},
+		{"live deleted", []gen.PaymentProviderConfigRow{test, deleted}, "verified", "", "test"},
+		{"live of another provider", []gen.PaymentProviderConfigRow{test, cfgRow("allpay", "live", "configured", false)}, "verified", "", "test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := SelectSaleProviderConfig(tc.rows, "stripe", tc.kyb)
+			// A sale and the later reads and refunds of it agree on the mode.
+			if same, sameErr := SelectProviderConfig(tc.rows, "stripe", tc.kyb); err == nil && (sameErr != nil || same.Mode != got.Mode) {
+				t.Errorf("sold through %s, served through %s (%v)", got.Mode, same.Mode, sameErr)
+			}
+			code := ""
+			if err != nil {
+				code = err.Code
+			}
+			if code != tc.wantCode || got.Mode != tc.wantMode {
+				t.Fatalf("mode=%q code=%q, want %q %q", got.Mode, code, tc.wantMode, tc.wantCode)
+			}
+		})
+	}
+}
+
 func TestAB41_WebhookSecretFromConfig(t *testing.T) {
 	t.Parallel()
 	stripe := cfgRow("stripe", "live", "configured", true)

@@ -76,6 +76,9 @@ type stubStripe struct {
 	// sessionPI is the payment_intent GET /v1/checkout/sessions/{id}
 	// reports; empty answers 404.
 	sessionPI string
+	// pages answers GET /v1/checkout/sessions/{id} of a hosted session, by
+	// id (setPage); "" answers 500, an id not in the map goes on below.
+	pages map[string]string
 
 	// refundObjects answers GET /v1/refunds/{id}: refund id -> JSON body;
 	// an id not in the map is 404, a body that is empty answers 500.
@@ -178,10 +181,50 @@ func (s *stubStripe) setRefund(id, status string, amount int, currency, paymentI
 		id, status, amount, currency, paymentIntent)
 }
 
+// setPage says what a read of the hosted session id answers: "open",
+// "expired", "paid", "paid_unnamed" (without its amount), "processing" or
+// "down".
+func (s *stubStripe) setPage(id, state string) {
+	c, _ := stubSessionCharges.Load(id)
+	charge, _ := c.(stubCharge)
+	total := fmt.Sprintf(`,"amount_total":%d,"currency":%q`, charge.amount, charge.currency)
+	body := map[string]string{
+		"open":         `{"id":%q,"status":"open","payment_status":"unpaid"}`,
+		"expired":      `{"id":%q,"status":"expired","payment_status":"unpaid"}`,
+		"processing":   `{"id":%q,"status":"complete","payment_status":"unpaid","payment_intent":{"id":"pi_read","status":"processing"}}`,
+		"paid":         `{"id":%q,"status":"complete","payment_status":"paid","payment_intent":{"id":"pi_` + id + `","status":"succeeded"}` + total + `}`,
+		"paid_unnamed": `{"id":%q,"status":"complete","payment_status":"paid","payment_intent":{"id":"pi_` + id + `","status":"succeeded"}}`,
+	}[state]
+	if body != "" {
+		body = fmt.Sprintf(body, id)
+	}
+	s.refundMu.Lock()
+	defer s.refundMu.Unlock()
+	if s.pages == nil {
+		s.pages = map[string]string{}
+	}
+	s.pages[id] = body
+}
+
+// page is the answer set with setPage for a GET path.
+func (s *stubStripe) page(path string) (string, bool) {
+	s.refundMu.Lock()
+	defer s.refundMu.Unlock()
+	body, ok := s.pages[path[strings.LastIndex(path, "/")+1:]]
+	return body, ok
+}
+
 func newStubStripe(t *testing.T) *stubStripe {
 	t.Helper()
 	s := &stubStripe{}
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := s.page(r.URL.Path); ok && r.Method == http.MethodGet {
+			if body == "" {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			_, _ = fmt.Fprint(w, body)
+			return
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/expire") && strings.Contains(r.URL.Path, "/checkout/sessions/"):
 			id := strings.TrimSuffix(r.URL.Path, "/expire")

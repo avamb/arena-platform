@@ -26,12 +26,15 @@
 --                    future sessions a partner box office sells (sales_mode
 --                    'external', migration 0221); they own no seats, so they
 --                    are never selling and have no places left here
+--   future_draft_sessions
+--                    future sessions still in draft: nobody can buy them, so
+--                    they are never selling and have no places left here
 SELECT s.event_id,
        count(*)::bigint                                   AS session_count,
        count(*) FILTER (WHERE s.end_at > now())::bigint   AS future_sessions,
        min(s.start_at) FILTER (WHERE s.end_at > now())    AS next_session_at,
        COALESCE(bool_or(
-           s.end_at > now() AND s.sales_end_at > now()
+           s.status <> 'draft' AND s.end_at > now() AND s.sales_end_at > now()
            AND NOT EXISTS (SELECT 1 FROM session_sales_states st WHERE st.session_id = s.id)
            AND EXISTS (
                SELECT 1
@@ -45,7 +48,7 @@ SELECT s.event_id,
                  AND  (tt.sale_window_end   IS NULL OR tt.sale_window_end   >= now()))
        ), false)                                          AS selling,
        COALESCE(bool_or(
-           s.end_at > now()
+           s.status <> 'draft' AND s.end_at > now()
            AND NOT EXISTS (SELECT 1 FROM session_sales_states st
                             WHERE st.session_id = s.id AND st.state = 'sold_out')
            AND EXISTS (
@@ -57,7 +60,9 @@ SELECT s.event_id,
                  AND  tt.deleted_at IS NULL)
        ), false)                                          AS places_left,
        count(*) FILTER (WHERE s.end_at > now()
-                          AND s.sales_mode = 'external')::bigint AS future_external_sessions
+                          AND s.status <> 'draft' AND s.sales_mode = 'external')::bigint AS future_external_sessions,
+       count(*) FILTER (WHERE s.end_at > now()
+                          AND s.status = 'draft')::bigint AS future_draft_sessions
 FROM   sessions s
 WHERE  s.event_id = ANY($1::uuid[])
   AND  s.deleted_at IS NULL

@@ -377,17 +377,30 @@ func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uu
 	if cfgErr != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %s", provider, orgID, cfgErr.Message)
 	}
+	return s.lookupWithConfig(ctx, entry, cfg, reference)
+}
+
+// lookupWithConfig asks the provider about reference with one configuration.
+func (s *StripePaymentStarter) lookupWithConfig(ctx context.Context, entry payments.Entry, cfg gen.PaymentProviderConfigRow, reference string) (HostedPaymentLookup, error) {
+	provider := entry.Descriptor.Name
 	opts := s.opts
 	opts.Mode = cfg.Mode
 	module, err := entry.Build(payments.SecretsFromJSON(cfg.Secrets), opts)
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}
-	lookup, ok := module.(payments.HostedPaymentLookup)
-	if !ok {
-		return HostedPaymentLookup{}, fmt.Errorf("%s lookup: module %T cannot read a payment back", provider, module)
+	var res payments.HostedPaymentLookupResult
+	switch m := module.(type) {
+	case payments.HostedPaymentLookup:
+		res, err = m.LookupHostedPayment(ctx, reference)
+	case payments.PaymentPageReader:
+		var page payments.PaymentPage
+		if page, err = m.ReadPaymentPage(ctx, reference); err == nil {
+			res = pageAnswer(reference, page)
+		}
+	default:
+		err = fmt.Errorf("module %T cannot read a payment back", module)
 	}
-	res, err := lookup.LookupHostedPayment(ctx, reference)
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}

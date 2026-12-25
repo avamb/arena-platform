@@ -899,7 +899,9 @@ type completeCheckoutRequest struct {
 // HandleCompleteCheckout serves POST /v1/checkout/{id}/complete.
 //
 // For paid checkouts (total > 0): body must include payment_intent_id and
-// payment_provider.  Transitions pricing_confirmed → completed.
+// payment_provider. The payment must be a succeeded payment of this checkout;
+// the order is marked paid and the tickets are queued with the transition
+// pricing_confirmed → completed.
 //
 // For free checkouts (total = 0, i.e. free tier or 100 %-off promo): body
 // may be empty or omit payment fields.  The session is completed immediately
@@ -1053,32 +1055,6 @@ func (h *Handler) HandleCompleteCheckout(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// ── PR2-12 (feature #368): Pre-load session for paid promo redemption ────
-	// Fetch the session INSIDE the branch (after all validations). On any
-	// error we fall back gracefully: promoCodeID stays nil and the completion
-	// uses the plain CompleteCheckoutSession (non-transactional) path.
-	var (
-		promoCodeIDForComplete   *uuid.UUID
-		userIDForComplete        *uuid.UUID
-		reservationIDForComplete uuid.UUID
-		discountForComplete      int64
-		subtotalForComplete      int64
-	)
-	if preCS, preErr := h.checkoutQueries.GetCheckoutSessionByID(ctx, id); preErr == nil {
-		promoCodeIDForComplete = preCS.PromoCodeID
-		userIDForComplete = preCS.UserID
-		reservationIDForComplete = preCS.ReservationID
-		if preCS.Discount != nil {
-			discountForComplete = *preCS.Discount
-		}
-		if preCS.Subtotal != nil {
-			subtotalForComplete = *preCS.Subtotal
-		}
-	}
-
-	// PR2-12: complete + promo redemption insert in one transaction when a
-	// promo code was applied (completeCheckoutWithPromoTx falls back to the
-	// plain CompleteCheckoutSession when promoCodeIDForComplete is nil).
 	// AB-41: the channel decides the provider; the org must hold a usable
 	// config for it. A client-supplied provider that contradicts the
 	// channel is rejected rather than recorded.
@@ -1110,28 +1086,44 @@ func (h *Handler) HandleCompleteCheckout(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	piID := req.PaymentIntentID
-	piProvider := req.PaymentProvider
-	cs, err := h.completeCheckoutWithPromoTx(
-		ctx, w, r,
-		promoCodeIDForComplete, userIDForComplete, reservationIDForComplete,
-		discountForComplete, subtotalForComplete,
-		func(txQ *gen.Queries) (gen.CheckoutSessionRow, error) {
-			return txQ.CompleteCheckoutSession(ctx, id, piID, piProvider)
-		},
-	)
-	if err != nil {
-		if errors.Is(err, errPromoExhausted) || errors.Is(err, errPromoPerCustomerLimit) {
-			return // 409 response already written by completeCheckoutWithPromoTx
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
-				"checkout.invalid_transition",
-				"checkout session is not in 'pricing_confirmed' state",
-				r,
-			))
-			return
-		}
+	// The payment must be one arena knows: a succeeded payment of this very
+	// checkout. The completion then does what the payment's own notice does:
+	// the order is paid, the tickets are queued and, as PR2-27 asks, the
+	// conversion of the hold is written in the same transaction (its job).
+	pi, err := h.findCheckoutPayment(ctx, req.PaymentIntentID)
+	var cs gen.CheckoutSessionRow
+	if err == nil {
+		err = retryOnSerializationFailure(ctx, holdMutationRetryAttempts, func() error {
+			tx, txErr := h.pool.BeginTx(ctx, pgx.TxOptions{})
+			if txErr != nil {
+				return txErr
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			var cErr error
+			if pi, cs, cErr = h.completeWithPaymentTx(ctx, tx, id, pi.ID); cErr != nil {
+				return cErr
+			}
+			return tx.Commit(ctx)
+		})
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, errPaymentNotSettled), errors.Is(err, errNotTicketReview):
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			"checkout.payment_not_settled",
+			"payment_intent_id is not a succeeded payment of this checkout session", r,
+		))
+		return
+	case h.writeReviewConflict(w, r, err):
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			"checkout.invalid_transition",
+			"checkout session is not in 'pricing_confirmed' state with a live hold and an open order",
+			r,
+		))
+		return
+	default:
 		h.logger.Error("checkout: complete failed",
 			slog.String("id", id.String()),
 			slog.String("error", err.Error()),
@@ -1139,18 +1131,36 @@ func (h *Handler) HandleCompleteCheckout(w http.ResponseWriter, r *http.Request)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("checkout.complete_failed", "failed to complete checkout session", r))
 		return
 	}
+	h.afterTicketsPaid(ctx, pi)
 
 	h.logger.Info("checkout: completed",
 		slog.String("id", id.String()),
 		slog.String("payment_provider", req.PaymentProvider),
 	)
 
-	// PR2-27 (feature #383): conversion is now performed atomically inside
-	// completeCheckoutWithPromoTx — no separate convertReservationTx call needed.
-
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"checkout_session": checkoutSessionFromRow(cs),
 	})
+}
+
+// findCheckoutPayment reads the payment a completion names: arena's own id,
+// or the provider's.
+func (h *Handler) findCheckoutPayment(ctx context.Context, ref string) (gen.PaymentIntentRow, error) {
+	if h.paymentIntentQueries == nil {
+		return gen.PaymentIntentRow{}, errors.New("payment intent queries unavailable")
+	}
+	var pi gen.PaymentIntentRow
+	id, err := uuid.Parse(ref)
+	if err == nil {
+		pi, err = h.paymentIntentQueries.GetPaymentIntentByID(ctx, id)
+	}
+	if err != nil {
+		pi, err = h.paymentIntentQueries.GetPaymentIntentByProviderID(ctx, ref)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pi, errPaymentNotSettled
+	}
+	return pi, err
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

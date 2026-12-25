@@ -32,6 +32,16 @@ describe('"Back" from the payment screen, with and without a hold', () => {
       expect(on.cancelled).not.toHaveBeenCalled();
       expect(on.status).not.toHaveBeenCalled();
     });
+    it(`${label}: 409 "nobody could say whether it is paid" keeps the order and says it is being checked`, async () => {
+      const on = handlers();
+      const silent = vi.fn().mockRejectedValue(
+        new ApiError('x', { status: 409, code: 'checkout.payment_in_progress', details: { reason: 'provider_unreachable' } }),
+      );
+      expect(await leavePaymentScreen('tok1', '', keepHold, () => true, on, silent)).toBe('checking');
+      expect(on.stay).toHaveBeenCalledWith('checking');
+      expect(on.cancelled).not.toHaveBeenCalled();
+      expect(on.status).not.toHaveBeenCalled();
+    });
     it(`${label}: a network error keeps the order and says so`, async () => {
       const on = handlers();
       await leavePaymentScreen('tok1', '', keepHold, () => true, on, vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
