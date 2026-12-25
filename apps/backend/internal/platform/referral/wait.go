@@ -59,6 +59,11 @@ const (
 	// balanceUnknownRetry is how soon a balance that could not be read is
 	// read again.
 	balanceUnknownRetry = time.Hour
+	// disputeRetryEvery is how often a reward whose referrer's payment has an
+	// open dispute looks again. There is no limit: the dispute ends one day,
+	// and platform staff close one entered by hand. wait_reason stays empty
+	// (its CHECK names the older reasons only).
+	disputeRetryEvery = 6 * time.Hour
 	// BalanceWaitLimit ends a reward that has waited this long for the
 	// organizer's balance.
 	BalanceWaitLimit = 30 * 24 * time.Hour
@@ -170,7 +175,7 @@ func GateByBalance(now time.Time, waitingSince *time.Time, known bool, available
 // BalanceWaitLimit clock if it is not running yet.
 func (s *Service) postpone(ctx context.Context, id uuid.UUID, at time.Time, reason string, startBalanceClock bool) error {
 	_, err := s.pool.Exec(ctx, `UPDATE referral_rewards
-		SET wait_reason = $3, next_attempt_at = $2, updated_at = now(),
+		SET wait_reason = NULLIF($3, ''), next_attempt_at = $2, updated_at = now(),
 		    balance_wait_since = CASE WHEN $4 THEN COALESCE(balance_wait_since, $5) ELSE balance_wait_since END
 		WHERE id = $1 AND state = 'due'`, id, at, reason, startBalanceClock, s.now())
 	return err

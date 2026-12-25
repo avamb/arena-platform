@@ -13,8 +13,8 @@ import (
 func TestDisputeOutcome(t *testing.T) {
 	t.Parallel()
 	open := refunds.DisputeRefusal(refunds.DisputeHold{Open: true}, 0, 100, 5000)
-	if oc := disputeOutcome(open); oc == nil || !oc.retry || oc.reason != reasonPaymentDisputed {
-		t.Fatalf("open: %+v; want retry %s", oc, reasonPaymentDisputed)
+	if oc := disputeOutcome(open); oc == nil || !oc.waitDispute || oc.retry || oc.reason != reasonPaymentDisputed {
+		t.Fatalf("open: %+v; want a wait, %s", oc, reasonPaymentDisputed)
 	}
 	lost := refunds.DisputeRefusal(refunds.DisputeHold{Lost: 5000}, 0, 100, 5000)
 	if oc := disputeOutcome(lost); oc == nil || oc.retry || oc.state != StateNotPossible || oc.reason != reasonPaymentDisputedLost {
