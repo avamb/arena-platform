@@ -7373,6 +7373,11 @@ export interface paths {
          *     the response cannot be used to probe which ids belong to whom. The
          *     only work done before the signature check is one primary-key read.
          *
+         *     A config that was switched off, is incomplete or was deleted still
+         *     receives: an event its own secret verifies is processed as on an
+         *     active config, because payments, refunds and disputes of that
+         *     account arrive after it stopped taking new payments.
+         *
          *     Everything after authentication — body shapes, event-type mapping,
          *     the `payment_status` gate on `checkout.session.completed`,
          *     idempotency, and the state machine — is identical to
@@ -75379,9 +75384,9 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.invalid_signature` — the signature did not verify
-             *     against this config's secret, the expected signature header was
-             *     absent, or the config has no signing secret stored.
+             * @description `webhook.invalid_signature` — on an active config the signature
+             *     did not verify against its secret, the expected signature header
+             *     was absent, or the config has no signing secret stored.
              */
             401: {
                 headers: {
@@ -75392,10 +75397,11 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.config_not_found` — unknown, deleted, inactive or
-             *     not-fully-configured config. Deliberately detail-free and
-             *     identical for every one of those cases, so the endpoint cannot
-             *     be used to enumerate config ids.
+             * @description `webhook.config_not_found` — unknown config, or a switched off,
+             *     incomplete or deleted one whose own secret does not verify the
+             *     delivery. Deliberately detail-free and identical for every one
+             *     of those cases, so the endpoint cannot be used to enumerate
+             *     config ids.
              */
             404: {
                 headers: {

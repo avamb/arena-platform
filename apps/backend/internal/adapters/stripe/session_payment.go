@@ -21,6 +21,7 @@ import (
 type stripeSessionWithPayment struct {
 	ID               string          `json:"id"`
 	Status           string          `json:"status"`
+	PaymentStatus    string          `json:"payment_status"`
 	RawPaymentIntent json.RawMessage `json:"payment_intent"`
 }
 
@@ -44,7 +45,7 @@ func (a *Adapter) ReadCheckoutSessionPayment(ctx context.Context, sessionID stri
 	if err := json.Unmarshal(rawBody, &cs); err != nil {
 		return payments.CheckoutSessionPayment{}, fmt.Errorf("stripe: ReadCheckoutSessionPayment: unmarshal response: %w", err)
 	}
-	out := payments.CheckoutSessionPayment{ID: cs.ID, Status: cs.Status}
+	out := payments.CheckoutSessionPayment{ID: cs.ID, Status: cs.Status, Settlement: cs.PaymentStatus}
 	pi := strings.TrimSpace(string(cs.RawPaymentIntent))
 	switch {
 	case pi == "" || pi == "null":

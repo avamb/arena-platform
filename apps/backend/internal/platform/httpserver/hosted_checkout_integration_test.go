@@ -1688,7 +1688,7 @@ func TestHostedCheckout_ConfigRoute_ForeignOrgIntentIsNotOurs(t *testing.T) {
 
 // TestHostedCheckout_ConfigRoute_UnknownAndUnusableConfigsAre404 proves the
 // endpoint cannot be used to enumerate which config ids exist: an unknown id
-// and a deactivated one answer identically.
+// and a deactivated one whose secret does not verify answer identically.
 func TestHostedCheckout_ConfigRoute_UnknownAndUnusableConfigsAre404(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
@@ -1711,13 +1711,18 @@ func TestHostedCheckout_ConfigRoute_UnknownAndUnusableConfigsAre404(t *testing.T
 		t.Errorf("non-UUID config id = %d, want 400", code)
 	}
 
-	// A real but deactivated config must be indistinguishable from unknown.
+	// A real but deactivated config must be indistinguishable from unknown
+	// to a caller without its secret.
 	if _, err := pool.Exec(ctx,
 		`UPDATE payment_provider_configs SET is_active = false WHERE id = $1`, f.configID); err != nil {
 		t.Fatalf("deactivate config: %v", err)
 	}
-	if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(), event, f.webhookSecret); code != http.StatusNotFound {
-		t.Errorf("deactivated config = %d, want 404; body: %s", code, body)
+	if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(), event, "whsec_not_this_one"); code != http.StatusNotFound {
+		t.Errorf("deactivated config, wrong signature = %d, want 404; body: %s", code, body)
+	}
+	// Its own secret still verifies: events of its payments keep arriving.
+	if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(), event, f.webhookSecret); code != http.StatusOK {
+		t.Errorf("deactivated config, signed event = %d, want 200; body: %s", code, body)
 	}
 
 	// Re-activate but blank the signing secret: that is a 401, not a 404 —

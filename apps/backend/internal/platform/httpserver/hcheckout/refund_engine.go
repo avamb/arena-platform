@@ -71,13 +71,15 @@ func (s *RefundModuleSource) Build(ctx context.Context, orgID uuid.UUID, provide
 }
 
 // buildFromConfig builds the module from one named configuration of the
-// organization (the one that verified a webhook).
+// organization (the one that verified a webhook), also when it was switched
+// off or deleted since: the money moved through that provider account, and
+// only its key can read the payment back.
 func (s *RefundModuleSource) buildFromConfig(ctx context.Context, orgID uuid.UUID, provider string, configID uuid.UUID) (payments.Module, error) {
 	if s.queries == nil {
 		return nil, fmt.Errorf("refunds: payment configurations are not available")
 	}
-	cfg, err := s.queries.GetPaymentProviderConfigByID(ctx, configID, orgID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (cfg.DeletedAt != nil || !strings.EqualFold(cfg.Provider, provider))) {
+	cfg, err := s.queries.GetPaymentProviderConfigByIDUnscoped(ctx, configID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (cfg.OrgID != orgID || !strings.EqualFold(cfg.Provider, provider))) {
 		return nil, &refunds.ConfigError{Code: ErrCodeProviderNotConfigured, Message: "the payment configuration that verified the event is gone"}
 	}
 	if err != nil {

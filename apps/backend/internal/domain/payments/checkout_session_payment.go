@@ -34,7 +34,17 @@ type CheckoutSessionPayment struct {
 	// for example SessionPaymentProcessing or SessionPaymentRequiresAction),
 	// empty when there is no payment yet.
 	PaymentStatus string
+	// Settlement is what the provider says about the money of the session
+	// (Stripe's Checkout Session `payment_status`): SessionSettlementPaid,
+	// "unpaid" or SessionSettlementNotRequired.
+	Settlement string
 }
+
+// Settlement values of CheckoutSessionPayment that matter here.
+const (
+	SessionSettlementPaid        = "paid"
+	SessionSettlementNotRequired = "no_payment_required"
+)
 
 // PaymentInProgress reports whether a payment on the session is being
 // confirmed: the session must not be closed now.
