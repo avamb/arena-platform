@@ -286,7 +286,7 @@ func PaymentScannedTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID)
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT t.id FROM payment_intents pi
 		JOIN tickets t ON t.checkout_session_id = pi.checkout_session_id
-		WHERE pi.id = $1 AND NOT `+paidByAnotherSQL("pi")+` AND `+ticketScannedSQL+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
+		WHERE pi.id = $1 AND `+ticketScannedSQL+` AND NOT `+paidByAnotherSQL("pi")+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
