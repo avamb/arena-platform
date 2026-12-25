@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
@@ -75,7 +76,7 @@ func loadLiveHold(ctx context.Context, tx pgx.Tx, q *gen.Queries, pi gen.Payment
 
 // completeOnLiveHoldTx completes the checkout on the hold it owns now when
 // the payment equals its current ticket amount.
-func completeOnLiveHoldTx(ctx context.Context, q *gen.Queries, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow, live liveHold) error {
+func completeOnLiveHoldTx(ctx context.Context, sp pgx.Tx, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow, live liveHold) error {
 	if live.shared {
 		return errors.New("late payment: another checkout uses the hold")
 	}
@@ -95,18 +96,60 @@ func completeOnLiveHoldTx(ctx context.Context, q *gen.Queries, pi gen.PaymentInt
 		return errLateAmountMismatch
 	}
 	if ord.Status == ordering.StatusExpired {
-		reopened, err := q.ReopenExpiredOrderForLatePayment(ctx, ord.ID)
-		if err != nil {
-			return fmt.Errorf("re-open order: %w", err)
-		}
-		if !reopened {
-			return errors.New("late payment: the order changed meanwhile")
+		if err := ReopenExpiredOrderTx(ctx, sp, ord, live.reservationID); err != nil {
+			return err
 		}
 	} else if ord.Status != ordering.StatusPendingPayment {
 		return fmt.Errorf("late payment: order in status %s", ord.Status)
 	}
-	if _, err := q.CompleteCheckoutSession(ctx, cs.ID, pi.ID.String(), pi.Provider); err != nil {
+	if _, err := gen.New(sp).CompleteCheckoutSession(ctx, cs.ID, pi.ID.String(), pi.Provider); err != nil {
 		return fmt.Errorf("complete checkout: %w", err)
+	}
+	return nil
+}
+
+// ReopenExpiredOrderTx moves an expired order back to pending_payment on the
+// reservation that holds its places again. A customer has at most one open
+// order per session (orders_one_pending_per_customer_session_uq): when the
+// buyer has started another one meanwhile, that one is left alone and this
+// order waits without its customer link, like a second open order of
+// checkout/start. The link is kept on the reservation, from which a paid order
+// takes it back (FulfillCompletedCheckoutTx).
+func ReopenExpiredOrderTx(ctx context.Context, tx pgx.Tx, order gen.OrderRow, reservationID uuid.UUID) error {
+	reopen := func(sp pgx.Tx) error {
+		ok, err := gen.New(sp).ReopenExpiredOrderForLatePayment(ctx, order.ID)
+		if err != nil {
+			return fmt.Errorf("re-open order: %w", err)
+		}
+		if !ok {
+			return errors.New("re-open order: it is not expired any more")
+		}
+		return nil
+	}
+	err := savepoint(ctx, tx, reopen)
+	var pgErr *pgconn.PgError
+	if err == nil || order.CustomerID == nil || !errors.As(err, &pgErr) || pgErr.Code != pgUniqueViolation {
+		return err
+	}
+	return savepoint(ctx, tx, func(sp pgx.Tx) error {
+		if err := gen.New(sp).UpdateReservationCustomer(ctx, reservationID, *order.CustomerID); err != nil {
+			return fmt.Errorf("keep the customer on the hold: %w", err)
+		}
+		if _, err := sp.Exec(ctx, `UPDATE orders SET customer_id = NULL WHERE id = $1`, order.ID); err != nil {
+			return fmt.Errorf("re-open order without its customer: %w", err)
+		}
+		return reopen(sp)
+	})
+}
+
+// CopyHoldCustomerTx gives a replacement reservation the customer of the
+// ended one, or else of the order (nil: there is none).
+func CopyHoldCustomerTx(ctx context.Context, q *gen.Queries, newID, oldID uuid.UUID, orderID *uuid.UUID) error {
+	if _, err := q.DB().Exec(ctx, `UPDATE reservations SET customer_id = COALESCE(
+			(SELECT customer_id FROM reservations WHERE id = $2),
+			(SELECT customer_id FROM orders WHERE id = $3))
+		WHERE id = $1`, newID, oldID, orderID); err != nil {
+		return fmt.Errorf("copy the customer of the hold: %w", err)
 	}
 	return nil
 }

@@ -149,9 +149,9 @@ func (h *Handler) settleLatePaymentTx(
 	if lateCase == latepayment.CaseDelayedNotice && ord != nil {
 		err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 			if live.open {
-				return completeOnLiveHoldTx(ctx, gen.New(sp), pi, cur, *ord, live)
+				return completeOnLiveHoldTx(ctx, sp, pi, cur, *ord, live)
 			}
-			return h.reholdForLatePaymentTx(ctx, gen.New(sp), pi, cur, *ord, linkedShop)
+			return h.reholdForLatePaymentTx(ctx, sp, pi, cur, *ord, linkedShop)
 		})
 		if err == nil {
 			out.completed, out.outcome = true, latepayment.OutcomeReacquired
@@ -264,7 +264,8 @@ func reholdRefusalReason(err error) string {
 // A hold with numbered seats is taken again whole (every seat and every
 // general admission place) or not at all. With goods in the same purchase
 // (linkedShop) it is not taken again: that payment is refunded, as before.
-func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow, linkedShop bool) error {
+func (h *Handler) reholdForLatePaymentTx(ctx context.Context, sp pgx.Tx, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow, linkedShop bool) error {
+	q := gen.New(sp)
 	if cs.Subtotal == nil || cs.Total == nil || cs.Currency == nil {
 		return errors.New("late payment: the checkout has no price snapshot")
 	}
@@ -375,6 +376,9 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if err != nil {
 		return fmt.Errorf("insert reservation: %w", err)
 	}
+	if err := CopyHoldCustomerTx(ctx, q, newRes.ID, orig.ID, &ord.ID); err != nil {
+		return err
+	}
 	for _, s := range locked {
 		if _, err := q.HoldSessionSeat(ctx, s.ID, newRes.ID, version); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -406,12 +410,8 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 		return fmt.Errorf("re-confirm checkout: %w", err)
 	}
 	if ord.Status == ordering.StatusExpired {
-		reopened, err := q.ReopenExpiredOrderForLatePayment(ctx, ord.ID)
-		if err != nil {
-			return fmt.Errorf("re-open order: %w", err)
-		}
-		if !reopened {
-			return errors.New("late payment: the order changed meanwhile")
+		if err := ReopenExpiredOrderTx(ctx, sp, ord, newRes.ID); err != nil {
+			return err
 		}
 	} else if ord.Status != ordering.StatusPendingPayment {
 		return fmt.Errorf("late payment: order in status %s", ord.Status)

@@ -22792,8 +22792,9 @@ components:
             It lets a buyer who bounced off the payment page — closed the tab,
             lost signal, hit back — return to the SAME hosted session instead
             of rebuilding their cart. Omitted once the order is paid, expired
-            or failed, and omitted once the hosted session's own expiry has
-            passed.
+            or failed, and omitted once the page has ended, was closed, or
+            asks for another amount than the order costs now. After
+            `POST .../recover` it is omitted: that call opens no new page.
         payment:
           description: |
             The embedded payment form of the order (spec 65 §3.7), present
@@ -71903,9 +71904,9 @@ paths:
             Checkout is in a non-recoverable terminal state:
 
             * `checkout.already_completed` — the order was already paid.
-            * `checkout.abandoned` — the session was explicitly abandoned, or
-              a payment of it was already received and is being returned or
-              reviewed.
+            * `checkout.abandoned` — the session was explicitly abandoned, its
+              order is neither waiting for payment nor expired, or a payment
+              of it was already received and is being returned or reviewed.
           content:
             application/json:
               schema:
@@ -72002,8 +72003,8 @@ paths:
           cancelled. A payment the provider confirms later is refunded in
           full (`late_payment: refund_requested` on the order status);
         * a provider whose hosted page cannot be read back (Stripe) and was
-          handed out: 409 `checkout.payment_in_progress`; its page expires
-          by itself;
+          handed out: 409 `checkout.payment_in_progress` until its page has
+          ended, then the order is cancelled;
         * an open embedded payment (spec 65, also a prepared order the
           widget cancels when its sheet closes): it is expired at the
           provider first. Expired: the cancel goes on (order cancelled,

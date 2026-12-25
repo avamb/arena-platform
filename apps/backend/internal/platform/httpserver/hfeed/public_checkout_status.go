@@ -562,15 +562,19 @@ func (h *Handler) latePaymentOutcome(ctx context.Context, checkoutSessionID uuid
 // Best-effort throughout: the order status must render even when the payment
 // lookup fails.
 //
-// A page opened for another ticket amount than the checkout costs now is never
-// offered: /recover may have re-priced the cart, and a payment of the old
-// price would only be refunded.
+// A page that has ended, that arena asked the provider to close, or that was
+// opened for another amount or currency is never offered (paymentPages):
+// after /recover it would be a dead end, or a payment that is only refunded.
 func (h *Handler) pendingPaymentURL(ctx context.Context, cs gen.CheckoutSessionRow) string {
 	checkoutSessionID := cs.ID
 	if h.checkoutQueries == nil {
 		return ""
 	}
 	intents, err := h.checkoutQueries.ListPaymentIntentsByCheckout(ctx, checkoutSessionID)
+	var pages map[uuid.UUID]paymentPage
+	if err == nil && len(intents) > 0 {
+		pages, err = h.paymentPages(ctx, checkoutSessionID)
+	}
 	if err != nil {
 		h.logger.Warn("public_checkout_status: payment intent lookup failed",
 			slog.String("checkout_session_id", checkoutSessionID.String()),
@@ -584,7 +588,7 @@ func (h *Handler) pendingPaymentURL(ctx context.Context, cs gen.CheckoutSessionR
 		if pi.State == "succeeded" || pi.State == "failed" || intentSuperseded(pi) {
 			continue
 		}
-		if cs.Total != nil && pi.TicketAmount() != *cs.Total {
+		if !pages[pi.ID].payable {
 			continue
 		}
 		if pi.HostedCheckoutURL != nil && *pi.HostedCheckoutURL != "" {
