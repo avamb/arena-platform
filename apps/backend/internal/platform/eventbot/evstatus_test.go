@@ -138,10 +138,11 @@ func TestEvsShowBlocked_NamesTheReason(t *testing.T) {
 		{"has_paid_orders", true, "bot.evs.delete_blocked", true},
 		{"has_paid_orders", false, "bot.evs.delete_blocked_arch", false},
 		{"has_open_orders", true, "bot.evs.delete_blocked_open", false},
+		{"", true, "bot.evs.delete_blocked_open", false},
 	} {
 		b, stub := newFeedBot(t)
 		ev := openapi.EventItem{Id: uuid.New(), Name: "Show"}
-		imp := openapi.EventDeleteImpact{Blocked: c.blocked, CanArchive: c.canArchive}
+		imp := openapi.EventDeleteImpact{Blocked: c.blocked, CanArchive: c.canArchive, CanDelete: c.blocked == ""}
 		b.evsShowBlocked(context.Background(), 42, nil, "ru", ev, imp)
 		text, data := lastCall(t, stub)
 		want := b.texts.T("ru", c.key, map[string]any{"Name": "Show", "Orders": 0, "Tickets": 0})

@@ -254,7 +254,8 @@ func (b *Bot) evsShowBlocked(ctx context.Context, chatID int64, editMsgID *int, 
 	key := "bot.evs.delete_blocked_arch"
 	var rows [][]models.InlineKeyboardButton
 	switch {
-	case imp.Blocked == evsBlockedOpenOrders:
+	case imp.Blocked == evsBlockedOpenOrders, imp.CanDelete:
+		// CanDelete: the purchase that refused the delete has ended meanwhile.
 		key = "bot.evs.delete_blocked_open"
 	case imp.CanArchive:
 		key = "bot.evs.delete_blocked"
