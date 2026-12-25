@@ -15,6 +15,8 @@ package stripe
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +31,10 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
-var _ payments.DisputeResponder = (*Adapter)(nil)
+var (
+	_ payments.DisputeResponder = (*Adapter)(nil)
+	_ payments.KeyFingerprinter = (*Adapter)(nil)
+)
 
 // defaultFilesBaseURL is Stripe's file upload host. A test BaseURL (a stub)
 // serves uploads too.
@@ -119,6 +124,12 @@ func normalizeDisputeEvent(ev *payments.NormalizedEvent, kind payments.EventKind
 	ev.Status = d.Status
 	ev.AmountMinor = d.AmountMinor
 	ev.Currency = d.Currency
+}
+
+// KeyFingerprint implements payments.KeyFingerprinter.
+func (a *Adapter) KeyFingerprint() string {
+	sum := sha256.Sum256([]byte("arena-stripe-key:" + a.cfg.SecretKey))
+	return hex.EncodeToString(sum[:8])
 }
 
 // GetDispute implements payments.DisputeResponder.

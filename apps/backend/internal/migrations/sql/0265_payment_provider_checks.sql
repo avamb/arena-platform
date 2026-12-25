@@ -51,8 +51,33 @@ COMMENT ON COLUMN payment_provider_checks.charge_ref IS
 COMMENT ON COLUMN payment_provider_checks.config_id IS
     'The payment configuration that gave the last answer. It is asked first next time.';
 
+-- The configuration a payment was started with. Events and answers of a
+-- configuration of the other mode never touch the payment (paymentmode).
+ALTER TABLE payment_intents
+    ADD COLUMN provider_config_id uuid REFERENCES payment_provider_configs(id) ON DELETE SET NULL,
+    ADD COLUMN provider_mode      text CHECK (provider_mode IN ('test', 'live'));
+COMMENT ON COLUMN payment_intents.provider_config_id IS
+    'The payment configuration the payment was started with. NULL: none, or the payment is older than this column.';
+COMMENT ON COLUMN payment_intents.provider_mode IS
+    'Mode (test or live) of that configuration. Only a configuration of the same mode settles, fails, refunds or disputes the payment. NULL: not recorded.';
+
+ALTER TABLE early_provider_refunds
+    ADD COLUMN provider_mode text CHECK (provider_mode IN ('test', 'live'));
+COMMENT ON COLUMN early_provider_refunds.provider_mode IS
+    'Mode of the payment configuration that verified the event. NULL: not recorded.';
+
+ALTER TABLE payment_dispute_packages ADD COLUMN provider_files_account text;
+COMMENT ON COLUMN payment_dispute_packages.provider_files_account IS
+    'Which key uploaded provider_file_ids (a one-way fingerprint, never the key). The ids are used again only with the same one.';
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE payment_dispute_packages DROP COLUMN IF EXISTS provider_files_account;
+ALTER TABLE early_provider_refunds DROP COLUMN IF EXISTS provider_mode;
+ALTER TABLE payment_intents
+    DROP COLUMN IF EXISTS provider_mode,
+    DROP COLUMN IF EXISTS provider_config_id;
 
 DROP INDEX IF EXISTS payment_intents_unconfirmed_idx;
 DROP TABLE IF EXISTS payment_provider_checks;

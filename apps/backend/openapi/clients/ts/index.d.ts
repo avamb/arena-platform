@@ -23752,7 +23752,7 @@ export interface components {
             test_outcome_available: boolean;
             /** @description Set by the rebuild route — the evidence was saved as a draft at the provider. */
             draft_saved?: boolean;
-            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable). */
+            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, dispute_not_found when the payment key belongs to another account, closed_for_evidence, provider_unavailable). */
             draft_error?: string | null;
         };
         /** @description The organizer's answer. */
@@ -99796,7 +99796,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
+            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable) or belongs to an account without this dispute (dispute.not_found_at_provider), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
             422: {
                 headers: {
                     [name: string]: unknown;
