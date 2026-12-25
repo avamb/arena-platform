@@ -246,3 +246,50 @@ func TestSessionDeleteHTTP_PurchasesUnderWay(t *testing.T) {
 		t.Error("a deleted session took a hold")
 	}
 }
+
+// A publish and a delete of one event take the sessions and the event in the
+// same order, so they wait for each other and neither ends in a deadlock.
+func TestEventDeleteHTTP_RacesWithPublish(t *testing.T) {
+	f := newEvStatusFixture(t)
+	ev, first := f.event("draft")
+	second := uuid.New()
+	f.exec(`INSERT INTO sessions (id, event_id, venue_id, start_at, end_at, capacity_total, status, currency, currency_source)
+	        VALUES ($1, $2, $3, now() + interval '40 days', now() + interval '40 days 2 hours', 5, 'draft', 'EUR', 'override')`,
+		second, ev, f.venueID)
+	f.exec(`INSERT INTO ticket_tiers (session_id, name, pricing_mode, price_amount, currency) VALUES ($1, 'Standing', 'fixed', 2500, 'EUR')`, second)
+	f.exec(`UPDATE sessions SET status = 'draft' WHERE event_id = $1`, ev)
+	last := second
+	if first.String() > second.String() {
+		last = first
+	}
+	// The delete gets the first session and waits for the last one.
+	release := f.lockSession(last)
+	var (
+		delCode, pubCode int
+		delBody, pubBody map[string]any
+		delDone, pubDone = make(chan struct{}), make(chan struct{})
+	)
+	go func() {
+		defer close(delDone)
+		delCode, delBody = f.do(f.key, http.MethodDelete, f.base(ev), "")
+	}()
+	if !f.waitLocks(1, delDone) {
+		t.Error("the delete must wait for the session row")
+	}
+	go func() {
+		defer close(pubDone)
+		pubCode, pubBody = f.do(f.key, http.MethodPost, f.base(ev)+"/status", `{"status":"published"}`)
+	}()
+	if !f.waitLocks(2, pubDone) {
+		t.Error("the publish must wait for the session row")
+	}
+	release()
+	<-delDone
+	<-pubDone
+	if delCode != http.StatusOK || !f.deleted(ev) {
+		t.Errorf("delete = %d %v", delCode, delBody)
+	}
+	if pubCode != http.StatusNotFound || evCode(pubBody) != "event.not_found" {
+		t.Errorf("publish of the deleted event = %d %v, want 404", pubCode, pubBody)
+	}
+}
