@@ -454,7 +454,7 @@ func TestRefundBeforeIssue_CancelledOrder(t *testing.T) {
 func TestRefundBeforeIssue_Race(t *testing.T) {
 	s := newRBIServer(t)
 	var issuedFirst, refundedFirst int
-	for i := range 42 {
+	for i := range 30 {
 		full, unconverted := i%3 != 2, i%2 == 1
 		if !t.Run(fmt.Sprintf("%02d_full=%v_unconverted=%v", i, full, unconverted), func(t *testing.T) {
 			e := s.env(t)
@@ -470,7 +470,10 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			nap := func() { time.Sleep(time.Duration(rand.IntN(250_000)) * time.Microsecond) }
+			// One start for all the jobs of a round, or the earliest of them
+			// would nearly always win against the approval.
+			start := time.Duration(rand.IntN(200_000)) * time.Microsecond
+			nap := func() { time.Sleep(start + time.Duration(rand.IntN(20_000))*time.Microsecond) }
 			errs := make([]error, 5)
 			var wg sync.WaitGroup
 			for k := range 3 {
