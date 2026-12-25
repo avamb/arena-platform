@@ -32,7 +32,13 @@ export async function openWizard(page: Page, role: Role) {
  */
 export async function pickDay(page: Page, testId: string, quick: "today" | "tomorrow" | "week" | "month") {
   const box = page.getByTestId(testId);
-  await box.getByTestId(`${testId}-toggle`).click();
+  const toggle = box.getByTestId(`${testId}-toggle`);
+  // The wizard still loads the plans and the currency of a venue just picked: the page can move
+  // between the press and the release, and such a click opens nothing. Press again if it is closed.
+  await expect(async () => {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click({ timeout: 2_000 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await box.getByTestId(`date-quick-${quick}`).click();
   await expect(box.getByTestId(`${testId}-value`)).not.toHaveAttribute("data-value", "");
 }
