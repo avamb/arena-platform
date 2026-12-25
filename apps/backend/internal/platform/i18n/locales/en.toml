@@ -1036,7 +1036,7 @@ other = "Save anyway"
 other = "You edit «{{.Name}}». Below are the current data in arena. Select what to change. Each change has a screen. You cannot change the dates that exist. You can add new dates."
 
 ["bot.wz.edit_footer"]
-other = "Press «Save changes». The changes show on the sales page in one or two minutes. Sold tickets do not change. The new price applies to the next tickets that buyers buy."
+other = "Press «Save changes». The changes show on the sales page in one or two minutes. The price of sold tickets does not change. The new price applies to the next tickets that buyers buy."
 
 ["bot.wz.edit_seated"]
 other = "This event has a seating plan or no dates, so you cannot edit it from the bot. Use the admin page."
@@ -1087,13 +1087,13 @@ other = "{{.What}}: changed"
 other = "The name, description, poster, age and brand are the same as when you opened them. A different part changed, for example the dates or prices."
 
 ["bot.wz.preview_conflict_footer"]
-other = "“Save anyway” replaces their changes with your version. To start from the new version, press “Cancel”, then “Delete the changes”, and open the event again."
+other = "“Save anyway” writes your version of the parts that you changed. All other parts and the times of the dates stay as they are on the site. To start from the new version, press “Cancel”, then “Delete the changes”, and open the event again."
 
 ["bot.wz.preview_check_failed"]
 other = "⚠ We cannot make sure if a different user changed the event in a different place. The bot makes sure again when you press “Publish”."
 
 ["bot.wz.edit_check_failed"]
-other = "We cannot make sure if a different user changed «{{.Name}}» in a different place. We saved no changes. Press “Retry” in a minute. If you are sure about your version, press “Save anyway”."
+other = "We cannot make sure if a different user changed «{{.Name}}» in a different place. We saved no changes. Press “Retry” in a minute."
 
 ["bot.wz.edit_saved"]
 other = "<b>Saved.</b> We updated «{{.Name}}».{{.Link}}{{.Warnings}}"
@@ -4045,7 +4045,7 @@ other = "<b>{{.What}} · step {{.N}} of {{.Total}}</b>"
 other = "We make no change until you answer the last question."
 
 ["bot.wz.t_date_all_note"]
-other = "“For all dates” gives all dates the same sales setup as the first date: “{{.Value}}”."
+other = "“For all dates” gives the sales setup of the first date (“{{.Value}}”) to the dates that sell in the same way and have categories with the same names."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Price changes and sale steps after {{.Date}} do not fit this date. I removed them or moved them to {{.Date}} ({{.Count}})."
@@ -4080,8 +4080,50 @@ other = "New date {{.When}} · {{.Venue}}, {{.Capacity}} tickets. {{.List}}"
 ["bot.wz.preview_date_tickets"]
 other = "{{.When}}, new categories: {{.List}}"
 
-["bot.wz.preview_date_resent"]
-other = "The date {{.When}} goes again, its categories stay the same."
+["bot.wz.preview_date_currency"]
+other = "{{.When}}: only the currency changes. The new currency is {{.Currency}}. The time, the categories and the prices stay the same."
+
+["bot.wz.summary_web_only"]
+other = "the prices and categories are set in the web event center"
+
+["bot.wz.web_only_note"]
+other = "Some dates of this event have special prices: a smart price, price steps or other conditions. Change their prices and categories in the web event center. You can edit all other data here."
+
+["bot.wz.web_only_tickets"]
+other = "The prices of this date are set in the web event center. The bot cannot show all of them, so it does not change them. Please change the prices and categories in the web event center."
+
+["bot.wz.web_only_currency"]
+other = "All dates use one currency, and the prices of one date are set in the web event center. Please change the currency there."
+
+["bot.wz.t_date_web_note"]
+other = "This list does not show the dates with prices that are set in the web event center. Change those dates there."
+
+["bot.wz.web_event_btn"]
+other = "🌐 Open in the web event center"
+
+["bot.wz.fresh_moved"]
+other = "A date changed in a different place.\nBefore: {{.Old}}\nNow: {{.Now}}\nYour changes do not affect this. The date stays as it is now."
+
+["bot.wz.fresh_gone"]
+other = "A different user canceled or deleted the date {{.When}}. The bot does not send your changes to this date. You can publish the other changes."
+
+["bot.wz.fresh_dropped"]
+other = "A different user changed the seating plan or the ticket seller of the date {{.When}}. Your prices do not agree with it, so the bot does not send them. Please enter them again on the card."
+
+["bot.wz.fresh_web"]
+other = "The prices of the date {{.When}} are set in the web event center. The bot does not send your changes to its categories. Please make them in the web event center."
+
+["bot.wz.fresh_currency_web"]
+other = "The bot does not send the new currency, because the prices of one date are set in the web event center. Please change the currency there."
+
+["bot.wz.fresh_clash"]
+other = "A different user also changed the categories of the date {{.When}}. On the site now: {{.List}}"
+
+["bot.wz.copy_intro_no_tickets"]
+other = "This is a copy of «{{.Name}}». The description is the same. The dates are new. I will ask you for the tickets and prices again. When is the first date?"
+
+["bot.wz.save_event_failed"]
+other = "I cannot save the changes of the event. {{.Reason}}\n\nPress “Retry” and I will send the changes that are not on the site."
 
 ["bot.wz.preview_unchanged"]
 other = "No change: {{.List}}."
@@ -4103,18 +4145,93 @@ other = "{{.When}}: Arena closes the categories {{.Old}}. Tickets sold in them s
 
 ["bot.wz.preview_warn_renamed_many"]
 other = "{{.When}}: Arena closes the categories {{.Old}}. New ones open instead: {{.New}}. A new name makes a new category. Tickets sold stay valid."
-["bot.wz.preview_warn_places"]
-other = "The closed category keeps its tickets. The date will have more tickets in total."
-
 
 ["bot.wz.preview_footer"]
-other = "Press “Publish” to send it. Sold tickets do not change. The new price applies to the next tickets that buyers buy."
+other = "Press “Publish” to send it. The price of sold tickets does not change. The new price applies to the next tickets that buyers buy."
 
 ["bot.wz.preview_publish_btn"]
 other = "✅ Publish"
 
 ["bot.wz.preview_back_btn"]
 other = "← Back to the card"
+
+["bot.wz.preview_warn_taken"]
+other = "Session {{.When}}: some places are taken in the categories that close: {{.Count}}. The new categories get this number of places: {{.List}}."
+
+["bot.wz.preview_warn_taken_before"]
+other = "Session {{.When}}: the categories closed earlier have taken places: {{.Count}}. Make sure that the new number of places allows for them."
+
+["bot.wz.refuse_no_places"]
+other = "We did not change session {{.When}}. The categories that would close have taken places: {{.Count}}. Too few places stay for the new ones. Give the categories their old names, or enter more places."
+
+["bot.wz.refuse_shape"]
+other = "We did not change session {{.When}}. It sells in another way, or its line has other categories or another order. Change this in the web event center."
+
+["bot.wz.refuse_end_kept"]
+other = "We did not change session {{.When}}. The category “{{.Name}}” has a last day of sale, and a number of tickets alone does not remove it. Enter the date and the number, or remove the date in the web event center."
+
+["bot.wz.refuse_period"]
+other = "We did not change session {{.When}}. With these dates the sales of the category “{{.Name}}” would end before they start. Enter other dates, or change the dates in the web event center."
+
+["bot.wz.end_kept"]
+other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Example}} {{.Count}}”. To remove the date, open the web event center."
+
+["bot.wz.preview_warn_rename"]
+other = "Session {{.When}}: these categories get a new name: {{.List}}. The tickets sold in them get the new name too."
+
+["bot.wz.preview_rename_item"]
+other = "{{.Old}} → {{.New}}, tickets sold: {{.Count}}"
+
+["bot.wz.refuse_nothing_free"]
+other = "We did not change session {{.When}}. No open category would have free places. Enter more places. To stop the sales, use “Sessions” on the card."
+
+["bot.wz.preview_warn_grows"]
+other = "Session {{.When}}: these categories get more places: {{.List}}. Make sure that the venue has them."
+
+["bot.wz.line_fixed"]
+other = "The price of this session changes in steps, and the number of its categories is {{.Count}}. Here you can change their names, prices, ticket limits and end dates. To add, remove or move a category, open the web event center."
+
+["bot.wz.t_date_all_skips"]
+other = "“For all dates” does not change these sessions: {{.List}}. They sell in another way, or their categories have other names or periods. Change them one at a time."
+
+["bot.wz.refuse_closed_name"]
+other = "We did not change session {{.When}}. One of these names belongs to a closed category. Give the category another name, or open the closed one in the list of categories of the session."
+
+["bot.wz.fresh_no_zone"]
+other = "The time zone of the venue of session {{.When}} is not known. Your changes of its categories will not go to the site."
+
+["bot.wz.no_zone_note"]
+other = "The time zone of the venue of one session is not known. You cannot change the prices and categories of this session here. You can change the rest."
+
+["bot.wz.no_zone_tickets"]
+other = "The bot does not know the time zone of the venue of this session, so it does not change the prices and categories. Check the venue in the web event center."
+
+["bot.wz.no_zone_currency"]
+other = "The currency goes with the prices of all sessions, and the time zone of the venue of one session is not known. The bot does not change the currency now."
+
+["bot.wz.no_zone_same"]
+other = "The time zone of the venue of the previous session is not known. Select the venue from the list."
+
+["bot.wz.no_zone_steps"]
+other = "The time zone of the venue is not known, so the bot cannot set a price or an end of sales by date. Continue without dates, or select another venue."
+
+["bot.wz.t_date_no_zone_note"]
+other = "Sessions at a venue with an unknown time zone are not in this list."
+
+["bot.wz.summary_no_zone"]
+other = "the time zone of the venue is not known, the bot does not change the prices"
+
+["bot.wz.venue_unknown"]
+other = "venue not found"
+
+["bot.wz.s_tickets_no_copy"]
+other = "The bot cannot copy these categories in full. Enter the categories of the new session."
+
+["bot.wz.s_tickets_closed_skipped"]
+other = "The bot did not copy the closed categories: {{.List}}."
+
+["bot.wz.warn_currency_locked"]
+other = "The currency of the session stays the same: the session already has tickets."
 
 ["bot.wz.warn_tier_not_in_payload"]
 other = "Arena closed the categories that are not in the new list. Tickets sold in them stay valid."

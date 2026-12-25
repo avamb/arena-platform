@@ -113,8 +113,8 @@ func TestWizardSeated_VenueWithoutPlans(t *testing.T) {
 }
 
 // An edited event keeps its seated date: it loads, "Prices and categories"
-// asks only the prices, and the bundle names the same plan version and the
-// categories by id, without a schedule or a seat quantity.
+// asks only the prices, and the bundle names the categories by id, without the
+// plan, a schedule or a quantity.
 func TestWizardSeated_EditPricesOnly(t *testing.T) {
 	r, f := loadRun(t)
 	s := f.sessions[0]
@@ -146,13 +146,13 @@ func TestWizardSeated_EditPricesOnly(t *testing.T) {
 	}
 
 	req := BuildBundle(d, 0, 0, "", "")
-	if req.ActionEvent.ArenaSessionID != s.Id.String() || req.ActionEvent.ArenaSeatingPlanVersionID != plan.String() || len(req.CategoryList) != 2 {
+	if req.ActionEvent.ArenaSessionID != s.Id.String() || req.ActionEvent.ArenaSeatingPlanVersionID != "" || len(req.CategoryList) != 2 {
 		t.Fatalf("bundle = %+v", req)
 	}
 	if c := req.CategoryList[0]; c.ArenaTierID != stalls.Id.String() || !c.Placement || c.Availability != 0 || c.PlanCategoryIndex != nil || c.PriceSchedule != nil || c.Price != 90 {
 		t.Fatalf("seated tier = %+v", c)
 	}
-	if c := req.CategoryList[1]; c.ArenaTierID != standing.Id.String() || c.Placement || c.Price != 20 || c.Availability != 20 {
+	if c := req.CategoryList[1]; c.ArenaTierID != standing.Id.String() || c.Placement || c.Price != 20 || c.Availability != 0 {
 		t.Fatalf("standing tier = %+v", c)
 	}
 }

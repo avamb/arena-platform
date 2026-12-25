@@ -3,6 +3,7 @@ package eventbot
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -64,6 +65,17 @@ func (c *ArenaClient) Venues(ctx context.Context, jwt string, orgID uuid.UUID) (
 		items = append(items, venueRefFrom(v))
 	}
 	return items, nil
+}
+
+// VenueByID reads one venue, an archived one too.
+func (c *ArenaClient) VenueByID(ctx context.Context, jwt, id string) (VenueRef, error) {
+	var out struct {
+		Venue openapi.VenueItem `json:"venue"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/v1/venues/"+url.PathEscape(id), jwt, nil, &out); err != nil {
+		return VenueRef{}, err
+	}
+	return venueRefFrom(out.Venue), nil
 }
 
 func venueRefFrom(v openapi.VenueItem) VenueRef {
@@ -336,6 +348,21 @@ func (c *ArenaClient) ListTiers(ctx context.Context, jwt string, orgID, eventID,
 	}
 	return out.Tiers, nil
 }
+
+// TiersWithLinks is ListTiers that also fails when the server could not read
+// how the session's categories are linked.
+func (c *ArenaClient) TiersWithLinks(ctx context.Context, jwt string, orgID, eventID, sessionID uuid.UUID) ([]openapi.TicketTierItem, error) {
+	var out openapi.TicketTierListResponse
+	if err := c.do(ctx, http.MethodGet, tiersPath(orgID, eventID, sessionID), jwt, nil, &out); err != nil {
+		return nil, err
+	}
+	if out.ChainReadOk != nil && !*out.ChainReadOk {
+		return nil, errLinksUnread
+	}
+	return out.Tiers, nil
+}
+
+var errLinksUnread = errors.New("eventbot: the links between the categories could not be read")
 
 // TierPriceSchedule lists a category's scheduled price windows.
 func (c *ArenaClient) TierPriceSchedule(ctx context.Context, jwt string, orgID, eventID, sessionID, tierID uuid.UUID) ([]openapi.TierPriceWindow, error) {

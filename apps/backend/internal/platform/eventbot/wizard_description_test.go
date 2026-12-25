@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/richtext"
 )
@@ -146,8 +145,7 @@ func TestDescription_UntouchedOldOrUnknownTextIsNotResent(t *testing.T) {
 	}
 }
 
-// What the organizer types is plain text: it replaces the stored one and goes
-// out as the default format, never as ART.
+// What the organizer types enters as ART and is written to the event itself.
 func TestDescription_TypedTextEntersAsARTAndReplacesART(t *testing.T) {
 	r, d := loadedWith(t, artDescription, "art")
 	r.press("e:desc", stXDescription)
@@ -164,9 +162,12 @@ func TestDescription_TypedTextEntersAsARTAndReplacesART(t *testing.T) {
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); !out.Done {
 		t.Fatalf("save = %+v", out)
 	}
+	if len(io.patches) != 1 || io.patches[0].Description == nil || *io.patches[0].Description != want || io.patches[0].DescriptionFormat != "art" {
+		t.Fatalf("typed text went out as %+v", io.patches)
+	}
 	for _, p := range io.posts {
-		if p.Action.Description != want || p.Action.DescriptionFormat != "art" {
-			t.Fatalf("typed text went out as %q / %q", p.Action.Description, p.Action.DescriptionFormat)
+		if p.Action.Description != "" || p.Action.DescriptionFormat != "" {
+			t.Fatalf("the text travels with a date: %q / %q", p.Action.Description, p.Action.DescriptionFormat)
 		}
 	}
 }
@@ -267,15 +268,6 @@ func TestDescription_TypedTextLosesBidiEmbeddingMarks(t *testing.T) {
 	}
 }
 
-type refusingSave struct {
-	*fakeSave
-	err error
-}
-
-func (f refusingSave) ImportEventBundle(context.Context, string, uuid.UUID, bil24compat.ImportSessionRequest) (ImportResult, error) {
-	return ImportResult{}, f.err
-}
-
 // A refused description is shown to the organizer in the bot's own words,
 // chosen by the reason, in the organizer's language - never the English
 // message of the API.
@@ -295,8 +287,8 @@ func TestDescription_RefusedDescriptionIsLocalisedByReason(t *testing.T) {
 			r.ws.Locale = loc
 			r.press("e:desc", stXDescription)
 			r.text("Новый текст", stEditMenu)
-			io := refusingSave{fakeSave: &fakeSave{}, err: &APIError{
-				Status: 422, Code: "import.invalid_description", Message: apiMessage, Reason: tc.reason,
+			io := &fakeSave{failPatch: &APIError{
+				Status: 422, Code: "event.invalid_description", Message: apiMessage, Reason: tc.reason,
 			}}
 			out := r.w.Save(context.Background(), io, r.ws, d, "d9")
 			want := r.w.texts.T(loc, tc.key, nil)
@@ -312,8 +304,8 @@ func TestDescription_RefusedDescriptionIsLocalisedByReason(t *testing.T) {
 	r, d := loadedWith(t, artDescription, "art")
 	r.press("e:desc", stXDescription)
 	r.text("x", stEditMenu)
-	io := refusingSave{fakeSave: &fakeSave{}, err: &APIError{Status: 422, Code: "import.invalid_category", Message: "category is wrong"}}
-	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); out.Reason != "category is wrong" {
+	io := &fakeSave{failPatch: &APIError{Status: 422, Code: "event.invalid_poster_media_id", Message: "poster is wrong"}}
+	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); out.Reason != "poster is wrong" {
 		t.Fatalf("other refusals changed: %q", out.Reason)
 	}
 }

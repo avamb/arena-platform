@@ -135,8 +135,8 @@ func TestPartSave_PublishOfferedWhileADateIsUnsent(t *testing.T) {
 }
 
 // Categories of dates 1 and 2 changed; 1 is saved, 2 fails. Date 2 is put
-// back as it was and the age changes: the age still reaches the site, on a
-// date sent again, and the preview says so.
+// back as it was and the age changes: the age is written to the event and no
+// date is posted again.
 func TestPartSave_EventFieldAfterAPartSaveStillGoesOut(t *testing.T) {
 	x := loadTwoDates(t)
 	r, d := x.r, x.d
@@ -166,16 +166,13 @@ func TestPartSave_EventFieldAfterAPartSaveStillGoesOut(t *testing.T) {
 
 	r.press("e:age", stEvAge)
 	r.press("age:6+", stEditMenu)
-	if d.savedDone(0) {
-		t.Fatal("no date left to carry the new age")
-	}
 	if data := buttonsData(render(t, r)); !strings.Contains(data, "publish") {
 		t.Fatalf("card buttons = %s", data)
 	}
 	r.press("publish", stPreview)
 	text := render(t, r).Text
-	if !strings.Contains(text, "Сеанс 15.12.2026 20:00 отправится заново") || strings.Contains(text, "Уже на сайте: 15.12.2026") {
-		t.Fatalf("preview does not send date 1 again:\n%s", text)
+	if !strings.Contains(text, "Возраст: 16+ → 6+") || !strings.Contains(text, "Уже на сайте: 15.12.2026") {
+		t.Fatalf("preview:\n%s", text)
 	}
 
 	io.failSession = nil
@@ -183,21 +180,8 @@ func TestPartSave_EventFieldAfterAPartSaveStillGoesOut(t *testing.T) {
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); !out.Done {
 		t.Fatalf("second save = %+v", out)
 	}
-	if len(io.posts) != before+1 || io.posts[before].Action.Age != "6+" {
-		t.Fatalf("the age did not go out: %d posts, %+v", len(io.posts)-before, io.posts[len(io.posts)-1].Action)
-	}
-}
-
-// The Save itself also finds a date to carry a field changed after the part
-// save, even when nothing called refreshChanged (a draft stored earlier).
-func TestPartSave_SaveFindsADateForTheEventFields(t *testing.T) {
-	x := loadTwoDates(t)
-	r, d := x.r, x.d
-	d.Saved = DraftSaved{ActionID: 7, EventID: "e", Sessions: []SavedSession{{SessionID: x.s1.Id.String(), Done: true}, {}}}
-	d.Event.Age = "6+"
-	io := &fakeSave{}
-	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); !out.Done || len(io.posts) != 1 || io.posts[0].Action.Age != "6+" {
-		t.Fatalf("save = %+v, posts = %d", out, len(io.posts))
+	if len(io.posts) != before || len(io.patches) != 1 || io.patches[0].AgeRating == nil || *io.patches[0].AgeRating != "6+" {
+		t.Fatalf("the age did not go out alone: %d posts, %+v", len(io.posts)-before, io.patches)
 	}
 }
 
@@ -212,9 +196,6 @@ func TestPartSave_OldNameTypedBackIsSent(t *testing.T) {
 	r.press("e:tickets", stTDate)
 	r.press("td:2", stTCatName)
 	enterParallel(r, "Взрослый", "60", "20")
-	// Plan: date 1 carries the name (no change of its own), date 2 its
-	// categories. Date 1 goes out, date 2 fails.
-	d.Sessions[0].Dirty = true
 	io := &fakeSave{failSession: map[string]error{x.s2.Id.String(): errors.New("boom")}}
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); out.Done {
 		t.Fatalf("first save = %+v", out)
@@ -228,14 +209,11 @@ func TestPartSave_OldNameTypedBackIsSent(t *testing.T) {
 		t.Fatalf("the old name typed back is no change: %q", changeKeys(d))
 	}
 	io.failSession = nil
-	before := len(io.posts)
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); !out.Done {
 		t.Fatalf("second save = %+v", out)
 	}
-	for _, p := range io.posts[before:] {
-		if p.Action.ActionName != old {
-			t.Fatalf("posted name = %q, want %q", p.Action.ActionName, old)
-		}
+	if len(io.patches) != 2 || *io.patches[1].Name != old || io.posts[len(io.posts)-1].Action.ActionName != old {
+		t.Fatalf("patches = %+v", io.patches)
 	}
 }
 

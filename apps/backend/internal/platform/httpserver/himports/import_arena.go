@@ -46,12 +46,127 @@ type arenaMatch struct {
 	// RefBound reports that session_external_refs already carries
 	// (org, externalRef) → SessionID, so no insert is needed.
 	RefBound bool
+	// Before is the session as it stands under its row lock
+	// (lockArenaSession), the state a change is compared with.
+	Before sessionchange.Session
+}
+
+// lockArenaSession locks every session of the addressed session's event before
+// anything is written and reads the context again under the lock, so a move, a
+// venue change or a deletion committed meanwhile is what the import keeps or
+// changes. A new session has nothing to read again: resolveArenaEvent locks
+// the sessions of its event.
+//
+// The order is the one of publishing: the sessions of the event by id, then
+// the events row. A sale fits it too, because an UPDATE of a session updates
+// events afterwards (the trigger of migration 0080).
+func lockArenaSession(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, m *arenaMatch) error {
+	if m.SessionID == uuid.Nil {
+		return nil
+	}
+	if err := q.LockEventSessions(ctx, m.Ctx.EventID); err != nil {
+		return fmt.Errorf("lock the sessions of event %s: %w", m.Ctx.EventID, err)
+	}
+	// Locked above. Asking for a stronger lock here would wait for a sale that
+	// may itself wait for this one.
+	before, err := sessionchange.Load(ctx, tx, m.SessionID, false)
+	if err != nil {
+		return fmt.Errorf("read the locked session: %w", err)
+	}
+	sctx, err := q.GetSessionImportContext(ctx, m.SessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errArenaSessionDeleted(plan)
+	}
+	if err != nil {
+		return fmt.Errorf("read session %s: %w", m.SessionID, err)
+	}
+	if sctx.EventID != m.Ctx.EventID {
+		return failImportAt(http.StatusConflict, "import.action_mismatch", "/actionEvent/arenaSessionId",
+			"the session was given to another event meanwhile; send the bundle again")
+	}
+	m.Before, m.Ctx = before, sctx
+	return nil
+}
+
+// errArenaSessionDeleted answers a bundle whose session is gone, by the way
+// the bundle named it.
+func errArenaSessionDeleted(plan importPlan) error {
+	if plan.ExternalRef == "" {
+		raw := trimSpace(plan.Request.ActionEvent.ArenaSessionID)
+		return failImportAt(http.StatusUnprocessableEntity, "import.invalid_session", "/actionEvent/arenaSessionId",
+			"actionEvent.arenaSessionId "+raw+" is not a session of this organization")
+	}
+	return failImportAt(http.StatusConflict, "import.session_deleted", "/externalRef",
+		"externalRef "+plan.ExternalRef+" points at a deleted arena session")
+}
+
+// arenaTimes is the start and end the bundle gives the session, in UTC:
+//   - neither day nor time for a session addressed by arenaSessionId: the
+//     stored start and end (importPlan.KeepTimes);
+//   - a start without endTime: an existing session keeps its length, a new
+//     one gets defaultSessionDuration;
+//   - a start with endTime: both as given.
+//
+// A bad endTime still returns the start, so a dry run can check the rest.
+func arenaTimes(plan importPlan, m arenaMatch, loc *time.Location) (startAt, endAt time.Time, err error) {
+	stored := m.Before.State
+	if plan.KeepTimes && m.SessionID != uuid.Nil {
+		return stored.StartAt.UTC(), stored.EndAt.UTC(), nil
+	}
+	ae := plan.Request.ActionEvent
+	startAt, err = ae.ParseLocalStart(loc)
+	if err != nil {
+		return time.Time{}, time.Time{}, failImportAt(http.StatusUnprocessableEntity, "import.invalid_start_time",
+			startField(ae), err.Error())
+	}
+	startAt = startAt.UTC()
+	end, err := ae.ParseLocalEnd(loc)
+	if err != nil {
+		return startAt, time.Time{}, failImportAt(http.StatusUnprocessableEntity, "import.end_time_invalid",
+			"/actionEvent/endTime", err.Error())
+	}
+	switch {
+	case end != nil:
+		return startAt, end.UTC(), nil
+	case m.SessionID != uuid.Nil && stored.EndAt.After(stored.StartAt):
+		return startAt, startAt.Add(stored.EndAt.Sub(stored.StartAt)), nil
+	}
+	return startAt, startAt.Add(defaultSessionDuration), nil
+}
+
+// arenaCurrency is the currency the bundle's session is written in: the one
+// of the bundle, or the stored one when the session already has tickets.
+func arenaCurrency(ctx context.Context, q *gen.Queries, plan importPlan, m arenaMatch, warnings *warningSink) (string, error) {
+	if m.SessionID == uuid.Nil || plan.Currency == m.Ctx.Currency {
+		return plan.Currency, nil
+	}
+	sold, err := q.CountTicketsBySession(ctx, m.SessionID)
+	if err != nil {
+		return "", fmt.Errorf("count tickets: %w", err)
+	}
+	if sold == 0 {
+		return plan.Currency, nil
+	}
+	warnings.add(WarnCurrencyLocked,
+		"payload currency "+plan.Currency+" ignored; session keeps "+m.Ctx.Currency+" because it already has tickets")
+	return m.Ctx.Currency, nil
+}
+
+// changedCurrency is the currency to write to a session, nil when it has it.
+func changedCurrency(want, stored string) *string {
+	if want == stored {
+		return nil
+	}
+	return &want
 }
 
 // executeArenaImport is the source=arena counterpart of executeImport.
 func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, warnings *warningSink) (importResult, error) {
 	match, err := h.matchArenaSession(ctx, q, tx, plan)
 	if err != nil {
+		return importResult{}, err
+	}
+	if err := lockArenaSession(ctx, q, tx, plan, &match); err != nil {
 		return importResult{}, err
 	}
 	if err := requireCategoriesUnlessExternal(ctx, q, plan, match); err != nil {
@@ -74,20 +189,9 @@ func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx
 	if err != nil {
 		return importResult{}, err
 	}
-	startAt, err := plan.Request.ActionEvent.ParseLocalStart(loc)
+	startAt, finish, err := arenaTimes(plan, match, loc)
 	if err != nil {
-		return importResult{}, failImportAt(http.StatusUnprocessableEntity, "import.invalid_start_time",
-			startField(plan.Request.ActionEvent), err.Error())
-	}
-	endAt, err := plan.Request.ActionEvent.ParseLocalEnd(loc)
-	if err != nil {
-		return importResult{}, failImportAt(http.StatusUnprocessableEntity, "import.end_time_invalid",
-			"/actionEvent/endTime", err.Error())
-	}
-	startAt = startAt.UTC()
-	finish := startAt.Add(defaultSessionDuration)
-	if endAt != nil {
-		finish = endAt.UTC()
+		return importResult{}, err
 	}
 
 	// Task S1b: a new session may be created from a seating plan version
@@ -97,7 +201,12 @@ func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx
 		return importResult{}, err
 	}
 
-	sessionID, created, err := h.upsertArenaSession(ctx, q, tx, plan, match, eventID, venueID, startAt, finish, seated, warnings)
+	// The session and its categories share one currency, so the decision is
+	// made once, before either is written.
+	if plan.Currency, err = arenaCurrency(ctx, q, plan, match, warnings); err != nil {
+		return importResult{}, err
+	}
+	sessionID, created, err := h.upsertArenaSession(ctx, q, tx, plan, match, eventID, venueID, startAt, finish, seated)
 	if err != nil {
 		return importResult{}, err
 	}
@@ -338,6 +447,12 @@ func (h *Handler) resolveArenaEvent(ctx context.Context, q *gen.Queries, tx pgx.
 	eventID, err := h.findArenaEvent(ctx, q, tx, plan, m)
 	if err != nil {
 		return uuid.Nil, err
+	}
+	if eventID != uuid.Nil && m.SessionID == uuid.Nil {
+		// Sessions first, then the events row, as for an existing session.
+		if err := q.LockEventSessions(ctx, eventID); err != nil {
+			return uuid.Nil, fmt.Errorf("lock the sessions of event %s: %w", eventID, err)
+		}
 	}
 	if eventID == uuid.Nil {
 		created, err := q.InsertEvent(ctx, plan.OrgID, a.Name(), desc, "draft", "public", nil, richtext.FormatART)
@@ -634,7 +749,6 @@ func (h *Handler) upsertArenaSession(
 	eventID, venueID uuid.UUID,
 	startAt, endAt time.Time,
 	seated *arenaSeatedPlan,
-	warnings *warningSink,
 ) (uuid.UUID, bool, error) {
 	capacity := plan.Request.TotalAvailability()
 
@@ -671,19 +785,6 @@ func (h *Handler) upsertArenaSession(
 		return created.ID, true, nil
 	}
 
-	currency := plan.Currency
-	if currency != m.Ctx.Currency {
-		sold, err := q.CountTicketsBySession(ctx, m.SessionID)
-		if err != nil {
-			return uuid.Nil, false, fmt.Errorf("count tickets: %w", err)
-		}
-		if sold > 0 {
-			warnings.add(WarnCurrencyLocked,
-				"payload currency "+currency+" ignored; session keeps "+m.Ctx.Currency+" because it already has tickets")
-			currency = m.Ctx.Currency
-		}
-	}
-
 	var capacityPtr *int32
 	// A session bound to a seating plan sizes itself from its places
 	// (syncInventoryLedger → gaquota.Recompute); the bundle's availability sum
@@ -695,17 +796,13 @@ func (h *Handler) upsertArenaSession(
 	if plan.Request.Publish && m.Ctx.Status == "draft" {
 		status = "scheduled"
 	}
-	before, err := sessionchange.Load(ctx, tx, m.SessionID, true)
-	if err != nil {
-		return uuid.Nil, false, fmt.Errorf("lock session: %w", err)
-	}
-	if _, err := q.UpdateSession(ctx, m.SessionID, eventID, &venueID, &startAt, &endAt, capacityPtr, nil, status, nil, &currency, "override"); err != nil {
+	if _, err := q.UpdateSession(ctx, m.SessionID, eventID, &venueID, &startAt, &endAt, capacityPtr, nil, status, nil, changedCurrency(plan.Currency, m.Ctx.Currency), "override"); err != nil {
 		return uuid.Nil, false, fmt.Errorf("update session: %w", err)
 	}
 	if err := applyImportSaleTimes(ctx, q, plan, m.SessionID, eventID, startAt); err != nil {
 		return uuid.Nil, false, err
 	}
-	if err := applySessionChange(ctx, tx, plan, before); err != nil {
+	if err := applySessionChange(ctx, tx, plan, m.Before); err != nil {
 		return uuid.Nil, false, err
 	}
 	return m.SessionID, false, nil
