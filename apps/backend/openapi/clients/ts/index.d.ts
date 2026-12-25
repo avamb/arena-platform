@@ -644,7 +644,9 @@ export interface paths {
         /**
          * Authenticate with email and password
          * @description Validates the supplied email and password, enforces a per-IP+email
-         *     sliding-window rate limit (5 attempts / 15 min), and on success returns
+         *     sliding-window rate limit (5 attempts / 15 min) and a limit of failed
+         *     attempts per client address (60 / 15 min, successful sign-ins are not
+         *     counted, IPv6 clients are grouped by /64), and on success returns
          *     a short-lived JWT access token (15 min) and a long-lived refresh token
          *     (30 days). Both tokens are in the response body; the refresh token must
          *     be stored securely by the client. No authentication header required.
@@ -50495,7 +50497,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Rate limit exceeded — too many login attempts for this IP+email (`auth.rate_limited`, with `Retry-After` in seconds). */
+            /** @description Rate limit exceeded — too many login attempts for this IP+email, or too many failed attempts from this client address (`auth.rate_limited`, with `Retry-After` in seconds). */
             429: {
                 headers: {
                     [name: string]: unknown;

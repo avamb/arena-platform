@@ -464,7 +464,8 @@ func loggerMiddleware(base *slog.Logger) func(http.Handler) http.Handler {
 // prometheusMiddleware records the request latency and total count on the
 // supplied *observability.Metrics. Three labels are emitted:
 //
-//   - method : HTTP method as-is (GET, POST, …).
+//   - method : a standard HTTP method (GET, POST, …), anything else is "OTHER"
+//     (boundedMethod), so the label has a fixed set of values.
 //   - route  : the chi route pattern resolved AFTER the handler ran (e.g.
 //     "/v1/orders/{id}" rather than "/v1/orders/abc-123") so
 //     cardinality is bounded by the route table, not by URL
@@ -496,14 +497,15 @@ func prometheusMiddleware(m *observability.Metrics) func(http.Handler) http.Hand
 			}
 			statusStr := strconv.Itoa(status)
 			elapsed := time.Since(start).Seconds()
+			method := boundedMethod(r.Method)
 
 			// A WebSocket (101 Switching Protocols, the scanner app's hint
 			// socket) returns only when the socket closes, hours later: it is
 			// counted, but its lifetime is not a request duration.
 			if status != http.StatusSwitchingProtocols {
-				m.HTTPRequestDuration.WithLabelValues(r.Method, route, statusStr).Observe(elapsed)
+				m.HTTPRequestDuration.WithLabelValues(method, route, statusStr).Observe(elapsed)
 			}
-			m.HTTPRequestsTotal.WithLabelValues(r.Method, route, statusStr).Inc()
+			m.HTTPRequestsTotal.WithLabelValues(method, route, statusStr).Inc()
 		})
 	}
 }
@@ -543,11 +545,12 @@ func tracerMiddleware(propagator propagation.TextMapPropagator, tracer trace.Tra
 			// 2. Open a server span. Name follows the OTel HTTP convention
 			//    "<METHOD> <route>" — but the route is unknown until chi
 			//    matches, so we fall back to the raw URL path.
-			spanName := r.Method + " " + redactPath(r.URL.Path)
+			method := boundedMethod(r.Method)
+			spanName := method + " " + redactPath(r.URL.Path)
 			ctx, span := tracer.Start(ctx, spanName,
 				trace.WithSpanKind(trace.SpanKindServer),
 				trace.WithAttributes(
-					attribute.String("http.method", r.Method),
+					attribute.String("http.method", method),
 					attribute.String("http.target", redactPath(r.URL.Path)),
 					attribute.String("http.scheme", schemeOf(r)),
 				),
@@ -726,7 +729,7 @@ func panicRecoverer(base *slog.Logger, m *observability.Metrics, appEnv string) 
 				logger.Error("http panic recovered",
 					"panic", fmt.Sprintf("%v", rvr),
 					"stack", stack,
-					"method", r.Method,
+					"method", boundedMethod(r.Method),
 					"path", redactPath(r.URL.Path),
 					"request_id", requestID,
 					"trace_id", traceID,
@@ -852,7 +855,7 @@ func requestLogMiddleware(base *slog.Logger) func(http.Handler) http.Handler {
 			// the real client address. Sensitive headers are appended only when
 			// they are present in the request.
 			args := []any{
-				"method", r.Method,
+				"method", boundedMethod(r.Method),
 				"path", redactPath(r.URL.Path),
 			}
 			// The page statistics beacon promises that the visitor's address
@@ -895,7 +898,7 @@ func requestLogMiddleware(base *slog.Logger) func(http.Handler) http.Handler {
 			// request_id, correlation_id, and trace_id are prepended automatically
 			// by logging.FromContext via the enriched logger returned above.
 			doneArgs := []any{
-				"method", r.Method,
+				"method", boundedMethod(r.Method),
 				"route", route,
 				"status", status,
 				"latency_ms", float64(time.Since(start).Microseconds()) / 1000.0,
@@ -1106,6 +1109,22 @@ func routeAwareContentTypeMiddleware(router chi.Router) func(http.Handler) http.
 // -----------------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------------
+
+// methodOther is the value every non-standard request method is recorded as.
+const methodOther = "OTHER"
+
+// boundedMethod maps a request method onto a closed set for metric labels,
+// span names and log fields. Methods are case-sensitive: "get" is not a
+// standard method.
+func boundedMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions,
+		http.MethodConnect, http.MethodTrace:
+		return method
+	}
+	return methodOther
+}
 
 // schemeOf returns the wire scheme used to reach the server: "https" when
 // the request rode TLS, the value of the X-Forwarded-Proto header when a
