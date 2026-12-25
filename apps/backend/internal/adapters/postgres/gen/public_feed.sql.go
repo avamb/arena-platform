@@ -147,6 +147,7 @@ WHERE ft.token     = $1
   AND s.id          = $2
   AND e.status      = 'published'
   AND e.deleted_at  IS NULL
+  AND s.status     <> 'draft'
   AND s.deleted_at  IS NULL`
 
 // GetPublicCheckoutContext validates that the given session is published to the
@@ -155,7 +156,7 @@ WHERE ft.token     = $1
 //
 // Returns pgx.ErrNoRows when:
 //   - the token is unknown or has been revoked
-//   - the session does not exist or is soft-deleted
+//   - the session does not exist, is soft-deleted or is still a draft
 //   - the session's event is not in 'published' status
 //   - the session's event is not published to this feed token
 func (q *Queries) GetPublicCheckoutContext(ctx context.Context, token string, sessionID uuid.UUID) (PublicCheckoutContextRow, error) {

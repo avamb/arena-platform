@@ -515,7 +515,7 @@ func (h *Handler) eventHasSeatMap(ctx context.Context, eventID uuid.UUID) *bool 
 	}
 	has := false
 	for _, s := range sessions {
-		if s.AdmissionMode != "" && s.AdmissionMode != "general_admission" &&
+		if s.Status != "draft" && s.AdmissionMode != "" && s.AdmissionMode != "general_admission" &&
 			hcheckout.SessionStatusRefusal(s.Status, uuid.Nil, time.Time{}) == nil &&
 			hcheckout.SessionSellable(s.SalesMode) {
 			has = true
