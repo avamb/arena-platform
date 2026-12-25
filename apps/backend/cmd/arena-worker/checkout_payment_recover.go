@@ -11,11 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentrecover"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
@@ -40,44 +37,10 @@ func (p recoverProcessor) RecoverStalledPayments(ctx context.Context, limit int3
 	}, err
 }
 
-// buildPaymentRecoverer assembles the recovery from the same pieces arena-api
-// uses: the hosted payment starter (per-organization credentials, provider
-// test seams, the per-config callback URL) and the payment webhook handler.
-func buildPaymentRecoverer(pool *pgxpool.Pool, cfg *config.Config, logger *slog.Logger) *hfeed.PaymentRecoverer {
-	q := gen.New(pool)
-	starter := hfeed.NewStripePaymentStarter(q, q, cfg.StripeAPIBaseURL).
-		WithFlitt(cfg.FlittAPIBaseURL, cfg.APIPublicBaseURL()).
-		WithAllPay(cfg.AllPayAPIBaseURL).
-		WithPayPlus(cfg.PayPlusAPIBaseURL)
-	// Only what processPaymentWebhook touches is wired: checkout, payment
-	// intents, the reservation conversion (reservations + inventory) and
-	// the pool. Ticket issuance is a worker job the webhook enqueues.
-	webhook := hcheckout.New(
-		q, q, q, q, // checkoutQ, reservationQ, inventoryQ, paymentIntentQ
-		nil, nil, nil, nil, nil, nil, // refundQ, promoQ, tierQ, ticketQ, channelQ, orgQ
-		pool,
-		logger,
-		hcheckout.PricingRules{},
-		"", "", // legacy-route webhook secrets: unused here
-		nil, nil, nil,
-	).WithLatePaymentHold(httpserver.WidgetPaymentWindow(cfg), httpserver.WidgetPaymentGrace(cfg))
-	return &hfeed.PaymentRecoverer{
-		Store:    hfeed.NewPaymentRecoverStore(pool),
-		Provider: starter,
-		Apply: func(ctx context.Context, src hcheckout.ConfirmedPaymentSource, ev payments.NormalizedEvent) error {
-			_, _, err := webhook.ApplyProviderConfirmedPayment(ctx, src, ev)
-			return err
-		},
-		ReturnURLs: httpserver.CheckoutReturnURLPolicy(cfg),
-		Grace:      httpserver.WidgetPaymentGrace(cfg),
-		Logger:     logger,
-	}
-}
-
 // registerPaymentRecoverHandler registers checkout.payment_recover.
 func registerPaymentRecoverHandler(reg *worker.Registry, pool *pgxpool.Pool, cfg *config.Config, logger *slog.Logger) {
 	reg.Register(paymentrecover.JobType, paymentrecover.NewHandler(paymentrecover.Options{
-		Processor: recoverProcessor{r: buildPaymentRecoverer(pool, cfg, logger)},
+		Processor: recoverProcessor{r: httpserver.NewPaymentRecoverer(pool, cfg, logger)},
 		Scheduler: paymentrecover.NewPGScheduler(pool),
 		Logger:    logger,
 	}))

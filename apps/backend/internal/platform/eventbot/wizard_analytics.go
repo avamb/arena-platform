@@ -43,6 +43,7 @@ var wizardReasonCodes = map[string]string{
 	"err_price":                "price_invalid",
 	"err_change_date_order":    "change_date_order",
 	"err_cat_dup":              "category_duplicate",
+	"err_cat_same_name":        "category_same_name",
 	"err_places":               "places_invalid",
 	"err_cat_end":              "category_end_invalid",
 	"err_until_order":          "category_end_order",

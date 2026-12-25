@@ -156,7 +156,7 @@ func (h *Handler) handleImport(w http.ResponseWriter, r *http.Request, forcedSou
 	// before the row it describes is durable.
 	if result.PublishedNow && h.publishCatalogEvent != nil {
 		h.publishCatalogEvent(ctx, eventPublishedEventType, result.EventID.String(), orgID.String(),
-			[]string{result.SessionID.String()})
+			result.sessionsOnSale())
 	}
 
 	h.writeImportAudit(ctx, r, orgID, req, result)
@@ -718,14 +718,15 @@ func (h *Handler) writeImportAudit(ctx context.Context, r *http.Request, orgID u
 		TraceID:      logging.TraceID(ctx),
 		IP:           httputil.ExtractClientIP(r),
 		Metadata: map[string]any{
-			"org_id":          orgID.String(),
-			"event_id":        result.EventID.String(),
-			"action_id":       req.Action.ActionID,
-			"action_event_id": req.ActionEvent.ActionEventID,
-			"venue_id":        req.Venue.VenueID,
-			"tier_count":      len(result.TierIDs),
-			"created":         result.Created,
-			"published":       req.Publish,
+			"org_id":             orgID.String(),
+			"event_id":           result.EventID.String(),
+			"action_id":          req.Action.ActionID,
+			"action_event_id":    req.ActionEvent.ActionEventID,
+			"venue_id":           req.Venue.VenueID,
+			"tier_count":         len(result.TierIDs),
+			"created":            result.Created,
+			"published":          req.Publish,
+			"scheduled_sessions": len(result.Scheduled),
 		},
 	}
 	if err := h.audit.Write(ctx, ev); err != nil {

@@ -63,6 +63,17 @@ describe("dates", () => {
     expect(effectiveTickets(d.dates, 2).categories[0].price).toBe("9");
   });
 
+  it("a date that sells the same as a removed one keeps those tickets", () => {
+    const d = draftOf(
+      { type: "catField", key: "d1", catKey: "d1-c1", field: "price", value: "9" },
+      { type: "dateAdd", key: "d2", defaultName: "Admission" },
+      { type: "dateAdd", key: "d3", defaultName: "Admission" },
+      { type: "dateRemove", key: "d1" },
+    );
+    expect(d.dates.map((e) => e.sameTickets)).toEqual([false, true]);
+    expect(effectiveTickets(d.dates, 1).categories[0].price).toBe("9");
+  });
+
   it("keeps at least one date and at most MAX_DATES", () => {
     let d = draftOf({ type: "dateRemove", key: "d1" });
     expect(d.dates).toHaveLength(1);

@@ -377,6 +377,8 @@ The event-bundle import (source=arena) and its dry run, read-back, venue and cha
 * An event is read back as importable bundles by GET…
 * A bundle with arenaSessionId and no day/time keeps the stored start and end; a start without endTime keeps the length
 * An import locks the sessions of its event by id (LockEventSessions), then writes the events row; never the event row first
+* An import and the status route publish by one rule (eventpublish): drafts go on sale with the event, a new date in a published event is scheduled unless publish is false (absent is not false)
+* Every categoryList entry is a category of its own: a repeated name without an id is 422 import.duplicate_category (tierMatch)
 
 ### [Payments, hosted checkout and payment webhooks](docs/agents/payments-checkout-webhooks.md)
 
@@ -415,6 +417,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 * A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
 * An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409), two payments under review do not block each other; /checkout/{id}/complete needs a succeeded payment of that checkout
+* Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 
 ### [Meta integration](docs/agents/meta-integration.md)
 

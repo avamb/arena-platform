@@ -418,6 +418,11 @@ type ImportSessionRequest struct {
 	SeatList     []ImportSessionSeat      `json:"seatList"`
 	SVG          string                   `json:"svg"`
 	Publish      bool                     `json:"publish"`
+	// PublishUnset reports a body without publish (or with null), which is not
+	// the same as publish:false: a session created in a published event goes on
+	// sale with the event unless the caller says false. A request built in Go
+	// says what Publish says.
+	PublishUnset bool `json:"-"`
 	// ChannelIDs names the organization's sales channels the event is
 	// published into when Publish is true (arena extension, spec 28 §3.4).
 	// A caller that is an organization API key bound to a channel publishes
@@ -431,6 +436,35 @@ type ImportSessionRequest struct {
 	// extension, up to 1000 characters of plain text, may be empty). Ignored
 	// when nothing a buyer can see changes.
 	ChangeMessage string `json:"changeMessage"`
+}
+
+// importSessionRequestJSON is ImportSessionRequest without its methods, with
+// publish as it is in the JSON.
+type importSessionRequestJSON struct {
+	importSessionRequestFields
+	Publish *bool `json:"publish,omitempty"`
+}
+
+type importSessionRequestFields ImportSessionRequest
+
+// UnmarshalJSON reads the request and notes whether publish was there.
+func (r *ImportSessionRequest) UnmarshalJSON(data []byte) error {
+	in := importSessionRequestJSON{importSessionRequestFields: importSessionRequestFields(*r)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*r = ImportSessionRequest(in.importSessionRequestFields)
+	r.Publish, r.PublishUnset = in.Publish != nil && *in.Publish, in.Publish == nil
+	return nil
+}
+
+// MarshalJSON leaves publish out when it was not given.
+func (r ImportSessionRequest) MarshalJSON() ([]byte, error) {
+	out := importSessionRequestJSON{importSessionRequestFields: importSessionRequestFields(r)}
+	if r.Publish || !r.PublishUnset {
+		out.Publish = &r.Publish
+	}
+	return json.Marshal(out)
 }
 
 // HasPlacement reports whether any category is a seated (placement) one.

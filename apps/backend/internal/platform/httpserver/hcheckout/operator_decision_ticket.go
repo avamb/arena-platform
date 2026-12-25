@@ -78,15 +78,13 @@ func (h *Handler) lockTicketReviewTx(ctx context.Context, tx pgx.Tx, q *gen.Quer
 	if pi.CheckoutSessionID == nil {
 		return t, errNotTicketReview
 	}
-	var goods bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shop_orders
-		WHERE checkout_session_id = $1 AND origin = 'ticket_cart')`, *pi.CheckoutSessionID).Scan(&goods); err != nil {
-		return t, fmt.Errorf("look for goods of the checkout: %w", err)
+	goods, err := paysForGoodsTx(ctx, tx, pi)
+	if err != nil {
+		return t, err
 	}
-	if goods || pi.ShopAmount > 0 {
+	if goods {
 		return t, errNotTicketReview
 	}
-	var err error
 	if t.cs, err = q.LockCheckoutSessionForPayment(ctx, *pi.CheckoutSessionID); err != nil {
 		return t, fmt.Errorf("lock checkout: %w", err)
 	}
@@ -111,6 +109,21 @@ func (h *Handler) lockTicketReviewTx(ctx context.Context, tx pgx.Tx, q *gen.Quer
 	}
 	t.ord = &ord
 	return t, nil
+}
+
+// paysForGoodsTx reports whether the payment settles goods of its cart, by the
+// rule of the other linked paths (linkedGoodsOfTicketPaymentSQL): goods closed
+// before a tickets-only payment do not count.
+func paysForGoodsTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (goods bool, err error) {
+	if pi.ShopAmount > 0 {
+		return true, nil
+	}
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shop_orders o JOIN shop_order_items i ON i.order_id = o.id
+		WHERE o.checkout_session_id = $1 AND o.org_id = $2 AND o.origin = 'ticket_cart' AND `+linkedGoodsOfTicketPaymentSQL+`)`,
+		*pi.CheckoutSessionID, pi.OrgID).Scan(&goods); err != nil {
+		return false, fmt.Errorf("look for goods of the checkout: %w", err)
+	}
+	return goods, nil
 }
 
 func isLockNotAvailable(err error) bool {
@@ -397,7 +410,7 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 			}
 		}
 	}
-	// A cart with goods never gets here; the rule holds for every checkout
+	// A payment for goods never gets here; the rule holds for every checkout
 	// that ends without a purchase.
 	return shop.CloseLinkedShopOrderTx(ctx, q, t.cs.ID, shop.StatusCancelled)
 }
@@ -412,14 +425,14 @@ func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentInt
 	if pi.CheckoutSessionID == nil || (pi.State != "manual_review" && pi.State != "succeeded") {
 		return false, nil
 	}
-	var goods, parked bool
-	if err := tx.QueryRow(ctx, `SELECT cs.state = 'manual_review',
-		EXISTS (SELECT 1 FROM shop_orders so WHERE so.checkout_session_id = cs.id AND so.origin = 'ticket_cart')
-		FROM checkout_sessions cs WHERE cs.id = $1`, *pi.CheckoutSessionID).Scan(&parked, &goods); err != nil {
-		return false, fmt.Errorf("load checkout of the refund: %w", err)
+	goods, err := paysForGoodsTx(ctx, tx, pi)
+	if err != nil || goods {
+		return false, err
 	}
-	if goods || pi.ShopAmount > 0 {
-		return false, nil
+	var parked bool
+	if err := tx.QueryRow(ctx, `SELECT state = 'manual_review' FROM checkout_sessions WHERE id = $1`,
+		*pi.CheckoutSessionID).Scan(&parked); err != nil {
+		return false, fmt.Errorf("load checkout of the refund: %w", err)
 	}
 	if pi.State == "succeeded" {
 		// A payment already taken whose checkout waits for a person: only a
