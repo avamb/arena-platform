@@ -453,6 +453,7 @@ func TestRefundBeforeIssue_CancelledOrder(t *testing.T) {
 // Three issue jobs against one refund, whole or a part, in every order.
 func TestRefundBeforeIssue_Race(t *testing.T) {
 	s := newRBIServer(t)
+	var issuedFirst, refundedFirst int
 	for i := range 42 {
 		full, unconverted := i%3 != 2, i%2 == 1
 		if !t.Run(fmt.Sprintf("%02d_full=%v_unconverted=%v", i, full, unconverted), func(t *testing.T) {
@@ -462,7 +463,14 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 			if !full {
 				amount = 1000
 			}
-			nap := func() { time.Sleep(time.Duration(rand.IntN(25_000)) * time.Microsecond) }
+			// Requested beforehand, so the race is with the approval, which calls
+			// the provider: an issue job is much shorter than that, and is
+			// moved over its whole length and past its end.
+			id, err := e.requestRefund(sale, amount)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nap := func() { time.Sleep(time.Duration(rand.IntN(120_000)) * time.Microsecond) }
 			errs := make([]error, 5)
 			var wg sync.WaitGroup
 			for k := range 3 {
@@ -470,7 +478,7 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 				go func() { defer wg.Done(); nap(); errs[k] = e.issue(sale) }()
 			}
 			wg.Add(2)
-			go func() { defer wg.Done(); nap(); errs[3] = e.refund(sale, amount) }()
+			go func() { defer wg.Done(); errs[3] = e.approveRefund(id) }()
 			go func() {
 				defer wg.Done()
 				nap()
@@ -486,6 +494,11 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 				e.onHold(t, sale)
 				return
 			}
+			if e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1`, sale.cs) == 0 {
+				refundedFirst++
+			} else {
+				issuedFirst++
+			}
 			e.ledgerAgrees(t)
 			if got := e.str(t, `SELECT status || ' ' || (SELECT count(*) FROM tickets t WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
 				FROM orders o WHERE id = $1`, sale.order); got != "refunded 0" {
@@ -497,6 +510,10 @@ func TestRefundBeforeIssue_Race(t *testing.T) {
 		}) {
 			return
 		}
+	}
+	t.Logf("full refunds: %d after the tickets, %d before them", issuedFirst, refundedFirst)
+	if issuedFirst == 0 || refundedFirst == 0 {
+		t.Error("only one order of events in all rounds: the two never met")
 	}
 }
 
