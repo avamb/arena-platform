@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
@@ -337,4 +338,55 @@ func TestCancelAsks_SecondBuyerTakesTheLastPiece(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The refund of a payment found late obeys the rule of disputes: while the
+// buyer's bank decides, nothing is sent; without a dispute it is sent once.
+func TestAllPayPaidClosed_RefundWaitsForADispute(t *testing.T) {
+	forTicketsAndCart(t, func(t *testing.T, goods bool) {
+		for _, disputed := range []bool{true, false} {
+			t.Run(map[bool]string{true: "disputed", false: "no_dispute"}[disputed], func(t *testing.T) {
+				o := newClosedOrder(t, goods)
+				t.Cleanup(func() { lsExec(t, o.allpayFixture, `DELETE FROM payment_disputes WHERE org_id = $1`, o.orgID) })
+				o.stub.markPaid(t, o.cs.String())
+				o.close(t)
+				o.placesGone(t)
+				if disputed {
+					lsExec(t, o.allpayFixture, `INSERT INTO payment_disputes (org_id, provider, provider_dispute_id, channel, payment_intent_id, config_id,
+							amount_minor, currency, reason, provider_status, state)
+						SELECT org_id, 'allpay', 'dp_' || id::text, 'api', id, $2, amount, currency, 'fraudulent', 'needs_response', 'needs_response'
+						FROM payment_intents WHERE checkout_session_id = $1`, o.cs, o.configID)
+				}
+				o.pass(t)
+				wantLink(t, o.pool, o.cs.String(), "already_paid", 1)
+				rows, err := o.pool.Query(t.Context(), `SELECT r.id FROM refunds r JOIN payment_intents p ON p.id = r.payment_intent_id
+					WHERE p.checkout_session_id = $1`, o.cs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+				if err != nil || len(ids) == 0 {
+					t.Fatalf("refunds = %v, %v; want the refund recorded", ids, err)
+				}
+				for range 2 {
+					for _, id := range ids {
+						if _, err := o.srv.refundEngine().Drive(t.Context(), id); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				var returned int64
+				for _, n := range o.stub.refundsOf(o.cs.String()) {
+					returned += n
+				}
+				want := lsRead(t, o.allpayFixture, o.cs).Paid
+				if disputed {
+					want = 0
+				}
+				if returned != want {
+					t.Errorf("AllPay returned %d; want %d", returned, want)
+				}
+			})
+		}
+	})
 }
