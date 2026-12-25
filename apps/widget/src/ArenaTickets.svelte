@@ -1822,15 +1822,15 @@
         marketingDiscountUsedFor === selectedSession.id,
       );
       if (marketing) payload.marketing_consent = marketing;
+      // P2: a ticked consent box goes along with the language it was read in.
+      const consent = consentPayload(values.consentAccepted === true, normLocale);
+      if (consent) payload.consent = consent;
       // Language for the buyer's ticket e-mail / PDF — the same resolved
       // locale the widget renders its own copy in. The backend ignores a
       // locale it has no e-mail template for, so sending it is always safe.
       if (typeof normLocale === 'string' && normLocale.length > 0) {
         payload.locale = normLocale;
       }
-      // P2: a ticked consent box goes along with the language it was read in.
-      const consent = consentPayload(values.consentAccepted === true, normLocale);
-      if (consent) payload.consent = consent;
       // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
       sendInitiateCheckout();
       if (await leftOrderSettled(payload)) return;
