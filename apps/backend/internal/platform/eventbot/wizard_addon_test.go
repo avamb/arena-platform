@@ -69,7 +69,7 @@ func TestWizard_AddonCategories(t *testing.T) {
 	}
 
 	// An existing category (read back on "Edit") whose mark was cleared.
-	r.d.Sessions[0].SessionID = "sess-1"
+	r.d.Mode, r.d.Sessions[0].SessionID, r.d.Sessions[0].Dirty = ModeEdit, "sess-1", true
 	tk := r.d.ticketsOf(0)
 	tk.Categories[1].TierID = "tier-extra"
 	tk.Categories[1].Addon = false
@@ -138,7 +138,7 @@ func TestWizard_GoodsCategories(t *testing.T) {
 
 	// Read back on "Edit": an existing category sends an explicit flag, and
 	// one with sold tickets is warned about on the add-on screen.
-	r.d.Sessions[0].SessionID = "sess-1"
+	r.d.Mode, r.d.Sessions[0].SessionID, r.d.Sessions[0].Dirty = ModeEdit, "sess-1", true
 	tk := r.d.ticketsOf(0)
 	tk.Categories[0].TierID = "tier-main"
 	tk.Categories[1].TierID, tk.Categories[1].Sold = "tier-wine", 12

@@ -56,18 +56,26 @@ func withoutTierIDs(t DraftTickets) DraftTickets {
 // openTicketsEdit is "Prices and categories" on the card of an edited event:
 // with several dates the person first says which date (or every date), with
 // one date the questions start at once. "One or several" and "all at once or
-// in turn" are fixed once the event exists; the categories are re-entered.
-func (d *Draft) openTicketsEdit() {
+// in turn" are fixed once the event exists; the categories are re-entered. It
+// reports false, and changes nothing, when no date has prices the bot can
+// change (wizard_shape.go).
+func (d *Draft) openTicketsEdit() bool {
+	if len(d.editableDates()) == 0 {
+		return false
+	}
+	live := d.liveDates()
 	d.startEdit("tickets", stTDate)
 	d.Scratch.ReturnToSummary = true
-	if len(d.Sessions) > 1 {
-		return
+	if len(live) > 1 {
+		return true
 	}
-	if d.Sessions[0].seated() {
-		d.startSeatPrices(1)
-		return
+	n := live[0] + 1
+	if d.Sessions[n-1].seated() {
+		d.startSeatPrices(n)
+		return true
 	}
-	d.Step = d.startTickets(1, *d.ticketsOf(0), true)
+	d.Step = d.startTickets(n, *d.ticketsOf(n - 1), true)
+	return true
 }
 
 // startTickets opens the ticket questions for date n (1-based), or for every
@@ -108,12 +116,12 @@ func (d *Draft) ticketsDone() {
 func (d *Draft) commitTickets() {
 	work := cloneTickets(*d.Scratch.Work)
 	if d.Scratch.WorkAll {
-		for i := range d.Sessions {
+		for _, i := range d.liveDates() {
 			t := cloneTickets(work)
 			carryOwnTierIDs(&t, d.Sessions[i].Tickets)
 			d.setDateTickets(i, t)
 		}
-		d.Tickets = cloneTickets(*d.ticketsOf(0))
+		d.Tickets = cloneTickets(*d.ticketsOf(d.firstLive()))
 		return
 	}
 	i := d.Scratch.WorkFor - 1
@@ -139,6 +147,7 @@ func (d *Draft) setDateTickets(i int, t DraftTickets) {
 	}
 	s.Tickets = &t
 	s.Dirty = true
+	s.Clash = false // entered over what the site has now
 	s.CopiedFrom = ""
 	if i < len(d.Saved.Sessions) {
 		// A date changed after a save that stopped half way is sent again,
@@ -303,6 +312,9 @@ func hasCategories(t DraftTickets) bool { return len(t.Categories) > 0 }
 // name, price, places and ends — tier ids aside), which is when the card
 // shows them once instead of date by date.
 func sameTicketsShape(a, b DraftTickets) bool {
+	if a.WebOnly || b.WebOnly {
+		return a.WebOnly == b.WebOnly // neither is listed in the bot
+	}
 	if a.Mode != b.Mode || len(a.Categories) != len(b.Categories) || len(a.Schedule) != len(b.Schedule) {
 		return false
 	}
@@ -325,8 +337,9 @@ func sameTicketsShape(a, b DraftTickets) bool {
 // ticketsDiffer reports whether the dates of the draft sell different
 // categories.
 func (d *Draft) ticketsDiffer() bool {
-	for i := 1; i < len(d.Sessions); i++ {
-		if !sameTicketsShape(*d.ticketsOf(0), *d.ticketsOf(i)) {
+	first := d.firstLive()
+	for _, i := range d.liveDates() {
+		if i != first && !sameTicketsShape(*d.ticketsOf(first), *d.ticketsOf(i)) {
 			return true
 		}
 	}
@@ -334,32 +347,15 @@ func (d *Draft) ticketsDiffer() bool {
 }
 
 // sendPlan says which dates the save posts. A new event posts every date. An
-// edited event posts a date it adds and a date whose categories changed; a
-// changed currency touches every date that sells something (it is stored per
-// date — a date without categories is left alone, a bundle with none would
-// describe nothing); any other change of the event itself (name, poster, …)
-// rides on the first date. A date nobody touched is not posted again: a
-// re-import would close any of its categories the bundle cannot describe and
-// bump its seat version for nothing.
+// edited event posts a date it adds and a date whose categories (or partner
+// box office) changed; a changed currency touches every date that sells
+// something and does not sell in it yet (it is stored per date; a date without
+// categories is left alone, a bundle with none would describe nothing). A
+// change of the event itself is written to the event (wizard_event_save.go)
+// and posts no date. A date nobody touched is not posted: the import takes the
+// list of categories as the whole truth about the date. A date cancelled or
+// deleted elsewhere is never posted.
 func (d *Draft) sendPlan() []bool {
-	out := d.plannedDates()
-	if d.Mode != ModeEdit {
-		return out
-	}
-	for _, p := range out {
-		if p {
-			return out
-		}
-	}
-	if len(out) > 0 {
-		out[0] = true
-	}
-	return out
-}
-
-// plannedDates is sendPlan without its fallback: the dates that carry a
-// change of their own (an added date, new categories, a new currency).
-func (d *Draft) plannedDates() []bool {
 	out := make([]bool, len(d.Sessions))
 	if d.Mode != ModeEdit {
 		for i := range out {
@@ -367,13 +363,24 @@ func (d *Draft) plannedDates() []bool {
 		}
 		return out
 	}
-	currency := contains(d.Changed, "currency")
+	currency := d.currencyChanged()
 	for i, s := range d.Sessions {
-		if s.SessionID == "" || s.Dirty || (currency && hasCategories(*d.ticketsOf(i))) {
-			out[i] = true
+		if s.Gone {
+			continue
 		}
+		out[i] = s.SessionID == "" || s.Dirty ||
+			(currency && s.SaleCurrency != d.Currency && hasCategories(*d.ticketsOf(i)))
 	}
 	return out
+}
+
+// dateCurrency is the currency date i sells in once the draft is saved: the
+// one the person picked, else the one the date has.
+func (d *Draft) dateCurrency(i int) string {
+	if s := d.Sessions[i]; s.SessionID != "" && s.SaleCurrency != "" && !d.currencyChanged() {
+		return s.SaleCurrency
+	}
+	return d.currencyOrGuess()
 }
 
 // dateLabel is how a date is named on a button or in a line: "18.12.2026

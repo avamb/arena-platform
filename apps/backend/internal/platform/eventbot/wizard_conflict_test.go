@@ -3,6 +3,7 @@ package eventbot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,9 +16,12 @@ import (
 	tgbot "github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // conflictFixture is a bot whose arena-api serves the ONE event an edit draft
@@ -85,14 +89,33 @@ func newConflictFixture(t *testing.T) *conflictFixture {
 		t.Fatal(err)
 	}
 	f.b = &Bot{
-		tg:     tg,
-		texts:  r.w.texts,
-		wizard: r.w,
-		arena:  NewArenaClient(arena.URL, "svc", arena.Client()),
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		tg:      tg,
+		queries: gen.New(noDB{}),
+		texts:   r.w.texts,
+		wizard:  r.w,
+		arena:   NewArenaClient(arena.URL, "svc", arena.Client()),
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	return f
 }
+
+// noDB refuses every statement: the bot then only logs that a draft it
+// brought up to the site was not stored.
+type noDB struct{}
+
+type noRow struct{}
+
+func (noRow) Scan(...any) error { return errors.New("no database here") }
+
+func (noDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("no database here")
+}
+
+func (noDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("no database here")
+}
+
+func (noDB) QueryRow(context.Context, string, ...any) pgx.Row { return noRow{} }
 
 // changedElsewhere makes the event as somebody else saved it a minute later.
 func (f *conflictFixture) changedElsewhere(edit func(ev *openapi.EventItem)) {
@@ -219,7 +242,7 @@ func TestConflict_PreviewCheckFailedIsANote(t *testing.T) {
 }
 
 // The check cannot read the event when the save starts: nothing is saved, and
-// the person may retry or save anyway.
+// the person may only retry: "save anyway" would need the same read.
 func TestConflict_SaveRefusedWhenTheCheckFails(t *testing.T) {
 	f := newConflictFixture(t)
 	f.fail = true
@@ -230,10 +253,17 @@ func TestConflict_SaveRefusedWhenTheCheckFails(t *testing.T) {
 	if !strings.Contains(got.text, "ничего не сохранили") || strings.Contains(got.text, "Сохраняю") {
 		t.Fatalf("the answer:\n%s", got.text)
 	}
-	for _, want := range []string{"wz:retry", "wz:publish:force", "wz:cancel"} {
+	for _, want := range []string{"wz:retry", "wz:cancel"} {
 		if !strings.Contains(got.markup, want) {
 			t.Errorf("the buttons lack %q: %s", want, got.markup)
 		}
+	}
+	if strings.Contains(got.markup, "publish:force") {
+		t.Errorf("the save can be forced over an unread event: %s", got.markup)
+	}
+	f.b.wizardSave(context.Background(), 42, nil, &models.User{ID: 42}, f.r.ws, f.d, uuid.NewString(), true)
+	if got := f.last(t); !strings.Contains(got.text, "ничего не сохранили") {
+		t.Fatalf("a forced save went on without the read:\n%s", got.text)
 	}
 	if f.writes != 0 {
 		t.Fatalf("the save went on: %d writes", f.writes)
@@ -294,7 +324,7 @@ func TestConflict_TextsInEveryLanguage(t *testing.T) {
 		f.mu.Lock()
 		ev := f.ev
 		f.mu.Unlock()
-		text := f.b.conflictPreviewText(ws, f.d, ev, "")
+		text := f.b.conflictPreviewText(ws, f.d, ev, true, "")
 		if strings.Contains(text, "bot.wz.") || strings.Contains(text, "<no value>") {
 			t.Errorf("%s: a key or an empty value:\n%s", loc, text)
 		}
@@ -325,6 +355,14 @@ type stampSave struct {
 	stamp  time.Time
 	failAt int
 	calls  int
+}
+
+func (s *stampSave) PatchEvent(context.Context, string, uuid.UUID, uuid.UUID, EventPatch) (openapi.EventItem, error) {
+	return openapi.EventItem{UpdatedAt: s.stamp.Truncate(time.Second)}, nil
+}
+
+func (s *stampSave) PutEventPromoter(context.Context, string, uuid.UUID, uuid.UUID, string) error {
+	return nil
 }
 
 func (s *stampSave) MediaSignedURL(context.Context, string, string) (string, error) {
@@ -394,7 +432,7 @@ func TestConflict_OwnPartialSaveIsNotAConflict(t *testing.T) {
 	if got := f.last(t); strings.Contains(got.text, "меняли в другом месте") {
 		t.Fatalf("the bot's own write was shown as an edit made elsewhere:\n%s", got.text)
 	}
-	if !f.b.saveGate(context.Background(), 42, nil, f.r.ws, f.d) {
+	if !f.b.saveGate(context.Background(), 42, nil, 42, f.r.ws, f.d, false) {
 		t.Fatalf("the save was refused after the bot's own partial save:\n%s", f.last(t).text)
 	}
 	if f.writes != 0 {
@@ -419,7 +457,7 @@ func TestConflict_EditAfterAPartialSaveIsStillCaught(t *testing.T) {
 	if len(changed) != 1 || changed[0] != "name" {
 		t.Errorf("the list holds more than the rename: %v", changed)
 	}
-	if f.b.saveGate(context.Background(), 42, nil, f.r.ws, f.d) {
+	if f.b.saveGate(context.Background(), 42, nil, 42, f.r.ws, f.d, false) {
 		t.Fatal("the save went on over an edit made after the partial save")
 	}
 }

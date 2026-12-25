@@ -59,10 +59,14 @@ type importPlan struct {
 	// import.categories_required runs once the session is known
 	// (executeArenaImport) instead of in the pure validation.
 	CategoriesDeferred bool
-	Currency           string
-	StartAt            time.Time
-	// EndAt is the parsed actionEvent.endTime, nil when the payload carried
-	// none — the session then keeps defaultSessionDuration.
+	// KeepTimes is set for an arena bundle that addresses an existing session
+	// by arenaSessionId with neither a day nor a time: the session keeps its
+	// stored start and end.
+	KeepTimes bool
+	Currency  string
+	StartAt   time.Time
+	// EndAt is the parsed actionEvent.endTime of a source=bil24 payload, nil
+	// when it carried none — the session then gets defaultSessionDuration.
 	EndAt *time.Time
 	// SaleWindowStart is the parsed actionEvent.sellStartTime, nil when the
 	// payload carried none (sales open immediately).

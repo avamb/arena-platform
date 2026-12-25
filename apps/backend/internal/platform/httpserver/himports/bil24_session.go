@@ -320,7 +320,14 @@ func (h *Handler) prepareImport(
 	// syntax does not depend on the venue timezone, and rejecting a malformed
 	// payload before touching the database keeps a broken caller from costing
 	// a round-trip per request.
-	_, startErr := req.ActionEvent.ParseLocalStart(time.UTC)
+	//
+	// An arena bundle may leave the times of the session it addresses alone
+	// (KeepsTimes); an end time without a day is still refused below.
+	prep.plan.KeepTimes = source == bil24compat.SourceArena && req.ActionEvent.KeepsTimes()
+	var startErr error
+	if !prep.plan.KeepTimes {
+		_, startErr = req.ActionEvent.ParseLocalStart(time.UTC)
+	}
 	if startErr != nil && issues.add(failImportAt(http.StatusUnprocessableEntity,
 		"import.invalid_start_time", startField(req.ActionEvent), startErr.Error())) {
 		return prep

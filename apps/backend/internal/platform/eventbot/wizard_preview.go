@@ -55,9 +55,8 @@ func (w *Wizard) previewScreen(loc, orgName string, d *Draft) Screen {
 // it under its own warning (wizard_conflict.go).
 func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 	t := func(key string, data map[string]any) string { return w.texts.T(loc, key, data) }
-	cur := d.currencyOrGuess()
 	plan := d.sendPlan()
-	currency := contains(d.Changed, "currency")
+	currency := d.currencyChanged()
 	var lines, warns, same, already []string
 	for _, c := range d.changes() {
 		if c.Field != "dates" && c.Field != "tickets" {
@@ -65,6 +64,9 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		}
 	}
 	for i, s := range d.Sessions {
+		if s.Gone {
+			continue
+		}
 		label := dateLabel(s)
 		if i < len(d.Saved.Sessions) && d.Saved.Sessions[i].Done {
 			already = append(already, label)
@@ -90,10 +92,10 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		case s.External != nil && s.Dirty:
 			// The partner block of this date is listed with the other changes.
 		case s.Dirty:
-			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, cur, tk)}))
+			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, d.dateCurrency(i), tk)}))
 			warns = append(warns, w.closedCategories(loc, d, i)...)
 		default:
-			lines = append(lines, "• "+t("bot.wz.preview_date_resent", map[string]any{"When": label}))
+			lines = append(lines, "• "+t("bot.wz.preview_date_currency", map[string]any{"When": label, "Currency": d.dateCurrency(i)}))
 		}
 	}
 	text := t("bot.wz.preview_title", nil) + strings.Join(lines, "\n")

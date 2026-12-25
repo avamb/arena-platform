@@ -1087,13 +1087,13 @@ other = "{{.What}}: changed"
 other = "The name, description, poster, age and brand are the same as when you opened them. A different part changed, for example the dates or prices."
 
 ["bot.wz.preview_conflict_footer"]
-other = "“Save anyway” replaces their changes with your version. To start from the new version, press “Cancel”, then “Delete the changes”, and open the event again."
+other = "“Save anyway” writes your version of the parts that you changed. All other parts and the times of the dates stay as they are on the site. To start from the new version, press “Cancel”, then “Delete the changes”, and open the event again."
 
 ["bot.wz.preview_check_failed"]
 other = "⚠ We cannot make sure if a different user changed the event in a different place. The bot makes sure again when you press “Publish”."
 
 ["bot.wz.edit_check_failed"]
-other = "We cannot make sure if a different user changed «{{.Name}}» in a different place. We saved no changes. Press “Retry” in a minute. If you are sure about your version, press “Save anyway”."
+other = "We cannot make sure if a different user changed «{{.Name}}» in a different place. We saved no changes. Press “Retry” in a minute."
 
 ["bot.wz.edit_saved"]
 other = "<b>Saved.</b> We updated «{{.Name}}».{{.Link}}{{.Warnings}}"
@@ -4035,8 +4035,50 @@ other = "New date {{.When}} · {{.Venue}}, {{.Capacity}} tickets. {{.List}}"
 ["bot.wz.preview_date_tickets"]
 other = "{{.When}}, new categories: {{.List}}"
 
-["bot.wz.preview_date_resent"]
-other = "The date {{.When}} goes again, its categories stay the same."
+["bot.wz.preview_date_currency"]
+other = "{{.When}}: only the currency changes. The new currency is {{.Currency}}. The time, the categories and the prices stay the same."
+
+["bot.wz.summary_web_only"]
+other = "the prices and categories are set in the web event center"
+
+["bot.wz.web_only_note"]
+other = "Some dates of this event have special prices: a smart price, price steps or other conditions. Change their prices and categories in the web event center. You can edit all other data here."
+
+["bot.wz.web_only_tickets"]
+other = "The prices of this date are set in the web event center. The bot cannot show all of them, so it does not change them. Please change the prices and categories in the web event center."
+
+["bot.wz.web_only_currency"]
+other = "All dates use one currency, and the prices of one date are set in the web event center. Please change the currency there."
+
+["bot.wz.t_date_web_note"]
+other = "This list does not show the dates with prices that are set in the web event center. Change those dates there."
+
+["bot.wz.web_event_btn"]
+other = "🌐 Open in the web event center"
+
+["bot.wz.fresh_moved"]
+other = "A date changed in a different place.\nBefore: {{.Old}}\nNow: {{.Now}}\nYour changes do not affect this. The date stays as it is now."
+
+["bot.wz.fresh_gone"]
+other = "A different user canceled or deleted the date {{.When}}. The bot does not send your changes to this date. You can publish the other changes."
+
+["bot.wz.fresh_dropped"]
+other = "A different user changed the seating plan or the ticket seller of the date {{.When}}. Your prices do not agree with it, so the bot does not send them. Please enter them again on the card."
+
+["bot.wz.fresh_web"]
+other = "The prices of the date {{.When}} are set in the web event center. The bot does not send your changes to its categories. Please make them in the web event center."
+
+["bot.wz.fresh_currency_web"]
+other = "The bot does not send the new currency, because the prices of one date are set in the web event center. Please change the currency there."
+
+["bot.wz.fresh_clash"]
+other = "A different user also changed the categories of the date {{.When}}. On the site now: {{.List}}"
+
+["bot.wz.copy_intro_no_tickets"]
+other = "This is a copy of «{{.Name}}». The description is the same. The dates are new. I will ask you for the tickets and prices again. When is the first date?"
+
+["bot.wz.save_event_failed"]
+other = "I cannot save the changes of the event. {{.Reason}}\n\nPress “Retry” and I will send the changes that are not on the site."
 
 ["bot.wz.preview_unchanged"]
 other = "No change: {{.List}}."
@@ -4070,6 +4112,9 @@ other = "✅ Publish"
 
 ["bot.wz.preview_back_btn"]
 other = "← Back to the card"
+
+["bot.wz.warn_currency_locked"]
+other = "The currency of the session stays the same: the session already has tickets."
 
 ["bot.wz.warn_tier_not_in_payload"]
 other = "Arena closed the categories that are not in the new list. Tickets sold in them stay valid."

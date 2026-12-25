@@ -138,6 +138,8 @@ type dryFacts struct {
 	slug       string
 	loc        *time.Location
 	startAt    time.Time
+	// endAt is the end the import fills in for a bundle without endTime.
+	endAt time.Time
 }
 
 // runDryImport finishes a dry run after prepareImport (stage 1) and answers
@@ -252,6 +254,9 @@ func (h *Handler) checkArenaReferences(ctx context.Context, q *gen.Queries, tx p
 	var f dryFacts
 
 	match, err := h.matchArenaSession(ctx, q, tx, plan)
+	if err == nil {
+		err = lockArenaSession(ctx, q, tx, plan, &match)
+	}
 	matched := err == nil
 	if !matched {
 		if issues.add(err) {
@@ -298,18 +303,12 @@ func (h *Handler) checkArenaReferences(ctx context.Context, q *gen.Queries, tx p
 		}
 	} else {
 		f.loc = d.loc
-		if prep.startOK {
-			start, startErr := req.ActionEvent.ParseLocalStart(d.loc)
-			if startErr != nil {
-				issues.add(failImportAt(http.StatusUnprocessableEntity, "import.invalid_start_time",
-					startField(req.ActionEvent), startErr.Error()))
-			} else {
-				f.startAt = start.UTC()
-				if _, endErr := req.ActionEvent.ParseLocalEnd(d.loc); endErr != nil {
-					issues.add(failImportAt(http.StatusUnprocessableEntity, "import.end_time_invalid",
-						"/actionEvent/endTime", endErr.Error()))
-				}
-				if _, _, doorsErr := importDoorsOpen(req.ActionEvent, f.startAt); doorsErr != nil {
+		if prep.startOK && (matched || !plan.KeepTimes) {
+			start, end, timesErr := arenaTimes(plan, match, d.loc)
+			issues.add(timesErr)
+			if !start.IsZero() {
+				f.startAt, f.endAt = start, end
+				if _, _, doorsErr := importDoorsOpen(req.ActionEvent, start); doorsErr != nil {
 					issues.add(doorsErr)
 				}
 			}
@@ -442,13 +441,17 @@ func dryDefaults(prep preparedImport, f dryFacts) []ImportDefault {
 	out := []ImportDefault{}
 	req := prep.plan.Request
 	ae := req.ActionEvent
-	if prep.startOK && trimSpace(ae.Time) == "" {
+	if prep.startOK && !prep.plan.KeepTimes && trimSpace(ae.Time) == "" {
 		out = append(out, ImportDefault{Name: "start_time", Field: "/actionEvent/time", Value: "00:00"})
 	}
 	if !f.startAt.IsZero() && f.loc != nil {
-		if trimSpace(ae.EndTime) == "" {
+		if trimSpace(ae.EndTime) == "" && !prep.plan.KeepTimes {
+			end := f.endAt // source=arena: an existing session keeps its length
+			if end.IsZero() {
+				end = f.startAt.Add(defaultSessionDuration)
+			}
 			out = append(out, ImportDefault{Name: "session_end_time", Field: "/actionEvent/endTime",
-				Value: f.startAt.Add(defaultSessionDuration).In(f.loc).Format(time.RFC3339)})
+				Value: end.In(f.loc).Format(time.RFC3339)})
 		}
 		if f.newSession && trimSpace(ae.SellEndTime) == "" {
 			out = append(out, ImportDefault{Name: "sales_end_time", Field: "/actionEvent/sellEndTime",

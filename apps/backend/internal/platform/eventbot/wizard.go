@@ -247,6 +247,15 @@ type DraftSession struct {
 	// was read back (ModeEdit); nil for a date the platform sells and for a
 	// date the draft adds (those follow Draft.External).
 	External *DraftExternal `json:"external,omitempty"`
+	// SaleCurrency is the currency an existing date sells in, as last read.
+	SaleCurrency string `json:"sale_currency,omitempty"`
+	// Gone marks an existing date that was cancelled or deleted elsewhere: it
+	// keeps its place in the list (the save's keys count positions) and is
+	// neither shown nor sent.
+	Gone bool `json:"gone,omitempty"`
+	// Clash marks categories the person changed while the site's changed too:
+	// they are saved only by "Save anyway" (wizard_fresh.go).
+	Clash bool `json:"clash,omitempty"`
 }
 
 // DraftTickets is the ticket part of the draft.
@@ -255,6 +264,9 @@ type DraftTickets struct {
 	Categories []DraftCategory `json:"categories"`
 	// Schedule is the single category's price changes (date → price).
 	Schedule []DraftPriceStep `json:"schedule"`
+	// WebOnly marks prices and categories the bot does not change
+	// (wizard_shape.go): Categories then only names them.
+	WebOnly bool `json:"web_only,omitempty"`
 }
 
 // DraftCategory is one category.
@@ -556,6 +568,9 @@ type Wizard struct {
 	// pageHints is set when the event-page reading is offered: the first
 	// question then offers "Fill in from a link" (spec 59).
 	pageHints bool
+	// eventCenter is the web event center's address, for the button of a date
+	// whose prices are set up there; "" shows no button.
+	eventCenter string
 }
 
 // NewWizard builds a wizard over the given references.
@@ -576,6 +591,12 @@ func (w *Wizard) WithPosterHints(on bool) *Wizard {
 // wizard then simply asks every question.
 func (w *Wizard) WithPageHints(on bool) *Wizard {
 	w.pageHints = on
+	return w
+}
+
+// WithEventCenter gives the wizard the address of the web event center.
+func (w *Wizard) WithEventCenter(url string) *Wizard {
+	w.eventCenter = url
 	return w
 }
 
@@ -1567,6 +1588,12 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		}
 		d.Currency = cur
 		if d.Mode == ModeEdit {
+			for i := range d.Saved.Sessions {
+				// A date saved before in another currency is sent again.
+				if i < len(d.Sessions) && d.Sessions[i].SaleCurrency != cur {
+					d.Saved.Sessions[i].Done = false
+				}
+			}
 			// Where an existing event sells is not changed from the bot: the
 			// bindings it has stay, none are added.
 			d.next(stXPublish)
@@ -1652,6 +1679,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		case "e:promoter":
 			d.startEdit("promoter", stEvPromoter)
 		case "e:currency":
+			if d.anyWebOnly() {
+				return d.reject("web_only_currency", t("bot.wz.web_only_currency", nil)), nil
+			}
 			d.startEdit("currency", stXCurrency)
 		case "e:date":
 			// Existing dates stay as they are; the bot only adds new ones.
@@ -1664,7 +1694,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				d.openExternalEdit()
 				break
 			}
-			d.openTicketsEdit()
+			if !d.openTicketsEdit() {
+				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
+			}
 		}
 
 	case stTDate:
@@ -1673,13 +1705,22 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			if d.anySeated() {
 				break // a date sold by a plan is re-priced on its own
 			}
-			d.goTo(d.startTickets(0, *d.ticketsOf(0), true))
+			if d.anyWebOnly() {
+				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
+			}
+			d.goTo(d.startTickets(0, *d.ticketsOf(d.firstLive()), true))
 			break
 		}
 		if raw, ok := strings.CutPrefix(data, "td:"); ok {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > len(d.Sessions) {
 				return "", nil
+			}
+			if d.Sessions[n-1].Gone {
+				return "", nil
+			}
+			if d.ticketsOf(n - 1).WebOnly {
+				return d.reject("web_only_tickets", t("bot.wz.web_only_tickets", nil)), nil
 			}
 			if d.Sessions[n-1].seated() {
 				d.startSeatPrices(n)
@@ -1697,8 +1738,8 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		prev := d.ticketsOf(d.Cur - 1)
 		switch data {
 		case "st:same":
-			if d.Sessions[d.Cur-1].seated() {
-				return "", nil // the categories of a plan belong to its plan
+			if d.Sessions[d.Cur-1].seated() || prev.WebOnly {
+				return "", nil // a plan's categories, or a set the bot would copy in part
 			}
 			// The copy keeps nothing that would end after the new date: a
 			// price change or a stage end later than it is dropped or moved
@@ -1885,7 +1926,7 @@ func (w *Wizard) sessionAddedNote(loc string, d *Draft) string {
 func (d *Draft) duplicateSession() bool {
 	cur := d.Sessions[d.Cur]
 	for i, s := range d.Sessions {
-		if i != d.Cur && s.Date == cur.Date && s.Time == cur.Time && s.VenueID == cur.VenueID {
+		if i != d.Cur && !s.Gone && s.Date == cur.Date && s.Time == cur.Time && s.VenueID == cur.VenueID {
 			return true
 		}
 	}

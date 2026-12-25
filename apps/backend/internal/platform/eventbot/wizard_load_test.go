@@ -20,6 +20,10 @@ type fakeEdit struct {
 	sessions []openapi.SessionItem
 	tiers    map[uuid.UUID][]openapi.TicketTierItem
 	windows  map[uuid.UUID][]openapi.TierPriceWindow
+	rules    map[uuid.UUID][]openapi.SmartPriceRule // by session
+	// failSessions and failTiers fail those reads.
+	failSessions, failTiers bool
+	reads                   int // category reads
 }
 
 func (f *fakeEdit) GetEvent(_ context.Context, _ string, id uuid.UUID) (openapi.EventItem, error) {
@@ -29,10 +33,20 @@ func (f *fakeEdit) GetEvent(_ context.Context, _ string, id uuid.UUID) (openapi.
 	return f.event, nil
 }
 func (f *fakeEdit) ListSessions(context.Context, string, uuid.UUID, uuid.UUID) ([]openapi.SessionItem, error) {
+	if f.failSessions {
+		return nil, errors.New("no sessions")
+	}
 	return f.sessions, nil
 }
-func (f *fakeEdit) ListTiers(_ context.Context, _ string, _, _, sessionID uuid.UUID) ([]openapi.TicketTierItem, error) {
-	return f.tiers[sessionID], nil
+func (f *fakeEdit) TiersWithLinks(_ context.Context, _ string, _, _, sessionID uuid.UUID) ([]openapi.TicketTierItem, error) {
+	f.reads++
+	if f.failTiers {
+		return nil, errors.New("no categories")
+	}
+	return append([]openapi.TicketTierItem(nil), f.tiers[sessionID]...), nil
+}
+func (f *fakeEdit) SmartPriceRules(_ context.Context, _ string, _, sessionID uuid.UUID) ([]openapi.SmartPriceRule, error) {
+	return f.rules[sessionID], nil
 }
 func (f *fakeEdit) TierPriceSchedule(_ context.Context, _ string, _, _, _, tierID uuid.UUID) ([]openapi.TierPriceWindow, error) {
 	return f.windows[tierID], nil
@@ -71,9 +85,10 @@ func TestLoadEventDraft_SingleCategoryWithSchedule(t *testing.T) {
 	s := f.sessions[0]
 	tier := openapi.TicketTierItem{Id: uuid.New(), SessionId: s.Id, Name: "Вход", PriceAmount: 50000, Currency: "CZK", Capacity: i32p(250)}
 	f.tiers[s.Id] = []openapi.TicketTierItem{tier}
+	december := time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC()
 	f.windows[tier.Id] = []openapi.TierPriceWindow{
 		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 70000},
-		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 60000},
+		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), ValidTo: &december, PriceAmount: 60000},
 	}
 
 	d, notes, err := r.w.LoadEventDraft(context.Background(), f, r.ws, f.event.Id)
@@ -140,7 +155,8 @@ func TestLoadEventDraft_SingleCategoryWithSchedule(t *testing.T) {
 	if req.ExternalRef != "" || req.Action.ArenaEventID != f.event.Id.String() || req.ActionEvent.ArenaSessionID != s.Id.String() || req.CategoryList[0].ArenaTierID != tier.Id.String() {
 		t.Fatalf("bundle ids = ref %q event %q session %q tier %q", req.ExternalRef, req.Action.ArenaEventID, req.ActionEvent.ArenaSessionID, req.CategoryList[0].ArenaTierID)
 	}
-	if req.CategoryList[0].Availability != 250 || req.CategoryList[0].Price != 550 || len(*req.CategoryList[0].PriceSchedule) != 0 {
+	if req.CategoryList[0].Availability != 0 || // the places of the date were not asked: they stay
+		req.CategoryList[0].Price != 550 || len(*req.CategoryList[0].PriceSchedule) != 0 {
 		t.Fatalf("bundle category = %+v", req.CategoryList[0])
 	}
 
