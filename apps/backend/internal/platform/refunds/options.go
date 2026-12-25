@@ -99,7 +99,15 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 			pay.ID).Scan(&ticketTaken, &paymentTaken); err != nil {
 			return err
 		}
-		paymentLeft := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
+		// A dispute at the buyer's bank (disputed.go): money a lost dispute
+		// returned is gone from the whole charge, whichever part it was, and
+		// an open dispute refuses every refund.
+		hold, err := DisputeHoldOf(ctx, tx, pay.ID)
+		if err != nil {
+			return err
+		}
+		withoutLost := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
+		paymentLeft := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken-hold.Lost))
 		out.PaymentLeft = paymentLeft
 
 		rows, err := tx.Query(ctx, `
@@ -127,8 +135,15 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 				return err
 			}
 			if t.Paid != nil && t.Status == "active" {
-				if left := min(*t.Paid-t.Refunded, paymentLeft); left > 0 {
+				left := min(*t.Paid-t.Refunded, paymentLeft)
+				if left <= 0 && hold.Lost > 0 && min(*t.Paid-t.Refunded, withoutLost) > 0 {
+					// Only the lost dispute took what was left.
+					t.NotRefundableReason = FailurePaymentDisputed
+				}
+				if left > 0 {
 					switch {
+					case hold.Open:
+						t.NotRefundableReason = FailurePaymentDisputed
 					case scanned:
 						t.NotRefundableReason = "ticket_scanned"
 					case onHold:

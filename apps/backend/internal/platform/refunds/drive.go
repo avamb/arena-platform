@@ -117,6 +117,7 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		r             Refund
 		pay           Payment
 		parked        bool
+		disputed      bool
 		scannedTicket uuid.UUID
 	)
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
@@ -151,6 +152,12 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		}
 		if pay.OtherRefunded, pay.OtherUncertain, err = otherProviderRefunds(ctx, tx, *piID, id); err != nil {
 			return err
+		}
+		if d, derr := e.blockDisputedAtClaim(ctx, tx, id, pay); derr != nil || d != nil {
+			if d != nil {
+				r, disputed = *d, true
+			}
+			return derr // the stop commits
 		}
 		if b, ticket, berr := e.blockScannedAtClaim(ctx, tx, id); berr != nil || b != nil {
 			if b != nil {
@@ -188,6 +195,14 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 	}
 	if err == nil && parked {
 		e.logReview(r)
+		return r, pay, ErrNotClaimable
+	}
+	if err == nil && disputed {
+		if r.State == StateManualReview {
+			e.logReview(r)
+		} else {
+			e.logger.Info("refunds: not sent, the payment has a dispute", "refund_id", r.ID.String())
+		}
 		return r, pay, ErrNotClaimable
 	}
 	return r, pay, err
