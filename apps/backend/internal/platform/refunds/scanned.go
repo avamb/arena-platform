@@ -266,6 +266,7 @@ func ScannedRefusalWithNotice(ticket uuid.UUID, notice string) *Error {
 
 // ScannedTicketOfPayment reports a scanned ticket among those sold with the
 // payment (a refund of the whole payment would take its money back). A
+// payment that did not complete the checkout sold none of its tickets. A
 // cancelled ticket counts too, and so does one with a superadmin's exception:
 // an exception is honoured only by the organization's per-ticket route,
 // never by a refund of the whole payment.
@@ -286,7 +287,7 @@ func PaymentScannedTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID)
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT t.id FROM payment_intents pi
 		JOIN tickets t ON t.checkout_session_id = pi.checkout_session_id
-		WHERE pi.id = $1 AND `+ticketScannedSQL+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
+		WHERE pi.id = $1 AND `+ticketScannedSQL+` AND NOT `+paidByAnotherSQL("pi")+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
@@ -322,13 +323,26 @@ func (e *Engine) TicketScannedIgnoringExceptions(ctx context.Context, ticketID u
 // scanned is failed (nothing was sent) and the attempt is journaled.
 func (e *Engine) blockScannedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*Refund, uuid.UUID, error) {
 	var ticket uuid.UUID
+	// The tickets are locked first: a scan being written right now is waited
+	// for and seen by the check below, a later one waits for this claim.
+	// One statement: the claim shares a sweep pass's short deadline.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM tickets WHERE id IN (SELECT t.id FROM refunds r
+		JOIN payment_intents pi ON pi.id = r.payment_intent_id
+		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
+		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL
+		                       AND t.checkout_session_id = pi.checkout_session_id AND NOT `+paidByAnotherSQL("pi")+`))
+		WHERE r.id = $1 AND r.state = 'provider_pending' AND r.provider_refund_id IS NULL AND r.provider_attempts = 0
+		  AND `+refundIgnoresScanSQL+` IS NOT TRUE)
+		ORDER BY id FOR NO KEY UPDATE`, id); err != nil {
+		return nil, uuid.Nil, err
+	}
 	// A refund of the whole payment (no ticket of its own) is held to every
 	// ticket sold with that payment, a cancelled one included.
 	err := tx.QueryRow(ctx, `SELECT t.id FROM refunds r
 		JOIN payment_intents pi ON pi.id = r.payment_intent_id
 		JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
 		                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL
-		                       AND t.checkout_session_id = pi.checkout_session_id))
+		                       AND t.checkout_session_id = pi.checkout_session_id AND NOT `+paidByAnotherSQL("pi")+`))
 		WHERE r.id = $1 AND r.state = 'provider_pending' AND r.provider_refund_id IS NULL AND r.provider_attempts = 0
 		  AND `+refundIgnoresScanSQL+` IS NOT TRUE
 		  AND `+ticketBlockedForRefundSQL+scannedOrder+` LIMIT 1`, id).Scan(&ticket)
@@ -373,7 +387,7 @@ func (e *Engine) ScannedTicketForRefund(ctx context.Context, refundID uuid.UUID)
 		err := tx.QueryRow(ctx, `SELECT t.id FROM refunds r
 			JOIN payment_intents pi ON pi.id = r.payment_intent_id
 			JOIN tickets t ON (t.id = COALESCE(r.ticket_id, r.cancelled_ticket_id)
-			                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL AND t.checkout_session_id = pi.checkout_session_id))
+			                   OR (COALESCE(r.ticket_id, r.cancelled_ticket_id) IS NULL AND t.checkout_session_id = pi.checkout_session_id AND NOT `+paidByAnotherSQL("pi")+`))
 			WHERE r.id = $1 AND `+refundIgnoresScanSQL+` IS NOT TRUE
 			  AND `+ticketBlockedForRefundSQL+scannedOrder+` LIMIT 1`, refundID).Scan(&id)
 		if err == nil {

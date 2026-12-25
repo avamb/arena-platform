@@ -55,6 +55,9 @@ func (r Refund) Accepted() bool {
 // cashbackOnly reports a "refer a friend" cashback that cancels no ticket
 // (spec 52): money only, so a provider's later failure has nothing for an
 // operator to undo, and a pending one may wait for the organizer's balance.
+// That holds because a pending cashback never counts as money returned
+// (TicketMoneyReturnedTx); one that succeeded may complete the return of the
+// whole payment, and its later reversal goes to manual review like any other.
 func (r Refund) cashbackOnly() bool {
 	return r.Origin == OriginReferralCashback && !r.CancelTicket
 }
@@ -119,6 +122,10 @@ type Payment struct {
 	ShopAmount        int64
 	Currency          string
 	State             string
+	// PaidByAnother: another payment pays for the tickets of this payment's
+	// checkout, so a refund of this one touches no ticket, hold or order
+	// (paid_checkout.go).
+	PaidByAnother bool
 	// OtherRefunded and OtherUncertain are filled by claim only, under the
 	// payment's lock: what OTHER refunds of this payment are known to have
 	// returned through the provider, and what they may have returned (an
@@ -135,12 +142,14 @@ type Payment struct {
 // TicketAmount is the part of the payment allocated to tickets.
 func (p Payment) TicketAmount() int64 { return p.Amount - p.ShopAmount }
 
-const paymentColumns = `id, org_id, checkout_session_id, provider, provider_payment_id, provider_charge_ref, amount, shop_amount, currency, state`
+// paymentColumns selects FROM payment_intents without an alias.
+var paymentColumns = `id, org_id, checkout_session_id, provider, provider_payment_id, provider_charge_ref, amount, shop_amount, currency, state, ` +
+	paidByAnotherSQL("payment_intents")
 
 func scanPayment(row pgx.Row) (Payment, error) {
 	var p Payment
 	err := row.Scan(&p.ID, &p.OrgID, &p.CheckoutSessionID, &p.Provider, &p.ProviderPaymentID, &p.ProviderChargeRef,
-		&p.Amount, &p.ShopAmount, &p.Currency, &p.State)
+		&p.Amount, &p.ShopAmount, &p.Currency, &p.State, &p.PaidByAnother)
 	return p, err
 }
 

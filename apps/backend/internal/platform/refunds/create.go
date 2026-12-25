@@ -319,7 +319,7 @@ func loadOrderPayment(ctx context.Context, tx pgx.Tx, orgID, orderID uuid.UUID) 
 	}
 	pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents
 		WHERE checkout_session_id = $1 AND org_id = $2 AND state = 'succeeded'
-		ORDER BY succeeded_at DESC NULLS LAST, created_at DESC LIMIT 1`, o.CheckoutSessionID, orgID))
+		ORDER BY `+paidByAnotherSQL("payment_intents")+`, succeeded_at DESC NULLS LAST, created_at DESC LIMIT 1`, o.CheckoutSessionID, orgID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		if o.Source == orderSourceGateway {
 			return o, Payment{}, RouteRefusal(RouteSellerSite, providerManual)
@@ -423,6 +423,15 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		scanned    bool
 	}
 	info := make(map[uuid.UUID]*ticketInfo, len(ids))
+	// The order row first (insertBatch references it): a ticket reissue holds
+	// the order and then closes its tickets.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM orders WHERE id = $1 FOR KEY SHARE`, ord.ID); err != nil {
+		return nil, err
+	}
+	// Before the scan state is read: a scan being written now is waited for.
+	if err := lockTicketsTx(ctx, tx, ids); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT t.id, t.status, oi.total,
 		       COALESCE((SELECT SUM(r.amount) FROM refunds r
