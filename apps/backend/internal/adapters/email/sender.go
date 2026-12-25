@@ -29,6 +29,7 @@ import (
 	"net/textproto"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -116,7 +117,8 @@ type Attachment struct {
 //
 // Implementations must be safe for concurrent use from multiple goroutines.
 // A non-nil error from Send indicates a transient failure that callers
-// (typically the worker handler) should treat as retriable.
+// (typically the worker handler) should treat as retriable, except a
+// RecipientError and an OutcomeUnknownError, which must not be repeated.
 type Sender interface {
 	// Send delivers the email described by msg.
 	// Returns nil on success, or a non-nil error on failure.
@@ -231,6 +233,42 @@ type SMTPSender struct {
 
 const smtpSessionTimeout = 2 * time.Minute
 
+// finalReplyWait is how long a cancelled send still waits for the server's
+// answer once the whole message was handed over: cutting the connection then
+// would leave a letter that may have been accepted without an outcome. A var
+// for tests.
+var finalReplyWait = 8 * time.Second
+
+// sessionDeadline cuts the SMTP connection when the send is cancelled: at
+// once before the message was handed over, finalReplyWait later after it.
+type sessionDeadline struct {
+	mu         sync.Mutex
+	conn       net.Conn
+	handedOver bool
+}
+
+// cancelled runs when the context of the send ends.
+func (d *sessionDeadline) cancelled() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.handedOver {
+		_ = d.conn.SetDeadline(time.Now().Add(finalReplyWait))
+		return
+	}
+	_ = d.conn.SetDeadline(time.Now())
+}
+
+// handOver marks the message as handed over in full. A context that ended a
+// moment earlier has already cut the connection; the wait starts anew then.
+func (d *sessionDeadline) handOver(ctx context.Context) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.handedOver = true
+	if ctx.Err() != nil {
+		_ = d.conn.SetDeadline(time.Now().Add(finalReplyWait))
+	}
+}
+
 // NewSMTPSender constructs an SMTPSender from the given SMTPConfig.
 func NewSMTPSender(cfg SMTPConfig) *SMTPSender {
 	return &SMTPSender{cfg: cfg}
@@ -308,6 +346,9 @@ func (s *SMTPSender) sendReceipt(ctx context.Context, msg Message, before func()
 		}
 		from = msg.From
 	}
+	if err := checkRecipient(msg.To); err != nil {
+		return Receipt{}, fmt.Errorf("smtp: %w", err)
+	}
 	msg.FromName = s.fromNameFor(msg)
 	raw, err := buildMIMEMessage(from, msg)
 	if err != nil {
@@ -333,7 +374,8 @@ func (s *SMTPSender) sendReceipt(ctx context.Context, msg Message, before func()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return Receipt{}, fmt.Errorf("smtp: set session deadline: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	session := &sessionDeadline{conn: conn}
+	stop := context.AfterFunc(ctx, session.cancelled)
 	defer stop()
 
 	tlsCfg := &tls.Config{
@@ -358,16 +400,18 @@ func (s *SMTPSender) sendReceipt(ctx context.Context, msg Message, before func()
 		}
 	}
 
-	return deliverMessage(client, auth, from, msg.To, raw, before)
+	return deliverMessage(client, auth, from, msg.To, raw, before, func() { session.handOver(ctx) })
 }
 
 // deliverMessage performs the SMTP envelope commands and data transfer and
 // returns the message id the server named in its final reply to DATA.
+// handedOver is called once the message and its terminator left; from then on
+// a missing reply is an OutcomeUnknownError.
 //
 // net/smtp's Data() writer reads that reply and throws its text away, so the
 // DATA exchange runs on the client's textproto connection directly: the same
 // commands Data() sends, plus keeping the reply.
-func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte, before func() error) (Receipt, error) {
+func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte, before func() error, handedOver func()) (Receipt, error) {
 	if auth != nil {
 		if err := c.Auth(auth); err != nil {
 			return Receipt{}, fmt.Errorf("smtp: AUTH: %w", err)
@@ -377,7 +421,7 @@ func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte,
 		return Receipt{}, fmt.Errorf("smtp: MAIL FROM: %w", err)
 	}
 	if err := c.Rcpt(to); err != nil {
-		return Receipt{}, fmt.Errorf("smtp: RCPT TO: %w", err)
+		return Receipt{}, fmt.Errorf("smtp: RCPT TO: %w", rcptError(err))
 	}
 	id, err := c.Text.Cmd("DATA")
 	if err != nil {
@@ -401,9 +445,10 @@ func deliverMessage(c *smtp.Client, auth smtp.Auth, from, to string, raw []byte,
 	if err := wc.Close(); err != nil {
 		return Receipt{}, fmt.Errorf("smtp: close DATA writer: %w", err)
 	}
+	handedOver()
 	_, reply, err := c.Text.ReadResponse(250)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("smtp: final DATA response: %w", err)
+		return Receipt{}, fmt.Errorf("smtp: final DATA response: %w", finalReplyError(err))
 	}
 	// The server accepted the message. A failed QUIT changes nothing about
 	// that; reporting it as an error would make the worker send the letter

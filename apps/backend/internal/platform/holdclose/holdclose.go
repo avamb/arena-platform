@@ -52,6 +52,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker_jobs.job_type of the page-closing job.
@@ -409,40 +410,16 @@ func NewPGScheduler(pool *pgxpool.Pool, jobType string) *PGScheduler {
 	return &PGScheduler{pool: pool, jobType: jobType}
 }
 
-// ScheduleNext inserts a pending worker_jobs row due at at.
+// ScheduleNext inserts a pending worker_jobs row due at at unless one is
+// already pending.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, s.jobType, at); err != nil {
-		return fmt.Errorf("holdclose: schedule next %s: %w", s.jobType, err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, s.jobType, at)
 }
 
 // ScheduleInitialJob enqueues the first run of jobType unless one is already
 // pending or claimed.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool, jobType string) error {
-	const checkSQL = `
-		SELECT count(*) FROM worker_jobs
-		 WHERE job_type = $1 AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, jobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("holdclose: check initial %s job: %w", jobType, err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, jobType); err != nil {
-		return fmt.Errorf("holdclose: enqueue initial %s job: %w", jobType, err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, jobType)
 }
 
 // HandlerOptions configures NewHandler.
@@ -462,16 +439,15 @@ func NewHandler(opts HandlerOptions) func(ctx context.Context, payload []byte) e
 		opts.Interval = DefaultInterval
 	}
 	return func(ctx context.Context, _ []byte) error {
-		st, err := opts.Processor.Run(ctx)
-		if err != nil {
-			// A failed pass still schedules the next one: the cadence must
-			// not die with one database error.
-			opts.Logger.Error("hold close pass failed", slog.String("error", err.Error()))
-		}
 		if opts.Scheduler != nil {
 			if serr := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); serr != nil {
 				return fmt.Errorf("holdclose: schedule next run: %w", serr)
 			}
+		}
+		st, err := opts.Processor.Run(ctx)
+		if err != nil {
+			// Logged, not returned: the next pass is already queued.
+			opts.Logger.Error("hold close pass failed", slog.String("error", err.Error()))
 		}
 		if st.Examined > 0 || st.Failed > 0 {
 			opts.Logger.Info("hold close pass complete",

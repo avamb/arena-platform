@@ -634,13 +634,26 @@ func ParseTime(raw string) (string, bool) {
 	return fmt.Sprintf("%02d:%02d", h, m), true
 }
 
-// ParsePriceMinor accepts "199", "99,90", "1 200", "1.200,50" and returns
-// minor units. Negative and more than two decimals are refused.
+// maxTypedPriceMinor is the largest price the parser returns: 1e9 major units,
+// the highest limit the API has for any price (the partner "from" price). It is
+// far below the int64 range, so adding a few prices cannot overflow either. The
+// questions with a lower limit check their own.
+const maxTypedPriceMinor = int64(1_000_000_000) * 100
+
+// The whole part of a typed price: digits, or thousands grouped by ONE sign
+// ("1.200", "1,200,000"). A group never follows a leading zero: "0.500" is a
+// half with three decimals, not five hundred. A lone sign at the end is kept
+// out of the way ("100,").
+var priceWholeShape = regexp.MustCompile(`^\d*$|^\d+[.,]$|^[1-9]\d{0,2}(?:(?:\.\d{3})+|(?:,\d{3})+)$`)
+
+// ParsePriceMinor accepts "199", "99,90", "1 200", "1.200,50", "€100" and
+// returns minor units. Negative, more than two decimals and more than
+// maxTypedPriceMinor are refused.
 func ParsePriceMinor(raw string) (int64, bool) {
 	s := strings.TrimSpace(raw)
 	s = strings.ReplaceAll(s, " ", "")
 	s = strings.ReplaceAll(s, " ", "")
-	s = strings.TrimRight(s, "€$£₪Kč")
+	s = strings.TrimLeft(strings.TrimRight(s, "€$£₪Kč"), "€$£₪")
 	if s == "" {
 		return 0, false
 	}
@@ -658,12 +671,15 @@ func ParsePriceMinor(raw string) (int64, bool) {
 	if dec >= 0 {
 		whole, frac = s[:dec], s[dec+1:]
 	}
+	if !priceWholeShape.MatchString(whole) {
+		return 0, false
+	}
 	whole = strings.NewReplacer(".", "", ",", "").Replace(whole)
 	if whole == "" {
 		whole = "0"
 	}
 	w, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || w < 0 {
+	if err != nil || w > maxTypedPriceMinor/100 {
 		return 0, false
 	}
 	f := int64(0)
@@ -677,16 +693,27 @@ func ParsePriceMinor(raw string) (int64, bool) {
 		}
 		f = v
 	}
-	return w*100 + f, true
+	minor := w*100 + f
+	return minor, minor <= maxTypedPriceMinor
 }
 
 // maxCount is the largest place count the wizard accepts (a stadium is
 // ~100k; anything bigger is a typo).
 const maxCount = 1_000_000
 
-// ParseCount accepts a positive whole number ("80", "1 200") up to maxCount.
+// dottedCount is a count grouped with dots ("1.200"). Only the questions that
+// ask for nothing but a count take it: beside a date, a dot belongs to the date
+// (ParseCategoryEnd, splitDateAndCount).
+var dottedCount = regexp.MustCompile(`^[1-9]\d{0,2}(\.\d{3})+$`)
+
+// ParseCount accepts a positive whole number ("80", "1 200", "1,200", "1.200")
+// up to maxCount. A fraction ("12.5") is not a count.
 func ParseCount(raw string) (int, bool) {
-	s := strings.NewReplacer(" ", "", " ", "", ".", "", ",", "").Replace(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if !countShape.MatchString(raw) && !dottedCount.MatchString(raw) {
+		return 0, false
+	}
+	s := strings.NewReplacer(" ", "", " ", "", ",", "", ".", "").Replace(raw)
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 || n > maxCount {
 		return 0, false
@@ -697,7 +724,8 @@ func ParseCount(raw string) (int, bool) {
 // countShape is a whole number as a person types it: digits, or digits grouped
 // by thousands ("1 200", "1,200"). It keeps "31.12.2026 1.1.2027" and "5 6 7"
 // from being read as one big count.
-var countShape = regexp.MustCompile(`^\d+$|^\d{1,3}([  ,]\d{3})+$`)
+// A group never follows a leading zero: "0,500" is a fraction.
+var countShape = regexp.MustCompile(`^\d+$|^[1-9]\d{0,2}([  ,]\d{3})+$`)
 
 // ParseCategoryEnd reads the one answer that ends a category's price: a date
 // (DD.MM.YYYY, inclusive), a ticket count, or both ("31.12.2026 50" — the

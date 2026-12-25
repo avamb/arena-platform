@@ -22,6 +22,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 const (
@@ -91,14 +93,7 @@ func NewPGCleanupScheduler(pool *pgxpool.Pool) *PGCleanupScheduler {
 // ScheduleNext implements CleanupScheduler by inserting a worker_jobs row with
 // status='pending' and scheduled_at=at.
 func (s *PGCleanupScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, CleanupJobType, at); err != nil {
-		return fmt.Errorf("idempotency: schedule next cleanup: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, CleanupJobType, at)
 }
 
 // -----------------------------------------------------------------------------
@@ -123,8 +118,8 @@ type CleanupOptions struct {
 	// already filters by expires_at > now()) without being immediately removed.
 	RetentionBuffer time.Duration
 
-	// CleanupInterval is the gap between successive cleanup runs. After each
-	// successful run the handler enqueues the next job at now()+CleanupInterval.
+	// CleanupInterval is the gap between successive cleanup runs. Each run
+	// enqueues the next job at now()+CleanupInterval before its work.
 	// Defaults to DefaultCleanupInterval (1 hour).
 	CleanupInterval time.Duration
 
@@ -144,6 +139,14 @@ func NewCleanupHandler(opts CleanupOptions) func(ctx context.Context, payload []
 	}
 
 	return func(ctx context.Context, _ []byte) error {
+		// Before the work: a run that fails every retry must not end the chain.
+		if opts.Scheduler != nil {
+			nextAt := time.Now().Add(opts.CleanupInterval)
+			if schedErr := opts.Scheduler.ScheduleNext(ctx, nextAt); schedErr != nil {
+				return fmt.Errorf("idempotency cleanup: schedule next run: %w", schedErr)
+			}
+		}
+
 		cutoff := time.Now().Add(-opts.RetentionBuffer)
 
 		n, err := opts.Cleaner.DeleteExpired(ctx, cutoff)
@@ -153,13 +156,6 @@ func NewCleanupHandler(opts CleanupOptions) func(ctx context.Context, payload []
 
 		if opts.DeletedCounter != nil {
 			opts.DeletedCounter.Add(float64(n))
-		}
-
-		if opts.Scheduler != nil {
-			nextAt := time.Now().Add(opts.CleanupInterval)
-			if schedErr := opts.Scheduler.ScheduleNext(ctx, nextAt); schedErr != nil {
-				return fmt.Errorf("idempotency cleanup: schedule next run: %w", schedErr)
-			}
 		}
 
 		return nil
@@ -175,28 +171,7 @@ func NewCleanupHandler(opts CleanupOptions) func(ctx context.Context, payload []
 // first cleanup run happens shortly after the worker process starts.
 //
 // Subsequent runs are self-scheduled by the handler (cron-like behaviour):
-// each successful invocation enqueues the next run at now()+CleanupInterval.
+// each invocation enqueues the next run at now()+CleanupInterval.
 func ScheduleInitialCleanupJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*)
-		  FROM worker_jobs
-		 WHERE job_type = $1
-		   AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, CleanupJobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("idempotency: check initial cleanup job: %w", err)
-	}
-	if cnt > 0 {
-		return nil // already scheduled — nothing to do
-	}
-
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, CleanupJobType); err != nil {
-		return fmt.Errorf("idempotency: enqueue initial cleanup job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, CleanupJobType)
 }

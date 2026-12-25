@@ -42,14 +42,16 @@ func (c *ArenaClient) SetSessionSaleTimes(ctx context.Context, jwt string, orgID
 	return out, err
 }
 
-// sesClock prints an instant as the venue's wall clock.
+// sesClock prints an instant as the venue's wall clock; with an unknown zone
+// the clock is UTC and says so.
 func sesClock(t time.Time, tz string) string {
-	loc := time.UTC
-	if l, err := time.LoadLocation(tz); tz != "" && err == nil {
-		loc = l
-	}
+	loc, ok := venueZone(tz)
 	// allow:timeformat: clock time shown in a chat, not a wire timestamp
-	return t.In(loc).Format("15:04")
+	clock := t.In(loc).Format("15:04")
+	if !ok {
+		clock += " UTC"
+	}
+	return clock
 }
 
 // sesSalesEndLabel is the session's sales end as the card says it: "at the
@@ -119,6 +121,14 @@ func (b *Bot) sesSaleTimesInput(ctx context.Context, chatID int64, msgID *int, i
 		return
 	}
 	it := dlg.Items[dlg.Cur]
+	if _, ok := venueZone(it.Tz); !ok {
+		retry := "se"
+		if dlg.Step == sesStepDoors {
+			retry = "dr"
+		}
+		b.sesNoZone(ctx, chatID, msgID, loc, dlg, retry)
+		return
+	}
 	start := it.localTime(it.Tz)
 	var (
 		salesEnd, doors *time.Time
