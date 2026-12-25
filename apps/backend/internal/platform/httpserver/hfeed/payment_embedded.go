@@ -31,6 +31,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
@@ -77,6 +78,8 @@ type EmbeddedCheckoutResult struct {
 	Provider  string
 	// Block is what the widget gets. Its ClientSecret is never stored.
 	Block EmbeddedPaymentBlock
+	// Config is the payment configuration the session was created with.
+	Config gen.PaymentConfigRef
 }
 
 // EmbeddedPaymentStarter is the optional extension of PaymentStarter that
@@ -206,6 +209,7 @@ func (s *StripePaymentStarter) StartEmbeddedCheckout(ctx context.Context, req Ho
 	return &EmbeddedCheckoutResult{
 		SessionID: resp.SessionID,
 		Provider:  provider,
+		Config:    cfg.ref,
 		Block: EmbeddedPaymentBlock{
 			Provider:       provider,
 			Mode:           payments.CheckoutUIModeEmbedded,

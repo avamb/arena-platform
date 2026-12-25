@@ -16,9 +16,10 @@ const PaymentIntentFailureSuperseded = "superseded"
 
 const insertEmbeddedPaymentIntent = `-- name: InsertEmbeddedPaymentIntent :one
 INSERT INTO payment_intents (
-    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state
+    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state,
+    provider_config_id, provider_mode
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'created')
+VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
@@ -35,9 +36,11 @@ func (q *Queries) InsertEmbeddedPaymentIntent(
 	providerPaymentID string,
 	amount int64,
 	currency string,
+	cfg PaymentConfigRef,
 ) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, insertEmbeddedPaymentIntent,
 		checkoutSessionID, orgID, provider, providerPaymentID, amount, currency,
+		cfg.id(), cfg.mode(),
 	)
 	return scanPaymentIntentRow(row)
 }

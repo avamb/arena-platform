@@ -156,7 +156,7 @@ func (h *Handler) startPreparedPayment(ctx context.Context, w http.ResponseWrite
 	csID := in.Session.ID
 	// The attempt and its page expiry in one row; on the hold path under the
 	// hold's row lock, refused when the hold closed meanwhile.
-	_, err = h.recordPageAttempt(pctx, newPageAttempt(in, res.Provider, res.SessionID, ""))
+	_, err = h.recordPageAttempt(pctx, newPageAttempt(in, res.Provider, res.SessionID, "", res.Config))
 	if errors.Is(err, errHoldClosedForPage) {
 		h.refuseClosedHoldPage(pctx, w, r, in.CheckCtx.OrgID, in.CheckCtx.SalesChannelID, csID, res.Provider, res.SessionID)
 		return nil, false

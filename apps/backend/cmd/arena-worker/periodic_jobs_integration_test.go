@@ -92,6 +92,7 @@ func TestPeriodicJobs_SurviveFailures(t *testing.T) {
 	registerPaymentDomainsHandlers(reg, pool, cfg, lg)
 	registerVenuePlanGenerateHandler(reg, pool, cfg, nil, lg)
 	registerPaymentRecoverHandler(reg, pool, cfg, lg)
+	registerPaymentUnconfirmedHandler(reg, pool, cfg, lg)
 	registerHoldCloseHandlers(reg, pool, cfg, metrics, lg)
 	registerBillingReconcileHandler(reg, pool, cfg, metrics, ops, lg)
 	registerJobRetentionHandler(reg, pool, lg)

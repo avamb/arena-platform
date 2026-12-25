@@ -79,6 +79,14 @@ type TokenModule struct {
 	Live bool
 }
 
+// configRef names the module's payment configuration on a payment.
+func (m TokenModule) configRef() gen.PaymentConfigRef {
+	if m.Live {
+		return gen.PaymentConfigRef{ID: m.ConfigID, Mode: "live"}
+	}
+	return gen.PaymentConfigRef{ID: m.ConfigID, Mode: "test"}
+}
+
 // TokenModules builds the organization's card-saving module from ONE named
 // payment configuration (the one the payment was made on). An error wrapping
 // ErrNoTokenModule means that configuration cannot save cards (gone, another
