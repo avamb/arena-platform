@@ -248,21 +248,23 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 		return out, nil
 	}
 	err = e.inTx(ctx, func(tx pgx.Tx) error {
-		pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents pi
+		var payID uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT pi.id FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`
-			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)))
+			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)).Scan(&payID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // not a payment of this organization
 		}
 		if err != nil {
 			return err
 		}
-		if err := LockPaymentGroupTx(ctx, tx, pay.ID); err != nil {
+		if err := LockPaymentGroupTx(ctx, tx, payID); err != nil {
 			return err
 		}
-		// Read again under the lock: a refund of another payment of the
-		// checkout may have changed which one pays for the tickets.
-		if pay, err = getPayment(ctx, tx, pay.ID); err != nil {
+		// Read under the lock: a refund of another payment of the checkout may
+		// have changed which one pays for the tickets.
+		pay, err := getPayment(ctx, tx, payID)
+		if err != nil {
 			return err
 		}
 		out.Found, out.Payment = true, pay
