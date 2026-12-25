@@ -31,11 +31,14 @@ package eventbot
 //
 //	iv:new  hub          iv:i  issue                iv:e:<event>  issue, event known
 //	iv:ep:<n> iv:eo:<i>  events page / open row     iv:sp:<n> iv:so:<i>  dates
-//	iv:to:<i>            category                   iv:q:<n>      quantity
+//	iv:tp:<n> iv:to:<i>  categories page / category iv:q:<n>      quantity
 //	iv:go                issue                      iv:bk         back one step
+//
+// Once the first request is on its way the operation lives in invite_run.go.
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -60,8 +63,8 @@ const (
 	invStepCard    = "card"
 	invStepRevoke  = "revoke"
 
-	// maxInviteTierRows bounds the category buttons of one date.
-	maxInviteTierRows = 8
+	// inviteTierPageSize is how many categories one page of a date shows.
+	inviteTierPageSize = 8
 
 	// the organization-wide list of staff invitations (spec 46, INV-05)
 	invStepNList   = "nlist"
@@ -72,6 +75,7 @@ const (
 	invCodeNotEnough        = "invitation.not_enough_places"
 	invCodeCapacityExceeded = "invitation.capacity_exceeded"
 	invCodeSessionCancelled = "invitation.session_cancelled"
+	invCodeSoldExternally   = "session.sold_externally"
 	invCodeRequestReused    = "invitation.request_id_reused"
 )
 
@@ -94,8 +98,11 @@ type inviteDialog struct {
 	SessionID   uuid.UUID   `json:"session_id"`
 	When        string      `json:"when,omitempty"`
 
-	// categories and the chosen one; Free is the places it still has
+	// categories and the chosen one; Free is the places it still has. TierIDs
+	// are the categories of ALL pages: "iv:to:<i>" counts through the pages, so
+	// a button of another page still names its own category.
 	TierIDs  []uuid.UUID `json:"tier_ids,omitempty"`
+	TierPage int         `json:"tier_page,omitempty"`
 	TierID   uuid.UUID   `json:"tier_id"`
 	TierName string      `json:"tier_name,omitempty"`
 	Free     int64       `json:"free"`
@@ -114,8 +121,12 @@ type inviteDialog struct {
 	// have been processed, and the guest then holds an invitation the dialog
 	// does not know about. Changing the VIP mark would start a new batch with
 	// new request ids and issue that guest a second time, so from the first
-	// attempt on the operation is fixed. Cleared together with Batch.
+	// attempt on the operation is fixed: guests, quantity, category and date
+	// too, and it moves to a dialog of its own (invite_run.go).
 	Tried bool `json:"tried,omitempty"`
+	// Asked marks the guests a request was sent for. One without a number in
+	// Done has an unknown result: the answer was lost.
+	Asked []bool `json:"asked,omitempty"`
 
 	// the staff invitations list (new orders): NCursors[i] is the cursor that
 	// fetches page i+1 ("" for the first), NOrderIDs the rows of the shown page
@@ -161,8 +172,19 @@ func (b *Bot) saveInvite(ctx context.Context, tg int64, st inviteDialog, step st
 }
 
 // leaveInvite ends the dialog: whoever opens another screen is no longer
-// typing guests, a quantity or an annul word.
+// typing guests, a quantity or an annul word. A started operation is moved to
+// its own dialog instead (invite_run.go).
 func (b *Bot) leaveInvite(ctx context.Context, tg int64) {
+	if _, _, found, _, err := b.adoptInviteRun(ctx, tg); err != nil || found {
+		if err != nil {
+			b.logger.Warn("eventbot: invite dialog not left", slog.Int64("telegram_user_id", tg), slog.String("error", err.Error()))
+		}
+		return
+	}
+	b.dropInviteDialog(ctx, tg)
+}
+
+func (b *Bot) dropInviteDialog(ctx context.Context, tg int64) {
 	if err := b.dialogs.Delete(ctx, tg, inviteDialogKind); err != nil {
 		b.logger.Warn("eventbot: invite dialog clear failed", slog.Int64("telegram_user_id", tg), slog.String("error", err.Error()))
 	}
@@ -219,6 +241,16 @@ func (b *Bot) inviteCallback(ctx context.Context, chatID int64, msgID int, from 
 	orgID := id.Current.OrgID
 	kind, arg, _ := strings.Cut(data, ":")
 
+	run, runStep, started, lapsed, err := b.loadInviteRun(ctx, from.ID)
+	if err != nil {
+		b.ecError(ctx, chatID, &msgID, id, err, "home")
+		return
+	}
+	if started && !b.inviteListPress(ctx, from.ID, orgID, kind) {
+		b.inviteRunPress(ctx, chatID, &msgID, id, jwt, run, runStep, kind)
+		return
+	}
+
 	// Entries that start a dialog of their own.
 	switch kind {
 	case "new":
@@ -245,7 +277,7 @@ func (b *Bot) inviteCallback(ctx context.Context, chatID int64, msgID int, from 
 
 	st, step, found, expired := b.loadInvite(ctx, from.ID, orgID)
 	if !found {
-		b.inviteGone(ctx, chatID, &msgID, loc, expired)
+		b.inviteGone(ctx, chatID, &msgID, loc, expired || lapsed)
 		return
 	}
 	switch kind {
@@ -268,11 +300,13 @@ func (b *Bot) inviteCallback(ctx context.Context, chatID int64, msgID int, from 
 			return
 		}
 		st.SessionID = st.SessionIDs[i]
-		b.showInviteTiers(ctx, chatID, &msgID, id, jwt, st)
+		b.showInviteTiers(ctx, chatID, &msgID, id, jwt, st, 1)
+	case "tp":
+		b.showInviteTiers(ctx, chatID, &msgID, id, jwt, st, ParsePage(arg))
 	case "to":
 		i, ok := ParseIndex(arg, len(st.TierIDs))
 		if !ok || step != invStepTiers {
-			b.showInviteTiers(ctx, chatID, &msgID, id, jwt, st)
+			b.showInviteTiers(ctx, chatID, &msgID, id, jwt, st, st.TierPage)
 			return
 		}
 		b.chooseInviteTier(ctx, chatID, &msgID, id, jwt, st, st.TierIDs[i])
@@ -312,6 +346,20 @@ func (b *Bot) inviteCallback(ctx context.Context, chatID int64, msgID int, from 
 	}
 }
 
+// inviteListPress reports the presses that only look at issued invitations (or
+// annul one): they stay open while an operation is started. "Back" is one of
+// them from a card to its list.
+func (b *Bot) inviteListPress(ctx context.Context, tg int64, orgID uuid.UUID, kind string) bool {
+	switch kind {
+	case "l", "lg", "lp", "lo", "rv", "np", "no", "nrv":
+		return true
+	case "bk":
+		_, step, found, _ := b.loadInvite(ctx, tg, orgID)
+		return found && (step == invStepCard || step == invStepRevoke || step == invStepNCard || step == invStepNRevoke)
+	}
+	return false
+}
+
 // inviteBack goes one step back.
 func (b *Bot) inviteBack(ctx context.Context, chatID int64, editMsgID *int, from *models.User, id *Identity, jwt string, st inviteDialog, step string) {
 	loc := id.Locale()
@@ -326,12 +374,12 @@ func (b *Bot) inviteBack(ctx context.Context, chatID int64, editMsgID *int, from
 	case invStepTiers:
 		b.showInviteDates(ctx, chatID, editMsgID, id, jwt, st, st.SessionPage)
 	case invStepQty:
-		b.showInviteTiers(ctx, chatID, editMsgID, id, jwt, st)
+		b.showInviteTiers(ctx, chatID, editMsgID, id, jwt, st, st.TierPage)
 	case invStepRcpt:
 		st.Rcpt, st.Done = nil, nil
 		b.showInviteQty(ctx, chatID, editMsgID, id.Link.TelegramUserID, loc, st, "")
 	case invStepConfirm:
-		st.Rcpt, st.Done, st.Batch, st.Tried = nil, nil, "", false
+		st.Rcpt, st.Done, st.Batch = nil, nil, ""
 		b.showInviteRecipients(ctx, chatID, editMsgID, id.Link.TelegramUserID, loc, st, "")
 	case invStepList, invStepNList:
 		b.leaveInvite(ctx, id.Link.TelegramUserID)
@@ -484,9 +532,9 @@ func (b *Bot) showInviteDates(ctx context.Context, chatID int64, editMsgID *int,
 // ─── categories ───────────────────────────────────────────────────────────────
 
 // showInviteTiers lists the general-admission categories of the chosen date
-// with their free places. A date with a seating plan is not handled here: the seats are
-// picked on the map (showInviteSeated).
-func (b *Bot) showInviteTiers(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st inviteDialog) {
+// with their free places, a page at a time. A date with a seating plan is not
+// handled here: the seats are picked on the map (showInviteSeated).
+func (b *Bot) showInviteTiers(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, st inviteDialog, page int) {
 	loc := id.Locale()
 	back := "iv:bk"
 	sum, err := b.arena.SessionSummary(ctx, jwt, st.OrgID, st.SessionID)
@@ -508,19 +556,30 @@ func (b *Bot) showInviteTiers(ctx context.Context, chatID int64, editMsgID *int,
 		b.showInviteSeated(ctx, chatID, editMsgID, id, st, back)
 		return
 	}
-	var kb [][]models.InlineKeyboardButton
+	rows := sum.Tiers[:0:0]
 	for _, t := range sum.Tiers {
-		if t.Kind != "ga" || len(st.TierIDs) >= maxInviteTierRows {
-			continue
+		if t.Kind == "ga" {
+			rows = append(rows, t)
+			st.TierIDs = append(st.TierIDs, t.Id)
 		}
-		label := truncate(t.Name, 30) + " · " + b.texts.T(loc, "bot.inv.free_label", map[string]any{"N": t.Places.Available})
-		kb = append(kb, []models.InlineKeyboardButton{{Text: label, CallbackData: ItemCallback("iv:to", len(st.TierIDs))}})
-		st.TierIDs = append(st.TierIDs, t.Id)
 	}
-	if len(kb) == 0 {
+	pages := PagesFor(int64(len(rows)), inviteTierPageSize)
+	page = min(max(page, 1), pages)
+	st.TierPage = page
+	if len(rows) == 0 {
 		b.saveInvite(ctx, id.Link.TelegramUserID, st, invStepTiers)
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.inv.ti_empty", vars), b.invMarkup(b.invNav(loc, back)))
 		return
+	}
+	kb := make([][]models.InlineKeyboardButton, 0, inviteTierPageSize+2)
+	lo := (page - 1) * inviteTierPageSize
+	for i, t := range rows[lo:min(lo+inviteTierPageSize, len(rows))] {
+		label := truncate(t.Name, 30) + " · " + b.texts.T(loc, "bot.inv.free_label", map[string]any{"N": t.Places.Available})
+		kb = append(kb, []models.InlineKeyboardButton{{Text: label, CallbackData: ItemCallback("iv:to", lo+i)}})
+	}
+	if nav := PagerRow(Pager{Prefix: "iv:tp", Page: page, Pages: pages},
+		b.texts.T(loc, "bot.btn_prev", nil), b.texts.T(loc, "bot.btn_next", nil)); nav != nil {
+		kb = append(kb, nav)
 	}
 	kb = append(kb, b.invNav(loc, back))
 	b.saveInvite(ctx, id.Link.TelegramUserID, st, invStepTiers)
@@ -549,7 +608,7 @@ func (b *Bot) chooseInviteTier(ctx context.Context, chatID int64, editMsgID *int
 		b.showInviteQty(ctx, chatID, editMsgID, id.Link.TelegramUserID, loc, st, "")
 		return
 	}
-	b.showInviteTiers(ctx, chatID, editMsgID, id, jwt, st)
+	b.showInviteTiers(ctx, chatID, editMsgID, id, jwt, st, st.TierPage)
 }
 
 // ─── quantity ─────────────────────────────────────────────────────────────────
@@ -685,88 +744,14 @@ func (b *Bot) showInviteConfirm(ctx context.Context, chatID int64, editMsgID *in
 		text += "\n\n" + b.texts.T(loc, "bot.inv.vip_line", nil)
 	}
 	rows := [][]models.InlineKeyboardButton{{b.invButton(loc, "bot.inv.send_btn", "iv:go")}}
-	if vipChangeable(st) {
-		// The button says what pressing it WILL do, not the current state only.
-		if st.VIP {
-			rows = append(rows, []models.InlineKeyboardButton{b.invButton(loc, "bot.inv.vip_off_btn", "iv:vip:0")})
-		} else {
-			rows = append(rows, []models.InlineKeyboardButton{b.invButton(loc, "bot.inv.vip_on_btn", "iv:vip:1")})
-		}
+	// The button says what pressing it WILL do, not the current state only.
+	if st.VIP {
+		rows = append(rows, []models.InlineKeyboardButton{b.invButton(loc, "bot.inv.vip_off_btn", "iv:vip:0")})
+	} else {
+		rows = append(rows, []models.InlineKeyboardButton{b.invButton(loc, "bot.inv.vip_on_btn", "iv:vip:1")})
 	}
 	rows = append(rows, b.invNav(loc, "iv:bk"))
 	b.reply(ctx, chatID, editMsgID, clipMessage(text, maxMessageRunes), b.invMarkup(rows...))
-}
-
-// ─── issuing ──────────────────────────────────────────────────────────────────
-
-// sendInvitations issues one invitation per guest that has none yet and shows
-// the outcome. A refusal for want of places ends the operation (the guests
-// issued before it stay issued); any other failure keeps the dialog so the
-// same press can be repeated - the guests already done are not issued again.
-func (b *Bot) sendInvitations(ctx context.Context, chatID int64, editMsgID *int, tg int64, id *Identity, jwt string, st inviteDialog) {
-	loc := id.Locale()
-	if len(st.Done) != len(st.Rcpt) {
-		st.Done = make([]int64, len(st.Rcpt))
-	}
-	var failure error
-	for i, r := range st.Rcpt {
-		if st.Done[i] != 0 {
-			continue
-		}
-		// One order per guest. The request id is derived from the operation
-		// and the guest's index, so a retry after a timeout, a double press
-		// or a bot restart replays the order already issued.
-		st.Tried = true
-		res, err := b.arena.IssueStaffInvitation(ctx, jwt, st.OrgID, StaffInvitationInput{
-			SessionID: st.SessionID, TierID: st.TierID, Qty: 1, Email: r.Email,
-			Name: staffGuestName(r), VIP: st.VIP,
-			RequestID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("tg-"+st.Batch+"-"+invNum(int64(i)))),
-		})
-		if err != nil {
-			failure = err
-			break
-		}
-		num := int64(-1) // issued, number not reported
-		if res.SystemID > 0 {
-			num = res.SystemID
-		}
-		st.Done[i] = num
-	}
-	issued, notIssued := inviteOutcome(st)
-	if failure == nil {
-		b.leaveInvite(ctx, tg)
-		b.reply(ctx, chatID, editMsgID, clipMessage(b.texts.T(loc, "bot.inv.done", map[string]any{
-			"N": len(issued), "List": b.issuedLines(issued),
-		}), maxMessageRunes), b.invMarkup(
-			[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.list_btn", "iv:l")},
-			[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.issue_btn", "iv:i")},
-			[]models.InlineKeyboardButton{b.invButton(loc, "bot.btn_home", "home")},
-		))
-		return
-	}
-
-	why, final := b.inviteFailureWhy(loc, failure, id)
-	text := b.texts.T(loc, "bot.inv.partial", map[string]any{
-		"Done": len(issued), "N": len(st.Rcpt), "Why": why,
-	})
-	if len(issued) > 0 {
-		text += "\n\n" + b.texts.T(loc, "bot.inv.partial_done", map[string]any{"List": b.issuedLines(issued)})
-	}
-	text += "\n\n" + b.texts.T(loc, "bot.inv.partial_left", map[string]any{"List": guestLines(notIssued)})
-	if final {
-		b.leaveInvite(ctx, tg)
-		b.reply(ctx, chatID, editMsgID, clipMessage(text, maxMessageRunes), b.invMarkup(
-			[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.list_btn", "iv:l")},
-			[]models.InlineKeyboardButton{b.invButton(loc, "bot.btn_home", "home")},
-		))
-		return
-	}
-	st.MsgID = msgOf(editMsgID)
-	b.saveInvite(ctx, tg, st, invStepConfirm)
-	b.reply(ctx, chatID, editMsgID, clipMessage(text, maxMessageRunes), b.invMarkup(
-		[]models.InlineKeyboardButton{b.invButton(loc, "bot.inv.retry_btn", "iv:go")},
-		b.invNav(loc, "iv:bk"),
-	))
 }
 
 // vipChangeable reports whether the VIP mark of the operation may still be
@@ -821,10 +806,16 @@ func (b *Bot) issuedLines(rs []issuedGuest) string {
 func (b *Bot) inviteFailureWhy(loc string, err error, id *Identity) (why string, final bool) {
 	code := APIErrorCode(err)
 	switch {
+	case errors.Is(err, errInviteNotSaved):
+		return b.texts.T(loc, "bot.inv.why_not_saved", nil), false
+	case inviteFailureTemporary(err):
+		// Below: a 5xx may carry an "invitation." code too.
 	case code == invCodeNotEnough || code == invCodeCapacityExceeded:
 		return b.texts.T(loc, "bot.inv.why_full", nil), true
 	case code == invCodeSessionCancelled:
 		return b.texts.T(loc, "bot.inv.why_cancelled", nil), true
+	case code == invCodeSoldExternally:
+		return b.texts.T(loc, "bot.inv.why_partner", nil), true
 	case strings.HasPrefix(code, "invitation.") && code != invCodeRequestReused:
 		return b.texts.T(loc, "bot.inv.why_rejected", nil), true
 	case IsAPIError(err, http.StatusForbidden):
@@ -834,6 +825,13 @@ func (b *Bot) inviteFailureWhy(loc string, err error, id *Identity) (why string,
 	}
 	b.logger.Error("eventbot: issuing an invitation failed", slog.Int64("telegram_user_id", id.Link.TelegramUserID), slog.String("error", err.Error()))
 	return b.texts.T(loc, "bot.inv.why_error", nil), false
+}
+
+// inviteFailureTemporary reports an answer that says nothing about the
+// invitation: the server failed or asks to come back later.
+func inviteFailureTemporary(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && (ae.Status >= 500 || ae.Status == http.StatusTooManyRequests)
 }
 
 // ─── typed text ───────────────────────────────────────────────────────────────
@@ -855,6 +853,9 @@ func (b *Bot) inviteText(ctx context.Context, chatID int64, from *models.User, t
 		}
 		b.inviteGone(ctx, chatID, nil, loc, true)
 		return true
+	}
+	if found && inviteStarted(probe) {
+		return b.offerInviteRun(ctx, chatID, from, true)
 	}
 	if !found || (step != invStepQty && step != invStepRcpt && step != invStepRevoke && step != invStepNRevoke) {
 		return false

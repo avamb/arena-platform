@@ -47,15 +47,79 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   `ProjectOrderTx` does not mean refunded while no ticket exists at all. Where
   arena took money, the money decides, not an order status `refunded`: that
   refund may have failed since, and the order then leaves `refunded` with its
-  tickets. A checkout that names none of its several succeeded payments is
-  issued while one of them is not returned in full. After issuance, refunds
-  without a ticket that together return the whole ticket money cancel the
-  remaining tickets, as one full refund does.
+  tickets. ONE rule before and after issuance (`CheckoutTicketMoneyTx`): once
+  the ticket money is back in full no ticket of the checkout stays active,
+  whichever refund came last and whether it names a ticket; a part back that
+  names no ticket holds them. The exception: money-only per-ticket refunds
+  (`cancel_ticket` false) alone never cancel anything. A checkout that names
+  none of its several succeeded payments: an untouched one pays for the
+  tickets and a refund of another changes nothing; without one, the first that
+  lost only a part does; all back in full means the money is back. A refund
+  that names no ticket counts for this decision only when its amount is ticket
+  money (`ReturnedTicketMoney.ByUnnamed`; in a mixed cart a dashboard refund of
+  another amount may be the goods'). A referral cashback refunds no ticket but
+  is money of the payment: the whole payment back, cashback included, means the
+  ticket money is back. The dashboard path uses the same rule (`Full`); when it
+  takes the goods' money along without naming the shop order, the row gets
+  `dashboard_goods_returned` with an alert text about the goods, and
+  `shop.refundHold` keeps them on the shelf (`partial_refund`,
+  409 `shop.partial_refund_review`) as long as nothing is left of the payment.
+  A cashback counts only once it SUCCEEDED: a pending one may fail weeks later
+  and nobody is told; its settle applies the rule again.
+- **"The whole payment is back" has two rules, and which one decides depends on a lost dispute.**
+  Without a final loss only the first column applies. The second one
+  (`refunds.MoneyGone`) is asked only when a dispute of the payment is finally
+  lost; it can only add a cancellation, never undo or block one of the first.
+
+  | | Refunds alone: `CheckoutTicketMoneyTx` | With a final loss: `MoneyGoneTx` |
+  | --- | --- | --- |
+  | Compared with | the ticket money, or the whole payment | the whole payment, goods included |
+  | Refund `succeeded` | counts | counts |
+  | Refund accepted, still pending | counts | does not count; its success asks again |
+  | Referral cashback | counts once `succeeded`, towards the whole payment | the same (with the provider's id) |
+  | External refund (outside arena) | does not count (it cancels its own ticket) | counts, but never on top of a dashboard refund that may be the same money: the larger one |
+  | Final loss | does not count | counts; hand-entered rows are not added to the provider's |
+  | Per-ticket refunds with `cancel_ticket` false | alone they cancel nothing (`ByUnnamed`) | count: the bank took the rest, no ticket stays |
+  | Several paying payments, none named | the untouched one pays for the tickets | tickets already issued: a person decides; not issued yet: a lost payment pays for nothing, the others decide |
+  | Used ticket | stays, review hold (`HoldUsedTicketsTx`) | the same |
+  | Order status | `refunded` | unchanged |
+  | Who asks | the settle, the dashboard event, the old webhook, the issuance | the job `dispute.tickets_after_loss`, the issuance |
+
+  Every place that makes a refund `succeeded` calls `QueueLossCheckTx`:
+  `markSettled` (a cashback too), the dashboard insert, `Resolve`, the external
+  refund, `applyInboundRefundEvent`.
+- **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
+  The refund did not name it, so nothing checked it before. Under the ticket's
+  row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place
+  is not released, it goes on `review_hold` with a text that says so. A failed
+  check leaves the refund unsettled for the sweep. This holds for every ticket
+  the engine cancels without being named, a refund of the whole payment
+  included, and since 2026-12-25 for a full refund made in the provider's
+  dashboard or told through the old webhook (`KeepUsedTicketsTx`, called by
+  `hcheckout.cancelCheckoutTicketsTx`; the hold text has one writer,
+  `HoldUsedTicketsTx`, with the reason as a parameter: a lost dispute uses it too). The kept ticket gets no `v1.ticket.refunded`. The order
+  is `refunded` all the same: once the whole ticket money is back,
+  `ProjectOrderTx` does not count used tickets as a part that was kept, so a
+  `refunded` order may have an active ticket. `v1.ticket.refunded` carries the ticket's own price for a ticket
+  the refund does not name, and a ticket announced by another refund that
+  cancelled it is not announced again (`notAnnouncedTx`); two money-only refunds
+  of one ticket are two announcements.
+- **The old webhook `POST /v1/refunds/webhook` applies an event in ONE transaction (`applyInboundRefundEvent`).**
+  The `refund_events` row, the refund's state, the tickets and the order status
+  commit together under the payments' refund lock. An error answers 500 and
+  keeps nothing, so the provider's next delivery repeats the event; written
+  separately, a failed ticket step was lost, because a replay is a duplicate.
+  Only the outbox events are published after the commit, on purpose.
+- **A decision that depends on several payments locks all of them (`refunds.LockPaymentGroupTx`).**
+  Every succeeded payment of the checkout, in id order, as the FIRST payment
+  lock of the transaction; read `PaidByAnother` again after it. With only its
+  own lock, two dashboard refunds at once each see the other payment untouched.
 - **Only the payment that completed the checkout may touch its tickets (`Payment.PaidByAnother`).**
-  `checkout_sessions.payment_intent_id` names that payment. A refund of another
+  `checkout_sessions.payment_intent_id` names that payment (an old row that
+  names none: the rule of several payments above). A refund of another
   payment of the same checkout is recorded with `order_id` NULL and changes no
-  ticket, hold or order. An empty or foreign reference counts as "this payment
-  paid". Its refund is not blocked by scanned tickets either. New code that goes from a payment to `checkout_session_id` and then to
+  ticket, hold or order. An empty or foreign reference with one payment counts as
+  "this payment paid". Its refund is not blocked by scanned tickets either. New code that goes from a payment to `checkout_session_id` and then to
   tickets must check it.
 - **A decision about a ticket's money locks the ticket row BEFORE it reads the scan state (`refunds.LockTicketTx`).**
   The lock and the check are two statements: only a later statement sees a scan
@@ -104,3 +168,4 @@ The refund engine, provider refund events, organizer refund API, refund retry an
     `wait_reason` stays NULL: its CHECK (0196) knows only the older reasons.
   - Tests: `TestDisputeRefund_*`, `TestDisputeOpen_*`,
     `TestLostDispute_CartWithGoods`, `refunds.TestDisputeRefusal`.
+- **The accounting workbook shows per ticket the sum of its succeeded refunds (`ListAccountingTickets`).** Provider and external refunds count, cashback and shop refunds do not, the rule of the "By sessions" sheet. `tickets.refund_price` is the amount of the refund that cancelled the ticket, not the total: it answers only for a ticket without a refund row. Settlement and reference are those of the latest refund.

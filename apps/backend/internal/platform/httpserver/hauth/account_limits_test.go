@@ -129,3 +129,52 @@ func TestAccountLimits_ZeroHandlerAllows(t *testing.T) {
 		}
 	}
 }
+
+// A request the address limit refuses leaves no trace in the e-mail limit, so
+// one client over its limit does not use up the limit of other addresses.
+func TestAccountLimits_AddressRefusalLeavesNoEmailKey(t *testing.T) {
+	h := newLimitTestHandler()
+	for i := 0; i < registerPerIPAttempts; i++ {
+		body := fmt.Sprintf(`{"email":"a%d@example.test","password":""}`, i)
+		sendAccountRequest(h.Register, http.MethodPost, "/v1/auth/register", body, "198.51.100.7:1000")
+	}
+	const body = `{"email":"other@example.test","password":""}`
+	for i := 0; i < registerPerEmailAttempts+2; i++ {
+		assertRateLimited(t, sendAccountRequest(h.Register, http.MethodPost, "/v1/auth/register", body, "198.51.100.7:1000"))
+	}
+	if n := h.accountLimits.registerEmail.Count("email:other@example.test"); n != 0 {
+		t.Fatalf("e-mail limiter counted %d refused requests", n)
+	}
+	if rec := sendAccountRequest(h.Register, http.MethodPost, "/v1/auth/register", body, "198.51.100.8:1000"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("another client address: status = %d, want 400", rec.Code)
+	}
+}
+
+// An over-long address is a plain 400 and no limiter keeps it.
+func TestLongEmail_RefusedAndLeavesNoKey(t *testing.T) {
+	h := newLimitTestHandler()
+	long := strings.Repeat("a", 5000) + "@example.test"
+	for name, c := range map[string]struct {
+		handler http.HandlerFunc
+		path    string
+	}{
+		"login":    {h.Login, "/v1/auth/login"},
+		"register": {h.Register, "/v1/auth/register"},
+		"reset":    {h.PasswordResetRequest, "/v1/auth/password-reset/request"},
+	} {
+		rec := sendAccountRequest(c.handler, http.MethodPost, c.path, `{"email":"`+long+`","password":"some-password"}`, "198.51.100.70:1")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "validation.email_too_long") {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if n := h.rateLimiter.Count("198.51.100.70:" + long); n != 0 {
+		t.Errorf("login limiter kept the address: %d", n)
+	}
+	for name, l := range map[string]interface{ Count(string) int }{
+		"register": h.accountLimits.registerEmail, "reset": h.accountLimits.resetRequestEmail,
+	} {
+		if n := l.Count("email:" + long); n != 0 {
+			t.Errorf("%s limiter kept the address: %d", name, n)
+		}
+	}
+}

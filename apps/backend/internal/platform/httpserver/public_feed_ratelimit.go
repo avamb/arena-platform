@@ -9,6 +9,8 @@
 package httpserver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 	"time"
 
@@ -132,6 +134,20 @@ func sweepExpiredWindows(m map[string]*rateLimiterWindow, now time.Time) {
 	}
 }
 
+// maxLimitKeyBytes is the longest key stored as it came; real feed and
+// checkout tokens are shorter.
+const maxLimitKeyBytes = 128
+
+// boundedLimitKey keeps the size of a stored key bounded: a longer key is
+// replaced by its SHA-256, so different keys still have different buckets.
+func boundedLimitKey(key string) string {
+	if len(key) <= maxLimitKeyBytes {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 // check increments the counter for key in the given window map. It reports
 // whether the request is allowed and, when blocked, the whole seconds
 // remaining until the window resets (at least 1) so callers can set
@@ -143,6 +159,7 @@ func (rl *publicFeedRateLimiter) check(m map[string]*rateLimiterWindow, key stri
 	}
 	now := time.Now()
 	rl.sweepExpiredLocked(now)
+	key = boundedLimitKey(key)
 	w, ok := m[key]
 	if !ok || now.After(w.resetAt) {
 		m[key] = &rateLimiterWindow{count: 1, resetAt: now.Add(time.Minute)}
@@ -212,6 +229,7 @@ func (rl *publicFeedRateLimiter) windowFull(m map[string]*rateLimiterWindow, key
 	if limit <= 0 {
 		return false, 0
 	}
+	key = boundedLimitKey(key)
 	w, ok := m[key]
 	if !ok || now.After(w.resetAt) || w.count < limit {
 		return false, 0
@@ -230,6 +248,7 @@ func (rl *publicFeedRateLimiter) takeSlot(m map[string]*rateLimiterWindow, key s
 	if limit <= 0 {
 		return nil
 	}
+	key = boundedLimitKey(key)
 	if w, ok := m[key]; ok && !now.After(w.resetAt) {
 		w.count++
 		return w

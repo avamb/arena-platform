@@ -6,10 +6,12 @@ import {
   EVENT_STATUSES,
   EVENT_TRANSITIONS,
   canMoveEvent,
+  deleteBlockedKey,
   deleteVerdict,
   offerArchiveInstead,
   statusActions,
 } from "@/lib/eventStatus";
+import { translate } from "@/lib/i18n";
 
 const STATE_GO = fileURLToPath(new URL("../../../backend/internal/domain/catalog/event_state.go", import.meta.url));
 
@@ -92,5 +94,11 @@ describe("delete verdict", () => {
     expect(offerArchiveInstead(sold)).toBe(true);
     expect(offerArchiveInstead({ ...sold, can_archive: false })).toBe(false);
     expect(offerArchiveInstead(free)).toBe(false);
+  });
+  it("says why the delete is refused, unfinished orders included", () => {
+    expect(deleteBlockedKey("has_paid_orders")).toBe("eventStatus.delete.blocked");
+    expect(deleteBlockedKey("has_open_orders")).toBe("eventStatus.delete.blockedOpen");
+    expect(deleteBlockedKey("something_new")).toBe("eventStatus.delete.blockedOther");
+    expect(translate("ru", deleteBlockedKey("has_open_orders"))).toContain("незавершённые заказы");
   });
 });

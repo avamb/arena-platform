@@ -22,8 +22,9 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error)
 	InsertEmailVerificationToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
 	GetEmailVerificationToken(ctx context.Context, token string) (GetEmailVerificationTokenRow, error)
-	MarkEmailVerified(ctx context.Context, id uuid.UUID) (MarkEmailVerifiedRow, error)
-	MarkVerificationTokenUsed(ctx context.Context, token string) error
+	ConsumeEmailVerificationToken(ctx context.Context, token string) (uuid.UUID, error)
+	InvalidateUserVerificationTokens(ctx context.Context, userID uuid.UUID) error
+	LockUserEmailState(ctx context.Context, id uuid.UUID) (*time.Time, error)
 
 	// Refresh tokens — login session management (feature #115)
 	InsertRefreshToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
@@ -37,6 +38,7 @@ type Querier interface {
 	InsertPasswordResetToken(ctx context.Context, token string, userID uuid.UUID, expiresAt time.Time) error
 	GetPasswordResetToken(ctx context.Context, token string) (GetPasswordResetTokenRow, error)
 	ConsumePasswordResetToken(ctx context.Context, token string) (uuid.UUID, error)
+	InvalidateUserPasswordResetTokens(ctx context.Context, userID uuid.UUID) error
 
 	// UpdateUserPassword — used by password reset confirm (feature #116)
 	UpdateUserPassword(ctx context.Context, id uuid.UUID, passwordHash string) error
@@ -251,15 +253,15 @@ type Querier interface {
 
 	// Payment intents — SCA-aware payment state machine (feature #137)
 	InsertPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID *string, amount int64, currency string, initialState string, scaRedirectURL *string, clientSecret *string) (PaymentIntentRow, error)
-	InsertHostedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, hostedCheckoutURL string) (PaymentIntentRow, error)
+	InsertHostedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, hostedCheckoutURL string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	// П-19: a hosted payment attempt recorded before the provider call, its
 	// page filled once known, and the attempts that never got one.
-	InsertHostedPaymentAttempt(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string) (PaymentIntentRow, error)
+	InsertHostedPaymentAttempt(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	SetPaymentIntentHostedURL(ctx context.Context, id uuid.UUID, hostedCheckoutURL string) (bool, error)
 	ListStalledHostedPaymentAttempts(ctx context.Context, provider string, createdBefore time.Time, limit int32) ([]StalledHostedPaymentAttemptRow, error)
 	// Spec 65: an embedded checkout session, its hosted fallback and the
 	// checkout a new payment page is created for.
-	InsertEmbeddedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string) (PaymentIntentRow, error)
+	InsertEmbeddedPaymentIntent(ctx context.Context, checkoutSessionID *uuid.UUID, orgID uuid.UUID, provider string, providerPaymentID string, amount int64, currency string, cfg PaymentConfigRef) (PaymentIntentRow, error)
 	MarkPaymentIntentSuperseded(ctx context.Context, id uuid.UUID) (bool, error)
 	GetCheckoutPaymentContext(ctx context.Context, checkoutSessionID uuid.UUID) (CheckoutPaymentContextRow, error)
 	GetPaymentIntentByID(ctx context.Context, id uuid.UUID) (PaymentIntentRow, error)
@@ -371,7 +373,7 @@ type Querier interface {
 	UpdateRefundState(ctx context.Context, id uuid.UUID, newState string, providerRefundID *string, failureReason *string) (RefundRow, error)
 	InsertRefundEvent(ctx context.Context, refundID uuid.UUID, providerRefundID string, eventType string, eventPayload []byte, resultingState *string) (RefundEventRow, error)
 	GetRefundEvent(ctx context.Context, providerRefundID string, eventType string) (RefundEventRow, error)
-	CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID) ([]TicketRow, error)
+	CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID, keep ...uuid.UUID) ([]TicketRow, error)
 	// SumNonFailedRefundsByIntent aggregates committed refund amounts for over-refund protection (feature #361).
 	SumNonFailedRefundsByIntent(ctx context.Context, paymentIntentID uuid.UUID) (int64, error)
 

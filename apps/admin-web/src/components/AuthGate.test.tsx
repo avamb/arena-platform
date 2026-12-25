@@ -68,9 +68,9 @@ describe("AuthGate", () => {
   });
 
   // AB-23 (#409): the reset email opens in a browser with no session. The
-  // password-reset routes are public — an unauthenticated visitor must see
+  // pages a letter links to are public — an unauthenticated visitor must see
   // the form, not the "Redirecting to sign-in" loader.
-  it.each(["/password-reset", "/reset-password"])(
+  it.each(["/password-reset", "/reset-password", "/verify-email", "/accept-invite"])(
     "renders %s for unauthenticated visitors instead of bouncing to /login",
     (path) => {
       mocks.pathname = path;

@@ -27,6 +27,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 const (
@@ -72,49 +73,43 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 		d.voidReason = "voided_before"
 		return d, nil
 	}
-	// The payment that still pays for the tickets: of several, one that was
-	// not touched before one that lost a part.
-	var kept *refunds.ReturnedTicketMoney
-	lostDispute := false
+	// A payment that went back through a lost dispute, alone or with refunds,
+	// pays for nothing any more; what the refunds left of the others decides.
+	// Only money that is really back counts there: a refund still on its way
+	// may fail, and a voided issuance is never undone. If it succeeds, its
+	// settle cancels the tickets (refunds.QueueLossCheckTx). Money returned
+	// outside arena names the order, not one of several payments, so then the
+	// losses alone must cover each of them.
+	paying := make([]uuid.UUID, 0, len(payments))
 	for _, id := range payments {
-		returned, err := refunds.TicketMoneyReturnedTx(ctx, tx, id)
+		gone, err := refunds.MoneyGoneTx(ctx, tx, id)
 		if err != nil {
-			return d, fmt.Errorf("read returned money: %w", err)
+			return d, fmt.Errorf("read lost disputes: %w", err)
 		}
-		if !returned.AllReturned {
-			gone, err := refunds.MoneyGoneTx(ctx, tx, id)
-			if err != nil {
-				return d, fmt.Errorf("read lost disputes: %w", err)
-			}
-			// Only money that is really back: a refund still on its way may
-			// fail, and a voided issuance is never undone. If it succeeds, its
-			// settle cancels the tickets (refunds.QueueLossCheckTx). Money
-			// returned outside arena names the order, not one of several
-			// payments, so then the losses alone must cover each of them.
-			if gone.Whole() && (len(payments) == 1 || gone.Lost >= gone.Paid) {
-				returned.AllReturned, lostDispute = true, true
-			}
+		if gone.Whole() && (len(payments) == 1 || gone.Lost >= gone.Paid) {
+			continue
 		}
-		if !returned.AllReturned && (kept == nil || (kept.Any && !returned.Any)) {
-			kept = &returned
-		}
+		paying = append(paying, id)
+	}
+	money, err := refunds.CheckoutTicketMoneyTx(ctx, tx, paying)
+	if err != nil {
+		return d, fmt.Errorf("read returned money: %w", err)
 	}
 	refunded := order != nil && order.Status == orderStatusRefunded
 	switch {
 	case order != nil && order.Status == orderStatusCancelled:
 		d.voidReason = "order_cancelled"
-	case len(payments) > 0 && kept == nil:
+	case len(payments) > 0 && len(paying) == 0, money.AllReturned && len(paying) < len(payments):
+		d.voidReason = "lost_dispute"
+	case money.AllReturned:
 		d.voidReason = "money_returned"
-		if lostDispute {
-			d.voidReason = "lost_dispute"
-		}
 	case len(payments) == 0 && refunded:
 		d.voidReason = "order_refunded"
-	case kept != nil && len(kept.Unallocated) > 0:
-		d.holdReason = kept.HoldReason() // moves the order itself
+	case len(money.Unallocated) > 0:
+		d.holdReason = money.HoldReason() // moves the order itself
 	case refunded:
 		d.reopenStatus = orderStatusPaid
-		if kept.Any {
+		if money.Any {
 			d.reopenStatus = orderStatusPartially
 		}
 		for _, t := range existing {
@@ -174,6 +169,12 @@ func (h *Handler) voidIssuanceTx(ctx context.Context, tx pgx.Tx, cs gen.Checkout
 		if _, err := q.UpdateReservationStateGuarded(ctx, res.ID, res.State, "cancelled"); err != nil {
 			return fmt.Errorf("close reservation: %w", err)
 		}
+	}
+	// Goods of the same cart that still wait for a payment nobody will make (an
+	// order cancelled before its issuance) go back on the shelf. Goods a payment
+	// was taken for are never touched here: their money goes back by a refund.
+	if err := shop.CloseLinkedShopOrderTx(ctx, q, cs.ID, shop.StatusCancelled); err != nil {
+		return fmt.Errorf("close the goods order: %w", err)
 	}
 	meta := map[string]any{
 		"reason": reason, "reservation_id": res.ID.String(), "reservation_state": res.State,

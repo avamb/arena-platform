@@ -65,6 +65,13 @@ export function deleteVerdict(impact: Pick<EventDeleteImpact, "can_delete" | "bl
   return impact.can_delete && impact.blocked === "" ? "allowed" : "blocked";
 }
 
+/** The text for each `blocked` value of the delete dry run. */
+export function deleteBlockedKey(blocked: string) {
+  if (blocked === "has_paid_orders") return "eventStatus.delete.blocked" as const;
+  if (blocked === "has_open_orders") return "eventStatus.delete.blockedOpen" as const;
+  return "eventStatus.delete.blockedOther" as const;
+}
+
 /** The archive is offered next to a refused delete only when the lifecycle allows it. */
 export function offerArchiveInstead(impact: Pick<EventDeleteImpact, "can_delete" | "blocked" | "can_archive">): boolean {
   return deleteVerdict(impact) === "blocked" && impact.can_archive;

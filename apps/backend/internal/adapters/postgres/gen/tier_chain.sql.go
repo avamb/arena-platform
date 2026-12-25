@@ -88,7 +88,9 @@ WHERE (
                  AND  ss.tier_id    = t.id
                  AND  ss.kind       = 'ga_unit'
                  AND  ss.status     = 'available'
-                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id))
+                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired')))
       )
    OR (
          c.sell_limit IS NOT NULL AND c.handed_over_at IS NULL AND t.is_open
@@ -101,7 +103,9 @@ WHERE (
                  AND  ss.tier_id    = t.id
                  AND  ss.kind       = 'ga_unit'
                  AND  ss.status     = 'available'
-                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id))
+                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired')))
       )
 ORDER  BY t.sale_window_end NULLS LAST, t.sort_order
 LIMIT  $1`
@@ -134,7 +138,9 @@ WITH free AS (
       AND  ss.tier_id    = $2
       AND  ss.kind       = 'ga_unit'
       AND  ss.status     = 'available'
-      AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id)
+      AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired'))
     ORDER  BY ss.seat_key DESC
     LIMIT  $7
     FOR UPDATE
@@ -153,7 +159,10 @@ WHERE  ss.id = m.id`
 // re-keyed '<keyPrefix>|<n>' with n counting on from startIndex, stamped with
 // the caller's freshly bumped seat_status_version. Rows are kept rather than
 // deleted and re-minted, so a free place an expired order's order_items still
-// points at moves too. A place referenced by reservation_seats never moves.
+// points at moves too. A place linked to a live reservation never moves; the
+// link of a finished one (converted, cancelled, expired) does not hold back a
+// place that is free again, or a returned place of a closed step would never
+// be sold.
 // The caller MUST hold the sessions row lock.
 func (q *Queries) MoveFreeGAUnitsToTier(
 	ctx context.Context,
@@ -228,7 +237,9 @@ func (q *Queries) SetTierChainSellLimit(ctx context.Context, tierID uuid.UUID, s
 const countTierGAPlaces = `-- name: CountTierGAPlaces :one
 SELECT count(*) AS owned,
        count(*) FILTER (WHERE ss.status = 'available'
-                          AND NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id)) AS free
+                          AND NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired'))) AS free
 FROM   session_seats ss
 WHERE  ss.session_id = $1 AND ss.tier_id = $2 AND ss.kind = 'ga_unit'`
 

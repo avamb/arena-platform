@@ -31,13 +31,13 @@ WHERE  id = $1
 -- payment provider, which has no arena identity and cannot supply an org —
 -- the config id in the path IS the routing key, and the org it belongs to is
 -- what this read establishes. A single-row primary-key read, so an
--- unauthenticated caller cannot make it expensive.
+-- unauthenticated caller cannot make it expensive. Soft-deleted rows are
+-- included: events of payments made on a config arrive after it is retired.
 --
 -- Every other reader must keep using the org-scoped GetPaymentProviderConfigByID.
 SELECT id, org_id, provider, mode, provider_account_id, public_config, secrets, status, is_active, created_at, updated_at, deleted_at, verification_status, verified_at, verification_error
 FROM   payment_provider_configs
-WHERE  id = $1
-  AND  deleted_at IS NULL;
+WHERE  id = $1;
 
 -- name: ListPaymentProviderConfigsByOrg :many
 SELECT id, org_id, provider, mode, provider_account_id, public_config, secrets, status, is_active, created_at, updated_at, deleted_at, verification_status, verified_at, verification_error

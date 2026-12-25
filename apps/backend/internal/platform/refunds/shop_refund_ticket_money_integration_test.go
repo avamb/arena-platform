@@ -225,7 +225,9 @@ func TestShopPart_ShopRefundLeavesTicketOrderStatus(t *testing.T) {
 }
 
 // Review (b): a dashboard refund of the whole payment (tickets + goods) is
-// recorded at the whole amount, not capped to the ticket part.
+// recorded at the whole amount, not capped to the ticket part. Nothing of the
+// payment is left, so the tickets go; the goods, which no refund names, are
+// for an operator.
 func TestShopPart_DashboardRefundOfWholePaymentNotCapped(t *testing.T) {
 	f := newFixture(t, testPool(t), "pay03fake")
 	f.cleanProviderEvents(t)
@@ -237,8 +239,8 @@ func TestShopPart_DashboardRefundOfWholePaymentNotCapped(t *testing.T) {
 	if err != nil || !res.Created {
 		t.Fatalf("dashboard refund = %+v %v; want recorded", res, err)
 	}
-	if res.Capped || res.Refund.Amount != 6000 || res.Full || res.Refund.ShopOrderID != nil ||
-		res.Refund.FailureCode == nil || *res.Refund.FailureCode != refunds.DashboardPartial {
-		t.Fatalf("dashboard refund = %+v; want 6000 recorded without allocation, for operator review", res)
+	if res.Capped || res.Refund.Amount != 6000 || !res.Full || res.Refund.ShopOrderID != nil ||
+		res.Refund.FailureCode == nil || *res.Refund.FailureCode != "dashboard_goods_returned" {
+		t.Fatalf("dashboard refund = %+v; want 6000 recorded in full, the goods for operator review", res)
 	}
 }

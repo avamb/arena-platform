@@ -11,7 +11,7 @@ import (
 
 // mountAuthRoutes mounts the public auth + JWT-protected logout endpoints.
 //
-//	POST /v1/auth/register, GET /v1/auth/verify, POST /v1/auth/login,
+//	POST /v1/auth/register, GET|POST /v1/auth/verify, POST /v1/auth/login,
 //	POST /v1/auth/refresh, POST /v1/auth/password-reset/{request,confirm},
 //	POST /v1/auth/logout.
 func (s *Server) mountAuthRoutes(r chi.Router) {
@@ -27,6 +27,7 @@ func (s *Server) mountAuthRoutes(r chi.Router) {
 
 	r.Post("/auth/register", h.Register)
 	r.Get("/auth/verify", h.VerifyEmail)
+	r.Post("/auth/verify", h.VerifyEmailConfirm)
 	r.Post("/auth/login", h.Login)
 	r.Post("/auth/refresh", h.Refresh)
 	r.Post("/auth/password-reset/request", h.PasswordResetRequest)

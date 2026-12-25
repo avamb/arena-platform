@@ -12,6 +12,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/authemail"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobTypeSweep is the worker_jobs.job_type of the housekeeping job.
@@ -226,20 +227,19 @@ ORDER BY a.submitted_at LIMIT 20`, now.Add(-queueReminderAfter), now.Add(-queueR
 // ─── worker wiring ───────────────────────────────────────────────────────────
 
 // NewSweepHandler returns the worker handler for onboarding.sweep. It
-// reschedules itself even when a run fails, so a transient error cannot stop
-// the cadence.
+// reschedules itself before its work, so a transient error cannot stop the
+// cadence.
 func NewSweepHandler(svc *Service, pool *pgxpool.Pool, logger *slog.Logger) func(ctx context.Context, payload []byte) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return func(ctx context.Context, _ []byte) error {
-		res, runErr := svc.Sweep(ctx)
-		if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-VALUES ($1, '{}', 3, 'pending', $2)`, JobTypeSweep, time.Now().Add(SweepInterval)); err != nil {
-			return fmt.Errorf("onboarding: schedule next sweep: %w", err)
+		if err := worker.ScheduleNext(ctx, pool, JobTypeSweep, time.Now().Add(SweepInterval)); err != nil {
+			return err
 		}
-		if runErr != nil {
-			return runErr
+		res, err := svc.Sweep(ctx)
+		if err != nil {
+			return err
 		}
 		logger.Info("onboarding sweep complete", "expired", res.Expired, "reminded", res.Reminded,
 			"purged", res.Purged, "queue_reminded", res.QueueReminded)
@@ -249,17 +249,5 @@ VALUES ($1, '{}', 3, 'pending', $2)`, JobTypeSweep, time.Now().Add(SweepInterval
 
 // ScheduleInitialSweep enqueues the first sweep when none is pending.
 func ScheduleInitialSweep(ctx context.Context, pool *pgxpool.Pool) error {
-	var cnt int64
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND status IN ('pending', 'claimed')`,
-		JobTypeSweep).Scan(&cnt); err != nil {
-		return fmt.Errorf("onboarding: check initial sweep job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-VALUES ($1, '{}', 3, 'pending', now())`, JobTypeSweep); err != nil {
-		return fmt.Errorf("onboarding: enqueue initial sweep job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobTypeSweep)
 }

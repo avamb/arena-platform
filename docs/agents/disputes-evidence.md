@@ -51,7 +51,7 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     refund of a ticket), so they are not added up: `moneyGoneSQL` adds only
     refunds with a provider id, and compares external ones and those closed
     without an id with them (the larger counts). In doubt nothing is cancelled. Requested, pending, failed, reversed and
-    `manual_review` ones do not, nor does a referral cashback.
+    `manual_review` ones do not. A referral cashback counts once it succeeded.
   - Provider disputes add up. Hand-entered rows are not added to them (they may
     be the same chargeback): the larger sum counts. A dispute in another
     currency counts as nothing here, though it still blocks refunds. The

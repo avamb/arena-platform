@@ -592,14 +592,16 @@ func complimentaryTicketsFromRows(rows []gen.ComplimentaryTicketRow) []map[strin
 //  1. Parse and validate the issuance UUID from the URL.
 //  2. Fetch the issuance — 404 when not found.
 //  3. Guard: if already 'revoked' → 409.
-//  4. Scan-status check: HasScannedTicketsForIssuance.
+//  4. Begin transaction; lock the session, the issuance and its tickets,
+//     repeat the 'revoked' guard.
+//  5. Scan-status check: HasScannedTicketsForIssuance.
 //     If any ticket has been scanned → transition to 'manual_review' → 409.
-//  5. Begin transaction.
-//  6. RevokeComplimentaryTickets — bulk UPDATE tickets to 'revoked'.
+//  6. RevokeComplimentaryTickets — bulk UPDATE active tickets to 'revoked';
+//     each one's place returns to its category via its seat_key.
 //  7. For each revoked ticket: revoke all associated barcodes (if barcodeQueries available).
-//  8. For each revoked ticket: revoke 'qr' and 'pdf' credentials (if credentialQueries available).
-//  9. RestoreSoldCapacity(session_id, nil, qty) — restore inventory; each
-//     revoked ticket's place returns to its category via its seat_key.
+//  8. For each revoked ticket: revoke its credentials (if credentialQueries available).
+//  9. RestoreSoldCapacity(session_id, nil, released) — exactly the places
+//     released in step 6, not the issuance quantity.
 //
 // 10. UpdateComplimentaryIssuanceStatus → 'revoked'.
 // 11. Commit. Emit structured audit log. Return 200 with the updated issuance.
@@ -649,8 +651,54 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// ── Step 4: Scan-status check ────────────────────────────────────────────
-	hasScanned, err := h.complimentaryQueries.HasScannedTicketsForIssuance(ctx, id)
+	// ── Step 4: Transaction and locks ────────────────────────────────────────
+	// Every check that decides the outcome is repeated under the locks: the
+	// read above only names the session. Order: sessions, issuance, tickets.
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"dependency.database_unavailable", "failed to begin transaction", r,
+		))
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	complQ := h.complimentaryQueries.WithTx(tx)
+
+	lockFailed := func(step string, err error) {
+		h.logger.Error("complimentary.revoke: lock failed",
+			slog.String("issuance_id", id.String()),
+			slog.String("step", step),
+			slog.String("error", err.Error()),
+		)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"complimentary.revoke_tickets_failed", "failed to revoke tickets", r,
+		))
+	}
+	compSeatVersion, err := complQ.IncrementSessionSeatStatusVersion(ctx, issuance.SessionID)
+	if err != nil {
+		lockFailed("session", err)
+		return
+	}
+	issuance, err = complQ.LockComplimentaryIssuance(ctx, id)
+	if err != nil {
+		lockFailed("issuance", err)
+		return
+	}
+	if issuance.Status == "revoked" {
+		// A parallel request finished first; nothing is written here.
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			"complimentary.already_revoked", "complimentary issuance is already revoked", r,
+		))
+		return
+	}
+	if err := complQ.LockComplimentaryTickets(ctx, id); err != nil {
+		lockFailed("tickets", err)
+		return
+	}
+
+	// ── Step 5: Scan-status check ────────────────────────────────────────────
+	hasScanned, err := complQ.HasScannedTicketsForIssuance(ctx, id)
 	if err != nil {
 		h.logger.Error("complimentary.revoke: scan check failed",
 			slog.String("id", id.String()),
@@ -663,8 +711,12 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 	}
 
 	if hasScanned {
-		// Some tickets have been scanned — require manual review.
-		updated, updErr := h.complimentaryQueries.UpdateComplimentaryIssuanceStatus(ctx, id, "manual_review")
+		// Some tickets have been scanned — require manual review. The flag is
+		// committed although the answer is a refusal.
+		updated, updErr := complQ.UpdateComplimentaryIssuanceStatus(ctx, id, "manual_review")
+		if updErr == nil {
+			updErr = tx.Commit(ctx)
+		}
 		if updErr != nil {
 			h.logger.Error("complimentary.revoke: manual_review transition failed",
 				slog.String("id", id.String()),
@@ -688,19 +740,8 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// ── Steps 5–11: Transactional revocation ────────────────────────────────
-	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
-			"dependency.database_unavailable", "failed to begin transaction", r,
-		))
-		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	complQ := h.complimentaryQueries.WithTx(tx)
-
-	// Step 6: Bulk-revoke all tickets for the issuance.
+	// Step 6: Bulk-revoke the tickets of the issuance that are still active. A
+	// ticket cancelled earlier has already given its place back.
 	revokedTickets, err := complQ.RevokeComplimentaryTickets(ctx, id)
 	if err != nil {
 		h.logger.Error("complimentary.revoke: ticket revocation failed",
@@ -713,26 +754,14 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 		return
 	}
 
-	// Step 6b (AB-49): release any assigned seats the revoked tickets
-	// held. Comp issuance is seat-less today, so this is defensive — but
-	// the spec's failure mode ("a revoked comp ticket leaves its assigned
-	// seat permanently sold") must stay impossible if seats are ever
-	// attached. Version bump happens once, only when needed.
-	var compSeatVersion int64
+	// Step 6b (AB-49): release the places the revoked tickets held and count
+	// what the session counter gets back: one per place really released, one
+	// per ticket that never had a place, none for a place that was not sold.
+	var restored int32
 	for _, t := range revokedTickets {
 		if t.SeatKey == nil || *t.SeatKey == "" {
+			restored++
 			continue
-		}
-		if compSeatVersion == 0 {
-			compSeatVersion, err = complQ.IncrementSessionSeatStatusVersion(ctx, t.SessionID)
-			if err != nil {
-				h.logger.Error("complimentary.revoke: seat version bump failed",
-					slog.String("issuance_id", id.String()), slog.String("error", err.Error()))
-				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-					"complimentary.seat_release_failed", "failed to release revoked seats", r,
-				))
-				return
-			}
 		}
 		// A GA place carries a "ga|" seat_key and the 'seat' query would not
 		// match it (kind mismatch), so branch on the prefix exactly as
@@ -743,7 +772,10 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 		} else {
 			_, relErr = complQ.ReleaseSoldSessionSeat(ctx, t.SessionID, *t.SeatKey, compSeatVersion)
 		}
-		if relErr != nil && !errors.Is(relErr, pgx.ErrNoRows) {
+		if errors.Is(relErr, pgx.ErrNoRows) {
+			continue
+		}
+		if relErr != nil {
 			h.logger.Error("complimentary.revoke: seat release failed",
 				slog.String("ticket_id", t.ID.String()),
 				slog.String("seat_key", *t.SeatKey),
@@ -753,6 +785,7 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 			))
 			return
 		}
+		restored++
 	}
 
 	// Step 7: Revoke all barcodes for each ticket (best-effort; needs barcodeQueries).
@@ -801,12 +834,12 @@ func (h *Handler) HandleRevokeComplimentaryIssuance(w http.ResponseWriter, r *ht
 		}
 	}
 
-	// Step 9: Restore inventory — decrement capacity_sold by the issuance qty.
-	if h.inventoryQueries != nil {
+	// Step 9: Restore inventory — decrement capacity_sold by what was released.
+	if h.inventoryQueries != nil && restored > 0 {
 		invQ := h.inventoryQueries.WithTx(tx)
 		// Session level (nil tier), mirroring issuance: per-category ledger
 		// rows do not exist since migration 0101.
-		if _, invErr := invQ.RestoreSoldCapacity(ctx, issuance.SessionID, nil, issuance.Qty); invErr != nil {
+		if _, invErr := invQ.RestoreSoldCapacity(ctx, issuance.SessionID, nil, restored); invErr != nil {
 			h.logger.Error("complimentary.revoke: restore capacity failed",
 				slog.String("issuance_id", id.String()),
 				slog.String("error", invErr.Error()),

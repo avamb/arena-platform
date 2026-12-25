@@ -26,6 +26,9 @@ func TestAlertText_DashboardRefundSaysWhatHappened(t *testing.T) {
 		// Round-3 review R3-5: the tickets were cancelled only when the
 		// recorded amount completed the payment; otherwise they are on hold.
 		{DashboardCapped, "only if", "tickets were cancelled."},
+		// Everything is back: no ticket is left to decide about.
+		{"dashboard_goods_returned", "Do not hand the goods out", "decide which tickets"},
+		{"dashboard_goods_returned", "goods order", "does not cover"},
 		{DashboardOverPayment, "refunded twice", "review hold"},
 		{DashboardLegacyParked, "parked for review without a provider", "review hold"},
 	}

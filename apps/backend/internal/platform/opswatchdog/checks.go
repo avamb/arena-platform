@@ -198,6 +198,12 @@ func (r *runner) checkPaymentNotCompleted(ctx context.Context) error {
 		   AND NOT EXISTS (SELECT 1 FROM shop_orders so
 		                   WHERE so.payment_intent_id = pi.id
 		                     AND so.status NOT IN ('pending_payment', 'expired', 'cancelled'))
+		   -- A payment that came after its order had ended and was refunded
+		   -- in full is finished: no checkout will complete for it.
+		   AND NOT EXISTS (SELECT 1 FROM late_payments lp
+		                   JOIN refunds rf ON rf.id = lp.refund_id
+		                   WHERE lp.payment_intent_id = pi.id
+		                     AND rf.state = 'succeeded')
 		 ORDER BY pi.succeeded_at ASC
 		 LIMIT $2
 	`
@@ -233,26 +239,33 @@ func (r *runner) checkPaymentNotCompleted(ctx context.Context) error {
 	return r.engine.Sync(ctx, fpPaymentNotDone, current, nil)
 }
 
+// checkManualReview reads newest first over all four kinds together: rows left
+// in manual_review long ago must not push a new one out of the row limit.
 func (r *runner) checkManualReview(ctx context.Context) error {
 	const q = `
-		SELECT 'checkout_session' AS kind, cs.id::text, org.name, cs.total, cs.currency, '' AS reason
+		SELECT x.kind, x.id, x.org_name, x.amount, x.currency, x.reason
+		  FROM (
+		SELECT 'checkout_session' AS kind, cs.id::text AS id, org.name AS org_name, cs.total AS amount,
+		       COALESCE(cs.currency, '') AS currency, '' AS reason, cs.updated_at AS changed_at
 		  FROM checkout_sessions cs JOIN organizations org ON org.id = cs.org_id
 		 WHERE cs.state = 'manual_review'
 		UNION ALL
-		SELECT 'order' AS kind, o.id::text, org.name, o.total, o.currency, ''
+		SELECT 'order' AS kind, o.id::text, org.name, o.total, o.currency, '', o.updated_at
 		  FROM orders o JOIN organizations org ON org.id = o.org_id
 		 WHERE o.status = 'manual_review'
 		UNION ALL
-		SELECT 'shop_order' AS kind, so.id::text, org.name, so.total, so.currency, ''
+		SELECT 'shop_order' AS kind, so.id::text, org.name, so.total, so.currency, '', so.updated_at
 		  FROM shop_orders so JOIN organizations org ON org.id = so.org_id
 		 WHERE so.status = 'manual_review'
 		UNION ALL
 		SELECT 'payment_intent' AS kind, pi.id::text, org.name, pi.amount, pi.currency,
 		       -- double_payment, paid_amount_mismatch: what the operator must do.
-		       COALESCE(pi.failure_code, '')
+		       COALESCE(pi.failure_code, ''), pi.updated_at
 		  FROM payment_intents pi JOIN organizations org ON org.id = pi.org_id
 		 WHERE pi.state = 'manual_review'
-		LIMIT $1
+		       ) x
+		 ORDER BY x.changed_at DESC, x.id
+		 LIMIT $1
 	`
 	rows, err := r.pool.Query(ctx, q, checkRowLimit)
 	if err != nil {

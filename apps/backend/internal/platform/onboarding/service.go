@@ -32,7 +32,7 @@ const (
 	// resumeLinkTTL is how long the e-mailed confirm/continue link works.
 	resumeLinkTTL = 14 * 24 * time.Hour
 	// emailJobAttempts is the retry budget of an onboarding e-mail.
-	emailJobAttempts = 5
+	emailJobAttempts = worker.LetterMaxAttempts
 
 	maxStartsPerEmailPerHour = 5
 	maxStartsPerIPPerHour    = 10
@@ -344,6 +344,15 @@ func (s *Service) saveAnswers(ctx context.Context, k appKey, patch map[string]an
 	if app, err = orNotFound(app, err); err != nil {
 		return nil, err
 	}
+	if k.tg > 0 && app.EmailConfirmedAt != nil {
+		ok, err := telegramConfirmed(ctx, tx, app.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrEmailNotConfirmed
+		}
+	}
 	switch app.Status {
 	case StatusDraft, StatusExpired:
 	case StatusInfoRequested:
@@ -567,10 +576,19 @@ func (s *Service) submit(ctx context.Context, k appKey) (*Application, error) {
 	if app, err = orNotFound(app, err); err != nil {
 		return nil, err
 	}
+	confirmed := app.EmailConfirmedAt != nil
+	if k.tg > 0 && confirmed {
+		if confirmed, err = telegramConfirmed(ctx, tx, app.ID); err != nil {
+			return nil, err
+		}
+		if !confirmed {
+			return nil, ErrEmailNotConfirmed
+		}
+	}
 	if app.Status != StatusDraft && app.Status != StatusInfoRequested && app.Status != StatusExpired {
 		return nil, ErrLocked
 	}
-	if app.EmailConfirmedAt == nil {
+	if !confirmed {
 		return nil, ErrEmailNotConfirmed
 	}
 	set, err := loadSettings(ctx, tx)

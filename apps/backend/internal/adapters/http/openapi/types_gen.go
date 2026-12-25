@@ -2106,6 +2106,24 @@ type AuthTelegramMiniappResponse struct {
 	UserId openapi_types.UUID `json:"user_id"`
 }
 
+// AuthVerifyCheckResponse defines model for AuthVerifyCheckResponse.
+type AuthVerifyCheckResponse struct {
+	// ExpiresAt ISO 8601 / RFC 3339 time until which the token works
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// PasswordRequired Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+	PasswordRequired bool `json:"password_required"`
+}
+
+// AuthVerifyConfirmBody defines model for AuthVerifyConfirmBody.
+type AuthVerifyConfirmBody struct {
+	// NewPassword Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+	NewPassword string `json:"new_password"`
+
+	// Token One-time verification token received in the registration e-mail
+	Token string `json:"token"`
+}
+
 // AuthVerifyResponse defines model for AuthVerifyResponse.
 type AuthVerifyResponse struct {
 	// Email Verified email address
@@ -5695,14 +5713,15 @@ type BotWebLoginNoticesResponse struct {
 type BulkSessionPricingRequest struct {
 	// Prices The grid - one row per category name.
 	Prices []struct {
-		// PriceAmount New base price in minor units.
+		// PriceAmount New base price in minor units; 0 is refused for a fixed-price category.
 		PriceAmount int64 `json:"price_amount"`
 
 		// TierName Category (tier) name, matched case-insensitively.
 		TierName string `json:"tier_name"`
 
-		// Windows Optional schedule to install for the category (replaces any existing schedule).
-		Windows *[]TierPriceWindowInput `json:"windows,omitempty"`
+		// Windows Absent or null keeps the category's planned price steps, an
+		// empty list clears them, a list replaces them.
+		Windows *[]TierPriceWindowInput `json:"windows"`
 	} `json:"prices"`
 
 	// SessionIds Sessions of this event to apply the grid to.
@@ -5713,7 +5732,7 @@ type BulkSessionPricingRequest struct {
 type BulkSessionPricingResponse struct {
 	// Results One entry per requested session, in request order.
 	Results []struct {
-		// Applied Tier names updated in this session.
+		// Applied Tier names updated in this session; empty when error is set.
 		Applied []string `json:"applied"`
 
 		// Error Per-session failure message; null on success.
@@ -6432,8 +6451,9 @@ type CheckoutStatusResponse struct {
 	// It lets a buyer who bounced off the payment page — closed the tab,
 	// lost signal, hit back — return to the SAME hosted session instead
 	// of rebuilding their cart. Omitted once the order is paid, expired
-	// or failed, and omitted once the hosted session's own expiry has
-	// passed.
+	// or failed, and omitted once the page has ended, was closed, or
+	// asks for another amount than the order costs now. After
+	// `POST .../recover` it is omitted: that call opens no new page.
 	PaymentUrl *string `json:"payment_url,omitempty"`
 
 	// PlatformFee Platform service fee; null until pricing_confirmed.
@@ -8474,7 +8494,7 @@ type DisputeCard struct {
 	// Dispute The dispute.
 	Dispute Dispute `json:"dispute"`
 
-	// DraftError Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable).
+	// DraftError Set by the rebuild route — why the draft was not saved (key_not_writable, dispute_not_found when the payment key belongs to another account, closed_for_evidence, provider_unavailable).
 	DraftError *string `json:"draft_error"`
 
 	// DraftSaved Set by the rebuild route — the evidence was saved as a draft at the provider.
@@ -8964,17 +8984,30 @@ type EventContactResponse struct {
 // EventDeleteImpact Dry run of deleting an event: what the delete would touch and whether
 // it is allowed. Nothing is written.
 type EventDeleteImpact struct {
-	// Blocked Empty when the event may be deleted, otherwise why not (has_paid_orders).
+	// Blocked Empty when the event may be deleted, otherwise why not:
+	// has_paid_orders (sales, archive the event) or has_open_orders
+	// (no sales, but buyers hold places or are paying now, try again
+	// later). has_paid_orders comes first when both apply.
 	Blocked string `json:"blocked"`
 
 	// CanArchive Whether the lifecycle allows moving the event to archived from its current status.
 	CanArchive bool `json:"can_archive"`
 
-	// CanDelete False when the event has paid orders or tickets; such an event can only be archived.
+	// CanDelete False when `blocked` is not empty.
 	CanDelete bool `json:"can_delete"`
 
 	// EventId The event.
 	EventId openapi_types.UUID `json:"event_id"`
+
+	// LiveHolds Holds of places that have not expired, on any session of the event.
+	LiveHolds *int `json:"live_holds,omitempty"`
+
+	// OpenOrders Orders that wait for a payment (pending_payment) or for a decision (manual_review).
+	OpenOrders *int `json:"open_orders,omitempty"`
+
+	// OpenPayments Payments that may still succeed: processing, authorized or in
+	// manual review, and started ones while their payment page is open.
+	OpenPayments *int `json:"open_payments,omitempty"`
 
 	// PaidOrders Orders that were ever paid (paid, partially_refunded or refunded).
 	PaidOrders int `json:"paid_orders"`
@@ -14402,7 +14435,7 @@ type OnboardingApplication struct {
 	// Email Contact e-mail.
 	Email string `json:"email"`
 
-	// EmailConfirmed True once the confirmation link was opened.
+	// EmailConfirmed True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count.
 	EmailConfirmed bool `json:"email_confirmed"`
 
 	// ExpiresAt When an unfinished draft expires.
@@ -14494,6 +14527,9 @@ type OnboardingBotFormSchema struct {
 type OnboardingBotNotice struct {
 	// ApplicationId UUID of the application.
 	ApplicationId openapi_types.UUID `json:"application_id"`
+
+	// ByEmail True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty.
+	ByEmail bool `json:"by_email"`
 
 	// Locale Language to write in.
 	Locale string `json:"locale"`
@@ -24641,7 +24677,7 @@ type ShopOrder struct {
 	// Payment The payment, or null when the order has none.
 	Payment *ShopOrderPayment `json:"payment"`
 
-	// RefundHold Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund can ship up to and including the goods value. `shipping_refunded`: before first shipment with a positive shipping fee, succeeded refunds exceed total minus shipping fee. These actions return 409 `shop.shipping_refunded`. Refund the balance. Only the answers about one order carry it; the list leaves it out.
+	// RefundHold Why a refund keeps the goods on the shelf; left out when none does. `in_progress`: a refund of the goods is not settled yet (`requested`, `approved`, `provider_pending` or `manual_review`); resolve `fulfil`, ship and the `handed_over` step answer 409 `shop.refund_in_progress`. `partial_refund`: the order is parked in `manual_review` and part of its money already went back (a succeeded refund); they answer 409 `shop.partial_refund_review`, refund the rest or review the order; or the goods were bought together with tickets and the whole payment went back while no refund names the goods: do not hand them out. A "Refer a friend" cashback never counts, and a paid order with a settled partial refund can ship up to and including the goods value. `shipping_refunded`: before first shipment with a positive shipping fee, succeeded refunds exceed total minus shipping fee. These actions return 409 `shop.shipping_refunded`. Refund the balance. Only the answers about one order carry it; the list leaves it out.
 	RefundHold *string `json:"refund_hold,omitempty"`
 
 	// RefundedMinor What succeeded refunds have returned so far, minor units.
@@ -32998,6 +33034,9 @@ type PostV1AuthStepUpJSONRequestBody = AuthStepUpRequest
 
 // PostV1AuthTelegramMiniappJSONRequestBody defines body for PostV1AuthTelegramMiniapp for application/json ContentType.
 type PostV1AuthTelegramMiniappJSONRequestBody = AuthTelegramMiniappRequest
+
+// PostV1AuthVerifyJSONRequestBody defines body for PostV1AuthVerify for application/json ContentType.
+type PostV1AuthVerifyJSONRequestBody = AuthVerifyConfirmBody
 
 // PostV1AuthWebLinkJSONRequestBody defines body for PostV1AuthWebLink for application/json ContentType.
 type PostV1AuthWebLinkJSONRequestBody = AuthWebLinkRequest

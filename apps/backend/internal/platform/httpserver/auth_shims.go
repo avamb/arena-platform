@@ -89,6 +89,10 @@ func (s *Server) handleAuthVerifyEmail(w http.ResponseWriter, r *http.Request) {
 	s.authHandler().VerifyEmail(w, r)
 }
 
+func (s *Server) handleAuthVerifyEmailConfirm(w http.ResponseWriter, r *http.Request) {
+	s.authHandler().VerifyEmailConfirm(w, r)
+}
+
 func (s *Server) handleAuthPasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	s.authHandler().PasswordResetRequest(w, r)
 }

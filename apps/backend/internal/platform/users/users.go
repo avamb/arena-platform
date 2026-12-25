@@ -2,7 +2,7 @@
 // by the identity endpoints introduced in Wave 1 (feature #114).
 //
 // Scope for this milestone:
-//   - Email normalisation (lowercase + trim)
+//   - Email normalisation (lowercase + trim + length bound)
 //   - Password hashing via bcrypt at cost ≥ 12 (compliance spec §Identity)
 //   - Verification-token generation (crypto/rand, 32 bytes → 64-char hex)
 //
@@ -36,6 +36,10 @@ var (
 	// ErrEmailRequired is returned when an empty email is supplied.
 	ErrEmailRequired = errors.New("users: email is required")
 
+	// ErrEmailTooLong is returned when the normalized email is longer than
+	// MaxEmailLength bytes.
+	ErrEmailTooLong = errors.New("users: email is too long")
+
 	// ErrPasswordTooShort is returned when the plaintext password is shorter
 	// than MinPasswordLength bytes.
 	ErrPasswordTooShort = errors.New("users: password is too short")
@@ -50,13 +54,20 @@ var (
 // have. Per the compliance spec §Identity: minimum 8 characters.
 const MinPasswordLength = 8
 
+// MaxEmailLength is the longest accepted email in bytes (RFC 5321 path limit).
+const MaxEmailLength = 254
+
 // NormalizeEmail trims leading/trailing whitespace and converts to lowercase
 // so that "User@Example.COM " and "user@example.com" map to the same account.
-// Returns ErrEmailRequired when the normalised result is empty.
+// Returns ErrEmailRequired when the normalised result is empty and
+// ErrEmailTooLong when it is longer than MaxEmailLength bytes.
 func NormalizeEmail(raw string) (string, error) {
 	n := strings.ToLower(strings.TrimSpace(raw))
 	if n == "" {
 		return "", ErrEmailRequired
+	}
+	if len(n) > MaxEmailLength {
+		return "", ErrEmailTooLong
 	}
 	return n, nil
 }

@@ -13,6 +13,9 @@
 // through that letter, and the reset confirmation marks the address as
 // confirmed.
 //
+// A route that sends no letter (POST /v1/organizations/{org_id}/members takes
+// a user id) uses RequireConfirmed instead and refuses such an account.
+//
 // An account with a confirmed address, with any membership row or with a
 // Telegram bot link is not touched. Every function runs on the caller's transaction, so the change and
 // the membership are committed together or not at all.
@@ -34,7 +37,7 @@ import (
 )
 
 // DefaultLetterMaxAttempts matches the self-service password-reset job.
-const DefaultLetterMaxAttempts = 5
+const DefaultLetterMaxAttempts = worker.LetterMaxAttempts
 
 // NeedsReset reports whether an existing account must be reset before it
 // receives a new membership: its e-mail address was never confirmed, it holds
@@ -51,6 +54,41 @@ func NeedsReset(ctx context.Context, tx pgx.Tx, userID uuid.UUID, emailVerifiedA
 		return false, fmt.Errorf("accountclaim: read account use: %w", err)
 	}
 	return !inUse, nil
+}
+
+// ErrNotConfirmed is returned by RequireConfirmed.
+var ErrNotConfirmed = errors.New("accountclaim: the e-mail address of the account is not confirmed")
+
+// RequireConfirmed decides whether a role may be granted directly to an
+// account named by its id, with no letter to the person: only when its e-mail
+// address is confirmed or it already holds an active membership in the same
+// organization (a second role). Otherwise it returns ErrNotConfirmed and the
+// person has to be invited by e-mail. It locks the user row (and the
+// membership it relies on), so the answer holds until the caller's
+// transaction ends. An unknown user is not an error here: the membership
+// insert refuses it.
+func RequireConfirmed(ctx context.Context, tx pgx.Tx, userID, orgID uuid.UUID) error {
+	verifiedAt, err := gen.New(tx).LockUserEmailState(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("accountclaim: lock account: %w", err)
+	}
+	if verifiedAt != nil {
+		return nil
+	}
+	var id uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT id FROM memberships
+WHERE user_id = $1 AND org_id = $2 AND status = 'active'
+LIMIT 1 FOR SHARE`, userID, orgID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotConfirmed
+	}
+	if err != nil {
+		return fmt.Errorf("accountclaim: read membership: %w", err)
+	}
+	return nil
 }
 
 // ResetCredentials replaces the account's password with a random secret that

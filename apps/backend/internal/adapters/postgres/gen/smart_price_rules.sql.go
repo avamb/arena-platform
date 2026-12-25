@@ -182,6 +182,11 @@ type SmartOverride struct {
 	// that wrote every step itself (an import): a step whose price the edit
 	// changed keeps it, only an untouched step takes the frozen price.
 	PricesBefore map[uuid.UUID]int64
+	// Named, when set, are the chain steps one edit wrote together (a bulk
+	// price): each keeps the price the edit gave it, and an unnamed step that
+	// would rise later takes the price of the step before it. The result does
+	// not depend on which of them TierID is.
+	Named map[uuid.UUID]bool
 }
 
 // OverrideSmartPriceRulesForTier ends the preset a category belongs to after
@@ -266,6 +271,14 @@ func (q *Queries) freezeSmartChain(ctx context.Context, chain []uuid.UUID, o Sma
 			break
 		}
 	}
+	if o.Named != nil {
+		for i, id := range chain {
+			if o.Named[id] {
+				idx = i
+				break
+			}
+		}
+	}
 	from := max(idx, sel)
 	if from < 0 || from+1 >= len(chain) {
 		return nil
@@ -275,6 +288,20 @@ func (q *Queries) freezeSmartChain(ctx context.Context, chain []uuid.UUID, o Sma
 		return err
 	}
 	later := chain[from+1:]
+	if o.Named != nil {
+		for _, id := range later {
+			if o.Named[id] {
+				if err := q.db.QueryRow(ctx, smartTierPrice, id).Scan(&price); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := q.db.Exec(ctx, endSmartStepPrices, []uuid.UUID{id}, price); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if o.PricesBefore != nil {
 		var keep []uuid.UUID
 		for _, id := range later {

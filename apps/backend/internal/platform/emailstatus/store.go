@@ -40,6 +40,9 @@ const sendingKeepSQL = "1 day"
 // subject, the ticket numbers, a hash of the rendered body, the attached
 // files' hashes and the template version (dispute evidence; MinRetention).
 type NewLetter struct {
+	// ID is the letter's id when the caller fixes it (JobLetterID); zero
+	// makes a new one.
+	ID      uuid.UUID
 	OrgID   uuid.UUID
 	OrderID *uuid.UUID
 	// ShopOrderID names the merchandise shop order a shop_* letter is about
@@ -118,12 +121,13 @@ WHERE  l.status = 'sending' AND l.sent_at < now() - $1::interval
 // deleteStaleSendingSQL removes a letter left "sending" for a day that no
 // source confirmed. A letter whose ticket delivery job is still
 // 'processing' is kept: the worker may have died after the relay's 250 and
-// before it marked the job, so the letter may have gone out. Such a letter
-// stays 'sending' (not shown on the order card) as evidence.
+// before it marked the job, so the letter may have gone out. So is a letter
+// whose delivery job is 'failed': the relay never answered for it. Such a
+// letter stays 'sending' (not shown on the order card) as evidence.
 const deleteStaleSendingSQL = `
 DELETE FROM email_letters l
 WHERE  l.status = 'sending' AND l.sent_at < now() - $1::interval
-  AND  NOT EXISTS (SELECT 1 FROM delivery_jobs dj WHERE dj.email_letter_id = l.id AND dj.status = 'processing')`
+  AND  NOT EXISTS (SELECT 1 FROM delivery_jobs dj WHERE dj.email_letter_id = l.id AND dj.status IN ('processing', 'failed'))`
 
 // SweepStale settles letters left "sending" for more than a day: one that
 // provably went out becomes "sent" (confirmStaleSentSQL), one that may have
@@ -145,9 +149,12 @@ func SweepStale(ctx context.Context, db DB) error {
 // into the X-Mailin-custom header (TrackingID). It exists BEFORE the relay
 // sees the message so a webhook event that outruns Accepted still finds it.
 func Begin(ctx context.Context, db DB, l NewLetter) (uuid.UUID, error) {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return uuid.Nil, err
+	id := l.ID
+	if id == uuid.Nil {
+		var err error
+		if id, err = uuid.NewV7(); err != nil {
+			return uuid.Nil, err
+		}
 	}
 	if err := SweepStale(ctx, db); err != nil {
 		return uuid.Nil, err

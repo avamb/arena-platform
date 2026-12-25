@@ -24,6 +24,10 @@ const JobTicketsAfterLoss = "dispute.tickets_after_loss"
 // nothing: nobody promised the organizer that those tickets would go.
 const FinalLossMark = "arena.final_loss"
 
+// TicketLostReason is payload.reason of the order event of a ticket that a lost
+// dispute cancelled.
+const TicketLostReason = "lost_dispute"
+
 // lossJobAttempts is max_attempts of the job.
 const lossJobAttempts = 5
 
@@ -35,8 +39,8 @@ type MoneyGone struct {
 	Lost int64
 	// Refunded: the refunds whose money went back (state succeeded), made in
 	// the provider's dashboard and outside arena included. Records that may be
-	// the same money are not added up (moneyGoneSQL). A referral cashback is a
-	// reward, not a refund of the order.
+	// the same money are not added up (moneyGoneSQL). A referral cashback
+	// counts once it succeeded: it is a reward, but it left this payment.
 	Refunded int64
 	// Paid is the amount of the payment, goods included.
 	Paid int64
@@ -62,6 +66,7 @@ const FinalLossSQL = finalLossSQL
 // the smaller sum counts, because a cancelled ticket is not given back.
 //
 //   - proven (p): the provider named the refund; each one is money of its own.
+//     So is a referral cashback (c), which nobody records twice.
 //   - noid (n): a refund closed without the provider's id, and outside (x):
 //     one recorded as made outside arena. Either may be the same money as
 //     another row.
@@ -75,7 +80,9 @@ var moneyGoneSQL = `SELECT
 	   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel <> 'manual' AND d.same_currency AND ` + finalLossSQL + `), 0),
 	   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel = 'manual' AND d.same_currency AND ` + finalLossSQL + `), 0))::bigint
 	   FROM (` + disputesOfPaymentSQL("$1") + `) d),
-	(SELECT GREATEST(
+	(SELECT COALESCE((SELECT SUM(c.amount) FROM refunds c WHERE c.payment_intent_id = pi.id AND c.settlement = 'provider'
+	   AND c.state = 'succeeded' AND c.origin = '` + OriginReferralCashback + `' AND COALESCE(c.provider_refund_id, '') <> ''
+	   AND upper(btrim(c.currency)) = upper(btrim(pi.currency))), 0) + GREATEST(
 	   COALESCE(SUM(k.p) FILTER (WHERE k.named), 0) + GREATEST(
 	     COALESCE(SUM(k.p) FILTER (WHERE NOT k.named), 0),
 	     COALESCE(SUM(GREATEST(k.p, k.n, LEAST(k.x, COALESCE(k.price, k.x))) - k.p) FILTER (WHERE k.named), 0)),

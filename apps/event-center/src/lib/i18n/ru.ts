@@ -542,6 +542,10 @@ export const ru: Record<MessageKey, string> = {
   "apiError.promoDuplicate.next": "Название удалённого кода тоже остаётся занятым. Выберите другое название.",
   "apiError.eventHasPaidOrders.title": "По этому мероприятию проданы билеты, поэтому его нельзя удалить.",
   "apiError.eventHasPaidOrders.next": "Лучше отправьте мероприятие в архив. Проданные билеты остаются действительными.",
+  "apiError.eventHasOpenOrders.title": "По этому мероприятию есть незавершённые заказы или активные брони.",
+  "apiError.eventHasOpenOrders.next": "Повторите попытку, когда они закончатся, или отмените дату.",
+  "apiError.sessionHasOpenOrders.title": "На эту дату есть незавершённые заказы или активные брони.",
+  "apiError.sessionHasOpenOrders.next": "Повторите попытку, когда они закончатся, или отмените дату.",
   "apiError.lastOwner.title": "Это последний владелец организации.",
   "apiError.lastOwner.next": "Сначала назначьте другого владельца. Потом можно удалить этого человека или сменить ему роль.",
 
@@ -1305,6 +1309,7 @@ export const ru: Record<MessageKey, string> = {
   "eventStatus.delete.paidOrders": "Оплаченные заказы",
   "eventStatus.delete.tickets": "Выпущено билетов",
   "eventStatus.delete.blocked": "По мероприятию проданы билеты (оплаченных заказов: {orders}, билетов: {tickets}), поэтому его нельзя удалить. Отправьте его в архив. Билеты останутся действительными.",
+  "eventStatus.delete.blockedOpen": "По этому мероприятию есть незавершённые заказы или активные брони. Повторите попытку, когда они закончатся, или отмените дату.",
   "eventStatus.delete.blockedOther": "Сейчас это мероприятие удалить нельзя. Отправьте его в архив или напишите в поддержку.",
   "eventStatus.delete.continue": "Продолжить",
   "eventStatus.delete.archiveInstead": "В архив вместо удаления",

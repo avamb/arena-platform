@@ -76,10 +76,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	email, err := users.NormalizeEmail(req.Email)
 	if err != nil {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
-			"validation.email_required", "email is required", r,
-			map[string]any{"field": "email"},
-		))
+		writeEmailError(w, r, err)
 		return
 	}
 	if !strings.Contains(email, "@") {
@@ -192,7 +189,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		Locale:    locale,
 		ExpiresAt: expiresAt,
 	}
-	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypeEmailVerification, jobPayload, 5)
+	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypeEmailVerification, jobPayload, worker.LetterMaxAttempts)
 	if enqErr != nil {
 		logger.Error("auth.register: failed to enqueue verification email job",
 			slog.String("user_id", userRow.ID.String()),

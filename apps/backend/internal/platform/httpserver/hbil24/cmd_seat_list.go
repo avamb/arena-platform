@@ -14,11 +14,13 @@ package hbil24
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat/money"
@@ -145,9 +147,11 @@ func (h *Handler) handleBil24GetSeatList(w http.ResponseWriter, r *http.Request,
 
 	// A session a partner box office sells (sessions.sales_mode =
 	// 'external', migration 0221) does not exist for the gateway: the
-	// catalog leaves it out, so its seat list answers "not found" too.
+	// catalog leaves it out, so its seat list answers "not found" too. So
+	// does a deleted session or a session of a deleted event.
 	if h.tierQueries != nil {
-		if _, _, _, mode, serr := h.tierQueries.GetSessionSalesState(ctx, sessionID); serr == nil && !hcheckout.SessionSellable(mode) {
+		if _, _, _, mode, serr := h.tierQueries.GetSessionSalesState(ctx, sessionID); errors.Is(serr, pgx.ErrNoRows) ||
+			(serr == nil && !hcheckout.SessionSellable(mode)) {
 			writeBil24JSON(w, http.StatusOK, bil24Error(req.Command, ResultCodeNotFound, "session not found"))
 			return
 		}

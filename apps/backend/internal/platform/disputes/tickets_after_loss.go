@@ -313,9 +313,16 @@ func (s *Service) holdUsedTicketTx(ctx context.Context, tx pgx.Tx, d Dispute, ti
 		d.OrgID, mark, d.ID, d.PaymentIntentID, d.OrderID).Scan(&before); err != nil || before {
 		return err
 	}
-	if _, err := refunds.HoldUsedTicketsTx(ctx, tx, []uuid.UUID{ticketID},
-		refunds.UsedTicketHoldReason("by the bank, lost dispute "+d.ID.String())); err != nil {
+	// A hold that is there already keeps its older reason.
+	var held bool
+	if err := tx.QueryRow(ctx, `SELECT review_hold FROM tickets WHERE id = $1`, ticketID).Scan(&held); err != nil {
 		return err
+	}
+	if !held {
+		if _, err := refunds.HoldUsedTicketsTx(ctx, tx, []uuid.UUID{ticketID},
+			refunds.UsedTicketHoldReason("by the bank, lost dispute "+d.ID.String())); err != nil {
+			return err
+		}
 	}
 	if _, err := insertEvent(ctx, tx, d, "note", mark, "", Actor{Label: "system"},
 		map[string]any{"used_ticket_kept": ticketID.String()}); err != nil {

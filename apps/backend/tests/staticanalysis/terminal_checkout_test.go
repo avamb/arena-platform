@@ -207,6 +207,8 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.ConvertReservationInTx": "конвертация в билеты",
 	"hcheckout.applyPlanTx":            "подтверждение платежа",
 	"hcheckout.reholdForLatePaymentTx": "завершение по принятому платежу",
+	"hcheckout.completeOnLiveHoldTx":   "завершение по принятому платежу (succeeded): товары той же транзакцией оплачивает applyLinkedShopTx",
+	"hcheckout.closeLiveHoldTx":        "платёж уже succeeded и держит товары, закрытие ничего бы не закрыло: их той же транзакцией возвращает refundLateLinkedOrderTx или оставляет оператору applyLinkedShopTx",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",
 	"hcheckout.releaseHoldTx":          "низкоуровневая запись, места вызова проверяются",
@@ -221,8 +223,7 @@ var terminalNonPurchase = map[string]string{
 	"ordering.ExpireIfStillPending":    "низкоуровневая запись, места вызова проверяются",
 	"htickets.ExternalRefundOrder":     "возврат состоявшейся оплаты",
 	"htickets.projectRefundOntoOrder":  "возврат состоявшейся оплаты",
+	"htickets.reopenOrderTx":           "возврат не состоялся, заказ снова оплачен",
 	"refunds.ProjectOrderTx":           "возврат состоявшейся оплаты",
-	"htickets.voidIssuanceTx":          "оплата состоялась, её деньги вернулись до выдачи билетов",
-	"htickets.reopenOrderTx":           "заказ снова оплачен: возврат не прошёл",
 	"hbil24.payExecuteLocked":          "подтверждение платежа",
 }

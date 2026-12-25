@@ -3,7 +3,8 @@
 //
 // Login flow:
 //  1. Parse and validate the request body (email, password).
-//  2. Check the per-IP+email rate limit (sliding window, 5 attempts / 15 min).
+//  2. Check the per-client-address limit of failed attempts (60 / 15 min), then
+//     the per-IP+email rate limit (sliding window, 5 attempts / 15 min).
 //  3. Look up the user by normalised email.
 //  4. Verify the bcrypt password hash.
 //  5. Issue an HS256 JWT access token (15-minute TTL) via auth.IssueJWT.
@@ -40,6 +41,7 @@ package hauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -67,6 +69,37 @@ const (
 // the Retry-After header too; the body carries it as retry_after_seconds.
 func setRateLimitRetryAfter(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", strconv.Itoa(int(loginRateLimitWindow.Seconds())))
+}
+
+// writeLoginRateLimited answers 429 auth.rate_limited for both sign-in limits.
+func writeLoginRateLimited(w http.ResponseWriter, r *http.Request) {
+	setRateLimitRetryAfter(w)
+	httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorEnvelopeWithDetails(
+		"auth.rate_limited", "too many login attempts; please wait before trying again", r,
+		map[string]any{"retry_after_seconds": int(loginRateLimitWindow.Seconds())},
+	))
+}
+
+// writeEmailError answers 400 for an email users.NormalizeEmail refused. The
+// answer depends on the text alone, never on whether an account exists.
+func writeEmailError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, users.ErrEmailTooLong) {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+			"validation.email_too_long", "email must not exceed 254 bytes", r,
+			map[string]any{"field": "email", "max_length": users.MaxEmailLength},
+		))
+		return
+	}
+	httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+		"validation.email_required", "email is required", r,
+		map[string]any{"field": "email"},
+	))
+}
+
+// loginAddressKey is the key of the per-client-address limit of failed
+// sign-ins. httputil.ClientKey groups IPv6 clients by their /64 prefix.
+func (h *Handler) loginAddressKey(r *http.Request) string {
+	return "login-ip:" + httputil.ClientKey(httputil.TrustedClientIP(r, h.trustedProxyCount))
 }
 
 // loginRateLimiterKey builds the per-key string used by the sliding-window
@@ -111,21 +144,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	email, err := users.NormalizeEmail(req.Email)
 	if err != nil {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
-			"validation.email_required", "email is required", r,
-			map[string]any{"field": "email"},
-		))
-		return
-	}
-
-	rlKey := h.loginRateLimiterKey(r, email)
-	if !h.rateLimiter.Allow(rlKey) {
-		logger.Warn("auth.login: rate limit exceeded", "email_prefix", email[:min(len(email), 5)])
-		setRateLimitRetryAfter(w)
-		httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorEnvelopeWithDetails(
-			"auth.rate_limited", "too many login attempts; please wait before trying again", r,
-			map[string]any{"retry_after_seconds": int(loginRateLimitWindow.Seconds())},
-		))
+		writeEmailError(w, r, err)
 		return
 	}
 
@@ -134,6 +153,32 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			"validation.password_required", "password is required", r,
 			map[string]any{"field": "password"},
 		))
+		return
+	}
+
+	// The address limit counts failed attempts only. A slot is taken before the
+	// password is checked, so parallel requests cannot pass the limit together,
+	// and given back unless the credentials turn out wrong. A refusal here
+	// leaves the address+email limiter untouched.
+	credentialsWrong := false
+	if h.loginFailures != nil {
+		addressKey := h.loginAddressKey(r)
+		if !h.loginFailures.Take(addressKey) {
+			logger.Warn("auth.login: per-address limit of failed attempts exceeded")
+			writeLoginRateLimited(w, r)
+			return
+		}
+		defer func() {
+			if !credentialsWrong {
+				h.loginFailures.Release(addressKey)
+			}
+		}()
+	}
+
+	rlKey := h.loginRateLimiterKey(r, email)
+	if !h.rateLimiter.Allow(rlKey) {
+		logger.Warn("auth.login: rate limit exceeded", "email_prefix", email[:min(len(email), 5)])
+		writeLoginRateLimited(w, r)
 		return
 	}
 
@@ -161,6 +206,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	userRow, err := q.GetUserByEmail(ctx, email)
 	if err != nil {
 		if err == pgx.ErrNoRows {
+			credentialsWrong = true
 			httputil.WriteJSON(w, http.StatusUnauthorized, httputil.ErrorEnvelope(
 				"auth.invalid_credentials", "email or password is incorrect", r,
 			))
@@ -172,6 +218,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := users.CheckPassword(userRow.PasswordHash, req.Password); err != nil {
+		credentialsWrong = true
 		httputil.WriteJSON(w, http.StatusUnauthorized, httputil.ErrorEnvelope(
 			"auth.invalid_credentials", "email or password is incorrect", r,
 		))

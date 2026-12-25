@@ -104,6 +104,8 @@ export type ApiErrorStem =
   | "promoRateLimited"
   | "promoDuplicate"
   | "eventHasPaidOrders"
+  | "eventHasOpenOrders"
+  | "sessionHasOpenOrders"
   // 4-7
   | "taxIdInvalid"
   | "legalCountryInvalid"
@@ -286,7 +288,7 @@ export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "changeMessageTooLong", "refundScanned", "refundDisputed", "refundDisputedLost", "refundInProgress", "refundNotRefundable", "refundNotSupported",
   "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed", "tierInUse",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
-  "promoRateLimited", "promoDuplicate", "eventHasPaidOrders", "invitationTooMany", "invitationRecipient",
+  "promoRateLimited", "promoDuplicate", "eventHasPaidOrders", "eventHasOpenOrders", "sessionHasOpenOrders", "invitationTooMany", "invitationRecipient",
   "invitationAlreadyRevoked", "invitationScanned",
   "promoRateLimited", "promoDuplicate", "eventHasPaidOrders",
   // 4-7
@@ -382,6 +384,8 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "promo.rate_limited": "promoRateLimited",
   "promo.duplicate": "promoDuplicate",
   "event.has_paid_orders": "eventHasPaidOrders",
+  "event.has_open_orders": "eventHasOpenOrders",
+  "session.has_open_orders": "sessionHasOpenOrders",
   // S2b/S2c: the seat manager
   "seat_batch.nothing_to_revert": "seatNothingToRevert",
   "seat_batch.too_many_changes": "seatTooMany",

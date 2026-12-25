@@ -55,6 +55,9 @@ func (r Refund) Accepted() bool {
 // cashbackOnly reports a "refer a friend" cashback that cancels no ticket
 // (spec 52): money only, so a provider's later failure has nothing for an
 // operator to undo, and a pending one may wait for the organizer's balance.
+// That holds because a pending cashback never counts as money returned
+// (TicketMoneyReturnedTx); one that succeeded may complete the return of the
+// whole payment, and its later reversal goes to manual review like any other.
 func (r Refund) cashbackOnly() bool {
 	return r.Origin == OriginReferralCashback && !r.CancelTicket
 }
@@ -119,8 +122,9 @@ type Payment struct {
 	ShopAmount        int64
 	Currency          string
 	State             string
-	// PaidByAnother: another payment completed this payment's checkout, so a
-	// refund of this one touches no ticket, hold or order (paid_checkout.go).
+	// PaidByAnother: another payment pays for the tickets of this payment's
+	// checkout, so a refund of this one touches no ticket, hold or order
+	// (paid_checkout.go).
 	PaidByAnother bool
 	// OtherRefunded and OtherUncertain are filled by claim only, under the
 	// payment's lock: what OTHER refunds of this payment are known to have

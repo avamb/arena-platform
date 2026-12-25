@@ -46,6 +46,7 @@ const (
 	evsCodeNeedDate   = "event.publish_requires_session"
 	evsCodeNeedTier   = "event.publish_requires_priced_tier"
 	evsCodeHasSales   = "event.has_paid_orders"
+	evsCodeOpenOrders = "event.has_open_orders"
 	evsCodeBadMove    = "event.invalid_transition"
 	evsStatusDraft    = "draft"
 	evsStatusPublish  = "published"
@@ -242,12 +243,21 @@ func (b *Bot) evsShowPrompt(ctx context.Context, chatID int64, editMsgID *int, l
 	b.reply(ctx, chatID, editMsgID, text, b.cardKeyboard(loc, "ec:o:"+st.EventID.String()))
 }
 
+// evsBlockedOpenOrders is EventDeleteImpact.Blocked of an event with a purchase
+// under way and no sales.
+const evsBlockedOpenOrders = "has_open_orders"
+
 // evsShowBlocked says that the event cannot be deleted and offers the archive
-// (when the lifecycle allows it) instead.
+// (when the lifecycle allows it) instead. An event that only waits for a
+// purchase under way may be deleted later, so no archive is offered for it.
 func (b *Bot) evsShowBlocked(ctx context.Context, chatID int64, editMsgID *int, loc string, ev openapi.EventItem, imp openapi.EventDeleteImpact) {
 	key := "bot.evs.delete_blocked_arch"
 	var rows [][]models.InlineKeyboardButton
-	if imp.CanArchive {
+	switch {
+	case imp.Blocked == evsBlockedOpenOrders, imp.CanDelete:
+		// CanDelete: the purchase that refused the delete has ended meanwhile.
+		key = "bot.evs.delete_blocked_open"
+	case imp.CanArchive:
 		key = "bot.evs.delete_blocked"
 		rows = append(rows, []models.InlineKeyboardButton{{
 			Text: b.texts.T(loc, "bot.evs.archive_instead_btn", nil), CallbackData: "ec:ev:" + ev.Id.String() + ":" + evsActArchive,
@@ -313,8 +323,8 @@ func (b *Bot) evStatusText(ctx context.Context, chatID int64, from *models.User,
 			{{Text: b.texts.T(loc, "bot.btn_events", nil), CallbackData: "el:new"}},
 			{{Text: b.texts.T(loc, "bot.btn_home", nil), CallbackData: "home"}},
 		}})
-	case APIErrorCode(err) == evsCodeHasSales:
-		// Something was sold between the question and the word.
+	case APIErrorCode(err) == evsCodeHasSales, APIErrorCode(err) == evsCodeOpenOrders:
+		// Something was sold or put in a cart between the question and the word.
 		ev, gErr := b.arena.GetEvent(ctx, jwt, st.EventID)
 		imp, iErr := b.arena.EventDeleteImpact(ctx, jwt, st.OrgID, st.EventID)
 		if gErr != nil || iErr != nil {

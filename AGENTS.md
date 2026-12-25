@@ -305,7 +305,15 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Configuration is validated PER BINARY: every cmd//…
 * The event watcher's message tells the operator whi…
 * The outbox fan-out keeps per-leg state, a failing…
-* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat); issue_tickets has 20 attempts
+* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat) for every job type; issue_tickets has 20 attempts
+* Every job that mails a person has worker.LetterMaxAttempts = 12 attempts (about an hour) and is listed in letterJobTypes
+* A failure no retry can cure is worker.Permanent(err) or an error with Permanent() bool: wrap send errors with %w
+* A letter whose outcome is unknown (handed over, no answer) is never sent again by itself; a rerun finds it by delivery job or JobLetterID
+* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes and seedPeriodicJobs (repeated every 5 minutes)
+* worker.Run and the outbox dispatcher leave the loop only on a shutdown (check ctx.Err(), not the query's error); otherwise the process exits 1
+* A claimed job without attempts left is dead-lettered by the reaper
+* ticket.redeliver_sweep queues lost ticket letters again (1 to 48 h old, at most twice)
+* ops.watchdog also watches the queues: stalled outbox, periodic job without a next run, letters waiting
 
 ### [Organization isolation, permissions and accounts](docs/agents/org-isolation-permissions.md)
 
@@ -336,7 +344,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
 * An existing account that was never used gets a NEW membership only with a fresh secret (accountclaim)
-* Register, password reset and e-mail verification are rate limited, and register never says an address is taken
+* An e-mail is confirmed only with a password chosen through the letter (GET verify writes nothing); a grant by user_id needs a confirmed account (RequireConfirmed)
+* Register, password reset, e-mail verification and failed sign-ins per client address are rate limited, and register never says an address is taken
 * A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
 * A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
@@ -398,6 +407,10 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
+* A payment that finds its checkout on another hold (/recover) completes that hold at an equal amount, else releases it and refunds (recovered_payment.go)
+* A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
+* A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
+* A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -436,8 +449,13 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
 * A payment with an open dispute is never refunded, a lost one counts as returned from the whole charge (refunds/disputed.go, 409 refund.payment_disputed)
 * Ticket issuance takes LockPayment and reads the accepted refunds: all money back issues nothing (audit row = once-only marker), a part back issues on review_hold
+* "The whole payment is back" has two rules, one with a final dispute loss (table: CheckoutTicketMoneyTx, MoneyGoneTx); records that may be one return are never added up
 * Only the payment that completed the checkout may touch its tickets (Payment.PaidByAnother)
 * A ticket-money decision locks the ticket row before it reads the scan state (LockTicketTx)
+* A ticket cancelled only because the whole money is back is kept, on review_hold, when it was scanned (KeepScanned, KeepUsedTicketsTx); the order is refunded all the same
+* The old refund webhook applies an event in one transaction, a failure answers 500 and keeps nothing
+* A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
+* The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -535,6 +553,9 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
+* A closed hold keeps no seat links: its seats are read from the order's items (LoadHeldUnits), taken again whole or refunded, and /recover refuses them
+* A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
+* What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -557,6 +578,8 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A VERIFIED venue is open to every organization (mi…
 * A city is found before it is created: citymatch.FindInCountry (any name, any language, slug, alias of its own country)
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
+* An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
+* The bulk price keeps the planned price steps unless windows is sent
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
@@ -595,6 +618,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
 * The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 * "Ads and sales" screens (fn:, ma:) check the role on every press, cached data included, spend is for owner and superadmin only
+* What a press writes is what the screen showed: no time without the venue's zone (venueZone), a started invitation operation is a row of its own (invite_run) until it is complete, finished by hand or 30 days idle, a price schedule is read again before it is written whole
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 
@@ -678,6 +702,7 @@ Application tables, form schema, approval, the Telegram channel of the applicati
 * Organizer applications (onboarding, spec 08_archit…
 * The Telegram channel of the organizer application…
 * A new application reaches every platform superadmin personally (e-mail + event-center bot), not the ops chat (F-006)
+* In the bot channel an address is confirmed only by the code entered in the bot (telegramConfirmed), never test EmailConfirmedAt there; the bot link and notices need it too
 
 ### [Sales links, QR and attribution](docs/agents/sales-links-attribution.md)
 
@@ -805,6 +830,7 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
 * The payment provider's own receipt, and the seller…
 * Every buyer download and view of tickets is logged…
 * Finally lost disputes plus succeeded refunds that cover the whole payment cancel the order's tickets without a refund row (job dispute.tickets_after_loss; a new succeeded-refund path must call refunds.QueueLossCheckTx)
+* An API dispute past its deadline is read again by dispute.watch; a superadmin records its outcome only when the provider is silent (disputes/overdue.go)
 
 ### [Product analytics and sales funnel](docs/agents/analytics.md)
 

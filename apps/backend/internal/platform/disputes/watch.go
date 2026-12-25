@@ -78,6 +78,9 @@ func (s *Service) WatchHandler(n Notifier) func(ctx context.Context, payload []b
 // notices it claimed.
 func (s *Service) RunWatch(ctx context.Context, n Notifier, now time.Time) (int, error) {
 	told := 0
+	if err := s.alertUnresolved(ctx, n.Ops); err != nil {
+		s.logger.Warn("dispute watch: unresolved events", slog.String("error", err.Error()))
+	}
 	// Deadlines that passed: the dispute is expired.
 	if _, err := s.db.Exec(ctx, `UPDATE payment_disputes SET state = 'expired', outcome = 'expired',
 			closed_at = COALESCE(closed_at, $1), updated_at = $1

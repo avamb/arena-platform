@@ -4,6 +4,10 @@ package onboarding
 // (08_architecture/34_onboarding_applications_ru.md §10). The bot is a thin
 // client: it keeps no answers, every call names the Telegram account, and the
 // HTTP layer in front of these methods is guarded by BOT_SERVICE_TOKEN.
+//
+// In this channel an address counts as confirmed only when THIS Telegram
+// account entered the code from the letter (telegramConfirmed), whatever an
+// opened link did to email_confirmed_at.
 
 import (
 	"context"
@@ -26,6 +30,7 @@ const (
 	emailCodeTTL        = 15 * time.Minute
 	emailCodeMaxGuesses = 5
 	maxCodesPerHour     = 3
+	maxCodesPerWeek     = 10
 )
 
 // ErrCodeInvalid means the typed code is wrong, expired or used up.
@@ -80,20 +85,49 @@ func (s *Service) BotOpen(ctx context.Context, tg int64) (*Application, error) {
 	app, err := scanApplication(s.pool.QueryRow(ctx, `SELECT `+appColumns+` FROM onboarding_applications
 WHERE telegram_user_id = $1 AND purged_at IS NULL AND status IN ('draft', 'info_requested', 'pending_approval', 'expired')
 ORDER BY created_at DESC LIMIT 1`, tg))
-	return orNotFound(app, err)
+	if app, err = orNotFound(app, err); err != nil {
+		return nil, err
+	}
+	return s.botView(ctx, app)
+}
+
+// botView is the application as its chat may see it. When the address was
+// confirmed by a link and not by the code, the form may have been continued on
+// the website by the reader of the mailbox: the chat then gets an unconfirmed
+// draft without answers, decision or progress, and the dialog asks for the code.
+func (s *Service) botView(ctx context.Context, app *Application) (*Application, error) {
+	if app.EmailConfirmedAt == nil {
+		return app, nil
+	}
+	ok, err := telegramConfirmed(ctx, s.pool, app.ID)
+	if err != nil || ok {
+		return app, err
+	}
+	v := &Application{
+		ID: app.ID, Status: StatusDraft, Source: app.Source, Email: app.Email, Locale: app.Locale,
+		TelegramUserID: app.TelegramUserID, Answers: Answers{}, UTM: Answers{}, RequestedFields: []string{},
+		LastActivityAt: app.CreatedAt, ExpiresAt: app.ExpiresAt, CreatedAt: app.CreatedAt, UpdatedAt: app.CreatedAt,
+	}
+	v.ProgressPct, v.CurrentStep = Progress(v.Answers)
+	return v, nil
 }
 
 // BotGet returns one of the account's applications.
 func (s *Service) BotGet(ctx context.Context, id uuid.UUID, tg int64) (*Application, error) {
-	return s.get(ctx, telegramKey(id, tg))
+	app, err := s.get(ctx, telegramKey(id, tg))
+	if err != nil {
+		return nil, err
+	}
+	return s.botView(ctx, app)
 }
 
-// BotSaveAnswers is SaveAnswers for the bot.
+// BotSaveAnswers is SaveAnswers for the bot. Before any confirmation the chat
+// fills its own draft; once a link confirmed the address, it needs the code.
 func (s *Service) BotSaveAnswers(ctx context.Context, id uuid.UUID, tg int64, patch map[string]any) (*Application, error) {
 	return s.saveAnswers(ctx, telegramKey(id, tg), patch)
 }
 
-// BotSubmit is Submit for the bot.
+// BotSubmit is Submit for the bot; it needs the code entered in the bot.
 func (s *Service) BotSubmit(ctx context.Context, id uuid.UUID, tg int64) (*Application, error) {
 	return s.submit(ctx, telegramKey(id, tg))
 }
@@ -136,7 +170,8 @@ SET email_code_hash = $2, email_code_expires_at = $3, email_code_attempts = 0 WH
 	return addEvent(ctx, tx, app.ID, "code_sent", ActorApplicant, map[string]any{"channel": "telegram"}, nil)
 }
 
-// BotSendCode e-mails a new confirmation code, at most three an hour.
+// BotSendCode e-mails a new confirmation code, at most three an hour. It works
+// for every open application until the code was entered in the bot.
 func (s *Service) BotSendCode(ctx context.Context, id uuid.UUID, tg int64) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -147,15 +182,20 @@ func (s *Service) BotSendCode(ctx context.Context, id uuid.UUID, tg int64) error
 	if err != nil {
 		return err
 	}
-	if app.EmailConfirmedAt != nil || app.Status != StatusDraft && app.Status != StatusExpired {
-		return ErrWrongState
-	}
-	var recent int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM onboarding_application_events
-WHERE application_id = $1 AND kind = 'code_sent' AND created_at > now() - interval '1 hour'`, id).Scan(&recent); err != nil {
+	confirmed, err := telegramConfirmed(ctx, tx, id)
+	if err != nil {
 		return err
 	}
-	if recent >= maxCodesPerHour {
+	if confirmed || app.Status == StatusApproved || app.Status == StatusRejected {
+		return ErrWrongState
+	}
+	var lastHour, lastWeek int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour'), count(*)
+FROM onboarding_application_events
+WHERE application_id = $1 AND kind = 'code_sent' AND created_at > now() - interval '7 days'`, id).Scan(&lastHour, &lastWeek); err != nil {
+		return err
+	}
+	if lastHour >= maxCodesPerHour || lastWeek >= maxCodesPerWeek {
 		return ErrRateLimited
 	}
 	if err := s.issueEmailCode(ctx, tx, app); err != nil {
@@ -165,7 +205,8 @@ WHERE application_id = $1 AND kind = 'code_sent' AND created_at > now() - interv
 }
 
 // BotConfirmEmail checks the typed code. A wrong guess is counted and, after
-// five, the code is burnt: a new one has to be requested.
+// five, the code is burnt: a new one has to be requested. An address that a
+// link confirmed earlier keeps the time of that confirmation.
 func (s *Service) BotConfirmEmail(ctx context.Context, id uuid.UUID, tg int64, code string) (*Application, error) {
 	code = strings.TrimSpace(code)
 	tx, err := s.pool.Begin(ctx)
@@ -177,8 +218,15 @@ func (s *Service) BotConfirmEmail(ctx context.Context, id uuid.UUID, tg int64, c
 	if err != nil {
 		return nil, err
 	}
-	if app.EmailConfirmedAt != nil {
+	confirmed, err := telegramConfirmed(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed {
 		return app, nil
+	}
+	if app.Status == StatusApproved || app.Status == StatusRejected {
+		return nil, ErrWrongState
 	}
 	var hash *string
 	var expires *time.Time
@@ -200,12 +248,19 @@ FROM onboarding_applications WHERE id = $1`, id).Scan(&hash, &expires, &attempts
 		}
 		return nil, ErrCodeInvalid
 	}
+	// The dialog shows the operator's question right after the code, so an
+	// info_requested decision counts as announced.
 	if _, err := tx.Exec(ctx, `UPDATE onboarding_applications
-SET email_confirmed_at = $2, email_code_hash = NULL, email_code_expires_at = NULL, email_code_attempts = 0,
+SET email_confirmed_at = coalesce(email_confirmed_at, $2),
+    telegram_notified_status = CASE WHEN status = 'info_requested' THEN status ELSE telegram_notified_status END,
+    email_code_hash = NULL, email_code_expires_at = NULL, email_code_attempts = 0,
     last_activity_at = $2, updated_at = $2 WHERE id = $1`, id, now); err != nil {
 		return nil, err
 	}
-	if err := addEvent(ctx, tx, id, "email_confirmed", ActorApplicant, map[string]any{"channel": "telegram"}, nil); err != nil {
+	// telegramConfirmed reads this event at approval; the snapshot names the
+	// address the code was sent to.
+	if err := addEvent(ctx, tx, id, "email_confirmed", ActorApplicant, map[string]any{"channel": "telegram"},
+		Answers{"email": app.Email}); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -214,9 +269,32 @@ SET email_confirmed_at = $2, email_code_hash = NULL, email_code_expires_at = NUL
 	return s.get(ctx, telegramKey(id, tg))
 }
 
+// telegramConfirmedSQL is true for an application (alias a) whose Telegram
+// account entered the code from the letter in the bot for the current address.
+// An event without a snapshot was written before the address was recorded; no
+// operation changes the address of an application, so it stands for the
+// current one.
+const telegramConfirmedSQL = `(a.telegram_user_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM onboarding_application_events e
+  WHERE e.application_id = a.id AND e.kind = 'email_confirmed' AND e.detail->>'channel' = 'telegram'
+    AND (e.snapshot IS NULL OR e.snapshot->>'email' = a.applicant_email)))`
+
+// telegramConfirmed reports telegramConfirmedSQL for one application. Only
+// then may the chat see or change a confirmed application and may an approval
+// link the account to the owner: an opened e-mail link confirms the address
+// but says nothing about the Telegram account.
+func telegramConfirmed(ctx context.Context, q querier, id uuid.UUID) (bool, error) {
+	var ok bool
+	if err := q.QueryRow(ctx, `SELECT `+telegramConfirmedSQL+` FROM onboarding_applications a WHERE a.id = $1`, id).Scan(&ok); err != nil {
+		return false, fmt.Errorf("onboarding: read the bot confirmation: %w", err)
+	}
+	return ok, nil
+}
+
 // BotSiteLink rotates the continue-link token and returns the website URL
 // that opens this application in a browser. The person is already known to
-// the bot, so the link is handed over in the chat, not by e-mail.
+// the bot (the code was entered), so the link is handed over in the chat, not
+// by e-mail.
 func (s *Service) BotSiteLink(ctx context.Context, id uuid.UUID, tg int64) (string, error) {
 	if s.siteURL == "" {
 		return "", ErrWrongState
@@ -230,7 +308,11 @@ func (s *Service) BotSiteLink(ctx context.Context, id uuid.UUID, tg int64) (stri
 	if err != nil {
 		return "", err
 	}
-	if app.Status == StatusApproved || app.Status == StatusRejected || app.EmailConfirmedAt == nil {
+	confirmed, err := telegramConfirmed(ctx, tx, id)
+	if err != nil {
+		return "", err
+	}
+	if app.Status == StatusApproved || app.Status == StatusRejected || !confirmed {
 		return "", ErrWrongState
 	}
 	resume, hash, err := newToken()
@@ -275,25 +357,37 @@ type BotNotice struct {
 	Locale         string    `json:"locale"`
 	OrgName        string    `json:"org_name"`
 	Message        string    `json:"message"`
+	// ByEmail is true for an approval whose organization this Telegram account
+	// does not work in (it belongs to another person): the chat is only told
+	// that the decision is in the e-mail, and OrgName is empty.
+	ByEmail bool `json:"by_email"`
 }
 
 // BotClaimNotices hands the bot the decisions it has not announced yet and
 // marks them announced, so each is delivered once (at-most-once: a crash
 // between the claim and the send loses one message rather than repeating it).
+// A chat that never entered the code is told nothing: its applicant gets the
+// decision by e-mail.
 func (s *Service) BotClaimNotices(ctx context.Context, limit int) ([]BotNotice, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
 WITH due AS (
-  SELECT id FROM onboarding_applications
-  WHERE telegram_user_id IS NOT NULL AND purged_at IS NULL
-    AND status IN ('approved', 'rejected', 'info_requested')
-    AND telegram_notified_status IS DISTINCT FROM status
-  ORDER BY updated_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+  SELECT a.id, a.status = 'approved' AND NOT EXISTS (
+           SELECT 1 FROM bot_telegram_links l
+           JOIN memberships m ON m.user_id = l.user_id AND m.org_id = a.org_id
+           WHERE l.telegram_user_id = a.telegram_user_id AND l.revoked_at IS NULL) AS by_email
+  FROM onboarding_applications a
+  WHERE a.telegram_user_id IS NOT NULL AND a.purged_at IS NULL
+    AND a.status IN ('approved', 'rejected', 'info_requested')
+    AND a.telegram_notified_status IS DISTINCT FROM a.status
+    AND `+telegramConfirmedSQL+`
+  ORDER BY a.updated_at LIMIT $1 FOR UPDATE OF a SKIP LOCKED)
 UPDATE onboarding_applications a SET telegram_notified_status = a.status
 FROM due WHERE a.id = due.id
-RETURNING a.id, a.telegram_user_id, a.status, a.locale, coalesce(a.org_name, ''), coalesce(a.info_request_message, '')`, limit)
+RETURNING a.id, a.telegram_user_id, a.status, a.locale,
+  CASE WHEN due.by_email THEN '' ELSE coalesce(a.org_name, '') END, coalesce(a.info_request_message, ''), due.by_email`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +395,7 @@ RETURNING a.id, a.telegram_user_id, a.status, a.locale, coalesce(a.org_name, '')
 	out := []BotNotice{}
 	for rows.Next() {
 		var n BotNotice
-		if err := rows.Scan(&n.ApplicationID, &n.TelegramUserID, &n.Status, &n.Locale, &n.OrgName, &n.Message); err != nil {
+		if err := rows.Scan(&n.ApplicationID, &n.TelegramUserID, &n.Status, &n.Locale, &n.OrgName, &n.Message, &n.ByEmail); err != nil {
 			return nil, err
 		}
 		out = append(out, n)

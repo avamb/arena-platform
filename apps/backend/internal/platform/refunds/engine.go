@@ -158,7 +158,16 @@ type CancelRequest struct {
 	// tickets.refund_price.
 	Amount int64
 	Reason string
+	// KeepScanned: the refund does not name this ticket, it only happened to
+	// return the last of the money. A ticket used at the gate is then left
+	// alone and ErrTicketScanned is returned; the scan state is read under the
+	// ticket's row lock.
+	KeepScanned bool
 }
+
+// ErrTicketScanned is returned by a CancelTicketFunc for a CancelRequest with
+// KeepScanned whose ticket was scanned: nothing was changed.
+var ErrTicketScanned = errors.New("refunds: the ticket was scanned at the gate")
 
 // ErrTicketNotActive is returned by a CancelTicketFunc when the ticket was
 // already cancelled — by an operator, or by a concurrent run of this

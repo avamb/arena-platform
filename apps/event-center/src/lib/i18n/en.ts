@@ -542,6 +542,10 @@ export const en = {
   "apiError.promoDuplicate.next": "A deleted code keeps its name too. Select a different name.",
   "apiError.eventHasPaidOrders.title": "This event has sold tickets. You cannot delete it.",
   "apiError.eventHasPaidOrders.next": "Archive the event. The tickets we sold stay correct.",
+  "apiError.eventHasOpenOrders.title": "There are unfinished orders or active holds for this event.",
+  "apiError.eventHasOpenOrders.next": "Try again when they end, or cancel the date.",
+  "apiError.sessionHasOpenOrders.title": "There are unfinished orders or active holds for this date.",
+  "apiError.sessionHasOpenOrders.next": "Try again when they end, or cancel the date.",
   "apiError.lastOwner.title": "This is the last owner of the organization.",
   "apiError.lastOwner.next": "Add a different owner first. Then you can remove this person or change their role.",
 
@@ -1305,6 +1309,7 @@ export const en = {
   "eventStatus.delete.paidOrders": "Paid orders",
   "eventStatus.delete.tickets": "Tickets issued",
   "eventStatus.delete.blocked": "We sold tickets for this event (paid orders: {orders}, tickets: {tickets}). You cannot delete it. Archive it. The tickets stay valid.",
+  "eventStatus.delete.blockedOpen": "There are unfinished orders or active holds for this event. Try again when they end, or cancel the date.",
   "eventStatus.delete.blockedOther": "We cannot delete this event at this time. Archive it, or write to support.",
   "eventStatus.delete.continue": "Continue",
   "eventStatus.delete.archiveInstead": "Archive the event",

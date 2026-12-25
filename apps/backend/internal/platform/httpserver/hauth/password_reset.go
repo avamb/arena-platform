@@ -46,6 +46,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
@@ -86,10 +87,7 @@ func (h *Handler) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 
 	email, err := users.NormalizeEmail(req.Email)
 	if err != nil {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
-			"validation.email_required", "email is required", r,
-			map[string]any{"field": "email"},
-		))
+		writeEmailError(w, r, err)
 		return
 	}
 
@@ -172,7 +170,7 @@ func (h *Handler) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: expiresAt,
 		Locale:    userRow.PreferredLocale,
 	}
-	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypePasswordResetEmail, jobPayload, 5)
+	jobID, enqErr := worker.EnqueueInTx(ctx, tx, authemail.JobTypePasswordResetEmail, jobPayload, worker.LetterMaxAttempts)
 	if enqErr != nil {
 		// Enqueue failure is treated as a transaction error: roll back so no
 		// orphaned token exists without a delivery job, then return 202 to
@@ -211,23 +209,67 @@ func (h *Handler) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// passwordToken describes one kind of e-mailed one-time token that lets its
+// owner set a password: the password-reset token and the e-mail verification
+// token. Both kinds go through setPasswordWithToken.
+type passwordToken struct {
+	name        string // log prefix, e.g. "auth.password_reset.confirm"
+	noun        string // names the token in an answer, e.g. "reset token"
+	auditAction string
+	// get reads the token row without changing it.
+	get func(ctx context.Context, q *gen.Queries, tokenHash string) (gen.GetPasswordResetTokenRow, error)
+	// consume marks an unused, unexpired token as used and returns its owner.
+	consume func(ctx context.Context, q *gen.Queries, tokenHash string) (uuid.UUID, error)
+	// closeOthers, when set, ends the other unused tokens of the user.
+	closeOthers func(ctx context.Context, q *gen.Queries, userID uuid.UUID) error
+}
+
+var resetPasswordToken = passwordToken{
+	name:        "auth.password_reset.confirm",
+	noun:        "reset token",
+	auditAction: "auth.password_reset_confirm",
+	get: func(ctx context.Context, q *gen.Queries, tokenHash string) (gen.GetPasswordResetTokenRow, error) {
+		return q.GetPasswordResetToken(ctx, tokenHash)
+	},
+	consume: func(ctx context.Context, q *gen.Queries, tokenHash string) (uuid.UUID, error) {
+		return q.ConsumePasswordResetToken(ctx, tokenHash)
+	},
+	// A verification token sets a password too, so it ends with the reset.
+	closeOthers: func(ctx context.Context, q *gen.Queries, userID uuid.UUID) error {
+		return q.InvalidateUserVerificationTokens(ctx, userID)
+	},
+}
+
 // PasswordResetConfirm serves POST /v1/auth/password-reset/confirm.
 func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	logger := logging.FromContext(ctx)
-
 	if !h.allowAccountRequest(w, r, h.accountLimits.resetConfirmIP, nil, "") {
 		return
 	}
+	user, ok := h.setPasswordWithToken(w, r, resetPasswordToken)
+	if !ok {
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"user_id": user.ID.String(),
+		"message": "Password has been reset successfully. Please log in with your new password.",
+	})
+}
+
+// setPasswordWithToken reads {token, new_password}, consumes the token and
+// sets the password (steps 1-10 of the confirm flow in the file comment). It
+// returns the user as saved; on any failure it has answered and ok is false.
+func (h *Handler) setPasswordWithToken(w http.ResponseWriter, r *http.Request, kind passwordToken) (user gen.GetUserByEmailRow, ok bool) {
+	ctx := r.Context()
+	logger := logging.FromContext(ctx)
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("http.invalid_body", "cannot read request body: "+err.Error(), r))
-		return
+		return user, false
 	}
 	if len(body) == 0 {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("http.empty_body", "request body is required", r))
-		return
+		return user, false
 	}
 
 	var req struct {
@@ -236,7 +278,7 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope("http.invalid_json", "request body is not valid JSON", r))
-		return
+		return user, false
 	}
 
 	if strings.TrimSpace(req.Token) == "" {
@@ -244,7 +286,7 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 			"validation.token_required", "token is required", r,
 			map[string]any{"field": "token"},
 		))
-		return
+		return user, false
 	}
 
 	if req.NewPassword == "" {
@@ -252,100 +294,123 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 			"validation.password_required", "new_password is required", r,
 			map[string]any{"field": "new_password"},
 		))
-		return
+		return user, false
 	}
 	if len(req.NewPassword) < users.MinPasswordLength {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"validation.password_too_short", "new_password must be at least 8 characters", r,
 			map[string]any{"field": "new_password", "min_length": users.MinPasswordLength},
 		))
-		return
+		return user, false
 	}
 	if len(req.NewPassword) > 72 {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
 			"validation.password_too_long", "new_password must not exceed 72 characters", r,
 			map[string]any{"field": "new_password", "max_length": 72},
 		))
-		return
+		return user, false
 	}
 
 	if h.db == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database is not available", r))
-		return
+		return user, false
 	}
 
 	// PR2-03: look up token by SHA-256 hash; client sent raw token.
-	resetTokenHash := users.TokenHash(req.Token)
+	tokenHash := users.TokenHash(req.Token)
 
 	// A cheap read first, so a token that cannot be used is answered without
 	// spending bcrypt on it.
 	pre, err := h.db.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		logger.Error("auth.password_reset.confirm: begin read tx failed", "error", err)
+		logger.Error(kind.name+": begin read tx failed", "error", err)
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database is not available", r))
-		return
+		return user, false
 	}
-	refused := refuseUnusableResetToken(ctx, gen.New(pre), resetTokenHash, w, r)
+	row, refused := refuseUnusableToken(ctx, kind, gen.New(pre), tokenHash, w, r)
 	_ = pre.Rollback(ctx)
 	if refused {
-		return
+		return user, false
 	}
 
 	// Hash before the transaction so bcrypt does not run while the token row is locked.
 	pwHash, err := users.HashPassword(req.NewPassword)
 	if err != nil {
-		logger.Error("auth.password_reset.confirm: bcrypt failed", "error", err)
+		logger.Error(kind.name+": bcrypt failed", "error", err)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.password_hash_failed", "failed to hash password", r))
-		return
+		return user, false
 	}
 
 	tx, err := h.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		logger.Error("auth.password_reset.confirm: begin tx failed", "error", err)
+		logger.Error(kind.name+": begin tx failed", "error", err)
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database is not available", r))
-		return
+		return user, false
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	q := gen.New(tx)
 
+	// The user row is locked before the token, so two links of one user that
+	// are confirmed at the same moment wait for each other in one order.
+	if _, err := q.LockUserEmailState(ctx, row.UserID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		logger.Error(kind.name+": lock user failed", "error", err)
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database error", r))
+		return user, false
+	}
+
 	// Consume the token: one conditional UPDATE, so a token is used at most
 	// once. When nothing is consumed, read the row only to pick the answer.
-	userID, err := q.ConsumePasswordResetToken(ctx, resetTokenHash)
+	userID, err := kind.consume(ctx, q, tokenHash)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			logger.Error("auth.password_reset.confirm: consume token failed", "error", err)
+			logger.Error(kind.name+": consume token failed", "error", err)
 			httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database error", r))
-			return
+			return user, false
 		}
-		if !refuseUnusableResetToken(ctx, q, resetTokenHash, w, r) {
+		if _, refused := refuseUnusableToken(ctx, kind, q, tokenHash, w, r); !refused {
 			// Usable at the first read, gone now: another request took it.
-			httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_already_used", "this reset token has already been used", r))
+			httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_already_used", "this "+kind.noun+" has already been used", r))
 		}
-		return
+		return user, false
 	}
 
 	if err := q.UpdateUserPassword(ctx, userID, pwHash); err != nil {
-		logger.Error("auth.password_reset.confirm: update password failed", "error", err, "user_id", userID)
+		logger.Error(kind.name+": update password failed", "error", err, "user_id", userID)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.update_failed", "failed to update password", r))
-		return
+		return user, false
 	}
 
-	// The reset link reached the account's mailbox, so the address is
+	// The link reached the account's mailbox, so the address is
 	// confirmed now; an earlier confirmation keeps its time.
 	if err := q.MarkEmailVerifiedIfUnset(ctx, userID); err != nil {
-		logger.Error("auth.password_reset.confirm: confirm email failed", "error", err, "user_id", userID)
+		logger.Error(kind.name+": confirm email failed", "error", err, "user_id", userID)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.update_failed", "failed to update password", r))
-		return
+		return user, false
+	}
+
+	if kind.closeOthers != nil {
+		if err := kind.closeOthers(ctx, q, userID); err != nil {
+			logger.Error(kind.name+": close other tokens failed", "error", err, "user_id", userID)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.update_failed", "failed to update password", r))
+			return user, false
+		}
 	}
 
 	// PR2-03: revoke ALL active refresh tokens for this user so that old
 	// sessions cannot survive account recovery. This is atomic with the
 	// password update — both succeed or both roll back.
 	if err := q.RevokeAllUserRefreshTokens(ctx, userID); err != nil {
-		logger.Error("auth.password_reset.confirm: revoke all refresh tokens failed", "error", err, "user_id", userID)
+		logger.Error(kind.name+": revoke all refresh tokens failed", "error", err, "user_id", userID)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.revoke_failed", "failed to revoke existing sessions", r))
-		return
+		return user, false
+	}
+
+	user, err = q.GetUserByID(ctx, userID)
+	if err != nil {
+		logger.Error(kind.name+": read user failed", "error", err, "user_id", userID)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("internal.update_failed", "failed to update password", r))
+		return user, false
 	}
 
 	if h.audit != nil {
@@ -353,7 +418,7 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 			OccurredAt:   time.Now().UTC(),
 			ActorType:    "user",
 			ActorID:      userID.String(),
-			Action:       "auth.password_reset_confirm",
+			Action:       kind.auditAction,
 			ResourceType: "user",
 			ResourceID:   userID.String(),
 			RequestID:    logging.RequestID(ctx),
@@ -362,18 +427,18 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 			Metadata:     map[string]any{},
 		}
 		if err := h.audit.WriteTx(ctx, tx, auditEv); err != nil {
-			logger.Error("auth.password_reset.confirm: audit write failed", "error", err)
+			logger.Error(kind.name+": audit write failed", "error", err)
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 				"auth.audit_failed", "failed to write audit event", r,
 			))
-			return
+			return user, false
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		logger.Error("auth.password_reset.confirm: commit failed", "error", err)
+		logger.Error(kind.name+": commit failed", "error", err)
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "failed to save password update", r))
-		return
+		return user, false
 	}
 
 	// PR2-03: clear Redis session tracking for the user (best-effort, non-fatal).
@@ -381,43 +446,40 @@ func (h *Handler) PasswordResetConfirm(w http.ResponseWriter, r *http.Request) {
 	// an optimistic cleanup — clients will be rejected on next DB check regardless.
 	if h.sessionStore != nil {
 		if sErr := h.sessionStore.ClearUserSessions(ctx, userID.String()); sErr != nil {
-			logger.Warn("auth.password_reset.confirm: clear redis sessions failed (DB revocation succeeded)",
+			logger.Warn(kind.name+": clear redis sessions failed (DB revocation succeeded)",
 				"error", sErr, "user_id", userID.String())
 		}
 	}
 
-	slog.Info("auth.password_reset.confirm: password reset successful; all sessions revoked",
+	slog.Info(kind.name+": password set; all sessions revoked",
 		"user_id", userID.String(),
 	)
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"user_id": userID.String(),
-		"message": "Password has been reset successfully. Please log in with your new password.",
-	})
+	return user, true
 }
 
-// refuseUnusableResetToken reads the token row and answers when the token
-// cannot be used: 404 auth.token_not_found when it is unknown, 410
-// auth.token_already_used or auth.token_expired. It writes nothing and
-// returns false when the token is still usable.
-func refuseUnusableResetToken(ctx context.Context, q *gen.Queries, tokenHash string, w http.ResponseWriter, r *http.Request) bool {
-	row, err := q.GetPasswordResetToken(ctx, tokenHash)
+// refuseUnusableToken reads the token row and answers when the token cannot
+// be used: 404 auth.token_not_found when it is unknown, 410
+// auth.token_already_used or auth.token_expired. When the token is still
+// usable it writes nothing and returns the row with refused=false.
+func refuseUnusableToken(ctx context.Context, kind passwordToken, q *gen.Queries, tokenHash string, w http.ResponseWriter, r *http.Request) (row gen.GetPasswordResetTokenRow, refused bool) {
+	row, err := kind.get(ctx, q, tokenHash)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("auth.token_not_found", "reset token not found or already expired", r))
-			return true
+			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("auth.token_not_found", kind.noun+" not found or already expired", r))
+			return row, true
 		}
-		logging.FromContext(ctx).Error("auth.password_reset.confirm: fetch token failed", "error", err)
+		logging.FromContext(ctx).Error(kind.name+": fetch token failed", "error", err)
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope("dependency.database_unavailable", "database error", r))
-		return true
+		return row, true
 	}
 	if row.UsedAt != nil {
-		httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_already_used", "this reset token has already been used", r))
-		return true
+		httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_already_used", "this "+kind.noun+" has already been used", r))
+		return row, true
 	}
 	if !time.Now().Before(row.ExpiresAt) {
-		httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_expired", "this reset token has expired; please request a new one", r))
-		return true
+		httputil.WriteJSON(w, http.StatusGone, httputil.ErrorEnvelope("auth.token_expired", "this "+kind.noun+" has expired; please request a new one", r))
+		return row, true
 	}
-	return false
+	return row, false
 }

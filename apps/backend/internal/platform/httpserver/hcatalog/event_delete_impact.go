@@ -7,6 +7,9 @@
 // order, or any issued ticket — cannot be deleted: its buyers hold valid
 // tickets. The only exit is the archive, which hides the event and leaves the
 // tickets alone. The dry run says so BEFORE anybody types a confirmation.
+// An event without sales whose buyers hold places or are paying right now is
+// not deleted either (event.has_open_orders): the payment would issue tickets
+// for an event that is gone.
 package hcatalog
 
 import (
@@ -21,8 +24,12 @@ import (
 )
 
 // eventDeleteBlockedPaidOrders is the `blocked` value of the dry run, and the
-// tail of the 409 code, when the event has sales.
-const eventDeleteBlockedPaidOrders = "has_paid_orders"
+// tail of the 409 code, when the event has sales. eventDeleteBlockedOpenOrders
+// is the same for an event without sales whose buyers are paying right now.
+const (
+	eventDeleteBlockedPaidOrders = "has_paid_orders"
+	eventDeleteBlockedOpenOrders = "has_open_orders"
+)
 
 // eventDeleteImpactResponse is the body of the dry run.
 type eventDeleteImpactResponse struct {
@@ -31,14 +38,46 @@ type eventDeleteImpactResponse struct {
 	Sessions   int64  `json:"sessions"`
 	PaidOrders int64  `json:"paid_orders"`
 	Tickets    int64  `json:"tickets"`
-	CanDelete  bool   `json:"can_delete"`
-	CanArchive bool   `json:"can_archive"`
-	Blocked    string `json:"blocked"`
+	// Purchases under way: live holds, orders waiting for a payment or a
+	// decision, payments that may still succeed.
+	LiveHolds    int64  `json:"live_holds"`
+	OpenOrders   int64  `json:"open_orders"`
+	OpenPayments int64  `json:"open_payments"`
+	CanDelete    bool   `json:"can_delete"`
+	CanArchive   bool   `json:"can_archive"`
+	Blocked      string `json:"blocked"`
 }
 
 // eventHasSales reports whether the impact forbids deleting the event.
 func eventHasSales(imp gen.EventDeleteImpactRow) bool {
 	return imp.PaidOrders > 0 || imp.Tickets > 0
+}
+
+// eventDeleteBlock says why the event cannot be deleted, "" when it can. Sales
+// come first: they never go away, a purchase under way ends by itself.
+func eventDeleteBlock(imp gen.EventDeleteImpactRow) string {
+	switch {
+	case eventHasSales(imp):
+		return eventDeleteBlockedPaidOrders
+	case imp.LiveHolds > 0 || imp.OpenOrders > 0 || imp.OpenPayments > 0:
+		return eventDeleteBlockedOpenOrders
+	}
+	return ""
+}
+
+// writeEventHasOpenOrders answers 409 event.has_open_orders with the counts.
+func writeEventHasOpenOrders(w http.ResponseWriter, r *http.Request, imp gen.EventDeleteImpactRow) {
+	httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
+		"event.has_open_orders",
+		"buyers are paying for this event right now: try again later or archive it instead",
+		r,
+		map[string]any{
+			"live_holds":    imp.LiveHolds,
+			"open_orders":   imp.OpenOrders,
+			"open_payments": imp.OpenPayments,
+			"sessions":      imp.Sessions,
+		},
+	))
 }
 
 // writeEventHasPaidOrders answers 409 event.has_paid_orders with the counts the
@@ -105,11 +144,14 @@ func (h *Handler) HandleEventDeleteImpact(w http.ResponseWriter, r *http.Request
 		Sessions:   imp.Sessions,
 		PaidOrders: imp.PaidOrders,
 		Tickets:    imp.Tickets,
-		CanDelete:  !eventHasSales(imp),
+
+		LiveHolds:    imp.LiveHolds,
+		OpenOrders:   imp.OpenOrders,
+		OpenPayments: imp.OpenPayments,
+
 		CanArchive: IsValidEventTransition(ev.Status, "archived"),
+		Blocked:    eventDeleteBlock(imp),
 	}
-	if !out.CanDelete {
-		out.Blocked = eventDeleteBlockedPaidOrders
-	}
+	out.CanDelete = out.Blocked == ""
 	httputil.WriteJSON(w, http.StatusOK, out)
 }

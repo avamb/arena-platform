@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // failureTicketScanned is the failure_code of a refund stopped because its
@@ -230,7 +231,7 @@ func (e *Engine) RecordScannedBlock(ctx context.Context, orgID, ticketID uuid.UU
 				payload, _ := json.Marshal(ScannedAlertPayload{OrgID: orgID.String(), TicketID: ticketID.String(), ActorLabel: label,
 					NoticeID: uuid.NewString()})
 				if _, err := tx.Exec(wctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-					VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeScannedAlertEmail, payload); err != nil {
+					VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeScannedAlertEmail, payload, worker.LetterMaxAttempts); err != nil {
 					return err
 				}
 			} else {
@@ -286,7 +287,7 @@ func PaymentScannedTx(ctx context.Context, tx pgx.Tx, paymentIntentID uuid.UUID)
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, `SELECT t.id FROM payment_intents pi
 		JOIN tickets t ON t.checkout_session_id = pi.checkout_session_id
-		WHERE pi.id = $1 AND NOT `+paidByAnotherSQL("pi")+` AND `+ticketScannedSQL+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
+		WHERE pi.id = $1 AND `+ticketScannedSQL+` AND NOT `+paidByAnotherSQL("pi")+scannedOrder+` LIMIT 1`, paymentIntentID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
@@ -303,35 +304,6 @@ func TicketScannedTx(ctx context.Context, tx pgx.Tx, ticketID uuid.UUID) (bool, 
 		return false, nil
 	}
 	return scanned, err
-}
-
-// usedTicketHoldPrefix starts the review-hold text of a ticket that was used
-// at the gate although its money went back.
-const usedTicketHoldPrefix = "the whole ticket money was returned"
-
-// UsedTicketHoldReason is the review-hold text of a used ticket; how says what
-// returned the money.
-func UsedTicketHoldReason(how string) string {
-	return usedTicketHoldPrefix + " (" + how + "), but this ticket was already used at the gate: it was not cancelled and keeps its place"
-}
-
-// HoldUsedTicketsTx puts the review hold on those of the tickets that are
-// active and were used at the gate, and returns them. The hold flags the
-// ticket for a person and never blocks the entrance. A ticket that is on hold
-// already keeps its older reason. The caller locked the ticket rows before:
-// this later statement then sees every scan that came first.
-func HoldUsedTicketsTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, reason string) ([]uuid.UUID, error) {
-	rows, err := tx.Query(ctx, `SELECT t.id FROM tickets t WHERE t.id = ANY($1::uuid[]) AND t.status = 'active' AND `+ticketScannedSQL+` ORDER BY t.id`, ids)
-	if err != nil {
-		return nil, err
-	}
-	used, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-	if err != nil || len(used) == 0 {
-		return nil, err
-	}
-	_, err = tx.Exec(ctx, `UPDATE tickets SET review_hold = true, review_hold_reason = $2, updated_at = now()
-		WHERE id = ANY($1::uuid[]) AND NOT review_hold`, used, reason)
-	return used, err
 }
 
 // TicketScannedIgnoringExceptions is TicketScannedTx on its own transaction.

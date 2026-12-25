@@ -680,21 +680,16 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 	// A refund of the ticket-cancel route names its ticket (fourth review,
 	// H-1), even when the route could not link it. A payment that did not
 	// complete the checkout bought none of its tickets.
+	// The hold is set even when this refund completes the return of the whole
+	// ticket money: settle cancels the tickets later, and an earlier refund may
+	// fail before it does.
 	if updated.Accepted() && updated.TicketID == nil && updated.ShopOrderID == nil && !updated.fromTicketCancel() &&
-		updated.Amount < pay.TicketAmount() && pay.CheckoutSessionID != nil && !pay.PaidByAnother {
-		attributed, err := ticketsLinkedTo(ctx, tx, updated.ID)
+		pay.CheckoutSessionID != nil {
+		reason, err := unattributedHoldReasonTx(ctx, tx, updated, pay)
 		if err != nil {
 			return Refund{}, err
 		}
-		if !attributed && updated.speaksForTheOrder(pay) {
-			// Nothing is left to attribute: settle cancels the tickets.
-			if attributed, err = completesTicketMoneyTx(ctx, tx, updated, pay); err != nil {
-				return Refund{}, err
-			}
-		}
-		if !attributed {
-			reason := "partial refund " + updated.ID.String() + " (" + strconv.FormatInt(updated.Amount, 10) + " " +
-				updated.Currency + ") — attribute it to specific tickets"
+		if reason != "" {
 			if _, err := tx.Exec(ctx, `UPDATE tickets SET review_hold = true, review_hold_reason = $2, updated_at = now()
 				WHERE checkout_session_id = $1 AND status = 'active' AND review_hold = false`,
 				*pay.CheckoutSessionID, reason); err != nil {
@@ -703,6 +698,29 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 		}
 	}
 	return updated, nil
+}
+
+// unattributedHoldReasonTx is the review-hold text the accepted order-level
+// refund r puts on the active tickets, "" when it puts none: another payment
+// pays for them, r was attributed already, or the whole ticket money is back
+// through r alone (settle cancels the tickets).
+func unattributedHoldReasonTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) (string, error) {
+	if other, err := PaidByAnotherPaymentTx(ctx, tx, pay.ID); err != nil || other {
+		return "", err
+	}
+	if r.Amount >= pay.TicketAmount() {
+		// Of several payments another one may still pay a part of the tickets.
+		money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+		if err != nil || !several || money.AllReturned || len(money.Unallocated) == 0 {
+			return "", err
+		}
+		return money.HoldReason(), nil
+	}
+	if attributed, err := ticketsLinkedTo(ctx, tx, r.ID); err != nil || attributed {
+		return "", err
+	}
+	return "partial refund " + r.ID.String() + " (" + strconv.FormatInt(r.Amount, 10) + " " +
+		r.Currency + ") — attribute it to specific tickets", nil
 }
 
 func ticketsLinkedTo(ctx context.Context, tx pgx.Tx, refundID uuid.UUID) (bool, error) {

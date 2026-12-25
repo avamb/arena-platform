@@ -6,9 +6,10 @@
 -- order_id = checkout session id), written before the provider is called.
 -- hosted_checkout_url stays NULL until the provider answers.
 INSERT INTO payment_intents (
-    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state
+    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state,
+    provider_config_id, provider_mode
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'created')
+VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,

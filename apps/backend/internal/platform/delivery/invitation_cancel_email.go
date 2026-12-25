@@ -36,7 +36,7 @@ import (
 const JobTypeInvitationCancelEmail = "invitation.cancel_email"
 
 // InvitationCancelEmailMaxAttempts is the retry budget of one such job.
-const InvitationCancelEmailMaxAttempts = 6
+const InvitationCancelEmailMaxAttempts = worker.LetterMaxAttempts
 
 // InvitationCancelPayload is the JSON payload of an invitation.cancel_email job.
 type InvitationCancelPayload struct {

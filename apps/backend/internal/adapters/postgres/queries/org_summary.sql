@@ -81,10 +81,11 @@ WHERE  t.session_id = ANY($1::uuid[])
 -- name: ListAccountingTickets :many
 -- One row per ticket of the given sessions, test orders left out, keyset by
 -- system_ticket_id. The price is what the buyer paid for THAT unit
--- (order_items.total). The refund is the ticket's succeeded refund: its own
--- amount (tickets.refund_price, else the refund row naming the ticket), its
--- settlement and a reference (the provider's id; for an external refund, the
--- reason the selling site gave).
+-- (order_items.total). The refund amount is the sum of the ticket's succeeded
+-- refunds of both settlements, the money the summary counts as refunded;
+-- tickets.refund_price answers only for a ticket without a refund row. The
+-- settlement and the reference (the provider's id; for an external refund, the
+-- reason the selling site gave) are those of the latest one.
 SELECT t.system_ticket_id, t.status AS ticket_status, t.issued_at,
        s.start_at AS session_start, v.timezone AS venue_timezone, e.name AS event_name,
        o.system_id AS order_number, o.buyer_name, o.buyer_email, o.buyer_phone,
@@ -92,7 +93,7 @@ SELECT t.system_ticket_id, t.status AS ticket_status, t.issued_at,
        tt.name AS tier_name,
        oi.total AS item_total,
        (t.complimentary_issuance_id IS NOT NULL OR o.source = 'complimentary') AS complimentary,
-       COALESCE(t.refund_price, rf.ticket_amount) AS refund_amount,
+       CASE WHEN rs.refunds = 0 THEN t.refund_price ELSE rs.returned END AS refund_amount,
        rf.settlement AS refund_settlement,
        rf.ref AS refund_ref
 FROM      tickets t
@@ -108,8 +109,15 @@ LEFT JOIN LATERAL (
     LIMIT  1
 ) oi ON true
 LEFT JOIN LATERAL (
+    SELECT count(*) AS refunds,
+           (sum(r.amount) FILTER (WHERE r.state = 'succeeded'))::bigint AS returned
+    FROM   refunds r
+    WHERE  (r.ticket_id = t.id OR (r.id = t.refund_id AND r.cancelled_ticket_id = t.id))
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+) rs ON true
+LEFT JOIN LATERAL (
     SELECT r.settlement,
-           CASE WHEN r.ticket_id = t.id THEN r.amount END AS ticket_amount,
            COALESCE(NULLIF(r.provider_refund_id, ''),
                     CASE WHEN r.settlement = 'external' THEN NULLIF(r.reason, '') END) AS ref
     FROM   refunds r

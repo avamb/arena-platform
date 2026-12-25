@@ -1607,6 +1607,9 @@ other = "✅ Thank you! We sent the application. We will examine it and write to
 ["bot.onb.approved"]
 other = "🎉 Your application is approved! The organization <b>{{.Org}}</b> is ready. You do all work for your events here in the bot. Press the button to open the menu. The e-mail with a password link is for the web console only. You will need it after some time, and you can ignore it at this time.\n\n📲 The scanner app checks tickets at the door. Use the “📲 Ticket scanner” button below. You also find it in the menu: “🚪 Entrance to the event”. When you make an event, give the time when the doors open. Then guests come earlier and there is no queue at the scanner."
 
+["bot.onb.decision_by_email"]
+other = "We made a decision on your application. We sent it to your e-mail."
+
 ["bot.onb.rejected"]
 other = "Unfortunately we cannot open an organization for this application. If you think this is an error, write to us by e-mail."
 
@@ -1707,6 +1710,12 @@ other = "Doors open: <b>{{.Now}}</b>. The session starts at {{.Start}}.\n\nIf yo
 
 ["bot.ses.doors_clear_btn"]
 other = "Do not show a doors time"
+
+["bot.ses.no_zone"]
+other = "I could not read the time zone of the venue. Without it I cannot set a time for this date. We did not change anything. Press «Refresh»."
+
+["bot.ses.no_zone_btn"]
+other = "🔄 Refresh"
 
 ["bot.ses.sale_times_saved"]
 other = "Saved. We send nothing to the buyers."
@@ -2292,6 +2301,9 @@ other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid order(s) and {{.Tickets}} ticket(s) sold, and the buyers hold valid tickets. The event stays in the archive."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>You cannot delete «{{.Name}}» now.</b>\n\nNo tickets are sold, but a buyer holds places or pays now, or an order waits for your decision. Look at the orders and try again later."
+
 ["bot.evs.delete_word"]
 other = "DELETE"
 
@@ -2451,6 +2463,33 @@ other = "more than one e-mail on a line (one guest for each line)"
 ["bot.inv.rcpt_too_many"]
 other = "That message has {{.Sent}} guests, but you must add only {{.Left}} more. Send the missing guests only, or press «Back» to change the quantity."
 
+["bot.inv.started"]
+other = "⚠ <b>The sending of these invitations is not complete</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPress «Try again»: I issue only the missing invitations, and no guest gets a second ticket. You cannot change the guests or the category. You can start new invitations when this sending is complete or when you press «Finish»."
+
+["bot.inv.started_other_org"]
+other = "⚠ <b>The sending of invitations in a different organization is not complete</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nOpen that organization and select «Free tickets» to continue. You can start new invitations when that sending is complete or when you press «Finish»."
+
+["bot.inv.partial_unknown"]
+other = "Unknown, try again. The server did not answer, so these guests may already have a ticket:\n{{.List}}"
+
+["bot.inv.not_saved"]
+other = "I could not save the operation, so I sent nothing. Press «Try again»."
+
+["bot.inv.why_not_saved"]
+other = "I could not save the operation, so I did not send the next request. Press «Try again»."
+
+["bot.inv.finish_btn"]
+other = "✖ Finish"
+
+["bot.inv.finish_ask"]
+other = "⚠ <b>Finish and do not send the missing invitations?</b>\n\nSome guests may already have a ticket. Look at «Issued invitations» first. If you finish and then invite the same guests again, they can get a second ticket."
+
+["bot.inv.finish_yes_btn"]
+other = "✖ Yes, finish"
+
+["bot.inv.finished"]
+other = "The sending is finished. I send no more invitations for it. The tickets that are already issued stay valid."
+
 ["bot.inv.confirm"]
 other = "🎟 <b>Send the invitations?</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\nTickets: {{.N}}\n\n{{.List}}\n\nThese are valid tickets with a barcode. They take {{.N}} seats from the category. Each guest gets an e-mail with the ticket. After this you can annul each one."
 
@@ -2543,6 +2582,9 @@ other = "🪑 Select seats"
 
 ["bot.inv.seated_failed"]
 other = "I cannot open the seat map at this time. Press «Back» and try again in a minute, or open the web event center."
+
+["bot.inv.why_partner"]
+other = "the tickets of this session are now sold by a partner."
 
 ["bot.inv.why_cancelled"]
 other = "the date is canceled."
@@ -3238,6 +3280,9 @@ other = "✔ Save the price"
 
 ["bot.cat.price_saved"]
 other = "✔ Price saved: {{.Price}} for new orders."
+
+["bot.cat.price_stale"]
+other = "The price schedule of this category changed while you looked, so we did not save the new price. Here is the category as it is now."
 
 ["bot.cat.price_saved_window"]
 other = "✔ Price saved: {{.Price}} for new orders (this changed the active scheduled price)."
@@ -8511,6 +8556,9 @@ other = "Could not confirm the change. Check the current mark before trying agai
 
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."
+
+["bot.mn.invite_run_btn"]
+other = "⚠ Continue the invitations"
 
 ["bot.mn.ads_btn"]
 other = "📊 Ads and sales"

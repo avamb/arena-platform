@@ -25,7 +25,7 @@ const noticeStayCancelled = "tickets_stay_cancelled"
 
 // reasonLostEvent is the reason in the order event of a cancelled ticket and
 // in the audit row of an issuance that was given up.
-const reasonLostEvent = "lost_dispute"
+const reasonLostEvent = refunds.TicketLostReason
 
 // StayCancelled are the tickets an order lacks because of a loss that is
 // corrected. They must be issued by hand.

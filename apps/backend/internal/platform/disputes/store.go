@@ -212,12 +212,14 @@ type Package struct {
 	Fields          map[string]string
 	Gaps            []string
 	ProviderFileIDs map[string]string
-	EmailDraft      *EmailDraft
-	TotalBytes      int
-	TotalPages      int
-	BuiltBy         *uuid.UUID
-	BuiltAt         time.Time
-	Files           []FileInfo
+	// ProviderFilesAccount says which key uploaded them (filesAccount).
+	ProviderFilesAccount string
+	EmailDraft           *EmailDraft
+	TotalBytes           int
+	TotalPages           int
+	BuiltBy              *uuid.UUID
+	BuiltAt              time.Time
+	Files                []FileInfo
 }
 
 // FileInfo describes a stored file.
@@ -247,11 +249,11 @@ func latestPackage(ctx context.Context, q querier, orgID, disputeID uuid.UUID) (
 	var p Package
 	var fields, gaps, fileIDs []byte
 	var draft []byte
-	err := q.QueryRow(ctx, `SELECT id, version, locale, fields, gaps, provider_file_ids, email_draft,
+	err := q.QueryRow(ctx, `SELECT id, version, locale, fields, gaps, provider_file_ids, COALESCE(provider_files_account, ''), email_draft,
 			total_bytes, total_pages, built_by, built_at
 		FROM payment_dispute_packages WHERE dispute_id = $1 AND org_id = $2
 		ORDER BY version DESC LIMIT 1`, disputeID, orgID).
-		Scan(&p.ID, &p.Version, &p.Locale, &fields, &gaps, &fileIDs, &draft, &p.TotalBytes, &p.TotalPages, &p.BuiltBy, &p.BuiltAt)
+		Scan(&p.ID, &p.Version, &p.Locale, &fields, &gaps, &fileIDs, &p.ProviderFilesAccount, &draft, &p.TotalBytes, &p.TotalPages, &p.BuiltBy, &p.BuiltAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

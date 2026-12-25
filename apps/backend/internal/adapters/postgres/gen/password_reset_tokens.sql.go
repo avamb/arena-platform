@@ -69,3 +69,16 @@ func (q *Queries) ConsumePasswordResetToken(ctx context.Context, token string) (
 	err := row.Scan(&userID)
 	return userID, err
 }
+
+const invalidateUserPasswordResetTokens = `-- name: InvalidateUserPasswordResetTokens :exec
+UPDATE password_reset_tokens
+SET used_at = now()
+WHERE user_id = $1 AND used_at IS NULL
+`
+
+// InvalidateUserPasswordResetTokens closes every password-reset token of the
+// user that is still unused.
+func (q *Queries) InvalidateUserPasswordResetTokens(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, invalidateUserPasswordResetTokens, userID)
+	return err
+}

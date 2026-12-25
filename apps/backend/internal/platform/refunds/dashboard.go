@@ -62,10 +62,14 @@ type DashboardRefund struct {
 
 // failure_code of a dashboard refund row: why an operator is alerted.
 const (
-	DashboardPartial      = "dashboard_partial"
-	DashboardCapped       = "dashboard_capped"
-	DashboardOverPayment  = "dashboard_over_payment"
-	DashboardLegacyParked = "dashboard_with_parked_legacy_refund"
+	DashboardPartial = "dashboard_partial"
+	DashboardCapped  = "dashboard_capped"
+	// DashboardGoodsReturned: nothing is left of the payment of a cart with
+	// goods, but no refund names the goods; their order stays open and
+	// shop.refundHold keeps them on the shelf.
+	DashboardGoodsReturned = "dashboard_goods_returned"
+	DashboardOverPayment   = "dashboard_over_payment"
+	DashboardLegacyParked  = "dashboard_with_parked_legacy_refund"
 )
 
 // legacyParkedSQL selects refunds parked by migration 0138 before the refund
@@ -244,16 +248,23 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 		return out, nil
 	}
 	err = e.inTx(ctx, func(tx pgx.Tx) error {
-		pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)
-			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef))
+		var payID uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT pi.id FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`
+			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)).Scan(&payID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // not a payment of this organization
 		}
 		if err != nil {
 			return err
 		}
-		if err := LockPayment(ctx, tx, pay.ID); err != nil {
+		if err := LockPaymentGroupTx(ctx, tx, payID); err != nil {
+			return err
+		}
+		// Read under the lock: a refund of another payment of the checkout may
+		// have changed which one pays for the tickets.
+		pay, err := getPayment(ctx, tx, payID)
+		if err != nil {
 			return err
 		}
 		out.Found, out.Payment = true, pay
@@ -422,12 +433,27 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			}
 			out.Full = total >= pay.TicketAmount()
 		}
+		// goodsOpen: the ticket money is back, and with it money of goods that
+		// no refund names; the shop order did not follow.
+		goodsOpen := false
+		if !pay.PaidByAnother && pay.CheckoutSessionID != nil && shopOrderID == nil {
+			money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			all := money.AllReturned && money.ByUnnamed
+			goodsOpen = shared && all && !out.Full
+			// Of several payments another one may still pay a part of the tickets.
+			out.Full = all || (out.Full && !several)
+		}
 		code := ""
 		switch {
 		case len(legacy) > 0:
 			code = DashboardLegacyParked
 		case out.Capped:
 			code = DashboardCapped
+		case goodsOpen:
+			code = DashboardGoodsReturned
 		case !out.Full && shopOrderID == nil && !pay.PaidByAnother:
 			code = DashboardPartial
 		}
@@ -496,9 +522,9 @@ func (e *Engine) projectPaymentTx(ctx context.Context, tx pgx.Tx, pay Payment) e
 func (e *Engine) knownPayment(ctx context.Context, orgID uuid.UUID, provider, chargeRef string) (bool, error) {
 	var known bool
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3))`,
-			orgID, provider, chargeRef).Scan(&known)
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`)`,
+			orgID, provider, chargeRef, configArg(ctx)).Scan(&known)
 	})
 	return known, err
 }
@@ -525,16 +551,16 @@ func (e *Engine) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, 
 		total int
 	)
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_intents
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
-			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`,
-			orgID, provider, missingChargeRefWindow).Scan(&total); err != nil {
+			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`+spokenForSQL("$4"),
+			orgID, provider, missingChargeRefWindow, configArg(ctx)).Scan(&total); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents
+		rows, err := tx.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
-			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval
-			ORDER BY created_at DESC LIMIT `+strconv.Itoa(missingChargeRefPerEvent), orgID, provider, missingChargeRefWindow)
+			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`+spokenForSQL("$4")+`
+			ORDER BY created_at DESC LIMIT `+strconv.Itoa(missingChargeRefPerEvent), orgID, provider, missingChargeRefWindow, configArg(ctx))
 		if err != nil {
 			return err
 		}

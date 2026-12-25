@@ -8,9 +8,12 @@
 //   - Allow() returns true when the request is permitted, false when the
 //     key has exceeded MaxAttempts within the window.
 //   - The limiter is safe for concurrent use.
-//   - Entry cleanup: expired entries are pruned inside Allow() to prevent
-//     unbounded memory growth. An explicit Purge() is also available for
-//     testing.
+//   - Memory is bounded in both directions. A key keeps at most
+//     MaxAttempts+1 timestamps, all a decision ever needs. Keys are held in
+//     the order of their last recorded attempt, so every Allow and Take drops
+//     the expired ones from the front without a full sweep (each key is
+//     dropped once: O(1) amortised), and MaxKeys caps the keys kept at once.
+//   - An explicit Purge() is available for testing.
 //
 // For production deployments this limiter should be replaced (or augmented)
 // by a Redis-backed implementation so limits are enforced across multiple
@@ -19,6 +22,7 @@
 package ratelimit
 
 import (
+	"container/list"
 	"sync"
 	"time"
 )
@@ -32,7 +36,8 @@ type Limiter interface {
 	Allow(key string) bool
 
 	// Count returns the number of attempts recorded for key within the
-	// current window. Used by tests to verify the counter increments.
+	// current window, at most MaxAttempts+1 (older ones are not kept). Used
+	// by tests to verify the counter increments.
 	Count(key string) int
 
 	// Reset clears all recorded attempts for key. Used by tests and after
@@ -42,12 +47,27 @@ type Limiter interface {
 
 // SlidingWindow is a thread-safe, in-memory sliding window rate limiter.
 type SlidingWindow struct {
-	mu          sync.Mutex
-	windows     map[string][]time.Time
+	mu      sync.Mutex
+	windows map[string]*list.Element // of *entry
+	// order holds the entries by last recorded attempt, oldest at the front.
+	// Release may leave an entry behind its place; it is then dropped a little
+	// later (never earlier) than it expires.
+	order       *list.List
 	maxAttempts int
+	maxKeys     int
 	window      time.Duration
 	nowFn       func() time.Time // injectable for deterministic tests
 }
+
+// entry is the window of one key; hits is never empty, oldest first.
+type entry struct {
+	key  string
+	hits []time.Time
+}
+
+// DefaultMaxKeys is the number of keys a limiter keeps when Config.MaxKeys is
+// not set.
+const DefaultMaxKeys = 200_000
 
 // Config configures a SlidingWindow limiter.
 type Config struct {
@@ -57,6 +77,11 @@ type Config struct {
 
 	// Window is the duration of the sliding window.
 	Window time.Duration
+
+	// MaxKeys caps the number of keys kept at once. When a new key does not
+	// fit, the key with the oldest last attempt is forgotten; the new one is
+	// never refused for lack of room. Zero or less means DefaultMaxKeys.
+	MaxKeys int
 
 	// Now is an optional clock function for deterministic tests. Defaults
 	// to time.Now when nil.
@@ -80,77 +105,132 @@ func New(cfg Config) *SlidingWindow {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	maxKeys := cfg.MaxKeys
+	if maxKeys <= 0 {
+		maxKeys = DefaultMaxKeys
+	}
 	return &SlidingWindow{
-		windows:     make(map[string][]time.Time),
+		windows:     make(map[string]*list.Element),
+		order:       list.New(),
 		maxAttempts: cfg.MaxAttempts,
+		maxKeys:     maxKeys,
 		window:      cfg.Window,
 		nowFn:       nowFn,
 	}
 }
 
-// Allow reports whether the key is within the allowed rate and records the
-// current attempt. It returns false (and still records) when the limit is
-// exceeded so that the counter correctly tracks all attempts.
-func (sw *SlidingWindow) Allow(key string) bool {
-	sw.mu.Lock()
-	defer sw.mu.Unlock()
+// dropLocked forgets one key.
+func (sw *SlidingWindow) dropLocked(el *list.Element) {
+	delete(sw.windows, el.Value.(*entry).key)
+	sw.order.Remove(el)
+}
 
-	now := sw.nowFn()
-	cutoff := now.Add(-sw.window)
+// dropExpiredLocked forgets the keys at the front of the order whose last
+// attempt is outside the window.
+func (sw *SlidingWindow) dropExpiredLocked(cutoff time.Time) {
+	for el := sw.order.Front(); el != nil; el = sw.order.Front() {
+		hits := el.Value.(*entry).hits
+		if hits[len(hits)-1].After(cutoff) {
+			return
+		}
+		sw.dropLocked(el)
+	}
+}
 
-	// Prune expired entries.
-	hits := sw.windows[key]
+// liveHits filters hits in place down to those after cutoff.
+func liveHits(hits []time.Time, cutoff time.Time) []time.Time {
 	valid := hits[:0]
 	for _, t := range hits {
 		if t.After(cutoff) {
 			valid = append(valid, t)
 		}
 	}
+	return valid
+}
 
-	// Record this attempt.
-	valid = append(valid, now)
-	sw.windows[key] = valid
+// recordLocked adds an attempt to key and returns how many are in its window
+// (at most maxAttempts+1). el is the element of key, nil for a new key.
+func (sw *SlidingWindow) recordLocked(el *list.Element, key string, now time.Time) int {
+	if el == nil {
+		for len(sw.windows) >= sw.maxKeys {
+			sw.dropLocked(sw.order.Front())
+		}
+		sw.windows[key] = sw.order.PushBack(&entry{key: key, hits: []time.Time{now}})
+		return 1
+	}
+	e := el.Value.(*entry)
+	if extra := len(e.hits) - sw.maxAttempts; extra > 0 {
+		// Only the newest maxAttempts+1 can matter, this attempt included.
+		e.hits = e.hits[:copy(e.hits, e.hits[extra:])]
+	}
+	e.hits = append(e.hits, now)
+	sw.order.MoveToBack(el)
+	return len(e.hits)
+}
 
+// beginLocked drops the expired keys and returns the element of key with only
+// its live attempts, nil when it has none.
+func (sw *SlidingWindow) beginLocked(key string, now time.Time) *list.Element {
+	cutoff := now.Add(-sw.window)
+	sw.dropExpiredLocked(cutoff)
+	el := sw.windows[key]
+	if el == nil {
+		return nil
+	}
+	e := el.Value.(*entry)
+	live := liveHits(e.hits, cutoff)
+	if len(live) == 0 {
+		sw.dropLocked(el)
+		return nil
+	}
+	e.hits = live
+	return el
+}
+
+// Allow reports whether the key is within the allowed rate and records the
+// current attempt. It returns false (and still records) when the limit is
+// exceeded, so a key that keeps asking stays refused.
+func (sw *SlidingWindow) Allow(key string) bool {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+
+	now := sw.nowFn()
 	// Allow if count (including this attempt) does not exceed the limit.
-	return len(valid) <= sw.maxAttempts
+	return sw.recordLocked(sw.beginLocked(key, now), key, now) <= sw.maxAttempts
 }
 
 // Take records an attempt only when the key is still under the limit and
 // reports whether it did. Unlike Allow, a refused attempt is NOT recorded:
 // Take counts a quota of things done (a paid model call), not guesses, so a
 // caller that keeps asking after the limit does not push its own window
-// further out and the slice cannot grow past MaxAttempts.
+// further out.
 func (sw *SlidingWindow) Take(key string) bool {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 
 	now := sw.nowFn()
-	cutoff := now.Add(-sw.window)
-	hits := sw.windows[key]
-	valid := hits[:0]
-	for _, t := range hits {
-		if t.After(cutoff) {
-			valid = append(valid, t)
-		}
-	}
-	if len(valid) >= sw.maxAttempts {
-		sw.windows[key] = valid
+	el := sw.beginLocked(key, now)
+	if el != nil && len(el.Value.(*entry).hits) >= sw.maxAttempts {
 		return false
 	}
-	sw.windows[key] = append(valid, now)
+	sw.recordLocked(el, key, now)
 	return true
 }
 
 // Count returns the number of attempts within the current sliding window for
-// the given key. Does not modify state.
+// the given key, at most MaxAttempts+1. Does not modify state.
 func (sw *SlidingWindow) Count(key string) int {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 
 	now := sw.nowFn()
 	cutoff := now.Add(-sw.window)
+	el := sw.windows[key]
+	if el == nil {
+		return 0
+	}
 	count := 0
-	for _, t := range sw.windows[key] {
+	for _, t := range el.Value.(*entry).hits {
 		if t.After(cutoff) {
 			count++
 		}
@@ -166,19 +246,17 @@ func (sw *SlidingWindow) Release(key string) {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 
-	cutoff := sw.nowFn().Add(-sw.window)
-	hits := sw.windows[key]
-	valid := hits[:0]
-	for _, t := range hits {
-		if t.After(cutoff) {
-			valid = append(valid, t)
-		}
-	}
-	if len(valid) == 0 {
-		delete(sw.windows, key)
+	el := sw.windows[key]
+	if el == nil {
 		return
 	}
-	sw.windows[key] = valid[:len(valid)-1]
+	e := el.Value.(*entry)
+	live := liveHits(e.hits, sw.nowFn().Add(-sw.window))
+	if len(live) <= 1 {
+		sw.dropLocked(el)
+		return
+	}
+	e.hits = live[:len(live)-1]
 }
 
 // Reset removes all recorded attempts for the given key. Call this after a
@@ -186,7 +264,9 @@ func (sw *SlidingWindow) Release(key string) {
 func (sw *SlidingWindow) Reset(key string) {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
-	delete(sw.windows, key)
+	if el := sw.windows[key]; el != nil {
+		sw.dropLocked(el)
+	}
 }
 
 // Purge removes all entries from all keys. Useful in tests that need a clean
@@ -194,28 +274,24 @@ func (sw *SlidingWindow) Reset(key string) {
 func (sw *SlidingWindow) Purge() {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
-	sw.windows = make(map[string][]time.Time)
+	sw.windows = make(map[string]*list.Element)
+	sw.order.Init()
 }
 
 // Prune deletes every key that has no hit left inside the window. Allow and
-// Take prune only the key they are called for, so a limiter that sees many
-// one-off keys (one per client address) must call Prune now and then or its
-// map only grows.
+// Take already drop expired keys as they go, so a caller needs Prune only to
+// free the memory of a limiter that is no longer asked.
 func (sw *SlidingWindow) Prune() {
 	sw.mu.Lock()
 	defer sw.mu.Unlock()
 
 	cutoff := sw.nowFn().Add(-sw.window)
-	for key, hits := range sw.windows {
-		live := false
-		for _, t := range hits {
-			if t.After(cutoff) {
-				live = true
-				break
-			}
+	for el := sw.order.Front(); el != nil; {
+		next := el.Next()
+		hits := el.Value.(*entry).hits
+		if !hits[len(hits)-1].After(cutoff) {
+			sw.dropLocked(el)
 		}
-		if !live {
-			delete(sw.windows, key)
-		}
+		el = next
 	}
 }

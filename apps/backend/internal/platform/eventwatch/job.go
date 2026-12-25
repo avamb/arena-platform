@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the self-scheduling worker job that runs the watcher.
@@ -43,32 +45,13 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler { return &PGScheduler{pool:
 
 // ScheduleNext inserts the next events.change_watch job.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)`, JobType, at); err != nil {
-		return fmt.Errorf("eventwatch: schedule next run: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // ScheduleInitialJob seeds the queue once at worker start: a pending or
 // claimed run means the chain is alive and nothing is added.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	var cnt int64
-	if err := pool.QueryRow(ctx, `
-		SELECT count(*) FROM worker_jobs
-		 WHERE job_type = $1 AND status IN ('pending', 'claimed')`, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("eventwatch: check initial job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())`, JobType); err != nil {
-		return fmt.Errorf("eventwatch: enqueue initial job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }
 
 // Options configures a Watcher.
@@ -112,22 +95,22 @@ func NewWatcher(o Options) *Watcher {
 	}
 }
 
-// NewHandler is the worker handler of events.change_watch. It always
-// schedules the next run, even after a failed one, so a broken pass can never
-// end the chain; the failure is logged and the job still succeeds.
+// NewHandler is the worker handler of events.change_watch. It
+// schedules the next run before its work, so a broken pass can never end the
+// chain; the failure is logged and the job still succeeds.
 func NewHandler(o Options) func(ctx context.Context, payload []byte) error {
 	w := NewWatcher(o)
 	return func(ctx context.Context, _ []byte) error {
+		if w.scheduler != nil {
+			if serr := w.scheduler.ScheduleNext(ctx, time.Now().Add(w.interval)); serr != nil {
+				return serr
+			}
+		}
 		announced, err := w.RunOnce(ctx, time.Now().UTC())
 		if err != nil {
 			w.logger.Warn("event change watch failed", "error", err.Error())
 		} else if announced > 0 {
 			w.logger.Info("event change watch announced", "messages", announced)
-		}
-		if w.scheduler != nil {
-			if serr := w.scheduler.ScheduleNext(ctx, time.Now().Add(w.interval)); serr != nil {
-				return serr
-			}
 		}
 		return nil
 	}

@@ -353,6 +353,7 @@ UPDATE tickets
 SET    status     = 'revoked',
        updated_at = now()
 WHERE  complimentary_issuance_id = $1
+  AND  status = 'active'
 RETURNING id, complimentary_issuance_id, session_id, tier_id, holder_email,
           status, issued_at, created_at, updated_at, seat_key, system_ticket_id, holder_name`
 	rows, err := q.db.Query(ctx, sql, complimentaryIssuanceID)
@@ -370,4 +371,33 @@ RETURNING id, complimentary_issuance_id, session_id, tier_id, holder_email,
 		result = append(result, r)
 	}
 	return result, rows.Err()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LockComplimentaryIssuance / LockComplimentaryTickets
+// ─────────────────────────────────────────────────────────────────────────────
+
+// LockComplimentaryIssuance reads one issuance FOR UPDATE, so parallel
+// revocations of it run one after another. The caller locks the session first.
+// Returns pgx.ErrNoRows when not found.
+func (q *Queries) LockComplimentaryIssuance(ctx context.Context, id uuid.UUID) (ComplimentaryIssuanceRow, error) {
+	const sql = `
+SELECT id, org_id, session_id, tier_id, qty, recipients, batch_id, status, issued_by, notes,
+       created_at, updated_at
+FROM   complimentary_issuances
+WHERE  id = $1
+FOR UPDATE`
+	return scanComplimentaryIssuanceRow(q.db.QueryRow(ctx, sql, id))
+}
+
+// LockComplimentaryTickets locks the tickets of an issuance in id order, so
+// neither a scan nor a cancellation changes them until the caller commits.
+func (q *Queries) LockComplimentaryTickets(ctx context.Context, complimentaryIssuanceID uuid.UUID) error {
+	const sql = `
+SELECT id FROM tickets
+WHERE  complimentary_issuance_id = $1
+ORDER  BY id
+FOR UPDATE`
+	_, err := q.db.Exec(ctx, sql, complimentaryIssuanceID)
+	return err
 }

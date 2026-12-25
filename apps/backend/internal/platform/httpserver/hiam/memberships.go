@@ -33,6 +33,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/accountclaim"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
 
@@ -87,6 +88,11 @@ type revokeMembershipRequest struct {
 // HandleGrantMembership serves POST /v1/organizations/{org_id}/members.
 // Requires JWT + "membership.grant" permission (enforced by middleware in mountV1Routes).
 // handleGrantMembership is the legacy name for this operation.
+//
+// An account whose e-mail address was never confirmed is refused with 409
+// membership.email_not_confirmed, unless it already holds an active
+// membership in this organization. The decision and the insert share one
+// transaction with the user row locked.
 func (h *Handler) HandleGrantMembership(w http.ResponseWriter, r *http.Request) {
 	if h.membershipQueries == nil || h.pool == nil {
 		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
@@ -158,7 +164,37 @@ func (h *Handler) HandleGrantMembership(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	m, err := h.membershipQueries.InsertMembership(ctx, userID, orgID, req.Role)
+	insertFailed := func(err error) {
+		h.logger.Error("membership: insert failed", slog.String("error", err.Error()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"membership.insert_failed", "failed to grant membership", r,
+		))
+	}
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"dependency.database_unavailable", "database is not available", r,
+		))
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	// This route sends no letter, so it cannot reach a person whose address
+	// was never confirmed: such an account is refused (accountclaim).
+	if err := accountclaim.RequireConfirmed(ctx, tx, userID, orgID); err != nil {
+		if errors.Is(err, accountclaim.ErrNotConfirmed) {
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+				"membership.email_not_confirmed",
+				"this person has not confirmed the e-mail address yet; invite the person by e-mail instead",
+				r,
+			))
+			return
+		}
+		insertFailed(err)
+		return
+	}
+
+	m, err := gen.New(tx).InsertMembership(ctx, userID, orgID, req.Role)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {
@@ -179,10 +215,11 @@ func (h *Handler) HandleGrantMembership(w http.ResponseWriter, r *http.Request) 
 				return
 			}
 		}
-		h.logger.Error("membership: insert failed", slog.String("error", err.Error()))
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"membership.insert_failed", "failed to grant membership", r,
-		))
+		insertFailed(err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		insertFailed(err)
 		return
 	}
 

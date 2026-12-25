@@ -185,3 +185,16 @@ func TestMinPasswordLengthIsAtLeast8(t *testing.T) {
 		t.Errorf("MinPasswordLength = %d; spec requires ≥ 8", users.MinPasswordLength)
 	}
 }
+
+func TestNormalizeEmail_LengthBound(t *testing.T) {
+	const domain = "@example.com"
+	longest := strings.Repeat("a", users.MaxEmailLength-len(domain)) + domain
+	if got, err := users.NormalizeEmail("  " + longest + " "); err != nil || got != longest {
+		t.Fatalf("254 bytes: %d bytes, %v", len(got), err)
+	}
+	for _, raw := range []string{"a" + longest, strings.Repeat("a", 60_000)} {
+		if got, err := users.NormalizeEmail(raw); !errors.Is(err, users.ErrEmailTooLong) || got != "" {
+			t.Errorf("%d bytes: %d bytes back, err %v; want ErrEmailTooLong", len(raw), len(got), err)
+		}
+	}
+}

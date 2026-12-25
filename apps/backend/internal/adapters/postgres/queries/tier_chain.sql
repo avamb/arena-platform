@@ -27,8 +27,8 @@ WHERE  t.session_id = $1
 -- name: ListDueTierHandOvers :many
 -- The work of one sweep, two kinds of link:
 --   * the source's sale window has closed (or the link already handed over
---     once) and the source still owns a free GA place nothing references
---     through a live-or-converted hold: its places move on;
+--     once) and the source still owns a free GA place no live reservation
+--     is linked to: its places move on;
 --   * a quantity step (sell_limit, migration 0114) that is open, has not
 --     handed over yet and has no free place left: everything it may sell is
 --     sold or held, so the next category opens now.
@@ -47,7 +47,9 @@ WHERE (
                  AND  ss.tier_id    = t.id
                  AND  ss.kind       = 'ga_unit'
                  AND  ss.status     = 'available'
-                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id))
+                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired')))
       )
    OR (
          c.sell_limit IS NOT NULL AND c.handed_over_at IS NULL AND t.is_open
@@ -60,7 +62,9 @@ WHERE (
                  AND  ss.tier_id    = t.id
                  AND  ss.kind       = 'ga_unit'
                  AND  ss.status     = 'available'
-                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id))
+                 AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired')))
       )
 ORDER  BY t.sale_window_end NULLS LAST, t.sort_order
 LIMIT  $1;
@@ -70,8 +74,9 @@ LIMIT  $1;
 -- under the target's prefix, numbering after start_index. The rows are kept
 -- (not deleted and re-minted): order_items of an expired order may still
 -- point at a free place, and DeleteAvailableGAUnitsForTier would have to
--- leave such a place behind for good. A place referenced by reservation_seats
--- (a live cart or a converted hold) never moves.
+-- leave such a place behind for good. A place linked to a live reservation
+-- never moves; the link of a finished one (converted, cancelled, expired)
+-- does not hold back a place that is free again.
 -- The caller holds the sessions row lock (the first statement of every hold
 -- mutation), so no hold can take one of these places concurrently.
 WITH free AS (
@@ -81,7 +86,9 @@ WITH free AS (
       AND  ss.tier_id    = $2
       AND  ss.kind       = 'ga_unit'
       AND  ss.status     = 'available'
-      AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id)
+      AND  NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired'))
     ORDER  BY ss.seat_key DESC
     LIMIT  $7
     FOR UPDATE
@@ -121,7 +128,9 @@ UPDATE ticket_tier_chain SET sell_limit = $2, updated_at = now() WHERE tier_id =
 -- A category's GA places: all it owns, and the free ones a move may take.
 SELECT count(*) AS owned,
        count(*) FILTER (WHERE ss.status = 'available'
-                          AND NOT EXISTS (SELECT 1 FROM reservation_seats rs WHERE rs.session_seat_id = ss.id)) AS free
+                          AND NOT EXISTS (SELECT 1 FROM reservation_seats rs JOIN reservations r ON r.id = rs.reservation_id
+                                    WHERE rs.session_seat_id = ss.id
+                                      AND r.state NOT IN ('converted', 'cancelled', 'expired'))) AS free
 FROM   session_seats ss
 WHERE  ss.session_id = $1 AND ss.tier_id = $2 AND ss.kind = 'ga_unit';
 

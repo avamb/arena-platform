@@ -549,6 +549,11 @@
    * so it can apply the WCAG-AA error-red conflict highlight overlay.
    */
   let conflictKeys = $state<ReadonlySet<string>>(new Set());
+
+  /** The expired order on the status view cannot be recovered: offer the picker. */
+  let recoverRefused = $state(false);
+  /** …and the refusal was about numbered seats, not general admission. */
+  let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
   // When a pending order on the status view turns into "not paid yet" with
   // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
@@ -2159,6 +2164,7 @@
 
   async function handleRecover(): Promise<void> {
     if (!checkoutToken) return;
+    recoverRefused = false;
     orderActionLoading = true;
     orderActionError = null;
     try {
@@ -2170,22 +2176,44 @@
         checkoutToken,
         expiresAt: recovered.expires_at,
       });
+      // The recovered order waits for a payment nobody is making right now:
+      // show the way on and the way out at once, not the spinner.
+      orderUnpaidAfterMs = 0;
       // Re-load status after recovery attempt.
       orderStatus = await getCheckoutStatus(checkoutToken, resolvedApiBase);
     } catch (err) {
       // WID-S2: parse nested envelope 409 seat conflicts from recovery and
       // surface them on the seat map so the user sees which seats are gone.
-      const conflicts = parseConflictsFromApiError(err);
+      // A "ga|" key is a general admission place, not a seat on the map.
+      const all = parseConflictsFromApiError(err);
+      const conflicts = all.filter((c) => !c.seat_key.startsWith('ga|'));
+      const refused = err as ApiError;
+      // 409 and 400 are final answers: this cart does not come back.
+      recoverRefused = refused?.status === 409 || refused?.status === 400;
+      recoverSeats = refused?.code === 'reservation.seats_conflict' && (conflicts.length > 0 || all.length === 0);
       if (conflicts.length > 0) {
         conflictKeys = conflictKeySet(conflicts);
         orderActionError = t.conflict_notice;
       } else {
         conflictKeys = new Set();
-        orderActionError = buyerErrorText(err, normLocale, t.error_recovery);
+        // The seats of an ended hold are not taken again (no conflict list):
+        // the buyer chooses them again.
+        orderActionError = buyerErrorText(
+          err,
+          normLocale,
+          recoverSeats ? t.recover_seats_gone : t.error_recovery,
+        );
       }
     } finally {
       orderActionLoading = false;
     }
+  }
+
+  /** From an expired order that cannot be recovered back to the picker, with fresh availability. */
+  function chooseAgainAfterExpiry(): void {
+    orderActionError = null;
+    handleRetry();
+    if (normFeedToken) void resolveAndLoadFromFeed(normFeedToken);
   }
 
   /**
@@ -2304,6 +2332,7 @@
   }
 
   function handleRetry(): void {
+    recoverRefused = false;
     // The Stripe client secret never outlives the screen that used it.
     clearPaymentBlock();
     // Clear token and return to selecting stage.
@@ -2375,7 +2404,9 @@
         status={orderStatus}
         locale={normLocale}
         expiresAt={holdExpiresAt}
-        onRecover={handleRecover}
+        onRecover={statusOnly ? undefined : handleRecover}
+        onChooseAgain={!statusOnly && recoverRefused ? chooseAgainAfterExpiry : undefined}
+        chooseSeats={recoverSeats}
         onRetry={statusOnly ? undefined : handleRetry}
         onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
         unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}

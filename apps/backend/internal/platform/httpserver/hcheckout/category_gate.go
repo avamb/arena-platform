@@ -227,13 +227,14 @@ func ManualSalesStateRefusal(manual string, tierID uuid.UUID, now time.Time) err
 // sells (SalesModeRefusal, checked first), on a cancelled session
 // (SessionStatusRefusal), on a session the organizer set to "coming soon" or
 // "sold out" (ManualSalesStateRefusal) and once the session's sales end has
-// passed. A session row it cannot find is left to the category checks
-// (they answer ErrCategoryNotFound for its categories).
+// passed. A session it cannot find (unknown, deleted, or of a deleted event)
+// is refused with ErrCategoryNotFound. Every hold runs the gate after the
+// session row lock, so a hold that waited for the deletion is refused here.
 func CheckSessionSalesOpen(ctx context.Context, txq *gen.Queries, sessionID, tierID uuid.UUID, now time.Time) error {
 	end, status, manual, mode, err := txq.GetSessionSalesState(ctx, sessionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return &CategoryNotSellableError{TierID: tierID, Reason: ErrCategoryNotFound, Now: now}
 		}
 		return fmt.Errorf("hcheckout: load session sales state: %w", err)
 	}

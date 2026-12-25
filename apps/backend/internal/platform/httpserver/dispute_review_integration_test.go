@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
@@ -105,6 +106,79 @@ func TestDisputeReview_OneReturnIsNotCountedTwice(t *testing.T) {
 		e.mustWork(t)
 		e.want(t, s, "partially_refunded", 0)
 	})
+}
+
+// A cashback that succeeded left the same payment: with a lost dispute it may
+// be the last of it. Its settle asks.
+func TestDisputeReview_CashbackCompletesTheLoss(t *testing.T) {
+	srv := newRBIServer(t)
+	for _, state := range []string{"succeeded", "provider_pending"} {
+		t.Run(state, func(t *testing.T) {
+			e := srv.lost(t)
+			s := e.sold(t, false)
+			part := s.paid / 10
+			e.mustEvent(t, s, dpID(), "lost", s.paid-part)
+			e.mustWork(t)
+			e.want(t, s, "paid", 2)
+			e.refunded(t, s, part, state, `origin = 'referral_cashback', cancel_ticket = false, settled_at = NULL, updated_at = now()`)
+			e.refundSweep(t)
+			if _, err := e.work(t, e.svc); err != nil {
+				t.Fatal(err)
+			}
+			want := int64(0)
+			if state != "succeeded" {
+				want = 2
+			}
+			e.want(t, s, "paid", want)
+		})
+	}
+}
+
+// The loss cancels the tickets before the refund of the other half is settled:
+// arena refunded a part, whichever comes first.
+func TestDisputeReview_OrderStatusWhenTheLossComesBeforeTheSettle(t *testing.T) {
+	e := newRBIServer(t).lost(t)
+	s := e.sold(t, false)
+	half := s.paid / 2
+	e.refunded(t, s, half, "succeeded", fmt.Sprintf(`ticket_id = '%s', cancel_ticket = false, settled_at = NULL, order_id = '%s'`, e.ticketIDs(t, s)[0], s.order))
+	e.mustEvent(t, s, dpID(), "lost", s.paid-half)
+	e.mustWork(t)
+	e.want(t, s, "paid", 0)
+	e.refundSweep(t)
+	e.want(t, s, "partially_refunded", 0)
+}
+
+// The old refund webhook and the provider's dashboard event ask too.
+func TestDisputeReview_ProviderRefundEventsAfterALoss(t *testing.T) {
+	for _, route := range []string{"dashboard", "old_webhook"} {
+		t.Run(route, func(t *testing.T) {
+			e := newUsedEnv(t)
+			pool := e.srv.pgxPool
+			t.Cleanup(func() {
+				_, _ = pool.Exec(context.Background(), `DELETE FROM worker_jobs WHERE job_type = $1 AND payload->>'dispute_id' IN
+					(SELECT id::text FROM payment_disputes WHERE org_id = $2)`, disputes.JobTicketsAfterLoss, e.org)
+				cleanupDisputes(pool, e.org)
+			})
+			e.exec(t, useTicketSQL["used_at"], e.f.tickets[1])
+			svc := disputes.New(disputes.Options{DB: pool, CancelTicket: e.srv.ticketsHandler().DisputeCanceller()})
+			res, err := svc.RecordProviderEvent(context.Background(), disputes.RecordInput{OrgID: e.org, Provider: "stripe",
+				Event: payments.NormalizedEvent{ProviderEventID: dpID(), Dispute: &payments.Dispute{ID: dpID(), PaymentIntentID: e.piRef, Status: "lost", AmountMinor: 2500, Currency: "EUR"}}})
+			if err != nil || !res.Created {
+				t.Fatalf("%+v %v", res, err)
+			}
+			e.exec(t, `DELETE FROM worker_jobs WHERE job_type = $1 AND payload->>'dispute_id' = $2`, disputes.JobTicketsAfterLoss, res.DisputeID.String())
+			if code, body := e.wholeRefunds(t, 2500)[route].deliver(); code != http.StatusOK || body["processed"] != true {
+				t.Fatalf("delivery = %d %v", code, body)
+			}
+			if n := e.text(t, `SELECT count(*)::text FROM worker_jobs WHERE job_type = $1 AND payload->>'dispute_id' = $2`, disputes.JobTicketsAfterLoss, res.DisputeID.String()); n != "1" {
+				t.Fatalf("%s jobs after the refund, want 1", n)
+			}
+			got, err := svc.CancelTicketsAfterLoss(context.Background(), res.DisputeID)
+			if err != nil || len(got.Cancelled) != 1 || len(got.Scanned) != 1 {
+				t.Fatalf("%+v %v; want the unused ticket cancelled, the used one kept", got, err)
+			}
+		})
+	}
 }
 
 // D2: "issue the tickets again" is said only once a part of the payment is

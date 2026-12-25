@@ -401,10 +401,12 @@ func TestAuthEmailIntegrationPR02_VerificationEmailArrives(t *testing.T) {
 		t.Fatal("could not extract verification token from email body")
 	}
 
-	// Call the verify endpoint — should return 200.
+	// The link's page confirms the address with a new password — should
+	// return 200.
 	w1 := httptest.NewRecorder()
-	r1 := httptest.NewRequest(http.MethodGet, "/v1/auth/verify?token="+token, http.NoBody)
-	srv.handleAuthVerifyEmail(w1, r1)
+	r1 := httptest.NewRequest(http.MethodPost, "/v1/auth/verify",
+		strings.NewReader(fmt.Sprintf(`{"token":%q,"new_password":"NewPassword1!"}`, token)))
+	srv.handleAuthVerifyEmailConfirm(w1, r1)
 	if w1.Code != http.StatusOK {
 		t.Errorf("first verify: status = %d; want 200 (body: %s)", w1.Code, w1.Body.String())
 	}

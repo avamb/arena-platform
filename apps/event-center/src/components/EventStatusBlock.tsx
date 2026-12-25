@@ -25,6 +25,7 @@ import type { EventDeleteImpact } from "@/lib/api/types";
 import type { DryRunResult } from "@/lib/dryRun";
 import {
   ACTION_TARGET,
+  deleteBlockedKey,
   deleteVerdict,
   isEventStatus,
   offerArchiveInstead,
@@ -119,9 +120,7 @@ export function EventStatusBlock({ orgId, eventId, eventName, status, canPublish
         { label: t("eventStatus.delete.tickets"), value: found.tickets },
       ],
       blocked: blocked
-        ? found.blocked === "has_paid_orders"
-          ? t("eventStatus.delete.blocked", { orders: found.paid_orders, tickets: found.tickets })
-          : t("eventStatus.delete.blockedOther")
+        ? t(deleteBlockedKey(found.blocked), { orders: found.paid_orders, tickets: found.tickets })
         : null,
     };
   };

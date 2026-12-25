@@ -108,6 +108,17 @@ func (e *sec1Env) user(t *testing.T, label string) uuid.UUID {
 	return u.ID
 }
 
+// confirmedUser is a user whose e-mail address is confirmed: the members
+// route grants a role by user id only to such an account.
+func (e *sec1Env) confirmedUser(t *testing.T, label string) uuid.UUID {
+	t.Helper()
+	id := e.user(t, label)
+	if _, err := e.srv.pgxPool.Exec(context.Background(), `UPDATE users SET email_verified_at = now() WHERE id = $1`, id); err != nil {
+		t.Fatalf("confirm user: %v", err)
+	}
+	return id
+}
+
 // member inserts an active membership straight into the table, the way a
 // past grant (or a past exploit) left it, and returns its id.
 func (e *sec1Env) member(t *testing.T, user, org uuid.UUID, role string) uuid.UUID {
@@ -310,7 +321,7 @@ func TestSEC1_APIKeyCannotEscalate(t *testing.T) {
 	e := newSec1Env(t)
 	orgA, orgB := e.org(t, "A"), e.org(t, "B")
 	key := e.key(t, orgB, "membership.read", "membership.grant", "membership.revoke")
-	target := e.user(t, "target")
+	target := e.confirmedUser(t, "target")
 
 	e.expect(t, http.StatusForbidden, http.MethodPost, "/v1/organizations/"+orgB.String()+"/members", key, "", grantBody(target, "platform_superadmin"))
 	e.expect(t, http.StatusForbidden, http.MethodPost, "/v1/organizations/"+orgA.String()+"/members", key, "", grantBody(target, "organizer"))
@@ -330,7 +341,7 @@ func TestSEC1_OwnerKeepsOwnTeamFlows(t *testing.T) {
 	owner := e.user(t, "owner")
 	e.member(t, owner, orgB, "org_admin")
 	tok := e.token(t, owner)
-	mate := e.user(t, "mate")
+	mate := e.confirmedUser(t, "mate")
 	b := "/v1/organizations/" + orgB.String() + "/members"
 	adminB := "/v1/admin/organizations/" + orgB.String() + "/members"
 
@@ -374,7 +385,7 @@ func TestSEC1_SuperadminKeepsFullMembershipAccess(t *testing.T) {
 	e := newSec1Env(t)
 	orgA := e.org(t, "A")
 	_, tok := e.superadmin(t)
-	u := e.user(t, "u")
+	u := e.confirmedUser(t, "u")
 	a := "/v1/organizations/" + orgA.String() + "/members"
 	adminA := "/v1/admin/organizations/" + orgA.String() + "/members"
 

@@ -542,6 +542,10 @@ export const es: Record<MessageKey, string> = {
   "apiError.promoDuplicate.next": "El nombre de un código eliminado también sigue ocupado. Elige otro nombre.",
   "apiError.eventHasPaidOrders.title": "Este evento tiene entradas vendidas, así que no se puede eliminar.",
   "apiError.eventHasPaidOrders.next": "Archívalo en su lugar. Las entradas vendidas siguen siendo válidas.",
+  "apiError.eventHasOpenOrders.title": "Este evento tiene pedidos sin terminar o reservas activas.",
+  "apiError.eventHasOpenOrders.next": "Inténtalo de nuevo cuando terminen o cancela la fecha.",
+  "apiError.sessionHasOpenOrders.title": "Esta fecha tiene pedidos sin terminar o reservas activas.",
+  "apiError.sessionHasOpenOrders.next": "Inténtalo de nuevo cuando terminen o cancela la fecha.",
   "apiError.lastOwner.title": "Esta persona es el último propietario de la organización.",
   "apiError.lastOwner.next": "Nombra primero a otro propietario. Después podrás quitar a esta persona o cambiar su rol.",
 
@@ -1305,6 +1309,7 @@ export const es: Record<MessageKey, string> = {
   "eventStatus.delete.paidOrders": "Pedidos pagados",
   "eventStatus.delete.tickets": "Entradas emitidas",
   "eventStatus.delete.blocked": "Este evento tiene entradas vendidas (pedidos pagados: {orders}, entradas: {tickets}), así que no se puede eliminar. Archívalo en su lugar. Las entradas siguen siendo válidas.",
+  "eventStatus.delete.blockedOpen": "Este evento tiene pedidos sin terminar o reservas activas. Inténtalo de nuevo cuando terminen o cancela la fecha.",
   "eventStatus.delete.blockedOther": "Ahora no se puede eliminar este evento. Archívalo en su lugar o escribe a soporte.",
   "eventStatus.delete.continue": "Continuar",
   "eventStatus.delete.archiveInstead": "Archivar en su lugar",

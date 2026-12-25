@@ -1539,6 +1539,26 @@ func (h *Handler) HandleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A buyer who holds places or is paying right now would get tickets for a
+	// date that is gone. Paid orders do not stop the delete: they are told below.
+	open, err := qtx.SessionOpenSales(ctx, sessionID)
+	if err != nil {
+		h.logger.Error("session: open sales count failed", slog.String("error", err.Error()))
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"session.delete_failed", "failed to delete session", r,
+		))
+		return
+	}
+	if open.LiveHolds > 0 || open.OpenOrders > 0 {
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
+			"session.has_open_orders",
+			"buyers are paying for this session right now: try again later",
+			r,
+			map[string]any{"live_holds": open.LiveHolds, "open_orders": open.OpenOrders},
+		))
+		return
+	}
+
 	deleted, err := qtx.SoftDeleteSession(ctx, sessionID, eventID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

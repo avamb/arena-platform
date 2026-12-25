@@ -22,8 +22,8 @@ func TestBuildWorkerOptions_PassesRetryBackoff(t *testing.T) {
 	reg := worker.NewRegistry()
 	opts := buildWorkerOptions(cfg, nil, reg, testLogger())
 
-	if opts.RetryBackoffJobType != "checkout.issue_tickets" || opts.RetryBackoff != 0 {
-		t.Errorf("retry override applies to %q, fixed base %s", opts.RetryBackoffJobType, opts.RetryBackoff)
+	if opts.RetryBackoff != 0 {
+		t.Errorf("flat retry pause = %s, want none: it would only set the loop pause", opts.RetryBackoff)
 	}
 	if opts.RetryBackoffBase != 10*time.Second {
 		t.Errorf("RetryBackoffBase = %s, want 10s", opts.RetryBackoffBase)

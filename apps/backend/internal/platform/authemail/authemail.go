@@ -211,8 +211,9 @@ func (h *Handler) HandleEmailVerification(ctx context.Context, payload []byte) e
 		return fmt.Errorf("authemail: verification payload missing email or token")
 	}
 
-	// Send recipients to the SPA, not an API path. The SPA owns the success
-	// state and calls GET /v1/auth/verify with its configured API URL.
+	// Send recipients to the SPA, not an API path. The SPA checks the token
+	// with GET /v1/auth/verify, asks for a password and confirms the address
+	// with POST /v1/auth/verify at its configured API URL.
 	verifyURL := h.appPublicURL + "/verify-email?token=" + p.Token
 
 	h.logger.Info("authemail: sending email verification",
@@ -347,15 +348,15 @@ func renderVerificationEmail(locale, verifyURL string, expiresAt time.Time) (sub
 
 	switch normalizeLocale(locale) {
 	case "ru":
-		subject = "Подтвердите адрес электронной почты ArenaSoldOut.com"
+		subject = "Подтвердите e-mail и выберите пароль на ArenaSoldOut.com"
 		htmlBody = fmt.Sprintf(verifyHTMLRu, expiry, safeURL, safeURL)
 		textBody = renderVerifyTextRu(verifyURL, expiry)
 	case "uk":
-		subject = "Підтвердіть адресу електронної пошти ArenaSoldOut.com"
+		subject = "Підтвердіть пошту й оберіть пароль на ArenaSoldOut.com"
 		htmlBody = fmt.Sprintf(verifyHTMLUk, expiry, safeURL, safeURL)
 		textBody = renderVerifyTextUk(verifyURL, expiry)
 	default: // "en" and all unsupported locales
-		subject = "Verify your ArenaSoldOut.com email address"
+		subject = "Confirm your e-mail and choose a password on ArenaSoldOut.com"
 		htmlBody = fmt.Sprintf(verifyHTMLEn, expiry, safeURL, safeURL)
 		textBody = renderVerifyTextEn(verifyURL, expiry)
 	}
@@ -437,16 +438,17 @@ func normalizeLocale(locale string) string {
 
 const verifyHTMLEn = `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><title>Verify your email</title></head>
+<head><meta charset="UTF-8"><title>Confirm your e-mail</title></head>
 <body style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#1a1a2e">
-  <h1 style="color:#1a1a2e">Verify your email address</h1>
+  <h1 style="color:#1a1a2e">Confirm your e-mail address and choose a password</h1>
   <p>Thank you for registering with ArenaSoldOut.com.</p>
-  <p>Click the button below to verify your email address.
+  <p>Click the button below. On the page that opens, choose a password for your account.
+     This confirms your e-mail address. The new password replaces the one from the registration.
      This link is valid until <strong>%s</strong>.</p>
   <p style="margin:24px 0">
     <a href="%s"
        style="background:#1a73e8;color:#fff;padding:12px 24px;border-radius:4px;text-decoration:none;font-weight:bold;display:inline-block">
-      Verify email
+      Confirm and choose a password
     </a>
   </p>
   <p style="font-size:12px;color:#666">
@@ -454,7 +456,7 @@ const verifyHTMLEn = `<!DOCTYPE html>
     <span style="word-break:break-all">%s</span>
   </p>
   <p style="font-size:11px;color:#999">
-    If you did not create an ArenaSoldOut.com account, you can safely ignore this email.
+    If you did not register on ArenaSoldOut.com, ignore this e-mail.
   </p>
   <hr>
   <p style="font-size:11px;color:#999">ArenaSoldOut.com &mdash; automated message</p>
@@ -463,16 +465,17 @@ const verifyHTMLEn = `<!DOCTYPE html>
 
 const verifyHTMLRu = `<!DOCTYPE html>
 <html lang="ru">
-<head><meta charset="UTF-8"><title>Подтвердите email</title></head>
+<head><meta charset="UTF-8"><title>Подтвердите e-mail</title></head>
 <body style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#1a1a2e">
-  <h1 style="color:#1a1a2e">Подтвердите адрес электронной почты</h1>
+  <h1 style="color:#1a1a2e">Подтвердите e-mail и выберите пароль</h1>
   <p>Спасибо за регистрацию на платформе ArenaSoldOut.com.</p>
-  <p>Нажмите кнопку ниже, чтобы подтвердить адрес электронной почты.
+  <p>Нажмите кнопку ниже. На открывшейся странице выберите пароль для входа.
+     Так вы подтвердите e-mail. Новый пароль заменит тот, что был указан при регистрации.
      Ссылка действительна до <strong>%s</strong>.</p>
   <p style="margin:24px 0">
     <a href="%s"
        style="background:#1a73e8;color:#fff;padding:12px 24px;border-radius:4px;text-decoration:none;font-weight:bold;display:inline-block">
-      Подтвердить email
+      Подтвердить и выбрать пароль
     </a>
   </p>
   <p style="font-size:12px;color:#666">
@@ -480,7 +483,7 @@ const verifyHTMLRu = `<!DOCTYPE html>
     <span style="word-break:break-all">%s</span>
   </p>
   <p style="font-size:11px;color:#999">
-    Если вы не регистрировались на платформе ArenaSoldOut.com, просто проигнорируйте это письмо.
+    Если вы не регистрировались на ArenaSoldOut.com, не обращайте внимания на это письмо.
   </p>
   <hr>
   <p style="font-size:11px;color:#999">ArenaSoldOut.com &mdash; автоматическое сообщение</p>
@@ -557,22 +560,22 @@ func renderSetupTextEn(subject, intro, rawURL, expiry string) string {
 
 func renderVerifyTextEn(rawURL, expiry string) string {
 	var b bytes.Buffer
-	b.WriteString("Verify your ArenaSoldOut.com email address\n\n")
+	b.WriteString("Confirm your e-mail address and choose a password on ArenaSoldOut.com\n\n")
 	b.WriteString("Thank you for registering with ArenaSoldOut.com.\n\n")
-	fmt.Fprintf(&b, "Please open the link below to verify your email address.\nThis link is valid until %s.\n\n", expiry)
+	fmt.Fprintf(&b, "Open the link below. On the page that opens, choose a password for your account.\nThis confirms your e-mail address. The new password replaces the one from the registration.\nThis link is valid until %s.\n\n", expiry)
 	fmt.Fprintf(&b, "%s\n\n", rawURL)
-	b.WriteString("If you did not create an ArenaSoldOut.com account, you can safely ignore this email.\n")
+	b.WriteString("If you did not register on ArenaSoldOut.com, ignore this e-mail.\n")
 	b.WriteString("\n--\nArena Platform -- automated message\n")
 	return b.String()
 }
 
 func renderVerifyTextRu(rawURL, expiry string) string {
 	var b bytes.Buffer
-	b.WriteString("Подтвердите адрес электронной почты ArenaSoldOut.com\n\n")
+	b.WriteString("Подтвердите e-mail и выберите пароль на ArenaSoldOut.com\n\n")
 	b.WriteString("Спасибо за регистрацию на платформе ArenaSoldOut.com.\n\n")
-	fmt.Fprintf(&b, "Перейдите по ссылке ниже, чтобы подтвердить адрес электронной почты.\nСсылка действительна до %s.\n\n", expiry)
+	fmt.Fprintf(&b, "Перейдите по ссылке ниже. На открывшейся странице выберите пароль для входа.\nТак вы подтвердите e-mail. Новый пароль заменит тот, что был указан при регистрации.\nСсылка действительна до %s.\n\n", expiry)
 	fmt.Fprintf(&b, "%s\n\n", rawURL)
-	b.WriteString("Если вы не регистрировались на платформе ArenaSoldOut.com, просто проигнорируйте это письмо.\n")
+	b.WriteString("Если вы не регистрировались на ArenaSoldOut.com, не обращайте внимания на это письмо.\n")
 	b.WriteString("\n--\nArena Platform -- автоматическое сообщение\n")
 	return b.String()
 }

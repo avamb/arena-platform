@@ -194,7 +194,7 @@ SELECT t.system_ticket_id, t.status AS ticket_status, t.issued_at,
        tt.name AS tier_name,
        oi.total AS item_total,
        (t.complimentary_issuance_id IS NOT NULL OR o.source = 'complimentary') AS complimentary,
-       COALESCE(t.refund_price, rf.ticket_amount) AS refund_amount,
+       CASE WHEN rs.refunds = 0 THEN t.refund_price ELSE rs.returned END AS refund_amount,
        rf.settlement AS refund_settlement,
        rf.ref AS refund_ref
 FROM      tickets t
@@ -210,8 +210,15 @@ LEFT JOIN LATERAL (
     LIMIT  1
 ) oi ON true
 LEFT JOIN LATERAL (
+    SELECT count(*) AS refunds,
+           (sum(r.amount) FILTER (WHERE r.state = 'succeeded'))::bigint AS returned
+    FROM   refunds r
+    WHERE  (r.ticket_id = t.id OR (r.id = t.refund_id AND r.cancelled_ticket_id = t.id))
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+) rs ON true
+LEFT JOIN LATERAL (
     SELECT r.settlement,
-           CASE WHEN r.ticket_id = t.id THEN r.amount END AS ticket_amount,
            COALESCE(NULLIF(r.provider_refund_id, ''),
                     CASE WHEN r.settlement = 'external' THEN NULLIF(r.reason, '') END) AS ref
     FROM   refunds r
@@ -251,7 +258,9 @@ type AccountingTicketRow struct {
 }
 
 // ListAccountingTickets pages the tickets of the given sessions by
-// system_ticket_id, after the last one of the previous page.
+// system_ticket_id, after the last one of the previous page. RefundAmount is
+// the sum of the ticket's succeeded refunds; the settlement and the reference
+// are those of the latest one.
 func (q *Queries) ListAccountingTickets(ctx context.Context, sessionIDs []uuid.UUID, after int64, limit int32) ([]AccountingTicketRow, error) {
 	rows, err := q.db.Query(ctx, listAccountingTickets, sessionIDs, after, limit)
 	if err != nil {

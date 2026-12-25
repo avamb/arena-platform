@@ -1,6 +1,9 @@
 package onboarding
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestNormalizePhone(t *testing.T) {
 	cases := map[string]string{
@@ -55,6 +58,15 @@ func TestNormalizeValue(t *testing.T) {
 	}
 	if v, r := NormalizeValue(get("first_event_date"), "2027-02-30"); v != nil || r != "invalid" {
 		t.Errorf("impossible date = %v %q", v, r)
+	}
+}
+
+// The bound is in bytes, as users.NormalizeEmail applies it on approval: 200
+// characters outside ASCII take more.
+func TestNormalizeValue_EmailLengthInBytes(t *testing.T) {
+	f, _ := LookupField("email")
+	if v, r := NormalizeValue(f, strings.Repeat("ж", 130)+"@example.com"); v != nil || r != "too_long" {
+		t.Fatalf("272-byte e-mail = %v %q, want too_long", v, r)
 	}
 }
 

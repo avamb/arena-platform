@@ -87,7 +87,8 @@ var flatRouteFamilies = []flatFamily{
 
 	// ── sign-in, own account ────────────────────────────────────────────────
 	// /v1/auth/*  (flatPublic): credentials in the request body
-	{"GET", "/v1/auth/verify", flatPublic, "credentials in the request body"},
+	{"GET", "/v1/auth/verify", flatPublic, "a one-time token from the letter in the query; changes nothing"},
+	{"POST", "/v1/auth/verify", flatPublic, "credentials in the request body"},
 	{"POST", "/v1/auth/login", flatPublic, "credentials in the request body"},
 	{"POST", "/v1/auth/logout", flatPublic, "credentials in the request body"},
 	{"POST", "/v1/auth/step-up", flatOwnAccount, "the caller's own password, checked against the caller's own account"},

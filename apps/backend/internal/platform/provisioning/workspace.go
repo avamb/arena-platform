@@ -41,7 +41,7 @@ const OwnerRole = "org_admin"
 const passwordSetupTTL = 7 * 24 * time.Hour
 
 // passwordSetupEmailMaxAttempts matches the self-service password-reset job.
-const passwordSetupEmailMaxAttempts = 5
+const passwordSetupEmailMaxAttempts = worker.LetterMaxAttempts
 
 // ErrDuplicate means an organization with that name (or slug) already exists.
 var ErrDuplicate = errors.New("provisioning: an organization with that name already exists")
@@ -83,6 +83,9 @@ type WorkspaceInput struct {
 	FeePercent string
 
 	// TelegramUserID, when set, links the owner's Telegram account to the bot.
+	// Pass it only when that account is known to read OwnerEmail (it entered the
+	// e-mailed code in the bot). A live link of the account to another person
+	// is left as it is.
 	TelegramUserID   *int64
 	TelegramUsername *string
 
@@ -99,6 +102,8 @@ type Workspace struct {
 	// queued: a new account, or an existing one that accountclaim reset
 	// (unconfirmed address, no membership, no Telegram link).
 	OwnerCreated bool
+	// TelegramLinked is true when TelegramUserID now speaks as the owner.
+	TelegramLinked bool
 	// CreatedCountry is set when the organization's country was not in the
 	// arena reference and CreateWorkspace added it from the world table
 	// (worldgeo.Ensure). The caller queues the "new country" notification of
@@ -191,12 +196,32 @@ WHERE id = $1`,
 		return ws, err
 	}
 	if in.TelegramUserID != nil {
-		orgID := org.ID
-		if _, err := q.UpsertBotTelegramLink(ctx, *in.TelegramUserID, ws.OwnerID, in.TelegramUsername, botLocale(locale), &orgID); err != nil {
-			return ws, fmt.Errorf("provisioning: link bot: %w", err)
+		if ws.TelegramLinked, err = linkTelegram(ctx, tx, *in.TelegramUserID, ws.OwnerID, in.TelegramUsername, botLocale(locale), org.ID); err != nil {
+			return ws, err
 		}
 	}
 	return ws, nil
+}
+
+// linkTelegram is gen.UpsertBotTelegramLink with the rule of "Connect
+// Telegram" in the same statement: a live link of the Telegram account to
+// another person is kept, and linked is false. A revoked link is free.
+func linkTelegram(ctx context.Context, tx pgx.Tx, telegramUserID int64, ownerID uuid.UUID, username *string, locale string, orgID uuid.UUID) (linked bool, err error) {
+	tag, err := tx.Exec(ctx, `
+INSERT INTO bot_telegram_links AS l (telegram_user_id, user_id, telegram_username, locale, current_org_id)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (telegram_user_id) DO UPDATE
+SET    user_id           = EXCLUDED.user_id,
+       telegram_username = EXCLUDED.telegram_username,
+       locale            = EXCLUDED.locale,
+       current_org_id    = EXCLUDED.current_org_id,
+       revoked_at        = NULL,
+       updated_at        = now()
+WHERE  l.user_id = EXCLUDED.user_id OR l.revoked_at IS NOT NULL`, telegramUserID, ownerID, username, locale, orgID)
+	if err != nil {
+		return false, fmt.Errorf("provisioning: link bot: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // ensureOwner finds or creates the owner, gives them the owner membership and,

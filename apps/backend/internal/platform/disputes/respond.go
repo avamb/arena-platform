@@ -27,6 +27,7 @@ var (
 	ErrNoPackage       = &ErrInvalid{Code: "dispute.package_missing", Message: "the evidence package is not built yet"}
 	ErrKeyNotWritable  = &ErrInvalid{Code: "dispute.key_not_writable", Message: "the payment key cannot answer disputes; answer in the provider's dashboard with the package"}
 	ErrClosedForAnswer = &ErrInvalid{Code: "dispute.closed_for_evidence", Message: "the provider no longer accepts an answer to this dispute"}
+	ErrNotAtProvider   = &ErrInvalid{Code: "dispute.not_found_at_provider", Message: "the payment key in use belongs to another account of the provider, which does not have this dispute; restore the key the payment was made with, or answer in the provider's dashboard with the package"}
 	ErrNeedRecipient   = &ErrInvalid{Code: "dispute.recipient_required", Message: "enter the address the answer goes to"}
 	ErrTestOutcomeLive = &ErrInvalid{Code: "dispute.test_outcome_live", Message: "a test outcome is only allowed with a test payment key"}
 	ErrWrongChannel    = &ErrInvalid{Code: "dispute.wrong_channel", Message: "this action does not apply to this dispute"}
@@ -107,6 +108,13 @@ func (s *Service) Submit(ctx context.Context, orgID, id uuid.UUID, in SubmitInpu
 		case errors.Is(serr, payments.ErrDisputeNotWritable):
 			_, _ = insertEvent(ctx, s.db, d, "submit_failed", "", "", actor, map[string]any{"code": "key_not_writable"})
 			return Dispute{}, ErrKeyNotWritable
+		case errors.Is(serr, payments.ErrDisputeNotFound):
+			_, _ = insertEvent(ctx, s.db, d, "submit_failed", "", "", actor, map[string]any{"code": draftErrorCode(serr)})
+			return Dispute{}, ErrNotAtProvider
+		case errors.Is(serr, errNothingSent):
+			_, _ = insertEvent(ctx, s.db, d, "submit_failed", "", "", actor, map[string]any{"code": draftErrorCode(serr)})
+			s.logger.Warn("disputes: submit failed before anything was sent", slog.String("dispute_id", d.ID.String()), slog.String("error", serr.Error()))
+			return Dispute{}, ErrProviderUnavailable
 		}
 		// The outcome is unknown or the provider refused: read the dispute
 		// back and let its own state decide. The read gets its own time: the
@@ -250,7 +258,7 @@ func (s *Service) queueEmail(ctx context.Context, d Dispute, pkg *Package, overr
 	if actor.UserID != nil {
 		job.ActorID = actor.UserID.String()
 	}
-	if _, err := worker.EnqueueInTx(ctx, tx, JobSendEmail, job, 5); err != nil {
+	if _, err := worker.EnqueueInTx(ctx, tx, JobSendEmail, job, worker.LetterMaxAttempts); err != nil {
 		return Dispute{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE payment_disputes SET state = $2, submitted_at = now(), submitted_by = $3,

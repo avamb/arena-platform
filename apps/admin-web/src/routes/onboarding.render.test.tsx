@@ -313,9 +313,9 @@ describe("approval confirmation", () => {
     expect(lines.join("\n")).not.toContain("Telegram");
   });
 
-  it("adds the bot link when the application came from Telegram", () => {
+  it("names the condition of the bot link when the application came from Telegram", () => {
     const d = detail("pending_approval", { source: "telegram", telegram_user_id: 4242 });
-    expect(approvalSummary(d.application).join("\n")).toContain("Telegram account");
+    expect(approvalSummary(d.application).join("\n")).toContain("only if the applicant entered the code from the e-mail in the bot");
   });
 
   it("renders the list and warns when the system would not approve", () => {

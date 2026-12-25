@@ -17,6 +17,8 @@ describe("apiErrorStem", () => {
   it("maps the codes the screens meet", () => {
     expect(apiErrorStem(err(409, "order.seller_site_order"))).toBe("sellerSiteOrder");
     expect(apiErrorStem(err(422, "session.change_site_unsupported"))).toBe("sessionChangeSite");
+    expect(apiErrorStem(err(409, "event.has_open_orders"))).toBe("eventHasOpenOrders");
+    expect(apiErrorStem(err(409, "session.has_open_orders"))).toBe("sessionHasOpenOrders");
     expect(apiErrorStem(err(422, "organization.contact_missing"))).toBe("contactMissing");
     expect(apiErrorStem(err(409, "refund.ticket_scanned"))).toBe("refundScanned");
     expect(apiErrorStem(err(409, "tier.quantity_below_used"))).toBe("tierBelowUsed");

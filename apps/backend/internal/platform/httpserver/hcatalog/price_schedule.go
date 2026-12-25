@@ -398,10 +398,20 @@ func (h *Handler) tierPathParams(w http.ResponseWriter, r *http.Request) (orgID,
 // bulkPriceItem is one grid row: a category (tier) NAME — tiers are
 // minted per plan category, so the same name identifies the same
 // category across sessions — with a base price and optional schedule.
+// Windows absent or null keeps the planned steps of the category, an empty
+// list clears them, a list replaces them.
 type bulkPriceItem struct {
-	TierName    string             `json:"tier_name"`
-	PriceAmount int64              `json:"price_amount"`
-	Windows     []priceWindowInput `json:"windows"`
+	TierName    string              `json:"tier_name"`
+	PriceAmount int64               `json:"price_amount"`
+	Windows     *[]priceWindowInput `json:"windows"`
+}
+
+// bulkGridItem is one validated grid row; setWindows is false when the
+// planned steps stay as they are.
+type bulkGridItem struct {
+	amount     int64
+	windows    []parsedWindow
+	setWindows bool
 }
 
 type bulkPricingRequest struct {
@@ -488,11 +498,7 @@ func (h *Handler) HandleBulkSessionPricing(w http.ResponseWriter, r *http.Reques
 		}
 		sessionIDs = append(sessionIDs, id)
 	}
-	type gridItem struct {
-		amount  int64
-		windows []parsedWindow
-	}
-	grid := make(map[string]gridItem, len(req.Prices))
+	grid := make(map[string]bulkGridItem, len(req.Prices))
 	for _, p := range req.Prices {
 		name := strings.ToLower(strings.TrimSpace(p.TierName))
 		if name == "" {
@@ -509,16 +515,23 @@ func (h *Handler) HandleBulkSessionPricing(w http.ResponseWriter, r *http.Reques
 			))
 			return
 		}
-		windows, errCode, errMsg := parsePriceWindows(p.Windows)
-		if errCode != "" {
-			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelope(errCode, errMsg+" (tier "+p.TierName+")", r))
-			return
+		item := bulkGridItem{amount: p.PriceAmount, setWindows: p.Windows != nil}
+		if item.setWindows {
+			windows, errCode, errMsg := parsePriceWindows(*p.Windows)
+			if errCode != "" {
+				httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelope(errCode, errMsg+" (tier "+p.TierName+")", r))
+				return
+			}
+			item.windows = windows
 		}
-		grid[name] = gridItem{amount: p.PriceAmount, windows: windows}
+		grid[name] = item
 	}
 
 	actor, _ := auth.ActorFromContext(ctx)
 	results := make([]bulkPricingSessionResult, 0, len(sessionIDs))
+	// First read every session, then write: a price no category may have
+	// refuses the whole request, not the sessions after the first ones.
+	tiersOf := make([]map[string]gen.TicketTierRow, 0, len(sessionIDs))
 	for _, sid := range sessionIDs {
 		res := bulkPricingSessionResult{SessionID: sid.String(), Applied: []string{}, MissingTiers: []string{}}
 		if _, err := h.sessionQueries.GetSessionByID(ctx, sid, eventID); err != nil {
@@ -527,14 +540,14 @@ func (h *Handler) HandleBulkSessionPricing(w http.ResponseWriter, r *http.Reques
 				msg = "failed to load session"
 			}
 			res.Error = &msg
-			results = append(results, res)
+			results, tiersOf = append(results, res), append(tiersOf, nil)
 			continue
 		}
 		tiers, err := h.tierQueries.ListTicketTiersBySession(ctx, sid)
 		if err != nil {
 			msg := "failed to list tiers"
 			res.Error = &msg
-			results = append(results, res)
+			results, tiersOf = append(results, res), append(tiersOf, nil)
 			continue
 		}
 		byName := make(map[string]gen.TicketTierRow, len(tiers))
@@ -547,15 +560,32 @@ func (h *Handler) HandleBulkSessionPricing(w http.ResponseWriter, r *http.Reques
 			}
 		}
 		sort.Strings(res.MissingTiers)
-
-		if errMsg := h.applyGridToSessionTx(ctx, r, actor.ID, sid, byName, func(name string) (int64, []parsedWindow, bool) {
-			g, ok := grid[name]
-			return g.amount, g.windows, ok
-		}, &res.Applied); errMsg != "" {
-			res.Error = &errMsg
+		for name, item := range grid {
+			t, ok := byName[name]
+			if !ok || t.PricingMode != "fixed" || item.amount > 0 {
+				continue
+			}
+			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
+				"tier.invalid_fixed_price", "price_amount must be greater than 0 for fixed tiers", r,
+				map[string]any{"field": "prices", "tier_name": t.Name, "session_id": sid.String()},
+			))
+			return
 		}
-		sort.Strings(res.Applied)
-		results = append(results, res)
+		results, tiersOf = append(results, res), append(tiersOf, byName)
+	}
+
+	for i, sid := range sessionIDs {
+		if tiersOf[i] == nil {
+			continue
+		}
+		applied, errMsg := h.applyGridToSessionTx(ctx, r, actor.ID, sid, tiersOf[i], grid)
+		if errMsg != "" {
+			// The transaction rolled back: nothing was applied to this session.
+			results[i].Error = &errMsg
+			continue
+		}
+		sort.Strings(applied)
+		results[i].Applied = applied
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -565,80 +595,118 @@ func (h *Handler) HandleBulkSessionPricing(w http.ResponseWriter, r *http.Reques
 
 // applyGridToSessionTx writes the grid for one session in one transaction:
 // base price + schedule per matching tier, with one audit event per tier
-// (old → new). Returns "" on success or an error message.
+// (old → new). Returns the names it updated, or an error message and no names:
+// a failed session keeps every old price.
 func (h *Handler) applyGridToSessionTx(
 	ctx context.Context,
 	r *http.Request,
 	actorID string,
 	sessionID uuid.UUID,
 	byName map[string]gen.TicketTierRow,
-	lookup func(name string) (int64, []parsedWindow, bool),
-	applied *[]string,
-) string {
+	grid map[string]bulkGridItem,
+) ([]string, string) {
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return "failed to begin transaction"
+		return nil, "failed to begin transaction"
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	txq := h.tierQueries.WithTx(tx)
 
+	// A fixed order: by sort order, then id. A grid only makes sense for
+	// fixed-price categories, the others are skipped.
+	type edit struct {
+		tier   gen.TicketTierRow
+		item   bulkGridItem
+		before []gen.TicketTierPriceRow
+	}
+	edits := make([]edit, 0, len(byName))
+	named := make(map[uuid.UUID]bool, len(byName))
 	for name, tier := range byName {
-		amount, windows, ok := lookup(name)
-		if !ok {
+		if item, ok := grid[name]; ok && tier.PricingMode == "fixed" {
+			edits = append(edits, edit{tier: tier, item: item})
+			named[tier.ID] = true
+		}
+	}
+	sort.Slice(edits, func(i, j int) bool {
+		a, b := edits[i].tier, edits[j].tier
+		if a.SortOrder != b.SortOrder {
+			return a.SortOrder < b.SortOrder
+		}
+		return a.ID.String() < b.ID.String()
+	})
+
+	// Every price is written before any smart price ends: a chain that ends
+	// reads the prices of its other steps.
+	for i := range edits {
+		tier, item := edits[i].tier, edits[i].item
+		if edits[i].before, err = txq.ListTierPriceWindows(ctx, []uuid.UUID{tier.ID}); err != nil {
+			return nil, "failed to load price schedule for " + tier.Name
+		}
+		if _, err = txq.UpdateTicketTier(ctx, tier.ID, sessionID, "", "", &item.amount, "", nil, nil, nil, nil, nil, nil); err != nil {
+			return nil, "failed to update price for " + tier.Name
+		}
+		if item.setWindows {
+			if _, errCode, errMsg := replaceTierScheduleTx(ctx, txq, tier.ID, item.windows); errCode != "" {
+				return nil, errMsg + " (" + tier.Name + ")"
+			}
+		}
+	}
+	// A price or a schedule typed by hand ends the smart price the category
+	// follows, by the rules of the single-date editors; every category of the
+	// grid keeps the grid's price.
+	for _, ed := range edits {
+		if !ed.item.setWindows && ed.item.amount == ed.tier.PriceAmount {
 			continue
 		}
-		if tier.PricingMode != "fixed" {
-			// A grid only makes sense for fixed-price categories.
+		override := gen.SmartOverride{TierID: ed.tier.ID, Named: named}
+		if ed.item.setWindows {
+			override.ScheduleTyped, override.Before = true, ed.before
+		}
+		if _, err := txq.OverrideSmartPriceRulesForTier(ctx, override); err != nil {
+			return nil, "failed to end the smart price of " + ed.tier.Name
+		}
+	}
+
+	applied := make([]string, 0, len(edits))
+	for _, ed := range edits {
+		tier := ed.tier
+		applied = append(applied, tier.Name)
+		if h.audit == nil {
 			continue
 		}
-		before, err := txq.ListTierPriceWindows(ctx, []uuid.UUID{tier.ID})
+		// The audit row carries what is stored now, not what was asked for.
+		stored, err := txq.GetTicketTierByID(ctx, tier.ID, sessionID)
 		if err != nil {
-			return "failed to load price schedule for " + tier.Name
+			return nil, "failed to load " + tier.Name
 		}
-		updated, err := txq.UpdateTicketTier(ctx, tier.ID, sessionID, "", "", &amount, "", nil, nil, nil, nil, nil, nil)
+		rows, err := txq.ListTierPriceWindows(ctx, []uuid.UUID{tier.ID})
 		if err != nil {
-			return "failed to update price for " + tier.Name
+			return nil, "failed to load price schedule for " + tier.Name
 		}
-		rows, errCode, errMsg := replaceTierScheduleTx(ctx, txq, tier.ID, windows)
-		if errCode != "" {
-			return errMsg + " (" + tier.Name + ")"
+		if err := h.audit.WriteTx(ctx, tx, audit.Event{
+			OccurredAt:   time.Now().UTC(),
+			ActorType:    "user",
+			ActorID:      actorID,
+			Action:       "v1.tier.price.bulk",
+			ResourceType: "ticket_tier",
+			ResourceID:   tier.ID.String(),
+			RequestID:    logging.RequestID(ctx),
+			TraceID:      logging.TraceID(ctx),
+			IP:           httputil.ExtractClientIP(r),
+			Metadata: map[string]any{
+				"session_id":        sessionID.String(),
+				"tier_name":         tier.Name,
+				"price_amount_from": tier.PriceAmount,
+				"price_amount_to":   stored.PriceAmount,
+				"schedule_before":   windowsForAudit(ed.before),
+				"schedule_after":    windowsForAudit(rows),
+			},
+		}); err != nil {
+			return nil, "failed to write audit event for " + tier.Name
 		}
-		// A grid typed by hand ends the smart price the category follows.
-		if n, err := txq.OverrideSmartPriceRulesForTier(ctx, gen.SmartOverride{TierID: tier.ID, ScheduleTyped: true, Before: before}); err != nil {
-			return "failed to end the smart price of " + tier.Name
-		} else if n > 0 {
-			if rows, err = txq.ListTierPriceWindows(ctx, []uuid.UUID{tier.ID}); err != nil {
-				return "failed to load price schedule for " + tier.Name
-			}
-		}
-		if h.audit != nil {
-			ev := audit.Event{
-				OccurredAt:   time.Now().UTC(),
-				ActorType:    "user",
-				ActorID:      actorID,
-				Action:       "v1.tier.price.bulk",
-				ResourceType: "ticket_tier",
-				ResourceID:   tier.ID.String(),
-				RequestID:    logging.RequestID(ctx),
-				TraceID:      logging.TraceID(ctx),
-				IP:           httputil.ExtractClientIP(r),
-				Metadata: map[string]any{
-					"session_id":        sessionID.String(),
-					"tier_name":         tier.Name,
-					"price_amount_from": tier.PriceAmount,
-					"price_amount_to":   updated.PriceAmount,
-					"schedule_before":   windowsForAudit(before),
-					"schedule_after":    windowsForAudit(rows),
-				},
-			}
-			if err := h.audit.WriteTx(ctx, tx, ev); err != nil {
-				return "failed to write audit event for " + tier.Name
-			}
-		}
-		*applied = append(*applied, tier.Name)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "failed to commit"
+		return nil, "failed to commit"
 	}
-	return ""
+	return applied, ""
 }

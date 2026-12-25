@@ -68,8 +68,6 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/egress"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventnote"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventwatch"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlist"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlistteam"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hbil24"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
@@ -274,7 +272,8 @@ func run() error {
 	if outboxDispErr != nil {
 		return fmt.Errorf("init outbox events dispatcher: %w", outboxDispErr)
 	}
-	go func() { _ = outboxEventsDisp.Run(rootCtx) }()
+	outboxDispErrCh := make(chan error, 1)
+	go func() { outboxDispErrCh <- outboxEventsDisp.Run(rootCtx) }()
 	logger.Info("outbox events dispatcher started",
 		"webhook_url", cfg.OutboxWebhookURL,
 		"signed", cfg.OutboxSigningSecret != "",
@@ -333,125 +332,21 @@ func run() error {
 	registerContentTranslateHandler(registry, pool.Pool, cfg, logger)
 	registerTicketReissueHandler(registry, pool.Pool, cfg, logger)
 	registerPaymentRecoverHandler(registry, pool.Pool, cfg, logger)
+	registerPaymentUnconfirmedHandler(registry, pool.Pool, cfg, logger)
 	registerHoldCloseHandlers(registry, pool.Pool, cfg, metrics, logger)
 	registerBillingReconcileHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerJobRetentionHandler(registry, pool.Pool, logger)
 	registerAnalyticsHandlers(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 
-	// 7b. Idempotency cleanup startup scheduling (feature #48) ---------------
-	// Enqueue an idempotency.cleanup job immediately if none is already
-	// pending in the queue. The handler self-schedules the next run after
-	// each completion, providing cron-like periodic execution.
-	if err := idempotency.ScheduleInitialCleanupJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the cleanup job is a maintenance task. Log the failure
-		// and continue — data correctness is not compromised if the first
-		// cleanup run is delayed.
-		logger.Warn("could not schedule initial idempotency cleanup job", "error", err.Error())
-	} else {
-		logger.Info("idempotency cleanup job scheduled at startup")
-	}
+	// 7b. Periodic jobs -------------------------------------------------------
+	// Every periodic job queues its own next run. seedPeriodicJobs queues the
+	// first one, and it is repeated while the worker runs, because a run can
+	// still end without a next one (a crash, a pass over the claim limit).
+	go keepPeriodicJobsSeeded(rootCtx, reseedInterval, func(ctx context.Context) {
+		seedPeriodicJobs(ctx, pool.Pool, cfg, logger)
+	})
 
-	// 7c. Order expire-sweep startup scheduling (feature #487) ---------------
-	// Same cron-like pattern as the idempotency cleanup above: seed the queue
-	// once, and every subsequent run is enqueued by the handler itself.
-	if err := ordering.ScheduleInitialExpireSweepJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a delayed first sweep only means an already-dead order
-		// lingers in pending_payment a little longer. This job only closes
-		// the order aggregate — the held inventory itself is released by
-		// reservation.expire_sweep, scheduled separately below.
-		logger.Warn("could not schedule initial order expire sweep job", "error", err.Error())
-	} else {
-		logger.Info("order expire sweep job scheduled at startup")
-	}
-
-	if err := conversions.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial conversions sweep job", "error", err.Error())
-	}
-
-	// 7d. Reservation expire-sweep startup scheduling ------------------------
-	// Same cron-like pattern: seed the queue once, and every subsequent run
-	// is enqueued by the handler itself. This is the job that actually
-	// releases TTL-expired reservation holds (session_seats/ga_unit rows and
-	// inventory_ledger.capacity_held) — without it a reservation the buyer
-	// abandoned stays held forever and the session shows sold out with
-	// nothing sold.
-	if err := reservationexpiry.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a delayed first sweep only means an already-dead hold
-		// lingers a little longer before its inventory is released.
-		logger.Warn("could not schedule initial reservation expire sweep job", "error", err.Error())
-	} else {
-		logger.Info("reservation expire sweep job scheduled at startup")
-	}
-	scheduleRefundSweep(rootCtx, pool.Pool, logger)
-	scheduleAllPayRefundSweep(rootCtx, pool.Pool, logger)
-	scheduleAllPayReconcile(rootCtx, pool.Pool, logger)
-	scheduleAllPayCancelLinks(rootCtx, pool.Pool, logger)
-	schedulePaymentRecover(rootCtx, pool.Pool, logger)
-	scheduleHoldClose(rootCtx, pool.Pool, logger)
-	scheduleAnalyticsJobs(rootCtx, pool.Pool, logger)
-	scheduleReferralSweep(rootCtx, pool.Pool, logger)
-	if err := cartreminder.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial cart reminder sweep job", "error", err.Error())
-	}
-	scheduleDisputeWatch(rootCtx, pool.Pool, logger)
-	schedulePaymentDomainsSweep(rootCtx, pool.Pool, cfg, logger)
-	scheduleShopSweep(rootCtx, pool.Pool, logger)
-	scheduleShopSubscriptionSweep(rootCtx, pool.Pool, logger)
-
-	// billing.collect writes the billable events the rate job turns into
-	// charges. It runs only once the owner names the date X
-	// (BILLING_COLLECT_SINCE); without it nothing is seeded and the handler
-	// does nothing.
-	if !cfg.BillingCollectSince.IsZero() {
-		if err := billingcollect.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-			logger.Warn("could not schedule initial billing collect job", "error", err.Error())
-		} else {
-			logger.Info("billing collect job scheduled at startup", "since", cfg.BillingCollectSince.Format(time.RFC3339))
-		}
-		if err := billingrate.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-			logger.Warn("could not schedule initial billing rate job", "error", err.Error())
-		}
-	}
-	scheduleBillingReconcile(rootCtx, pool.Pool, cfg, logger)
-	scheduleJobRetention(rootCtx, pool.Pool, logger)
-	if err := tierchain.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the next category opens a little later than announced.
-		logger.Warn("could not schedule initial tier chain sweep job", "error", err.Error())
-	}
-	if err := onboarding.ScheduleInitialSweep(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: reminders and expiry of onboarding drafts run a little later.
-		logger.Warn("could not schedule initial onboarding sweep job", "error", err.Error())
-	}
-	if err := venueplangenerate.ScheduleInitialSweep(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a stalled hall plan intake reaches an administrator later.
-		logger.Warn("could not schedule initial venue plan generate sweep job", "error", err.Error())
-	}
-	if err := contactform.ScheduleInitialPurge(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: old contact-form messages are deleted a little later.
-		logger.Warn("could not schedule initial contact form purge job", "error", err.Error())
-	}
-	if err := eventwatch.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the operator hears about an event a little later.
-		logger.Warn("could not schedule initial event change watch job", "error", err.Error())
-	}
-	if err := salesalert.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the organizer hears about a sell-out a little later.
-		logger.Warn("could not schedule initial sales state watch job", "error", err.Error())
-	}
-	if err := guestlist.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first guest list goes out a minute later.
-		logger.Warn("could not schedule initial guest list job", "error", err.Error())
-	}
-	if err := guestlistteam.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first team guest list goes out five minutes later.
-		logger.Warn("could not schedule initial team guest list job", "error", err.Error())
-	}
-	if err := scanreport.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first door report goes out five minutes later.
-		logger.Warn("could not schedule initial scanner session report job", "error", err.Error())
-	}
-
-	// 7e. Ops watchdog startup scheduling -------------------------------------
+	// 7c. Ops watchdog startup scheduling -------------------------------------
 	// ops.watchdog (internal/platform/opswatchdog) is a strictly read-only,
 	// self-scheduling job that turns sales and early-warning conditions into
 	// Telegram messages (internal/platform/opsalert) — built for the first
@@ -462,11 +357,6 @@ func run() error {
 		// which is equally safe (never replays history) — this call just
 		// does it eagerly and up front.
 		logger.Warn("could not seed initial ops watchdog cursors", "error", err.Error())
-	}
-	if err := opswatchdog.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial ops watchdog job", "error", err.Error())
-	} else {
-		logger.Info("ops watchdog job scheduled at startup")
 	}
 	opswatchdog.SendStartupMessage(rootCtx, opsNotifier, cfg.AppVersion, cfg.AppCommit)
 
@@ -525,39 +415,14 @@ func run() error {
 	go func() { runErrCh <- w.Run(rootCtx) }()
 
 	// 10. Wait for shutdown signal or fatal error ------------------------------
-	select {
-	case <-rootCtx.Done():
-		logger.Info("shutdown signal received; stopping worker")
-	case err := <-runErrCh:
-		// Worker.Run returned on its own — propagate any unexpected error.
-		if err != nil {
-			return fmt.Errorf("worker run: %w", err)
-		}
-		logger.Info("worker run exited cleanly without signal")
-		// Shut down the metrics server too before returning.
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutCancel()
-		_ = metricsSrv.Shutdown(shutCtx)
-		return nil
-	case err := <-metricsSrvErrCh:
-		// Metrics server crashed — surface the error but keep going;
-		// the job queue must not stop just because the scrape port is busy.
-		logger.Error("metrics server failed", "error", err)
-	}
+	// A loop that ended on its own takes the whole process down (non-zero
+	// exit) after the same orderly shutdown a signal gets.
+	fatalErr := waitForStop(rootCtx, runErrCh, outboxDispErrCh, metricsSrvErrCh, logger)
+	stop()
 
 	// 11. Graceful shutdown ---------------------------------------------------
 	if err := w.Stop(); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		logger.Warn("worker stop returned error", "error", err.Error())
-	}
-
-	// Drain runErrCh so the goroutine doesn't leak after Stop returns.
-	select {
-	case err := <-runErrCh:
-		if err != nil {
-			logger.Warn("worker exited with error", "error", err.Error())
-		}
-	case <-time.After(cfg.ShutdownTimeout):
-		logger.Warn("worker goroutine did not exit within shutdown timeout")
 	}
 
 	// Shut down the metrics/healthz HTTP server gracefully.
@@ -583,22 +448,25 @@ func run() error {
 		logger.Warn("outbox events dispatcher stop returned error", "error", err.Error())
 	}
 
+	if fatalErr != nil {
+		return fatalErr
+	}
 	logger.Info("arena-worker stopped cleanly")
 	return nil
 }
 
-// buildWorkerOptions maps the config onto the worker loop. The retry pause
-// for checkout.issue_tickets grows up to WORKER_RETRY_BACKOFF_MAX.
+// buildWorkerOptions maps the config onto the worker loop. The pause before a
+// failed job's next attempt grows from WORKER_RETRY_BACKOFF_BASE up to
+// WORKER_RETRY_BACKOFF_MAX, for every job type.
 func buildWorkerOptions(cfg *config.Config, pool *database.Pool, registry *worker.Registry, logger *slog.Logger) worker.Options {
 	return worker.Options{
-		Pool:                pool,
-		Registry:            registry,
-		Logger:              logger,
-		PollInterval:        cfg.WorkerPollInterval,
-		RetryBackoffJobType: issuejob.JobType,
-		RetryBackoffBase:    cfg.WorkerRetryBackoffBase,
-		RetryBackoffMax:     cfg.WorkerRetryBackoffMax,
-		ShutdownTimeout:     cfg.ShutdownTimeout,
+		Pool:             pool,
+		Registry:         registry,
+		Logger:           logger,
+		PollInterval:     cfg.WorkerPollInterval,
+		RetryBackoffBase: cfg.WorkerRetryBackoffBase,
+		RetryBackoffMax:  cfg.WorkerRetryBackoffMax,
+		ShutdownTimeout:  cfg.ShutdownTimeout,
 	}
 }
 
@@ -723,6 +591,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 			"env", "CONTACT_FORM_TURNSTILE_SECRET/CONTACT_FORM_TURNSTILE_SITE_KEY")
 	}
 	reg.Register(delivery.JobType, delivery.NewHandler(deliveryOpts))
+	// ticket.redeliver_sweep queues a ticket letter again when its job gave up
+	// during a long mail outage or was never queued.
+	reg.Register(delivery.JobTypeRedeliverSweep, delivery.NewRedeliverSweepHandler(pool, logger))
 	// session.change_email is the letter Arena writes to a buyer whose session
 	// moved or was cancelled (sessionchange.Apply queues it in the move's own
 	// transaction). It shares the sender, media store and queries of
@@ -1047,6 +918,8 @@ func registerOpsWatchdogHandler(reg *worker.Registry, pool *pgxpool.Pool, cfg *c
 		Interval:         opswatchdog.DefaultInterval,
 		Scheduler:        opswatchdog.NewPGScheduler(pool),
 		HeartbeatHourUTC: cfg.OpsWatchdogHeartbeatHourUTC,
+		PeriodicJobTypes: periodicJobTypes(cfg),
+		LetterJobTypes:   letterJobTypes(),
 	}))
 	logger.Info("ops.watchdog handler registered",
 		"interval", opswatchdog.DefaultInterval.String(),

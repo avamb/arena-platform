@@ -54,12 +54,17 @@ func (e *Engine) finish(ctx, stop context.Context, r Refund, pay Payment) bool {
 	if !r.Accepted() {
 		return true
 	}
-	cancelled, ok := e.cancelTickets(ctx, stop, r, pay)
+	covered, ok := e.cancelTickets(ctx, stop, r, pay)
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleWriteTimeout)
 	defer cancel()
 	// A referral cashback (spec 52) moves money back without refunding a
 	// ticket: the order keeps its status and no site hears "refunded".
 	cashback := r.Origin == OriginReferralCashback
+	for _, t := range covered {
+		if t.linked {
+			cashback = false // it returned the last of the money and cancelled a ticket
+		}
+	}
 	if cashback {
 		// A shop order is the exception: its status also depends on the
 		// cashback (ordinary refunds + cashback may have returned the whole
@@ -74,7 +79,7 @@ func (e *Engine) finish(ctx, stop context.Context, r Refund, pay Payment) bool {
 	// otherwise the repair publishes it when it finishes the cancellation,
 	// so a site never hears "refunded" for a ticket that still admits, and
 	// never hears it twice.
-	if ok && !cashback && r.State == StateSucceeded && !e.publish(wctx, r, pay, cancelled) {
+	if ok && !cashback && r.State == StateSucceeded && !e.publish(wctx, r, pay, covered) {
 		ok = false
 	}
 	if ok {
@@ -93,10 +98,11 @@ func (e *Engine) markSettled(ctx context.Context, r Refund) bool {
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE refunds SET settled_at = now()
 			WHERE id = $1 AND state = $2 AND settled_at IS NULL`, r.ID, r.State)
-		if err != nil || tag.RowsAffected() == 0 || r.State != StateSucceeded || r.Origin == OriginReferralCashback {
+		if err != nil || tag.RowsAffected() == 0 || r.State != StateSucceeded {
 			return err
 		}
-		// The money went back: with a lost dispute it may be the whole payment.
+		// The money went back, a cashback included: with a lost dispute it may
+		// be the whole payment.
 		return QueueLossCheckTx(ctx, tx, r.PaymentIntentID)
 	}); err != nil {
 		e.logger.Error("refunds: marking the refund settled failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
@@ -112,77 +118,83 @@ type scopeTicket struct {
 	active bool
 	// cancel: this refund is the one that cancels the ticket.
 	cancel bool
+	// own: the ticket the refund names.
+	own bool
+	// linked: this refund cancelled the ticket.
+	linked bool
+}
+
+// byRest: the refund cancels the ticket only because the whole ticket money is
+// back, not because it was asked to cancel this one.
+func (t scopeTicket) byRest(r Refund) bool {
+	return t.cancel && (!t.own || !r.CancelTicket)
+}
+
+// refunded is the money of r that belongs to the ticket: the refund's own
+// amount for the ticket it names, for any other what the ticket cost. alone:
+// r covers no other ticket (a legacy ticket has no order line to ask).
+func (t scopeTicket) refunded(r Refund, alone bool) int64 {
+	if t.own && r.Origin != OriginReferralCashback {
+		return r.Amount
+	}
+	if t.price == 0 && alone && r.TicketID == nil && !r.fromTicketCancel() {
+		return r.Amount
+	}
+	return t.price
 }
 
 // refundScope lists the tickets a refund covers (third review, H1/M4;
 // fourth review, H-1). It is the ONE place that decides it: the sweep's
 // repair selects by settled_at, never by its own copy of these rules.
-//   - a ticket-level refund covers its ticket; it cancels it when
-//     cancel_ticket is set. A money-only refund of a ticket whose
-//     cancellation ANOTHER live refund owns covers nothing (that refund
-//     speaks for the ticket);
-//   - a refund written by the ticket-cancel route (fromTicketCancel, its
-//     cancelled_ticket_id marker) covers that ticket when the ticket links
-//     back to it through tickets.refund_id OR carries no link at all (the
-//     route writes the link best-effort, a failed write must not silence
-//     the refund; a ticket linked to ANOTHER refund is that refund's), and cancels nothing (fifth
-//     review, M-4): the operator cancelled its ticket before the refund existed,
-//     and its amount — even the whole payment — is that ticket's money;
-//   - an order-level refund (no ticket, the flat POST /v1/refunds) of the
-//     WHOLE payment covers every ticket of the order that it cancelled
-//     already (tickets.refund_id) plus every active ticket no other live
-//     refund owns — the set stays the same however many times it is
-//     settled, so a cancellation that failed half-way is finished later;
-//   - so does the partial order-level refund that completes the return of the
-//     whole ticket money together with the refunds before it;
-//   - any other partial order-level refund covers nothing (its tickets were put on
-//     review hold when the provider accepted it), and so does any order-level
-//     refund of a payment that did not complete the checkout (PaidByAnother).
+//   - its own ticket: the one a ticket-level refund names (it cancels it when
+//     cancel_ticket is set; a money-only refund of a ticket whose cancellation
+//     ANOTHER live refund owns does not speak for it), or the one the
+//     ticket-cancel route cancelled before it wrote the refund
+//     (cancelled_ticket_id; the link in tickets.refund_id is best-effort, so a
+//     ticket without a link counts, one linked to ANOTHER refund does not, and
+//     nothing is cancelled again, fifth review M-4);
+//   - every ticket it cancelled already (tickets.refund_id), whatever happened
+//     to the other refunds of the payment since: it still owes the
+//     announcement;
+//   - every other active ticket of the checkout once the ticket money is back
+//     in full (coversTheRestTx). One that was scanned at the gate is not
+//     cancelled: it keeps its place and goes on review hold (keepScanned).
+//
+// A partial refund without a ticket covers nothing (its tickets were put on
+// review hold when the provider accepted it).
 func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scopeTicket, error) {
+	if r.ShopOrderID != nil {
+		return nil, nil // a shop-order refund returns goods money and covers no ticket
+	}
 	var out []scopeTicket
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		var (
-			rows pgx.Rows
-			err  error
-		)
-		whole := r.Amount >= pay.TicketAmount()
-		if !whole && r.speaksForTheOrder(pay) {
-			if whole, err = completesTicketMoneyTx(ctx, tx, r, pay); err != nil {
-				return err
-			}
+		rest, err := coversTheRestTx(ctx, tx, r, pay)
+		if err != nil {
+			return err
 		}
-		switch {
-		case r.ShopOrderID != nil:
-			return nil // a shop-order refund returns goods money and covers no ticket
-		case r.TicketID != nil:
-			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', $2::boolean
-				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
-				WHERE t.id = $1 AND ($2::boolean OR NOT EXISTS (
-					SELECT 1 FROM refunds o WHERE o.ticket_id = t.id AND o.id <> $3
-					  AND o.cancel_ticket AND o.state NOT IN ('failed', 'rejected')))`,
-				*r.TicketID, r.CancelTicket, r.ID)
-		case r.fromTicketCancel():
-			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', false
-				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
-				WHERE t.id = $2 AND (t.refund_id = $1 OR t.refund_id IS NULL)`, r.ID, *r.CancelledTicketID)
-		case pay.CheckoutSessionID != nil && !pay.PaidByAnother && whole:
-			rows, err = tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active', true
-				FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
-				WHERE t.checkout_session_id = $1
-				  AND (t.refund_id = $2 OR (t.status = 'active' AND t.refund_id IS NULL AND NOT EXISTS (
-				       SELECT 1 FROM refunds o WHERE o.ticket_id = t.id AND o.id <> $2
-				         AND o.cancel_ticket AND o.state NOT IN ('failed', 'rejected'))))
-				ORDER BY t.ordinal, t.id`, *pay.CheckoutSessionID, r.ID)
-		default:
-			return nil
-		}
+		rows, err := tx.Query(ctx, `SELECT t.id, COALESCE(oi.total, 0)::bigint, t.status = 'active',
+				CASE WHEN t.id = $2 AND NOT $5::boolean THEN $4::boolean WHEN t.id = $3 THEN false ELSE true END,
+				t.id IS NOT DISTINCT FROM COALESCE($2::uuid, $3::uuid), t.refund_id IS NOT DISTINCT FROM $1
+			FROM tickets t LEFT JOIN order_items oi ON oi.ticket_id = t.id
+			WHERE (t.id = $2 AND ($4::boolean OR $5::boolean OR NOT EXISTS (
+			          SELECT 1 FROM refunds o WHERE o.ticket_id = t.id AND o.id <> $1
+			            AND o.cancel_ticket AND o.state NOT IN ('failed', 'rejected'))))
+			   OR (t.id = $3 AND (t.refund_id = $1 OR t.refund_id IS NULL))
+			   OR t.refund_id = $1
+			   -- A ticket another accepted refund is cancelling is that refund's.
+			   -- One only asked for will never be sent: its money is gone.
+			   OR ($5::boolean AND t.checkout_session_id = $6 AND t.status = 'active' AND t.refund_id IS NULL
+			       AND NOT EXISTS (SELECT 1 FROM refunds o WHERE o.ticket_id = t.id AND o.id <> $1 AND o.cancel_ticket
+			             AND (o.state = 'succeeded' OR (o.state = 'provider_pending' AND o.provider_refund_id IS NOT NULL))))
+			ORDER BY t.ordinal, t.id`,
+			r.ID, r.TicketID, r.CancelledTicketID, r.CancelTicket, rest, pay.CheckoutSessionID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var t scopeTicket
-			if err := rows.Scan(&t.id, &t.price, &t.active, &t.cancel); err != nil {
+			if err := rows.Scan(&t.id, &t.price, &t.active, &t.cancel, &t.own, &t.linked); err != nil {
 				return err
 			}
 			out = append(out, t)
@@ -192,22 +204,48 @@ func (e *Engine) refundScope(ctx context.Context, r Refund, pay Payment) ([]scop
 	return out, err
 }
 
+// coversTheRestTx reports whether the accepted refund r leaves nothing of the
+// ticket money of its checkout: no ticket may then stay active, whichever
+// refund came last and whether it names a ticket. Per-ticket refunds alone
+// never decide about a ticket: one made with cancel_ticket false leaves its
+// ticket valid by the organizer's own choice, so at least one refund that
+// names no ticket must be part of the sum (ReturnedTicketMoney.ByUnnamed).
+func coversTheRestTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) (bool, error) {
+	if !r.Accepted() || pay.CheckoutSessionID == nil || pay.ID == uuid.Nil {
+		return false, nil
+	}
+	money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+	if err != nil {
+		return false, err
+	}
+	other, err := PaidByAnotherPaymentTx(ctx, tx, pay.ID)
+	if err != nil || other {
+		return false, err
+	}
+	if !several && r.TicketID == nil && !r.fromTicketCancel() && r.Origin != OriginReferralCashback && r.Amount >= pay.TicketAmount() {
+		return true, nil
+	}
+	return money.AllReturned && money.ByUnnamed, nil
+}
+
 // cancelTickets cancels every active ticket of the refund's scope that it
-// is due to cancel, each on its own deadline, and returns the ids of the
-// whole scope. It starts no new cancellation once ctx is done (a big order
+// is due to cancel, each on its own deadline, and returns the scope without
+// the scanned tickets it left valid. It starts no new cancellation once ctx is done (a big order
 // must not hold the caller far past its deadline, fourth review M-a). ok is
 // false when a due cancellation failed or was not started; the refund then
 // stays unsettled and the sweep's repair finishes it.
-func (e *Engine) cancelTickets(ctx, stop context.Context, r Refund, pay Payment) (ids []string, ok bool) {
+func (e *Engine) cancelTickets(ctx, stop context.Context, r Refund, pay Payment) (covered []scopeTicket, ok bool) {
 	scope, err := e.refundScope(ctx, r, pay)
 	if err != nil {
 		e.logger.Error("refunds: listing the refund's tickets failed", "refund_id", r.ID.String(), "error", err.Error())
 		return nil, false
 	}
-	ids = make([]string, 0, len(scope))
 	ok = true
+	others := false
+	kept := map[uuid.UUID]bool{}
 	for _, t := range scope {
-		ids = append(ids, t.id.String())
+		rest := t.byRest(r)
+		others = others || rest || !t.own
 		if !t.cancel || !t.active {
 			continue
 		}
@@ -216,62 +254,80 @@ func (e *Engine) cancelTickets(ctx, stop context.Context, r Refund, pay Payment)
 			continue
 		}
 		amount := t.price
-		if r.TicketID != nil {
+		if t.own && r.Origin != OriginReferralCashback {
 			amount = r.Amount
 		}
 		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ticketCancelTimeout)
-		done := e.cancelOne(tctx, CancelRequest{TicketID: t.id, RefundID: r.ID, Amount: amount, Reason: deref(r.Reason)})
+		done, scanned := e.cancelOne(tctx, CancelRequest{TicketID: t.id, RefundID: r.ID, Amount: amount, Reason: deref(r.Reason), KeepScanned: rest})
+		if scanned {
+			done, kept[t.id] = e.keepScanned(tctx, r, t.id), true
+		}
 		cancel()
 		if !done {
 			ok = false
 		}
 	}
-	if ok && len(ids) > 0 && r.Amount < pay.TicketAmount() && r.speaksForTheOrder(pay) {
-		// Two partial refunds accepted together may both see the whole money
-		// returned: each ticket is announced by the one that cancelled it.
+	if ok && others && r.Amount < pay.TicketAmount() {
+		// Two refunds accepted together may both see the whole money returned:
+		// each ticket is announced by the one that cancelled it.
 		if scope, err = e.refundScope(ctx, r, pay); err != nil {
 			return nil, false
 		}
-		ids = ids[:0]
-		for _, t := range scope {
-			ids = append(ids, t.id.String())
+	}
+	for _, t := range scope {
+		if r.Origin == OriginReferralCashback && !t.linked {
+			continue // a cashback speaks only for the tickets it cancelled
+		}
+		if t.own || !kept[t.id] {
+			covered = append(covered, t)
 		}
 	}
-	return ids, ok
+	return covered, ok
 }
 
-// speaksForTheOrder: a refund of ticket money that names no ticket and goes
-// back through the payment that bought the order.
-func (r Refund) speaksForTheOrder(pay Payment) bool {
-	return r.TicketID == nil && r.ShopOrderID == nil && !r.fromTicketCancel() && r.Origin != OriginReferralCashback &&
-		pay.CheckoutSessionID != nil && !pay.PaidByAnother
-}
-
-// completesTicketMoneyTx reports whether the accepted refund r and the other
-// accepted refunds of the payment return the whole ticket money together: the
-// remaining tickets then end as they do after one full refund.
-func completesTicketMoneyTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) (bool, error) {
-	if !r.Accepted() || pay.ID == uuid.Nil {
-		return false, nil
+// keepScanned puts the review hold on a ticket that was used at the gate
+// although its money went back with the rest of the payment: it stays valid,
+// its place is not sold again, and a person decides. The scan is read again
+// under the row lock; one taken back meanwhile makes the settle repeat.
+func (e *Engine) keepScanned(ctx context.Context, r Refund, ticket uuid.UUID) bool {
+	err := e.inTx(ctx, func(tx pgx.Tx) error {
+		if err := LockTicketTx(ctx, tx, ticket); err != nil {
+			return err
+		}
+		used, err := HoldUsedTicketsTx(ctx, tx, []uuid.UUID{ticket}, refundHoldReason(r.ID))
+		if err == nil && len(used) == 0 {
+			err = errors.New("the scan was taken back meanwhile")
+		}
+		return err
+	})
+	if err != nil {
+		e.logger.Error("refunds: the review hold of a used ticket failed; the sweep repair retries it",
+			"refund_id", r.ID.String(), "ticket_id", ticket.String(), "error", err.Error())
+		return false
 	}
-	returned, err := TicketMoneyReturnedTx(ctx, tx, pay.ID)
-	return returned.AllReturned, err
+	e.logger.Error("refunds: THE MONEY OF A USED TICKET WAS RETURNED; it was not cancelled and waits for review",
+		"event", "refund_of_used_ticket", "refund_id", r.ID.String(), "ticket_id", ticket.String())
+	return true
 }
 
 // cancelOne reports whether the ticket is cancelled now (already cancelled
-// counts).
-func (e *Engine) cancelOne(ctx context.Context, req CancelRequest) bool {
+// counts), or was left alone because it was scanned (KeepScanned).
+func (e *Engine) cancelOne(ctx context.Context, req CancelRequest) (done, scanned bool) {
 	if e.cancelTicket == nil {
 		e.logger.Warn("refunds: no ticket canceller wired; the sweep repair will cancel the ticket",
 			"refund_id", req.RefundID.String(), "ticket_id", req.TicketID.String())
-		return false
+		return false, false
 	}
-	if err := e.cancelTicket(ctx, req); err != nil && !errors.Is(err, ErrTicketNotActive) {
+	err := e.cancelTicket(ctx, req)
+	if errors.Is(err, ErrTicketScanned) {
+		return false, true
+	}
+	if err != nil && !errors.Is(err, ErrTicketNotActive) {
 		e.logger.Error("refunds: ticket cancellation after an accepted refund failed; the sweep repair retries it",
 			"refund_id", req.RefundID.String(), "ticket_id", req.TicketID.String(), "error", err.Error())
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
 
 // projectOrder moves the order to refunded (no active ticket left) or
@@ -311,6 +367,20 @@ func (e *Engine) projectPaymentOnly(ctx context.Context, r Refund, pay Payment) 
 	return true
 }
 
+// ProjectRefundTx is ProjectOrderTx of a stored refund, for a route that moves
+// refunds without the engine.
+func (e *Engine) ProjectRefundTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID) error {
+	r, err := getRefund(ctx, tx, refundID, false)
+	if err != nil || r.PaymentIntentID == uuid.Nil {
+		return err
+	}
+	pay, err := getPayment(ctx, tx, r.PaymentIntentID)
+	if err != nil {
+		return err
+	}
+	return e.ProjectOrderTx(ctx, tx, r, pay)
+}
+
 // ProjectOrderTx updates the order affected by the refund on the caller's
 // transaction. The caller holds the payment lock for a shop-order refund.
 func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) error {
@@ -323,8 +393,16 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	if r.OrderID == nil && pay.CheckoutSessionID == nil {
 		return nil
 	}
-	if pay.PaidByAnother && r.TicketID == nil && !r.fromTicketCancel() {
-		return nil // this payment did not buy the order
+	other := false
+	if pay.ID != uuid.Nil {
+		// Read again: a refund of another payment may have changed the answer.
+		var err error
+		if other, err = PaidByAnotherPaymentTx(ctx, tx, pay.ID); err != nil {
+			return err
+		}
+		if other && r.TicketID == nil && !r.fromTicketCancel() {
+			return nil // this payment did not buy the order
+		}
 	}
 	orderID := r.OrderID
 	if orderID == nil {
@@ -348,8 +426,12 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 		return err
 	}
 	// A checkout without any ticket is not issued yet: "no active ticket left"
-	// says nothing about it, only the money returned does.
-	unissued := false
+	// says nothing about it, only the money returned does. Once all of it is
+	// back, tickets kept only because they were used at the gate (their hold
+	// says so) do not make the refund a partial one (allBack). As long as it is
+	// not, tickets that a lost dispute cancelled were not refunded by arena
+	// (partByBank): without them the order would say refunded for a part.
+	unissued, allBack, partByBank := false, false, false
 	if pay.ID != uuid.Nil {
 		var noTickets bool
 		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM tickets t
@@ -357,19 +439,29 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 			return err
 		}
 		if noTickets {
-			returned, err := TicketMoneyReturnedTx(ctx, tx, pay.ID)
+			returned, _, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
 			if err != nil {
 				return err
 			}
 			unissued = !returned.AllReturned
+		} else if !other {
+			returned, _, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			allBack = returned.AllReturned && returned.ByUnnamed
+			partByBank = !returned.AllReturned
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE orders o
 		SET status = CASE WHEN $2::boolean OR EXISTS (SELECT 1 FROM tickets t
-		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
+		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active'
+		                                  AND NOT ($3::boolean AND t.review_hold AND starts_with(COALESCE(t.review_hold_reason, ''), $4)))
+		                  OR ($5::boolean AND EXISTS (SELECT 1 FROM order_events oe WHERE oe.order_id = o.id
+		                                AND oe.type = 'ticket_cancelled' AND oe.payload->>'reason' = '`+TicketLostReason+`'))
 		                  THEN 'partially_refunded' ELSE 'refunded' END,
 		    updated_at = now()
-		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued); err != nil {
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack, usedTicketHoldPrefix, partByBank); err != nil {
 		return err
 	}
 	var already bool
@@ -413,22 +505,40 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 // commits the claim before the outbox write; a crash between the two loses
 // that one publish (spec 36 §14). It reports whether the publish is done
 // (claimed now or before, or nothing to send).
-func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, ticketIDs []string) bool {
-	if (e.publishRefunded == nil && e.appendRefunded == nil) || len(ticketIDs) == 0 {
+//
+// Each ticket is announced with its own money, and not again when another
+// refund that cancelled it has announced it.
+func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, covered []scopeTicket) bool {
+	if (e.publishRefunded == nil && e.appendRefunded == nil) || len(covered) == 0 {
 		return true
 	}
 	cs := ""
 	if pay.CheckoutSessionID != nil {
 		cs = pay.CheckoutSessionID.String()
 	}
+	amounts := map[string]int64{}
+	ids := make([]uuid.UUID, 0, len(covered))
+	for _, t := range covered {
+		ids = append(ids, t.id)
+		amounts[t.id.String()] = t.refunded(r, len(covered) == 1)
+	}
 	if e.appendRefunded != nil {
 		if err := e.inTx(ctx, func(tx pgx.Tx) error {
+			due, err := notAnnouncedTx(ctx, tx, r.ID, ids)
+			if err != nil {
+				return err
+			}
 			tag, err := tx.Exec(ctx, `UPDATE refunds SET refunded_published_at = now()
 				WHERE id = $1 AND refunded_published_at IS NULL`, r.ID)
 			if err != nil || tag.RowsAffected() != 1 {
 				return err
 			}
-			return e.appendRefunded(ctx, tx, ticketIDs, cs, r.ID.String(), r.Currency, r.Amount)
+			for _, id := range due {
+				if err := e.appendRefunded(ctx, tx, []string{id}, cs, r.ID.String(), r.Currency, amounts[id]); err != nil {
+					return err
+				}
+			}
+			return nil
 		}); err != nil {
 			e.logger.Error("refunds: writing the refunded events failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
 			return false
@@ -436,7 +546,12 @@ func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, ticketIDs [
 		return true
 	}
 	claimed := false
+	var due []string
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if due, err = notAnnouncedTx(ctx, tx, r.ID, ids); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE refunds SET refunded_published_at = now()
 			WHERE id = $1 AND refunded_published_at IS NULL`, r.ID)
 		claimed = err == nil && tag.RowsAffected() == 1
@@ -448,6 +563,30 @@ func (e *Engine) publish(ctx context.Context, r Refund, pay Payment, ticketIDs [
 	if !claimed {
 		return true
 	}
-	e.publishRefunded(ctx, ticketIDs, cs, r.ID.String(), r.Currency, r.Amount)
+	for _, id := range due {
+		e.publishRefunded(ctx, []string{id}, cs, r.ID.String(), r.Currency, amounts[id])
+	}
 	return true
+}
+
+// notAnnouncedTx locks the tickets and returns those v1.ticket.refunded was
+// not sent for by ANOTHER refund that cancels them: the one the ticket is
+// linked to, or one that names it with cancel_ticket or cancelled_ticket_id.
+// The lock lets two refunds settling at once see each other's claim. A
+// money-only refund of a ticket cancels nothing, so it never counts here.
+func notAnnouncedTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID, ids []uuid.UUID) ([]string, error) {
+	if err := lockTicketsTx(ctx, tx, ids); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT t.id::text FROM tickets t
+		WHERE t.id = ANY($2::uuid[]) AND NOT EXISTS (SELECT 1 FROM refunds o
+			WHERE o.id <> $1
+			  AND (o.id = t.refund_id OR (o.ticket_id = t.id AND o.cancel_ticket) OR o.cancelled_ticket_id = t.id)
+			  -- A refund of the provider's dashboard writes its events with the row.
+			  AND (o.refunded_published_at IS NOT NULL OR (o.id = t.refund_id AND o.origin = '`+originProviderDashboard+`')))
+		ORDER BY t.ordinal, t.id`, refundID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
