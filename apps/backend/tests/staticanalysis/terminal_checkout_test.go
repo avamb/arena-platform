@@ -224,6 +224,7 @@ var terminalNonPurchase = map[string]string{
 	"ordering.ExpireIfStillPending":    "низкоуровневая запись, места вызова проверяются",
 	"htickets.ExternalRefundOrder":     "возврат состоявшейся оплаты",
 	"htickets.projectRefundOntoOrder":  "возврат состоявшейся оплаты",
+	"htickets.reopenOrderTx":           "возврат не состоялся, заказ снова оплачен",
 	"refunds.ProjectOrderTx":           "возврат состоявшейся оплаты",
 	"hbil24.payExecuteLocked":          "подтверждение платежа",
 }

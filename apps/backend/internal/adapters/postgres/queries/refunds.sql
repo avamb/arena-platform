@@ -88,6 +88,7 @@ WHERE  provider_refund_id = $1
 -- cancelled rows so the caller can release each ticket's seat / GA
 -- unit, restore capacity and revoke barcodes in the same transaction.
 -- Pre-AB-49 this query updated tickets only and released nothing.
+-- $4: tickets that stay as they are (used at the gate).
 UPDATE tickets
 SET    status              = 'cancelled',
        cancelled_at        = now(),
@@ -98,6 +99,7 @@ SET    status              = 'cancelled',
        updated_at          = now()
 WHERE  checkout_session_id = $1
   AND  status = 'active'
+  AND  NOT (id = ANY($4::uuid[]))
 RETURNING id, checkout_session_id, session_id, tier_id, holder_email,
           status, issued_at, created_at, updated_at,
           seat_key, seat_sector, seat_row, seat_number, ordinal,
