@@ -43,6 +43,7 @@ import (
 	inventorydomain "github.com/abhteam/arena_new/apps/backend/internal/domain/inventory"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
@@ -832,7 +833,8 @@ func (h *Handler) cancelReservationTx(ctx context.Context, id uuid.UUID) (gen.Re
 // may still do.
 type otherPayments struct {
 	// canPay: one may still bring its money or keeps it: a page inside its
-	// life, a payment being confirmed, a succeeded one that was not returned.
+	// life, a payment being confirmed, a succeeded one that was not returned
+	// (money a lost dispute took counts as returned).
 	canPay bool
 	// returning: one is being returned in full, the refund is not finished.
 	returning bool
@@ -846,14 +848,17 @@ func loadOtherPayments(ctx context.Context, db gen.DBTX, checkouts []uuid.UUID, 
 		           -- No page lives longer than a day.
 		           OR (pi.state IN ('created', 'requires_action')
 		               AND COALESCE(pi.page_expires_at, pi.created_at + interval '24 hours') > now())
-		           OR (pi.state = 'succeeded' AND r.sent < pi.amount)), false),
-		       COALESCE(bool_or(pi.state = 'succeeded' AND r.sent >= pi.amount AND r.finished < pi.amount), false),
+		           OR (pi.state = 'succeeded' AND r.sent + l.lost < pi.amount)), false),
+		       COALESCE(bool_or(pi.state = 'succeeded' AND r.sent + l.lost >= pi.amount AND r.finished + l.lost < pi.amount), false),
 		       COALESCE(bool_or(pi.state = 'manual_review'), false)
 		  FROM payment_intents pi
 		 CROSS JOIN LATERAL (
 		       SELECT COALESCE(sum(amount) FILTER (WHERE state IN ('approved', 'provider_pending', 'succeeded')), 0) AS sent,
 		              COALESCE(sum(amount) FILTER (WHERE state = 'succeeded' AND (provider IS NULL OR settled_at IS NOT NULL)), 0) AS finished
 		         FROM refunds WHERE payment_intent_id = pi.id) r
+		 CROSS JOIN LATERAL (
+		       SELECT COALESCE(sum(d.amount_minor), 0) AS lost FROM payment_disputes d
+		        WHERE d.payment_intent_id = pi.id AND upper(btrim(d.currency)) = upper(btrim(pi.currency)) AND `+refunds.FinalLossSQL+`) l
 		 WHERE pi.checkout_session_id = ANY($1::uuid[]) AND pi.id <> $2 AND COALESCE(pi.failure_code, '') <> $3`,
 		checkouts, except, gen.PaymentIntentFailureSuperseded).Scan(&o.canPay, &o.returning, &o.inReview)
 	return o, err

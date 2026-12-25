@@ -48,6 +48,18 @@ func writeRefundError(w http.ResponseWriter, r *http.Request, e *refunds.Error) 
 	httputil.WriteJSON(w, e.Status, httputil.ErrorEnvelope(e.Code, e.Message, r))
 }
 
+// writeDisputeCheckError answers the result of refunds.CheckDisputesTx: its
+// refusal as it is, a database error as a 500.
+func (h *Handler) writeDisputeCheckError(w http.ResponseWriter, r *http.Request, err error) {
+	if ref, ok := refunds.AsDisputeRefusal(err); ok {
+		writeRefundError(w, r, ref)
+		return
+	}
+	h.logger.Error("refund: dispute check failed", "error", err.Error())
+	httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+		"refund.dispute_check_failed", "failed to check the payment's disputes", r))
+}
+
 // refundRouteAllowed is the create route's pre-check on the pool. A missing
 // payment passes: the transactional path answers its own 404. A foreign one
 // answers the same 404 as a missing one (PAY-00) before its route could

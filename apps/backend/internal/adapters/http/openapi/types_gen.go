@@ -8513,6 +8513,12 @@ type DisputeCard struct {
 
 	// TestOutcomeAvailable The payment key is a test one, so submit may ask for a test outcome.
 	TestOutcomeAvailable bool `json:"test_outcome_available"`
+
+	// TicketsNeverIssued Present when the dispute was lost before the order's tickets were issued, so none were made, and the outcome was corrected later. That many tickets must be issued by hand. Absent while the whole payment is back with the buyer all the same.
+	TicketsNeverIssued *int `json:"tickets_never_issued,omitempty"`
+
+	// TicketsStayCancelled Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand. Absent while the whole payment is back with the buyer all the same.
+	TicketsStayCancelled *int `json:"tickets_stay_cancelled,omitempty"`
 }
 
 // DisputeDeadlineRequest The deadline and address from the provider's letter.
@@ -8603,6 +8609,15 @@ type DisputeLowValue struct {
 
 	// Threshold Threshold of the dispute's currency in minor units; 0 when none.
 	Threshold int64 `json:"threshold"`
+}
+
+// DisputeOutcomeRequest The bank's decision on an e-mail or manual dispute, from the provider's letter.
+type DisputeOutcomeRequest struct {
+	// Note Where the decision comes from (the provider's letter); at most 2000 characters.
+	Note *string `json:"note,omitempty"`
+
+	// Outcome `won`, `withdrawn` or `lost`.
+	Outcome string `json:"outcome"`
 }
 
 // DisputePackage One version of a dispute's evidence package.
@@ -15909,7 +15924,7 @@ type OrderRefundTicketOption struct {
 	// InProgress True when a refund that cancels this ticket is already under way.
 	InProgress bool `json:"in_progress"`
 
-	// NotRefundableReason Why `refundable` is 0 although the ticket is active and has money left: `ticket_scanned` (the ticket was already scanned at the gate; never refunded) or `review_hold` (a refund made outside arena put the order's tickets under review). Null otherwise.
+	// NotRefundableReason Why `refundable` is 0 although the ticket is active and has money left: `ticket_scanned` (the ticket was already scanned at the gate; never refunded), `review_hold` (a refund made outside arena put the order's tickets under review) or `payment_disputed` (the payment has an open dispute at the buyer's bank, or a lost dispute already returned what was left). Null otherwise.
 	NotRefundableReason *string `json:"not_refundable_reason"`
 
 	// Paid What the buyer paid for this ticket in minor units, null when the order item carries no price.
@@ -31326,6 +31341,12 @@ type GetV1OrganizationsOrgIdDisputesParams struct {
 	Offset *int `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
+// PostV1OrganizationsOrgIdDisputesDisputeIdOutcomeParams defines parameters for PostV1OrganizationsOrgIdDisputesDisputeIdOutcome.
+type PostV1OrganizationsOrgIdDisputesDisputeIdOutcomeParams struct {
+	// XAdminReason Human-readable business reason for the change.
+	XAdminReason string `json:"X-Admin-Reason"`
+}
+
 // ListOrgEventsParams defines parameters for ListOrgEvents.
 type ListOrgEventsParams struct {
 	// Lang BCP-47 locale override.
@@ -33267,6 +33288,9 @@ type PostV1OrganizationsOrgIdDisputesJSONRequestBody = CreateManualDisputeReques
 
 // PostV1OrganizationsOrgIdDisputesDisputeIdDeadlineJSONRequestBody defines body for PostV1OrganizationsOrgIdDisputesDisputeIdDeadline for application/json ContentType.
 type PostV1OrganizationsOrgIdDisputesDisputeIdDeadlineJSONRequestBody = DisputeDeadlineRequest
+
+// PostV1OrganizationsOrgIdDisputesDisputeIdOutcomeJSONRequestBody defines body for PostV1OrganizationsOrgIdDisputesDisputeIdOutcome for application/json ContentType.
+type PostV1OrganizationsOrgIdDisputesDisputeIdOutcomeJSONRequestBody = DisputeOutcomeRequest
 
 // PostV1OrganizationsOrgIdDisputesDisputeIdSubmitJSONRequestBody defines body for PostV1OrganizationsOrgIdDisputesDisputeIdSubmit for application/json ContentType.
 type PostV1OrganizationsOrgIdDisputesDisputeIdSubmitJSONRequestBody = SubmitDisputeRequest

@@ -149,6 +149,14 @@ func (s *Service) writeShopCashback(ctx context.Context, rw gen.ReferralRewardRo
 	if amount <= 0 {
 		return uuid.Nil, &outcome{state: StateCapped, reason: "cap_reached"}
 	}
+	// A dispute of the referrer's payment (refunds/disputed.go): open waits,
+	// lost ends the reward.
+	if err := refunds.CheckDisputesTx(ctx, tx, pi.ID, amount); err != nil {
+		if oc := disputeOutcome(err); oc != nil {
+			return uuid.Nil, oc
+		}
+		return uuid.Nil, err
+	}
 
 	reason := fmt.Sprintf("Referral cashback for friend order %d", friendNumber)
 	by := "referral"

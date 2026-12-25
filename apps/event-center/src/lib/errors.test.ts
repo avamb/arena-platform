@@ -87,6 +87,19 @@ describe("describeApiError", () => {
     });
   }
 
+  it("tells an open dispute from a lost one (refund.payment_disputed, details.reason)", () => {
+    const open = new ApiError(409, "refund.payment_disputed", "raw server text", undefined, { reason: "open" });
+    const lost = new ApiError(409, "refund.payment_disputed", "raw server text", undefined, { reason: "lost", remaining: 0 });
+    expect(apiErrorStem(open)).toBe("refundDisputed");
+    expect(apiErrorStem(err(409, "refund.payment_disputed"))).toBe("refundDisputed");
+    expect(apiErrorStem(lost)).toBe("refundDisputedLost");
+    expect(API_ERROR_ALL_STEMS).toContain("refundDisputedLost");
+    expect(describeApiError(open, tFor("ru")).title).toBe("По этому платежу открыт спор в банке покупателя.");
+    expect(describeApiError(lost, tFor("ru")).title).toBe("Через банк покупателю уже вернулись все деньги по этому платежу или их часть.");
+    expect(describeApiError(lost, tFor("ru")).next).toContain("покупатель получит её дважды");
+    for (const l of LOCALES) expect(describeApiError(open, tFor(l)).next).not.toContain("apiError.");
+  });
+
   it("translates through the person's language", () => {
     expect(describeApiError(err(409, "refund.ticket_scanned"), tFor("en")).title).toBe("We scanned this ticket at the entrance.");
     expect(describeApiError(err(409, "refund.ticket_scanned"), tFor("ru")).title).toBe("Этот билет уже отсканировали на входе.");

@@ -256,6 +256,15 @@ func (h *Handler) checkPaysOrderTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 	if returned {
 		return reviewConflict("refund_exists", "this payment has a refund")
 	}
+	// Money a lost dispute took is gone the same way. An open dispute decides
+	// nothing: a later loss cancels the tickets (disputes/tickets_after_loss.go).
+	hold, err := refunds.DisputeHoldOf(ctx, tx, t.pi.ID)
+	if err != nil {
+		return fmt.Errorf("read the disputes: %w", err)
+	}
+	if hold.Lost > 0 {
+		return errLostToDispute
+	}
 	// Another payment under review does not keep this one from selling: it is
 	// then the second payment of a completed checkout. A refund that is still
 	// being sent does: it was made while no payment had bought the checkout,
@@ -269,6 +278,9 @@ func (h *Handler) checkPaysOrderTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 	}
 	return nil
 }
+
+var errLostToDispute = reviewConflict("already_refunded",
+	"the buyer's bank has returned this money through a lost dispute, set the payment to failed")
 
 var errAnotherPayment = reviewConflict("another_payment",
 	"another payment of this checkout is open, has succeeded or is being returned, settle it first")
@@ -443,6 +455,18 @@ func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentInt
 	case code == failureCodeRefundedBeforePayment || code == "allpay_refunded_before_confirmed":
 		return false, reviewConflict("already_refunded", "the provider has returned this money, set the payment to failed")
 	case code == failureCodeAmountMismatch && !paidAtLeast(pi):
+		// Nobody returns the money at the provider next to a dispute either:
+		// the buyer would get it twice.
+		hold, err := refunds.DisputeHoldOf(ctx, tx, pi.ID)
+		if err != nil {
+			return false, fmt.Errorf("read the disputes: %w", err)
+		}
+		if hold.Open {
+			return false, refunds.DisputeRefusal(hold, 0, 0, pi.Amount)
+		}
+		if hold.Lost > 0 {
+			return false, errLostToDispute
+		}
 		// The provider refuses to return more than it charged.
 		return false, reviewConflict("refund_at_provider",
 			"the provider charged less than this payment is for, or another currency: return the money in the provider's dashboard, then set the payment to failed")
@@ -537,8 +561,13 @@ func (h *Handler) afterTicketsPaid(ctx context.Context, pi gen.PaymentIntentRow)
 	h.queueReceiptArchiveAfterTransition(ctx, "manual_review", pi)
 }
 
-// writeReviewConflict answers a ReviewConflictError with 409.
+// writeReviewConflict answers a ReviewConflictError, or the refusal of a
+// disputed payment, with 409.
 func (h *Handler) writeReviewConflict(w http.ResponseWriter, r *http.Request, err error) bool {
+	if ref, ok := refunds.AsDisputeRefusal(err); ok {
+		writeRefundError(w, r, ref)
+		return true
+	}
 	var c *ReviewConflictError
 	if !errors.As(err, &c) {
 		return false
