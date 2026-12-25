@@ -329,7 +329,7 @@ describe('Step 3: ArenaTickets module exports and resume-token contract', () => 
     const src = await import('./ArenaTickets.svelte?raw').then(
       (m: { default: string }) => m.default,
     );
-    expect(src).toContain('postCheckoutStart(normFeedToken, payload, resolvedApiBase)');
+    expect(src).toContain('postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts)');
   });
 
   it('getCheckoutStatus is called with resolvedApiBase', async () => {
