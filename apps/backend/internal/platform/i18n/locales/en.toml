@@ -1607,6 +1607,9 @@ other = "✅ Thank you! We sent the application. We will examine it and write to
 ["bot.onb.approved"]
 other = "🎉 Your application is approved! The organization <b>{{.Org}}</b> is ready. You do all work for your events here in the bot. Press the button to open the menu. The e-mail with a password link is for the web console only. You will need it after some time, and you can ignore it at this time.\n\n📲 The scanner app checks tickets at the door. Use the “📲 Ticket scanner” button below. You also find it in the menu: “🚪 Entrance to the event”. When you make an event, give the time when the doors open. Then guests come earlier and there is no queue at the scanner."
 
+["bot.onb.decision_by_email"]
+other = "We made a decision on your application. We sent it to your e-mail."
+
 ["bot.onb.rejected"]
 other = "Unfortunately we cannot open an organization for this application. If you think this is an error, write to us by e-mail."
 
