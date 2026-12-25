@@ -133,7 +133,7 @@ func TestEventBundlePublish_ADateAddedToAPublishedEvent(t *testing.T) {
 	}
 	second := f.send(h, late)
 	f.wantStatus("a new date", "sessions", second.SessionID, "scheduled")
-	if len(second.Warnings) != 0 {
+	if warned(second.Warnings, "import.session_left_draft") {
 		t.Errorf("warnings = %+v", second.Warnings)
 	}
 

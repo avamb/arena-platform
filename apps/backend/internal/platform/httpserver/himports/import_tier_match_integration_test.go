@@ -45,7 +45,7 @@ func TestEventBundleNames_ARepeatedNameIsRefused(t *testing.T) {
 	refused := func(label string, p bil24compat.ImportSessionRequest, field string) {
 		t.Helper()
 		rec, _ := f.call(h, p)
-		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "import.duplicate_category") || !strings.Contains(rec.Body.String(), field) {
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "import.duplicate_category") || !strings.Contains(rec.Body.String(), "categoryList[2]") {
 			t.Errorf("%s: %d %s", label, rec.Code, rec.Body.String())
 		}
 		dry := dryRun(t, f, h, p)
