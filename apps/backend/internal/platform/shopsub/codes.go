@@ -52,7 +52,7 @@ const (
 )
 
 // emailMaxAttempts bounds the retries of a letter.
-const emailMaxAttempts = 5
+const emailMaxAttempts = worker.LetterMaxAttempts
 
 // AccessLetterPayload is the payload of a code or sign-in letter: ids only,
 // never the code or the token (the letter job mints them, MintCode and

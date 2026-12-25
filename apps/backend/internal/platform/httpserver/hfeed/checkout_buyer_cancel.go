@@ -17,8 +17,8 @@
 //     cancelled. A payment confirmed later is refunded in full
 //     (hcheckout late_payment.go, "buyer cancelled first");
 //   - a provider arena cannot ask (no read-back by reference, e.g. Stripe)
-//     whose page was handed out: 409 checkout.payment_in_progress — its own
-//     page expiry ends the attempt;
+//     whose page was handed out: 409 checkout.payment_in_progress until that
+//     page has ended (payment_page_state.go), then the cancel goes on;
 //   - an open embedded session (spec 65, also a prepared order the widget
 //     cancels on sheet close): EXPIRED at the provider first. Expired (now
 //     or already): the cancel goes on. Refused because it is paid or a
@@ -283,6 +283,14 @@ func (h *Handler) precheckOpenPayments(ctx context.Context, cs gen.CheckoutSessi
 			slog.String("checkout_session_id", cs.ID.String()), slog.String("error", err.Error()))
 		return precheckCancel
 	}
+	// Without the pages' state every page counts as still open.
+	var pages map[uuid.UUID]paymentPage
+	if len(intents) > 0 {
+		if pages, err = h.paymentPages(ctx, cs.ID); err != nil {
+			h.logger.Warn("public_checkout_cancel: the state of the payment pages could not be read",
+				slog.String("checkout_session_id", cs.ID.String()), slog.String("error", err.Error()))
+		}
+	}
 	reader, canRead := h.paymentStarter.(hostedPaymentReader)
 	for _, pi := range intents {
 		if pi.State == "succeeded" {
@@ -308,7 +316,9 @@ func (h *Handler) precheckOpenPayments(ctx context.Context, cs gen.CheckoutSessi
 			readable = canRead && pi.ProviderPaymentID != nil && *pi.ProviderPaymentID != ""
 		}
 		if !readable {
-			if pi.HostedCheckoutURL != nil && *pi.HostedCheckoutURL != "" {
+			// An ended page takes no payment any more; one made before it
+			// ended and notified after this cancel is refunded in full.
+			if pi.HostedCheckoutURL != nil && *pi.HostedCheckoutURL != "" && !pages[pi.ID].ended {
 				return precheckInProgress
 			}
 			continue

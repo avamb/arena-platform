@@ -504,7 +504,7 @@ func adminCreateUserRoleList() []string {
 }
 
 // passwordSetupEmailMaxAttempts matches the self-service password-reset job.
-const passwordSetupEmailMaxAttempts = 5
+const passwordSetupEmailMaxAttempts = worker.LetterMaxAttempts
 
 // enqueuePasswordSetupEmail queues an auth.password_reset_email job inside tx.
 // The link is built by the worker from APP_PUBLIC_URL, never from the request.

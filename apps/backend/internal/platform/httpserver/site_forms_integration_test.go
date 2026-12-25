@@ -27,6 +27,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/honboarding"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hsite"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/marketing"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 const (
@@ -98,12 +99,16 @@ func siteContactBody(topic, email string) string {
 
 // scriptedMail fails for the addresses in failFor and records the rest.
 type scriptedMail struct {
-	sent    []emailadapter.Message
-	failFor map[string]bool
+	failWith map[string]error // the failure per address of failFor; nil means a plain one
+	sent     []emailadapter.Message
+	failFor  map[string]bool
 }
 
 func (m *scriptedMail) Send(_ context.Context, msg emailadapter.Message) error {
 	if m.failFor[msg.To] {
+		if m.failWith != nil {
+			return m.failWith[msg.To]
+		}
 		return errors.New("provider refused")
 	}
 	m.sent = append(m.sent, msg)
@@ -178,6 +183,22 @@ func TestSiteContact_TopicRecipientsAndRetryNeverRepeatAnAddress(t *testing.T) {
 	var mailed bool
 	if err := pool.QueryRow(ctx, `SELECT email_mailed AND email_last_error = '' FROM organizer_contact_messages WHERE id = $1`, id).Scan(&mailed); err != nil || !mailed {
 		t.Errorf("after the retry: mailed=%v err=%v", mailed, err)
+	}
+
+	// A refused address is not forgotten once the other one has its letter:
+	// the job then fails for good instead of ending as done.
+	if _, err := pool.Exec(ctx, `UPDATE organizer_contact_messages SET email_sent_at = NULL, email_mailed = false, email_done_to = '{}' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	mail.sent = nil
+	mail.failFor = map[string]bool{siteMailA: true, siteMailB: true}
+	mail.failWith = map[string]error{siteMailA: &emailadapter.RecipientError{Err: errors.New("550 no such user")}, siteMailB: errors.New("421 busy")}
+	if err := h.Handle(ctx, payload); err == nil || worker.IsPermanent(err) {
+		t.Fatalf("one of two addresses may still get it: %v, want a retry", err)
+	}
+	delete(mail.failFor, siteMailB)
+	if err := h.Handle(ctx, payload); !worker.IsPermanent(err) || len(mail.sent) != 1 {
+		t.Fatalf("only the refused address is left: %v, %d letters; want a permanent failure and one letter", err, len(mail.sent))
 	}
 }
 

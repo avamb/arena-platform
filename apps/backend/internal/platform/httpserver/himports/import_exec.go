@@ -585,7 +585,7 @@ func (h *Handler) resolveSession(
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("lock session: %w", err)
 	}
-	if _, err := q.UpdateSession(ctx, sessionID, sctx.EventID, &venueID, &plan.StartAt, &endAt, capacityPtr, nil, status, nil, &currency, "override"); err != nil {
+	if _, err := q.UpdateSession(ctx, sessionID, sctx.EventID, &venueID, &plan.StartAt, &endAt, capacityPtr, nil, status, nil, changedCurrency(currency, sctx.Currency), "override"); err != nil {
 		return uuid.Nil, false, fmt.Errorf("update session: %w", err)
 	}
 	if err := applyImportSaleTimes(ctx, q, plan, sessionID, sctx.EventID, plan.StartAt); err != nil {

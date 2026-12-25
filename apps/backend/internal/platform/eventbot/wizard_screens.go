@@ -308,12 +308,15 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		}
 		// "For all dates" takes the first date's way of selling (one category,
 		// at once, one after another) for every date: say so before the press.
-		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, d.ticketsOf(d.firstLive()).Mode)})
+		allNote := t("bot.wz.t_date_all_note", map[string]any{"Value": w.modeLabel(loc, askedAs(*d.ticketsOf(d.firstLive())).Mode)})
 		if d.anySeated() {
 			allNote = t("bot.wz.t_date_seated_note", nil)
 		}
 		if d.anyWebOnly() {
 			allNote = t("bot.wz."+d.lockedKey("t_date_web_note", "t_date_no_zone_note"), nil)
+		}
+		if !d.anySeated() && !d.anyWebOnly() {
+			allNote = joinNotes(allNote, w.skippedDates(loc, d.otherWays()))
 		}
 		return Screen{Text: clipMessage(header(3, "bot.wz.title_tickets")+now+"\n\n"+t("bot.wz.ask_t_date", nil)+"\n"+allNote, maxMessageRunes), Buttons: nav(rows...)}, nil
 
@@ -357,14 +360,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		return Screen{Text: text, Buttons: nav([]Button{btn("bot.wz.t_kind_parallel", "kind:parallel")}, []Button{btn("bot.wz.t_kind_sequence", "kind:sequence")})}, nil
 
 	case stTCatName:
-		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_name", map[string]any{"N": len(d.tk().Categories) + 1}), Buttons: nav()}, nil
+		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_name", map[string]any{"N": len(d.tk().Categories) + 1}), Buttons: nav(w.lineRows(ws, d)...)}, nil
 	case stTCatPrice:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_price", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), Buttons: nav()}, nil
 	case stTCatPlaces:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_places", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), Buttons: nav()}, nil
 	case stTCatLast:
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_cat_last", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}),
-			Buttons: nav([]Button{btn("bot.wz.t_cat_last_btn", "last")}, []Button{btn("bot.wz.t_cat_next_btn", "next")})}, nil
+			Buttons: nav(append([][]Button{{btn("bot.wz.t_cat_last_btn", "last")}, {btn("bot.wz.t_cat_next_btn", "next")}}, w.lineRows(ws, d)...)...)}, nil
 	case stTCatUntil:
 		return w.dateQuestion(loc, d, header(3, "bot.wz.title_tickets"), t("bot.wz.ask_t_cat_until", map[string]any{"Name": Esc(d.Scratch.Cat.Name)}), nav), nil
 
@@ -513,7 +516,7 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			[]Button{{Label: mark("dates", "bot.wz.edit_b_date"), Data: "e:date"}, ticketsBtn},
 			[]Button{btn("bot.ses.open_btn", "e:sessions")},
 		)
-		if d.anyWebOnly() {
+		if d.anyWebOnly() || len(w.refusals(loc, d)) > 0 {
 			if row := w.webEventRow(ws, d); row != nil {
 				rows = append(rows, row)
 			}

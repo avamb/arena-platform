@@ -115,6 +115,62 @@ func TestImport_SessionsThenTheEvent(t *testing.T) {
 	})
 }
 
+// A sale checks its foreign keys against the session with a key share lock: an
+// import that leaves the currency as it is does not wait for it.
+func TestImport_DoesNotWaitForAForeignKeyCheck(t *testing.T) {
+	pool := import517Pool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	beside := func(t *testing.T, eventID uuid.UUID, send func() *httptest.ResponseRecorder) {
+		t.Helper()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT id FROM sessions WHERE event_id = $1 FOR KEY SHARE`, eventID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- send() }()
+		select {
+		case rec := <-done:
+			if rec.Code != http.StatusOK {
+				t.Fatalf("the import: %d %s", rec.Code, rec.Body.String())
+			}
+		case <-time.After(10 * time.Second):
+			_ = tx.Rollback(ctx)
+			<-done
+			t.Fatal("the import waited")
+		}
+	}
+	f := newBundle525Fixture(t, ctx, pool)
+	defer f.cleanup()
+	h := newBundle525Handler(t, pool)
+	rec, created := f.call(h, f.payload())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	t.Run("arena", func(t *testing.T) {
+		beside(t, created.EventID, func() *httptest.ResponseRecorder {
+			rec, _ := f.call(h, f.keepsTimes(created.SessionID))
+			return rec
+		})
+	})
+	b := newImport517Fixture(t, ctx, pool)
+	defer b.cleanup()
+	rec, stored := b.call(h, b.payload())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create from another system: %d %s", rec.Code, rec.Body.String())
+	}
+	t.Run("another system", func(t *testing.T) {
+		beside(t, stored.EventID, func() *httptest.ResponseRecorder {
+			rec, _ := b.call(h, b.payload())
+			return rec
+		})
+	})
+}
+
 // A move committed while the import waits is what the import keeps.
 func TestImport_KeepsAMoveItWaitedFor(t *testing.T) {
 	pool := import517Pool(t)

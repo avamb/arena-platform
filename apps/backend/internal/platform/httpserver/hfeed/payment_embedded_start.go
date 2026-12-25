@@ -110,7 +110,7 @@ func (h *Handler) tryEmbeddedPayment(ctx context.Context, w http.ResponseWriter,
 	csID := in.Session.ID
 	// The attempt and its page expiry in one row; on the hold path under the
 	// hold's row lock, refused when the hold closed meanwhile.
-	attempt := newPageAttempt(in, res.Provider, res.SessionID, "")
+	attempt := newPageAttempt(in, res.Provider, res.SessionID, "", res.Config)
 	attempt.amount = in.amount()
 	_, err = h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
 	if errors.Is(err, errHoldClosedForPage) {

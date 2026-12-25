@@ -627,6 +627,8 @@ type HostedPayment struct {
 	Provider          string
 	ProviderPaymentID string
 	URL               string
+	// Config is the payment configuration the page was created with.
+	Config gen.PaymentConfigRef
 }
 
 // AttachPayment records the payment intent of a hosted page and links the
@@ -637,7 +639,7 @@ func (s *Service) AttachPayment(ctx context.Context, o gen.ShopOrderRow, p Hoste
 	var pi gen.PaymentIntentRow
 	err := s.inTx(ctx, func(_ pgx.Tx, q *gen.Queries) error {
 		var err error
-		pi, err = q.InsertHostedPaymentIntent(ctx, nil, o.OrgID, p.Provider, p.ProviderPaymentID, o.Total, o.Currency, p.URL)
+		pi, err = q.InsertHostedPaymentIntent(ctx, nil, o.OrgID, p.Provider, p.ProviderPaymentID, o.Total, o.Currency, p.URL, p.Config)
 		if err != nil {
 			return err
 		}

@@ -34,6 +34,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesstate"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // ConsentVersion names the consent text the clients show. A client that sends
@@ -253,7 +254,7 @@ func enqueue(ctx context.Context, db execer, jobType string, id uuid.UUID) error
 	}
 	_, err = db.Exec(ctx, `
 		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, $2::jsonb, 5, 'pending', now())`, jobType, body)
+		VALUES ($1, $2::jsonb, $3, 'pending', now())`, jobType, body, worker.LetterMaxAttempts)
 	return err
 }
 

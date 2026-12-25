@@ -173,6 +173,7 @@ func TestCheckoutPaymentRecover_LostAnswerIsRecovered(t *testing.T) {
 	ctx := t.Context()
 	f := newAllPayFixture(t, ctx, pool, "p19r")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)
 	q := gen.New(pool)
@@ -206,6 +207,12 @@ func TestCheckoutPaymentRecover_LostAnswerIsRecovered(t *testing.T) {
 		t.Fatalf("young attempt: stats %+v err %v; want it untouched", st, err)
 	}
 	age := func() {
+		// The hold ages with its attempt: an attempt older than the hold means
+		// that /recover replaced the hold.
+		if _, err := pool.Exec(ctx, `UPDATE reservations SET created_at = now() - interval '11 minutes'
+			WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID); err != nil {
+			t.Fatalf("age the hold: %v", err)
+		}
 		if _, err := pool.Exec(ctx, `UPDATE payment_intents SET created_at = now() - interval '10 minutes' WHERE id = $1`, pi.ID); err != nil {
 			t.Fatalf("age the attempt: %v", err)
 		}
@@ -277,6 +284,7 @@ func TestCheckoutPaymentRecover_UnknownPaymentRestoresCartLines(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
 	f, product, _ := newCheckoutShopItemsFixture(t, pool)
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)
 	stub.loseCreateAnswers = 1

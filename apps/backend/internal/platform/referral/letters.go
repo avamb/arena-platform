@@ -19,6 +19,7 @@ import (
 	"context"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // Worker job types of the letters.
@@ -50,7 +51,7 @@ type ReversalEmailPayload struct {
 	RewardID string `json:"reward_id"`
 }
 
-const letterMaxAttempts = 5
+const letterMaxAttempts = worker.LetterMaxAttempts
 
 // ReasonProviderDeclined is the reward reason when a refund the provider
 // really received failed without a code of its own.

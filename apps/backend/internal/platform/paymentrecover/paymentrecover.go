@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker_jobs.job_type of the recovery.
@@ -51,14 +53,7 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler { return &PGScheduler{pool:
 
 // ScheduleNext implements Scheduler.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, JobType, at); err != nil {
-		return fmt.Errorf("paymentrecover: schedule next run: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // Options configures NewHandler.
@@ -70,8 +65,8 @@ type Options struct {
 	Scheduler Scheduler
 }
 
-// NewHandler returns the worker handler. The next run is scheduled even when
-// this one failed: a provider outage must not stop the recovery for good.
+// NewHandler returns the worker handler. The next run is scheduled before
+// this one works: a provider outage must not stop the recovery for good.
 func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -83,19 +78,18 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 		opts.BatchSize = DefaultBatchSize
 	}
 	return func(ctx context.Context, _ []byte) error {
-		var runErr error
-		var stats Stats
-		if opts.Processor != nil {
-			stats, runErr = opts.Processor.RecoverStalledPayments(ctx, opts.BatchSize)
-		}
 		if opts.Scheduler != nil {
 			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
 				return fmt.Errorf("paymentrecover: schedule next run: %w", err)
 			}
 		}
+		var runErr error
+		var stats Stats
+		if opts.Processor != nil {
+			stats, runErr = opts.Processor.RecoverStalledPayments(ctx, opts.BatchSize)
+		}
 		if runErr != nil {
-			// Logged, not returned: the next run is already queued, and a
-			// retried job would queue a second one beside it.
+			// Logged, not returned: the next run is already queued.
 			opts.Logger.Error("checkout payment recovery failed", "error", runErr.Error())
 			return nil
 		}
@@ -117,25 +111,5 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 
 // ScheduleInitialJob seeds the first run when none is queued.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*)
-		  FROM worker_jobs
-		 WHERE job_type = $1
-		   AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("paymentrecover: check initial job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, JobType); err != nil {
-		return fmt.Errorf("paymentrecover: enqueue initial job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }

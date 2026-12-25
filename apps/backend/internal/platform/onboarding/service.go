@@ -32,7 +32,7 @@ const (
 	// resumeLinkTTL is how long the e-mailed confirm/continue link works.
 	resumeLinkTTL = 14 * 24 * time.Hour
 	// emailJobAttempts is the retry budget of an onboarding e-mail.
-	emailJobAttempts = 5
+	emailJobAttempts = worker.LetterMaxAttempts
 
 	maxStartsPerEmailPerHour = 5
 	maxStartsPerIPPerHour    = 10

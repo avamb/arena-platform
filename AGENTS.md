@@ -305,7 +305,15 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Configuration is validated PER BINARY: every cmd//…
 * The event watcher's message tells the operator whi…
 * The outbox fan-out keeps per-leg state, a failing…
-* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat); issue_tickets has 20 attempts
+* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat) for every job type; issue_tickets has 20 attempts
+* Every job that mails a person has worker.LetterMaxAttempts = 12 attempts (about an hour) and is listed in letterJobTypes
+* A failure no retry can cure is worker.Permanent(err) or an error with Permanent() bool: wrap send errors with %w
+* A letter whose outcome is unknown (handed over, no answer) is never sent again by itself; a rerun finds it by delivery job or JobLetterID
+* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes and seedPeriodicJobs (repeated every 5 minutes)
+* worker.Run and the outbox dispatcher leave the loop only on a shutdown (check ctx.Err(), not the query's error); otherwise the process exits 1
+* A claimed job without attempts left is dead-lettered by the reaper
+* ticket.redeliver_sweep queues lost ticket letters again (1 to 48 h old, at most twice)
+* ops.watchdog also watches the queues: stalled outbox, periodic job without a next run, letters waiting
 
 ### [Organization isolation, permissions and accounts](docs/agents/org-isolation-permissions.md)
 
@@ -401,6 +409,10 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
+* A payment that finds its checkout on another hold (/recover) completes that hold at an equal amount, else releases it and refunds (recovered_payment.go)
+* A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
+* A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
+* A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -535,6 +547,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
+* A closed hold keeps no seat links: its seats are read from the order's items (LoadHeldUnits), taken again whole or refunded, and /recover refuses them
 * A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
 * What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
 
@@ -590,7 +603,8 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's edit card is a list of changes worked ou…
 * An edit in the bot writes only what changed: event fields by PATCH, an existing date's day, time and length are never sent, dates are re-read before every save
 * Categories the bot cannot say back in full are WebOnly: shown, not edited
-* Replaced categories never add places: new ones get the places of the date less those taken in the closed ones; a copy leaves closed categories behind
+* An existing date keeps its way of selling and the number and order of a line's categories; ids of a line go by position, the rest is the web's; "for all" changes only dates with the same category names
+* Categories sold at once: a new one gets its places less those taken in the closed ones, growth is shown, nothing free left is refused; a copy leaves closed categories behind
 * An unknown time zone of a venue is not UTC: prices of such a date are refused, a failed venue read stops the save
 * Every date the wizard adds has its own random key (DraftSession.Ref); a save without an answer (Saved.Pending) is settled by a dry run before the draft changes…
 * A Telegram file link carries the bot token, and so…
@@ -603,6 +617,7 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's «🌐 Translations» (tr: callbacks) edits one language's description, and PUT replaces the WHOLE translation row
 * The bot's «🛍 Магазин на мероприятии» (eo: callbacks) in the Sales group writes the whole offer list each press
 * "Ads and sales" screens (fn:, ma:) check the role on every press, cached data included, spend is for owner and superadmin only
+* What a press writes is what the screen showed: no time without the venue's zone (venueZone), a started invitation operation is a row of its own (invite_run) until it is complete, finished by hand or 30 days idle, a price schedule is read again before it is written whole
 
 ### [Orders, invitations and door scans](docs/agents/orders-invitations-scans.md)
 
@@ -737,6 +752,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
+* The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

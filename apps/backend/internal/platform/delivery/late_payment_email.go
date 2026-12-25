@@ -156,6 +156,9 @@ func NewLatePaymentEmailHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 			return nil
 		}
 		if err := sendRecorded(ctx, opts.Sender, opts.DB, logger, letter, msg, nil); err != nil {
+			if email.IsOutcomeUnknown(err) {
+				return err // the claim stays: the letter may be out
+			}
 			if uerr := q.UnmarkLatePaymentNotified(context.WithoutCancel(ctx), piID); uerr != nil {
 				logger.Warn("delivery: late payment letter claim not released",
 					slog.String("payment_intent_id", piID.String()), slog.String("error", uerr.Error()))

@@ -123,8 +123,10 @@ func TestRefresh_ClosingOpeningAndPeriodsAreChanges(t *testing.T) {
 	x.f.tiers[x.s2.Id][0] = closed(x.f.tiers[x.s2.Id][0])
 	x.d = reload(t, x)
 	x.r.press("e:tickets", stTDate)
-	x.r.press("td:2", stTCatName)
-	enterParallel(x.r, "Дополнительный детский", "60", "20")
+	x.r.press("td:2", stTName) // one category is on sale
+	x.r.text("Дополнительный детский", stTPrice)
+	x.r.text("60", stTChanges)
+	x.r.press("no", stEditMenu)
 	x.f.tiers[x.s2.Id][0].IsOpen = nil
 	if found := refresh(t, x, freshPlan); !found.clash {
 		t.Error("opened: not noticed")
@@ -140,51 +142,11 @@ func places(req bil24compat.ImportSessionRequest) []int32 {
 }
 
 func TestReplacedCategories_Places(t *testing.T) {
-	linked := func(limit int32, tiers ...openapi.TicketTierItem) []openapi.TicketTierItem {
-		id := tiers[1].Id
-		tiers[0].NextTierId, tiers[0].SellLimit = &id, &limit
-		return tiers
-	}
-	line := func(r *wizardRun, first, second string) {
-		r.t.Helper()
-		r.press("e:tickets", stTCatName)
-		r.text(first, stTCatPrice)
-		r.text("10", stTCatUntil)
-		r.text("10", stTCatName)
-		r.text(second, stTCatPrice)
-		r.text("20", stTCatLast)
-		r.press("last", stEditMenu)
-	}
 	preview := func(r *wizardRun) string {
 		r.t.Helper()
 		r.press("publish", stPreview)
 		return render(r.t, r).Text
 	}
-	t.Run("a line", func(t *testing.T) {
-		r, _, d := loadTiers(t, linked(10, used(tierItem("A", 1000, 10, 0), 4, 2), closed(tierItem("B", 2000, 30, 1)))...)
-		line(r, "X", "Y")
-		if got := places(BuildBundle(d, 0, 0, "", "")); got[0] != 34 {
-			t.Errorf("places = %v, want 34 for the line", got)
-		}
-		if text := preview(r); !strings.Contains(text, "заняты места: 6. Новые категории получат мест: 34.") {
-			t.Errorf("preview:\n%s", text)
-		}
-	})
-	t.Run("the end of a line", func(t *testing.T) {
-		r, _, d := loadTiers(t, linked(10, used(tierItem("A", 1000, 10, 0), 4, 2), closed(tierItem("B", 2000, 30, 1)))...)
-		line(r, "A", "Y")
-		if got := places(BuildBundle(d, 0, 0, "", "")); got[0] != 40 {
-			t.Errorf("places = %v, want the 40 of the line", got)
-		}
-	})
-	t.Run("a line that has moved on", func(t *testing.T) {
-		r, _, _ := loadTiers(t, linked(10, closed(used(tierItem("A", 1000, 10, 0), 10, 0)), tierItem("B", 2000, 30, 1))...)
-		line(r, "A", "Y")
-		out := r.w.Save(context.Background(), &fakeSave{}, r.ws, r.d, "d")
-		if out.Done || !strings.Contains(out.Reason, "первая категория в очереди уже закончилась") {
-			t.Errorf("save = %+v", out)
-		}
-	})
 	atOnce := func(r *wizardRun, name, places string) {
 		r.press("e:tickets", stTCatName)
 		enterParallel(r, name, "60", places)

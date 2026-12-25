@@ -162,16 +162,53 @@ func nullJSON(b []byte) any {
 	return b
 }
 
-// saveDraft uploads the provider files that have no provider id yet and
-// writes the evidence. submit=true sends it to the bank.
+// errNothingSent marks a failure before the first call that changes anything
+// at the provider.
+var errNothingSent = errors.New("disputes: nothing was sent to the provider")
+
+// keyOfDispute returns the responder whose key can read the dispute. A file
+// belongs to the provider account that took it, and an upload names no dispute:
+// this is asked before the first upload, for a configuration in use too (its
+// key may have been replaced by one of another account).
+func (s *Service) keyOfDispute(ctx context.Context, d Dispute, resp payments.DisputeResponder) (payments.DisputeResponder, error) {
+	cctx, cancel := context.WithTimeout(ctx, s.callTimeout)
+	defer cancel()
+	if c, ok := resp.(payments.DisputeKeyChooser); ok {
+		return c.ResponderForDispute(cctx, *d.ProviderDisputeID)
+	}
+	_, err := resp.GetDispute(cctx, *d.ProviderDisputeID)
+	return resp, err
+}
+
+// filesAccount names the key files are uploaded with, so that their ids are
+// used again only with it.
+func filesAccount(d Dispute, resp payments.DisputeResponder) string {
+	if a, ok := resp.(payments.KeyFingerprinter); ok {
+		return "key:" + a.KeyFingerprint()
+	}
+	if d.ConfigID != nil {
+		return "config:" + d.ConfigID.String()
+	}
+	return "provider:" + d.Provider
+}
+
+// saveDraft uploads the provider files that have no provider id yet (or whose
+// id another key got) and writes the evidence. submit=true sends it to the bank.
 func (s *Service) saveDraft(ctx context.Context, d Dispute, pkg *Package, resp payments.DisputeResponder, extra map[string]string, submit bool, keySuffix string) (payments.Dispute, error) {
+	resp, err := s.keyOfDispute(ctx, d, resp)
+	if err != nil {
+		return payments.Dispute{}, fmt.Errorf("%w: %w", errNothingSent, err)
+	}
+	account := filesAccount(d, resp)
 	files, err := packageFiles(ctx, s.db, pkg.ID)
 	if err != nil {
 		return payments.Dispute{}, err
 	}
 	ids := map[string]string{}
-	for k, v := range pkg.ProviderFileIDs {
-		ids[k] = v
+	if pkg.ProviderFilesAccount == account {
+		for k, v := range pkg.ProviderFileIDs {
+			ids[k] = v
+		}
 	}
 	uploaded := false
 	for kind, f := range files {
@@ -190,10 +227,10 @@ func (s *Service) saveDraft(ctx context.Context, d Dispute, pkg *Package, resp p
 	}
 	if uploaded {
 		body, _ := json.Marshal(ids)
-		if _, err := s.db.Exec(ctx, `UPDATE payment_dispute_packages SET provider_file_ids = $2 WHERE id = $1`, pkg.ID, body); err != nil {
+		if _, err := s.db.Exec(ctx, `UPDATE payment_dispute_packages SET provider_file_ids = $2, provider_files_account = $3 WHERE id = $1`, pkg.ID, body, account); err != nil {
 			return payments.Dispute{}, err
 		}
-		pkg.ProviderFileIDs = ids
+		pkg.ProviderFileIDs, pkg.ProviderFilesAccount = ids, account
 	}
 	evidence := map[string]string{}
 	for k, v := range pkg.Fields {
@@ -224,6 +261,8 @@ func draftErrorCode(err error) string {
 		return "key_not_writable"
 	case errors.Is(err, payments.ErrDisputeClosedForEvidence):
 		return "closed_for_evidence"
+	case errors.Is(err, payments.ErrDisputeNotFound):
+		return "dispute_not_found"
 	}
 	return "provider_unavailable"
 }

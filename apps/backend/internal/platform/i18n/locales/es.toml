@@ -1590,6 +1590,12 @@ other = "Puertas ahora: <b>{{.Now}}</b>. La sesión empieza a las {{.Start}}.\n\
 ["bot.ses.doors_clear_btn"]
 other = "No indicar la apertura de puertas"
 
+["bot.ses.no_zone"]
+other = "No se pudo leer la zona horaria del recinto. Sin ella no se puede fijar una hora para esta fecha. No se ha cambiado nada. Pulsa «Actualizar»."
+
+["bot.ses.no_zone_btn"]
+other = "🔄 Actualizar"
+
 ["bot.ses.sale_times_saved"]
 other = "Guardado. A los compradores no se les envía nada."
 
@@ -2174,6 +2180,9 @@ other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pe
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pedido(s) pagado(s) y {{.Tickets}} entrada(s) vendida(s), y los compradores tienen entradas válidas. El evento se queda en el archivo."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>«{{.Name}}» no se puede eliminar ahora.</b>\n\nNo hay entradas vendidas, pero alguien tiene plazas en el carrito o está pagando, o un pedido espera tu decisión. Revisa los pedidos e inténtalo más tarde."
+
 ["bot.evs.delete_word"]
 other = "ELIMINAR"
 
@@ -2333,6 +2342,33 @@ other = "hay más de un e-mail en la línea (un invitado por línea)"
 ["bot.inv.rcpt_too_many"]
 other = "Ese mensaje tiene {{.Sent}} invitados pero solo faltan {{.Left}}. Envía exactamente los que faltan o pulsa «Atrás» para cambiar la cantidad."
 
+["bot.inv.started"]
+other = "⚠ <b>El envío de estas invitaciones no ha terminado</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPulsa «Reintentar»: solo se emitirán las invitaciones que faltan y nadie recibirá una segunda entrada. No se pueden cambiar los invitados ni la categoría. Podrás empezar otras invitaciones cuando termine este envío o cuando pulses «Finalizar»."
+
+["bot.inv.started_other_org"]
+other = "⚠ <b>En otra organización hay un envío de invitaciones sin terminar</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPara continuar, abre esa organización y elige «Entradas gratuitas». Podrás empezar otras invitaciones cuando termine ese envío o cuando pulses «Finalizar»."
+
+["bot.inv.partial_unknown"]
+other = "Resultado desconocido, reinténtalo. El servidor no respondió, así que estos invitados quizá ya tengan entrada:\n{{.List}}"
+
+["bot.inv.not_saved"]
+other = "No se pudo guardar la operación, así que no se ha enviado nada. Pulsa «Reintentar»."
+
+["bot.inv.why_not_saved"]
+other = "no se pudo guardar la operación y la siguiente solicitud no se envió. Pulsa «Reintentar»."
+
+["bot.inv.finish_btn"]
+other = "✖ Finalizar"
+
+["bot.inv.finish_ask"]
+other = "⚠ <b>¿Finalizar sin enviar las invitaciones que faltan?</b>\n\nAlgunos invitados quizá ya tengan entrada. Mira antes «Invitaciones emitidas». Si finalizas y vuelves a invitar a las mismas personas, pueden recibir una segunda entrada."
+
+["bot.inv.finish_yes_btn"]
+other = "✖ Sí, finalizar"
+
+["bot.inv.finished"]
+other = "Envío finalizado. No se enviarán más invitaciones de esta operación. Las entradas ya emitidas siguen siendo válidas."
+
 ["bot.inv.confirm"]
 other = "🎟 <b>¿Enviar las invitaciones?</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\nEntradas: {{.N}}\n\n{{.List}}\n\nSon entradas reales con código de barras: ocupan {{.N}} plazas de la categoría y cada invitado recibe un e-mail con su entrada. Puedes anular una más tarde."
 
@@ -2425,6 +2461,9 @@ other = "🪑 Elegir asientos"
 
 ["bot.inv.seated_failed"]
 other = "Ahora no he podido abrir el plano. Pulsa «Atrás» e inténtalo de nuevo en un minuto, o abre el centro de eventos web."
+
+["bot.inv.why_partner"]
+other = "las entradas de esta sesión las vende ahora un socio."
 
 ["bot.inv.why_cancelled"]
 other = "la fecha está cancelada."
@@ -3120,6 +3159,9 @@ other = "✔ Guardar el precio"
 
 ["bot.cat.price_saved"]
 other = "✔ Precio guardado: {{.Price}} para las compras nuevas."
+
+["bot.cat.price_stale"]
+other = "El calendario de precios de esta categoría cambió mientras mirabas, así que el precio nuevo no se guardó. Aquí tienes la categoría como está ahora."
 
 ["bot.cat.price_saved_window"]
 other = "✔ Precio guardado: {{.Price}} para las compras nuevas (se cambió el precio programado que está en vigor ahora)."
@@ -3882,7 +3924,7 @@ other = "<b>{{.What}} · paso {{.N}} de {{.Total}}</b>"
 other = "Nada cambia hasta que respondas la última pregunta."
 
 ["bot.wz.t_date_all_note"]
-other = "«Para todas las sesiones» da a todas la forma de venta de la primera: «{{.Value}}»."
+other = "«Para todas las sesiones» da la forma de venta de la primera («{{.Value}}») a las sesiones que se venden igual y tienen categorías con los mismos nombres."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Los cambios de precio y las etapas de venta posteriores al {{.Date}} no encajan en esta fecha. Los quité o los moví al {{.Date}} ({{.Count}})."
@@ -3984,7 +4026,7 @@ other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. Las ent
 other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. En su lugar habrá otras nuevas: {{.New}}. Un nombre nuevo es una categoría nueva. Las entradas vendidas siguen siendo válidas."
 
 ["bot.wz.preview_footer"]
-other = "Pulsa «Publicar» para enviarlo. Las entradas vendidas no cambian: un precio nuevo se aplica a las próximas compras."
+other = "Pulsa «Publicar» para enviarlo. El precio de las entradas vendidas no cambia: un precio nuevo se aplica a las próximas compras."
 
 ["bot.wz.preview_publish_btn"]
 other = "✅ Publicar"
@@ -4001,8 +4043,35 @@ other = "Sesión {{.When}}: hay {{.Count}} plazas ocupadas en categorías cerrad
 ["bot.wz.refuse_no_places"]
 other = "La sesión {{.When}} no se cambió: en las categorías que se cerrarían hay {{.Count}} plazas ocupadas y no quedan suficientes para las nuevas. Devuelve a las categorías sus nombres anteriores o indica más plazas."
 
-["bot.wz.refuse_line_part"]
-other = "La sesión {{.When}} no se cambió: la primera categoría de la serie ya ha terminado. Mantén los nombres de todas las categorías o cámbialos todos."
+["bot.wz.refuse_shape"]
+other = "La sesión {{.When}} no se cambió: se vende de otra forma, o su serie tiene otras categorías u otro orden. Cámbialo en el centro de eventos web."
+
+["bot.wz.refuse_end_kept"]
+other = "La sesión {{.When}} no se cambió: la categoría «{{.Name}}» tiene un último día de venta y un número de entradas solo no lo quita. Indica la fecha con el número o quita la fecha en el centro de eventos web."
+
+["bot.wz.refuse_period"]
+other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la categoría «{{.Name}}» terminaría antes de empezar. Indica otras fechas o cámbialas en el centro de eventos web."
+
+["bot.wz.end_kept"]
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Example}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+
+["bot.wz.preview_warn_rename"]
+other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."
+
+["bot.wz.preview_rename_item"]
+other = "{{.Old}} → {{.New}}, entradas vendidas: {{.Count}}"
+
+["bot.wz.refuse_nothing_free"]
+other = "La sesión {{.When}} no se cambió: ninguna categoría abierta tendría plazas libres. Indica más plazas. Para parar la venta, usa «Sesiones» en la ficha."
+
+["bot.wz.preview_warn_grows"]
+other = "Sesión {{.When}}: estas categorías reciben más plazas: {{.List}}. Comprueba que el recinto las tiene."
+
+["bot.wz.line_fixed"]
+other = "El precio de esta sesión cambia por etapas y su serie tiene este número de categorías: {{.Count}}. Aquí puedes cambiar sus nombres, precios, límites de entradas y fechas de fin. Para añadir, quitar o mover una categoría, abre el centro de eventos web."
+
+["bot.wz.t_date_all_skips"]
+other = "«Para todas las sesiones» no cambia estas sesiones: {{.List}}. Se venden de otra forma, o sus categorías tienen otros nombres o fechas. Cámbialas una por una."
 
 ["bot.wz.refuse_closed_name"]
 other = "La sesión {{.When}} no se cambió: una categoría con uno de estos nombres está cerrada. Pon otro nombre a la categoría o abre la cerrada en la lista de categorías de la sesión."
@@ -8484,6 +8553,9 @@ other = "No se pudo confirmar el cambio. Comprueba la marca actual antes de volv
 
 ["bot.hp.i.gs.controllers"]
 other = "Abre los pases del personal de la puerta para este evento."
+
+["bot.mn.invite_run_btn"]
+other = "⚠ Continuar el envío de invitaciones"
 
 ["bot.mn.ads_btn"]
 other = "📊 Publicidad y ventas"

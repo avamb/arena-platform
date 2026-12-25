@@ -92,15 +92,15 @@ func TestHandler_LoopsWhileBatchesAreFullAndStopsAtTheCap(t *testing.T) {
 	}
 }
 
-func TestHandler_StoreErrorFailsTheRunWithoutScheduling(t *testing.T) {
+func TestHandler_StoreErrorStillSchedulesTheNextRun(t *testing.T) {
 	store := &fakeStore{results: map[string][]int64{}, err: errors.New("boom")}
 	sched := &fakeScheduler{}
 	h := NewHandler(Options{Store: store, Scheduler: sched, Logger: quiet()})
 	if err := h(context.Background(), nil); err == nil {
 		t.Fatal("want an error")
 	}
-	if len(sched.at) != 0 {
-		t.Fatal("a failed run must not schedule the next one; the worker retries it")
+	if len(sched.at) != 1 {
+		t.Fatal("a failed run must leave the next one scheduled, or three failures end the chain")
 	}
 }
 

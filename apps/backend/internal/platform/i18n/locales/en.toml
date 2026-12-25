@@ -1090,7 +1090,7 @@ other = "Save anyway"
 other = "You edit «{{.Name}}». Below are the current data in arena. Select what to change. Each change has a screen. You cannot change the dates that exist. You can add new dates."
 
 ["bot.wz.edit_footer"]
-other = "Press «Save changes». The changes show on the sales page in one or two minutes. Sold tickets do not change. The new price applies to the next tickets that buyers buy."
+other = "Press «Save changes». The changes show on the sales page in one or two minutes. The price of sold tickets does not change. The new price applies to the next tickets that buyers buy."
 
 ["bot.wz.edit_seated"]
 other = "This event has a seating plan or no dates, so you cannot edit it from the bot. Use the admin page."
@@ -1765,6 +1765,12 @@ other = "Doors open: <b>{{.Now}}</b>. The session starts at {{.Start}}.\n\nIf yo
 ["bot.ses.doors_clear_btn"]
 other = "Do not show a doors time"
 
+["bot.ses.no_zone"]
+other = "I could not read the time zone of the venue. Without it I cannot set a time for this date. We did not change anything. Press «Refresh»."
+
+["bot.ses.no_zone_btn"]
+other = "🔄 Refresh"
+
 ["bot.ses.sale_times_saved"]
 other = "Saved. We send nothing to the buyers."
 
@@ -2349,6 +2355,9 @@ other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid order(s) and {{.Tickets}} ticket(s) sold, and the buyers hold valid tickets. The event stays in the archive."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>You cannot delete «{{.Name}}» now.</b>\n\nNo tickets are sold, but a buyer holds places or pays now, or an order waits for your decision. Look at the orders and try again later."
+
 ["bot.evs.delete_word"]
 other = "DELETE"
 
@@ -2508,6 +2517,33 @@ other = "more than one e-mail on a line (one guest for each line)"
 ["bot.inv.rcpt_too_many"]
 other = "That message has {{.Sent}} guests, but you must add only {{.Left}} more. Send the missing guests only, or press «Back» to change the quantity."
 
+["bot.inv.started"]
+other = "⚠ <b>The sending of these invitations is not complete</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPress «Try again»: I issue only the missing invitations, and no guest gets a second ticket. You cannot change the guests or the category. You can start new invitations when this sending is complete or when you press «Finish»."
+
+["bot.inv.started_other_org"]
+other = "⚠ <b>The sending of invitations in a different organization is not complete</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nOpen that organization and select «Free tickets» to continue. You can start new invitations when that sending is complete or when you press «Finish»."
+
+["bot.inv.partial_unknown"]
+other = "Unknown, try again. The server did not answer, so these guests may already have a ticket:\n{{.List}}"
+
+["bot.inv.not_saved"]
+other = "I could not save the operation, so I sent nothing. Press «Try again»."
+
+["bot.inv.why_not_saved"]
+other = "I could not save the operation, so I did not send the next request. Press «Try again»."
+
+["bot.inv.finish_btn"]
+other = "✖ Finish"
+
+["bot.inv.finish_ask"]
+other = "⚠ <b>Finish and do not send the missing invitations?</b>\n\nSome guests may already have a ticket. Look at «Issued invitations» first. If you finish and then invite the same guests again, they can get a second ticket."
+
+["bot.inv.finish_yes_btn"]
+other = "✖ Yes, finish"
+
+["bot.inv.finished"]
+other = "The sending is finished. I send no more invitations for it. The tickets that are already issued stay valid."
+
 ["bot.inv.confirm"]
 other = "🎟 <b>Send the invitations?</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\nTickets: {{.N}}\n\n{{.List}}\n\nThese are valid tickets with a barcode. They take {{.N}} seats from the category. Each guest gets an e-mail with the ticket. After this you can annul each one."
 
@@ -2600,6 +2636,9 @@ other = "🪑 Select seats"
 
 ["bot.inv.seated_failed"]
 other = "I cannot open the seat map at this time. Press «Back» and try again in a minute, or open the web event center."
+
+["bot.inv.why_partner"]
+other = "the tickets of this session are now sold by a partner."
 
 ["bot.inv.why_cancelled"]
 other = "the date is canceled."
@@ -3295,6 +3334,9 @@ other = "✔ Save the price"
 
 ["bot.cat.price_saved"]
 other = "✔ Price saved: {{.Price}} for new orders."
+
+["bot.cat.price_stale"]
+other = "The price schedule of this category changed while you looked, so we did not save the new price. Here is the category as it is now."
 
 ["bot.cat.price_saved_window"]
 other = "✔ Price saved: {{.Price}} for new orders (this changed the active scheduled price)."
@@ -4057,7 +4099,7 @@ other = "<b>{{.What}} · step {{.N}} of {{.Total}}</b>"
 other = "We make no change until you answer the last question."
 
 ["bot.wz.t_date_all_note"]
-other = "“For all dates” gives all dates the same sales setup as the first date: “{{.Value}}”."
+other = "“For all dates” gives the sales setup of the first date (“{{.Value}}”) to the dates that sell in the same way and have categories with the same names."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Price changes and sale steps after {{.Date}} do not fit this date. I removed them or moved them to {{.Date}} ({{.Count}})."
@@ -4159,7 +4201,7 @@ other = "{{.When}}: Arena closes the categories {{.Old}}. Tickets sold in them s
 other = "{{.When}}: Arena closes the categories {{.Old}}. New ones open instead: {{.New}}. A new name makes a new category. Tickets sold stay valid."
 
 ["bot.wz.preview_footer"]
-other = "Press “Publish” to send it. Sold tickets do not change. The new price applies to the next tickets that buyers buy."
+other = "Press “Publish” to send it. The price of sold tickets does not change. The new price applies to the next tickets that buyers buy."
 
 ["bot.wz.preview_publish_btn"]
 other = "✅ Publish"
@@ -4176,8 +4218,35 @@ other = "Session {{.When}}: the categories closed earlier have taken places: {{.
 ["bot.wz.refuse_no_places"]
 other = "We did not change session {{.When}}. The categories that would close have taken places: {{.Count}}. Too few places stay for the new ones. Give the categories their old names, or enter more places."
 
-["bot.wz.refuse_line_part"]
-other = "We did not change session {{.When}}. The first category of the line has already ended. Keep the names of all categories, or change all of them."
+["bot.wz.refuse_shape"]
+other = "We did not change session {{.When}}. It sells in another way, or its line has other categories or another order. Change this in the web event center."
+
+["bot.wz.refuse_end_kept"]
+other = "We did not change session {{.When}}. The category “{{.Name}}” has a last day of sale, and a number of tickets alone does not remove it. Enter the date and the number, or remove the date in the web event center."
+
+["bot.wz.refuse_period"]
+other = "We did not change session {{.When}}. With these dates the sales of the category “{{.Name}}” would end before they start. Enter other dates, or change the dates in the web event center."
+
+["bot.wz.end_kept"]
+other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Example}} {{.Count}}”. To remove the date, open the web event center."
+
+["bot.wz.preview_warn_rename"]
+other = "Session {{.When}}: these categories get a new name: {{.List}}. The tickets sold in them get the new name too."
+
+["bot.wz.preview_rename_item"]
+other = "{{.Old}} → {{.New}}, tickets sold: {{.Count}}"
+
+["bot.wz.refuse_nothing_free"]
+other = "We did not change session {{.When}}. No open category would have free places. Enter more places. To stop the sales, use “Sessions” on the card."
+
+["bot.wz.preview_warn_grows"]
+other = "Session {{.When}}: these categories get more places: {{.List}}. Make sure that the venue has them."
+
+["bot.wz.line_fixed"]
+other = "The price of this session changes in steps, and the number of its categories is {{.Count}}. Here you can change their names, prices, ticket limits and end dates. To add, remove or move a category, open the web event center."
+
+["bot.wz.t_date_all_skips"]
+other = "“For all dates” does not change these sessions: {{.List}}. They sell in another way, or their categories have other names or periods. Change them one at a time."
 
 ["bot.wz.refuse_closed_name"]
 other = "We did not change session {{.When}}. One of these names belongs to a closed category. Give the category another name, or open the closed one in the list of categories of the session."
@@ -8652,6 +8721,9 @@ other = "Could not confirm the change. Check the current mark before trying agai
 
 ["bot.hp.i.gs.controllers"]
 other = "Opens the passes of the door staff for this event."
+
+["bot.mn.invite_run_btn"]
+other = "⚠ Continue the invitations"
 
 ["bot.mn.ads_btn"]
 other = "📊 Ads and sales"

@@ -17,9 +17,10 @@
 //  3. The registered handler for job_type executes against the payload.
 //  4. On nil error, the row is UPDATEd to status='done'.
 //  5. On error, the row is UPDATEd back to status='pending' with
-//     last_error set; the next poll cycle will pick it up again. If
-//     attempts has reached max_attempts the job is UPDATEd to
-//     status='failed' and a row is INSERTed into worker_dead_letter.
+//     last_error set and a growing delay (RetryDelay). If attempts has
+//     reached max_attempts, or the error is permanent (Permanent), the job
+//     is UPDATEd to status='failed' and a row is INSERTed into
+//     worker_dead_letter.
 //
 // The graceful-shutdown contract mirrors the HTTP server's: Stop cancels
 // the polling context, waits for any in-flight handler to finish (or for
@@ -42,6 +43,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -97,6 +100,13 @@ func (r *Registry) Lookup(jobType string) (HandlerFunc, bool) {
 	return h, ok
 }
 
+// Types lists the registered job types in alphabetical order.
+func (r *Registry) Types() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.handlers))
+}
+
 // Job is the in-memory representation of a worker_jobs row at the moment
 // it was claimed. ID, Type, Payload, and Attempts are the only fields the
 // runtime needs after the claim transaction returns.
@@ -134,8 +144,11 @@ type Queue interface {
 
 	// ReclaimStale finds every row with status='claimed' whose claimed_at
 	// is older than now()-visibilityTimeout and resets it to
-	// status='pending', clearing claimed_at and claimed_by. It returns the
-	// number of rows reclaimed so callers can log the event.
+	// status='pending', clearing claimed_at and claimed_by. A row that has
+	// already spent max_attempts goes to status='failed' and to
+	// worker_dead_letter instead: a job that kills its worker must not come
+	// back for ever. It returns the number of rows handled so callers can log
+	// the event.
 	//
 	// This is the stale-claim reaper: it recovers jobs that were claimed
 	// by a worker that subsequently crashed or was OOM-killed before it
@@ -262,9 +275,14 @@ func (q *PGQueue) MarkRetry(ctx context.Context, jobID, lastErr string, schedule
 	return nil
 }
 
+// staleExhaustedError is last_error of a job whose last allowed attempt never
+// reported back.
+const staleExhaustedError = "worker stopped while running this job"
+
 // ReclaimStale implements Queue by resetting every row with status='claimed'
 // whose claimed_at is older than now()-visibilityTimeout back to
-// status='pending', clearing claimed_at and claimed_by.
+// status='pending', clearing claimed_at and claimed_by. A row with no attempts
+// left is failed and dead-lettered in the same statement.
 func (q *PGQueue) ReclaimStale(ctx context.Context, visibilityTimeout time.Duration) (int, error) {
 	updCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -276,18 +294,35 @@ func (q *PGQueue) ReclaimStale(ctx context.Context, visibilityTimeout time.Durat
 	cutoff := time.Now().Add(-visibilityTimeout)
 
 	const reclaimSQL = `
-		UPDATE worker_jobs
-		   SET status     = 'pending',
-		       claimed_at = NULL,
-		       claimed_by = NULL
-		 WHERE status     = 'claimed'
-		   AND claimed_at < $1
+		WITH stale AS (
+			SELECT id FROM worker_jobs
+			 WHERE status     = 'claimed'
+			   AND claimed_at < $1
+			 FOR UPDATE SKIP LOCKED
+		), handled AS (
+			UPDATE worker_jobs j
+			   SET status     = CASE WHEN j.attempts >= j.max_attempts THEN 'failed' ELSE 'pending' END,
+			       last_error = CASE WHEN j.attempts >= j.max_attempts THEN $2::text ELSE j.last_error END,
+			       claimed_at = NULL,
+			       claimed_by = NULL
+			  FROM stale
+			 WHERE j.id = stale.id
+			RETURNING j.id, j.job_type, j.payload, j.attempts, j.created_at, j.status
+		), dead AS (
+			INSERT INTO worker_dead_letter (
+				original_job_id, job_type, payload, attempts, last_error, original_created_at
+			)
+			SELECT id, job_type, payload, attempts, $2::text, created_at
+			  FROM handled
+			 WHERE status = 'failed'
+		)
+		SELECT count(*) FROM handled
 	`
-	tag, err := q.pool.Exec(updCtx, reclaimSQL, cutoff)
-	if err != nil {
+	var n int
+	if err := q.pool.QueryRow(updCtx, reclaimSQL, cutoff, staleExhaustedError).Scan(&n); err != nil {
 		return 0, fmt.Errorf("reclaim stale: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	return n, nil
 }
 
 // MarkFailed implements Queue by atomically inserting into worker_dead_letter
@@ -358,22 +393,22 @@ type Options struct {
 	// an idle worker does not burn CPU.
 	PollInterval time.Duration
 
-	// RetryBackoff is the delay between a failed job being written back to
-	// status='pending' and the next ClaimNext attempt by this worker. A
-	// non-zero value ensures the retried row remains visible in its pending
-	// state for at least one backoff window, giving operators and tests a
-	// reliable observation point between consecutive failure attempts.
+	// RetryBackoff is the flat delay before a failed job is tried again when
+	// RetryBackoffBase is not set. A non-zero value ensures the retried row
+	// remains visible in its pending state for at least one backoff window,
+	// giving operators and tests a reliable observation point between
+	// consecutive failure attempts.
 	//
 	// Defaults to max(3*PollInterval, 50ms) when zero. The 50ms floor keeps
 	// the window wide enough for a 5ms test poller to see the state without
 	// racing against the timer even on a heavily loaded container.
 	RetryBackoff time.Duration
 
-	// RetryBackoffJobType selects the job type whose scheduling uses
-	// RetryBackoffBase and RetryBackoffMax. Its worker loop pause stays short.
-	RetryBackoffJobType string
-	RetryBackoffBase    time.Duration
-	RetryBackoffMax     time.Duration
+	// RetryBackoffBase and RetryBackoffMax make the delay before a failed
+	// job's next attempt grow (RetryDelay), for every job type. The loop's own
+	// pause after a failure stays short whatever the delay is.
+	RetryBackoffBase time.Duration
+	RetryBackoffMax  time.Duration
 
 	// StaleClaimTimeout is how long a row may remain in status='claimed'
 	// before the reaper considers it stranded and resets it to 'pending'.
@@ -396,19 +431,17 @@ type Options struct {
 // Worker polls the worker_jobs table and dispatches claimed rows to the
 // registered handlers.
 type Worker struct {
-	queue               Queue
-	registry            *Registry
-	logger              *slog.Logger
-	instanceID          string
-	pollInterval        time.Duration
-	retryBackoff        time.Duration
-	retryBackoffJobType string
-	retryBackoffBase    time.Duration
-	retryBackoffMax     time.Duration
-	loopRetryPause      time.Duration
-	staleClaimTimeout   time.Duration
-	staleClaimInterval  time.Duration
-	shutdownTimeout     time.Duration
+	queue              Queue
+	registry           *Registry
+	logger             *slog.Logger
+	instanceID         string
+	pollInterval       time.Duration
+	retryBackoffBase   time.Duration
+	retryBackoffMax    time.Duration
+	loopRetryPause     time.Duration
+	staleClaimTimeout  time.Duration
+	staleClaimInterval time.Duration
+	shutdownTimeout    time.Duration
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -481,21 +514,19 @@ func New(opts Options) (*Worker, error) {
 	}
 
 	return &Worker{
-		queue:               q,
-		registry:            opts.Registry,
-		logger:              logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
-		instanceID:          instanceID,
-		pollInterval:        pollInterval,
-		retryBackoff:        retryBackoff,
-		retryBackoffJobType: opts.RetryBackoffJobType,
-		retryBackoffBase:    retryBackoffBase,
-		retryBackoffMax:     opts.RetryBackoffMax,
-		loopRetryPause:      shortPause,
-		staleClaimTimeout:   staleClaimTimeout,
-		staleClaimInterval:  staleClaimInterval,
-		shutdownTimeout:     shutdownTimeout,
-		stopCh:              make(chan struct{}),
-		doneCh:              make(chan struct{}),
+		queue:              q,
+		registry:           opts.Registry,
+		logger:             logger.With(slog.String("component", "worker"), slog.String("instance_id", instanceID)),
+		instanceID:         instanceID,
+		pollInterval:       pollInterval,
+		retryBackoffBase:   retryBackoffBase,
+		retryBackoffMax:    opts.RetryBackoffMax,
+		loopRetryPause:     min(retryBackoff, shortPause),
+		staleClaimTimeout:  staleClaimTimeout,
+		staleClaimInterval: staleClaimInterval,
+		shutdownTimeout:    shutdownTimeout,
+		stopCh:             make(chan struct{}),
+		doneCh:             make(chan struct{}),
 	}, nil
 }
 
@@ -507,8 +538,8 @@ func (w *Worker) InstanceID() string { return w.instanceID }
 // attempts to claim and execute one job; an empty queue triggers a
 // pollInterval sleep before the next attempt.
 //
-// Run returns nil on clean shutdown. A non-nil return indicates a
-// non-recoverable error — typically a pool that has been Closed.
+// Run returns nil on clean shutdown and only then: a claim that fails, a query
+// that ran out of its own time included, is logged and tried again.
 func (w *Worker) Run(ctx context.Context) error {
 	// Log "shutdown complete" and close doneCh together so Stop() never
 	// sees doneCh closed before the final log line is written.
@@ -568,9 +599,9 @@ func (w *Worker) Run(ctx context.Context) error {
 
 		job, err := w.queue.ClaimNext(ctx, w.instanceID)
 		if err != nil {
-			// Pool closed mid-poll, or context cancellation racing with
-			// a query. Both are clean-shutdown signals.
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			// Only the run context ends the loop. ClaimNext has its own 5 s
+			// limit, so a deadline error alone means a slow database.
+			if ctx.Err() != nil {
 				return nil
 			}
 			w.logger.Warn("claim next failed", "error", err.Error())
@@ -630,17 +661,11 @@ func (w *Worker) Run(ctx context.Context) error {
 		succeeded := w.execute(ctx, job)
 		close(jobDone) // Release the watcher goroutine.
 
-		// After a failed attempt, wait retryBackoff before claiming again.
-		// This ensures the retried row stays visible as status='pending' for at
-		// least retryBackoff time so that tests and operators can observe the
-		// state before the next worker pick-up, and implements a minimal
-		// back-off that prevents a hot spin on a permanently-failing job type.
+		// After a failed attempt, pause shortly before claiming again: it
+		// prevents a hot spin on failing jobs. The failed job itself waits its
+		// own, longer delay in the queue and never holds the others up.
 		if !succeeded {
-			pause := w.retryBackoff
-			if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
-				pause = w.loopRetryPause
-			}
-			if !w.waitOrStop(ctx, pause) {
+			if !w.waitOrStop(ctx, w.loopRetryPause) {
 				return nil
 			}
 		}
@@ -728,8 +753,24 @@ type jobAttemptKey struct{}
 
 type jobAttempt struct{ attempt, max int }
 
+// jobIDKey carries the id of the running job in its context.
+type jobIDKey struct{}
+
 func withJobAttempt(ctx context.Context, job *Job) context.Context {
-	return ContextWithAttempt(ctx, job.Attempts, job.MaxAttempts)
+	return ContextWithAttempt(ContextWithJobID(ctx, job.ID), job.Attempts, job.MaxAttempts)
+}
+
+// ContextWithJobID is the context a handler gets for the job id; the worker
+// sets it for every run, tests call it directly.
+func ContextWithJobID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, jobIDKey{}, id)
+}
+
+// JobIDFromContext is the worker_jobs id a handler runs for, "" outside a
+// worker run. It is the same for every attempt of the job.
+func JobIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(jobIDKey{}).(string)
+	return id
 }
 
 // ContextWithAttempt is the context a handler gets for attempt (1-based) of
@@ -769,23 +810,21 @@ func safeHandler(ctx context.Context, h HandlerFunc, payload []byte) (err error)
 
 // markFailureOrRetry either schedules a retry (status='pending') or
 // finalises the row as failed (status='failed') and copies it into
-// worker_dead_letter. The decision is based on attempts vs max_attempts.
+// worker_dead_letter. The decision is based on attempts vs max_attempts; a
+// permanent failure (IsPermanent) is final whatever attempts are left.
 func (w *Worker) markFailureOrRetry(ctx context.Context, job *Job, handlerErr error) {
-	errText := truncate(handlerErr.Error(), 4000)
+	errText := failureText(handlerErr)
+	permanent := IsPermanent(handlerErr)
 
 	// Use WithoutCancel for the same reason as MarkDone: a SIGTERM-cancelled
 	// ctx must not prevent the outcome from being written, but trace/log
 	// values from the job ctx must still propagate.
-	if job.Attempts < job.MaxAttempts {
-		// Schedule the retry after retryBackoff so the row is not immediately
-		// re-claimed. This implements the documented at-least-once-with-backoff
-		// contract and gives operators a reliable observation window between
-		// consecutive attempts.
-		delay := w.retryBackoff
-		if w.retryBackoffJobType != "" && job.Type == w.retryBackoffJobType {
-			delay = RetryDelay(job.Attempts, w.retryBackoffBase, w.retryBackoffMax)
-		}
-		scheduledAt := time.Now().Add(delay)
+	if !permanent && job.Attempts < job.MaxAttempts {
+		// Schedule the retry after a growing delay so the row is not
+		// immediately re-claimed. This implements the documented
+		// at-least-once-with-backoff contract and gives operators a reliable
+		// observation window between consecutive attempts.
+		scheduledAt := time.Now().Add(RetryDelay(job.Attempts, w.retryBackoffBase, w.retryBackoffMax))
 		if err := w.queue.MarkRetry(context.WithoutCancel(ctx), job.ID, errText, scheduledAt); err != nil {
 			w.logger.Error("schedule retry failed",
 				"job_id", job.ID,
@@ -873,7 +912,7 @@ func truncate(s string, n int) string {
 //
 // Example (inside an open transaction):
 //
-//	jobID, err := worker.EnqueueInTx(ctx, tx, "auth.email_verification", payload, 5)
+//	jobID, err := worker.EnqueueInTx(ctx, tx, "auth.email_verification", payload, worker.LetterMaxAttempts)
 //	if err != nil { return fmt.Errorf("enqueue: %w", err) }
 //	if err := tx.Commit(ctx); err != nil { return fmt.Errorf("commit: %w", err) }
 //	// job is now committed and will be picked up by the next worker poll

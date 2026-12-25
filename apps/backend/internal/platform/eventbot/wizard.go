@@ -291,14 +291,15 @@ type DraftTickets struct {
 	// NoZone goes with WebOnly when the reason is that the time zone of the
 	// date's venue is not known: a day has no instant then.
 	NoZone bool `json:"no_zone,omitempty"`
-	// Advanced marks a line whose first category has handed its places on.
-	Advanced bool `json:"advanced,omitempty"`
+	// Selling is the index of the category of a line that is on sale now: the
+	// ones before it have had their turn.
+	Selling int `json:"selling,omitempty"`
 }
 
 // DraftCategory is one category.
 type DraftCategory struct {
-	// TierID is the arena id of an existing category (ModeEdit), carried
-	// over by name when the categories are re-entered so a re-priced
+	// TierID is the arena id of an existing category (ModeEdit), carried over
+	// when the categories are re-entered (carryOwnTierIDs) so a re-priced
 	// category is updated rather than minted afresh.
 	TierID     string `json:"tier_id,omitempty"`
 	Name       string `json:"name"`
@@ -337,6 +338,9 @@ type DraftCategory struct {
 	Closed   bool   `json:"closed,omitempty"`
 	SaleFrom string `json:"sale_from,omitempty"`
 	SaleTo   string `json:"sale_to,omitempty"`
+	// StoredFrom and StoredTo are the sale period as stored, whoever set it.
+	StoredFrom string `json:"stored_from,omitempty"`
+	StoredTo   string `json:"stored_to,omitempty"`
 }
 
 // DraftPriceStep is one "from date → price" row of the single category.
@@ -696,13 +700,26 @@ func ParseTime(raw string) (string, bool) {
 	return fmt.Sprintf("%02d:%02d", h, m), true
 }
 
-// ParsePriceMinor accepts "199", "99,90", "1 200", "1.200,50" and returns
-// minor units. Negative and more than two decimals are refused.
+// maxTypedPriceMinor is the largest price the parser returns: 1e9 major units,
+// the highest limit the API has for any price (the partner "from" price). It is
+// far below the int64 range, so adding a few prices cannot overflow either. The
+// questions with a lower limit check their own.
+const maxTypedPriceMinor = int64(1_000_000_000) * 100
+
+// The whole part of a typed price: digits, or thousands grouped by ONE sign
+// ("1.200", "1,200,000"). A group never follows a leading zero: "0.500" is a
+// half with three decimals, not five hundred. A lone sign at the end is kept
+// out of the way ("100,").
+var priceWholeShape = regexp.MustCompile(`^\d*$|^\d+[.,]$|^[1-9]\d{0,2}(?:(?:\.\d{3})+|(?:,\d{3})+)$`)
+
+// ParsePriceMinor accepts "199", "99,90", "1 200", "1.200,50", "€100" and
+// returns minor units. Negative, more than two decimals and more than
+// maxTypedPriceMinor are refused.
 func ParsePriceMinor(raw string) (int64, bool) {
 	s := strings.TrimSpace(raw)
 	s = strings.ReplaceAll(s, " ", "")
 	s = strings.ReplaceAll(s, " ", "")
-	s = strings.TrimRight(s, "€$£₪Kč")
+	s = strings.TrimLeft(strings.TrimRight(s, "€$£₪Kč"), "€$£₪")
 	if s == "" {
 		return 0, false
 	}
@@ -720,12 +737,15 @@ func ParsePriceMinor(raw string) (int64, bool) {
 	if dec >= 0 {
 		whole, frac = s[:dec], s[dec+1:]
 	}
+	if !priceWholeShape.MatchString(whole) {
+		return 0, false
+	}
 	whole = strings.NewReplacer(".", "", ",", "").Replace(whole)
 	if whole == "" {
 		whole = "0"
 	}
 	w, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || w < 0 {
+	if err != nil || w > maxTypedPriceMinor/100 {
 		return 0, false
 	}
 	f := int64(0)
@@ -739,16 +759,27 @@ func ParsePriceMinor(raw string) (int64, bool) {
 		}
 		f = v
 	}
-	return w*100 + f, true
+	minor := w*100 + f
+	return minor, minor <= maxTypedPriceMinor
 }
 
 // maxCount is the largest place count the wizard accepts (a stadium is
 // ~100k; anything bigger is a typo).
 const maxCount = 1_000_000
 
-// ParseCount accepts a positive whole number ("80", "1 200") up to maxCount.
+// dottedCount is a count grouped with dots ("1.200"). Only the questions that
+// ask for nothing but a count take it: beside a date, a dot belongs to the date
+// (ParseCategoryEnd, splitDateAndCount).
+var dottedCount = regexp.MustCompile(`^[1-9]\d{0,2}(\.\d{3})+$`)
+
+// ParseCount accepts a positive whole number ("80", "1 200", "1,200", "1.200")
+// up to maxCount. A fraction ("12.5") is not a count.
 func ParseCount(raw string) (int, bool) {
-	s := strings.NewReplacer(" ", "", " ", "", ".", "", ",", "").Replace(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	if !countShape.MatchString(raw) && !dottedCount.MatchString(raw) {
+		return 0, false
+	}
+	s := strings.NewReplacer(" ", "", " ", "", ",", "", ".", "").Replace(raw)
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 1 || n > maxCount {
 		return 0, false
@@ -759,7 +790,8 @@ func ParseCount(raw string) (int, bool) {
 // countShape is a whole number as a person types it: digits, or digits grouped
 // by thousands ("1 200", "1,200"). It keeps "31.12.2026 1.1.2027" and "5 6 7"
 // from being read as one big count.
-var countShape = regexp.MustCompile(`^\d+$|^\d{1,3}([  ,]\d{3})+$`)
+// A group never follows a leading zero: "0,500" is a fraction.
+var countShape = regexp.MustCompile(`^\d+$|^[1-9]\d{0,2}([  ,]\d{3})+$`)
 
 // ParseCategoryEnd reads the one answer that ends a category's price: a date
 // (DD.MM.YYYY, inclusive), a ticket count, or both ("31.12.2026 50" — the
@@ -1432,6 +1464,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		if name == "" {
 			return d.reject("err_name", t("bot.wz.err_name", nil)), nil
 		}
+		if i, ok := d.workDate(); ok && takesClosedName(name, d.siteTickets(i)) {
+			return d.reject("refuse_closed_name", t("bot.wz.refuse_closed_name", map[string]any{"When": dateLabel(d.Sessions[i])})), nil
+		}
 		cat := DraftCategory{Name: name}
 		if d.Mode == ModeEdit {
 			if len(d.Scratch.PrevCats) == 1 {
@@ -1455,7 +1490,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		switch data {
 		case "no":
 			d.tk().Schedule = nil
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		case "yes":
 			if !d.workZonesKnown() {
 				return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
@@ -1493,7 +1528,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		case "more":
 			d.goTo(stTChangeDate)
 		case "done":
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		}
 
 	case stTKind:
@@ -1517,6 +1552,12 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			if strings.EqualFold(c.Name, text) {
 				return d.reject("err_cat_dup", t("bot.wz.err_cat_dup", map[string]any{"Name": Esc(text)})), nil
 			}
+		}
+		if i, ok := d.workDate(); ok && takesClosedName(text, d.siteTickets(i)) {
+			return d.reject("refuse_closed_name", t("bot.wz.refuse_closed_name", map[string]any{"When": dateLabel(d.Sessions[i])})), nil
+		}
+		if line := d.siteLine(); outOfTurn(line, len(d.tk().Categories), text) {
+			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
 		}
 		// A renamed category keeps what it is; a new one starts empty.
 		c := d.Scratch.Cat
@@ -1547,12 +1588,15 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			d.Step = stTCatName
 			return d.reject("err_cat_unnamed", t("bot.wz.err_cat_unnamed", nil)), nil
 		}
+		if line, n := d.siteLine(), len(d.tk().Categories)+1; line != nil && ((data == "last" && n != len(line)) || (data == "next" && n >= len(line))) {
+			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
+		}
 		switch data {
 		case "last":
 			// The last category sells until the session starts: it has no end.
 			d.Scratch.Cat.SellUntil, d.Scratch.Cat.SellLimit = "", 0
 			d.closeCategory()
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		case "next":
 			d.goTo(stTCatUntil)
 		}
@@ -1578,6 +1622,10 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		until, limit, ok := ParseCategoryEnd(text)
 		if !ok {
 			return d.reject("err_cat_end", t("bot.wz.err_cat_end", nil)), nil
+		}
+		if end := d.savedEnd(); until == "" && end != "" {
+			example := max(end, lastUntil(d.tk().Categories)) // a day the next check accepts
+			return d.reject("end_kept", t("bot.wz.end_kept", map[string]any{"Name": Esc(d.Scratch.Cat.Name), "Date": DisplayDate(end), "Example": DisplayDate(example), "Count": limit})), nil
 		}
 		if until != "" && !d.workZonesKnown() {
 			return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
@@ -1612,7 +1660,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				last := &tk.Categories[len(tk.Categories)-1]
 				last.SellUntil, last.SellLimit = "", 0
 			}
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		}
 
 	case stTCatAddon:
