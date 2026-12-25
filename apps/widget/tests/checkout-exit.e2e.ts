@@ -604,6 +604,7 @@ for (const [label, device] of [
 
     for (const [cancel, outcome] of [
       ['cancelled', 'then the new order starts'],
+      ['expired', 'it had expired: the new order starts'],
       ['offline', 'no answer: the new order starts all the same'],
       ['paid', 'it is paid: its status, no new order'],
     ] as const) {
@@ -643,6 +644,11 @@ for (const [label, device] of [
         p.price = 2250;
         p.cancelOffline = cancel === 'offline';
         p.cancelPaid = cancel === 'paid';
+        if (cancel === 'expired') {
+          await page.route('**/checkout/ck-held/cancel', (route) =>
+            route.fulfill(json({ checkout_token: 'ck-held', status: 'expired', cancelled: false })),
+          );
+        }
 
         await page.goto(DEMO);
         const widget = page.locator('#widget-exit');

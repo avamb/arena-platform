@@ -1726,15 +1726,18 @@
 
   /**
    * Another cart or buyer than the order an earlier press left waiting: that
-   * order is cancelled first. True when it is paid or settled: its status is
-   * shown and nothing new starts. After a refusal or no answer the new order
-   * goes on without it.
+   * order is cancelled first. True when it is paid (or anything but over): its
+   * status is shown and nothing new starts. Expired is as good as cancelled.
+   * After a refusal or no answer the new order goes on without it.
    */
   async function leftOrderSettled(payload: CheckoutStartPayload): Promise<boolean> {
     const left = startAttempts.leftOrder(payload);
     if (!left) return false;
     const answer = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
-      cancelUnpaidOrder(left, resolvedApiBase, !!payload.hold_token),
+      cancelUnpaidOrder(left, resolvedApiBase, !!payload.hold_token, async (...args) => {
+        const res = await postCheckoutCancel(...args);
+        return res?.status === 'expired' ? { ...res, status: 'cancelled' } : res;
+      }),
     ).catch(() => 'error');
     if (answer === 'cancelled') forgetCheckoutToken(left);
     if (answer !== 'status') return false;
