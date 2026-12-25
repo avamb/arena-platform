@@ -35,6 +35,11 @@
 //	  "details": {"conflicts": [{"seat_key":"...", "status":"..."}]}
 //	}
 //
+// A hold that had numbered seats is not taken again once it has ended: the
+// answer is the same 409 with an empty conflicts list, nothing is written, and
+// the buyer chooses the seats again. A cart of seats and general admission is
+// refused as a whole.
+//
 // On GA over-capacity (409):
 //
 //	{
@@ -45,7 +50,8 @@
 //
 // Error codes:
 //
-//	400 — checkout is in a terminal/non-recoverable state (completed/abandoned)
+//	400 — checkout is in a terminal/non-recoverable state (completed/abandoned,
+//	      or a payment of it was already received)
 //	404 — checkout_token not found
 //	409 — one or more original seats/zones no longer available
 //	429 — rate limited
@@ -54,6 +60,7 @@
 package hfeed
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -238,6 +245,45 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// A payment of this checkout has been received already: its money went back
+	// or waits for an operator. The order must not take a second payment.
+	var paidBefore bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
+		WHERE checkout_session_id = $1 AND state IN ('succeeded', 'manual_review'))`, cs.ID).Scan(&paidBefore); err != nil {
+		h.logger.Error("public_checkout_recover: payment lookup failed",
+			slog.String("checkout_session_id", cs.ID.String()), slog.String("error", err.Error()))
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+		))
+		return
+	}
+	if paidBefore {
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(
+			"checkout.abandoned", "This checkout has ended. Choose the tickets again.", r,
+		))
+		return
+	}
+
+	// The order this checkout wrote, locked before the session's places like
+	// every order change of a checkout: it names the places of the old hold
+	// (below), a recovered hold takes over its use of the code, and the order
+	// follows the checkout onto the new hold (step 11).
+	openOrder, orderErr := csTxQ.GetOrderByCheckoutSession(ctx, cs.ID)
+	hasOrder := orderErr == nil
+	if hasOrder {
+		openOrder, orderErr = csTxQ.LockOrderForUpdate(ctx, openOrder.ID, openOrder.OrgID)
+	}
+	if orderErr != nil && (hasOrder || !errors.Is(orderErr, pgx.ErrNoRows)) {
+		h.logger.Error("public_checkout_recover: order lookup failed",
+			slog.String("checkout_session_id", cs.ID.String()),
+			slog.String("error", orderErr.Error()),
+		)
+		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
+			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
+		))
+		return
+	}
+
 	origSeats, err := resQ.ListReservationSeats(ctx, origRes.ID)
 	if err != nil {
 		h.logger.Error("public_checkout_recover: list reservation seats failed",
@@ -270,6 +316,43 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	// lines. A GA-only legacy reservation is re-captured from origRes.TierID +
 	// origRes.Quantity like the original WID-0c implementation did.
 	legacyGA := !hasSeats && !hasGA
+
+	// Ending a hold deletes its seat links, so "no links" is not yet "no
+	// seats": what the hold was made of comes from the order (held_units.go).
+	if !hasSeats {
+		var orderID *uuid.UUID
+		if hasOrder {
+			orderID = &openOrder.ID
+		}
+		units, uerr := hcheckout.LoadHeldUnits(ctx, resQ, origRes, orderID)
+		if uerr != nil {
+			h.logger.Error("public_checkout_recover: reading the units of the hold failed",
+				slog.String("reservation_id", origRes.ID.String()),
+				slog.String("error", uerr.Error()),
+			)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"checkout.reservation_failed", "We could not load your hold. Try again in a minute.", r,
+			))
+			return
+		}
+		if units.MayHaveSeats(origGA, origRes.Quantity) {
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
+				"reservation.seats_conflict",
+				"Your seats are not held any more. Choose the seats again.",
+				r,
+				map[string]any{"conflicts": []map[string]string{}},
+			))
+			return
+		}
+	}
+	if legacyGA && hasOrder && openOrder.Status == ordering.StatusExpired {
+		// Without lines the expired order cannot be opened again, and a
+		// payable checkout must not stand on an expired order.
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(
+			"reservation.over_capacity", "We cannot restore your hold. Choose the tickets again.", r,
+		))
+		return
+	}
 
 	// ── 7. Re-capture the WHOLE cart in ONE transaction (one TTL) ─────────────
 	invQ := h.inventoryQueries.WithTx(tx)
@@ -625,24 +708,6 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 	for _, l := range lines {
 		subtotal += l.UnitPrice * int64(l.Quantity)
 	}
-	// The order this checkout wrote, read on this transaction: a recovered
-	// hold takes over its use of the code (below) and, while it is still
-	// open, its reservation and money (step 11).
-	openOrder, orderErr := csTxQ.GetOrderByCheckoutSession(ctx, cs.ID)
-	switch {
-	case errors.Is(orderErr, pgx.ErrNoRows):
-	case orderErr != nil:
-		h.logger.Error("public_checkout_recover: order lookup failed",
-			slog.String("checkout_session_id", cs.ID.String()),
-			slog.String("error", orderErr.Error()),
-		)
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
-			"checkout.lookup_failed", "We could not load this checkout. Try again in a minute.", r,
-		))
-		return
-	}
-	hasOrder := orderErr == nil
-
 	var discount int64
 	promoCodeID := (*uuid.UUID)(nil)
 	if cs.PromoCodeID != nil && h.promoQueries != nil {
@@ -738,6 +803,22 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// An order that expired with the hold waits for payment again: the
+	// checkout is payable, and a payment must find an order it can pay.
+	if hasOrder && openOrder.Status == ordering.StatusExpired {
+		if err := reopenRecoveredOrderTx(ctx, tx, openOrder, newRes.ID); err != nil {
+			h.logger.Error("public_checkout_recover: re-opening the order failed",
+				slog.String("order_id", openOrder.ID.String()),
+				slog.String("error", err.Error()),
+			)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"checkout.update_failed", "We could not update the checkout. Try again in a minute.", r,
+			))
+			return
+		}
+		openOrder.Status = ordering.StatusPendingPayment
+	}
+
 	// An order still waiting for its payment follows the checkout onto the
 	// new hold: its reservation, expiry, money and code. Without this the
 	// recovered use of the code sat on an order whose hold had ended, so no
@@ -812,6 +893,36 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 		"checkout_token":   checkoutToken,
 		"expires_at":       expiresAt.Format(time.RFC3339),
 		"pricing":          bd,
+	})
+}
+
+// reopenRecoveredOrderTx moves the expired order of a recovered checkout back
+// to pending_payment. A customer has at most one open order per session
+// (orders_one_pending_per_customer_session_uq): when the buyer has started
+// another one meanwhile, this order waits without its customer link, like a
+// second open order of checkout/start, and the link is kept on the new hold,
+// from which a paid order takes it back.
+func reopenRecoveredOrderTx(ctx context.Context, tx pgx.Tx, order gen.OrderRow, reservationID uuid.UUID) error {
+	reopen := func(sp pgx.Tx) error {
+		ok, err := gen.New(sp).ReopenExpiredOrderForLatePayment(ctx, order.ID)
+		if err == nil && !ok {
+			err = errors.New("the order is not expired any more")
+		}
+		return err
+	}
+	err := pgx.BeginFunc(ctx, tx, reopen)
+	var pgErr *pgconn.PgError
+	if err == nil || order.CustomerID == nil || !errors.As(err, &pgErr) || pgErr.Code != pgUniqueViolation {
+		return err
+	}
+	return pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		if _, err := sp.Exec(ctx, `UPDATE reservations SET customer_id = $2 WHERE id = $1`, reservationID, *order.CustomerID); err != nil {
+			return err
+		}
+		if _, err := sp.Exec(ctx, `UPDATE orders SET customer_id = NULL WHERE id = $1`, order.ID); err != nil {
+			return err
+		}
+		return reopen(sp)
 	})
 }
 

@@ -70,7 +70,7 @@ func (h *Handler) HandleCheckoutResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status == "pending_payment" && expires != nil && time.Now().Before(*expires) {
-		if pay := h.pendingPaymentURL(ctx, cs.ID); pay != "" {
+		if pay := h.pendingPaymentURL(ctx, cs); pay != "" {
 			h.logger.Info("checkout_resume: buyer back to the payment page", slog.String("checkout_session_id", cs.ID.String()))
 			http.Redirect(w, r, pay, http.StatusSeeOther) //nolint:gosec // G710: the provider page arena created for this checkout
 			return
