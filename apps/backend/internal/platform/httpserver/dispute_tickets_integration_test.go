@@ -41,6 +41,16 @@ func (s rbiServer) lost(t *testing.T) *ltEnv {
 		_, _ = e.pool.Exec(context.Background(), `DELETE FROM worker_jobs WHERE job_type = $1
 			AND payload->>'dispute_id' IN (SELECT id::text FROM payment_disputes WHERE org_id = $2)`, disputes.JobTicketsAfterLoss, e.f.orgID)
 		cleanupDisputes(e.pool, e.f.orgID)
+		for _, sql := range []string{
+			`DELETE FROM worker_jobs WHERE job_type = 'refund.buyer_email' AND payload->>'batch_id' IN (SELECT id::text FROM refund_batches WHERE org_id = $1)`,
+			`UPDATE tickets SET refund_id = NULL WHERE refund_id IN (SELECT id FROM refunds WHERE org_id = $1)`,
+			`DELETE FROM refunds WHERE org_id = $1`,
+			`DELETE FROM refund_batches WHERE org_id = $1`,
+		} {
+			if _, err := e.pool.Exec(context.Background(), sql, e.f.orgID); err != nil {
+				t.Logf("cleanup %.50s: %v", sql, err)
+			}
+		}
 	})
 	return e
 }
@@ -122,7 +132,7 @@ func (e *ltEnv) want(t *testing.T, s rbiSale, order string, active int64) {
 		t.Errorf("%d places sold, want %d", n, active)
 	}
 	if n := e.n(t, `SELECT count(*) FROM tickets t JOIN barcodes b ON b.ticket_id = t.id
-		WHERE t.checkout_session_id = $1 AND t.status <> 'active' AND b.status IN ('active', 'issued')`, s.cs); n != 0 {
+		WHERE t.checkout_session_id = $1 AND t.status <> 'active' AND b.status <> 'revoked'`, s.cs); n != 0 {
 		t.Errorf("%d barcodes of cancelled tickets still work", n)
 	}
 	if n := e.n(t, `SELECT count(*) FROM tickets t WHERE t.checkout_session_id = $1 AND
@@ -660,7 +670,7 @@ func TestDisputeOpen_RacesWithARefund(t *testing.T) {
 			go func() { defer wg.Done(); _ = e.refund(s, s.paid) }()
 			go func() {
 				defer wg.Done()
-				time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+				time.Sleep(time.Duration(i) * 20 * time.Millisecond)
 				_, eventErr = e.event(s, dpID(), uuid.NewString(), "chargeback", s.paid)
 			}()
 			wg.Wait()
