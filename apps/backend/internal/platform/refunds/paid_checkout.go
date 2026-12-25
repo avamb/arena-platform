@@ -15,6 +15,7 @@ package refunds
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,19 +23,29 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// paidByAnotherSQL is true for a payment (table name or alias) whose checkout
-// names ANOTHER arena payment of that checkout as the one that completed it.
-// checkout_sessions.payment_intent_id is text: when it is empty, or holds
-// something that is not a payment of the checkout, nothing is known and the
-// payment is treated as the one that paid.
+// paidByAnotherSQL is true for a payment (table name or alias) while ANOTHER
+// arena payment pays for the tickets of its checkout: the one the checkout
+// names as the payment that completed it, or, in an old checkout that names
+// none of its payments, a succeeded one of which no ticket money was returned.
+// checkout_sessions.payment_intent_id is text; empty, or anything that is not
+// a payment of the checkout, names none.
 func paidByAnotherSQL(payment string) string {
-	return `EXISTS (SELECT 1 FROM checkout_sessions pcs
+	return `(EXISTS (SELECT 1 FROM checkout_sessions pcs
 		JOIN payment_intents ppi ON ppi.checkout_session_id = pcs.id AND ppi.id::text = btrim(pcs.payment_intent_id)
-		WHERE pcs.id = ` + payment + `.checkout_session_id AND ppi.id <> ` + payment + `.id)`
+		WHERE pcs.id = ` + payment + `.checkout_session_id AND ppi.id <> ` + payment + `.id)
+	OR EXISTS (SELECT 1 FROM payment_intents ppi
+		WHERE ppi.checkout_session_id = ` + payment + `.checkout_session_id AND ppi.id <> ` + payment + `.id AND ppi.state = 'succeeded'
+		  AND NOT EXISTS (SELECT 1 FROM checkout_sessions pcs
+		      JOIN payment_intents npi ON npi.checkout_session_id = pcs.id AND npi.id::text = btrim(pcs.payment_intent_id)
+		      WHERE pcs.id = ppi.checkout_session_id)
+		  AND NOT EXISTS (SELECT 1 FROM refunds pr
+		      WHERE pr.payment_intent_id = ppi.id AND pr.settlement = 'provider' AND pr.shop_order_id IS NULL
+		        AND pr.origin <> '` + OriginReferralCashback + `'
+		        AND (pr.state = 'succeeded' OR (pr.state = 'provider_pending' AND pr.provider_refund_id IS NOT NULL)))))`
 }
 
-// PaidByAnotherPaymentTx reports whether the checkout of the payment was
-// completed by another payment: a refund of this one then never touches the
+// PaidByAnotherPaymentTx reports whether another payment pays for the tickets
+// of the payment's checkout (paidByAnotherSQL): a refund of this one then never touches the
 // tickets, the holds or the order.
 func PaidByAnotherPaymentTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) (bool, error) {
 	var other bool
@@ -155,6 +166,53 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 	out.Any = tickets > 0 || len(out.Unallocated) > 0
 	out.AllReturned = tickets >= pay.TicketAmount() || total >= pay.Amount
 	return out, nil
+}
+
+// CheckoutTicketMoneyTx is the ONE rule of what is left of the ticket money of
+// a checkout, before and after its tickets are issued. payments are its paying
+// payments (PaidCheckoutPaymentsTx), normally one. Of several, the tickets are
+// paid by one of which nothing was returned; when there is none, by the first
+// that lost only a part; when all were returned in full, by nobody
+// (AllReturned, Unallocated of all of them).
+func CheckoutTicketMoneyTx(ctx context.Context, tx pgx.Tx, payments []uuid.UUID) (ReturnedTicketMoney, error) {
+	all := ReturnedTicketMoney{AllReturned: len(payments) > 0}
+	var part *ReturnedTicketMoney
+	for _, id := range payments {
+		m, err := TicketMoneyReturnedTx(ctx, tx, id)
+		if err != nil {
+			return ReturnedTicketMoney{}, err
+		}
+		switch {
+		case m.AllReturned:
+			all.Any = true
+			all.Unallocated = append(all.Unallocated, m.Unallocated...)
+		case !m.Any:
+			return m, nil
+		case part == nil:
+			part = &m
+		}
+	}
+	if part != nil {
+		return *part, nil
+	}
+	return all, nil
+}
+
+// PaymentCheckoutMoneyTx is CheckoutTicketMoneyTx of the payment's checkout.
+// several: the checkout has more than one payment that may have paid it.
+func PaymentCheckoutMoneyTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID, checkoutID *uuid.UUID) (money ReturnedTicketMoney, several bool, err error) {
+	payments := []uuid.UUID{paymentID}
+	if checkoutID != nil {
+		ids, err := PaidCheckoutPaymentsTx(ctx, tx, *checkoutID)
+		if err != nil {
+			return money, false, err
+		}
+		if slices.Contains(ids, paymentID) {
+			payments = ids
+		}
+	}
+	money, err = CheckoutTicketMoneyTx(ctx, tx, payments)
+	return money, len(payments) > 1, err
 }
 
 // originProviderDashboard is refunds.origin of a refund made in the

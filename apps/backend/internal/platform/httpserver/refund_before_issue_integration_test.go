@@ -719,3 +719,62 @@ func TestRefundBeforeIssue_CheckoutNamesNoPayment(t *testing.T) {
 		e.voided(t, sale)
 	})
 }
+
+// The same old checkout, refunded before and after the tickets were issued:
+// both give the same answer. While one payment is not returned in full it
+// pays for the tickets; an untouched one leaves them alone, one that lost a
+// part puts them on hold.
+func TestRefundBeforeIssue_SeveralPaymentsBeforeAndAfter(t *testing.T) {
+	s := newRBIServer(t)
+	for _, issuedFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("issued_first=%v", issuedFirst), func(t *testing.T) {
+			setup := func(t *testing.T) (*rbiEnv, rbiSale, uuid.UUID) {
+				e := s.env(t)
+				sale := e.sale(t, false, false)
+				ref := "rbi-extra-" + uuid.NewString()
+				extra, err := gen.New(e.pool).InsertPaymentIntent(context.Background(), &sale.cs, e.f.orgID, "allpay", &ref, sale.paid, "ILS", "succeeded", nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.exec(t, `UPDATE checkout_sessions SET payment_intent_id = NULL WHERE id = $1`, sale.cs)
+				if issuedFirst {
+					e.mustIssue(t, sale)
+				}
+				return e, sale, extra.ID
+			}
+			t.Run("one_then_both", func(t *testing.T) {
+				e, sale, extra := setup(t)
+				e.mustRefund(t, sale, sale.paid)
+				if issuedFirst {
+					if got := e.goodTickets(t, sale); got != "paid 2" {
+						t.Fatalf("one of two payments returned: %s, want paid 2", got)
+					}
+				}
+				e.acceptedRefund(t, extra, sale.paid)
+				e.refundSweep(t)
+				e.mustIssue(t, sale)
+				e.ledgerAgrees(t)
+				if got := e.str(t, `SELECT status || ' ' || (SELECT count(*) FROM tickets t WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
+					FROM orders o WHERE id = $1`, sale.order); got != "refunded 0" {
+					t.Errorf("both returned: %s, want refunded 0", got)
+				}
+			})
+			t.Run("one_only", func(t *testing.T) {
+				e, sale, _ := setup(t)
+				e.mustRefund(t, sale, sale.paid)
+				e.mustIssue(t, sale)
+				e.ledgerAgrees(t)
+				if got := e.goodTickets(t, sale); got != "paid 2" {
+					t.Errorf("order and good tickets = %s, want paid 2", got)
+				}
+			})
+			t.Run("a_part_of_the_other", func(t *testing.T) {
+				e, sale, extra := setup(t)
+				e.acceptedRefund(t, extra, 1000)
+				e.mustRefund(t, sale, sale.paid)
+				e.mustIssue(t, sale)
+				e.onHold(t, sale)
+			})
+		})
+	}
+}

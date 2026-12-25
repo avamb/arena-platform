@@ -1266,7 +1266,15 @@ func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund
 	}
 	var cancelled []gen.TicketRow
 	applied, err := h.inboundRefundTx(ctx, paymentID, func(tx pgx.Tx) error {
-		var err error
+		// Of several payments another one may still pay a part of the tickets.
+		money, several, err := refunds.PaymentCheckoutMoneyTx(ctx, tx, paymentID, &checkoutSessionID)
+		if err != nil {
+			return err
+		}
+		if several && !money.AllReturned {
+			_, err = h.refundQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, money.HoldReason())
+			return err
+		}
 		cancelled, err = h.cancelCheckoutTicketsTx(ctx, tx, refund, checkoutSessionID)
 		return err
 	})

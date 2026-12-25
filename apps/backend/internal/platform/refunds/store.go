@@ -119,8 +119,9 @@ type Payment struct {
 	ShopAmount        int64
 	Currency          string
 	State             string
-	// PaidByAnother: another payment completed this payment's checkout, so a
-	// refund of this one touches no ticket, hold or order (paid_checkout.go).
+	// PaidByAnother: another payment pays for the tickets of this payment's
+	// checkout, so a refund of this one touches no ticket, hold or order
+	// (paid_checkout.go).
 	PaidByAnother bool
 	// OtherRefunded and OtherUncertain are filled by claim only, under the
 	// payment's lock: what OTHER refunds of this payment are known to have

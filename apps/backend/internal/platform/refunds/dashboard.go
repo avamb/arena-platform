@@ -419,6 +419,14 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 			}
 			out.Full = total >= pay.TicketAmount()
 		}
+		if out.Full && !pay.PaidByAnother && pay.CheckoutSessionID != nil {
+			// Of several payments another one may still pay a part of the tickets.
+			money, several, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			out.Full = !several || money.AllReturned
+		}
 		code := ""
 		switch {
 		case len(legacy) > 0:

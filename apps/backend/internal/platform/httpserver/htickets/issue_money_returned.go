@@ -70,31 +70,23 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 		d.voidReason = "voided_before"
 		return d, nil
 	}
-	// The payment that still pays for the tickets: of several, one that was
-	// not touched before one that lost a part.
-	var kept *refunds.ReturnedTicketMoney
-	for _, id := range payments {
-		returned, err := refunds.TicketMoneyReturnedTx(ctx, tx, id)
-		if err != nil {
-			return d, fmt.Errorf("read returned money: %w", err)
-		}
-		if !returned.AllReturned && (kept == nil || (kept.Any && !returned.Any)) {
-			kept = &returned
-		}
+	money, err := refunds.CheckoutTicketMoneyTx(ctx, tx, payments)
+	if err != nil {
+		return d, fmt.Errorf("read returned money: %w", err)
 	}
 	refunded := order != nil && order.Status == orderStatusRefunded
 	switch {
 	case order != nil && order.Status == orderStatusCancelled:
 		d.voidReason = "order_cancelled"
-	case len(payments) > 0 && kept == nil:
+	case money.AllReturned:
 		d.voidReason = "money_returned"
 	case len(payments) == 0 && refunded:
 		d.voidReason = "order_refunded"
-	case kept != nil && len(kept.Unallocated) > 0:
-		d.holdReason = kept.HoldReason() // moves the order itself
+	case len(money.Unallocated) > 0:
+		d.holdReason = money.HoldReason() // moves the order itself
 	case refunded:
 		d.reopenStatus = orderStatusPaid
-		if kept.Any {
+		if money.Any {
 			d.reopenStatus = orderStatusPartially
 		}
 		for _, t := range existing {
