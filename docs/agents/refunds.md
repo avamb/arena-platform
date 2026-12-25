@@ -65,15 +65,25 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 - **A ticket cancelled only because the money is back is checked for a scan first (`CancelRequest.KeepScanned`).**
   The refund did not name it, so nothing checked it before. Under the ticket's
   row lock `TicketScannedTx` decides; a used ticket is NOT cancelled, its place
-  is not released, it goes on `review_hold` with a text that says so, and the
-  order stays `partially_refunded`. A failed check leaves the refund unsettled
-  for the sweep. This holds for every ticket the engine cancels without being
-  named, a refund of the whole payment included. A full refund made in the
-  provider's dashboard, or told through the old webhook, still cancels used
-  tickets too. `v1.ticket.refunded` carries the ticket's own price for a ticket
+  is not released, it goes on `review_hold` with a text that says so. A failed
+  check leaves the refund unsettled for the sweep. This holds for every ticket
+  the engine cancels without being named, a refund of the whole payment
+  included, and since 2026-12-25 for a full refund made in the provider's
+  dashboard or told through the old webhook (`KeepUsedTicketsTx`, called by
+  `hcheckout.cancelCheckoutTicketsTx`; the hold text has one writer,
+  `holdUsedTicketsTx`). The kept ticket gets no `v1.ticket.refunded`. The order
+  is `refunded` all the same: once the whole ticket money is back,
+  `ProjectOrderTx` does not count used tickets as a part that was kept, so a
+  `refunded` order may have an active ticket. `v1.ticket.refunded` carries the ticket's own price for a ticket
   the refund does not name, and a ticket announced by another refund that
   cancelled it is not announced again (`notAnnouncedTx`); two money-only refunds
   of one ticket are two announcements.
+- **The old webhook `POST /v1/refunds/webhook` applies an event in ONE transaction (`applyInboundRefundEvent`).**
+  The `refund_events` row, the refund's state, the tickets and the order status
+  commit together under the payments' refund lock. An error answers 500 and
+  keeps nothing, so the provider's next delivery repeats the event; written
+  separately, a failed ticket step was lost, because a replay is a duplicate.
+  Only the outbox events are published after the commit, on purpose.
 - **A decision that depends on several payments locks all of them (`refunds.LockPaymentGroupTx`).**
   Every succeeded payment of the checkout, in id order, as the FIRST payment
   lock of the transaction; read `PaidByAnother` again after it. With only its

@@ -286,16 +286,10 @@ func (e *Engine) keepScanned(ctx context.Context, r Refund, ticket uuid.UUID) bo
 		if err := LockTicketTx(ctx, tx, ticket); err != nil {
 			return err
 		}
-		scanned, err := TicketScannedTx(ctx, tx, ticket)
-		if err != nil {
-			return err
+		used, err := holdUsedTicketsTx(ctx, tx, r.ID, []uuid.UUID{ticket})
+		if err == nil && len(used) == 0 {
+			err = errors.New("the scan was taken back meanwhile")
 		}
-		if !scanned {
-			return errors.New("the scan was taken back meanwhile")
-		}
-		_, err = tx.Exec(ctx, `UPDATE tickets SET review_hold = true, review_hold_reason = $2, updated_at = now()
-			WHERE id = $1 AND status = 'active' AND review_hold_reason IS DISTINCT FROM $2`, ticket,
-			"the whole ticket money was returned (last refund "+r.ID.String()+"), but this ticket was already used at the gate: it was not cancelled and keeps its place")
 		return err
 	})
 	if err != nil {
@@ -365,6 +359,20 @@ func (e *Engine) projectPaymentOnly(ctx context.Context, r Refund, pay Payment) 
 	return true
 }
 
+// ProjectRefundTx is ProjectOrderTx of a stored refund, for a route that moves
+// refunds without the engine.
+func (e *Engine) ProjectRefundTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID) error {
+	r, err := getRefund(ctx, tx, refundID, false)
+	if err != nil || r.PaymentIntentID == uuid.Nil {
+		return err
+	}
+	pay, err := getPayment(ctx, tx, r.PaymentIntentID)
+	if err != nil {
+		return err
+	}
+	return e.ProjectOrderTx(ctx, tx, r, pay)
+}
+
 // ProjectOrderTx updates the order affected by the refund on the caller's
 // transaction. The caller holds the payment lock for a shop-order refund.
 func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Payment) error {
@@ -377,10 +385,15 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 	if r.OrderID == nil && pay.CheckoutSessionID == nil {
 		return nil
 	}
-	if r.TicketID == nil && !r.fromTicketCancel() && pay.ID != uuid.Nil {
+	other := false
+	if pay.ID != uuid.Nil {
 		// Read again: a refund of another payment may have changed the answer.
-		if other, err := PaidByAnotherPaymentTx(ctx, tx, pay.ID); err != nil || other {
-			return err // this payment did not buy the order
+		var err error
+		if other, err = PaidByAnotherPaymentTx(ctx, tx, pay.ID); err != nil {
+			return err
+		}
+		if other && r.TicketID == nil && !r.fromTicketCancel() {
+			return nil // this payment did not buy the order
 		}
 	}
 	orderID := r.OrderID
@@ -405,8 +418,10 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 		return err
 	}
 	// A checkout without any ticket is not issued yet: "no active ticket left"
-	// says nothing about it, only the money returned does.
-	unissued := false
+	// says nothing about it, only the money returned does. Once all of it is
+	// back, tickets left valid only because they were used at the gate do not
+	// make the refund a partial one (allBack).
+	unissued, allBack := false, false
 	if pay.ID != uuid.Nil {
 		var noTickets bool
 		if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM tickets t
@@ -419,14 +434,21 @@ func (e *Engine) ProjectOrderTx(ctx context.Context, tx pgx.Tx, r Refund, pay Pa
 				return err
 			}
 			unissued = !returned.AllReturned
+		} else if !other {
+			returned, _, err := PaymentCheckoutMoneyTx(ctx, tx, pay.ID, pay.CheckoutSessionID)
+			if err != nil {
+				return err
+			}
+			allBack = returned.AllReturned && returned.ByUnnamed
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE orders o
 		SET status = CASE WHEN $2::boolean OR EXISTS (SELECT 1 FROM tickets t
-		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active')
+		                                WHERE t.checkout_session_id = o.checkout_session_id AND t.status = 'active'
+		                                  AND NOT ($3::boolean AND `+ticketScannedSQL+`))
 		                  THEN 'partially_refunded' ELSE 'refunded' END,
 		    updated_at = now()
-		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued); err != nil {
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded')`, *orderID, unissued, allBack); err != nil {
 		return err
 	}
 	var already bool

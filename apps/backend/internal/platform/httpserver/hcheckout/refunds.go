@@ -31,6 +31,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1143,16 +1144,30 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Idempotency check: record the event (ON CONFLICT DO NOTHING).
-	// If pgx.ErrNoRows is returned, the event was already processed → 204.
 	var eventPayload []byte
 	if req.EventPayload != nil {
 		eventPayload, _ = json.Marshal(req.EventPayload)
 	}
-	_, evtErr := h.refundQueries.InsertRefundEvent(ctx,
-		refund.ID, req.ProviderRefundID, req.EventType, eventPayload, &targetState,
-	)
-	if errors.Is(evtErr, pgx.ErrNoRows) {
+	res, err := h.applyInboundRefundEvent(ctx, req, refund, shopRow, targetState, eventPayload)
+	if err != nil {
+		// Nothing of the event is kept, so the provider's next delivery
+		// repeats it as a whole.
+		h.logger.Error("refund_webhook: applying the event failed; nothing was changed",
+			slog.String("id", refund.ID.String()),
+			slog.String("provider_refund_id", req.ProviderRefundID),
+			slog.String("event_type", req.EventType),
+			slog.String("target_state", targetState),
+			slog.String("error", err.Error()),
+		)
+		code, message := "refund_webhook.state_update_failed", "failed to update refund state"
+		if errors.Is(err, errRefundEventRecord) {
+			code, message = "refund_webhook.event_record_failed", "failed to record webhook event"
+		}
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(code, message, r))
+		return
+	}
+	switch {
+	case res.duplicate:
 		// Duplicate event delivery — already processed.
 		h.logger.Info("refund_webhook: duplicate event; skipping",
 			slog.String("provider_refund_id", req.ProviderRefundID),
@@ -1160,50 +1175,13 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		)
 		w.WriteHeader(http.StatusNoContent)
 		return
-	}
-	if evtErr != nil {
-		h.logger.Error("refund_webhook: event record failed",
-			slog.String("provider_refund_id", req.ProviderRefundID),
-			slog.String("event_type", req.EventType),
-			slog.String("error", evtErr.Error()),
-		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("refund_webhook.event_record_failed", "failed to record webhook event", r))
-		return
-	}
-
-	// Apply state transition if valid.
-	currentState := refund.State
-	if isTerminalRefundState(currentState) {
+	case res.refused != "":
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"acknowledged": true,
 			"event_type":   req.EventType,
 			"processed":    false,
-			"reason":       "refund is already in a terminal state",
+			"reason":       res.refused,
 		})
-		return
-	}
-
-	validTargets := validRefundTransitions[currentState]
-	if !validTargets[targetState] {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"acknowledged": true,
-			"event_type":   req.EventType,
-			"processed":    false,
-			"reason":       "state transition not valid from current state",
-		})
-		return
-	}
-
-	updated, updateErr := h.refundQueries.UpdateRefundState(ctx,
-		refund.ID, targetState, &req.ProviderRefundID, req.FailureReason,
-	)
-	if updateErr != nil {
-		h.logger.Error("refund_webhook: state update failed",
-			slog.String("id", refund.ID.String()),
-			slog.String("target_state", targetState),
-			slog.String("error", updateErr.Error()),
-		)
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("refund_webhook.state_update_failed", "failed to update refund state", r))
 		return
 	}
 
@@ -1211,175 +1189,188 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		slog.String("id", refund.ID.String()),
 		slog.String("provider_refund_id", req.ProviderRefundID),
 		slog.String("event_type", req.EventType),
-		slog.String("from", currentState),
-		slog.String("to", updated.State),
+		slog.String("to", res.updated.State),
 	)
-
-	// On succeeded: apply the AB-49 inbound-refund semantics to the linked
-	// order. A refund initiated directly at the provider is ORDER-level:
-	//   * FULL amount  → cancel every active ticket of the order AND
-	//     release each ticket's seat / GA unit, restore capacity and
-	//     revoke barcodes — in one transaction (pre-AB-49 this path
-	//     cancelled tickets only and a refunded assigned seat stayed
-	//     'sold' forever);
-	//   * PARTIAL amount → auto-cancel NOTHING. The platform cannot know
-	//     which tickets the organizer meant — flag the order's tickets
-	//     for human review and escalate loudly (owner decision
-	//     2026-08-01: the hold flags, never blocks admission).
-	if updated.State == "succeeded" && h.paymentIntentQueries != nil && updated.PaymentIntentID != nil {
-		pi, piErr := h.paymentIntentQueries.GetPaymentIntentByID(ctx, *updated.PaymentIntentID)
-		if piErr != nil {
-			h.logger.Error("refund_webhook: payment intent lookup failed for ticket cancellation",
-				slog.String("refund_id", updated.ID.String()),
-				slog.String("payment_intent_id", updated.PaymentIntentID.String()),
-				slog.String("error", piErr.Error()),
-			)
-		} else if pi.CheckoutSessionID != nil && !shopRow {
-			// A shop-order refund returns goods money: it never cancels or
-			// holds the tickets of the same payment.
-			if updated.Amount < pi.TicketAmount() {
-				h.applyPartialInboundRefundHold(ctx, updated, pi.ID, *pi.CheckoutSessionID)
-			} else {
-				h.applyFullInboundRefundCancellation(ctx, updated, pi.ID, *pi.CheckoutSessionID)
-			}
-		}
-	}
+	h.publishInboundRefund(ctx, res)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"acknowledged": true,
 		"event_type":   req.EventType,
 		"processed":    true,
-		"refund":       refundFromRow(updated),
+		"refund":       refundFromRow(res.updated),
 	})
 }
 
-// applyFullInboundRefundCancellation handles a FULL inbound provider
-// refund: cancels every active ticket of the order and releases their
-// inventory in one transaction (AB-49 step 6 — the defensive secondary
-// trigger; a refund started in the provider's dashboard must also stop
-// the tickets from admitting and return the places to sale).
-// It runs under the payment's refund lock, so it never overlaps with the
-// ticket issuance of the same payment.
-func (h *Handler) applyFullInboundRefundCancellation(ctx context.Context, refund gen.RefundRow, paymentID, checkoutSessionID uuid.UUID) {
-	if h.pool == nil || h.refundQueries == nil {
-		return
-	}
-	var cancelled []gen.TicketRow
-	applied, err := h.inboundRefundTx(ctx, paymentID, func(tx pgx.Tx) error {
-		// Of several payments another one may still pay a part of the tickets.
-		money, several, err := refunds.PaymentCheckoutMoneyTx(ctx, tx, paymentID, &checkoutSessionID)
-		if err != nil {
-			return err
-		}
-		if several && !money.AllReturned {
-			if len(money.Unallocated) == 0 {
-				return nil // what is back of the other payment names its tickets
-			}
-			_, err = h.refundQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, money.HoldReason())
-			return err
-		}
-		cancelled, err = h.cancelCheckoutTicketsTx(ctx, tx, refund, checkoutSessionID)
-		return err
-	})
-	if err != nil {
-		h.logger.Error("refund_webhook: ticket cancellation failed",
-			slog.String("refund_id", refund.ID.String()),
-			slog.String("checkout_session_id", checkoutSessionID.String()),
-			slog.String("error", err.Error()),
-		)
-		return
-	}
-	if !applied {
-		return
-	}
+// errRefundEventRecord marks a failure to write the refund_events row.
+var errRefundEventRecord = errors.New("record the refund event")
 
-	h.logger.Info("refund_webhook: tickets cancelled + inventory released on full refund",
-		slog.String("refund_id", refund.ID.String()),
-		slog.String("checkout_session_id", checkoutSessionID.String()),
-		slog.Int("cancelled_count", len(cancelled)),
-	)
-
-	// Publish Bil24-compatible scanner refund events (feature #143) and
-	// per-ticket v1.ticket.refunded events (feature S-1). Best-effort and
-	// deliberately AFTER the commit: the refund is already succeeded and this
-	// webhook answers 200, so a replay does nothing. An event failure must
-	// never roll back the cancellation and leave refunded tickets admitting.
-	if h.publishRefunded != nil {
-		h.publishRefunded(ctx,
-			checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount,
-		)
-	}
-	if len(cancelled) > 0 && h.publishRefundedV1 != nil {
-		ticketIDs := make([]string, 0, len(cancelled))
-		for _, t := range cancelled {
-			ticketIDs = append(ticketIDs, t.ID.String())
-		}
-		h.publishRefundedV1(ctx,
-			ticketIDs, checkoutSessionID.String(), refund.ID.String(), refund.Currency, refund.Amount,
-		)
-	}
+// inboundRefund is what one event of the old refund webhook changed.
+type inboundRefund struct {
+	duplicate bool
+	// refused is why the event moved nothing, "" when it did.
+	refused string
+	updated gen.RefundRow
+	// checkoutID is set when the refund concerned the tickets of a checkout:
+	// in full (cancelled, kept) or in part (held).
+	checkoutID *uuid.UUID
+	full       bool
+	cancelled  []gen.TicketRow
+	kept       int
+	held       int64
 }
 
-// inboundRefundTx runs fn in one transaction under the payment's refund lock.
-// applied is false, and fn is not run, when another payment completed the
-// checkout: a refund of this one touches no ticket.
-func (h *Handler) inboundRefundTx(ctx context.Context, paymentID uuid.UUID, fn func(tx pgx.Tx) error) (applied bool, err error) {
+// applyInboundRefundEvent records the event, moves the refund and applies the
+// AB-49 inbound-refund semantics to the linked order, all in ONE transaction
+// under the refund lock of the checkout's payments: a failure (the scan state
+// of a ticket could not be read, say) keeps nothing, and the redelivery
+// repeats it. It never overlaps with the ticket issuance of the same payment.
+//
+// A refund initiated directly at the provider is ORDER-level:
+//   - FULL amount → cancel every active ticket of the order that was not used
+//     at the gate AND release its seat / GA unit, restore capacity and revoke
+//     barcodes; a used ticket stays valid, on review hold;
+//   - PARTIAL amount → auto-cancel NOTHING. The platform cannot know which
+//     tickets the organizer meant — flag the order's tickets for human review
+//     and escalate loudly (owner decision 2026-08-01: the hold flags, never
+//     blocks admission).
+func (h *Handler) applyInboundRefundEvent(ctx context.Context, req refundWebhookRequest, refund gen.RefundRow, shopRow bool, targetState string, eventPayload []byte) (inboundRefund, error) {
+	var out inboundRefund
+	if h.pool == nil {
+		// A server without a pool (unit tests) moves the refund only.
+		return out, moveInboundRefund(ctx, h.refundQueries, req, refund, targetState, eventPayload, &out)
+	}
 	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return false, err
+		return out, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := refunds.LockPaymentGroupTx(ctx, tx, paymentID); err != nil {
-		return false, err
+	q := h.refundQueries.WithTx(tx)
+	if refund.PaymentIntentID != nil {
+		if err := refunds.LockPaymentGroupTx(ctx, tx, *refund.PaymentIntentID); err != nil {
+			return out, err
+		}
+		if refund, err = q.GetRefundByID(ctx, refund.ID); err != nil {
+			return out, err
+		}
 	}
-	other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, paymentID)
-	if err != nil || other {
-		return false, err
+	if err := moveInboundRefund(ctx, q, req, refund, targetState, eventPayload, &out); err != nil {
+		return out, err
 	}
-	if err := fn(tx); err != nil {
-		return false, err
+	// A shop-order refund returns goods money: it never cancels or holds the
+	// tickets of the same payment.
+	if out.updated.State == "succeeded" && out.updated.PaymentIntentID != nil && !shopRow && h.ticketQueries != nil {
+		pi, err := q.GetPaymentIntentByID(ctx, *out.updated.PaymentIntentID)
+		if err != nil {
+			return out, fmt.Errorf("payment of the refund: %w", err)
+		}
+		if pi.CheckoutSessionID != nil {
+			if err := h.applyInboundRefundToTicketsTx(ctx, tx, pi, &out); err != nil {
+				return out, err
+			}
+		}
 	}
-	return true, tx.Commit(ctx)
+	return out, tx.Commit(ctx)
 }
 
-// applyPartialInboundRefundHold handles a PARTIAL inbound provider
-// refund: no automatic cancellation (an agent must not invent a
-// proportional-allocation rule) — every active ticket of the order is
-// flagged for human review, loudly. The hold is a review flag, never an
-// admission state, and is never sent to the scanning service.
-func (h *Handler) applyPartialInboundRefundHold(ctx context.Context, refund gen.RefundRow, paymentID, checkoutSessionID uuid.UUID) {
-	if h.pool == nil || h.ticketQueries == nil {
+// moveInboundRefund records the event (ON CONFLICT DO NOTHING) and applies the
+// state transition when it is valid.
+func moveInboundRefund(ctx context.Context, q *gen.Queries, req refundWebhookRequest, refund gen.RefundRow, targetState string, eventPayload []byte, out *inboundRefund) error {
+	_, err := q.InsertRefundEvent(ctx, refund.ID, req.ProviderRefundID, req.EventType, eventPayload, &targetState)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		out.duplicate = true
+		return nil
+	case err != nil:
+		return errors.Join(errRefundEventRecord, err)
+	case isTerminalRefundState(refund.State):
+		out.refused = "refund is already in a terminal state"
+		return nil
+	case !validRefundTransitions[refund.State][targetState]:
+		out.refused = "state transition not valid from current state"
+		return nil
+	}
+	out.updated, err = q.UpdateRefundState(ctx, refund.ID, targetState, &req.ProviderRefundID, req.FailureReason)
+	return err
+}
+
+// applyInboundRefundToTicketsTx is the ticket side of applyInboundRefundEvent.
+func (h *Handler) applyInboundRefundToTicketsTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, out *inboundRefund) error {
+	other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, pi.ID)
+	if err != nil || other {
+		return err // another payment completed the checkout: this one bought none of its tickets
+	}
+	refund, checkoutID := out.updated, *pi.CheckoutSessionID
+	hold := func(reason string) error {
+		out.checkoutID = &checkoutID
+		out.held, err = h.ticketQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutID, reason)
+		return err
+	}
+	if refund.Amount < pi.TicketAmount() {
+		return hold("partial inbound refund " + refund.ID.String() +
+			" (" + strconv.FormatInt(refund.Amount, 10) + " " + refund.Currency +
+			") — attribute to specific tickets")
+	}
+	// Of several payments another one may still pay a part of the tickets.
+	money, several, err := refunds.PaymentCheckoutMoneyTx(ctx, tx, pi.ID, &checkoutID)
+	if err != nil {
+		return err
+	}
+	if several && !money.AllReturned {
+		if len(money.Unallocated) == 0 {
+			return nil // what is back of the other payment names its tickets
+		}
+		return hold(money.HoldReason())
+	}
+	out.checkoutID, out.full = &checkoutID, true
+	if out.cancelled, out.kept, err = h.cancelCheckoutTicketsTx(ctx, tx, refund, checkoutID); err != nil {
+		return err
+	}
+	if h.refundEngine == nil {
+		return nil
+	}
+	return h.refundEngine.ProjectRefundTx(ctx, tx, refund.ID)
+}
+
+// publishInboundRefund logs and publishes what applyInboundRefundEvent
+// committed: the Bil24-compatible scanner refund event (feature #143) and one
+// v1.ticket.refunded per cancelled ticket (feature S-1). Best-effort and
+// deliberately AFTER the commit: this webhook answers 200 and a replay does
+// nothing, and an event failure must never roll back the cancellation and
+// leave refunded tickets admitting. A used ticket that was kept is not
+// announced.
+func (h *Handler) publishInboundRefund(ctx context.Context, res inboundRefund) {
+	if res.checkoutID == nil {
 		return
 	}
-	reason := "partial inbound refund " + refund.ID.String() +
-		" (" + strconv.FormatInt(refund.Amount, 10) + " " + refund.Currency +
-		") — attribute to specific tickets"
-	var held int64
-	applied, err := h.inboundRefundTx(ctx, paymentID, func(tx pgx.Tx) error {
-		var err error
-		held, err = h.ticketQueries.WithTx(tx).SetTicketsReviewHoldByCheckoutSession(ctx, checkoutSessionID, reason)
-		return err
-	})
-	if err != nil {
-		h.logger.Error("refund_webhook: review hold failed",
+	refund, checkoutID := res.updated, res.checkoutID.String()
+	if !res.full {
+		// ERROR level deliberately: this REQUIRES operator attention (the
+		// escalation channel of record until AB-50 wires notifications).
+		h.logger.Error("refund_webhook: PARTIAL inbound refund — tickets placed under review hold, operator must attribute it",
 			slog.String("refund_id", refund.ID.String()),
-			slog.String("checkout_session_id", checkoutSessionID.String()),
-			slog.String("error", err.Error()),
+			slog.String("checkout_session_id", checkoutID),
+			slog.Int64("refund_amount", refund.Amount),
+			slog.String("currency", refund.Currency),
+			slog.Int64("tickets_on_hold", res.held),
 		)
 		return
 	}
-	if !applied {
-		return
-	}
-	// ERROR level deliberately: this REQUIRES operator attention (the
-	// escalation channel of record until AB-50 wires notifications).
-	h.logger.Error("refund_webhook: PARTIAL inbound refund — tickets placed under review hold, operator must attribute it",
+	h.logger.Info("refund_webhook: tickets cancelled + inventory released on full refund",
 		slog.String("refund_id", refund.ID.String()),
-		slog.String("checkout_session_id", checkoutSessionID.String()),
-		slog.Int64("refund_amount", refund.Amount),
-		slog.String("currency", refund.Currency),
-		slog.Int64("tickets_on_hold", held),
+		slog.String("checkout_session_id", checkoutID),
+		slog.Int("cancelled_count", len(res.cancelled)),
+		slog.Int("kept_used_count", res.kept),
 	)
+	if h.publishRefunded != nil && (len(res.cancelled) > 0 || res.kept == 0) {
+		h.publishRefunded(ctx, checkoutID, refund.ID.String(), refund.Currency, refund.Amount)
+	}
+	if len(res.cancelled) > 0 && h.publishRefundedV1 != nil {
+		ticketIDs := make([]string, 0, len(res.cancelled))
+		for _, t := range res.cancelled {
+			ticketIDs = append(ticketIDs, t.ID.String())
+		}
+		h.publishRefundedV1(ctx, ticketIDs, checkoutID, refund.ID.String(), refund.Currency, refund.Amount)
+	}
 }
 
 // refundUpdatedTarget reads the refund's status from a Stripe

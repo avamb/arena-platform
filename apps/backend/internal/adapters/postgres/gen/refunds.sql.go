@@ -430,6 +430,7 @@ SET    status              = 'cancelled',
        updated_at          = now()
 WHERE  checkout_session_id = $1
   AND  status = 'active'
+  AND  NOT (id = ANY($4::uuid[]))
 RETURNING id, checkout_session_id, session_id, tier_id, holder_email,
           status, issued_at, created_at, updated_at,
           seat_key, seat_sector, seat_row, seat_number, ordinal,
@@ -442,9 +443,12 @@ RETURNING id, checkout_session_id, session_id, tier_id, holder_email,
 // the refunds-row link and returns the cancelled rows so the caller
 // can release each ticket's seat / GA unit, restore capacity and
 // revoke barcodes in the same transaction (AB-49). Pre-AB-49 this
-// updated tickets only.
-func (q *Queries) CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID) ([]TicketRow, error) {
-	rows, err := q.db.Query(ctx, cancelTicketsByCheckoutSession, checkoutSessionID, reason, refundID)
+// updated tickets only. The tickets in keep stay as they are.
+func (q *Queries) CancelTicketsByCheckoutSession(ctx context.Context, checkoutSessionID uuid.UUID, reason string, refundID *uuid.UUID, keep ...uuid.UUID) ([]TicketRow, error) {
+	if keep == nil {
+		keep = []uuid.UUID{} // a NULL array would match no ticket at all
+	}
+	rows, err := q.db.Query(ctx, cancelTicketsByCheckoutSession, checkoutSessionID, reason, refundID, keep)
 	if err != nil {
 		return nil, err
 	}

@@ -103,7 +103,7 @@ func TestEngine_LastRefundKeepsAUsedTicket(t *testing.T) {
 				t.Fatalf("refund of A = %+v, %v", res, err)
 			}
 			f.usedTicketIsKept(t, 1)
-			f.wantTickets(t, "partially_refunded", 1, 1)
+			f.wantTickets(t, "refunded", 1, 1) // all the money is back
 			got.want(t, f.tickets[0], 2500)
 			got.want(t, f.tickets[1])
 			if n := f.count(t, `SELECT count(*) FROM refunds WHERE org_id = $1 AND settled_at IS NULL`); n != 0 {

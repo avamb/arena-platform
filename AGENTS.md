@@ -446,7 +446,8 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * Ticket issuance takes LockPayment and reads the accepted refunds: all money back issues nothing (audit row = once-only marker), a part back issues on review_hold
 * Only the payment that completed the checkout may touch its tickets (Payment.PaidByAnother)
 * A ticket-money decision locks the ticket row before it reads the scan state (LockTicketTx)
-* A ticket cancelled only because the whole money is back is kept, on review_hold, when it was scanned (KeepScanned)
+* A ticket cancelled only because the whole money is back is kept, on review_hold, when it was scanned (KeepScanned, KeepUsedTicketsTx); the order is refunded all the same
+* The old refund webhook applies an event in one transaction, a failure answers 500 and keeps nothing
 * A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
 
