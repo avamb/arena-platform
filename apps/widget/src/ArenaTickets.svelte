@@ -552,6 +552,8 @@
 
   /** The expired order on the status view cannot be recovered: offer the picker. */
   let recoverRefused = $state(false);
+  /** …and the refusal was about numbered seats, not general admission. */
+  let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
   // When a pending order on the status view turns into "not paid yet" with
   // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
@@ -2182,10 +2184,13 @@
     } catch (err) {
       // WID-S2: parse nested envelope 409 seat conflicts from recovery and
       // surface them on the seat map so the user sees which seats are gone.
-      const conflicts = parseConflictsFromApiError(err);
+      // A "ga|" key is a general admission place, not a seat on the map.
+      const all = parseConflictsFromApiError(err);
+      const conflicts = all.filter((c) => !c.seat_key.startsWith('ga|'));
       const refused = err as ApiError;
       // 409 and 400 are final answers: this cart does not come back.
       recoverRefused = refused?.status === 409 || refused?.status === 400;
+      recoverSeats = refused?.code === 'reservation.seats_conflict' && (conflicts.length > 0 || all.length === 0);
       if (conflicts.length > 0) {
         conflictKeys = conflictKeySet(conflicts);
         orderActionError = t.conflict_notice;
@@ -2196,7 +2201,7 @@
         orderActionError = buyerErrorText(
           err,
           normLocale,
-          refused?.code === 'reservation.seats_conflict' ? t.recover_seats_gone : t.error_recovery,
+          recoverSeats ? t.recover_seats_gone : t.error_recovery,
         );
       }
     } finally {
@@ -2401,6 +2406,7 @@
         expiresAt={holdExpiresAt}
         onRecover={handleRecover}
         onChooseAgain={!statusOnly && recoverRefused ? chooseAgainAfterExpiry : undefined}
+        chooseSeats={recoverSeats}
         onRetry={statusOnly ? undefined : handleRetry}
         onDone={!statusOnly && orderStatus.status === 'paid' ? handleDone : undefined}
         unpaidAfterMs={statusOnly ? null : orderUnpaidAfterMs}

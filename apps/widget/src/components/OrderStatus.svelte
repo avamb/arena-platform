@@ -35,6 +35,8 @@
     /** Set once a recovery was refused for good: replaces "Reclaim seats"
      * with a way back to the picker (expired state). */
     onChooseAgain?: () => void;
+    /** The refused order had numbered seats: that button says "seats", else "tickets". */
+    chooseSeats?: boolean;
     /** Called when buyer clicks "Try again" (failed state). */
     onRetry?: () => void;
     /** Called when buyer clicks "Resend tickets" (paid state). */
@@ -78,6 +80,7 @@
     expiresAt = null,
     onRecover,
     onChooseAgain,
+    chooseSeats = false,
     onRetry,
     onSendAgain,
     onDone,
@@ -346,7 +349,7 @@
           disabled={actionLoading}
           data-testid="choose-seats-again"
         >
-          {t.recover_choose_again}
+          {chooseSeats ? t.recover_choose_again : t.recover_choose_tickets}
         </button>
       {:else if onRecover}
         <button

@@ -65,13 +65,20 @@ describe('expired order after "Reclaim seats"', () => {
     expect(orderStatusSource).toMatch(/\{#if onChooseAgain\}[\s\S]*?data-testid="choose-seats-again"[\s\S]*?\{:else if onRecover\}/);
   });
 
+  it('says "seats" only when the refusal was about numbered seats', () => {
+    expect(widgetSource).toContain("all.filter((c) => !c.seat_key.startsWith('ga|'))");
+    expect(widgetSource).toContain("recoverSeats = refused?.code === 'reservation.seats_conflict' && (conflicts.length > 0 || all.length === 0)");
+    expect(widgetSource).toContain('chooseSeats={recoverSeats}');
+    expect(orderStatusSource).toContain('{chooseSeats ? t.recover_choose_again : t.recover_choose_tickets}');
+  });
+
   it('a recovered order shows "continue / cancel" at once', () => {
     const recover = widgetSource.slice(widgetSource.indexOf('async function handleRecover'), widgetSource.indexOf('function chooseAgainAfterExpiry'));
     expect(recover).toMatch(/orderUnpaidAfterMs = 0;[\s\S]*getCheckoutStatus/);
   });
 
   it('localizes the new words in every supported locale', () => {
-    for (const key of ['recover_seats_gone', 'recover_choose_again'] as const) {
+    for (const key of ['recover_seats_gone', 'recover_choose_again', 'recover_choose_tickets'] as const) {
       for (const locale of SUPPORTED_LOCALES) {
         const label = CHECKOUT_I18N[locale]?.[key];
         expect(label, `${key} missing for ${locale}`).toBeTruthy();

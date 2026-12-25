@@ -856,8 +856,10 @@ export interface CheckoutI18nStrings {
   unpaid_choose_seats: string;
   /** The expired order's seats are not held any more: shown when recovery is refused. */
   recover_seats_gone: string;
-  /** Button to the seat picker after a refused recovery. */
+  /** Button to the picker after a refused recovery of numbered seats. */
   recover_choose_again: string;
+  /** The same button when the refused order is not known to have numbered seats. */
+  recover_choose_tickets: string;
   /** The cancel was refused (409): the payment page of this order is still open. */
   unpaid_payment_open: string;
   /** Label on the date chip of a cancelled session. */
@@ -996,6 +998,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     unpaid_choose_seats: 'Cancel and choose seats',
     recover_seats_gone: 'Your seats are not held any more. Choose the seats again.',
     recover_choose_again: 'Choose seats again',
+    recover_choose_tickets: 'Choose tickets again',
     unpaid_payment_open: 'The payment page of this order is still open. Finish the payment there, or wait until it closes and try again.',
     session_cancelled: 'Cancelled',
     session_cancelled_notice: 'This date has been cancelled.',
@@ -1080,6 +1083,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     unpaid_choose_seats: 'Отменить и выбрать места',
     recover_seats_gone: 'Ваши места больше не забронированы. Выберите места ещё раз.',
     recover_choose_again: 'Выбрать места снова',
+    recover_choose_tickets: 'Выбрать билеты снова',
     unpaid_payment_open: 'Страница оплаты этого заказа ещё открыта. Завершите оплату там или дождитесь, пока она закроется, и попробуйте снова.',
     session_cancelled: 'Отменено',
     session_cancelled_notice: 'Эта дата отменена.',
@@ -1165,6 +1169,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     unpaid_choose_seats: 'Zrušit a vybrat místa',
     recover_seats_gone: 'Vaše místa už nejsou rezervována. Vyberte si místa znovu.',
     recover_choose_again: 'Vybrat místa znovu',
+    recover_choose_tickets: 'Vybrat vstupenky znovu',
     unpaid_payment_open: 'Platební stránka této objednávky je stále otevřená. Dokončete platbu tam, nebo počkejte, až se zavře, a zkuste to znovu.',
     session_cancelled: 'Zrušeno',
     session_cancelled_notice: 'Tento termín byl zrušen.',
@@ -1250,6 +1255,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     unpaid_choose_seats: 'לבטל ולבחור מקומות',
     recover_seats_gone: 'המקומות שלך כבר לא שמורים. יש לבחור את המקומות שוב.',
     recover_choose_again: 'לבחור מקומות שוב',
+    recover_choose_tickets: 'לבחור כרטיסים שוב',
     unpaid_payment_open: 'דף התשלום של ההזמנה עדיין פתוח. השלימו שם את התשלום, או המתינו עד שייסגר ונסו שוב.',
     session_cancelled: 'בוטל',
     session_cancelled_notice: 'המועד הזה בוטל.',
@@ -1334,6 +1340,7 @@ export const CHECKOUT_I18N: Record<CheckoutLocale, CheckoutI18nStrings> = {
     unpaid_choose_seats: 'Cancelar y elegir asientos',
     recover_seats_gone: 'Tus asientos ya no están reservados. Elige los asientos de nuevo.',
     recover_choose_again: 'Elegir asientos de nuevo',
+    recover_choose_tickets: 'Elegir entradas de nuevo',
     unpaid_payment_open: 'La página de pago de este pedido sigue abierta. Termina el pago allí, o espera a que se cierre y vuelve a intentarlo.',
     session_cancelled: 'Cancelada',
     session_cancelled_notice: 'Esta fecha ha sido cancelada.',
