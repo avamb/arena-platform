@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WizardSavedNotes } from "@/components/WizardSavedNotes";
 import { I18nProvider, type Locale } from "@/lib/i18n";
 import { newDraft, reduceDraft, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
-import { LEFT_DRAFT, type SavedDate } from "@/lib/wizard/save";
+import type { SavedDate } from "@/lib/wizard/save";
 import { keepSavedNotes, readSavedNotes, savedNotes } from "@/lib/wizard/savedNotes";
 
 const NOW = new Date("2026-10-16T10:00:00Z");
@@ -24,9 +24,9 @@ function draft(): WizardDraft {
   return actions.reduce((d, a) => reduceDraft(d, a, NOW), newDraft("draft-1", NOW, "Admission"));
 }
 
-const plain: SavedDate = { sessionId: "s1", onSale: false, warnings: [] };
-const onSale: SavedDate = { sessionId: "s2", onSale: true, warnings: [] };
-const left: SavedDate = { sessionId: "s2", onSale: false, warnings: [{ code: LEFT_DRAFT, message: "x" }] };
+const plain: SavedDate = { sessionId: "s1", state: null, warnings: [] };
+const onSale: SavedDate = { sessionId: "s2", state: "onSale", warnings: [] };
+const left: SavedDate = { sessionId: "s2", state: "leftDraft", warnings: [] };
 
 function mount(orgId: string, eventId: string, locale: Locale = "en"): HTMLElement {
   const box = document.body.appendChild(document.createElement("div"));

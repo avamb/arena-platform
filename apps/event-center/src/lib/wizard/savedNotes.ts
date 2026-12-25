@@ -8,7 +8,7 @@
  */
 import { venueTimezone, type WizardDraft } from "@/lib/wizard/draft";
 import { parseTime } from "@/lib/wizard/parse";
-import { LEFT_DRAFT, type SavedDate } from "@/lib/wizard/save";
+import type { SavedDate } from "@/lib/wizard/save";
 import { wallToEpoch } from "@/lib/wizard/zones";
 
 export interface SavedNote {
@@ -26,11 +26,9 @@ export function savedNotes(draft: WizardDraft, dates: readonly SavedDate[]): Sav
   const out: SavedNote[] = [];
   dates.forEach((saved, i) => {
     const date = draft.dates[i];
-    if (date === undefined) return;
-    const left = saved.warnings.some((w) => w.code === LEFT_DRAFT);
-    if (!left && !saved.onSale) return;
+    if (date === undefined || saved.state === null) return;
     const at = wallToEpoch(date.day, parseTime(date.time) ?? "", tz);
-    out.push({ kind: left ? "leftDraft" : "onSale", startAt: at === null ? "" : new Date(at).toISOString(), tz });
+    out.push({ kind: saved.state, startAt: at === null ? "" : new Date(at).toISOString(), tz });
   });
   return out;
 }

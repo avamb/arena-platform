@@ -4201,6 +4201,8 @@ export const en = {
   "wizard.err.addressLong": "The address is too long. Make it 200 characters or less.",
   "wizard.create.partial": "{saved} of {total} dates are saved. Date {n} is not saved. Press the button again. We do not add the saved dates a second time.",
   "wizard.create.eventPublished": "This event is already published. The dates that are not saved yet go on sale as soon as you save them.",
+  "wizard.create.statusChanged": "The status of the event changed, so we did not send the dates that are left. Read the note beside the button and press the button again.",
+  "wizard.create.statusUnread": "We could not read the status of the event, so we do not know if the new dates go on sale at once. Read it again before you save them.",
   "wizard.saved.leftDraft": "The event is published, but these dates are still drafts, and buyers do not see them: {dates}.",
   "wizard.saved.onSale": "The event is already published, so these dates are on sale now: {dates}.",
   "wizard.saved.close": "Close",

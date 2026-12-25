@@ -4201,6 +4201,8 @@ export const es: Record<MessageKey, string> = {
   "wizard.err.addressLong": "La dirección es demasiado larga. Acórtala a unos 200 caracteres.",
   "wizard.create.partial": "Ya hay {saved} de {total} fechas guardadas. La fecha {n} aún no está guardada. Pulsa el botón otra vez: las fechas guardadas no se crean dos veces.",
   "wizard.create.eventPublished": "El evento ya está publicado. Las fechas que aún no están guardadas saldrán a la venta en cuanto las guardes.",
+  "wizard.create.statusChanged": "El estado del evento ha cambiado y no hemos enviado las fechas que faltan. Lee la nota junto al botón y púlsalo otra vez.",
+  "wizard.create.statusUnread": "No hemos podido leer el estado del evento y no sabemos si las fechas nuevas saldrán a la venta enseguida. Vuelve a leerlo antes de guardarlas.",
   "wizard.saved.leftDraft": "El evento está publicado, pero estas fechas siguen como borrador y los compradores no las ven: {dates}.",
   "wizard.saved.onSale": "El evento ya está publicado, así que estas fechas ya están a la venta: {dates}.",
   "wizard.saved.close": "Cerrar",
