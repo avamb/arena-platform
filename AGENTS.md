@@ -434,6 +434,9 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
 * v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
 * External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
+* Ticket issuance takes LockPayment and reads the accepted refunds: all money back issues nothing (audit row = once-only marker), a part back issues on review_hold
+* Only the payment that completed the checkout may touch its tickets (Payment.PaidByAnother)
+* A ticket-money decision locks the ticket row before it reads the scan state (LockTicketTx)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
