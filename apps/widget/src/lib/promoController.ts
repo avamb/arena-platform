@@ -20,6 +20,7 @@ import type { CheckoutQuotePayload, CheckoutQuoteResponse } from './checkout.js'
 import { promoErrorMessage, toPromoQuote } from './promo.js';
 import type { PromoQuote } from './promo.js';
 import type { PromoStrings } from './promoI18n.js';
+import { withTimeout } from './timeout.js';
 
 /** How long one quote may take before the check is given up. */
 export const QUOTE_TIMEOUT_MS = 8000;
@@ -78,13 +79,6 @@ export interface PromoController {
   cancelPending(): void;
 }
 
-class QuoteTimeout extends Error {
-  constructor() {
-    super('quote timed out');
-    this.name = 'QuoteTimeout';
-  }
-}
-
 export function createPromoController(deps: PromoControllerDeps): PromoController {
   const timeoutMs = deps.timeoutMs ?? QUOTE_TIMEOUT_MS;
   const maxAttempts = deps.maxAttempts ?? MAX_QUOTE_ATTEMPTS;
@@ -95,23 +89,6 @@ export function createPromoController(deps: PromoControllerDeps): PromoControlle
   function set(patch: Partial<PromoState>): void {
     state = { ...state, ...patch };
     deps.onChange(state);
-  }
-
-  /** One bounded network wait: aborts the request and rejects after `timeoutMs`. */
-  async function ask(payload: CheckoutQuotePayload): Promise<CheckoutQuoteResponse> {
-    const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        ctl.abort();
-        reject(new QuoteTimeout());
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([deps.quote(payload, ctl.signal), deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   function failureText(err: unknown): string {
@@ -131,7 +108,7 @@ export function createPromoController(deps: PromoControllerDeps): PromoControlle
       }
       let res: CheckoutQuoteResponse;
       try {
-        res = await ask(payload);
+        res = await withTimeout(timeoutMs, (signal) => deps.quote(payload, signal));
       } catch (err) {
         if (seq !== current) return;
         fail(mode, failureText(err));

@@ -16,6 +16,7 @@
 import type { CheckoutQuotePayload, CheckoutQuoteResponse } from './checkout.js';
 import type { MarketingConsentPayload } from './marketing.js';
 import { toPromoQuote, type PromoQuote } from './promo.js';
+import { withTimeout } from './timeout.js';
 
 /** How long the tick's quote may take before it is given up. */
 export const MARKETING_QUOTE_TIMEOUT_MS = 8000;
@@ -66,22 +67,6 @@ export function createMarketingQuoter(deps: MarketingQuoterDeps): MarketingQuote
     deps.onChange(state);
   }
 
-  async function ask(payload: CheckoutQuotePayload): Promise<CheckoutQuoteResponse> {
-    const ctl = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        ctl.abort();
-        reject(new Error('marketing quote timed out'));
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([deps.quote(payload, ctl.signal), deadline]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   return {
     get state() {
       return state;
@@ -105,7 +90,7 @@ export function createMarketingQuoter(deps: MarketingQuoterDeps): MarketingQuote
       set({ key: '', quote: null, busy: true });
       let res: CheckoutQuoteResponse;
       try {
-        res = await ask({ ...payload, marketing_consent: consent });
+        res = await withTimeout(timeoutMs, (signal) => deps.quote({ ...payload, marketing_consent: consent }, signal));
       } catch {
         if (seq === current) set(initialMarketingQuoteState());
         return;

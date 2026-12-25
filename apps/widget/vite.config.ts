@@ -6,13 +6,13 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 export default defineConfig({
   plugins: [
     svelte({
-      compilerOptions: {
-        // Required for ArenaTickets.svelte's <svelte:options customElement>.
-        // Sub-components (SessionList.svelte, SeatMapView.svelte) must NOT
-        // include <svelte:options customElement> — they are regular Svelte
-        // components compiled with this flag set and do not need a tag.
-        customElement: true,
-      },
+      // Required for ArenaTickets.svelte's <svelte:options customElement>, and
+      // for it only: with the flag every other component would also carry a
+      // getter and a setter per prop that nothing calls.
+      dynamicCompileOptions: ({ filename }) =>
+        filename.endsWith('ArenaTickets.svelte') ? { customElement: true } : undefined,
+      // Styles stay in the JS and go into the shadow root the component is in.
+      emitCss: false,
     }),
   ],
   build: {
