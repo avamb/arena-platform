@@ -19,6 +19,7 @@ import (
 type SaveIO interface {
 	MediaSignedURL(ctx context.Context, jwt, mediaID string) (string, error)
 	ImportEventBundle(ctx context.Context, jwt string, orgID uuid.UUID, req bil24compat.ImportSessionRequest) (ImportResult, error)
+	EventWriter
 }
 
 // BuildBundle maps one date of the draft onto an event-bundle request
@@ -27,71 +28,49 @@ type SaveIO interface {
 // ("" when there is no poster); externalRef is the date's idempotency key.
 //
 // The categories are the date's own (DraftSession.Tickets) when it has them,
-// else the draft's. An existing date addresses only its own categories by
-// arenaTierId — the import looks a tier id up among the categories of THAT
-// session and refuses any other (422 import.invalid_category); a date the
-// draft adds never carries a tier id at all.
+// else the draft's. A date that exists is existingDateBundle; a date added to
+// an existing event joins it by its arena id and never carries the event's
+// description, poster, age or brand (wizard_event_save.go writes those).
 func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef string) bil24compat.ImportSessionRequest {
 	s := d.Sessions[idx]
-	tk := cloneTickets(*d.ticketsOf(idx))
-	if s.SessionID == "" {
-		tk = withoutTierIDs(tk)
+	if s.SessionID != "" {
+		return existingDateBundle(d, idx)
 	}
-	loc, err := time.LoadLocation(s.Timezone)
-	if err != nil || s.Timezone == "" {
-		loc = time.UTC
-	}
-	startOfDay := func(iso string) time.Time {
-		t, _ := time.Parse("2006-01-02", iso)
-		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
-	}
-	promoter := d.Event.PromoterID // "" = the organization itself
-	descText, descFormat := d.bundleDescription()
+	tk := withoutTierIDs(*d.ticketsOf(idx))
+	loc, zoned := zoneOf(VenueRef{Timezone: s.Timezone})
 	req := bil24compat.ImportSessionRequest{
 		Source:      bil24compat.SourceArena,
 		ExternalRef: externalRef,
 		Action: bil24compat.ImportSessionAction{
-			ActionID:          actionID,
-			ArenaEventID:      d.Event.EventID,
-			ActionName:        d.Event.Name,
-			Age:               d.Event.Age,
-			Description:       descText,
-			DescriptionFormat: descFormat,
-			BigPosterURL:      posterURL,
-			PromoterID:        &promoter,
+			ActionID:     actionID,
+			ArenaEventID: d.Event.EventID,
+			ActionName:   d.Event.Name,
 		},
 		ActionEvent: bil24compat.ImportSessionActionEvent{
-			ArenaSessionID: s.SessionID,
-			Day:            DisplayDate(s.Date),
-			Time:           s.Time,
-			Currency:       d.currencyOrGuess(),
+			Day:      DisplayDate(s.Date),
+			Time:     s.Time,
+			Currency: d.currencyOrGuess(),
 		},
 		Venue:   bil24compat.ImportSessionVenue{ArenaVenueID: s.VenueID, VenueName: s.VenueName},
 		Publish: d.Publish,
 	}
-	if s.SessionID != "" {
-		// An existing date is addressed by id and keeps the key it was
-		// created under; the wire refuses a second key for it.
-		req.ExternalRef = ""
+	if d.Mode != ModeEdit {
+		promoter := d.Event.PromoterID // "" = the organization itself
+		req.Action.Age, req.Action.BigPosterURL, req.Action.PromoterID = d.Event.Age, posterURL, &promoter
+		req.Action.Description, req.Action.DescriptionFormat = d.bundleDescription()
 	}
 	// Sales end and doors open (migration 0128): offsets from the start,
-	// sent as instants in the venue's zone. A date the draft read back
-	// without a doors time sends "" so a removed one is cleared.
-	if day, err := time.ParseInLocation("2006-01-02 15:04", s.Date+" "+s.Time, loc); err == nil {
-		sellEnd, doors := saleTimesOnWire(day, s)
-		req.ActionEvent.SellEndTime = sellEnd
-		if doors == nil && s.SessionID != "" {
-			empty := ""
-			doors = &empty
-		}
-		req.ActionEvent.DoorsOpenTime = doors
+	// sent as instants in the venue's zone.
+	// Without the zone they stay out and the import takes the start.
+	if day, err := time.ParseInLocation("2006-01-02 15:04", s.Date+" "+s.Time, loc); err == nil && zoned {
+		req.ActionEvent.SellEndTime, req.ActionEvent.DoorsOpenTime = saleTimesOnWire(day, s)
 	}
 	for _, c := range d.Channels {
 		req.ChannelIDs = append(req.ChannelIDs, c.ID)
 	}
 	if ext := d.extOf(idx); ext != nil {
 		// A partner box office sells this date: the bundle carries the block and
-		// no categories (an existing date without the key would be left as it is).
+		// no categories.
 		req.ActionEvent.ExternalSale = externalWire(ext, d.currencyOrGuess())
 		return req
 	}
@@ -103,6 +82,86 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 		req.CategoryList = seatedCategories(tk)
 		return req
 	}
+	req.CategoryList = saleCategories(tk, s.Capacity, loc)
+	return req
+}
+
+// existingDateBundle changes the categories, the partner box office or the
+// currency of a date that exists, and nothing else: the bundle names the
+// date by its arena id and leaves out its day, time, venue, sales end and
+// doors, which the import then keeps. The date keeps the key it was created
+// under, so no externalRef is sent.
+//
+// A category is addressed by the date's own arenaTierId: the import refuses
+// an id of another date (422 import.invalid_category).
+func existingDateBundle(d *Draft, idx int) bil24compat.ImportSessionRequest {
+	s := d.Sessions[idx]
+	currency := d.dateCurrency(idx)
+	req := bil24compat.ImportSessionRequest{
+		Source: bil24compat.SourceArena,
+		// The import wants a name: the one the event has.
+		Action:      bil24compat.ImportSessionAction{ArenaEventID: d.Event.EventID, ActionName: d.Event.Name},
+		ActionEvent: bil24compat.ImportSessionActionEvent{ArenaSessionID: s.SessionID, Currency: currency},
+	}
+	tk := cloneTickets(*d.ticketsOf(idx))
+	switch {
+	case s.External != nil:
+		req.ActionEvent.ExternalSale = externalWire(s.External, currency)
+	case !s.Dirty:
+		req.CategoryList = keptCategories(tk, s.seated())
+	case s.seated():
+		req.CategoryList = seatedCategories(tk)
+	default:
+		loc, _ := zoneOf(VenueRef{Timezone: s.Timezone}) // known: a date without a zone is not Dirty
+		req.CategoryList = storedSale(tk, d.siteTickets(idx), s.Capacity, loc)
+		if sw, closes := d.placeSwapOf(idx); closes {
+			for i := range req.CategoryList {
+				req.CategoryList[i].Availability = i32(sw.Places[i])
+			}
+		}
+	}
+	return req
+}
+
+// storedSale is saleCategories for a date that has these categories already.
+func storedSale(tk, site DraftTickets, capacity int, loc *time.Location) []bil24compat.ImportSessionCategory {
+	list := saleCategories(tk, capacity, loc)
+	if tk.Mode != ModeParallel && len(list) > 0 && tk.Categories[0].TierID != "" {
+		// The person is not asked for the places of the date: they stay.
+		list[0].Availability = 0
+		for i := 0; tk.Mode == ModeSequence && i <= site.Selling && i < len(list); i++ {
+			list[i].SellStartTime = "" // on sale already, or has been
+		}
+	}
+	return list
+}
+
+// keptCategories repeats a date's categories without changing any of them,
+// for a bundle that changes only the currency: the id, the name and the base
+// price. The import keeps what a category does not name: its price windows,
+// its place in a line, its limit, its sale window, its places and its flags.
+func keptCategories(tk DraftTickets, seated bool) []bil24compat.ImportSessionCategory {
+	var out []bil24compat.ImportSessionCategory
+	for _, c := range tk.Categories {
+		out = append(out, bil24compat.ImportSessionCategory{
+			ArenaTierID:       c.TierID,
+			CategoryPriceName: c.Name,
+			Price:             money.Major(c.PriceMinor),
+			Placement:         seated && !c.GA,
+		})
+	}
+	return out
+}
+
+// saleCategories is the categories of a date without a seating plan, in full.
+// capacity is the places of the date, for one category and for categories
+// sold in turn.
+func saleCategories(tk DraftTickets, capacity int, loc *time.Location) []bil24compat.ImportSessionCategory {
+	startOfDay := func(iso string) time.Time {
+		t, _ := time.Parse(isoLayout, iso)
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	}
+	var list []bil24compat.ImportSessionCategory
 	minusOne := -1
 	zero := int32(0)
 	empty := []bil24compat.ImportPriceWindow{}
@@ -120,17 +179,17 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 			}
 			windows = append(windows, w)
 		}
-		req.CategoryList = []bil24compat.ImportSessionCategory{{
+		list = []bil24compat.ImportSessionCategory{{
 			ArenaTierID:       c.TierID,
 			CategoryPriceName: c.Name,
 			Price:             money.Major(c.PriceMinor),
-			Availability:      i32(s.Capacity),
+			Availability:      i32(capacity),
 			NextCategoryIndex: &minusOne,
 			PriceSchedule:     &windows,
 		}}
 	case ModeParallel:
 		for _, c := range tk.Categories {
-			req.CategoryList = append(req.CategoryList, bil24compat.ImportSessionCategory{
+			list = append(list, bil24compat.ImportSessionCategory{
 				ArenaTierID:       c.TierID,
 				CategoryPriceName: c.Name,
 				Price:             money.Major(c.PriceMinor),
@@ -151,7 +210,7 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 				PriceSchedule:     &empty,
 			}
 			if i == 0 {
-				cat.Availability = i32(s.Capacity)
+				cat.Availability = i32(capacity)
 			}
 			if i+1 < n {
 				next := i + 1
@@ -169,7 +228,7 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 					// The next category opens at that instant only when this
 					// one has no count limit; with a limit it may open earlier.
 					if c.SellLimit == 0 {
-						req.CategoryList = append(req.CategoryList, cat)
+						list = append(list, cat)
 						continue
 					}
 				}
@@ -177,18 +236,18 @@ func BuildBundle(d *Draft, idx int, actionID int64, posterURL, externalRef strin
 				cat.NextCategoryIndex = &minusOne
 				cat.SellLimit = &zero
 			}
-			req.CategoryList = append(req.CategoryList, cat)
+			list = append(list, cat)
 		}
 		// Second pass: a category that follows a date-only step starts at
 		// that step's end.
-		for i := 1; i < len(req.CategoryList); i++ {
+		for i := 1; i < len(list); i++ {
 			prev := tk.Categories[i-1]
 			if prev.SellUntil != "" && prev.SellLimit == 0 {
-				req.CategoryList[i].SellStartTime = req.CategoryList[i-1].SellEndTime
+				list[i].SellStartTime = list[i-1].SellEndTime
 			}
 		}
 	}
-	return req
+	return list
 }
 
 // seatedCategories prices the categories of a date sold by a seating plan. A
@@ -204,7 +263,8 @@ func seatedCategories(tk DraftTickets) []bil24compat.ImportSessionCategory {
 			Price:             money.Major(c.PriceMinor),
 			Placement:         !c.GA,
 		}
-		if c.GA {
+		if c.GA && c.TierID == "" {
+			// The places of an existing category are not changed here.
 			cat.Availability = i32(c.Places)
 		}
 		if c.TierID == "" && c.PlanIndex > 0 {
@@ -272,27 +332,33 @@ func i32(n int) int32 {
 
 // SaveOutcome is what happened when the draft was saved.
 type SaveOutcome struct {
-	Done      bool
+	Done bool
+	// FailedIdx is the date that was refused, eventFailed for the event itself.
 	FailedIdx int
 	Reason    string
 	Warnings  []string
 }
 
+// eventFailed is SaveOutcome.FailedIdx when the event's own parts were refused.
+const eventFailed = -1
+
 // Save posts every date of the draft that is not saved yet, in order, and
 // records progress in d.Saved so a retry sends only what is missing. The
-// first date creates the event; the others join it through its actionId. An
-// edited event (ModeEdit) is addressed by its arena ids instead, and only
-// the dates sendPlan names are posted — each with its own categories.
+// first date of a new event creates it; the others join it through its
+// actionId. An edited event (ModeEdit) is addressed by its arena ids: its own
+// parts are written first (wizard_event_save.go), then the dates sendPlan names.
 func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, draftID string) SaveOutcome {
 	if len(d.Saved.Sessions) < len(d.Sessions) {
 		d.Saved.Sessions = append(d.Saved.Sessions, make([]SavedSession, len(d.Sessions)-len(d.Saved.Sessions))...)
 	}
-	// A change of the event's own parts after a save that stopped half way
-	// still needs a date to ride on (keepEventFieldsRiding).
-	d.keepEventFieldsRiding()
+	if err := w.saveEventParts(ctx, io, ws, d); err != nil {
+		d.Saved.LastReason = w.saveReason(ws.Locale, err)
+		d.refreshChanged()
+		return SaveOutcome{FailedIdx: eventFailed, Reason: d.Saved.LastReason}
+	}
 	plan := d.sendPlan()
 	posterURL := ""
-	if d.Event.PosterMediaID != "" {
+	if d.Mode != ModeEdit && d.Event.PosterMediaID != "" {
 		u, err := io.MediaSignedURL(ctx, ws.JWT, d.Event.PosterMediaID)
 		if err == nil {
 			posterURL = u
@@ -301,6 +367,11 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 	for i := range d.Sessions {
 		if d.Saved.Sessions[i].Done || !plan[i] {
 			continue
+		}
+		if why := w.refusal(ws.Locale, d, i); why != "" {
+			d.Saved.LastReason = why
+			d.refreshChanged()
+			return SaveOutcome{FailedIdx: i, Reason: why}
 		}
 		ref := fmt.Sprintf("tg:%s:%s:%d", ws.OrgID.String(), draftID, i+1)
 		req := BuildBundle(d, i, d.Saved.ActionID, posterURL, ref)
@@ -322,7 +393,7 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 			// A date added to an existing event now has an id of its own; a
 			// later retry re-sends it by that id, never under a second key.
 			d.Sessions[i].SessionID = res.SessionID
-			d.recordSaved(i, posterURL != "")
+			d.recordSaved(i)
 			// This write moved the event's updated_at. Take the server's
 			// own mark of it, so a retry or the preview after a save that
 			// stopped half way does not take it for an edit made elsewhere;
@@ -335,6 +406,7 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 			}
 		}
 	}
+	d.foldCurrency()
 	d.Saved.LastReason = ""
 	return SaveOutcome{Done: true, Warnings: d.Saved.Warnings}
 }
@@ -344,7 +416,7 @@ func (w *Wizard) saveReason(loc string, err error) string {
 		return w.texts.T(loc, "bot.wz.err_forbidden", nil)
 	}
 	var ae *APIError
-	if errors.As(err, &ae) && ae.Code == "import.invalid_description" {
+	if errors.As(err, &ae) && (ae.Code == "import.invalid_description" || ae.Code == "event.invalid_description") {
 		// A refused description: the organizer reads a text of the bot, by the
 		// reason, never the English message of the API.
 		return w.texts.T(loc, descriptionRefusalKey(ae.Reason), nil)
@@ -371,6 +443,8 @@ func (w *Wizard) warningText(loc, code string) string {
 		return w.texts.T(loc, "bot.wz.warn_publish_skipped", nil)
 	case "poster_skipped":
 		return w.texts.T(loc, "bot.wz.warn_poster_skipped", nil)
+	case "currency_locked":
+		return w.texts.T(loc, "bot.wz.warn_currency_locked", nil)
 	case "tier_not_in_payload":
 		return w.texts.T(loc, "bot.wz.warn_tier_not_in_payload", nil)
 	}

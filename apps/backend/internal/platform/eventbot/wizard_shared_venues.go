@@ -2,6 +2,7 @@ package eventbot
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/google/uuid"
 )
@@ -34,6 +35,68 @@ func (w *Wizard) sharedVenues(ctx context.Context, ws WizSession, cityID, countr
 		venues[i].Shared = true
 	}
 	return venues
+}
+
+// VenueByIDIO is the optional extension of RefIO that reads one venue by its
+// id, whatever its status: an event may stand at a venue the lists leave out.
+type VenueByIDIO interface {
+	VenueByID(ctx context.Context, jwt, id string) (VenueRef, error)
+}
+
+// venuesOf is the venues of the dates of an edited event, by id. A failed read
+// is an error, never an empty answer; a venue nobody may show stays out of the
+// map, and its zone is then not known.
+func (w *Wizard) venuesOf(ctx context.Context, ws WizSession, ids []string) (map[string]VenueRef, error) {
+	out := map[string]VenueRef{}
+	take := func(venues []VenueRef) {
+		for _, v := range venues {
+			if v.Timezone != "" || out[v.ID].ID == "" {
+				out[v.ID] = v
+			}
+		}
+	}
+	missing := func() []string {
+		var left []string
+		for _, id := range ids {
+			if _, ok := zoneOf(out[id]); !ok && !contains(left, id) {
+				left = append(left, id)
+			}
+		}
+		return left
+	}
+	own, err := w.refs.Venues(ctx, ws.JWT, ws.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	take(own)
+	if len(missing()) == 0 {
+		return out, nil
+	}
+	// An event may sit at a venue another organization owns and the platform
+	// verified: its name and zone come from the shared list.
+	if io, ok := w.refs.(SharedVenueIO); ok {
+		shared, err := io.SharedVenues(ctx, ws.JWT, ws.OrgID, "", "")
+		if err != nil {
+			return nil, err
+		}
+		for i := range shared {
+			shared[i].Shared = true
+		}
+		take(shared)
+	}
+	if io, ok := w.refs.(VenueByIDIO); ok {
+		for _, id := range missing() {
+			v, err := io.VenueByID(ctx, ws.JWT, id)
+			if IsAPIError(err, http.StatusNotFound) || IsAPIError(err, http.StatusForbidden) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			take([]VenueRef{v})
+		}
+	}
+	return out, nil
 }
 
 func hasVenueID(venues []VenueRef, id string) bool {

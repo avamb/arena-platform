@@ -278,7 +278,8 @@ func drainWorkerJobsUntilEmail(
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	processed := 0
-	for time.Now().Before(deadline) && processed <= 50 {
+	// Only the time is limited: the number of jobs other tests left behind is not known.
+	for time.Now().Before(deadline) {
 		progressed := runWorkerJob(t, pool, reg)
 		if progressed {
 			processed++

@@ -115,6 +115,12 @@ func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int,
 	}
 	note := b.texts.T(loc, "bot.wz.edit_intro", map[string]any{"Name": Esc(d.Event.Name)})
 	if copy {
+		copyKey := "bot.wz.copy_intro"
+		if d.copyAsksTickets() {
+			copyKey, notes = "bot.wz.copy_intro_no_tickets", nil
+		} else if _, skipped, ok := copyOfTickets(d.Tickets); ok && len(skipped) > 0 {
+			notes = append(notes, b.wizard.skippedNote(loc, skipped))
+		}
 		d = CopyDraft(d)
 		// The remembered channels belong to the Telegram account, not to this
 		// organization: only those the organization has are kept.
@@ -126,7 +132,7 @@ func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int,
 				d.Channels = channels
 			}
 		}
-		note = b.texts.T(loc, "bot.wz.copy_intro", map[string]any{"Name": Esc(d.Event.Name)})
+		note = b.texts.T(loc, copyKey, map[string]any{"Name": Esc(d.Event.Name)})
 	}
 	if len(notes) > 0 {
 		note += "\n\n⚠ " + strings.Join(notes, "\n⚠ ")
@@ -234,9 +240,13 @@ func (b *Bot) wizardCallback(ctx context.Context, chatID int64, msgID int, from 
 		// loaded (wizard_editor_sync.go).
 		b.syncEditorDescription(ctx, from.ID, ws, d)
 	}
+	if d.Mode == ModeEdit && data != "resume" && d.unreadDates() {
+		// A draft of an older version of the bot: its dates are read once.
+		b.refreshAll(ctx, from.ID, ws, d)
+	}
 	switch data {
 	case "resume":
-		b.wizardRender(ctx, chatID, &msgID, ws, d, "")
+		b.wizardRender(ctx, chatID, &msgID, ws, d, b.refreshOnResume(ctx, from.ID, ws, d))
 	case "publish":
 		if d.Mode == ModeEdit {
 			// An edited event first shows what goes to the site; the
@@ -587,6 +597,38 @@ func (b *Bot) withDescriptionEditor(chatID int64, ws WizSession, d *Draft, kb *m
 	return &models.InlineKeyboardMarkup{InlineKeyboard: out}
 }
 
+// refreshAll reads every date of an edited event again and stores what it
+// found. A failed read changes nothing: the preview and the save read again.
+func (b *Bot) refreshAll(ctx context.Context, tgID int64, ws WizSession, d *Draft) string {
+	found, err := b.wizard.refreshDates(ctx, b.arena, ws, d, freshAll)
+	if err != nil {
+		b.logger.Warn("eventbot: the dates of an edited event could not be read again", slog.String("error", routeOnly(err)))
+		return ""
+	}
+	b.keepDraft(ctx, tgID, ws, d)
+	return newsNote(found.news)
+}
+
+// refreshOnResume brings an edited event's dates up to the site when the
+// person comes back to the draft, for example from the "Sessions" button. The
+// preview does its own read when it is drawn.
+func (b *Bot) refreshOnResume(ctx context.Context, tgID int64, ws WizSession, d *Draft) string {
+	if d.Mode != ModeEdit || d.Step == stPreview {
+		return ""
+	}
+	return b.refreshAll(ctx, tgID, ws, d)
+}
+
+// unreadDates reports existing dates this version of the bot has not read yet.
+func (d *Draft) unreadDates() bool {
+	for _, s := range d.Sessions {
+		if s.SessionID != "" && !s.Gone && s.SaleCurrency == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func wizardKeyboard(s Screen) *models.InlineKeyboardMarkup {
 	if len(s.Buttons) == 0 {
 		return nil
@@ -599,6 +641,10 @@ func wizardKeyboard(s Screen) *models.InlineKeyboardMarkup {
 			if strings.HasPrefix(btn.Data, planDataPrefix) {
 				data = btn.Data // a press of the plan intake, not of the wizard
 			}
+			if btn.URL != "" {
+				row = append(row, models.InlineKeyboardButton{Text: btn.Label, URL: btn.URL})
+				continue
+			}
 			row = append(row, models.InlineKeyboardButton{Text: btn.Label, CallbackData: data})
 		}
 		rows = append(rows, row)
@@ -607,14 +653,14 @@ func wizardKeyboard(s Screen) *models.InlineKeyboardMarkup {
 }
 
 // wizardSave runs the save and reports the outcome. For an edited event it
-// first checks that nobody changed the event elsewhere since it was loaded,
-// and does not save when that cannot be checked; force skips the check
-// ("save anyway").
+// first reads the event and the dates it is about to send again, and does not
+// save when something changed there or cannot be read; force ("save anyway")
+// answers what the preview said, it does not skip the read.
 func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from *models.User, ws WizSession, d *Draft, draftID string, force bool) {
 	loc := ws.Locale
-	if !force && !b.saveGate(ctx, chatID, editMsgID, ws, d) {
-		// Changed elsewhere, or the check could not read the event: nothing
-		// is saved until the person decides (wizard_conflict.go).
+	if !b.saveGate(ctx, chatID, editMsgID, from.ID, ws, d, force) {
+		// Changed elsewhere, or the check could not read the event or its
+		// dates: nothing is saved until the person decides (wizard_conflict.go).
 		return
 	}
 	if ask, err := b.wizard.EnsureChannels(ctx, ws, d); err != nil {
@@ -630,11 +676,15 @@ func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from
 	if !out.Done {
 		_, _ = b.storeDraft(ctx, from.ID, ws, d)
 		when := ""
-		if out.FailedIdx < len(d.Sessions) {
+		if out.FailedIdx >= 0 && out.FailedIdx < len(d.Sessions) {
 			s := d.Sessions[out.FailedIdx]
 			when = DisplayDate(s.Date) + " " + s.Time
 		}
-		b.send(ctx, chatID, b.texts.T(loc, "bot.wz.save_failed", map[string]any{"When": when, "Reason": out.Reason}),
+		key := "bot.wz.save_failed"
+		if out.FailedIdx == eventFailed {
+			key = "bot.wz.save_event_failed"
+		}
+		b.send(ctx, chatID, b.texts.T(loc, key, map[string]any{"When": when, "Reason": out.Reason}),
 			&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 				{Text: b.texts.T(loc, "bot.wz.retry_btn", nil), CallbackData: "wz:retry"},
 				{Text: b.texts.T(loc, "bot.wz.cancel_btn", nil), CallbackData: "wz:cancel"},

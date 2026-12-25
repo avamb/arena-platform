@@ -41,6 +41,8 @@ ORDER BY start_at ASC, id ASC;
 -- capacity_total is the derived value computed by the handler; changing the
 -- currency cascades to ticket_tiers via ticket_tiers_currency_matches_session
 -- (ON UPDATE CASCADE), so a session can never end up with mixed-currency tiers.
+-- The Go wrapper runs it without the currency column when no currency is given
+-- (updateSessionKeepCurrency): assigning a key column takes a stronger row lock.
 UPDATE sessions
 SET    venue_id          = CASE WHEN $3::uuid        IS NOT NULL THEN $3::uuid        ELSE venue_id END,
        start_at          = CASE WHEN $4::timestamptz IS NOT NULL THEN $4::timestamptz ELSE start_at END,
