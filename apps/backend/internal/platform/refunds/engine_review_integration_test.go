@@ -294,12 +294,16 @@ func TestEngine_SweepPassDeadlineStopsCalling(t *testing.T) {
 	f1.staleMarker(t, r1.Refunds[0].ID)
 	f2.staleMarker(t, r2.Refunds[0].ID)
 	m.answers = []func(payments.RefundRequest) (payments.RefundResult, error){succeeded}
+	// The retry section gets half of the pass. Its deadline runs from the start
+	// of the section, so a call that itself takes that long always ends after it;
+	// the 3 seconds are for a loaded host to get to the first call.
+	const pass = 6 * time.Second
 	m.beforeRefund = func(payments.RefundRequest) bool {
-		time.Sleep(400 * time.Millisecond) // a slow provider
+		time.Sleep(pass / 2) // a slow provider: it answers after the deadline
 		return true
 	}
 	e := f1.engineWith(m, true, func(o *refunds.Options) {
-		o.SweepOrgs, o.SweepPassTimeout = []uuid.UUID{f1.org, f2.org}, 200*time.Millisecond
+		o.SweepOrgs, o.SweepPassTimeout = []uuid.UUID{f1.org, f2.org}, pass
 	})
 	before := m.callCount()
 	_, _ = e.Sweep(context.Background(), time.Now(), nil) // the pass may end with its deadline error
