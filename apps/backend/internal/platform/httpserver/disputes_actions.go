@@ -7,13 +7,17 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 )
@@ -170,6 +174,69 @@ func (s *Server) handleDisputeSentByOrganizer(w http.ResponseWriter, r *http.Req
 	}
 	if _, err := svc.MarkSentByOrganizer(r.Context(), orgID, id, disputeActor(r)); err != nil {
 		s.writeDisputeError(w, r, "mark_sent", err)
+		return
+	}
+	s.writeDisputeCard(w, r, svc, orgID, id, http.StatusOK, nil)
+}
+
+type disputeOutcomeBody struct {
+	Outcome string `json:"outcome"`
+	Note    string `json:"note"`
+}
+
+// handleSetDisputeOutcome serves POST
+// /v1/organizations/{org_id}/disputes/{dispute_id}/outcome: a platform
+// superadmin (X-Admin-Reason) records the bank's decision on an e-mail or
+// manual dispute from the provider's letter. An open dispute refuses every
+// refund of its payment (refunds/disputed.go); such disputes often never get
+// an outcome from the provider, and this closes them. An API dispute gets its
+// outcome from the provider (409 dispute.wrong_channel). Only when its deadline
+// passed and the provider, asked first, does not know it, may not be asked, or
+// was silent twice (503 dispute.provider_unavailable after the first time), the
+// outcome is taken from here (disputes/overdue.go).
+func (s *Server) handleSetDisputeOutcome(w http.ResponseWriter, r *http.Request) {
+	if !auth.HasSuperadminOrgAccess(r.Context()) {
+		httputil.WriteJSON(w, http.StatusForbidden, httputil.ErrorEnvelope("dispute.superadmin_only",
+			"only a platform administrator records the outcome of a dispute", r))
+		return
+	}
+	reason, ok := httputil.RequireAdminReason(w, r)
+	if !ok {
+		return
+	}
+	svc, orgID, ok := s.disputeScope(w, r)
+	if !ok {
+		return
+	}
+	id, ok := disputeID(w, r)
+	if !ok {
+		return
+	}
+	var b disputeOutcomeBody
+	if !decodeDisputeBody(w, r, &b) {
+		return
+	}
+	actor := disputeActor(r)
+	var auditTx func(ctx context.Context, tx pgx.Tx, before disputes.Dispute) error
+	if s.audit != nil {
+		auditTx = func(ctx context.Context, tx pgx.Tx, before disputes.Dispute) error {
+			a, _ := auth.ActorFromContext(ctx)
+			return s.audit.WriteTx(ctx, tx, audit.Event{OccurredAt: time.Now().UTC(), ActorType: "user", ActorID: a.ID,
+				Action: "v1.dispute.outcome_set", ResourceType: "payment_dispute", ResourceID: id.String(),
+				Metadata: map[string]any{"org_id": orgID.String(), "outcome": b.Outcome, "previous_state": before.State,
+					"channel": before.Channel, "admin_reason": reason}})
+		}
+	}
+	if _, err := svc.SetOutcome(r.Context(), orgID, id, disputes.OutcomeInput{Outcome: b.Outcome, Note: b.Note}, actor, auditTx); err != nil {
+		var inv *disputes.ErrInvalid
+		switch {
+		case errors.Is(err, disputes.ErrOutcomeWrongChannel):
+			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope(disputes.ErrOutcomeWrongChannel.Code, disputes.ErrOutcomeWrongChannel.Message, r))
+		case errors.As(err, &inv) && (inv.Code == "dispute.invalid_outcome" || inv.Code == "dispute.invalid_request"):
+			httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelope(inv.Code, inv.Message, r))
+		default:
+			s.writeDisputeError(w, r, "outcome", err)
+		}
 		return
 	}
 	s.writeDisputeCard(w, r, svc, orgID, id, http.StatusOK, nil)

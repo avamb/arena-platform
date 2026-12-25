@@ -179,6 +179,12 @@ func (e *Engine) Resolve(ctx context.Context, in ResolveInput) (Refund, error) {
 		if err != nil {
 			return err
 		}
+		if state == StateSucceeded && (noProvider || in.Outcome == ResolveRefundedBeyondPayment) {
+			// These two do not settle; the others ask when they do.
+			if err := QueueLossCheckTx(ctx, tx, *piID); err != nil {
+				return err
+			}
+		}
 		if in.Outcome == ResolveNotRefunded {
 			// No money went back: a scan exception it spent comes back.
 			if err := ReleaseScanExceptionsTx(ctx, tx, out.ID, true); err != nil {

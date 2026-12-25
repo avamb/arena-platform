@@ -384,6 +384,12 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A dispute at the buyer's bank refuses the refund (refunds/disputed.go).
+	if derr := refunds.CheckDisputesTx(ctx, tx, paymentIntentID, req.Amount); derr != nil {
+		h.writeDisputeCheckError(w, r, derr)
+		return
+	}
+
 	// All validations passed — insert the refund within the same transaction.
 	refund, err := txq.InsertRefund(ctx,
 		paymentIntentID, pi.OrgID, req.Amount, req.Currency, req.Reason, req.RequestedBy,
@@ -721,6 +727,13 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A dispute at the buyer's bank refuses the approval (refunds/disputed.go);
+	// this refund is already counted in the live refunds.
+	if derr := refunds.CheckDisputesTx(ctx, tx, piID, 0); derr != nil {
+		h.writeDisputeCheckError(w, r, derr)
+		return
+	}
+
 	needsManualReview := h.refundNeedsManualReviewWithPI(ctx, refund, pi)
 
 	if needsManualReview {
@@ -763,6 +776,10 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 	// provider call, commit, then call the provider OUTSIDE the transaction.
 	if route == refunds.RouteArenaProvider {
 		if _, markErr := refunds.MarkApprovedTx(ctx, tx, id, pi.Provider); markErr != nil {
+			if ref, ok := refunds.AsDisputeRefusal(markErr); ok {
+				writeRefundError(w, r, ref)
+				return
+			}
 			h.logger.Error("refund: approve (engine) transition failed",
 				slog.String("id", id.String()), slog.String("error", markErr.Error()))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
@@ -1281,6 +1298,12 @@ func (h *Handler) applyInboundRefundEvent(ctx context.Context, req refundWebhook
 			if err := h.applyInboundRefundToTicketsTx(ctx, tx, pi, &out); err != nil {
 				return out, err
 			}
+		}
+	}
+	if out.updated.State == "succeeded" && out.updated.PaymentIntentID != nil {
+		// With a lost dispute it may have been the last of the payment.
+		if err := refunds.QueueLossCheckTx(ctx, tx, *out.updated.PaymentIntentID); err != nil {
+			return out, fmt.Errorf("lost dispute check: %w", err)
 		}
 	}
 	return out, tx.Commit(ctx)
