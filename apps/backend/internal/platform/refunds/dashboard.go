@@ -416,6 +416,9 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 				return err
 			}
 		}
+		if err := QueueLossCheckTx(ctx, tx, pay.ID); err != nil {
+			return err
+		}
 		out.LegacyParked = legacy
 		out.Created, out.Refund = true, r
 		if len(opts.NotSentCodes) > 0 {

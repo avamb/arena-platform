@@ -146,6 +146,9 @@ func (s *Service) Payout(ctx context.Context, rewardID uuid.UUID) error {
 		if errors.As(err, &oc) {
 			return s.applyOutcome(ctx, rw.ID, oc)
 		}
+		if oc := disputeOutcome(err); oc != nil {
+			return s.applyOutcome(ctx, rw.ID, oc)
+		}
 		var re *refunds.Error
 		if errors.As(err, &re) {
 			switch re.Code {
@@ -208,6 +211,27 @@ func (s *Service) prepare(rw gen.ReferralRewardRow, referrer gen.ReferralOrderFa
 	}
 }
 
+// Reward reasons of a cashback stopped by a dispute of the referrer's payment
+// (refunds/disputed.go).
+const (
+	reasonPaymentDisputed     = "payment_disputed"
+	reasonPaymentDisputedLost = "payment_disputed_lost"
+)
+
+// disputeOutcome maps a dispute refusal of the referrer's payment: an open
+// dispute is waited out (waitDispute, no attempt is counted: a dispute lasts
+// weeks), a lost one ends the reward not_possible. nil for any other error.
+func disputeOutcome(err error) *outcome {
+	ref, ok := refunds.AsDisputeRefusal(err)
+	if !ok {
+		return nil
+	}
+	if ref.Details["reason"] == refunds.DisputeReasonLost {
+		return &outcome{state: StateNotPossible, reason: reasonPaymentDisputedLost}
+	}
+	return &outcome{waitDispute: true, reason: reasonPaymentDisputed}
+}
+
 // friendOrderOutcome is what the friend order's status means for a reward not
 // yet paid: nil when the order is paid; a cancellation when the friend got the
 // money back or the order never became paid; a retry while it is parked.
@@ -237,6 +261,8 @@ func engineItems(items []Item) []refunds.Item {
 // refund.
 func (s *Service) applyOutcome(ctx context.Context, id uuid.UUID, oc *outcome) error {
 	switch {
+	case oc.waitDispute:
+		return s.postpone(ctx, id, s.now().Add(disputeRetryEvery), "", false)
 	case oc.retry:
 		return s.retryLater(ctx, id, oc)
 	case oc.state == "":

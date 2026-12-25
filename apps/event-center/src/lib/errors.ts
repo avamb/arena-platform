@@ -82,6 +82,8 @@ export type ApiErrorStem =
   | "contactMissing"
   | "changeMessageTooLong"
   | "refundScanned"
+  | "refundDisputed"
+  | "refundDisputedLost"
   | "refundInProgress"
   | "refundNotRefundable"
   | "refundNotSupported"
@@ -283,7 +285,7 @@ export type ApiErrorStem =
 export const API_ERROR_ALL_STEMS: readonly ApiErrorStem[] = [
   "network", "unauthorized", "forbidden", "stepUpRequired", "stepUpWrong", "notFound", "conflict", "invalid",
   "tooMany", "slow", "server", "generic", "sellerSiteOrder", "scannerMessageInvalid", "sessionChangeSite", "contactMissing",
-  "changeMessageTooLong", "refundScanned", "refundInProgress", "refundNotRefundable", "refundNotSupported",
+  "changeMessageTooLong", "refundScanned", "refundDisputed", "refundDisputedLost", "refundInProgress", "refundNotRefundable", "refundNotSupported",
   "refundNotRetryable", "refundKeyReused", "refundNothing", "refundUnavailable", "tierNotOnSale", "tierSoldOut", "tierSeated", "tierBelowUsed", "tierInUse",
   "tierSaleWindow", "promoNotApplicable", "promoMinimum", "promoExhausted", "promoPerCustomer",
   "promoRateLimited", "promoDuplicate", "eventHasPaidOrders", "eventHasOpenOrders", "sessionHasOpenOrders", "invitationTooMany", "invitationRecipient",
@@ -357,6 +359,8 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
   "organization.contact_missing": "contactMissing",
   "session.change_message_too_long": "changeMessageTooLong",
   "refund.ticket_scanned": "refundScanned",
+  // details.reason "lost" picks refundDisputedLost (apiErrorStem).
+  "refund.payment_disputed": "refundDisputed",
   "refund.in_progress": "refundInProgress",
   "refund.ticket_not_refundable": "refundNotRefundable",
   "refund.provider_not_supported": "refundNotSupported",
@@ -667,6 +671,8 @@ export const API_ERROR_STEMS: Record<string, ApiErrorStem> = {
 /** The stem of the texts for an error: the code first, then the status. */
 export function apiErrorStem(err: unknown): ApiErrorStem {
   if (!(err instanceof ApiError)) return "generic";
+  // A dispute at the buyer's bank: open, or lost (the money already went back).
+  if (err.code === "refund.payment_disputed" && err.details?.reason === "lost") return "refundDisputedLost";
   const known = Object.prototype.hasOwnProperty.call(API_ERROR_STEMS, err.code) ? API_ERROR_STEMS[err.code] : undefined;
   if (known !== undefined) return known;
   if (err.status === 0) return "network";

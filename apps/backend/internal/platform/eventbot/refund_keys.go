@@ -21,6 +21,7 @@ var refundKeys = []string{
 	"bot.ref.exc_btn", "bot.ref.exc_ask", "bot.ref.exc_bad", "bot.ref.exc_done", "bot.ref.exc_replayed",
 	"bot.ref.exc_continue_btn", "bot.ref.exc_cancelled", "bot.ref.exc_not_scanned", "bot.ref.exc_exists",
 	"bot.ref.exc_not_found", "bot.ref.exc_forbidden", "bot.ref.exc_failed",
+	"bot.ref.err_disputed", "bot.ref.err_disputed_lost",
 }
 
 func init() {

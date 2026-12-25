@@ -634,6 +634,7 @@ var orgIsolationAuditedSafe = map[string]string{
 	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/accept":                    "disputes.Service (dispute loaded with org_id = path org; covered by TestDisputeRoutes_StayInsideTheOrganization)",
 	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/deadline":                  "disputes.Service (dispute loaded with org_id = path org; covered by TestDisputeRoutes_StayInsideTheOrganization)",
 	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/sent-by-organizer":         "disputes.Service (dispute loaded with org_id = path org; covered by TestDisputeRoutes_StayInsideTheOrganization)",
+	"POST /v1/organizations/{org_id}/disputes/{dispute_id}/outcome":                   "platform superadmin only; disputes.Service.SetOutcome loads the dispute with org_id = path org (covered by TestDisputeRefund_OutcomeRoute)",
 	"GET /v1/organizations/{org_id}/refunds/{refund_id}":                              "refunds.Engine.Get (refund loaded inside the path org; covered by TestRefundOrgRoutes_QueueAndDetailStayInsideTheOrganization)",
 	"POST /v1/organizations/{org_id}/refunds/{refund_id}/retry":                       "refunds.Engine.Retry (refund loaded inside the path org; covered by TestRefundOrgRoutes_RetryAndResolve)",
 	"POST /v1/organizations/{org_id}/refunds/{refund_id}/resolve":                     "refunds.Engine.Resolve (refund loaded inside the path org; covered by TestRefundOrgRoutes_RetryAndResolve)",

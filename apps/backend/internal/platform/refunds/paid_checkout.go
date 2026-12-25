@@ -237,12 +237,22 @@ func PaymentCheckoutMoneyTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID,
 // at the gate although its money went back.
 const usedTicketHoldPrefix = "the whole ticket money was returned"
 
-// holdUsedTicketsTx puts the review hold on those of the tickets that are
+// UsedTicketHoldReason is the review-hold text of a used ticket; how says what
+// returned the money: the last refund, a lost dispute.
+func UsedTicketHoldReason(how string) string {
+	return usedTicketHoldPrefix + " (" + how + "), but this ticket was already used at the gate: it was not cancelled and keeps its place"
+}
+
+func refundHoldReason(refundID uuid.UUID) string {
+	return UsedTicketHoldReason("last refund " + refundID.String())
+}
+
+// HoldUsedTicketsTx puts the review hold on those of the tickets that are
 // active and were used at the gate, and returns them. The caller locked the
 // ticket rows before: this later statement then sees every scan that came
-// first. A ticket that carries this hold already is returned and not written
-// again.
-func holdUsedTicketsTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID, ids []uuid.UUID) ([]uuid.UUID, error) {
+// first. A ticket that carries such a hold already is returned and not written
+// again, whatever returned the money. reason is a UsedTicketHoldReason.
+func HoldUsedTicketsTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, reason string) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx, `SELECT t.id FROM tickets t WHERE t.id = ANY($1::uuid[]) AND t.status = 'active' AND `+ticketScannedSQL+` ORDER BY t.id`, ids)
 	if err != nil {
 		return nil, err
@@ -252,14 +262,12 @@ func holdUsedTicketsTx(ctx context.Context, tx pgx.Tx, refundID uuid.UUID, ids [
 		return nil, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE tickets SET review_hold = true, review_hold_reason = $2, updated_at = now()
-		WHERE id = ANY($1::uuid[]) AND NOT (review_hold AND starts_with(COALESCE(review_hold_reason, ''), $3))`, used,
-		usedTicketHoldPrefix+" (last refund "+refundID.String()+"), but this ticket was already used at the gate: it was not cancelled and keeps its place",
-		usedTicketHoldPrefix)
+		WHERE id = ANY($1::uuid[]) AND NOT (review_hold AND starts_with(COALESCE(review_hold_reason, ''), $3))`, used, reason, usedTicketHoldPrefix)
 	return used, err
 }
 
 // KeepUsedTicketsTx locks the sessions and the tickets of the checkout and
-// puts the used tickets on review hold (holdUsedTicketsTx): a refund of the
+// puts the used tickets on review hold (HoldUsedTicketsTx): a refund of the
 // whole payment made outside arena's per-ticket routes cancels every other
 // ticket, never these. An error must roll the caller's transaction back.
 func KeepUsedTicketsTx(ctx context.Context, tx pgx.Tx, checkoutID, refundID uuid.UUID) ([]uuid.UUID, error) {
@@ -274,7 +282,7 @@ func KeepUsedTicketsTx(ctx context.Context, tx pgx.Tx, checkoutID, refundID uuid
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	return holdUsedTicketsTx(ctx, tx, refundID, ids)
+	return HoldUsedTicketsTx(ctx, tx, ids, refundHoldReason(refundID))
 }
 
 // LockPaymentGroupTx takes LockPayment on the payment and on every succeeded

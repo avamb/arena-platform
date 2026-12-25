@@ -7,7 +7,9 @@
 // cancels them itself.
 //
 //   - Nothing of the ticket money is left (or the order is cancelled): no
-//     ticket is issued and the places go back on sale, once.
+//     ticket is issued and the places go back on sale, once. Finally lost
+//     disputes count with the refunds: the whole payment may have gone back
+//     through both (refunds.MoneyGone). The order then keeps its status.
 //   - A part went back and names no ticket: the tickets are issued as usual,
 //     on review hold, and the order is partially_refunded.
 package htickets
@@ -71,7 +73,25 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 		d.voidReason = "voided_before"
 		return d, nil
 	}
-	money, err := refunds.CheckoutTicketMoneyTx(ctx, tx, payments)
+	// A payment that went back through a lost dispute, alone or with refunds,
+	// pays for nothing any more; what the refunds left of the others decides.
+	// Only money that is really back counts there: a refund still on its way
+	// may fail, and a voided issuance is never undone. If it succeeds, its
+	// settle cancels the tickets (refunds.QueueLossCheckTx). Money returned
+	// outside arena names the order, not one of several payments, so then the
+	// losses alone must cover each of them.
+	paying := make([]uuid.UUID, 0, len(payments))
+	for _, id := range payments {
+		gone, err := refunds.MoneyGoneTx(ctx, tx, id)
+		if err != nil {
+			return d, fmt.Errorf("read lost disputes: %w", err)
+		}
+		if gone.Whole() && (len(payments) == 1 || gone.Lost >= gone.Paid) {
+			continue
+		}
+		paying = append(paying, id)
+	}
+	money, err := refunds.CheckoutTicketMoneyTx(ctx, tx, paying)
 	if err != nil {
 		return d, fmt.Errorf("read returned money: %w", err)
 	}
@@ -79,6 +99,8 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 	switch {
 	case order != nil && order.Status == orderStatusCancelled:
 		d.voidReason = "order_cancelled"
+	case len(payments) > 0 && len(paying) == 0, money.AllReturned && len(paying) < len(payments):
+		d.voidReason = "lost_dispute"
 	case money.AllReturned:
 		d.voidReason = "money_returned"
 	case len(payments) == 0 && refunded:

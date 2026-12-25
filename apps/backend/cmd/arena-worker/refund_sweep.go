@@ -32,12 +32,13 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
-// buildRefundEngine assembles the worker's refund engine.
-func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observability.Metrics, logger *slog.Logger) *refunds.Engine {
+// buildTicketCanceller assembles the ticket handler for the jobs that cancel
+// tickets (refunds, lost disputes): places, capacity, barcodes, audit and the
+// v1.ticket.cancelled event are all wired.
+func buildTicketCanceller(pool *pgxpool.Pool, logger *slog.Logger) *htickets.Handler {
 	q := gen.New(pool)
-	auditWriter := audit.NewPGWriter(pool)
 	scanner := hscanner.New(q, q, pool, outbox.NewPGEventsWriter(pool), logger)
-	tickets := htickets.New(
+	return htickets.New(
 		q,    // ticketQ
 		q,    // credentialQ — revoked on cancellation
 		nil,  // complimentaryQ
@@ -48,12 +49,19 @@ func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observab
 		nil,  // feedTokenQ
 		pool, // workerPool
 		pool, // pool (TxStarter)
-		auditWriter,
+		audit.NewPGWriter(pool),
 		logger,
 		nil, // publishTicketIssuedEvents
 		nil, // publishTicketRevokedV1Events
 		scanner.AppendTicketCancelledEventTx,
 	)
+}
+
+// buildRefundEngine assembles the worker's refund engine.
+func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observability.Metrics, logger *slog.Logger) *refunds.Engine {
+	q := gen.New(pool)
+	auditWriter := audit.NewPGWriter(pool)
+	scanner := hscanner.New(q, q, pool, outbox.NewPGEventsWriter(pool), logger)
 	return refunds.New(refunds.Options{
 		DB: pool,
 		Modules: hcheckout.NewRefundModuleSource(q, payments.Options{
@@ -62,7 +70,7 @@ func buildRefundEngine(pool *pgxpool.Pool, cfg *config.Config, metrics *observab
 			AllPayAPIBaseURL:  cfg.AllPayAPIBaseURL,
 			PayPlusAPIBaseURL: cfg.PayPlusAPIBaseURL,
 		}),
-		CancelTicket:   tickets.RefundCanceller(),
+		CancelTicket:   buildTicketCanceller(pool, logger).RefundCanceller(),
 		AppendRefunded: scanner.AppendTicketRefundedV1EventsTx,
 		ProjectPayment: shop.New(pool, logger).ProjectPaymentTx,
 		Audit:          auditWriter,

@@ -78,6 +78,9 @@ type outcome struct {
 	state  string
 	reason string
 	retry  bool
+	// waitDispute: the referrer's payment has an open dispute; look again
+	// later without counting an attempt.
+	waitDispute bool
 }
 
 func (o *outcome) Error() string {
