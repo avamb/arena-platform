@@ -86,6 +86,10 @@ func TestSelectSaleProviderConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := SelectSaleProviderConfig(tc.rows, "stripe", tc.kyb)
+			// A sale and the later reads and refunds of it agree on the mode.
+			if same, sameErr := SelectProviderConfig(tc.rows, "stripe", tc.kyb); err == nil && (sameErr != nil || same.Mode != got.Mode) {
+				t.Errorf("sold through %s, served through %s (%v)", got.Mode, same.Mode, sameErr)
+			}
 			code := ""
 			if err != nil {
 				code = err.Code

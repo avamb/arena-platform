@@ -560,6 +560,9 @@ type transitionPaymentIntentRequest struct {
 // persists the new state.
 // Returns 409 when the transition is not valid from the current state.
 // Returns 409 when the intent is already in a terminal state.
+//
+// A ticket payment never becomes succeeded on its own here: the tickets are
+// issued with it (operator_decision_ticket.go), or the answer is 409.
 // Requires JWT + "payment_intent.update" permission.
 func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.Request) {
 	if h.paymentIntentQueries == nil || h.pool == nil {
@@ -622,7 +625,12 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, current.State, req.State)
 		switch {
 		case errors.Is(decisionErr, errNotLinkedPurchase) && updated.State == current.State:
-			// Keep the ordinary transition and terminal guard below.
+			// Tickets without goods. A payment under review, or one taken
+			// outside arena, is settled together with its order; anything
+			// else keeps the ordinary transition and terminal guard below.
+			if h.decideTicketPayment(w, r, id, req.State) {
+				return
+			}
 		case errors.Is(decisionErr, errLinkedDecisionConflict), errors.Is(decisionErr, errNotLinkedPurchase):
 			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "check the linked purchase before deciding", r))
 			return

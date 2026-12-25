@@ -146,9 +146,10 @@ func SelectSaleProviderConfig(rows []gen.PaymentProviderConfigRow, provider, kyb
 
 // ResolveSaleProviderConfig is the configuration a NEW payment is taken
 // with: a payment page or an embedded form, the pre-flights before a hold, a
-// staff-created intent, a staff completion, a subscription capture or
-// charge. Everything about a payment that already exists (refund, read-back,
-// page expiry, webhook secret) uses ResolveProviderConfig.
+// staff-created intent, a subscription capture or charge. Everything about a
+// payment that already exists (refund, read-back, page expiry, webhook
+// secret, a staff completion with a succeeded payment) uses
+// ResolveProviderConfig.
 func ResolveSaleProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
 	return resolveProviderConfig(ctx, q, orgID, provider, SelectSaleProviderConfig)
 }

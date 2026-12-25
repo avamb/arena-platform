@@ -112,13 +112,13 @@ func TestSaleConfig_TestConfigNeverReplacesALiveOne(t *testing.T) {
 			if code != http.StatusUnprocessableEntity || prom0113Code(out) != tc.code {
 				t.Fatalf("staff intent = %d %v; want 422 %s", code, out, tc.code)
 			}
-			code, out = staff(http.MethodPost, "/v1/checkout/"+csID.String()+"/complete",
-				`{"payment_intent_id":"x","payment_provider":"stripe"}`)
-			if code != http.StatusUnprocessableEntity || prom0113Code(out) != tc.code {
-				t.Fatalf("staff completion = %d %v; want 422 %s", code, out, tc.code)
-			}
 
 			// The payment that is already open keeps its configuration.
+			code, out = staff(http.MethodPost, "/v1/checkout/"+csID.String()+"/complete",
+				`{"payment_intent_id":"x","payment_provider":"stripe"}`)
+			if code != http.StatusConflict || prom0113Code(out) != "checkout.payment_not_settled" {
+				t.Fatalf("completion without a payment = %d %v; want 409 checkout.payment_not_settled", code, out)
+			}
 			q := gen.New(pool)
 			cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, q, f.orgID, "stripe")
 			if cfgErr != nil || cfg.ID != f.configID {
