@@ -17,6 +17,7 @@
    */
 
   import { getCheckoutI18n } from '../lib/checkout.js';
+  import { getErrorStrings } from '../lib/errorI18n.js';
   import type {
     CheckoutStatusResponse,
     CheckoutStatusTicketItem,
@@ -72,6 +73,10 @@
     unpaidAfterMs?: number | null;
     /** "Cancel and choose seats" on the not-paid-yet view. */
     onChooseSeats?: () => void;
+    /** The status could not be read yet: the pending view says "checking your payment". */
+    checking?: boolean;
+    /** "Check again" on that view (after the first few failed reads). */
+    onCheckAgain?: () => void;
   }
 
   const {
@@ -92,6 +97,8 @@
     actionError = null,
     unpaidAfterMs = null,
     onChooseSeats,
+    checking = false,
+    onCheckAgain,
   }: Props = $props();
 
   // The not-paid-yet view of a pending order (see unpaidAfterMs). The parent
@@ -116,6 +123,7 @@
   });
 
   const t = $derived(getCheckoutI18n(locale));
+  const s = $derived(getErrorStrings(locale));
 
   // The thank-you blocks live in their own chunk, fetched only when the paid
   // view shows. A failed load leaves the blocks out, with no error UI.
@@ -221,9 +229,12 @@
 
   {:else if status.status === 'pending'}
     <!-- ── Pending ─────────────────────────────────────────────────────────── -->
-    <div class="status-pending" aria-live="polite" aria-busy="true">
+    <div class="status-pending" aria-live="polite" aria-busy={!checking}>
       <span class="spinner large" aria-hidden="true"></span>
-      <p class="status-message">{t.status_pending}</p>
+      <p class="status-message">{checking ? s.status_checking : t.status_pending}</p>
+      {#if onCheckAgain}
+        <button type="button" class="action-btn secondary" onclick={onCheckAgain} data-testid="check-again">{s.check_again}</button>
+      {/if}
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} aria-live="polite" data-testid="hold-countdown">
           ⏱ {holdCountdown} {t.remaining}
