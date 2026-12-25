@@ -2405,6 +2405,9 @@ other = "🪑 Elegir asientos"
 ["bot.inv.seated_failed"]
 other = "Ahora no he podido abrir el plano. Pulsa «Atrás» e inténtalo de nuevo en un minuto, o abre el centro de eventos web."
 
+["bot.inv.why_partner"]
+other = "las entradas de esta sesión las vende ahora un socio."
+
 ["bot.inv.why_cancelled"]
 other = "la fecha está cancelada."
 

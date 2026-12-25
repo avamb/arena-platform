@@ -375,6 +375,7 @@ func TestInviteRun_WhatARefusalDoes(t *testing.T) {
 		{"b@example.com", "422 invitation.session_cancelled", true},
 		{"b@example.com", "409 invitation.not_enough_places", true},
 		{"b@example.com", "404 tier.not_found", true},
+		{"b@example.com", "409 session.sold_externally", true},
 		{"b@example.com", "429 rate_limited", false},
 		{"b@example.com", "500 invitation.issue_failed", false},
 		{"b@example.com", "503 unavailable", false},

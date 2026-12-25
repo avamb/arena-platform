@@ -75,6 +75,7 @@ const (
 	invCodeNotEnough        = "invitation.not_enough_places"
 	invCodeCapacityExceeded = "invitation.capacity_exceeded"
 	invCodeSessionCancelled = "invitation.session_cancelled"
+	invCodeSoldExternally   = "session.sold_externally"
 	invCodeRequestReused    = "invitation.request_id_reused"
 )
 
@@ -813,6 +814,8 @@ func (b *Bot) inviteFailureWhy(loc string, err error, id *Identity) (why string,
 		return b.texts.T(loc, "bot.inv.why_full", nil), true
 	case code == invCodeSessionCancelled:
 		return b.texts.T(loc, "bot.inv.why_cancelled", nil), true
+	case code == invCodeSoldExternally:
+		return b.texts.T(loc, "bot.inv.why_partner", nil), true
 	case strings.HasPrefix(code, "invitation.") && code != invCodeRequestReused:
 		return b.texts.T(loc, "bot.inv.why_rejected", nil), true
 	case IsAPIError(err, http.StatusForbidden):

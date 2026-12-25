@@ -22,7 +22,7 @@ var inviteKeys = []string{
 	"bot.inv.vip_line", "bot.inv.vip_on_btn", "bot.inv.vip_off_btn",
 	// spec 46, INV-05: staff invitations, the seated date, the new list
 	"bot.inv.seated_text", "bot.inv.seated_web", "bot.inv.seated_nolink", "bot.inv.seated_btn",
-	"bot.inv.seated_failed", "bot.inv.why_cancelled", "bot.inv.legacy_btn", "bot.inv.legacy_note",
+	"bot.inv.seated_failed", "bot.inv.why_cancelled", "bot.inv.why_partner", "bot.inv.legacy_btn", "bot.inv.legacy_note",
 	"bot.inv.nlist_title", "bot.inv.nlegend", "bot.inv.ncard", "bot.inv.state_issuing",
 	"bot.inv.nrevoke_ask", "bot.inv.nrevoke_mail", "bot.inv.nrevoke_nomail", "bot.inv.nrevoke_done",
 	"bot.inv.nrevoke_skipped", "bot.inv.nrevoke_used", "bot.inv.nrevoke_notyet",

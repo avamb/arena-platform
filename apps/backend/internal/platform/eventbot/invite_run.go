@@ -390,5 +390,5 @@ func inviteRefused(err error, askedBefore bool) bool {
 	if !errors.As(err, &ae) || ae.Status < 400 || ae.Status > 499 || ae.Status == http.StatusRequestTimeout || ae.Code == invCodeRequestReused {
 		return false
 	}
-	return !askedBefore || strings.HasPrefix(ae.Code, "invitation.")
+	return !askedBefore || ae.Code == invCodeSoldExternally || strings.HasPrefix(ae.Code, "invitation.")
 }

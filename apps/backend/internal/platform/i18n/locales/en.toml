@@ -2580,6 +2580,9 @@ other = "🪑 Select seats"
 ["bot.inv.seated_failed"]
 other = "I cannot open the seat map at this time. Press «Back» and try again in a minute, or open the web event center."
 
+["bot.inv.why_partner"]
+other = "the tickets of this session are now sold by a partner."
+
 ["bot.inv.why_cancelled"]
 other = "the date is canceled."
 
