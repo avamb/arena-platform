@@ -81,7 +81,7 @@ func (s *Service) alertUnresolved(ctx context.Context, ops opsalert.Notifier) er
 	}
 	for _, r := range list {
 		text := fmt.Sprintf("Dispute %s at %s (organization %s, payment %s) could not be matched: the provider did not let arena read the payments."+
-			" Nothing was recorded in arena, and the dispute has a deadline. Check it in the provider dashboard, fix the organization's API key,"+
+			" Nothing was recorded in arena, and the dispute has a deadline. Do not refund this payment while the dispute is open. Check it in the provider dashboard, fix the organization's API key,"+
 			" then resend the event, or enter the dispute by hand.",
 			esc(r.dispute), esc(r.provider), esc(r.org), esc(firstNonEmpty(r.charge, "unknown")))
 		if err := send(ctx, text); err != nil {
