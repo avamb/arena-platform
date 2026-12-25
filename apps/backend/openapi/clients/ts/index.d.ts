@@ -1336,15 +1336,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Verify email address via one-time token
-         * @description Marks the user's email as verified when a valid, unexpired one-time
-         *     token is supplied in the ?token= query parameter. The token is
-         *     generated at registration time and emailed to the user. Each token
-         *     may only be used once.
+         * Check an email verification token
+         * @description Tells whether the one-time token of the registration e-mail can still
+         *     be used. It changes nothing, however often it is called: the address
+         *     is confirmed by `POST /v1/auth/verify`, together with a password the
+         *     person chooses. Requests are limited per client address (one limit
+         *     with the POST). No Authorization header required.
          */
         get: operations["getV1AuthVerify"];
         put?: never;
-        post?: never;
+        /**
+         * Confirm an email address and choose a password
+         * @description Confirms the address of a registered account together with a new
+         *     password. In one transaction the password is replaced, the address is
+         *     marked as confirmed (an earlier confirmation keeps its time), the
+         *     token and every other unused verification or password-reset token of
+         *     the user are closed and all refresh tokens are revoked. Of two
+         *     parallel requests with one token one succeeds and the other answers
+         *     410. Requests are limited per client address (one limit with the
+         *     GET). No Authorization header required.
+         */
+        post: operations["postV1AuthVerify"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1797,6 +1809,11 @@ export interface paths {
          *     returns 409 `membership.duplicate`. Grants take effect on the
          *     next request — permission resolution unions JWT roles with
          *     active membership roles, so no re-authentication is required.
+         *     This route sends no letter, so a user whose e-mail address was
+         *     never confirmed is refused with 409 `membership.email_not_confirmed`
+         *     unless the user already holds an active membership in this
+         *     organization; invite such a person by e-mail
+         *     (`POST /v1/organizations/{org_id}/bot-invitations`).
          *     Requires JWT + the `membership.grant` permission.
          */
         post: operations["grantOrganizationMembership"];
@@ -20752,6 +20769,31 @@ export interface components {
             /** @description Number of rows returned (post-filter). */
             total: number;
         };
+        AuthVerifyCheckResponse: {
+            /**
+             * @description Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+             * @example true
+             */
+            password_required: boolean;
+            /**
+             * Format: date-time
+             * @description ISO 8601 / RFC 3339 time until which the token works
+             * @example 2024-01-02T12:00:00Z
+             */
+            expires_at: string;
+        };
+        AuthVerifyConfirmBody: {
+            /**
+             * @description One-time verification token received in the registration e-mail
+             * @example a3f8c2d1e0b9...
+             */
+            token: string;
+            /**
+             * @description Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+             * @example NewSecr3tP@ss
+             */
+            new_password: string;
+        };
         AuthVerifyResponse: {
             /**
              * Format: uuid
@@ -20773,7 +20815,7 @@ export interface components {
             email_verified_at: string;
             /**
              * @description Human-readable confirmation message
-             * @example Email address verified successfully.
+             * @example Email address verified and password saved. Please log in with your new password.
              */
             message: string;
         };
@@ -51784,13 +51826,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Email verified successfully */
+            /** @description The token can be used */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthVerifyResponse"];
+                    "application/json": components["schemas"]["AuthVerifyCheckResponse"];
                 };
             };
             /** @description Token parameter missing or malformed */
@@ -51802,8 +51844,86 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Token not found or already used */
+            /** @description Token not found (`auth.token_not_found`) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token already used (`auth.token_already_used`) or expired (`auth.token_expired`) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database pool not available */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postV1AuthVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthVerifyConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Address confirmed and password saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthVerifyResponse"];
+                };
+            };
+            /** @description Missing or invalid request body / password validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token not found (`auth.token_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token already used (`auth.token_already_used`) or expired (`auth.token_expired`) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53447,7 +53567,8 @@ export interface operations {
             };
             /**
              * @description User already holds that role in this organization
-             *     (`membership.duplicate`).
+             *     (`membership.duplicate`), or the user's e-mail address was never
+             *     confirmed (`membership.email_not_confirmed`).
              */
             409: {
                 headers: {
