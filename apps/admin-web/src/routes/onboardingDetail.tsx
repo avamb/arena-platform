@@ -113,7 +113,11 @@ export function organizationHref(orgId: string): string {
   return `/organizations#org=${encodeURIComponent(orgId)}`;
 }
 
-/** Lines of the approval confirmation: exactly what the server will create. */
+/**
+ * Lines of the approval confirmation: what the server will create. The card
+ * does not know if the code was entered in the bot, so the bot link is a
+ * condition and not a promise.
+ */
 export function approvalSummary(app: Pick<OnboardingApplication, "org_name" | "legal_name" | "country" | "email" | "applicant_name" | "source" | "telegram_user_id">): readonly string[] {
   const lines = [
     `Organization “${app.org_name ?? "—"}”${app.legal_name ? ` (legal name ${app.legal_name})` : ""}${app.country ? `, ${app.country}` : ""}, with the legal fields and the address from the application.`,
@@ -121,7 +125,7 @@ export function approvalSummary(app: Pick<OnboardingApplication, "org_name" | "l
     `The owner account for ${app.applicant_name ? `${app.applicant_name} ` : ""}<${app.email}>, and an e-mail to that address to set the password.`,
   ];
   if (app.source === "telegram" || (app.telegram_user_id !== null && app.telegram_user_id !== undefined)) {
-    lines.push("A link between the owner and the Telegram account of the owner. The event-center bot then works immediately and needs no second invitation.");
+    lines.push("A link between the owner and the Telegram account of the application, only if the applicant entered the code from the e-mail in the bot. Without the link, the owner can connect Telegram later in the event center.");
   }
   lines.push(
     "The KYB status stays “unverified”.",

@@ -31,8 +31,10 @@ type HandOverResult struct {
 //
 // It runs under the same lock order as every other quota mutation — the
 // sessions row first — so no hold can take one of those places half-way.
-// Only places that are 'available' and referenced by no reservation_seats
-// row move; held and sold places stay with the category that sold them.
+// Only places that are 'available' and linked to no live reservation move;
+// held and sold places stay with the category that sold them. A place given
+// back by a cancelled ticket keeps the link of its converted reservation and
+// moves all the same.
 // The session's place count is unchanged, so capacity_total and the session
 // ledger row stay valid; both categories' ticket_tiers.capacity is brought
 // back to the number of places they own.

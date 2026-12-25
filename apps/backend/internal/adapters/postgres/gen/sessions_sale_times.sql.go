@@ -81,6 +81,7 @@ func (q *Queries) GetSessionSalesEnd(ctx context.Context, id uuid.UUID) (time.Ti
 const getSessionSalesState = `-- name: GetSessionSalesState :one
 SELECT s.sales_end_at, s.status, COALESCE(st.state, ''), s.sales_mode
 FROM   sessions s
+JOIN   events e ON e.id = s.event_id AND e.deleted_at IS NULL
 LEFT   JOIN session_sales_states st ON st.session_id = s.id
 WHERE  s.id = $1
   AND  s.deleted_at IS NULL`
@@ -93,7 +94,8 @@ WHERE  s.id = $1
 // external session, once the sales end has passed, for a 'cancelled'
 // session (a cancelled date keeps its row and its tiers) and while a sales
 // state is set.
-// Returns pgx.ErrNoRows for an unknown or deleted session.
+// Returns pgx.ErrNoRows for an unknown or deleted session, and for a session
+// of a deleted event: the gate refuses every new hold on it.
 func (q *Queries) GetSessionSalesState(ctx context.Context, id uuid.UUID) (salesEnd time.Time, status, manual, salesMode string, err error) {
 	err = q.db.QueryRow(ctx, getSessionSalesState, id).Scan(&salesEnd, &status, &manual, &salesMode)
 	return salesEnd, status, manual, salesMode, err
