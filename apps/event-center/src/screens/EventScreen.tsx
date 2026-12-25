@@ -285,7 +285,7 @@ export function EventScreen() {
       case "pageStats":
         return <PageStats orgId={orgId} eventId={eventId} />;
       case "shopOffers":
-        return <EventShopOffersSection key={`shopOffers:${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />;
+        return <EventShopOffersSection key={`shopOffers:${orgId}:${eventId}`} orgId={orgId} eventId={eventId} canViewMedia={access.can("media.read")} />;
       case "poster":
         return (
           <EventPoster

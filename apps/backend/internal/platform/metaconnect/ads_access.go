@@ -99,6 +99,16 @@ type CampaignNameRefresher struct {
 // connection with ads_read and a selected ad account. Any other failure is
 // returned (the caller logs it and carries on).
 func (f *CampaignNameRefresher) Refresh(ctx context.Context, orgID uuid.UUID) error {
+	return f.refresh(ctx, orgID, "campaigns", MaxAdCampaigns)
+}
+
+// RefreshAds is Refresh for the ad names, stored in the same table (Meta ids
+// of campaigns and ads do not collide).
+func (f *CampaignNameRefresher) RefreshAds(ctx context.Context, orgID uuid.UUID) error {
+	return f.refresh(ctx, orgID, "ads", MaxAds)
+}
+
+func (f *CampaignNameRefresher) refresh(ctx context.Context, orgID uuid.UUID, edge string, max int) error {
 	if f == nil || f.Pool == nil || f.Graph == nil || f.Box == nil {
 		return nil
 	}
@@ -113,16 +123,16 @@ func (f *CampaignNameRefresher) Refresh(ctx context.Context, orgID uuid.UUID) er
 	}
 	gctx, cancel := context.WithTimeout(ctx, campaignNameRefreshTimeout)
 	defer cancel()
-	camps, _, err := f.Graph.AdObjects(gctx, acc.Token, acc.ActID, "campaigns", MaxAdCampaigns)
+	objs, _, err := f.Graph.AdObjects(gctx, acc.Token, acc.ActID, edge, max)
 	if err != nil {
 		return errors.New("graph error " + ErrorCode(err))
 	}
-	if len(camps) == 0 {
+	if len(objs) == 0 {
 		return nil
 	}
-	ids := make([]string, 0, len(camps))
-	names := make([]string, 0, len(camps))
-	for _, c := range camps {
+	ids := make([]string, 0, len(objs))
+	names := make([]string, 0, len(objs))
+	for _, c := range objs {
 		ids = append(ids, c.ID)
 		names = append(names, c.Name)
 	}

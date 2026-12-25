@@ -234,7 +234,7 @@ func (b *Bot) leaveEvents(ctx context.Context, tg int64) {
 // from it); a press of anything else leaves the dialog.
 func isEventsCallback(prefix string) bool {
 	switch prefix {
-	case "el", "ec", "events", "event", "noop":
+	case "el", "ec", "events", "event", "noop", funnelPrefix: // the funnel of a card keeps the list
 		return true
 	}
 	return false

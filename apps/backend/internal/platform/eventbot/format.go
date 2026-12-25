@@ -4,18 +4,33 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
 )
 
 // FormatMoney renders a minor-unit amount as "1 234,50 EUR" (ru, uk) or
 // "1,234.50 EUR" (en) or "1.234,50 EUR" (es). Integer arithmetic only: the
 // amount is money.
 func FormatMoney(minor int64, currency, locale string) string {
+	return formatMinor(minor, 2, currency, locale)
+}
+
+// FormatCurrencyMoney is FormatMoney with the decimals of the currency, as the
+// web does: the minor unit of a yen or a won is the whole unit.
+func FormatCurrencyMoney(minor int64, currency, locale string) string {
+	return formatMinor(minor, metaconnect.CurrencyExponent(currency), currency, locale)
+}
+
+// formatMinor takes exp 0 or 2.
+func formatMinor(minor int64, exp int, currency, locale string) string {
 	neg := minor < 0
 	if neg {
 		minor = -minor
 	}
-	whole := minor / 100
-	cents := minor % 100
+	whole, cents := minor, int64(0)
+	if exp == 2 {
+		whole, cents = minor/100, minor%100
+	}
 	thousands, decimal := ",", "."
 	if NormalizeLocale(locale) == "es" {
 		thousands, decimal = ".", ","

@@ -4,7 +4,8 @@
  *
  * On mount the widget reads `ref` and the `utm_*` labels from the page address.
  * A touch found there is stored in localStorage under `arena_attr:<feedToken>`
- * for 7 days, so a buyer who scans a poster QR on Monday and buys on Thursday
+ * for 90 days when it names a utm_source or utm_campaign (7 days for a ref-only
+ * sales link), so a buyer who scans a poster QR on Monday and buys on Thursday
  * is still attributed. The key is scoped by FEED TOKEN, not by event: one
  * channel is one site, and a touch from an organization-wide poster must
  * survive until a purchase for another event of that site.
@@ -14,7 +15,9 @@
  *     also carries `checkout_token`);
  *   - every storage read and write sits in try/catch (private window, blocked
  *     storage). Without storage the touch of the address is still returned;
- *   - the server owns the final say: it cleans the object, checks the 7-day
+ *   - the last ad wins: a bare fbclid address (no utm_source/utm_campaign)
+ *     does not replace a stored Meta campaign touch; only its `ref` is taken;
+ *   - the server owns the final say: it cleans the object, checks the
  *     window against its own clock and drops what is invalid, so a bad object
  *     never fails a purchase;
  *   - a touch is something the server also counts: a `ref`, `utm_source` or
@@ -22,12 +25,17 @@
  *     stored touch.
  */
 
-/** How long a stored touch lives (spec 43 section 3). */
-export const ATTRIBUTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a stored touch with a utm_source or utm_campaign lives. */
+export const ATTRIBUTION_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
+/** How long a touch that names only a sales link lives. */
+export const REF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** utm_source values that mean "came from Meta" (the server's list). */
+const META_SOURCES = new Set(['facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg']);
 
 const KEY_PREFIX = 'arena_attr:';
 const VALUE_RE = /^[A-Za-z0-9._~-]{1,64}$/;
-const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'] as const;
+const AD_ID_KEYS = ['campaign_id', 'adset_id', 'ad_id'] as const;
+const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', ...AD_ID_KEYS] as const;
 
 type UtmKey = (typeof UTM_KEYS)[number];
 
@@ -36,6 +44,9 @@ export interface AttributionFirst {
   ref?: string;
   utm_source?: string;
   utm_campaign?: string;
+  campaign_id?: string;
+  adset_id?: string;
+  ad_id?: string;
   landed_at?: string;
 }
 
@@ -51,6 +62,9 @@ export interface AttributionPayload {
   utm_campaign?: string;
   utm_content?: string;
   utm_term?: string;
+  campaign_id?: string;
+  adset_id?: string;
+  ad_id?: string;
   landed_at: string;
   first?: AttributionFirst;
 }
@@ -106,6 +120,10 @@ function readFirst(raw: unknown): AttributionFirst | undefined {
   if (ref) f.ref = ref;
   if (source) f.utm_source = source;
   if (campaign) f.utm_campaign = campaign;
+  for (const k of AD_ID_KEYS) {
+    const v = cleanValue(str(r[k]));
+    if (v) f[k] = v;
+  }
   if (str(r['landed_at'])) f.landed_at = str(r['landed_at']);
   return f.ref || f.utm_source || f.utm_campaign ? f : undefined;
 }
@@ -144,6 +162,10 @@ function firstOf(t: AttributionPayload): AttributionFirst {
   if (t.ref) f.ref = t.ref;
   if (t.utm_source) f.utm_source = t.utm_source;
   if (t.utm_campaign) f.utm_campaign = t.utm_campaign;
+  for (const k of AD_ID_KEYS) {
+    const v = t[k];
+    if (v) f[k] = v;
+  }
   return f;
 }
 
@@ -152,6 +174,18 @@ function toPayload(s: StoredAttribution): AttributionPayload {
   const { expires_at: _expires, ...payload } = s;
   void _expires;
   return payload;
+}
+
+/** An address known only by Meta's click id: no utm_source/utm_campaign, or utm_medium=fbclid without a campaign. */
+function isBareFbclid(search: string): boolean {
+  const q = new URLSearchParams(search);
+  if (cleanValue(q.get('utm_campaign'))) return false;
+  if (cleanValue(q.get('utm_medium')) === 'fbclid') return true;
+  return !!q.get('fbclid')?.trim() && !cleanValue(q.get('utm_source'));
+}
+
+function isMetaCampaign(t: AttributionPayload): boolean {
+  return !!t.utm_campaign && META_SOURCES.has((t.utm_source ?? '').toLowerCase());
 }
 
 /** localStorage, or undefined when the browser refuses even to hand it over. */
@@ -169,6 +203,8 @@ function defaultStorage(): Storage | undefined {
  * - The address names a touch: it becomes the stored last touch. When a stored
  *   touch exists and names another `ref` or `utm_source`, that older touch (or
  *   the first touch it already carried) is kept in `first`.
+ * - The address is a bare fbclid and the stored touch is a Meta campaign: the
+ *   stored touch stays (with the `ref` of the address, if it has one).
  * - The address names nothing: the stored touch is returned, and dropped when
  *   it is past `expires_at`.
  *
@@ -196,13 +232,17 @@ export function captureAttribution(
   }
 
   const touch = touchFromSearch(search, now);
-  if (!touch) return stored ? toPayload(stored) : null;
+  const keep = stored !== null && isMetaCampaign(stored) && isBareFbclid(search);
+  if (!touch || (keep && !touch.ref)) return stored ? toPayload(stored) : null;
 
-  const next: StoredAttribution = {
+  const lifetime = touch.utm_source || touch.utm_campaign ? ATTRIBUTION_WINDOW_MS : REF_WINDOW_MS;
+  let next: StoredAttribution = {
     ...touch,
-    expires_at: new Date(now.getTime() + ATTRIBUTION_WINDOW_MS).toISOString(),
+    expires_at: new Date(now.getTime() + lifetime).toISOString(),
   };
-  if (stored) {
+  if (keep && stored) {
+    next = { ...stored, ref: touch.ref };
+  } else if (stored) {
     // The same three fields the server's MergeTouch compares (spec 43 section 3).
     const otherSource =
       stored.ref !== touch.ref ||

@@ -1,0 +1,126 @@
+/* Horizontal bar charts and number tiles, phone first: one column at 360 px. */
+.bars {
+  margin-block-end: 1rem;
+}
+
+.bars p {
+  margin: 0;
+}
+
+.bars-legend {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.bars-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bars-swatch {
+  width: 1rem;
+  height: 0.75rem;
+  border-radius: 0.2rem;
+}
+
+.bars-groups {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.bars-name {
+  font-weight: 600;
+}
+
+.bars-value {
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.bars-track {
+  width: 100%;
+  height: 0.75rem;
+  border-inline-start: 1px solid var(--border);
+}
+
+.bars-bar {
+  height: 100%;
+  min-width: 4px;
+  border-start-end-radius: 0.25rem;
+  border-end-end-radius: 0.25rem;
+}
+
+.bars-series-0 {
+  background: var(--accent);
+}
+
+.bars-series-1 {
+  border: 2px solid var(--accent);
+  background: transparent;
+}
+
+.stat-tiles {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem;
+}
+
+.stat-tile {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tile);
+  padding: 0.75rem;
+}
+
+.stat-tile p {
+  margin: 0;
+}
+
+.stat-label,
+.stat-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.stat-value {
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+/* The campaign table of the ads screen, which is a list of cards on a phone. */
+.adsov-utm-template {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.adsov-flags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+@media (max-width: 599px) {
+  .table.adsov-table th {
+    flex-wrap: wrap;
+    align-items: center;
+    color: var(--text);
+    font-size: 1rem;
+  }
+
+  .adsov-table td {
+    text-align: end;
+  }
+}

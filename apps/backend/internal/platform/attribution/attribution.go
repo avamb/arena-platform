@@ -13,15 +13,20 @@ package attribution
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/pagestats"
 )
 
 const (
-	// Window is the last-touch window (owner decision 2026-10-24): a touch
-	// older than this is not attributed. The server checks it, never the client.
-	Window = 7 * 24 * time.Hour
+	// Window is the advertising window (owner decision 2026-12-23): a last
+	// touch with a utm_source or utm_campaign older than this is not
+	// attributed. The server checks it, never the client.
+	Window = 90 * 24 * time.Hour
+	// RefWindow is the window of a touch that names only a sales link (no
+	// utm_source, no utm_campaign).
+	RefWindow = 7 * 24 * time.Hour
 	// FutureSkew is how far ahead of the server clock a landed_at may be
 	// before the touch is dropped (clock drift of a phone).
 	FutureSkew = 5 * time.Minute
@@ -42,12 +47,33 @@ type Touch struct {
 	LandedAt    time.Time // when the buyer arrived, UTC, whole seconds
 }
 
+// metaSources are the utm_source values that mean "came from Meta"; the same
+// list as metaconnect.metaSources (a test keeps them equal).
+var metaSources = map[string]bool{
+	"facebook": true, "fb": true, "instagram": true, "ig": true, "meta": true,
+	"facebook_ads": true, "instagram_ads": true, "an": true, "msg": true,
+}
+
+// isBareFbclid reports a visit known only by Meta's click id: the storefront
+// labels it utm_medium=fbclid and it names no campaign.
+func (a Attribution) isBareFbclid() bool {
+	return a.UTMMedium == "fbclid" && a.UTMCampaign == ""
+}
+
+// isMetaCampaign reports a touch that came from a Meta ad campaign.
+func (a Attribution) isMetaCampaign() bool {
+	return a.UTMCampaign != "" && metaSources[strings.ToLower(strings.TrimSpace(a.UTMSource))]
+}
+
 // First is the first touch of the buyer, kept beside the last one when the two
 // differ.
 type First struct {
 	Ref         string
 	UTMSource   string
 	UTMCampaign string // additive to spec 43 section 3: a campaign-only touch is a touch
+	CampaignID  string
+	AdsetID     string
+	AdID        string
 	LandedAt    time.Time
 }
 
@@ -76,6 +102,9 @@ type wireFirst struct {
 	Ref         string     `json:"ref,omitempty"`
 	UTMSource   string     `json:"utm_source,omitempty"`
 	UTMCampaign string     `json:"utm_campaign,omitempty"`
+	CampaignID  string     `json:"campaign_id,omitempty"`
+	AdsetID     string     `json:"adset_id,omitempty"`
+	AdID        string     `json:"ad_id,omitempty"`
 	LandedAt    *time.Time `json:"landed_at,omitempty"`
 }
 
@@ -102,7 +131,10 @@ func (t Touch) wire() wireTouch {
 }
 
 func (f First) wire() wireFirst {
-	return wireFirst{Ref: f.Ref, UTMSource: f.UTMSource, UTMCampaign: f.UTMCampaign, LandedAt: timePtr(f.LandedAt)}
+	return wireFirst{
+		Ref: f.Ref, UTMSource: f.UTMSource, UTMCampaign: f.UTMCampaign,
+		CampaignID: f.CampaignID, AdsetID: f.AdsetID, AdID: f.AdID, LandedAt: timePtr(f.LandedAt),
+	}
 }
 
 // MarshalJSON writes landed_at as RFC 3339 UTC and only when it is set.
@@ -139,7 +171,10 @@ func (a *Attribution) UnmarshalJSON(b []byte) error {
 		a.LandedAt = *w.LandedAt
 	}
 	if w.First != nil {
-		f := &First{Ref: w.First.Ref, UTMSource: w.First.UTMSource, UTMCampaign: w.First.UTMCampaign}
+		f := &First{
+			Ref: w.First.Ref, UTMSource: w.First.UTMSource, UTMCampaign: w.First.UTMCampaign,
+			CampaignID: w.First.CampaignID, AdsetID: w.First.AdsetID, AdID: w.First.AdID,
+		}
 		if w.First.LandedAt != nil {
 			f.LandedAt = *w.First.LandedAt
 		}
@@ -177,7 +212,10 @@ func (a Attribution) hasTouch() bool {
 }
 
 func (a Attribution) firstOfTouch() *First {
-	return &First{Ref: a.Ref, UTMSource: a.UTMSource, UTMCampaign: a.UTMCampaign, LandedAt: a.LandedAt}
+	return &First{
+		Ref: a.Ref, UTMSource: a.UTMSource, UTMCampaign: a.UTMCampaign,
+		CampaignID: a.CampaignID, AdsetID: a.AdsetID, AdID: a.AdID, LandedAt: a.LandedAt,
+	}
 }
 
 // MergeTouch returns the attribution to store when a buyer who already carries
@@ -186,7 +224,22 @@ func (a Attribution) firstOfTouch() *First {
 // the first touch is kept in First: prev.First if prev already had one,
 // otherwise the own touch of prev. When the source did not change, the First
 // of prev is kept. When prev names no source at all, next is returned as it is.
+//
+// The last AD wins: a bare fbclid next does not replace a prev that is a Meta
+// campaign touch at most Window older. prev is then returned, with the Ref of
+// next when next names one.
 func MergeTouch(prev, next Attribution) Attribution {
+	if next.isBareFbclid() && prev.isMetaCampaign() && !prev.LandedAt.Before(next.LandedAt.Add(-Window)) {
+		kept := prev
+		if next.Ref != "" {
+			kept.Ref = next.Ref
+		}
+		if prev.First != nil {
+			f := *prev.First
+			kept.First = &f
+		}
+		return kept
+	}
 	out := next
 	switch {
 	case !prev.hasTouch():
@@ -218,15 +271,17 @@ func MergeTouch(prev, next Attribution) Attribution {
 //     from [A-Za-z0-9._~-]; a value with any other character is dropped
 //     whole);
 //   - ref is folded with NormalizeRef and dropped when it is not a code;
-//   - landed_at must be RFC 3339, not older than now-Window and not later than
+//   - landed_at must be RFC 3339, not older than now-Window (now-RefWindow for
+//     a touch with no utm_source/utm_campaign) and not later than
 //     now+FutureSkew, otherwise the WHOLE touch is dropped: the window is
 //     checked by the server, not the client. A landed_at in the near future is
 //     clamped to now. An ABSENT landed_at is accepted and set to now: a client
 //     that cannot keep time must not cost a sale. A PRESENT landed_at that is
 //     not a non-empty RFC 3339 string drops the touch;
 //   - a touch with no ref and no utm_source/utm_campaign is not a touch;
-//   - "first" is cleaned the same way (ref, utm_source, utm_campaign, landed_at)
-//     except that the 7-day Window does NOT apply to it: the window belongs to
+//   - "first" is cleaned the same way (ref, utm_source, utm_campaign,
+//     campaign_id, adset_id, ad_id, landed_at)
+//     except that the window does NOT apply to it: the window belongs to
 //     the last touch only, and the first touch is older than the last by
 //     definition (decision R-QL23, MergeTouch carries it forward without any
 //     window). Its landed_at must still be RFC 3339, not later than
@@ -250,14 +305,17 @@ func Clean(raw []byte, now time.Time) (Attribution, bool) {
 			// later than the last touch: then it is not the first.
 			if ft, ok := cleanTouch(fm, now, false); ok && !ft.LandedAt.After(t.LandedAt) &&
 				(ft.Ref != "" || ft.UTMSource != "" || ft.UTMCampaign != "") {
-				out.First = &First{Ref: ft.Ref, UTMSource: ft.UTMSource, UTMCampaign: ft.UTMCampaign, LandedAt: ft.LandedAt}
+				out.First = &First{
+					Ref: ft.Ref, UTMSource: ft.UTMSource, UTMCampaign: ft.UTMCampaign,
+					CampaignID: ft.CampaignID, AdsetID: ft.AdsetID, AdID: ft.AdID, LandedAt: ft.LandedAt,
+				}
 			}
 		}
 	}
 	return out, true
 }
 
-// cleanTouch cleans one touch object. windowed applies the last-touch Window
+// cleanTouch cleans one touch object. windowed applies the last-touch window
 // to landed_at; it is false for the first touch, which may be older.
 func cleanTouch(m map[string]json.RawMessage, now time.Time, windowed bool) (Touch, bool) {
 	t := Touch{
@@ -289,7 +347,11 @@ func cleanTouch(m map[string]json.RawMessage, now time.Time, windowed bool) (Tou
 		}
 		landed = parsed.UTC()
 	}
-	if (windowed && landed.Before(now.Add(-Window))) || landed.After(now.Add(FutureSkew)) {
+	window := Window
+	if t.UTMSource == "" && t.UTMCampaign == "" {
+		window = RefWindow
+	}
+	if (windowed && landed.Before(now.Add(-window))) || landed.After(now.Add(FutureSkew)) {
 		return Touch{}, false
 	}
 	if landed.After(now) {

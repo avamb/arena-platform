@@ -243,11 +243,23 @@ GROUP  BY ss.session_id;
 WITH paid AS (
     SELECT o.id, o.currency, o.total, o.sales_link_id,
            CASE WHEN o.sales_link_id IS NULL
-                THEN COALESCE(o.attribution->>'utm_source', '') ELSE '' END AS utm_source,
+                THEN COALESCE(eff.a->>'utm_source', '') ELSE '' END AS utm_source,
            CASE WHEN o.sales_link_id IS NULL
-                THEN COALESCE(o.attribution->>'utm_campaign', '') ELSE '' END AS utm_campaign
+                THEN COALESCE(eff.a->>'utm_campaign', '') ELSE '' END AS utm_campaign
     FROM   orders o
-    WHERE  o.session_id = $1
+    -- Read-time rule: a bare fbclid last touch gives way to a Meta campaign
+    -- first touch at most 90 days older (sources: metaconnect.metaSources).
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN o.attribution->>'utm_medium' = 'fbclid'
+                     AND COALESCE(o.attribution->>'utm_campaign', '') = ''
+                     AND COALESCE(o.attribution#>>'{first,utm_campaign}', '') <> ''
+                     AND lower(btrim(o.attribution#>>'{first,utm_source}')) IN
+                         ('facebook', 'fb', 'instagram', 'ig', 'meta', 'facebook_ads', 'instagram_ads', 'an', 'msg')
+                     AND (o.attribution#>>'{first,landed_at}')::timestamptz
+                         >= (o.attribution->>'landed_at')::timestamptz - interval '2160 hours'
+                    THEN o.attribution->'first' ELSE o.attribution END AS a
+    ) eff
+    WHERE o.session_id = $1
       AND  o.org_id     = $2
       AND  o.status IN ('paid', 'partially_refunded', 'refunded')
       AND  NOT o.is_test

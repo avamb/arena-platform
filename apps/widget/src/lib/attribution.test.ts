@@ -7,6 +7,7 @@ import { afterEach, describe, it, expect } from 'vitest';
 import {
   ATTRIBUTION_WINDOW_MS,
   attributionKey,
+  REF_WINDOW_MS,
   captureAttribution,
   parseStored,
   touchFromSearch,
@@ -62,12 +63,27 @@ describe('touchFromSearch', () => {
 });
 
 describe('captureAttribution', () => {
-  it('stores a touch from the address under the feed token for 7 days', () => {
+  it('keeps a utm touch 90 days and lets no bare fbclid replace a Meta campaign', () => {
+    const storage = mockStorage();
+    captureAttribution(TOKEN, '?utm_source=ig&utm_campaign=autumn&campaign_id=1&adset_id=2&ad_id=3', { storage, now: T0 });
+    const t1 = new Date(T0.getTime() + 89 * DAY);
+    const kept = captureAttribution(TOKEN, '?fbclid=abc', { storage, now: t1 });
+    expect(kept).toMatchObject({ utm_campaign: 'autumn', ad_id: '3', landed_at: T0.toISOString() });
+    const withRef = captureAttribution(TOKEN, '?fbclid=abc&ref=x7k2qpm', { storage, now: t1 });
+    expect(withRef).toMatchObject({ ref: 'x7k2qpm', utm_campaign: 'autumn', landed_at: T0.toISOString() });
+    const other = captureAttribution(TOKEN, '?utm_source=qr', { storage, now: t1 });
+    expect(other?.first).toMatchObject({ utm_campaign: 'autumn', campaign_id: '1', adset_id: '2', ad_id: '3' });
+    expect(ATTRIBUTION_WINDOW_MS).toBe(90 * DAY);
+  });
+
+  it('stores a ref-only touch from the address under the feed token for 7 days', () => {
     const storage = mockStorage();
     const a = captureAttribution(TOKEN, '?ref=x7k2qpm&utm_source=qr', { storage, now: T0 });
     expect(a).toEqual({ ref: 'x7k2qpm', utm_source: 'qr', landed_at: T0.toISOString() });
     const raw = JSON.parse(storage.dump()[attributionKey(TOKEN)]!);
     expect(raw.expires_at).toBe(new Date(T0.getTime() + ATTRIBUTION_WINDOW_MS).toISOString());
+    captureAttribution(TOKEN, '?ref=x7k2qpm', { storage, now: T0 });
+    expect(JSON.parse(storage.dump()[attributionKey(TOKEN)]!).expires_at).toBe(new Date(T0.getTime() + REF_WINDOW_MS).toISOString());
     expect(raw.ref).toBe('x7k2qpm');
   });
 
@@ -89,7 +105,7 @@ describe('captureAttribution', () => {
   it('forgets a touch past its expiry', () => {
     const storage = mockStorage();
     captureAttribution(TOKEN, '?ref=x7k2qpm', { storage, now: T0 });
-    const later = new Date(T0.getTime() + ATTRIBUTION_WINDOW_MS + 1000);
+    const later = new Date(T0.getTime() + REF_WINDOW_MS + 1000);
     expect(captureAttribution(TOKEN, '', { storage, now: later })).toBeNull();
     expect(storage.dump()[attributionKey(TOKEN)]).toBeUndefined();
   });
@@ -97,7 +113,7 @@ describe('captureAttribution', () => {
   it('still keeps a touch one second before the expiry', () => {
     const storage = mockStorage();
     captureAttribution(TOKEN, '?ref=x7k2qpm', { storage, now: T0 });
-    const later = new Date(T0.getTime() + ATTRIBUTION_WINDOW_MS - 1000);
+    const later = new Date(T0.getTime() + REF_WINDOW_MS - 1000);
     expect(captureAttribution(TOKEN, '', { storage, now: later })?.ref).toBe('x7k2qpm');
   });
 

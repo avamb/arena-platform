@@ -66,7 +66,7 @@ func TestGuestList_SendTimeGuards(t *testing.T) {
 		t.Fatalf("owner's channel = %+v, want telegram", got)
 	}
 
-	start := time.Date(2026, 12, 24, 17, 30, 0, 0, time.UTC)
+	start := time.Date(2030, 12, 24, 17, 30, 0, 0, time.UTC)
 	mail := &glMailSender{}
 	sched := guestlist.NewScheduler(guestlist.Options{Pool: f.srv.pgxPool, Sender: mail})
 	mailedTo := func() map[string]int {
@@ -182,7 +182,7 @@ func TestGuestList_MovedSessionWaitsForItsNewMoment(t *testing.T) {
 	managerTok := f.member(t, "organizer")
 	f.subscription(t, http.MethodPut, "/v1/organizations/"+f.orgID.String()+"/guest-list-subscription", managerTok, `{"enabled":true}`)
 
-	start := time.Date(2026, 12, 24, 17, 30, 0, 0, time.UTC)
+	start := time.Date(2030, 12, 24, 17, 30, 0, 0, time.UTC)
 	t3 := start.Add(-3*time.Hour + time.Minute)
 	mail := &glMailSender{}
 	sched := guestlist.NewScheduler(guestlist.Options{Pool: f.srv.pgxPool, Sender: mail})

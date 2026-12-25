@@ -68,7 +68,7 @@ func TestBotE2E_MenuSectionsAndFirstSteps(t *testing.T) {
 	owner := ecDriver{t, tg, ecOwnerTG}
 	manager := ecDriver{t, tg, ecManagerTG}
 
-	// ── the owner's home: four open steps above the nine buttons
+	// ── the owner's home: four open steps above the menu buttons
 	owner.say("/start", "Что будем делать?")
 	text, data, _ := menuScreen(t, tg, "владелец", ecOwnerTG, "главное меню, новая организация")
 	for _, want := range []string{"Первые шаги", "выполнено 0 из 4", "▫️ Данные организации", "▫️ Приём оплаты", "▫️ Первое мероприятие", "▫️ Ссылка продаж"} {
@@ -79,7 +79,7 @@ func TestBotE2E_MenuSectionsAndFirstSteps(t *testing.T) {
 	if strings.Contains(text, "✅") || strings.Contains(text, "Платежи ещё не подключены") {
 		t.Errorf("owner home:\n%s", text)
 	}
-	wantHome := []string{"og:h", "mn:pay", "wz:new", "ql:menu", "wz:new", "el:new", "mn:ord", "mn:pro", "mn:door", "mn:set", "web:open", "help"}
+	wantHome := []string{"og:h", "mn:pay", "wz:new", "ql:menu", "wz:new", "el:new", "mn:ord", "mn:ads", "mn:pro", "mn:door", "mn:set", "web:open", "help"}
 	if strings.Join(data, " ") != strings.Join(wantHome, " ") {
 		t.Errorf("owner home buttons = %v, want %v", data, wantHome)
 	}
@@ -122,7 +122,7 @@ func TestBotE2E_MenuSectionsAndFirstSteps(t *testing.T) {
 		t.Errorf("the mail screen has no web button: %v", mdata)
 	}
 	// every section carries «❓ Что здесь?» and its help returns to the section
-	for _, section := range [][2]string{{"ord", "Заказы и возвраты"}, {"pro", "Продвижение"}, {"door", "Вход на мероприятие"}, {"set", "Настройки"}} {
+	for _, section := range [][2]string{{"ord", "Заказы и возвраты"}, {"ads", "Реклама и продажи"}, {"pro", "Продвижение"}, {"door", "Вход на мероприятие"}, {"set", "Настройки"}} {
 		owner.press("home", "Что будем делать?")
 		owner.press("mn:"+section[0], section[1])
 		if _, sdata, slabels := menuScreen(t, tg, "владелец", ecOwnerTG, "раздел mn:"+section[0]+" с кнопкой помощи"); !containsData(sdata, "hp:"+section[0]) || !hasLabel(slabels, "Что здесь?") {
@@ -234,14 +234,14 @@ func TestBotE2E_MenuSectionsAndFirstSteps(t *testing.T) {
 	}
 	owner.press("home", "Что будем делать?")
 	otext, odata, _ := menuScreen(t, tg, "владелец", ecOwnerTG, "главное меню, шаги выполнены")
-	if strings.Contains(otext, "Первые шаги") || containsData(odata, "og:h") || odata[0] != "wz:new" || len(odata) != 8 {
+	if strings.Contains(otext, "Первые шаги") || containsData(odata, "og:h") || odata[0] != "wz:new" || len(odata) != 9 {
 		t.Errorf("owner home after the steps:\n%s\n%v", otext, odata)
 	}
 	owner.press("mn:set", "Настройки")
 	owner.press("mn:pay", "Оплата подключена")
 	menuScreen(t, tg, "владелец", ecOwnerTG, "экран mn:pay, оплата подключена")
 	manager.press("home", "Что будем делать?")
-	if mtext, mdata, _ := menuScreen(t, tg, "менеджер", ecManagerTG, "главное меню, шаги выполнены"); strings.Contains(mtext, "Первые шаги") || mdata[0] != "wz:new" || len(mdata) != 8 {
+	if mtext, mdata, _ := menuScreen(t, tg, "менеджер", ecManagerTG, "главное меню, шаги выполнены"); strings.Contains(mtext, "Первые шаги") || mdata[0] != "wz:new" || len(mdata) != 9 {
 		t.Errorf("manager home after the steps:\n%s\n%v", mtext, mdata)
 	}
 

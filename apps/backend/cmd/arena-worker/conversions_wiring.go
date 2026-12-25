@@ -7,6 +7,8 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/conversions"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/metaconnect"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/salesnotify"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/secretbox"
 )
 
@@ -25,6 +27,18 @@ func buildMetaTokenBox(cfg *config.Config, logger *slog.Logger) *secretbox.Box {
 		return nil
 	}
 	return box
+}
+
+// buildAdNames lets the sale messages read campaign and ad names from Meta, as
+// arena-api does for the funnel. nil (stored names only) unless the Meta
+// connection is configured.
+func buildAdNames(pool *pgxpool.Pool, cfg *config.Config, logger *slog.Logger) salesnotify.AdNameRefresher {
+	box := buildMetaTokenBox(cfg, logger)
+	if box == nil || pool == nil {
+		return nil
+	}
+	graph := metaconnect.NewClient(cfg.MetaGraphBaseURL, cfg.MetaGraphVersion, cfg.MetaAppID, cfg.MetaAppSecret, nil)
+	return &metaconnect.CampaignNameRefresher{Pool: pool, Box: box, Graph: graph, Logger: logger}
 }
 
 // buildConversionsStore is the ONE conversions store of the worker: the

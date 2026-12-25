@@ -103,14 +103,16 @@ func TestFormatRefund_UnknownZoneFallsBackToLabelledUTC(t *testing.T) {
 // ── Dispatcher with fakes ───────────────────────────────────────────────
 
 type fakeStore struct {
-	mu       sync.Mutex
-	subs     []Subscription
-	sales    map[string]Sale
-	shopOrds map[string]ShopOrder
-	refunds  map[string]Refund
-	claimed  map[string]bool
-	chatIDs  map[string]string
-	lastErrs map[string]string
+	metaNames map[string]string
+	namesErr  error
+	mu        sync.Mutex
+	subs      []Subscription
+	sales     map[string]Sale
+	shopOrds  map[string]ShopOrder
+	refunds   map[string]Refund
+	claimed   map[string]bool
+	chatIDs   map[string]string
+	lastErrs  map[string]string
 	// modes is the shop mode per organization; a missing entry is full.
 	modes map[string]orgmodules.Mode
 }
@@ -121,6 +123,16 @@ func newFakeStore(subs ...Subscription) *fakeStore {
 }
 
 func (f *fakeStore) Subscriptions(context.Context) ([]Subscription, error) { return f.subs, nil }
+func (f *fakeStore) MetaNames(_ context.Context, _ string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if n := f.metaNames[id]; n != "" {
+			out[id] = n
+		}
+	}
+	return out, f.namesErr
+}
+
 func (f *fakeStore) SaleByOrder(_ context.Context, id string) (Sale, error) {
 	s, ok := f.sales[id]
 	if !ok {

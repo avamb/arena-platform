@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/attribution"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
 )
 
@@ -51,6 +52,13 @@ type Sale struct {
 	IssuedBy Staff
 	// IsTest marks an order of a test sales channel: the message says so.
 	IsTest bool
+	// Attribution is orders.attribution; HasSalesLink and SalesLink (the
+	// link's label, else its code) come from orders.sales_link_id.
+	Attribution  attribution.Attribution
+	HasSalesLink bool
+	SalesLink    string
+	// AdNames maps Meta campaign and ad ids to their names, as far as known.
+	AdNames map[string]string
 }
 
 // CategoryCount is how many units of one category an order bought.
@@ -206,6 +214,10 @@ func FormatSale(s Sale) string {
 		src += " (" + s.ChannelName + ")"
 	}
 	fmt.Fprintf(&b, "\n🧾 Order #%d · %s\n", s.OrderNumber, esc(src))
+	// A staff invitation was not bought from anywhere.
+	if s.Source != "complimentary" {
+		fmt.Fprintf(&b, "📣 Source: %s\n", esc(sourceText(s)))
+	}
 	if len(s.Categories) == 0 {
 		fmt.Fprintf(&b, "🎫 %d ticket(s)\n", s.Tickets())
 	}

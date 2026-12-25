@@ -15,6 +15,7 @@ import {
   lostPercent,
   sourceColumns,
   sourceRows,
+  paidBySource,
   stepCount,
   visibleFunnel,
 } from "@/lib/salesFunnel";
@@ -374,5 +375,16 @@ describe("deliveryRows", () => {
   it("is empty for no deliveries", () => {
     expect(deliveryRows(undefined)).toEqual([]);
     expect(deliveryRows([])).toEqual([]);
+  });
+});
+
+describe("paidBySource", () => {
+  it("adds up the campaigns of a source, keeps direct visits apart and drops sources without an order", () => {
+    const row = (source: string, campaign: string, paid: number) => ({ utm_source: source, utm_campaign: campaign, steps: [{ step: "paid", count: paid, suspect_count: 0, share_of_previous: null }] });
+    const rows = sourceRows([row("fb", "a", 2), row("facebook", "b", 3), row("google", "c", 0), row("", "", 1)] as never);
+    expect(paidBySource(rows)).toEqual([
+      { name: "Facebook", direct: false, paid: 5 },
+      { name: "", direct: true, paid: 1 },
+    ]);
   });
 });
