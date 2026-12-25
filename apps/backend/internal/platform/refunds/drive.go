@@ -134,13 +134,17 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		if err := LockPayment(ctx, tx, *piID); err != nil {
 			return err
 		}
+		// The disputes are read in the same statement: the claim runs once per
+		// provider call and must stay short.
 		var busy bool
+		var hold DisputeHold
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM refunds
 			WHERE  payment_intent_id = $1 AND id <> $2 AND state = 'provider_pending'
 			  AND  provider IS NOT NULL AND provider_refund_id IS NULL
-			  AND  provider_attempted_at > now() - $3::interval)`,
-			*piID, id, intervalText(CallStaleAfter)).Scan(&busy); err != nil {
+			  AND  provider_attempted_at > now() - $3::interval), h.open, h.lost
+			FROM (`+disputeHoldSQL+`) h(open, lost)`,
+			*piID, id, intervalText(CallStaleAfter)).Scan(&busy, &hold.Open, &hold.Lost); err != nil {
 			return err
 		}
 		if busy {
@@ -153,7 +157,7 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		if pay.OtherRefunded, pay.OtherUncertain, err = otherProviderRefunds(ctx, tx, *piID, id); err != nil {
 			return err
 		}
-		if d, derr := e.blockDisputedAtClaim(ctx, tx, id, pay); derr != nil || d != nil {
+		if d, derr := e.blockDisputedAtClaim(ctx, tx, id, pay, hold); derr != nil || d != nil {
 			if d != nil {
 				r, disputed = *d, true
 			}

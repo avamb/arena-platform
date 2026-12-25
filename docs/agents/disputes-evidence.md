@@ -48,7 +48,8 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
   - The job locks the payment, reads the outcome again and compares the sum of
     final losses with the payment amount. Provider rows and hand-entered rows
     are not added up (they may be the same chargeback). A part: nothing is
-    cancelled. A payment that did not buy the order (`PaidByAnother`) or has no
+    cancelled. A payment that did not buy the order (`PaidByAnother`), an
+    old checkout that does not say which of its payments did, or no
     checkout (a shop order, a renewal): nothing either.
   - Tickets go through `CancelTicketInTx` with `refund_mode` `none`: no
     `refunds` row. The order keeps its status, as after any cancellation with

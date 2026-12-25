@@ -99,6 +99,11 @@ var (
 	disputeLostListSQL = `COALESCE((SELECT SUM(d.amount_minor) FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + lostDisputeSQL + `), 0)`
 )
 
+// disputeHoldSQL answers one row (open, lost) for the payment $1.
+var disputeHoldSQL = `SELECT COALESCE(bool_or(` + openDisputeSQL + `), false),
+	COALESCE(SUM(d.amount_minor) FILTER (WHERE ` + lostDisputeSQL + `), 0)::bigint
+	FROM (` + disputesOfPaymentSQL("$1") + `) d`
+
 // DisputeHold is what the disputes of one payment mean for its refunds.
 type DisputeHold struct {
 	// Open: a dispute is in progress and the charge is not refundable.
@@ -115,10 +120,7 @@ type rowQuerier interface {
 // DisputeHoldOf reads the disputes of a payment.
 func DisputeHoldOf(ctx context.Context, q rowQuerier, paymentID uuid.UUID) (DisputeHold, error) {
 	var h DisputeHold
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE(bool_or(`+openDisputeSQL+`), false),
-		COALESCE(SUM(d.amount_minor) FILTER (WHERE `+lostDisputeSQL+`), 0)::bigint
-		FROM (`+disputesOfPaymentSQL("$1")+`) d`, paymentID).Scan(&h.Open, &h.Lost)
+	err := q.QueryRow(ctx, disputeHoldSQL, paymentID).Scan(&h.Open, &h.Lost)
 	return h, err
 }
 
@@ -218,7 +220,8 @@ func CheckTicketDisputesTx(ctx context.Context, tx pgx.Tx, ticketID uuid.UUID, e
 	return CheckDisputesTx(ctx, tx, pay, extra)
 }
 
-// blockDisputedAtClaim is the claim's dispute check: a refund approved before
+// blockDisputedAtClaim is the claim's dispute check (hold was read under the
+// payment's lock; without a dispute nothing more is queried): a refund approved before
 // the dispute opened (or waiting for refund.sweep) must not reach the
 // provider. Under the payment's lock, a waiting refund that the rule refuses
 // is stopped. One never sent is failed with payment_disputed (nothing moved;
@@ -229,7 +232,10 @@ func CheckTicketDisputesTx(ctx context.Context, tx pgx.Tx, ticketID uuid.UUID, e
 // earlier call ended without an answer may already have returned money: it
 // goes to manual_review with an alert and keeps counting against the
 // budget. It returns the stopped row, or nil.
-func (e *Engine) blockDisputedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID, pay Payment) (*Refund, error) {
+func (e *Engine) blockDisputedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID, pay Payment, hold DisputeHold) (*Refund, error) {
+	if !hold.Open && hold.Lost == 0 {
+		return nil, nil
+	}
 	cur, err := getRefund(ctx, tx, id, true)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -239,10 +245,6 @@ func (e *Engine) blockDisputedAtClaim(ctx context.Context, tx pgx.Tx, id uuid.UU
 	}
 	if cur.State != StateProviderPending || cur.ProviderRefundID != nil || cur.Provider == nil {
 		return nil, nil
-	}
-	hold, err := DisputeHoldOf(ctx, tx, cur.PaymentIntentID)
-	if err != nil || (!hold.Open && hold.Lost == 0) {
-		return nil, err
 	}
 	var live int64
 	if err := tx.QueryRow(ctx, liveRefundedSQL, cur.PaymentIntentID).Scan(&live); err != nil {

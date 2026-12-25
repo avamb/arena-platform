@@ -107,7 +107,8 @@ const (
 	LossCancelled = "cancelled"
 	// LossPartial: a part is lost; the tickets stay.
 	LossPartial = "kept_partial_loss"
-	// LossOtherPayment: the payment did not buy the order's tickets.
+	// LossOtherPayment: the payment did not buy the order's tickets, or
+	// another payment may still pay for them.
 	LossOtherPayment = "kept_other_payment"
 	// LossNoOrder: the payment paid for no tickets (a shop order, a renewal).
 	LossNoOrder = "no_ticket_order"
@@ -190,10 +191,18 @@ func (s *Service) applyLossTx(ctx context.Context, tx pgx.Tx, d Dispute) (res Lo
 		WHERE pi.id = $1`, *payID).Scan(&checkoutID, &orderID); err != nil {
 		return res, nil, err
 	}
+	// An old checkout that names none of its several payments: another one may
+	// still pay for the tickets, so a person decides.
+	var payers []uuid.UUID
+	if checkoutID != nil {
+		if payers, err = refunds.PaidCheckoutPaymentsTx(ctx, tx, *checkoutID); err != nil {
+			return res, nil, err
+		}
+	}
 	switch {
 	case checkoutID == nil:
 		res.Decision = LossNoOrder
-	case other:
+	case other || len(payers) > 1:
 		res.Decision = LossOtherPayment
 	case lost < paid:
 		res.Decision = LossPartial

@@ -386,6 +386,19 @@ func TestLostDispute_WhatIsNotAFinalLoss(t *testing.T) {
 			t.Error("the kept tickets are not in the journal")
 		}
 	})
+	t.Run("an_old_checkout_with_two_payments_and_no_name", func(t *testing.T) {
+		e := srv.lost(t)
+		s := e.sold(t, false)
+		e.exec(t, `UPDATE checkout_sessions SET payment_intent_id = NULL WHERE id = $1`, s.cs)
+		e.exec(t, `INSERT INTO payment_intents (checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state)
+			VALUES ($1, $2, 'allpay', $3, $4, 'ILS', 'succeeded')`, s.cs, e.f.orgID, uuid.NewString(), s.paid)
+		d := e.mustEvent(t, s, dpID(), "lost", s.paid)
+		e.mustWork(t)
+		e.want(t, s, "paid", 2)
+		if e.notes(t, d, disputes.LossOtherPayment) != 1 {
+			t.Error("the kept tickets are not in the journal")
+		}
+	})
 	t.Run("a_payment_without_a_ticket_order", func(t *testing.T) {
 		// A shop order or a subscription renewal.
 		e := srv.lost(t)
