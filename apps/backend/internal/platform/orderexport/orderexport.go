@@ -57,17 +57,21 @@ func (o Order) TicketQuantity() int { return len(o.Tickets) }
 
 // Ticket is one issued ticket with its per-ticket money already prorated.
 type Ticket struct {
-	ID             int64 // system_ticket_id
-	SeatID         int64 // system_seat_id, or a disjoint synthetic id for GA
-	OrderID        int64 // Order.ID of the owning order
-	TicketUUID     uuid.UUID
-	Seated         bool // false for general admission (Seat is then zero)
-	Seat           SeatLocation
-	TierName       string
-	Price          int64 // sold unit price, minor units
-	Discount       int64 // prorated share of Order.Discount
-	Charge         int64 // Price - Discount
-	TotalPrice     int64 // == Charge
+	ID         int64 // system_ticket_id
+	SeatID     int64 // system_seat_id, or a disjoint synthetic id for GA
+	OrderID    int64 // Order.ID of the owning order
+	TicketUUID uuid.UUID
+	Seated     bool // false for general admission (Seat is then zero)
+	Seat       SeatLocation
+	TierName   string
+	Price      int64 // sold unit price, minor units
+	Discount   int64 // prorated share of Order.Discount
+	Charge     int64 // Price - Discount
+	TotalPrice int64 // == Charge
+	// ServiceCharge is the ticket's own share of the service charge when the
+	// order's items decide it (a code limited to some categories), else nil:
+	// the adapter spreads the order's charge by price.
+	ServiceCharge  *int64
 	DiscountReason string
 	Barcode        string
 	// PlatformStatus is the platform ticket status ("active", "cancelled",
@@ -87,6 +91,9 @@ type Ticket struct {
 	Admits          bool
 	AdmitsChangedAt *time.Time
 	Event           Event
+	// itemDiscount is the ticket's own order line discount, set only for an
+	// order whose code is limited to some categories (finalizeMoney).
+	itemDiscount *int64
 }
 
 // RefundOrCancelDate is when the ticket stopped being valid: the refund date

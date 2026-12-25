@@ -55,6 +55,7 @@ func TestCreateOrderFromCheckout_NoAttribution(t *testing.T) {
 type updateFake struct {
 	*fakeStore
 	setCalls []json.RawMessage
+	stored   []gen.OrderItemRow
 }
 
 func (u *updateFake) UpdateOrderCheckout(
@@ -76,6 +77,10 @@ func (u *updateFake) UpdateOrderCheckout(
 	o.ChargePercentBP, o.PromoCodeID, o.ExpiresAt = chargePercentBP, promoCodeID, expiresAt
 	u.orders[id] = o
 	return o, nil
+}
+
+func (u *updateFake) ListOrderItemsByOrder(_ context.Context, _ uuid.UUID) ([]gen.OrderItemRow, error) {
+	return u.stored, nil
 }
 
 func (u *updateFake) DeleteOrderItemsByOrder(_ context.Context, _ uuid.UUID) error { return nil }

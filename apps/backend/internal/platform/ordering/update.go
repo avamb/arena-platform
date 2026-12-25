@@ -43,6 +43,7 @@ type UpdateStore interface {
 		buyerName, buyerEmail, buyerPhone *string,
 		expiresAt *time.Time,
 	) (gen.OrderRow, error)
+	ListOrderItemsByOrder(ctx context.Context, orderID uuid.UUID) ([]gen.OrderItemRow, error)
 	DeleteOrderItemsByOrder(ctx context.Context, orderID uuid.UUID) error
 	SetOrderAttribution(
 		ctx context.Context,
@@ -66,6 +67,11 @@ type UpdateStore interface {
 type UpdateInput struct {
 	OrderID uuid.UUID
 	OrgID   uuid.UUID
+	// Repriced: the caller has just calculated the discount again (a cart
+	// sent again, a hold restored by the buyer), so the lines are split by
+	// the code as it is now. Otherwise the same units with the same money
+	// keep the split already stored on the order.
+	Repriced bool
 	CreateInput
 }
 
@@ -110,13 +116,27 @@ func UpdateOrderFromCheckout(ctx context.Context, q UpdateStore, in UpdateInput)
 		}
 	}
 
+	money, keep := itemMoney{}, false
+	if !in.Repriced {
+		stored, lerr := q.ListOrderItemsByOrder(ctx, order.ID)
+		if lerr != nil {
+			return CreateResult{}, fmt.Errorf("ordering: list order items: %w", lerr)
+		}
+		money, keep = keepItemMoney(stored, units, discount, charge)
+	}
+	if !keep {
+		if money, err = splitItems(ctx, q, cs, units, discount, charge); err != nil {
+			return CreateResult{}, err
+		}
+	}
+
 	// Old lines go before new ones: order_items has a (order_id, ordinal)
 	// uniqueness expectation, and a shrunk cart would otherwise leave stale
 	// high-ordinal units behind.
 	if err := q.DeleteOrderItemsByOrder(ctx, order.ID); err != nil {
 		return CreateResult{}, fmt.Errorf("ordering: clear order items: %w", err)
 	}
-	items, err := writeOrderItems(ctx, q, order.ID, units, discount, charge)
+	items, err := writeOrderItems(ctx, q, order.ID, units, money)
 	if err != nil {
 		return CreateResult{}, err
 	}

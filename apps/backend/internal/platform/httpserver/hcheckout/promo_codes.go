@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -224,6 +225,22 @@ func ValidatePromoForLines(pc gen.PromoCodeRow, lines []TierLine, now time.Time)
 		return 0, "promo.invalid_order_amount"
 	}
 	return computeDiscount(pc.DiscountType, pc.DiscountValue, eligibleSubtotal), ""
+}
+
+// PromoAppliesToLine reports whether a line is one the code's discount is
+// calculated on: the restrictions ValidatePromoForLines filters by. A discount
+// is spread over these lines only.
+func PromoAppliesToLine(pc gen.PromoCodeRow, l TierLine) bool {
+	in := func(allowed []string, key string) bool {
+		return key != "" && slices.Contains(allowed, key)
+	}
+	if len(pc.AppliesToSessionIDs) > 0 && !in(pc.AppliesToSessionIDs, l.SessionID) {
+		return false
+	}
+	if pc.DiscountType == "fixed_amount" && pc.Currency != nil && *pc.Currency != "" && l.Currency != *pc.Currency {
+		return false
+	}
+	return len(pc.AppliesToTierIDs) == 0 || in(pc.AppliesToTierIDs, l.TierID)
 }
 
 // linesWhere keeps the lines whose key is in allowed. A line with an empty

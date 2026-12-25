@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/promoattempts"
 
 	"github.com/google/uuid"
@@ -571,7 +572,7 @@ func (h *Handler) checkKDPQuote(ctx context.Context, w http.ResponseWriter, req 
 	}
 	disc := cartDiscount{perLine: make([]int64, len(snap.lines))}
 	if v.errCode == "" && v.discount > 0 {
-		disc = prorateDiscount(snap, v.discount)
+		disc = discountFor(snap, v)
 	}
 
 	// Fold the per-unit proration back onto the request's lines.
@@ -628,9 +629,8 @@ type cartDiscount struct {
 // a non-zero discount wins — checkout_sessions.promo_code_id is singular, so
 // only one code can survive into the order (BEHAVIOR_DIFFERENCES.md).
 //
-// The total is prorated across the cart rows in proportion to their price,
-// with the rounding remainder placed on the LAST row, so the per-row discounts
-// always sum back to the total the money block reports.
+// The total is spread by discountFor over the rows the code applies to; the
+// per-row discounts always sum back to the total the money block reports.
 func (h *Handler) sessionCartDiscount(ctx context.Context, pc promoCtx) cartDiscount {
 	empty := cartDiscount{perLine: make([]int64, len(pc.snap.lines))}
 	if h.promoQ == nil || len(pc.cc.gw.PromoCodes) == 0 || len(pc.snap.lines) == 0 || pc.snap.sum <= 0 {
@@ -652,9 +652,36 @@ func (h *Handler) sessionCartDiscount(ctx context.Context, pc promoCtx) cartDisc
 		if v.errCode != "" || v.discount <= 0 {
 			continue
 		}
-		return prorateDiscount(pc.snap, v.discount)
+		return discountFor(pc.snap, v)
 	}
 	return empty
+}
+
+// discountFor spreads an accepted code's discount over the cart rows it was
+// calculated on. A code limited to some categories or dates leaves the other
+// rows at 0 and follows the split CREATE_ORDER_EXT writes to the order's
+// items (ordering.SplitMoney); a code for the whole cart keeps the proportional
+// split of prorateDiscount.
+func discountFor(snap cartSnapshot, v promoVerdict) cartDiscount {
+	eligible, limited := make([]bool, len(snap.lines)), false
+	var sum int64
+	for i, l := range promoTierLines(snap) {
+		eligible[i] = hcheckout.PromoAppliesToLine(v.row, l)
+		if eligible[i] {
+			sum += l.Amount
+		} else {
+			limited = true
+		}
+	}
+	if !limited || v.discount <= 0 || v.discount > sum {
+		return prorateDiscount(snap, v.discount)
+	}
+	prices := make([]int64, len(snap.lines))
+	for i, l := range snap.lines {
+		prices[i] = l.price
+	}
+	perLine, _ := ordering.SplitMoney(prices, eligible, v.discount, 0)
+	return cartDiscount{total: v.discount, perLine: perLine}
 }
 
 // prorateDiscount spreads total across the snapshot's lines proportionally to

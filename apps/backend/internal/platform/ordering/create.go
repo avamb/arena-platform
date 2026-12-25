@@ -103,8 +103,8 @@ type unit struct {
 // subtotal and discount verbatim, and charge as platform_fee + provider_fee +
 // tax so that the schema-level CHECK (total = subtotal - discount + charge)
 // holds against the same total ComputePricingLines already produced. Per-item
-// discount and charge are that order-level pair spread across units by
-// unit-price weight (see prorate), so the item sums are exactly the order
+// discount and charge are that order-level pair spread across units (see
+// SplitMoney: a code limited to some categories discounts only them), so the item sums are exactly the order
 // sums — no cent evaporates into rounding.
 //
 // q must already be bound to the caller's transaction.
@@ -149,7 +149,11 @@ func CreateOrderFromCheckout(ctx context.Context, q CreateStore, in CreateInput)
 		return CreateResult{}, fmt.Errorf("ordering: insert order: %w", err)
 	}
 
-	items, err := writeOrderItems(ctx, q, order.ID, units, discount, charge)
+	money, err := splitItems(ctx, q, cs, units, discount, charge)
+	if err != nil {
+		return CreateResult{}, err
+	}
+	items, err := writeOrderItems(ctx, q, order.ID, units, money)
 	if err != nil {
 		return CreateResult{}, err
 	}
@@ -209,23 +213,16 @@ func loadPricedAggregate(ctx context.Context, q CreateStore, in CreateInput) (ge
 	return cs, res, units, nil
 }
 
-// writeOrderItems materialises one order_items row per unit, spreading the
-// order-level discount and charge across them by unit-price weight so the item
-// sums reconcile with the order sums to the cent.
+// writeOrderItems materialises one order_items row per unit with its share of
+// the order-level discount and charge (SplitMoney), so the item sums reconcile
+// with the order sums to the cent.
 func writeOrderItems(
 	ctx context.Context,
 	q CreateStore,
 	orderID uuid.UUID,
 	units []unit,
-	discount, charge int64,
+	money itemMoney,
 ) ([]gen.OrderItemRow, error) {
-	prices := make([]int64, len(units))
-	for i, u := range units {
-		prices[i] = u.unitPrice
-	}
-	discShares := prorate(discount, prices)
-	chargeShares := prorate(charge, prices)
-
 	items := make([]gen.OrderItemRow, 0, len(units))
 	var ordinal int32 // 1-based and dense per order; int32 all the way to
 	// avoid an int→int32 narrowing conversion
@@ -240,9 +237,9 @@ func writeOrderItems(
 			u.sessionSeatID,
 			nil, // ticket_id is backfilled by IssueTicketsForCheckout
 			u.unitPrice,
-			discShares[i],
-			chargeShares[i],
-			u.unitPrice-discShares[i]+chargeShares[i],
+			money.discounts[i],
+			money.charges[i],
+			u.unitPrice-money.discounts[i]+money.charges[i],
 		)
 		if err != nil {
 			return nil, fmt.Errorf("ordering: insert order item %d: %w", i+1, err)
