@@ -23,7 +23,6 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	catalogdomain "github.com/abhteam/arena_new/apps/backend/internal/domain/catalog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/citymatch"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/compatids"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/egress"
@@ -104,6 +103,9 @@ type importResult struct {
 	// uses it, after tx.Commit succeeds, to decide whether to fire the
 	// catalog-change outbox notification exactly once per real transition.
 	PublishedNow bool
+	// Scheduled are the draft sessions this import put on sale beside the
+	// status the addressed session was written with (applyStatuses).
+	Scheduled []uuid.UUID
 	// Publication is the first channel binding the import performed (feature
 	// #536), nil when there was none; Publications lists every one of them
 	// (an API key's own channel, then the request's channelIds).
@@ -129,7 +131,7 @@ func (h *Handler) executeImport(ctx context.Context, q *gen.Queries, tx pgx.Tx, 
 	if err != nil {
 		return importResult{}, err
 	}
-	tierIDs, orderedTiers, cats, err := h.upsertTiers(ctx, q, tx, plan, sessionID)
+	tierIDs, orderedTiers, cats, err := h.upsertTiers(ctx, q, tx, plan, sessionID, warnings)
 	if err != nil {
 		return importResult{}, err
 	}
@@ -170,12 +172,9 @@ func (h *Handler) executeImport(ctx context.Context, q *gen.Queries, tx pgx.Tx, 
 			plan.Request.ActionEvent.ChargePercent))
 	}
 
-	var publishedNow bool
-	if plan.Request.Publish {
-		publishedNow, err = h.applyPublish(ctx, q, plan, eventID, sessionID, warnings)
-		if err != nil {
-			return importResult{}, err
-		}
+	statuses, err := h.applyStatuses(ctx, q, tx, plan, eventID, sessionID, created, warnings)
+	if err != nil {
+		return importResult{}, err
 	}
 
 	// Still inside the transaction: the site's own key publishes the event into
@@ -206,7 +205,8 @@ func (h *Handler) executeImport(ctx context.Context, q *gen.Queries, tx pgx.Tx, 
 		Created:      created,
 		Seating:      seatingOut,
 		CompatIDs:    compat,
-		PublishedNow: publishedNow,
+		PublishedNow: statuses.EventPublished,
+		Scheduled:    statuses.Scheduled,
 		Publication:  firstPublication(publications),
 		Publications: publications,
 	}, nil
@@ -697,10 +697,11 @@ func (h *Handler) syncInventoryLedger(ctx context.Context, q *gen.Queries, event
 //
 // The second return value is the same tier ids in categoryList ORDER, which is
 // what compat_ids.category_price_ids is built from (event-bundle spec §4).
-func (h *Handler) upsertTiers(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, sessionID uuid.UUID) (map[string]uuid.UUID, []uuid.UUID, []importedCategory, error) {
+func (h *Handler) upsertTiers(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, sessionID uuid.UUID, warnings *warningSink) (map[string]uuid.UUID, []uuid.UUID, []importedCategory, error) {
 	out := make(map[string]uuid.UUID, len(plan.Request.CategoryList))
 	ordered := make([]uuid.UUID, 0, len(plan.Request.CategoryList))
 	cats := make([]importedCategory, 0, len(plan.Request.CategoryList))
+	entryOf := map[uuid.UUID]int{} // tier -> the entry that took it last
 
 	for i, c := range plan.Request.CategoryList {
 		name := trimSpace(c.CategoryPriceName)
@@ -735,6 +736,7 @@ func (h *Handler) upsertTiers(ctx context.Context, q *gen.Queries, tx pgx.Tx, pl
 			if regErr := registerExternal(ctx, tx, compatids.KindCategoryPrice, row.ID, c.CategoryPriceID); regErr != nil {
 				return nil, nil, nil, regErr
 			}
+			entryOf[row.ID] = i
 			out[externalIDString(c.CategoryPriceID)] = row.ID
 			ordered = append(ordered, row.ID)
 			cats = append(cats, importedCategory{TierID: row.ID, Availability: c.Availability, Created: true})
@@ -758,68 +760,15 @@ func (h *Handler) upsertTiers(ctx context.Context, q *gen.Queries, tx pgx.Tx, pl
 		if updErr != nil {
 			return nil, nil, nil, fmt.Errorf("update ticket tier: %w", updErr)
 		}
+		if j, again := entryOf[tierID]; again {
+			warnings.add(WarnCategoryRepeated, repeatedCategory(i, j))
+		}
+		entryOf[tierID] = i
 		out[externalIDString(c.CategoryPriceID)] = updated.ID
 		ordered = append(ordered, updated.ID)
 		cats = append(cats, importedCategory{TierID: updated.ID, Availability: c.Availability})
 	}
 	return out, ordered, cats, nil
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Step 8 — publish
-// ─────────────────────────────────────────────────────────────────────────────
-
-// applyPublish moves the event to 'published' when the standard publish gate
-// (AB-42: at least one session, every session priced) allows it. A refusal is
-// a warning, never a failure — the catalog rows imported successfully and the
-// operator can publish manually after fixing the cause.
-//
-// The returned bool reports whether this call actually performed the
-// 'published' transition (as opposed to it being a no-op because the event
-// was already published, or skipped with a warning): the caller uses it to
-// decide whether to fire the catalog-change outbox notification AFTER the
-// enclosing transaction commits — see handleImport in bil24_session.go for
-// why that firing must not happen from inside applyPublish itself.
-func (h *Handler) applyPublish(ctx context.Context, q *gen.Queries, plan importPlan, eventID, sessionID uuid.UUID, warnings *warningSink) (bool, error) {
-	event, err := q.GetEventRaw(ctx, eventID)
-	if err != nil {
-		return false, fmt.Errorf("read event before publish: %w", err)
-	}
-	if event.Status == "published" {
-		return false, nil
-	}
-	if !catalogdomain.IsValidEventTransition(event.Status, "published") {
-		warnings.add(WarnPublishSkipped,
-			"publish requested but the event cannot move from "+event.Status+" to published")
-		return false, nil
-	}
-
-	sessions, err := q.ListSessionsByEvent(ctx, eventID)
-	if err != nil {
-		return false, fmt.Errorf("list sessions before publish: %w", err)
-	}
-	for _, s := range sessions {
-		tiers, tErr := q.ListTicketTiersBySession(ctx, s.ID)
-		if tErr != nil {
-			return false, fmt.Errorf("list tiers before publish: %w", tErr)
-		}
-		if len(tiers) == 0 {
-			warnings.add(WarnPublishSkipped,
-				"publish requested but session "+s.ID.String()+" has no ticket tier")
-			return false, nil
-		}
-	}
-
-	// A dry run stops at the gate: it reports the gate's warnings, never the
-	// transition itself.
-	if plan.Mode.DryRun {
-		return false, nil
-	}
-	if _, err := q.UpdateEventStatus(ctx, eventID, plan.OrgID, "published"); err != nil {
-		return false, fmt.Errorf("publish event: %w", err)
-	}
-	_ = sessionID // the session status was already set by resolveSession
-	return true, nil
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -36,7 +36,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -131,9 +130,12 @@ func (s *issueSink) list() []ImportIssue {
 
 // dryFacts is what the dry run learned about the bundle's target.
 type dryFacts struct {
-	eventID    *uuid.UUID
-	sessionID  *uuid.UUID
-	newEvent   bool
+	eventID   *uuid.UUID
+	sessionID *uuid.UUID
+	newEvent  bool
+	// onSale is an existing event that is published: a session created in it
+	// goes on sale with it (applyStatuses).
+	onSale     bool
 	newSession bool
 	slug       string
 	loc        *time.Location
@@ -276,6 +278,12 @@ func (h *Handler) checkArenaReferences(ctx context.Context, q *gen.Queries, tx p
 		}
 	case eventID != uuid.Nil:
 		f.eventID = &eventID
+		ev, err := q.GetEventRaw(ctx, eventID)
+		if err != nil {
+			issues.add(fmt.Errorf("read event: %w", err))
+			return f
+		}
+		f.onSale = ev.Status == "published"
 	case matched:
 		f.newEvent = true
 	}
@@ -357,8 +365,14 @@ func (h *Handler) checkArenaReferences(ctx context.Context, q *gen.Queries, tx p
 				return f
 			}
 		}
-		for i, c := range req.CategoryList {
-			if _, err := arenaTierRef(ctx, tx, i, c, existing); err != nil && issues.add(err) {
+		tiers, err := newTierMatch(ctx, tx, req.CategoryList, existing)
+		if err != nil {
+			issues.add(err)
+			return f
+		}
+		for i := range req.CategoryList {
+			// The executor adds the warnings; this pass finds the refusals.
+			if _, err := tiers.next(ctx, tx, i, newWarningSink()); err != nil && issues.add(err) {
 				return f
 			}
 		}
@@ -395,6 +409,12 @@ func (h *Handler) checkBil24References(ctx context.Context, q *gen.Queries, tx p
 		}
 	case eventID != uuid.Nil:
 		f.eventID = &eventID
+		ev, err := q.GetEventRaw(ctx, eventID)
+		if err != nil {
+			issues.add(fmt.Errorf("read event: %w", err))
+			return f
+		}
+		f.onSale = ev.Status == "published"
 	default:
 		f.newEvent = true
 	}
@@ -461,11 +481,12 @@ func dryDefaults(prep preparedImport, f dryFacts) []ImportDefault {
 	if f.loc != nil && trimSpace(req.Venue.Timezone) == "" {
 		out = append(out, ImportDefault{Name: "venue_timezone", Field: "/venue/timezone", Value: f.loc.String()})
 	}
+	names := arenaCategoryNames(req.CategoryList)
 	for i, c := range req.CategoryList {
 		if trimSpace(c.CategoryPriceName) != "" {
 			continue
 		}
-		name := "Category " + strconv.Itoa(i+1)
+		name := names[i]
 		if prep.plan.Source != bil24compat.SourceArena {
 			name = "Category " + externalIDString(c.CategoryPriceID)
 		}
@@ -477,7 +498,7 @@ func dryDefaults(prep preparedImport, f dryFacts) []ImportDefault {
 	}
 	if f.newSession {
 		status := "draft"
-		if req.Publish {
+		if req.Publish || f.onSale {
 			status = "scheduled"
 		}
 		out = append(out, ImportDefault{Name: "session_status", Field: "/publish", Value: status})

@@ -662,6 +662,12 @@ other = "Por ejemplo “Anticipada” → “Normal” → “Última hora”. S
 ["bot.wz.ask_t_cat_name"]
 other = "¿Nombre de la categoría {{.N}}? Por ejemplo “VIP” o “Anticipada”."
 
+["bot.wz.err_cat_same_name"]
+other = "Hay dos categorías con el mismo nombre. Pon a cada una su propio nombre."
+
+["bot.wz.warn_session_left_draft"]
+other = "El evento está publicado, pero esta fecha sigue en borrador y no se vende."
+
 ["bot.wz.err_cat_dup"]
 other = "La categoría “{{.Name}}” está repetida."
 

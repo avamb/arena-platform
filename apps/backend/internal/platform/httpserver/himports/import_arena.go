@@ -260,12 +260,9 @@ func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx
 			return importResult{}, err
 		}
 	}
-	var publishedNow bool
-	if plan.Request.Publish {
-		publishedNow, err = h.applyPublish(ctx, q, plan, eventID, sessionID, warnings)
-		if err != nil {
-			return importResult{}, err
-		}
+	statuses, err := h.applyStatuses(ctx, q, tx, plan, eventID, sessionID, created, warnings)
+	if err != nil {
+		return importResult{}, err
 	}
 
 	// Same channel binding as the bil24 path — an arena-native bundle posted by
@@ -299,7 +296,8 @@ func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx
 		Created:      created,
 		Seating:      seatingOut,
 		CompatIDs:    compat,
-		PublishedNow: publishedNow,
+		PublishedNow: statuses.EventPublished,
+		Scheduled:    statuses.Scheduled,
 		Publication:  firstPublication(publications),
 		Publications: publications,
 	}, nil
@@ -805,7 +803,7 @@ func (h *Handler) upsertArenaSession(
 // ─────────────────────────────────────────────────────────────────────────────
 
 // upsertArenaTiers maps each categoryList entry onto a tier of THIS session,
-// in this order: by categoryPriceId, then by normalised name, then create.
+// in this order: by id, then by normalised name, then create (tierMatch).
 // Tiers of the session the bundle did not mention are left untouched — a
 // bundle can add and edit, never delete — and reported as a warning.
 //
@@ -828,12 +826,9 @@ func (h *Handler) upsertArenaTiers(
 	if err != nil {
 		return nil, nil, fmt.Errorf("list ticket tiers: %w", err)
 	}
-	byName := make(map[string]gen.TicketTierRow, len(existing))
-	for _, t := range existing {
-		key := normalizeTierName(t.Name)
-		if _, dup := byName[key]; !dup {
-			byName[key] = t
-		}
+	match, err := newTierMatch(ctx, tx, plan.Request.CategoryList, existing)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	ordered := make([]uuid.UUID, 0, len(plan.Request.CategoryList))
@@ -841,10 +836,7 @@ func (h *Handler) upsertArenaTiers(
 	touched := make(map[uuid.UUID]struct{}, len(plan.Request.CategoryList))
 
 	for i, c := range plan.Request.CategoryList {
-		name := trimSpace(c.CategoryPriceName)
-		if name == "" {
-			name = "Category " + strconv.Itoa(i+1)
-		}
+		name := match.names[i]
 		price := c.PriceMinorUnits()
 		if err := checkCategoryPrice(i, price); err != nil {
 			return nil, nil, err
@@ -873,14 +865,9 @@ func (h *Handler) upsertArenaTiers(
 			return nil, nil, winErr
 		}
 
-		target, refErr := arenaTierRef(ctx, tx, i, c, existing)
+		target, refErr := match.next(ctx, tx, i, warnings)
 		if refErr != nil {
 			return nil, nil, refErr
-		}
-		if trimSpace(c.ArenaTierID) == "" && c.CategoryPriceID <= 0 {
-			if match, ok := byName[normalizeTierName(name)]; ok {
-				target = match.ID
-			}
 		}
 
 		if target == uuid.Nil {
@@ -895,7 +882,6 @@ func (h *Handler) upsertArenaTiers(
 			ordered = append(ordered, row.ID)
 			cats = append(cats, importedCategory{TierID: row.ID, Availability: c.Availability, Created: true})
 			touched[row.ID] = struct{}{}
-			byName[normalizeTierName(name)] = row
 			continue
 		}
 

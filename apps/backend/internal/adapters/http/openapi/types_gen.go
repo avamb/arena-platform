@@ -11569,7 +11569,15 @@ type ImportBil24SessionCategory struct {
 	// to a different session; event-bundle spec §3.1, §3.2 step 5).
 	CategoryPriceId int64 `json:"categoryPriceId"`
 
-	// CategoryPriceName Tier display name.
+	// CategoryPriceName Tier display name. For source=arena an entry without arenaTierId
+	// and categoryPriceId may not repeat the name of another entry
+	// (case and outer spaces do not count): 422
+	// import.duplicate_category on the second one. Entries with
+	// different planCategoryIndex values are the exception. Two entries
+	// with one id stay one category, with the values of the last entry,
+	// and the answer carries the warning import.category_repeated. An
+	// entry without a name gets "Category" and a number that no other
+	// entry has.
 	CategoryPriceName *string `json:"categoryPriceName,omitempty"`
 
 	// Color Arena extension, source=arena only: the category's colour on the
@@ -11706,8 +11714,15 @@ type ImportBil24SessionRequest struct {
 	ChannelIds *[]openapi_types.UUID `json:"channelIds,omitempty"`
 
 	// Publish When true, the imported event and session are pushed through the
-	// standard publish gate. A gate rejection is reported as a warning and
-	// never fails the import.
+	// standard publish gate: every session of the event needs a price or
+	// a partner box office that sells it. The other draft sessions of
+	// the event then go on sale with it. A gate rejection is reported as
+	// a warning (import.publish_skipped) and never fails the import.
+	// When false or absent, the import asks for no publication: a new
+	// event and its sessions stay drafts. A session created in an event
+	// that is already published goes on sale with it (`scheduled`); a
+	// session that is a draft there stays a draft, and the answer
+	// carries the warning import.session_left_draft.
 	Publish *bool `json:"publish,omitempty"`
 
 	// SeatList Seats of the hall plan. Accepted but not materialised by this
@@ -12036,8 +12051,15 @@ type ImportEventBundleRequest struct {
 	ExternalRef *string `json:"externalRef,omitempty"`
 
 	// Publish When true, the imported event and session are pushed through the
-	// standard publish gate. A gate rejection is reported as a warning and
-	// never fails the import.
+	// standard publish gate: every session of the event needs a price or
+	// a partner box office that sells it. The other draft sessions of
+	// the event then go on sale with it. A gate rejection is reported as
+	// a warning (import.publish_skipped) and never fails the import.
+	// When false or absent, the import asks for no publication: a new
+	// event and its sessions stay drafts. A session created in an event
+	// that is already published goes on sale with it (`scheduled`); a
+	// session that is a draft there stays a draft, and the answer
+	// carries the warning import.session_left_draft.
 	Publish *bool `json:"publish,omitempty"`
 
 	// SeatList Seats of the hall plan. Accepted but not materialised by this

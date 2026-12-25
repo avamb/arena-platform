@@ -425,6 +425,9 @@ func (w *Wizard) saveReason(loc string, err error) string {
 		// reason, never the English message of the API.
 		return w.texts.T(loc, descriptionRefusalKey(ae.Reason), nil)
 	}
+	if errors.As(err, &ae) && ae.Code == "import.duplicate_category" {
+		return w.texts.T(loc, "bot.wz.err_cat_same_name", nil)
+	}
 	if errors.As(err, &ae) && ae.Message != "" {
 		return Esc(ae.Message)
 	}
@@ -443,6 +446,8 @@ func (w *Wizard) warningText(loc, code string) string {
 		return w.texts.T(loc, "bot.wz.warn_venue_timezone_kept", nil)
 	case "category_sold_out":
 		return w.texts.T(loc, "bot.wz.warn_category_sold_out", nil)
+	case "session_left_draft":
+		return w.texts.T(loc, "bot.wz.warn_session_left_draft", nil)
 	case "publish_skipped":
 		return w.texts.T(loc, "bot.wz.warn_publish_skipped", nil)
 	case "poster_skipped":

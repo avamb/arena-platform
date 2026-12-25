@@ -836,6 +836,12 @@ other = "For example “Early” → “Regular” → “Last minute”. One ca
 ["bot.wz.ask_t_cat_name"]
 other = "Name of category {{.N}}? For example “VIP” or “Early”."
 
+["bot.wz.err_cat_same_name"]
+other = "Two categories have the same name. Give each category its own name."
+
+["bot.wz.warn_session_left_draft"]
+other = "The event is published, but this date is a draft and is not on sale."
+
 ["bot.wz.err_cat_dup"]
 other = "You gave the category “{{.Name}}” two times."
 
