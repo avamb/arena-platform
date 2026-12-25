@@ -209,6 +209,26 @@ func TestAuthVerify114_NilPoolReturns503(t *testing.T) {
 	}
 }
 
+// POST /v1/auth/verify follows the password rules of the reset confirm.
+func TestAuthVerifyConfirm_ValidatesTheBody(t *testing.T) {
+	s := minServerForAuth(t)
+	for body, want := range map[string]string{
+		``:                                       "http.empty_body",
+		`{`:                                      "http.invalid_json",
+		`{"new_password":"abc"}`:                 "validation.token_required",
+		`{"token":"t"}`:                          "validation.password_required",
+		`{"token":"t","new_password":"1234567"}`: "validation.password_too_short",
+		`{"token":"t","new_password":"` + strings.Repeat("a", 73) + `"}`: "validation.password_too_long",
+		`{"token":"t","new_password":"long-enough-1"}`:                   "dependency.database_unavailable",
+	} {
+		w := httptest.NewRecorder()
+		s.handleAuthVerifyEmailConfirm(w, httptest.NewRequest(http.MethodPost, "/v1/auth/verify", strings.NewReader(body)))
+		if got := errorCode(t, bodyJSON(t, w)); got != want {
+			t.Errorf("body %q: error.code = %q, want %q", body, got, want)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Route registration tests
 // ---------------------------------------------------------------------------
@@ -262,7 +282,7 @@ func TestAuthVerify114_ResponseHasRequiredFields(t *testing.T) {
 		"user_id":           "00000000-0000-7000-8000-000000000001",
 		"email":             "user@example.com",
 		"email_verified_at": time.Now().UTC().Format(time.RFC3339Nano),
-		"message":           "Email address verified successfully.",
+		"message":           "Email address verified and password saved. Please log in with your new password.",
 	}
 	b, _ := json.Marshal(payload)
 	var dec map[string]any

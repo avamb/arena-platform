@@ -2972,6 +2972,35 @@ components:
           type: integer
           description: Number of rows returned (post-filter).
 
+    AuthVerifyCheckResponse:
+      type: object
+      required: [password_required, expires_at]
+      properties:
+        password_required:
+          type: boolean
+          description: Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+          example: true
+        expires_at:
+          type: string
+          format: date-time
+          description: ISO 8601 / RFC 3339 time until which the token works
+          example: "2024-01-02T12:00:00Z"
+
+    AuthVerifyConfirmBody:
+      type: object
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+          description: One-time verification token received in the registration e-mail
+          example: "a3f8c2d1e0b9..."
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+          example: "NewSecr3tP@ss"
+
     AuthVerifyResponse:
       type: object
       required: [user_id, email, email_verified_at, message]
@@ -2994,7 +3023,7 @@ components:
         message:
           type: string
           description: Human-readable confirmation message
-          example: "Email address verified successfully."
+          example: "Email address verified and password saved. Please log in with your new password."
 
     # Organization schemas — feature #119
     MembershipItem:
@@ -14586,13 +14615,28 @@ components:
           description: Tickets issued for any session of the event, whatever their status.
         can_delete:
           type: boolean
-          description: False when the event has paid orders or tickets; such an event can only be archived.
+          description: False when `blocked` is not empty.
         can_archive:
           type: boolean
           description: Whether the lifecycle allows moving the event to archived from its current status.
         blocked:
           type: string
-          description: Empty when the event may be deleted, otherwise why not (has_paid_orders).
+          description: |
+            Empty when the event may be deleted, otherwise why not:
+            has_paid_orders (sales, archive the event) or has_open_orders
+            (no sales, but buyers hold places or are paying now, try again
+            later). has_paid_orders comes first when both apply.
+        live_holds:
+          type: integer
+          description: Holds of places that have not expired, on any session of the event.
+        open_orders:
+          type: integer
+          description: Orders that wait for a payment (pending_payment) or for a decision (manual_review).
+        open_payments:
+          type: integer
+          description: |
+            Payments that may still succeed: processing, authorized or in
+            manual review, and started ones while their payment page is open.
 
     # ───────────────────────────────────────────────────────────────────────
     # Event Artists — AB-45 (feature #437)
@@ -17239,10 +17283,12 @@ components:
                 type: integer
                 format: int64
                 minimum: 0
-                description: New base price in minor units.
+                description: New base price in minor units; 0 is refused for a fixed-price category.
               windows:
-                type: array
-                description: Optional schedule to install for the category (replaces any existing schedule).
+                type: [array, "null"]
+                description: |
+                  Absent or null keeps the category's planned price steps, an
+                  empty list clears them, a list replaces them.
                 items:
                   $ref: "#/components/schemas/TierPriceWindowInput"
 
@@ -17264,7 +17310,7 @@ components:
                 description: The session the row describes.
               applied:
                 type: array
-                description: Tier names updated in this session.
+                description: Tier names updated in this session; empty when error is set.
                 items:
                   type: string
               missing_tiers:
@@ -30665,7 +30711,7 @@ components:
           description: "Contact e-mail."
         email_confirmed:
           type: boolean
-          description: "True once the confirmation link was opened."
+          description: "True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count."
         current_step:
           type: string
           description: "The first step with a gap, or `review`."
@@ -31247,7 +31293,7 @@ components:
     OnboardingBotNotice:
       type: object
       description: "A decision the bot has to tell an applicant about."
-      required: [application_id, telegram_user_id, status, locale, org_name, message]
+      required: [application_id, telegram_user_id, status, locale, org_name, message, by_email]
       properties:
         application_id:
           type: string
@@ -31269,6 +31315,9 @@ components:
         message:
           type: string
           description: "For info_requested: the operator's question."
+        by_email:
+          type: boolean
+          description: "True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty."
 
     OnboardingBotNoticesResponse:
       type: object
@@ -38664,7 +38713,9 @@ paths:
       summary: Authenticate with email and password
       description: |
         Validates the supplied email and password, enforces a per-IP+email
-        sliding-window rate limit (5 attempts / 15 min), and on success returns
+        sliding-window rate limit (5 attempts / 15 min) and a limit of failed
+        attempts per client address (60 / 15 min, successful sign-ins are not
+        counted, IPv6 clients are grouped by /64), and on success returns
         a short-lived JWT access token (15 min) and a long-lived refresh token
         (30 days). Both tokens are in the response body; the refresh token must
         be stored securely by the client. No authentication header required.
@@ -38705,7 +38756,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
-          description: Rate limit exceeded — too many login attempts for this IP+email (`auth.rate_limited`, with `Retry-After` in seconds).
+          description: Rate limit exceeded — too many login attempts for this IP+email, or too many failed attempts from this client address (`auth.rate_limited`, with `Retry-After` in seconds).
           content:
             application/json:
               schema:
@@ -40007,12 +40058,13 @@ paths:
   /v1/auth/verify:
     get:
       operationId: getV1AuthVerify
-      summary: Verify email address via one-time token
+      summary: Check an email verification token
       description: |
-        Marks the user's email as verified when a valid, unexpired one-time
-        token is supplied in the ?token= query parameter. The token is
-        generated at registration time and emailed to the user. Each token
-        may only be used once.
+        Tells whether the one-time token of the registration e-mail can still
+        be used. It changes nothing, however often it is called: the address
+        is confirmed by `POST /v1/auth/verify`, together with a password the
+        person chooses. Requests are limited per client address (one limit
+        with the POST). No Authorization header required.
       tags: [v1, auth]
       parameters:
         - name: token
@@ -40023,11 +40075,11 @@ paths:
             type: string
       responses:
         "200":
-          description: Email verified successfully
+          description: The token can be used
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthVerifyResponse"
+                $ref: "#/components/schemas/AuthVerifyCheckResponse"
         "400":
           description: Token parameter missing or malformed
           content:
@@ -40035,7 +40087,69 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
-          description: Token not found or already used
+          description: Token not found (`auth.token_not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Token already used (`auth.token_already_used`) or expired (`auth.token_expired`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database pool not available
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: postV1AuthVerify
+      summary: Confirm an email address and choose a password
+      description: |
+        Confirms the address of a registered account together with a new
+        password. In one transaction the password is replaced, the address is
+        marked as confirmed (an earlier confirmation keeps its time), the
+        token and every other unused verification or password-reset token of
+        the user are closed and all refresh tokens are revoked. Of two
+        parallel requests with one token one succeeds and the other answers
+        410. Requests are limited per client address (one limit with the
+        GET). No Authorization header required.
+      tags: [v1, auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthVerifyConfirmBody"
+      responses:
+        "200":
+          description: Address confirmed and password saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthVerifyResponse"
+        "400":
+          description: Missing or invalid request body / password validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Token not found (`auth.token_not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Token already used (`auth.token_already_used`) or expired (`auth.token_expired`)
           content:
             application/json:
               schema:
@@ -41522,6 +41636,11 @@ paths:
         returns 409 `membership.duplicate`. Grants take effect on the
         next request — permission resolution unions JWT roles with
         active membership roles, so no re-authentication is required.
+        This route sends no letter, so a user whose e-mail address was
+        never confirmed is refused with 409 `membership.email_not_confirmed`
+        unless the user already holds an active membership in this
+        organization; invite such a person by e-mail
+        (`POST /v1/organizations/{org_id}/bot-invitations`).
         Requires JWT + the `membership.grant` permission.
       tags: [v1]
       security:
@@ -41583,7 +41702,8 @@ paths:
         "409":
           description: |
             User already holds that role in this organization
-            (`membership.duplicate`).
+            (`membership.duplicate`), or the user's e-mail address was never
+            confirmed (`membership.email_not_confirmed`).
           content:
             application/json:
               schema:
@@ -50719,6 +50839,9 @@ paths:
             The event has paid orders or issued tickets (`event.has_paid_orders`).
             `error.details` carries `paid_orders`, `tickets` and `sessions`.
             Nothing is changed; archive the event instead.
+            Without sales, but while buyers hold places or are paying
+            (`event.has_open_orders`), `error.details` carries `live_holds`,
+            `open_orders`, `open_payments` and `sessions`; try again later.
           content:
             application/json:
               schema:
@@ -52219,7 +52342,9 @@ paths:
         refunded, refunded) and the tickets issued for it, and whether the
         delete is allowed. An event with paid orders or tickets cannot be
         deleted (`can_delete` false, `blocked` `has_paid_orders`) and can only
-        be archived (`can_archive`). Writes nothing. Requires the
+        be archived (`can_archive`). An event without sales whose buyers hold
+        places or are paying now is `blocked` `has_open_orders` until those
+        purchases end. Writes nothing. Requires the
         `event.delete` permission; an event of another organization is a 404.
       tags: [v1]
       security:
@@ -56388,6 +56513,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: |
+            Buyers hold places of the session or have an order that waits for
+            a payment or a decision (`session.has_open_orders`).
+            `error.details` carries `live_holds` and `open_orders`. Nothing is
+            deleted; try again later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           description: |
             The cancellation cannot be made. Possible error codes:
@@ -58046,7 +58181,9 @@ paths:
         schedule) to every listed session of the event. Each session is
         applied in its own transaction with one audit event per tier
         (`v1.tier.price.bulk`); per-session outcomes are reported so a
-        partial failure is visible. Requires JWT + `tier.update`.
+        partial failure is visible. The planned price steps of a category
+        stay as they are unless `windows` is sent. Requires JWT +
+        `tier.update`.
       tags: [v1]
       security:
         - bearerAuth: []
@@ -58079,7 +58216,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/BulkSessionPricingResponse"
         "400":
-          description: Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`, `tier.invalid_prices`).
+          description: |
+            Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`,
+            `tier.invalid_prices`), or a price of 0 for a fixed-price category
+            (`tier.invalid_fixed_price`). Nothing is changed.
           content:
             application/json:
               schema:
@@ -87972,7 +88112,7 @@ paths:
     get:
       operationId: getBotOnboardingApplication
       summary: Bot - the account's open application
-      description: "Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired."
+      description: "Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired. When a link confirmed the address and the code was not entered in the bot, the answer is an unconfirmed draft without answers."
       tags: [v1]
       security:
         - bearerAuth: []
@@ -88090,7 +88230,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The application is locked (onboarding.locked)
+          description: The application is locked (onboarding.locked), or a link confirmed the address and the code was not entered in the bot (onboarding.email_not_confirmed)
           content:
             application/json:
               schema:
@@ -88143,7 +88283,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The e-mail is already confirmed or the application is no longer a draft (onboarding.wrong_state)
+          description: The code was already entered in the bot or the application is closed (onboarding.wrong_state)
           content:
             application/json:
               schema:
@@ -88191,6 +88331,12 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
           description: No such application for this Telegram account (onboarding.not_found)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: The application is closed (onboarding.wrong_state)
           content:
             application/json:
               schema:
@@ -88243,7 +88389,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: E-mail not confirmed (onboarding.email_not_confirmed) or locked (onboarding.locked)
+          description: The code was not entered in the bot (onboarding.email_not_confirmed) or locked (onboarding.locked)
           content:
             application/json:
               schema:
@@ -88296,7 +88442,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: The e-mail is not confirmed yet, the application is closed or the site URL is not configured (onboarding.wrong_state)
+          description: The code was not entered in the bot, the application is closed or the site URL is not configured (onboarding.wrong_state)
           content:
             application/json:
               schema:
@@ -88305,7 +88451,7 @@ paths:
     post:
       operationId: claimBotOnboardingNotices
       summary: Bot - claim decisions to announce
-      description: "Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once)."
+      description: "Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once). An application whose code was not entered in the bot is never returned."
       tags: [v1]
       security:
         - bearerAuth: []

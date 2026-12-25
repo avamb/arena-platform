@@ -54,6 +54,7 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 			arg uuid.UUID
 		}{
 			{`UPDATE tickets SET refund_id = NULL WHERE id = $1`, tktID},
+			{`DELETE FROM refunds WHERE ticket_id = $1`, tktID},
 			{`DELETE FROM refunds WHERE id = $1`, shopRefundID},
 			{`DELETE FROM shop_orders WHERE id = $1`, shopID},
 			{`DELETE FROM payment_intents WHERE id = $1`, sharedPIID},
@@ -282,4 +283,52 @@ func TestSessionSummary_LiveDB(t *testing.T) {
 	if err != nil || len(tickets) != 1 || tickets[0].RefundAmount == nil || *tickets[0].RefundAmount != 51000 {
 		t.Errorf("accounting tickets = %+v, %v, want one ticket with its 51000 refund", tickets, err)
 	}
+
+	// Several refunds of one ticket: the workbook shows the money returned,
+	// the same total as the summary, whatever tickets.refund_price says.
+	accounting := func(step string, want int64, settlement string) {
+		t.Helper()
+		rows, err := q.ListAccountingTickets(ctx, []uuid.UUID{sessID}, 0, 10)
+		if err != nil || len(rows) != 1 || rows[0].RefundAmount == nil || *rows[0].RefundAmount != want {
+			t.Errorf("%s: accounting tickets = %+v, %v, want a refund of %d", step, rows, err, want)
+			return
+		}
+		if got := rows[0].RefundSettlement; settlement == "" && got != nil || settlement != "" && (got == nil || *got != settlement) {
+			t.Errorf("%s: settlement = %v, want %q", step, got, settlement)
+		}
+	}
+	exec(`UPDATE refunds SET amount = 40000, succeeded_at = now() - interval '1 day' WHERE id = $1`, refID)
+	exec(`INSERT INTO refunds (org_id, amount, currency, state, settlement, payment_intent_id, ticket_id, succeeded_at)
+	      VALUES ($1, 10000, 'CZK', 'succeeded', 'provider', $2, $3, now())`, orgID, sharedPIID, tktID)
+	exec(`INSERT INTO refunds (org_id, amount, currency, state, settlement, payment_intent_id, ticket_id)
+	      VALUES ($1, 700, 'CZK', 'failed', 'provider', $2, $3)`, orgID, sharedPIID, tktID)
+	exec(`INSERT INTO refunds (org_id, amount, currency, state, settlement, payment_intent_id, ticket_id, origin, succeeded_at)
+	      VALUES ($1, 300, 'CZK', 'succeeded', 'provider', $2, $3, 'referral_cashback', now())`, orgID, sharedPIID, tktID)
+	exec(`UPDATE tickets SET refund_price = 10000 WHERE id = $1`, tktID)
+	accounting("two refunds", 50000, "provider")
+	refunds, err = q.ListSessionSummaryRefunds(ctx, []uuid.UUID{sessID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var returned int64
+	for _, r := range refunds {
+		if r.State == "succeeded" && r.Origin != "referral_cashback" {
+			returned += r.Amount
+		}
+	}
+	if returned != 50000 {
+		t.Errorf("summary refunds = %d, want the workbook's 50000", returned)
+	}
+
+	// A ticket whose refund the cancel route booked, linked by refund_id.
+	exec(`DELETE FROM refunds WHERE ticket_id = $1`, tktID)
+	markID := uuid.New()
+	exec(`INSERT INTO refunds (id, org_id, amount, currency, state, settlement, payment_intent_id, cancelled_ticket_id, succeeded_at)
+	      VALUES ($1, $2, 9000, 'CZK', 'succeeded', 'provider', $3, $4, now())`, markID, orgID, sharedPIID, tktID)
+	exec(`UPDATE tickets SET refund_id = $2 WHERE id = $1`, tktID, markID)
+	accounting("a cancel-route refund", 9000, "provider")
+	exec(`UPDATE tickets SET refund_id = NULL WHERE id = $1`, tktID)
+	exec(`DELETE FROM refunds WHERE id = $1`, markID)
+	// No refund row at all: the ticket's own record answers.
+	accounting("no refund row", 10000, "")
 }

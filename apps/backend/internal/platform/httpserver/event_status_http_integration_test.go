@@ -334,7 +334,8 @@ func TestEventStatusHTTP_PublishGate(t *testing.T) {
 
 // The dry run and the delete agree: any order that was ever paid, or any
 // ticket, blocks the delete with 409 event.has_paid_orders and the counts, and
-// leaves the event untouched; unpaid orders do not.
+// leaves the event untouched; orders that ended unpaid do not. Purchases under
+// way are in event_delete_open_orders_integration_test.go.
 func TestEventDeleteHTTP_GuardAndImpact(t *testing.T) {
 	f := newEvStatusFixture(t)
 
@@ -345,9 +346,9 @@ func TestEventDeleteHTTP_GuardAndImpact(t *testing.T) {
 		t.Fatalf("impact of a never-sold event: %d %v", st, body)
 	}
 
-	// Orders that never paid do not count.
+	// Orders that ended without a payment do not count.
 	unpaid, unpaidSession := f.event("published")
-	for _, s := range []string{"pending_payment", "cancelled", "expired", "abandoned"} {
+	for _, s := range []string{"cancelled", "expired", "abandoned"} {
 		f.sell(unpaid, unpaidSession, s, false)
 	}
 	st, body = f.do(f.key, http.MethodGet, f.base(unpaid)+"/delete-impact", "")
@@ -390,7 +391,7 @@ func TestEventDeleteHTTP_GuardAndImpact(t *testing.T) {
 	// An issued ticket blocks even when its order never paid (a data-fix leftover).
 	ticketOnly, ticketOnlySession := f.event("published")
 	f.sell(ticketOnly, ticketOnlySession, "pending_payment", true)
-	if st, body = f.do(f.key, http.MethodDelete, f.base(ticketOnly), ""); st != http.StatusConflict {
+	if st, body = f.do(f.key, http.MethodDelete, f.base(ticketOnly), ""); st != http.StatusConflict || evCode(body) != "event.has_paid_orders" {
 		t.Errorf("an issued ticket must block the delete: %d %v", st, body)
 	}
 

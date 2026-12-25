@@ -974,6 +974,10 @@ func (b *Bot) onbAnnounce(ctx context.Context) {
 		loc := NormalizeLocale(n.Locale)
 		switch n.Status {
 		case "approved":
+			if n.ByEmail {
+				b.send(ctx, n.TelegramUserID, b.texts.T(loc, "bot.onb.decision_by_email", nil), nil)
+				continue
+			}
 			b.send(ctx, n.TelegramUserID, b.texts.T(loc, "bot.onb.approved", map[string]any{"Org": Esc(n.OrgName)}), inline(
 				[]models.InlineKeyboardButton{btn(b.texts.T(loc, "bot.btn_home", nil), "home")},
 				b.scannerRow(loc)))

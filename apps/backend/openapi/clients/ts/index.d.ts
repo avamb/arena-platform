@@ -644,7 +644,9 @@ export interface paths {
         /**
          * Authenticate with email and password
          * @description Validates the supplied email and password, enforces a per-IP+email
-         *     sliding-window rate limit (5 attempts / 15 min), and on success returns
+         *     sliding-window rate limit (5 attempts / 15 min) and a limit of failed
+         *     attempts per client address (60 / 15 min, successful sign-ins are not
+         *     counted, IPv6 clients are grouped by /64), and on success returns
          *     a short-lived JWT access token (15 min) and a long-lived refresh token
          *     (30 days). Both tokens are in the response body; the refresh token must
          *     be stored securely by the client. No authentication header required.
@@ -1334,15 +1336,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Verify email address via one-time token
-         * @description Marks the user's email as verified when a valid, unexpired one-time
-         *     token is supplied in the ?token= query parameter. The token is
-         *     generated at registration time and emailed to the user. Each token
-         *     may only be used once.
+         * Check an email verification token
+         * @description Tells whether the one-time token of the registration e-mail can still
+         *     be used. It changes nothing, however often it is called: the address
+         *     is confirmed by `POST /v1/auth/verify`, together with a password the
+         *     person chooses. Requests are limited per client address (one limit
+         *     with the POST). No Authorization header required.
          */
         get: operations["getV1AuthVerify"];
         put?: never;
-        post?: never;
+        /**
+         * Confirm an email address and choose a password
+         * @description Confirms the address of a registered account together with a new
+         *     password. In one transaction the password is replaced, the address is
+         *     marked as confirmed (an earlier confirmation keeps its time), the
+         *     token and every other unused verification or password-reset token of
+         *     the user are closed and all refresh tokens are revoked. Of two
+         *     parallel requests with one token one succeeds and the other answers
+         *     410. Requests are limited per client address (one limit with the
+         *     GET). No Authorization header required.
+         */
+        post: operations["postV1AuthVerify"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1795,6 +1809,11 @@ export interface paths {
          *     returns 409 `membership.duplicate`. Grants take effect on the
          *     next request — permission resolution unions JWT roles with
          *     active membership roles, so no re-authentication is required.
+         *     This route sends no letter, so a user whose e-mail address was
+         *     never confirmed is refused with 409 `membership.email_not_confirmed`
+         *     unless the user already holds an active membership in this
+         *     organization; invite such a person by e-mail
+         *     (`POST /v1/organizations/{org_id}/bot-invitations`).
          *     Requires JWT + the `membership.grant` permission.
          */
         post: operations["grantOrganizationMembership"];
@@ -4833,7 +4852,9 @@ export interface paths {
          *     refunded, refunded) and the tickets issued for it, and whether the
          *     delete is allowed. An event with paid orders or tickets cannot be
          *     deleted (`can_delete` false, `blocked` `has_paid_orders`) and can only
-         *     be archived (`can_archive`). Writes nothing. Requires the
+         *     be archived (`can_archive`). An event without sales whose buyers hold
+         *     places or are paying now is `blocked` `has_open_orders` until those
+         *     purchases end. Writes nothing. Requires the
          *     `event.delete` permission; an event of another organization is a 404.
          */
         get: operations["getV1OrganizationsOrgIdEventsEventIdDeleteImpact"];
@@ -6302,7 +6323,9 @@ export interface paths {
          *     schedule) to every listed session of the event. Each session is
          *     applied in its own transaction with one audit event per tier
          *     (`v1.tier.price.bulk`); per-session outcomes are reported so a
-         *     partial failure is visible. Requires JWT + `tier.update`.
+         *     partial failure is visible. The planned price steps of a category
+         *     stay as they are unless `windows` is sent. Requires JWT +
+         *     `tier.update`.
          */
         post: operations["bulkSessionPricing"];
         delete?: never;
@@ -16095,7 +16118,7 @@ export interface paths {
         };
         /**
          * Bot - the account's open application
-         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired.
+         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns the newest application of the account that is draft, info_requested, pending_approval or expired. When a link confirmed the address and the code was not entered in the bot, the answer is an unconfirmed draft without answers.
          */
         get: operations["getBotOnboardingApplication"];
         put?: never;
@@ -16237,7 +16260,7 @@ export interface paths {
         put?: never;
         /**
          * Bot - claim decisions to announce
-         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once).
+         * @description Called by the bot PROCESS with Authorization: Bearer <BOT_SERVICE_TOKEN>; answers 503 while the token is unset. Mounted only while ONBOARDING_ENABLED is on. Returns approved, rejected and info_requested decisions not announced yet and marks them announced (at-most-once). An application whose code was not entered in the bot is never returned.
          */
         post: operations["claimBotOnboardingNotices"];
         delete?: never;
@@ -20766,6 +20789,31 @@ export interface components {
             /** @description Number of rows returned (post-filter). */
             total: number;
         };
+        AuthVerifyCheckResponse: {
+            /**
+             * @description Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+             * @example true
+             */
+            password_required: boolean;
+            /**
+             * Format: date-time
+             * @description ISO 8601 / RFC 3339 time until which the token works
+             * @example 2024-01-02T12:00:00Z
+             */
+            expires_at: string;
+        };
+        AuthVerifyConfirmBody: {
+            /**
+             * @description One-time verification token received in the registration e-mail
+             * @example a3f8c2d1e0b9...
+             */
+            token: string;
+            /**
+             * @description Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+             * @example NewSecr3tP@ss
+             */
+            new_password: string;
+        };
         AuthVerifyResponse: {
             /**
              * Format: uuid
@@ -20787,7 +20835,7 @@ export interface components {
             email_verified_at: string;
             /**
              * @description Human-readable confirmation message
-             * @example Email address verified successfully.
+             * @example Email address verified and password saved. Please log in with your new password.
              */
             message: string;
         };
@@ -30544,12 +30592,26 @@ export interface components {
             paid_orders: number;
             /** @description Tickets issued for any session of the event, whatever their status. */
             tickets: number;
-            /** @description False when the event has paid orders or tickets; such an event can only be archived. */
+            /** @description False when `blocked` is not empty. */
             can_delete: boolean;
             /** @description Whether the lifecycle allows moving the event to archived from its current status. */
             can_archive: boolean;
-            /** @description Empty when the event may be deleted, otherwise why not (has_paid_orders). */
+            /**
+             * @description Empty when the event may be deleted, otherwise why not:
+             *     has_paid_orders (sales, archive the event) or has_open_orders
+             *     (no sales, but buyers hold places or are paying now, try again
+             *     later). has_paid_orders comes first when both apply.
+             */
             blocked: string;
+            /** @description Holds of places that have not expired, on any session of the event. */
+            live_holds?: number;
+            /** @description Orders that wait for a payment (pending_payment) or for a decision (manual_review). */
+            open_orders?: number;
+            /**
+             * @description Payments that may still succeed: processing, authorized or in
+             *     manual review, and started ones while their payment page is open.
+             */
+            open_payments?: number;
         };
         /** @description One artist/performer record attached to an event. */
         EventArtist: {
@@ -32743,11 +32805,14 @@ export interface components {
                 tier_name: string;
                 /**
                  * Format: int64
-                 * @description New base price in minor units.
+                 * @description New base price in minor units; 0 is refused for a fixed-price category.
                  */
                 price_amount: number;
-                /** @description Optional schedule to install for the category (replaces any existing schedule). */
-                windows?: components["schemas"]["TierPriceWindowInput"][];
+                /**
+                 * @description Absent or null keeps the category's planned price steps, an
+                 *     empty list clears them, a list replaces them.
+                 */
+                windows?: components["schemas"]["TierPriceWindowInput"][] | null;
             }[];
         };
         /** @description Per-session outcomes; a partial failure is visible, never silent. */
@@ -32759,7 +32824,7 @@ export interface components {
                  * @description The session the row describes.
                  */
                 session_id: string;
-                /** @description Tier names updated in this session. */
+                /** @description Tier names updated in this session; empty when error is set. */
                 applied: string[];
                 /** @description Grid names with no matching tier in this session. */
                 missing_tiers: string[];
@@ -43818,7 +43883,7 @@ export interface components {
             locale: string;
             /** @description Contact e-mail. */
             email: string;
-            /** @description True once the confirmation link was opened. */
+            /** @description True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count. */
             email_confirmed: boolean;
             /** @description The first step with a gap, or `review`. */
             current_step: string;
@@ -44263,6 +44328,8 @@ export interface components {
             org_name: string;
             /** @description For info_requested: the operator's question. */
             message: string;
+            /** @description True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty. */
+            by_email: boolean;
         };
         /** @description Decisions claimed by this call; each is delivered once. */
         OnboardingBotNoticesResponse: {
@@ -50513,7 +50580,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Rate limit exceeded — too many login attempts for this IP+email (`auth.rate_limited`, with `Retry-After` in seconds). */
+            /** @description Rate limit exceeded — too many login attempts for this IP+email, or too many failed attempts from this client address (`auth.rate_limited`, with `Retry-After` in seconds). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -51800,13 +51867,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Email verified successfully */
+            /** @description The token can be used */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthVerifyResponse"];
+                    "application/json": components["schemas"]["AuthVerifyCheckResponse"];
                 };
             };
             /** @description Token parameter missing or malformed */
@@ -51818,8 +51885,86 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Token not found or already used */
+            /** @description Token not found (`auth.token_not_found`) */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token already used (`auth.token_already_used`) or expired (`auth.token_expired`) */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Database pool not available */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    postV1AuthVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthVerifyConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Address confirmed and password saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthVerifyResponse"];
+                };
+            };
+            /** @description Missing or invalid request body / password validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token not found (`auth.token_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Token already used (`auth.token_already_used`) or expired (`auth.token_expired`) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -53463,7 +53608,8 @@ export interface operations {
             };
             /**
              * @description User already holds that role in this organization
-             *     (`membership.duplicate`).
+             *     (`membership.duplicate`), or the user's e-mail address was never
+             *     confirmed (`membership.email_not_confirmed`).
              */
             409: {
                 headers: {
@@ -63334,6 +63480,9 @@ export interface operations {
              * @description The event has paid orders or issued tickets (`event.has_paid_orders`).
              *     `error.details` carries `paid_orders`, `tickets` and `sessions`.
              *     Nothing is changed; archive the event instead.
+             *     Without sales, but while buyers hold places or are paying
+             *     (`event.has_open_orders`), `error.details` carries `live_holds`,
+             *     `open_orders`, `open_payments` and `sessions`; try again later.
              */
             409: {
                 headers: {
@@ -69563,6 +69712,20 @@ export interface operations {
                 };
             };
             /**
+             * @description Buyers hold places of the session or have an order that waits for
+             *     a payment or a decision (`session.has_open_orders`).
+             *     `error.details` carries `live_holds` and `open_orders`. Nothing is
+             *     deleted; try again later.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
              * @description The cancellation cannot be made. Possible error codes:
              *     `organization.contact_missing` (buyers hold tickets and the
              *     organizer has no contact e-mail),
@@ -71403,7 +71566,11 @@ export interface operations {
                     "application/json": components["schemas"]["BulkSessionPricingResponse"];
                 };
             };
-            /** @description Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`, `tier.invalid_prices`). */
+            /**
+             * @description Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`,
+             *     `tier.invalid_prices`), or a price of 0 for a fixed-price category
+             *     (`tier.invalid_fixed_price`). Nothing is changed.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -102642,7 +102809,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The application is locked (onboarding.locked) */
+            /** @description The application is locked (onboarding.locked), or a link confirmed the address and the code was not entered in the bot (onboarding.email_not_confirmed) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102705,7 +102872,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The e-mail is already confirmed or the application is no longer a draft (onboarding.wrong_state) */
+            /** @description The code was already entered in the bot or the application is closed (onboarding.wrong_state) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102768,6 +102935,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description The application is closed (onboarding.wrong_state) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description The code is wrong or expired (onboarding.code_invalid) */
             422: {
                 headers: {
@@ -102822,7 +102998,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description E-mail not confirmed (onboarding.email_not_confirmed) or locked (onboarding.locked) */
+            /** @description The code was not entered in the bot (onboarding.email_not_confirmed) or locked (onboarding.locked) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -102885,7 +103061,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The e-mail is not confirmed yet, the application is closed or the site URL is not configured (onboarding.wrong_state) */
+            /** @description The code was not entered in the bot, the application is closed or the site URL is not configured (onboarding.wrong_state) */
             409: {
                 headers: {
                     [name: string]: unknown;

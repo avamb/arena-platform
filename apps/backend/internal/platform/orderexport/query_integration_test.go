@@ -250,6 +250,37 @@ func TestQueryOrderAndSession_LiveProjection(t *testing.T) {
 		t.Errorf("sum of per-ticket charges = %d, want the order total %d", chargeSum, order.Total)
 	}
 
+	// A returned GA place passed to the next category under a new seat_key:
+	// the ticket still names the place it was sold for, by its order line.
+	placeID := uuid.New()
+	t.Cleanup(func() {
+		c := context.Background()
+		_, _ = pool.Exec(c, `DELETE FROM order_items WHERE order_id=$1`, orderID)
+		_, _ = pool.Exec(c, `DELETE FROM session_seats WHERE session_id=$1`, sessionID)
+	})
+	var placeSystemID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO session_seats
+			(id, session_id, seat_key, sector_name, row_name, seat_number, tier_id, status, kind)
+		VALUES ($1,$2,'ga|t2|000001','','','',$3,'available','ga_unit') RETURNING system_seat_id`,
+		placeID, sessionID, tierID).Scan(&placeSystemID); err != nil {
+		t.Fatalf("insert place: %v", err)
+	}
+	mustExec(`INSERT INTO order_items (order_id, ordinal, tier_id, session_seat_id, ticket_id, unit_price, total)
+		VALUES ($1,1,$2,$3,$4,1000,1000)`, orderID, tierID, placeID, ticketIDs[0])
+	mustExec(`UPDATE tickets SET seat_key='ga|t1|000001' WHERE id=$1`, ticketIDs[0])
+	moved, err := orderexport.QueryOrder(ctx, pool, orderID)
+	if err != nil || moved == nil || len(moved.Tickets) != 3 {
+		t.Fatalf("QueryOrder after the move: %v %+v", err, moved)
+	}
+	if moved.Tickets[0].SeatID != placeSystemID {
+		t.Errorf("SeatID of a moved place = %d, want %d", moved.Tickets[0].SeatID, placeSystemID)
+	}
+	if moved.Tickets[1].SeatID < 1000000000 {
+		t.Errorf("SeatID without a place = %d, want a synthetic id", moved.Tickets[1].SeatID)
+	}
+	mustExec(`UPDATE tickets SET seat_key=NULL WHERE id=$1`, ticketIDs[0])
+	mustExec(`DELETE FROM order_items WHERE order_id=$1`, orderID)
+
 	// ── QuerySession must project the same order ──────────────────────────
 	sessionOrders, err := orderexport.QuerySession(ctx, pool, sessionID)
 	if err != nil {
