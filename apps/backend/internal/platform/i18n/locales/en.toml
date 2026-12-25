@@ -842,6 +842,9 @@ other = "Two categories have the same name. Give each category its own name."
 ["bot.wz.warn_session_left_draft"]
 other = "The event is published, but this date is a draft and is not on sale."
 
+["bot.wz.warn_category_repeated"]
+other = "One category is sent twice. We saved the last name, price and places for it."
+
 ["bot.wz.err_cat_dup"]
 other = "You gave the category “{{.Name}}” two times."
 

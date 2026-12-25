@@ -50,9 +50,9 @@ const (
 	// WarnPublishSkipped — publish:true was requested but the standard
 	// publish gate rejected the transition.
 	WarnPublishSkipped = "import.publish_skipped"
-	// WarnSessionLeftDraft — the event is published and the session the bundle
-	// edited stays a draft in it, because the bundle did not ask for
-	// publish:true.
+	// WarnSessionLeftDraft — the event is published and the session of the
+	// bundle is a draft in it: a new one sent with publish:false, or one that
+	// was a draft and was not sent with publish:true.
 	WarnSessionLeftDraft = "import.session_left_draft"
 	// WarnCategoryRepeated — two entries of categoryList address one category
 	// by its id. It stays one category, with the values of the last entry.

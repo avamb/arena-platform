@@ -203,6 +203,7 @@ var wizardKeys = []string{
 	"bot.wz.warn_category_sold_out",
 	"bot.wz.warn_publish_skipped",
 	"bot.wz.warn_session_left_draft",
+	"bot.wz.warn_category_repeated",
 	"bot.wz.err_cat_same_name",
 	"bot.wz.warn_poster_skipped",
 	"bot.wz.err_forbidden",

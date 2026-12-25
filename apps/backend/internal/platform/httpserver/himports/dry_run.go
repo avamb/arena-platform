@@ -134,7 +134,7 @@ type dryFacts struct {
 	sessionID *uuid.UUID
 	newEvent  bool
 	// onSale is an existing event that is published: a session created in it
-	// goes on sale with it (applyStatuses).
+	// goes on sale with it unless publish is false (applyStatuses).
 	onSale     bool
 	newSession bool
 	slug       string
@@ -498,7 +498,7 @@ func dryDefaults(prep preparedImport, f dryFacts) []ImportDefault {
 	}
 	if f.newSession {
 		status := "draft"
-		if req.Publish || f.onSale {
+		if req.Publish || (f.onSale && req.PublishUnset) {
 			status = "scheduled"
 		}
 		out = append(out, ImportDefault{Name: "session_status", Field: "/publish", Value: status})

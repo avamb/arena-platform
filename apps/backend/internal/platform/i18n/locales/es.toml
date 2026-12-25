@@ -668,6 +668,9 @@ other = "Hay dos categorías con el mismo nombre. Pon a cada una su propio nombr
 ["bot.wz.warn_session_left_draft"]
 other = "El evento está publicado, pero esta fecha sigue en borrador y no se vende."
 
+["bot.wz.warn_category_repeated"]
+other = "Una categoría se ha enviado dos veces. Se han guardado su último nombre, precio y plazas."
+
 ["bot.wz.err_cat_dup"]
 other = "La categoría “{{.Name}}” está repetida."
 

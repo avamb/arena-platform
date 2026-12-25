@@ -448,6 +448,8 @@ func (w *Wizard) warningText(loc, code string) string {
 		return w.texts.T(loc, "bot.wz.warn_category_sold_out", nil)
 	case "session_left_draft":
 		return w.texts.T(loc, "bot.wz.warn_session_left_draft", nil)
+	case "category_repeated":
+		return w.texts.T(loc, "bot.wz.warn_category_repeated", nil)
 	case "publish_skipped":
 		return w.texts.T(loc, "bot.wz.warn_publish_skipped", nil)
 	case "poster_skipped":

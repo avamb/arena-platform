@@ -28,13 +28,14 @@ type publishOutcome struct {
 }
 
 // applyStatuses is the last catalog step of an import. publish:true publishes
-// the event with every draft session of it. publish:false asks for no
-// publication, and so:
-//   - a session created in an event that is already published goes on sale
-//     with the event, as any session of it;
-//   - a session that existed as a draft there stays a draft, because somebody
-//     keeps it so, and the answer carries import.session_left_draft.
+// the event with every draft session of it. Anything else asks for no
+// publication, and in an event that is already published:
+//   - a session created by a bundle that leaves publish out goes on sale with
+//     the event, as any session of it;
+//   - a session created with publish:false is a draft, as the caller said;
+//   - a session that existed as a draft stays one, because somebody keeps it so.
 //
+// A session left a draft there is named by import.session_left_draft.
 // A session with nothing to sell never leaves the draft here. The event's
 // sessions are locked (gen.LockEventSessions) before anything of this runs.
 func (h *Handler) applyStatuses(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, eventID, sessionID uuid.UUID, created bool, warnings *warningSink) (publishOutcome, error) {
@@ -59,7 +60,7 @@ func (h *Handler) applyStatuses(ctx context.Context, q *gen.Queries, tx pgx.Tx, 
 	if err != nil {
 		return publishOutcome{}, err
 	}
-	if !created || !sellable {
+	if !created || !sellable || !plan.Request.PublishUnset {
 		warnings.add(WarnSessionLeftDraft,
 			"the event is published but session "+sessionID.String()+" is still a draft; send publish:true to put it on sale")
 		return publishOutcome{}, nil

@@ -4,7 +4,8 @@ package himports
 
 // An import and the statuses beside its own session: publish:true publishes
 // the event with all its draft dates, a date added to a published event goes
-// on sale with it, and what cannot be sold stays a draft.
+// on sale with it unless publish is false, and what cannot be sold stays a
+// draft.
 
 import (
 	"context"
@@ -26,6 +27,21 @@ func (f *bundle525Fixture) date(n, day string, publish bool, event uuid.UUID) bi
 		p.Action.ArenaEventID = event.String()
 	}
 	return p
+}
+
+// noPublish is the bundle without the publish field.
+func noPublish(p bil24compat.ImportSessionRequest) bil24compat.ImportSessionRequest {
+	p.Publish, p.PublishUnset = false, true
+	return p
+}
+
+func sessionStatusDefault(d ImportDryRunResponse) string {
+	for _, x := range d.Defaults {
+		if x.Name == "session_status" {
+			return x.Value
+		}
+	}
+	return ""
 }
 
 func (f *bundle525Fixture) send(h *Handler, p bil24compat.ImportSessionRequest) ImportSessionResponse {
@@ -121,20 +137,29 @@ func TestEventBundlePublish_ADateAddedToAPublishedEvent(t *testing.T) {
 	// The event is published from the list, then the other date is sent again.
 	f.sql(`UPDATE sessions SET status = 'scheduled' WHERE id = $1`, first.SessionID)
 	f.sql(`UPDATE events SET status = 'published' WHERE id = $1`, first.EventID)
-	late := f.date("2", "27.04.2036", false, first.EventID)
-	status := ""
-	for _, d := range dryRun(t, f, h, late).Defaults {
-		if d.Name == "session_status" {
-			status = d.Value
-		}
-	}
-	if status != "scheduled" {
-		t.Errorf("the dry run says the new date is %q", status)
+	late := noPublish(f.date("2", "27.04.2036", false, first.EventID))
+	dry := dryRun(t, f, h, late)
+	if got := sessionStatusDefault(dry); got != "scheduled" || warned(dry.Warnings, WarnSessionLeftDraft) {
+		t.Errorf("the dry run says the new date is %q, warnings %+v", got, dry.Warnings)
 	}
 	second := f.send(h, late)
 	f.wantStatus("a new date", "sessions", second.SessionID, "scheduled")
-	if warned(second.Warnings, "import.session_left_draft") {
+	if warned(second.Warnings, WarnSessionLeftDraft) {
 		t.Errorf("warnings = %+v", second.Warnings)
+	}
+	third := f.send(h, f.date("3", "28.04.2036", true, first.EventID))
+	f.wantStatus("a new date with publish:true", "sessions", third.SessionID, "scheduled")
+
+	// publish:false keeps the new date a draft, and the answer says so.
+	kept := f.date("4", "29.04.2036", false, first.EventID)
+	dry = dryRun(t, f, h, kept)
+	if got := sessionStatusDefault(dry); got != "draft" || !warned(dry.Warnings, WarnSessionLeftDraft) {
+		t.Errorf("publish:false: the dry run says %q, warnings %+v", got, dry.Warnings)
+	}
+	fourth := f.send(h, kept)
+	f.wantStatus("a new date with publish:false", "sessions", fourth.SessionID, "draft")
+	if !warned(fourth.Warnings, WarnSessionLeftDraft) {
+		t.Errorf("publish:false: warnings = %+v", fourth.Warnings)
 	}
 
 	// A date somebody keeps as a draft stays one, and the answer says so.
@@ -149,6 +174,25 @@ func TestEventBundlePublish_ADateAddedToAPublishedEvent(t *testing.T) {
 	late.Publish = true
 	f.send(h, late)
 	f.wantStatus("publish:true", "sessions", second.SessionID, "scheduled")
+}
+
+// In an event that is a draft, a bundle without publish is one with false.
+func TestEventBundlePublish_WithoutTheFieldADraftStaysADraft(t *testing.T) {
+	pool := import517Pool(t)
+	f := newBundle525Fixture(t, context.Background(), pool)
+	defer f.cleanup()
+	h := newBundle525Handler(t, pool)
+	for i, p := range []bil24compat.ImportSessionRequest{f.date("1", "26.04.2036", false, uuid.Nil), noPublish(f.date("2", "27.04.2036", false, uuid.Nil))} {
+		if got := sessionStatusDefault(dryRun(t, f, h, p)); got != "draft" {
+			t.Errorf("%d: the dry run says %q", i, got)
+		}
+		out := f.send(h, p)
+		f.wantStatus("a draft event", "events", out.EventID, "draft")
+		f.wantStatus("its date", "sessions", out.SessionID, "draft")
+		if warned(out.Warnings, WarnSessionLeftDraft) {
+			t.Errorf("%d: warnings = %+v", i, out.Warnings)
+		}
+	}
 }
 
 func TestEventBundlePublish_ADateSoldByAPartner(t *testing.T) {
@@ -211,5 +255,45 @@ func TestBil24SessionPublish_SchedulesEveryDraftDate(t *testing.T) {
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM sessions WHERE id = $1`, other).Scan(&status); err != nil || status != "scheduled" {
 		t.Errorf("the other date is %q (%v)", status, err)
+	}
+}
+
+func TestBil24SessionPublish_ADateAddedToAPublishedEvent(t *testing.T) {
+	pool := import517Pool(t)
+	ctx := context.Background()
+	f := newImport517Fixture(t, ctx, pool)
+	defer f.cleanup()
+	h := newBundle525Handler(t, pool)
+	send := func(p bil24compat.ImportSessionRequest) ImportSessionResponse {
+		t.Helper()
+		rec, out := f.call(h, p)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("import: %d %s", rec.Code, rec.Body.String())
+		}
+		return out
+	}
+	p := f.payload()
+	p.Publish = true
+	first := send(p)
+	for i, c := range []struct {
+		unset  bool
+		status string
+	}{{true, "scheduled"}, {false, "draft"}} {
+		next := f.payload()
+		next.Publish, next.PublishUnset = false, c.unset
+		next.ActionEvent.ActionEventID += int64(1000 * (i + 1))
+		next.ActionEvent.Day = "2" + string(rune('6'+i)) + ".04.2036"
+		next.CategoryList = append([]bil24compat.ImportSessionCategory(nil), next.CategoryList...)
+		for j := range next.CategoryList {
+			next.CategoryList[j].CategoryPriceID += int64(1000 * (i + 1))
+		}
+		out := send(next)
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM sessions WHERE id = $1`, out.SessionID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if out.EventID != first.EventID || !out.Created || status != c.status || warned(out.Warnings, WarnSessionLeftDraft) != !c.unset {
+			t.Errorf("unset=%v: %s, created=%v, warnings %+v", c.unset, status, out.Created, out.Warnings)
+		}
 	}
 }

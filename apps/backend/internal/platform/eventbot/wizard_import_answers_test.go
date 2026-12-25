@@ -15,6 +15,9 @@ func TestSaveReason_TwoCategoriesOfOneName(t *testing.T) {
 			t.Errorf("%s: %q", loc, got)
 		}
 		seen[got] = true
+		if w := r.w.warningText(loc, "import.category_repeated"); w == "" || strings.HasPrefix(w, "bot.") {
+			t.Errorf("%s: a repeated category: %q", loc, w)
+		}
 		if w := r.w.warningText(loc, "import.session_left_draft"); w == "" || strings.HasPrefix(w, "bot.") {
 			t.Errorf("%s: warning %q", loc, w)
 		}

@@ -42074,10 +42074,12 @@ export interface components {
              *     the event then go on sale with it. A gate rejection is reported as
              *     a warning (import.publish_skipped) and never fails the import.
              *     When false or absent, the import asks for no publication: a new
-             *     event and its sessions stay drafts. A session created in an event
-             *     that is already published goes on sale with it (`scheduled`); a
-             *     session that is a draft there stays a draft, and the answer
-             *     carries the warning import.session_left_draft.
+             *     event and its sessions stay drafts. The two differ for a session
+             *     created in an event that is already published: without the field
+             *     it goes on sale with the event (`scheduled`), with false it is a
+             *     draft. A session that is already a draft there stays a draft
+             *     unless publish is true. A session left a draft in a published
+             *     event is reported by the warning import.session_left_draft.
              */
             publish?: boolean;
             /**
