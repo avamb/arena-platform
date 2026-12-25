@@ -22,7 +22,7 @@ import (
 const JobTypeChangeEmail = "session.change_email"
 
 // changeEmailMaxAttempts is the retry budget of one letter job.
-const changeEmailMaxAttempts = 6
+const changeEmailMaxAttempts = worker.LetterMaxAttempts
 
 // MaxMessageRunes bounds the organizer's own text in a letter: the visible
 // characters of the session_message profile (richtext.ProfileSessionMessage).

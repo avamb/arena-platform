@@ -305,7 +305,15 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Configuration is validated PER BINARY: every cmd//…
 * The event watcher's message tells the operator whi…
 * The outbox fan-out keeps per-leg state, a failing…
-* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat); issue_tickets has 20 attempts
+* The worker's retry delay grows from WORKER_RETRY_BACKOFF_BASE to _MAX (0 = flat) for every job type; issue_tickets has 20 attempts
+* Every job that mails a person has worker.LetterMaxAttempts = 12 attempts (about an hour) and is listed in letterJobTypes
+* A failure no retry can cure is worker.Permanent(err) or an error with Permanent() bool: wrap send errors with %w
+* A letter whose outcome is unknown (handed over, no answer) is never sent again by itself; a rerun finds it by delivery job or JobLetterID
+* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes and seedPeriodicJobs (repeated every 5 minutes)
+* worker.Run and the outbox dispatcher leave the loop only on a shutdown (check ctx.Err(), not the query's error); otherwise the process exits 1
+* A claimed job without attempts left is dead-lettered by the reaper
+* ticket.redeliver_sweep queues lost ticket letters again (1 to 48 h old, at most twice)
+* ops.watchdog also watches the queues: stalled outbox, periodic job without a next run, letters waiting
 
 ### [Organization isolation, permissions and accounts](docs/agents/org-isolation-permissions.md)
 

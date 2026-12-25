@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobTypeBuyerEmail is the worker job that writes the buyer's letter about a
@@ -41,12 +43,12 @@ func (e *Engine) queueBuyerNotice(ctx context.Context, r Refund) {
 		// accepted and not yet mailed when it runs.
 		_, err := tx.Exec(ctx, `
 			INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-			SELECT $1, $2::jsonb, 5, 'pending', now() + $3::interval
+			SELECT $1, $2::jsonb, $5, 'pending', now() + $3::interval
 			WHERE EXISTS (SELECT 1 FROM refund_batches WHERE id = $4::text::uuid AND notify_buyer)
 			  AND NOT EXISTS (
 			    SELECT 1 FROM worker_jobs
 			    WHERE job_type = $1 AND status = 'pending' AND payload->>'batch_id' = $4::text)`,
-			JobTypeBuyerEmail, payload, buyerNoticeDelay, r.BatchID.String())
+			JobTypeBuyerEmail, payload, buyerNoticeDelay, r.BatchID.String(), worker.LetterMaxAttempts)
 		return err
 	})
 	if err != nil {
@@ -118,7 +120,7 @@ func (e *Engine) requeueBuyerNotices(ctx context.Context, now time.Time) (int, e
 		for _, id := range batches {
 			payload, _ := json.Marshal(BuyerEmailPayload{BatchID: id})
 			if _, err := tx.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-				VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeBuyerEmail, payload); err != nil {
+				VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeBuyerEmail, payload, worker.LetterMaxAttempts); err != nil {
 				return err
 			}
 			queued++

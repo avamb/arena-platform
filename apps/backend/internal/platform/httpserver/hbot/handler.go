@@ -29,6 +29,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // TxStarter is the subset of *pgxpool.Pool the handlers need.
@@ -40,7 +41,7 @@ type TxStarter interface {
 const InvitationTTL = 7 * 24 * time.Hour
 
 // invitationEmailMaxAttempts bounds the worker's retries of the e-mail job.
-const invitationEmailMaxAttempts = 5
+const invitationEmailMaxAttempts = worker.LetterMaxAttempts
 
 // Handler holds the dependencies of the bot routes.
 type Handler struct {

@@ -120,8 +120,6 @@ func cleanupOutboxEvents(t *testing.T, pool *pgxpool.Pool, eventTypePrefix strin
 	}
 }
 
-// runDispatcher starts OutboxEventsDispatcher with the given dispatcher, runs
-// it for up to maxWait, then stops it.
 // pr04ScopedStore claims only the rows these tests insert (aggregate_type
 // pr04_test). The plain PGOutboxEventStore claims ANY pending row of the
 // shared database, and CI runs packages in parallel, so another package's row
@@ -164,7 +162,12 @@ func (s *pr04ScopedStore) ClaimNext(ctx context.Context) (*OutboxEventRow, error
 	return row, nil
 }
 
-func runPR04Dispatcher(t *testing.T, pool *pgxpool.Pool, dispatcher Dispatcher, maxWait time.Duration) {
+// pr04Wait is the longest a test waits for its state on a loaded machine.
+const pr04Wait = 10 * time.Second
+
+// runPR04Dispatcher runs the dispatcher until the expected state is reached, or
+// for pr04Wait at most, then stops it. The caller asserts the state itself.
+func runPR04Dispatcher(t *testing.T, pool *pgxpool.Pool, dispatcher Dispatcher, until func() bool) {
 	t.Helper()
 	store := &pr04ScopedStore{PGOutboxEventStore: NewPGOutboxEventStore(pool), pool: pool}
 	d, err := NewOutboxEventsDispatcher(OutboxEventsDispatcherOptions{
@@ -176,10 +179,17 @@ func runPR04Dispatcher(t *testing.T, pool *pgxpool.Pool, dispatcher Dispatcher, 
 	if err != nil {
 		t.Fatalf("NewOutboxEventsDispatcher: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), maxWait)
+	runPR04Until(d, until)
+}
+
+func runPR04Until(d *OutboxEventsDispatcher, until func() bool) {
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = d.Run(ctx) }()
-	<-ctx.Done()
+	for deadline := time.Now().Add(pr04Wait); !until() && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
 	_ = d.Stop()
 }
 
@@ -211,8 +221,7 @@ func TestPR04_WebhookSuccess_MarksProcessedAt(t *testing.T) {
 		t.Fatalf("NewWebhookDispatcher: %v", err)
 	}
 
-	// Run long enough for one delivery cycle.
-	runPR04Dispatcher(t, pool, d, 500*time.Millisecond)
+	runPR04Dispatcher(t, pool, d, func() bool { return outboxEventProcessedAt(t, pool, rowID) != nil })
 
 	// Verify processed_at was set.
 	ts := outboxEventProcessedAt(t, pool, rowID)
@@ -256,8 +265,7 @@ func TestPR04_NonSuccessResponse_LeavesRowRetryable(t *testing.T) {
 		t.Fatalf("NewWebhookDispatcher: %v", err)
 	}
 
-	// Run long enough for at least one delivery attempt.
-	runPR04Dispatcher(t, pool, d, 300*time.Millisecond)
+	runPR04Dispatcher(t, pool, d, func() bool { return outboxEventAttempts(t, pool, rowID) > attemptsInitial })
 
 	// processed_at must still be NULL (row is retryable).
 	ts := outboxEventProcessedAt(t, pool, rowID)
@@ -306,7 +314,7 @@ func TestPR04_HMACSignature_VerifiedBySubscriber(t *testing.T) {
 		t.Fatalf("NewWebhookDispatcher: %v", err)
 	}
 
-	runPR04Dispatcher(t, pool, d, 500*time.Millisecond)
+	runPR04Dispatcher(t, pool, d, func() bool { return outboxEventProcessedAt(t, pool, rowID) != nil })
 
 	// Verify processed_at was set (delivery succeeded).
 	if ts := outboxEventProcessedAt(t, pool, rowID); ts == nil {
@@ -361,12 +369,17 @@ func TestPR04_DuplicateSafety_AlreadyProcessedNotReDelivered(t *testing.T) {
 		t.Fatalf("NewWebhookDispatcher: %v", err)
 	}
 
-	runPR04Dispatcher(t, pool, d, 200*time.Millisecond)
+	// A younger pending row proves that the dispatcher worked: the processed row
+	// is older, so it would have been claimed first.
+	freshID := insertOutboxEvent(t, pool, evType)
+	runPR04Dispatcher(t, pool, d, func() bool { return outboxEventProcessedAt(t, pool, freshID) != nil })
 
-	// The webhook must NOT have been called (row was already processed).
-	if hitCount.Load() != 0 {
-		t.Errorf("PR-04 duplicate safety: already-processed row was re-delivered %d times; want 0",
-			hitCount.Load())
+	if outboxEventProcessedAt(t, pool, freshID) == nil {
+		t.Fatal("PR-04 duplicate safety: the pending row was never delivered")
+	}
+	// Only the pending row may reach the webhook.
+	if n := hitCount.Load(); n != 1 {
+		t.Errorf("PR-04 duplicate safety: webhook called %d times; want 1 (the pending row only)", n)
 	}
 }
 
@@ -404,6 +417,17 @@ func (s *countingStore) MarkFailed(ctx context.Context, id string, lastErr strin
 // Compile-time interface guard.
 var _ OutboxEventStore = (*countingStore)(nil)
 
+// countingDisabled is DisabledDispatcher that counts the loop's passes.
+type countingDisabled struct {
+	DisabledDispatcher
+	passes atomic.Int64
+}
+
+func (d *countingDisabled) IsDisabled() bool {
+	d.passes.Add(1)
+	return d.DisabledDispatcher.IsDisabled()
+}
+
 // TestPR04_DisabledMode_NoRowsConsumed proves that DisabledDispatcher causes
 // OutboxEventsDispatcher to never call ClaimNext, MarkDispatched, or MarkFailed
 // on the outbox_events store. The test uses a counting store wrapper to count
@@ -422,9 +446,10 @@ func TestPR04_DisabledMode_NoRowsConsumed(t *testing.T) {
 	counting := &countingStore{OutboxEventStore: NewPGOutboxEventStore(pool)}
 
 	// Run OutboxEventsDispatcher with DisabledDispatcher using the counting store.
+	disabled := &countingDisabled{}
 	d, err := NewOutboxEventsDispatcher(OutboxEventsDispatcherOptions{
 		Store:           counting,
-		Dispatcher:      DisabledDispatcher{},
+		Dispatcher:      disabled,
 		PollInterval:    20 * time.Millisecond,
 		ShutdownTimeout: 3 * time.Second,
 	})
@@ -432,11 +457,10 @@ func TestPR04_DisabledMode_NoRowsConsumed(t *testing.T) {
 		t.Fatalf("NewOutboxEventsDispatcher: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	go func() { _ = d.Run(ctx) }()
-	<-ctx.Done()
-	_ = d.Stop()
+	runPR04Until(d, func() bool { return disabled.passes.Load() >= 5 })
+	if n := disabled.passes.Load(); n < 5 {
+		t.Fatalf("PR-04 disabled: the loop made %d passes, want at least 5", n)
+	}
 
 	// PR-04 disabled-mode contract: when the dispatcher implements
 	// DisabledModeDispatcher, OutboxEventsDispatcher.Run MUST skip ClaimNext.
