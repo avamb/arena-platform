@@ -243,19 +243,21 @@ func (h *Handler) checkPaysOrderTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 	if returned {
 		return reviewConflict("refund_exists", "this payment has a refund")
 	}
-	return otherPaymentConflict(ctx, tx, t)
-}
-
-func otherPaymentConflict(ctx context.Context, tx pgx.Tx, t ticketReview) error {
-	open, err := payableAttemptExists(ctx, tx, []uuid.UUID{t.cs.ID}, t.pi.ID)
+	// Another payment under review does not keep this one from selling: it is
+	// then the second payment of a completed checkout. A refund that is still
+	// being sent does: once finished it cancels the tickets of the checkout.
+	others, err := loadOtherPayments(ctx, tx, []uuid.UUID{t.cs.ID}, t.pi.ID)
 	if err != nil {
 		return err
 	}
-	if open {
-		return reviewConflict("another_payment", "another payment of this checkout is open or has succeeded, settle it first")
+	if others.canPay || others.returning {
+		return errAnotherPayment
 	}
 	return nil
 }
+
+var errAnotherPayment = reviewConflict("another_payment",
+	"another payment of this checkout is open, has succeeded or is being returned, settle it first")
 
 // issueReviewedTicketsTx completes the checkout with the payment. A live hold
 // is sold; an ended one is taken again whole, as for a payment whose notice
@@ -316,19 +318,7 @@ func (h *Handler) reholdReviewedTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 		return reviewConflict("session_closed", "the session is cancelled, the payment can only be returned")
 	}
 	err := savepoint(ctx, tx, func(sp pgx.Tx) error {
-		q := gen.New(sp)
-		before, err := q.ListOrderItemsByOrder(ctx, ord.ID)
-		if err != nil {
-			return err
-		}
-		if err := h.reholdForLatePaymentTx(ctx, q, pi, t.cs, ord); err != nil {
-			return err
-		}
-		after, err := q.ListOrderItemsByOrder(ctx, ord.ID)
-		if err == nil && len(after) != len(before) {
-			err = fmt.Errorf("%d places of %d could be taken", len(after), len(before))
-		}
-		return err
+		return h.reholdForLatePaymentTx(ctx, sp, pi, t.cs, ord, false)
 	})
 	if err == nil {
 		return nil
@@ -344,14 +334,23 @@ func (h *Handler) reholdReviewedTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 }
 
 // closeTicketReviewTx closes the checkout, the order and the hold of a payment
-// that ends without tickets. The checkout of a second payment is left alone:
-// another payment bought its tickets.
+// that ends without tickets. They are left alone for a second payment (another
+// one bought the tickets) and while another payment of the checkout waits for
+// an operator: the last of them closes them. Two decisions at once are put in
+// order by the lock of the checkout.
 func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason string) error {
 	if t.second() {
 		return nil
 	}
-	if err := otherPaymentConflict(ctx, tx, t); err != nil {
+	others, err := loadOtherPayments(ctx, tx, []uuid.UUID{t.cs.ID}, t.pi.ID)
+	if err != nil {
 		return err
+	}
+	if others.canPay {
+		return errAnotherPayment
+	}
+	if others.inReview {
+		return nil
 	}
 	q := gen.New(tx)
 	if t.ord != nil {

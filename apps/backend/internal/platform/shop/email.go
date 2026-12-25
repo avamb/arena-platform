@@ -59,7 +59,7 @@ type OrderEmailPayload struct {
 }
 
 // orderEmailAttempts is the job's retry budget (a mail outage).
-const orderEmailAttempts = 8
+const orderEmailAttempts = worker.LetterMaxAttempts
 
 // enqueueOrderEmailTx queues the buyer's e-mail inside tx. It runs behind a
 // SAVEPOINT: this is called inside the payment webhook's money transaction,

@@ -37,7 +37,7 @@ import (
 )
 
 // DefaultLetterMaxAttempts matches the self-service password-reset job.
-const DefaultLetterMaxAttempts = 5
+const DefaultLetterMaxAttempts = worker.LetterMaxAttempts
 
 // NeedsReset reports whether an existing account must be reset before it
 // receives a new membership: its e-mail address was never confirmed, it holds

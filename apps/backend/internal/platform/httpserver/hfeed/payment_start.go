@@ -275,6 +275,8 @@ type PaymentAttempt struct {
 	// ProviderPaymentID is the id the provider will know the payment by: the
 	// request's reference.
 	ProviderPaymentID string
+	// Config is the payment configuration the provider is about to be asked with.
+	Config gen.PaymentConfigRef
 }
 
 // reference is the arena id a hosted payment is filed under at the provider.
@@ -309,6 +311,8 @@ type HostedCheckoutResult struct {
 	// AttemptRecorded reports that HostedCheckoutRequest.RecordAttempt ran
 	// and succeeded: the payment row exists, the caller only fills its page.
 	AttemptRecorded bool
+	// Config is the payment configuration the page was created with.
+	Config gen.PaymentConfigRef
 }
 
 // PaymentStarter creates the provider-hosted payment page for a confirmed
@@ -425,6 +429,7 @@ type hostedPaymentConfig struct {
 	// of guessing (2026-09-20). Never log the key itself.
 	configID string
 	mode     string
+	ref      gen.PaymentConfigRef
 	// verification is the config's verification_status: what the provider
 	// itself said about the credential the last time arena asked ("ok",
 	// "failed" or "unverified").
@@ -509,6 +514,7 @@ func (s *StripePaymentStarter) resolveConfigWith(ctx context.Context, orgID, cha
 		secrets:         payments.SecretsFromJSON(cfg.Secrets),
 		configID:        cfg.ID.String(),
 		mode:            cfg.Mode,
+		ref:             cfg.Ref(),
 		verification:    cfg.VerificationStatus,
 		channelSettings: ch.Settings,
 	}, nil
@@ -645,7 +651,7 @@ func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req Host
 
 	attemptRecorded := false
 	if caps.ReferenceIsPaymentID && req.RecordAttempt != nil {
-		if err := req.RecordAttempt(ctx, PaymentAttempt{Provider: provider, ProviderPaymentID: req.reference()}); err != nil {
+		if err := req.RecordAttempt(ctx, PaymentAttempt{Provider: provider, ProviderPaymentID: req.reference(), Config: cfg.ref}); err != nil {
 			// Nothing has been sent to the provider: refusing now loses the
 			// cart, never a payment.
 			return nil, &PaymentStartError{
@@ -703,6 +709,7 @@ func (s *StripePaymentStarter) StartHostedCheckout(ctx context.Context, req Host
 		PaymentID:       resp.PaymentID,
 		Provider:        provider,
 		AttemptRecorded: attemptRecorded,
+		Config:          cfg.ref,
 	}, nil
 }
 
@@ -1104,7 +1111,7 @@ func (h *Handler) startHostedPayment(
 			var pi gen.PaymentIntentRow
 			var err error
 			if in.ShopAmount > 0 {
-				attempt := newPageAttempt(in, a.Provider, a.ProviderPaymentID, "")
+				attempt := newPageAttempt(in, a.Provider, a.ProviderPaymentID, "", a.Config)
 				attempt.amount = in.amount()
 				// Keep the deadline sent to the provider even when its answer is lost.
 				attempt.pageExpiresAt = in.pageExpiry(h.paymentGrace)
@@ -1112,7 +1119,7 @@ func (h *Handler) startHostedPayment(
 			} else {
 				pi, err = h.checkoutQueries.InsertHostedPaymentAttempt(ctx,
 					&csID, in.CheckCtx.OrgID, a.Provider, a.ProviderPaymentID,
-					in.amount(), in.Breakdown.Currency,
+					in.amount(), in.Breakdown.Currency, a.Config,
 				)
 			}
 			if err != nil {
@@ -1216,7 +1223,7 @@ func (h *Handler) startHostedPayment(
 		// every checkout.session.* webhook event identifies this payment by.
 		// The attempt and its page expiry in one row; on the hold path under
 		// the hold's row lock, refused when the hold closed meanwhile.
-		attempt := newPageAttempt(in, result.Provider, result.SessionID, result.RedirectURL)
+		attempt := newPageAttempt(in, result.Provider, result.SessionID, result.RedirectURL, result.Config)
 		attempt.amount = in.amount()
 		_, err := h.recordCartPageAttempt(ctx, attempt, in.ShopAmount, in.Lines)
 		if errors.Is(err, errHoldClosedForPage) {

@@ -33,6 +33,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
@@ -375,7 +376,7 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 
 	// ── 3b. Offer the hosted payment page back while it can still be paid ────
 	if publicStatus == publicStatusPending && reservation.ExpiresAt.After(time.Now().UTC()) {
-		if url := h.pendingPaymentURL(ctx, cs.ID); url != "" {
+		if url := h.pendingPaymentURL(ctx, cs); url != "" {
 			resp.PaymentURL = &url
 		} else if wantsPaymentBlock(r) {
 			if block := h.pendingEmbeddedPayment(ctx, cs); block != nil {
@@ -560,11 +561,20 @@ func (h *Handler) latePaymentOutcome(ctx context.Context, checkoutSessionID uuid
 //
 // Best-effort throughout: the order status must render even when the payment
 // lookup fails.
-func (h *Handler) pendingPaymentURL(ctx context.Context, checkoutSessionID uuid.UUID) string {
+//
+// A page that has ended, that arena asked the provider to close, or that was
+// opened for another amount or currency is never offered (paymentPages):
+// after /recover it would be a dead end, or a payment that is only refunded.
+func (h *Handler) pendingPaymentURL(ctx context.Context, cs gen.CheckoutSessionRow) string {
+	checkoutSessionID := cs.ID
 	if h.checkoutQueries == nil {
 		return ""
 	}
 	intents, err := h.checkoutQueries.ListPaymentIntentsByCheckout(ctx, checkoutSessionID)
+	var pages map[uuid.UUID]paymentPage
+	if err == nil && len(intents) > 0 {
+		pages, err = h.paymentPages(ctx, checkoutSessionID)
+	}
 	if err != nil {
 		h.logger.Warn("public_checkout_status: payment intent lookup failed",
 			slog.String("checkout_session_id", checkoutSessionID.String()),
@@ -576,6 +586,9 @@ func (h *Handler) pendingPaymentURL(ctx context.Context, checkoutSessionID uuid.
 	// failure adds a row rather than replacing one.
 	for _, pi := range intents {
 		if pi.State == "succeeded" || pi.State == "failed" || intentSuperseded(pi) {
+			continue
+		}
+		if !pages[pi.ID].payable {
 			continue
 		}
 		if pi.HostedCheckoutURL != nil && *pi.HostedCheckoutURL != "" {

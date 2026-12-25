@@ -4,6 +4,7 @@ package httpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -112,10 +113,10 @@ func TestTicketPaymentReview_SucceededIssuesTickets(t *testing.T) {
 		t.Fatalf("failed after succeeded = %d %v; want 409", code, out)
 	}
 
-	// The hold ran out while the payment waited; the places are free.
-	p = f.parked(t, ctx, 0)
-	resID, _ := reservationOf(t, ctx, f.pool, p.cs)
-	f.endHold(t, ctx, p)
+	// The hold ran out before the money was reported; the places are free.
+	late, _, _ := startHostedCheckout(t, ctx, f.srv, f.hostedOrgFixture)
+	resID, _ := reservationOf(t, ctx, f.pool, late)
+	p = f.parkLate(t, ctx, late)
 	if code, out := f.decide(p.intent, "succeeded"); code != http.StatusOK {
 		t.Fatalf("succeeded with free places = %d %v; want 200", code, out)
 	}
@@ -131,26 +132,29 @@ func TestTicketPaymentReview_SucceededIssuesTickets(t *testing.T) {
 	}
 }
 
-// endHold gives the places of a parked payment back, as the sweep does.
-func (f *reviewFixture) endHold(t *testing.T, ctx context.Context, p parkedPayment) {
+// parkLate parks a payment that was reported paid after its page had failed
+// and its hold had ended with the order.
+func (f *reviewFixture) parkLate(t *testing.T, ctx context.Context, csID uuid.UUID) parkedPayment {
 	t.Helper()
-	resID, state := reservationOf(t, ctx, f.pool, p.cs)
-	if state != "draft" && state != "active" {
-		return
+	p := parkedPayment{cs: csID}
+	if err := f.pool.QueryRow(ctx, `SELECT id, provider_payment_id, amount FROM payment_intents WHERE checkout_session_id = $1`, csID).Scan(&p.intent, &p.provider, &p.total); err != nil {
+		t.Fatal(err)
 	}
-	mustExec(t, ctx, f.pool, `WITH freed AS (
-		UPDATE session_seats SET status = 'available', reservation_id = NULL WHERE reservation_id = $1 RETURNING session_id)
-		UPDATE inventory_ledger l SET capacity_held = capacity_held - (SELECT count(*) FROM freed) WHERE session_id = $2`, resID, f.sessionID)
-	mustExec(t, ctx, f.pool, `DELETE FROM reservation_seats WHERE reservation_id = $1`, resID)
-	mustExec(t, ctx, f.pool, `UPDATE reservations SET state = 'expired' WHERE id = $1`, resID)
+	f.hook(t, stripeSessionEvent("checkout.session.expired", p.provider, "expired", "unpaid"))
+	expireHold(t, ctx, f.pool, csID)
+	f.hook(t, stripeSessionCompletedWithAmount(p.provider, "pi_late_"+uuid.NewString()[:8], p.total, "eur"))
+	if m := moneyFootprintOf(t, ctx, f.pool, p.cs, p.provider); m.IntentState != "manual_review" || m.Order != "expired" {
+		t.Fatalf("a payment after the end of its hold: %+v; want it under review", m)
+	}
+	return p
 }
 
 // Places somebody else has: a clear 409, and nothing changes.
 func TestTicketPaymentReview_PlacesGoneChangesNothing(t *testing.T) {
 	f, ctx := newReviewFixture(t, "revgone", 0), t.Context()
 	f.acceptRefunds()
-	p := f.parked(t, ctx, 0)
-	f.endHold(t, ctx, p)
+	late, _, _ := startHostedCheckout(t, ctx, f.srv, f.hostedOrgFixture)
+	p := f.parkLate(t, ctx, late)
 	mustExec(t, ctx, f.pool, `UPDATE session_seats SET status = 'unavailable' WHERE session_id = $1 AND status = 'available'`, f.sessionID)
 	before := moneyFootprintOf(t, ctx, f.pool, p.cs, p.provider)
 	code, out := f.decide(p.intent, "succeeded")
@@ -187,7 +191,7 @@ func (f *reviewFixture) refund(t *testing.T, ctx context.Context, p parkedPaymen
 		t.Fatalf("approve = %d %v; want 200 succeeded", code, out)
 	}
 	m := moneyFootprintOf(t, ctx, f.pool, p.cs, p.provider)
-	if m.IntentState != "succeeded" || m.Checkout != "abandoned" || (m.Order != "cancelled" && m.Order != "expired") || m.IssueJobs != 0 || m.Refunds != 1 {
+	if m.IntentState != "succeeded" || (m.Checkout != "abandoned" && m.Checkout != "expired") || (m.Order != "cancelled" && m.Order != "expired") || m.IssueJobs != 0 || m.Refunds != 1 {
 		t.Fatalf("after the refund: %+v; want the checkout and the order closed", m)
 	}
 	if code, _ = f.staff(http.MethodPost, "/v1/refunds/"+id+"/approve", "{}"); code != http.StatusConflict {
@@ -378,4 +382,46 @@ func TestTicketPaymentReview_RaceOneOutcome(t *testing.T) {
 		}
 	}
 	t.Logf("issued %d, closed %d", issued, closed)
+}
+
+// A hold with numbered seats that ran out before the money was reported: the same seats
+// and places are taken again whole and the buyer gets their tickets; with one
+// seat gone nothing is.
+func TestTicketPaymentReview_NumberedSeatsAreTakenAgain(t *testing.T) {
+	f, ctx := newReviewFixture(t, "revseat", 0), t.Context()
+	hs, _, gaTier := f.addHybridSession(t, ctx)
+	t.Cleanup(func() { f.cleanupTickets(hs) })
+	start := func(seats ...string) parkedPayment {
+		t.Helper()
+		code, body := f.postJSON(t, f.srv, f.feedToken, "/checkout/start", map[string]any{
+			"session_id": hs.String(), "seats": seats, "ga_items": []map[string]any{{"tier_id": gaTier.String(), "quantity": 1}},
+			"buyer": map[string]any{"email": uuid.NewString()[:8] + "-" + f.buyerMail, "name": "Seat Buyer", "phone": f.buyerPhone},
+		})
+		var out hostedStartResponse
+		if _ = json.Unmarshal(body, &out); code != http.StatusCreated {
+			t.Fatalf("start = %d %s", code, body)
+		}
+		return f.parkLate(t, ctx, uuid.MustParse(out.CheckoutSession.ID))
+	}
+
+	p := start("A|1|1", "A|1|2")
+	if code, out := f.decide(p.intent, "succeeded"); code != http.StatusOK {
+		t.Fatalf("succeeded with free seats = %d %v; want 200", code, out)
+	}
+	runIssueJobs(t, ctx, f.srv, p.cs)
+	var keys string
+	if err := f.pool.QueryRow(ctx, `SELECT string_agg(seat_key, ',' ORDER BY seat_key) FROM tickets WHERE checkout_session_id = $1 AND seat_key LIKE 'A|%'`, p.cs).Scan(&keys); err != nil || keys != "A|1|1,A|1|2" {
+		t.Fatalf("seats on the tickets = %q (%v)", keys, err)
+	}
+	if held, sold := placesOf(t, ctx, f.pool, hs); held != 0 || sold != 3 {
+		t.Fatalf("held %d sold %d; want 0 and 3", held, sold)
+	}
+
+	p = start("A|1|3", "A|1|4")
+	mustExec(t, ctx, f.pool, `UPDATE session_seats SET status = 'unavailable' WHERE session_id = $1 AND seat_key = 'A|1|4'`, hs)
+	code, out := f.decide(p.intent, "succeeded")
+	f.mustRefuse(t, "succeeded with a seat gone", code, out, "payment_intent.places_unavailable")
+	if held, sold := placesOf(t, ctx, f.pool, hs); held != 0 || sold != 3 {
+		t.Fatalf("held %d sold %d after a refused decision; want 0 and 3", held, sold)
+	}
 }

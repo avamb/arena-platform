@@ -9,6 +9,7 @@ package httpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 type scanEnv struct {
@@ -259,10 +261,14 @@ func TestRefundScanned_OwnersNoticeIsHonest(t *testing.T) {
 // failingMailbox refuses one address while fail is set.
 type failingMailbox struct {
 	scannedMailbox
-	failTo string
+	failTo   string
+	refuseTo string // refused for good
 }
 
 func (m *failingMailbox) Send(ctx context.Context, msg email.Message) error {
+	if m.refuseTo != "" && msg.To == m.refuseTo {
+		return &email.RecipientError{Err: errors.New("550 no such user")}
+	}
 	if m.failTo != "" && msg.To == m.failTo {
 		return fmt.Errorf("mailbox %s refused", msg.To)
 	}
@@ -288,6 +294,11 @@ func TestRefundScanned_RetryMailsOnlyTheAddressThatFailed(t *testing.T) {
 		refunds.JobTypeScannedAlertEmail, e.org.String()).Scan(&payload); err != nil {
 		t.Fatal(err)
 	}
+	var first string
+	if err := e.srv.pgxPool.QueryRow(ctx, `SELECT u.email FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.org_id = $1 AND m.role = 'org_admin' AND m.status = 'active' AND u.id <> $2`, e.org, second.ID).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
 	box := &failingMailbox{failTo: second.Email}
 	handler := delivery.NewScannedAlertHandler(delivery.ScannedAlertOptions{Sender: box, DB: e.srv.pgxPool})
 	if err := handler(ctx, payload); err == nil {
@@ -304,6 +315,72 @@ func TestRefundScanned_RetryMailsOnlyTheAddressThatFailed(t *testing.T) {
 		t.Fatalf("after the retry: %+v; want exactly one more letter, to %s", box.msgs, second.Email)
 	}
 	e.exec(t, `DELETE FROM refund_scan_notice_sends WHERE email = ANY($1)`, []string{box.msgs[0].To, box.msgs[1].To})
+
+	// One address is refused for good while the other fails for now: once the
+	// other has its letter, the refusal still ends the job as failed.
+	box = &failingMailbox{failTo: second.Email, refuseTo: first}
+	handler = delivery.NewScannedAlertHandler(delivery.ScannedAlertOptions{Sender: box, DB: e.srv.pgxPool})
+	if err := handler(ctx, payload); err == nil || worker.IsPermanent(err) {
+		t.Fatalf("one of two addresses may still get it: %v, want a retry", err)
+	}
+	box.failTo = ""
+	if err := handler(ctx, payload); !worker.IsPermanent(err) || len(box.msgs) != 1 {
+		t.Fatalf("only the refused address is left: %v, %d letters; want a permanent failure and one letter", err, len(box.msgs))
+	}
+	e.exec(t, `DELETE FROM refund_scan_notice_sends WHERE email = $1`, second.Email)
+}
+
+// stoppingMailbox accepts one letter while the worker is being stopped; every
+// later letter fails on the cancelled context.
+type stoppingMailbox struct {
+	scannedMailbox
+	stop context.CancelFunc
+}
+
+func (m *stoppingMailbox) Send(ctx context.Context, msg email.Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.stop()
+	return m.scannedMailbox.Send(ctx, msg)
+}
+
+// A letter accepted while the worker stops is remembered, so the retry after
+// the restart mails only the other owner.
+func TestRefundScanned_StopDuringTheNoticeRepeatsNoLetter(t *testing.T) {
+	e := newScanEnv(t)
+	ctx := context.Background()
+	second, err := e.pf.q.InsertUser(ctx, "scan3-c-"+uuid.NewString()+"@example.test", "x", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `INSERT INTO memberships (user_id, org_id, role, status) VALUES ($1, $2, 'org_admin', 'active')`, second.ID, e.org)
+	e.exec(t, `UPDATE tickets SET used_at = now() WHERE id = $1`, e.f.tickets[0])
+	if st, _ := e.createRefund(t, 0); st != http.StatusConflict {
+		t.Fatalf("create: %d; want 409", st)
+	}
+	var payload []byte
+	if err := e.srv.pgxPool.QueryRow(ctx, `SELECT payload::text FROM worker_jobs WHERE job_type = $1 AND payload->>'org_id' = $2`,
+		refunds.JobTypeScannedAlertEmail, e.org.String()).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	jobCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	stopping := &stoppingMailbox{stop: stop}
+	if err := delivery.NewScannedAlertHandler(delivery.ScannedAlertOptions{Sender: stopping, DB: e.srv.pgxPool})(jobCtx, payload); err == nil {
+		t.Fatal("the second owner has no letter: the job must be retried")
+	}
+	if len(stopping.msgs) != 1 {
+		t.Fatalf("%d letters before the stop; want 1", len(stopping.msgs))
+	}
+	box := &scannedMailbox{}
+	if err := delivery.NewScannedAlertHandler(delivery.ScannedAlertOptions{Sender: box, DB: e.srv.pgxPool})(ctx, payload); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(box.msgs) != 1 || box.msgs[0].To == stopping.msgs[0].To {
+		t.Fatalf("retry mailed %+v; want one letter, not to %s", box.msgs, stopping.msgs[0].To)
+	}
+	e.exec(t, `DELETE FROM refund_scan_notice_sends WHERE email = ANY($1)`, []string{stopping.msgs[0].To, box.msgs[0].To})
 }
 
 // The superadmin's exception is honoured by the per-ticket routes only: the

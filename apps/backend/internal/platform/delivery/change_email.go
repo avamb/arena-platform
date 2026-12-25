@@ -181,7 +181,9 @@ func (h *changeEmail) handle(ctx context.Context, payload []byte) error {
 		ids = append(ids, t.TicketID)
 	}
 	letter.TicketNumbers = letterTicketNumbers(ctx, h.opts.DB, ids)
-	if sendErr := sendRecorded(ctx, h.opts.Sender, h.opts.DB, h.logger, letter, msg, nil); sendErr != nil {
+	sendErr := sendRecorded(ctx, h.opts.Sender, h.opts.DB, h.logger, letter, msg, nil)
+	ctx = context.WithoutCancel(ctx) // the outcome is recorded even during a shutdown
+	if sendErr != nil {
 		h.record(ctx, changeID, orderID, sessionchange.StateFailed, sendErr.Error())
 		h.logger.Warn("delivery: change e-mail send failed; worker will retry",
 			slog.String("change_id", changeID.String()),

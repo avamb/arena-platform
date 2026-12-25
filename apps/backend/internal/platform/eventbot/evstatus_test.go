@@ -1,10 +1,13 @@
 package eventbot
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 )
 
 // The card shows exactly the buttons the lifecycle allows from the event's
@@ -121,5 +124,33 @@ func TestEvsNameIsEscaped(t *testing.T) {
 	got := b.texts.T("en", "bot.evs.off_ask", map[string]any{"Name": Esc("<b>x</b>")})
 	if strings.Contains(got, "<b>x</b>") || !strings.Contains(got, "&lt;b&gt;x") {
 		t.Errorf("the name must be escaped: %s", got)
+	}
+}
+
+// Each reason the API gives for not deleting an event has a text of its own.
+func TestEvsShowBlocked_NamesTheReason(t *testing.T) {
+	for _, c := range []struct {
+		blocked    string
+		canArchive bool
+		key        string
+		archive    bool
+	}{
+		{"has_paid_orders", true, "bot.evs.delete_blocked", true},
+		{"has_paid_orders", false, "bot.evs.delete_blocked_arch", false},
+		{"has_open_orders", true, "bot.evs.delete_blocked_open", false},
+		{"", true, "bot.evs.delete_blocked_open", false},
+	} {
+		b, stub := newFeedBot(t)
+		ev := openapi.EventItem{Id: uuid.New(), Name: "Show"}
+		imp := openapi.EventDeleteImpact{Blocked: c.blocked, CanArchive: c.canArchive, CanDelete: c.blocked == ""}
+		b.evsShowBlocked(context.Background(), 42, nil, "ru", ev, imp)
+		text, data := lastCall(t, stub)
+		want := b.texts.T("ru", c.key, map[string]any{"Name": "Show", "Orders": 0, "Tickets": 0})
+		if !strings.Contains(text, want) {
+			t.Errorf("%s: %q, want %q", c.blocked, text, want)
+		}
+		if got := strings.Contains(strings.Join(data, " "), ":"+evsActArchive); got != c.archive {
+			t.Errorf("%s: archive offered %v, buttons %v", c.blocked, got, data)
+		}
 	}
 }

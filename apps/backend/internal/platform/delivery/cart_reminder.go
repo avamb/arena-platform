@@ -188,6 +188,9 @@ func NewCartReminderHandler(opts GrowthLetterOptions) worker.HandlerFunc {
 			return nil
 		}
 		if err := sendRecorded(ctx, opts.Sender, opts.DB, logger, letter, msg, nil); err != nil {
+			if email.IsOutcomeUnknown(err) {
+				return err // the claim stays: the letter may be out
+			}
 			if relErr := cartreminder.Release(context.WithoutCancel(ctx), opts.DB, orderID, claimAt); relErr != nil {
 				logger.Warn("delivery: cart reminder claim not released",
 					slog.String("order_id", orderID.String()), slog.String("error", relErr.Error()))

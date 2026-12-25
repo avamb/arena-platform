@@ -24,6 +24,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/clock"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker_jobs.job_type this package handles.
@@ -94,6 +95,7 @@ const (
 	fpPaidNoTickets     = "paid_no_tickets"
 	fpPaymentNotDone    = "payment_not_completed"
 	fpManualReview      = "manual_review"
+	fpPayUnconfirmed    = "payment_unconfirmed"
 	fpCancelRefundMiss  = "cancel_refund_missing"
 	fpExtRefundOverlap  = "external_refund_overlap"
 	fpLag               = "lag"
@@ -117,14 +119,7 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler {
 }
 
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, JobType, at); err != nil {
-		return fmt.Errorf("opswatchdog: schedule next run: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // ScheduleInitialJob enqueues the first watchdog run at arena-worker startup
@@ -133,25 +128,7 @@ func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
 // EnsureInitialCursors before (or right after) this so the very first run
 // never replays pre-existing sales/refunds/dead-letter history.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*) FROM worker_jobs
-		 WHERE job_type = $1 AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("opswatchdog: check initial job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, JobType); err != nil {
-		return fmt.Errorf("opswatchdog: enqueue initial job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }
 
 // Options configures the handler returned by NewHandler.
@@ -181,6 +158,12 @@ type Options struct {
 	// HeartbeatHourUTC is the UTC hour (0-23) at which the once-daily
 	// heartbeat digest fires. Defaults to 7.
 	HeartbeatHourUTC int
+	// PeriodicJobTypes are the self-scheduling jobs this worker runs; each
+	// must always have a pending or claimed row. Empty disables the check.
+	PeriodicJobTypes []string
+	// LetterJobTypes are the jobs that send a letter to a person. Empty
+	// disables the waiting-letters check.
+	LetterJobTypes []string
 	// RenotifyInterval overrides AlertEngine.RenotifyInterval (tests only).
 	RenotifyInterval time.Duration
 }
@@ -199,6 +182,8 @@ type runner struct {
 	clk              clock.Clock
 	logger           *slog.Logger
 	heartbeatHourUTC int
+	periodicJobTypes []string
+	letterJobTypes   []string
 
 	mu         sync.Mutex
 	failCounts map[string]int
@@ -208,7 +193,7 @@ type runner struct {
 
 // NewHandler returns the handler for job_type=JobType. Its signature
 // matches worker.HandlerFunc so it can be passed straight to
-// (*worker.Registry).Register without this package importing worker.
+// (*worker.Registry).Register.
 //
 // The handler always returns nil (success): a single check failing must
 // never stop the others or disrupt the self-scheduling cadence (see the
@@ -245,18 +230,19 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 			Logger:           opts.Logger,
 		},
 		heartbeatHourUTC: opts.HeartbeatHourUTC,
+		periodicJobTypes: opts.PeriodicJobTypes,
+		letterJobTypes:   opts.LetterJobTypes,
 		failCounts:       map[string]int{},
 		unresolved:       map[string]bool{},
 	}
 
 	return func(ctx context.Context, _ []byte) error {
-		r.runAll(ctx)
-
 		if opts.Scheduler != nil {
 			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
 				return fmt.Errorf("opswatchdog: schedule next run: %w", err)
 			}
 		}
+		r.runAll(ctx)
 		return nil
 	}
 }
@@ -274,10 +260,14 @@ func (r *runner) runAll(ctx context.Context) {
 		{"paid_no_tickets", r.checkPaidNoTickets},
 		{"payment_not_completed", r.checkPaymentNotCompleted},
 		{"manual_review", r.checkManualReview},
+		{"payment_unconfirmed", r.checkPaymentUnconfirmed},
 		{"cancel_refund_missing", r.checkCancelRefundMissing},
 		{"external_refund_overlap", r.checkExternalRefundOverlap},
 		{"dead_letters", r.checkDeadLetters},
 		{"lag", r.checkLag},
+		{"outbox_stalled", r.checkOutboxStalled},
+		{"periodic_jobs", r.checkPeriodicJobs},
+		{"letters_waiting", r.checkLettersWaiting},
 		{"refunds_feed", r.checkRefundsFeed},
 		{"heartbeat", r.checkHeartbeat},
 	}

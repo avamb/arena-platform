@@ -136,14 +136,16 @@ func (q *Queries) GetPaymentProviderConfigByID(ctx context.Context, id, orgID uu
 const getPaymentProviderConfigByIDUnscoped = `-- name: GetPaymentProviderConfigByIDUnscoped :one
 SELECT id, org_id, provider, mode, provider_account_id, public_config, secrets, status, is_active, created_at, updated_at, deleted_at, verification_status, verified_at, verification_error
 FROM   payment_provider_configs
-WHERE  id = $1
-  AND  deleted_at IS NULL`
+WHERE  id = $1`
 
 // GetPaymentProviderConfigByIDUnscoped fetches a config by its UUID primary
-// key WITHOUT an org scope. Returns pgx.ErrNoRows when not found or deleted.
+// key WITHOUT an org scope, soft-deleted rows included. Returns pgx.ErrNoRows
+// when there is no such row. The caller looks at DeletedAt and IsActive.
 //
-// It exists for exactly one caller: the per-config payment webhook route
-// POST /v1/payment-intents/webhook/{config_id}. The caller there is the
+// It exists for the per-config payment webhook route
+// POST /v1/payment-intents/webhook/{config_id}, and for reading a payment
+// back with the config that verified its webhook (the refund engine's module
+// source, which compares OrgID itself). The caller of the webhook there is the
 // payment provider, which has no arena identity and cannot supply an org —
 // the config id in the path IS the routing key, and the org it belongs to is
 // what this read establishes, so the signature can then be checked against

@@ -7406,6 +7406,13 @@ export interface paths {
          *     the response cannot be used to probe which ids belong to whom. The
          *     only work done before the signature check is one primary-key read.
          *
+         *     A config that was switched off, is incomplete or was deleted still
+         *     receives: an event its own secret verifies is processed as on an
+         *     active config, because payments, refunds and disputes of that
+         *     account arrive after it stopped taking new payments. A deleted
+         *     config settles only payments started before it was deleted; an
+         *     event of a later one is acknowledged as not an arena payment.
+         *
          *     Everything after authentication — body shapes, event-type mapping,
          *     the `payment_status` gate on `checkout.session.completed`,
          *     idempotency, and the state machine — is identical to
@@ -10825,21 +10832,22 @@ export interface paths {
         put?: never;
         /**
          * Re-capture expired hold for a public checkout session
-         * @description One-click re-capture of the SAME seats or GA capacity that were
-         *     originally reserved under the checkout session identified by
-         *     `checkout_token`.
+         * @description Takes the general admission places of an expired checkout again,
+         *     for the widget's "Try again" path (design note §4.4 WID-0c,
+         *     feature #320). A hold that has not ended is returned as it is.
          *
-         *     Intended for the widget's "Try again" / countdown-expired recovery
-         *     path (design note §4.4 WID-0c, feature #320).
+         *     If all places are free, a fresh reservation is created, the checkout
+         *     session is confirmed again at **today's** prices, its order waits for
+         *     payment again, and the new `expires_at` is returned.
          *
-         *     If **all** original seats/zones are still available a fresh
-         *     reservation is created, the checkout session is reset to
-         *     `created` state, re-confirmed with the original pricing snapshot,
-         *     and the new `expires_at` is returned.
+         *     A hold with **numbered seats** is not taken again once it has ended:
+         *     the answer is `409 reservation.seats_conflict`, nothing is written,
+         *     and the buyer chooses the seats again. A cart of seats and general
+         *     admission is refused as a whole.
          *
-         *     If **any** original seat is no longer available the endpoint returns
-         *     `409 Conflict` with a per-seat availability map so the widget can
-         *     highlight the unavailable seats to the buyer.
+         *     A payment made on the page opened before this call is still settled:
+         *     it completes the order when its amount equals the new total, else
+         *     the places are released and the payment is refunded in full.
          *
          *     No JWT is required — the opaque `checkout_token` in the path is
          *     the credential.  Rate-limited via the shared public-feed limiter.
@@ -10876,8 +10884,8 @@ export interface paths {
          *       cancelled. A payment the provider confirms later is refunded in
          *       full (`late_payment: refund_requested` on the order status);
          *     * a provider whose hosted page cannot be read back (Stripe) and was
-         *       handed out: 409 `checkout.payment_in_progress`; its page expires
-         *       by itself;
+         *       handed out: 409 `checkout.payment_in_progress` until its page has
+         *       ended, then the order is cancelled;
          *     * an open embedded payment (spec 65, also a prepared order the
          *       widget cancels when its sheet closes): it is expired at the
          *       provider first. Expired: the cancel goes on (order cancelled,
@@ -23765,7 +23773,7 @@ export interface components {
             test_outcome_available: boolean;
             /** @description Set by the rebuild route — the evidence was saved as a draft at the provider. */
             draft_saved?: boolean;
-            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable). */
+            /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, dispute_not_found when the payment key belongs to another account, closed_for_evidence, provider_unavailable). */
             draft_error?: string | null;
         };
         /** @description The organizer's answer. */
@@ -37452,8 +37460,9 @@ export interface components {
              *     It lets a buyer who bounced off the payment page — closed the tab,
              *     lost signal, hit back — return to the SAME hosted session instead
              *     of rebuilding their cart. Omitted once the order is paid, expired
-             *     or failed, and omitted once the hosted session's own expiry has
-             *     passed.
+             *     or failed, and omitted once the page has ended, was closed, or
+             *     asks for another amount than the order costs now. After
+             *     `POST .../recover` it is omitted: that call opens no new page.
              */
             payment_url?: string;
             /**
@@ -75594,9 +75603,9 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.invalid_signature` — the signature did not verify
-             *     against this config's secret, the expected signature header was
-             *     absent, or the config has no signing secret stored.
+             * @description `webhook.invalid_signature` — on an active config the signature
+             *     did not verify against its secret, the expected signature header
+             *     was absent, or the config has no signing secret stored.
              */
             401: {
                 headers: {
@@ -75607,10 +75616,11 @@ export interface operations {
                 };
             };
             /**
-             * @description `webhook.config_not_found` — unknown, deleted, inactive or
-             *     not-fully-configured config. Deliberately detail-free and
-             *     identical for every one of those cases, so the endpoint cannot
-             *     be used to enumerate config ids.
+             * @description `webhook.config_not_found` — unknown config, or a switched off,
+             *     incomplete or deleted one whose own secret does not verify the
+             *     delivery. Deliberately detail-free and identical for every one
+             *     of those cases, so the endpoint cannot be used to enumerate
+             *     config ids.
              */
             404: {
                 headers: {
@@ -84979,7 +84989,9 @@ export interface operations {
              * @description Checkout is in a non-recoverable terminal state:
              *
              *     * `checkout.already_completed` — the order was already paid.
-             *     * `checkout.abandoned` — the session was explicitly abandoned.
+             *     * `checkout.abandoned` — the session was explicitly abandoned, its
+             *       order is neither waiting for payment nor expired, or a payment
+             *       of it was already received and is being returned or reviewed.
              */
             400: {
                 headers: {
@@ -85002,11 +85014,11 @@ export interface operations {
                 };
             };
             /**
-             * @description One or more original seats are no longer available
+             * @description The hold had numbered seats and has ended
              *     (`reservation.seats_conflict`) or GA capacity is exhausted
-             *     (`reservation.over_capacity`).  The `details.conflicts` array
-             *     lists every requested seat_key with its current status so the
-             *     widget can highlight which seats are taken.
+             *     (`reservation.over_capacity`).  `details.conflicts` lists the
+             *     seats that are taken; it is empty when the ended hold no longer
+             *     keeps its seats.
              */
             409: {
                 headers: {
@@ -99901,7 +99913,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
+            /** @description No package yet (dispute.package_missing), the payment key cannot answer disputes (dispute.key_not_writable) or belongs to an account without this dispute (dispute.not_found_at_provider), no recipient address (dispute.recipient_required), or a test outcome with a live key (dispute.test_outcome_live). */
             422: {
                 headers: {
                     [name: string]: unknown;

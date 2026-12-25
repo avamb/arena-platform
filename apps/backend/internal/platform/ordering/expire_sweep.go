@@ -13,6 +13,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,7 +29,7 @@ import (
 // order per customer+session" index frees up.
 //
 // The job is self-scheduling in the same cron-like way as idempotency.cleanup:
-// each successful run enqueues the next one. That keeps the worker's job
+// each run enqueues the next one before its work. That keeps the worker's job
 // vocabulary uniform (no separate ticker goroutine to supervise) and means a
 // worker restart resumes the cadence from ScheduleInitialExpireSweepJob.
 
@@ -70,14 +71,7 @@ func NewPGSweepScheduler(pool *pgxpool.Pool) *PGSweepScheduler {
 // ScheduleNext implements SweepScheduler by inserting a pending worker_jobs
 // row due at `at`.
 func (s *PGSweepScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, ExpireSweepJobType, at); err != nil {
-		return fmt.Errorf("ordering: schedule next expire sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, ExpireSweepJobType, at)
 }
 
 // ExpireSweepOptions configures the handler returned by NewExpireSweepHandler.
@@ -129,15 +123,16 @@ func NewExpireSweepHandler(opts ExpireSweepOptions) func(ctx context.Context, pa
 	}
 
 	return func(ctx context.Context, _ []byte) error {
-		expired, err := RunExpireSweepWithGrace(ctx, opts.Store, opts.Now(), opts.Grace, opts.BatchSize, opts.Logger)
-		if err != nil {
-			return err
-		}
-
+		// Before the work: a run that fails every retry must not end the chain.
 		if opts.Scheduler != nil {
 			if schedErr := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); schedErr != nil {
 				return fmt.Errorf("ordering expire sweep: schedule next run: %w", schedErr)
 			}
+		}
+
+		expired, err := RunExpireSweepWithGrace(ctx, opts.Store, opts.Now(), opts.Grace, opts.BatchSize, opts.Logger)
+		if err != nil {
+			return err
 		}
 
 		opts.Logger.Info("order expire sweep complete", "expired", expired)
@@ -236,26 +231,5 @@ func expireSweepOrder(ctx context.Context, store SweepStore, id uuid.UUID) error
 // startup unless one is already pending or claimed. Every later run is
 // self-scheduled by the handler.
 func ScheduleInitialExpireSweepJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*)
-		  FROM worker_jobs
-		 WHERE job_type = $1
-		   AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, ExpireSweepJobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("ordering: check initial expire sweep job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, ExpireSweepJobType); err != nil {
-		return fmt.Errorf("ordering: enqueue initial expire sweep job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, ExpireSweepJobType)
 }

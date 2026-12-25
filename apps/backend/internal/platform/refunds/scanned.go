@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // failureTicketScanned is the failure_code of a refund stopped because its
@@ -230,7 +231,7 @@ func (e *Engine) RecordScannedBlock(ctx context.Context, orgID, ticketID uuid.UU
 				payload, _ := json.Marshal(ScannedAlertPayload{OrgID: orgID.String(), TicketID: ticketID.String(), ActorLabel: label,
 					NoticeID: uuid.NewString()})
 				if _, err := tx.Exec(wctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-					VALUES ($1, $2::jsonb, 5, 'pending', now())`, JobTypeScannedAlertEmail, payload); err != nil {
+					VALUES ($1, $2::jsonb, $3, 'pending', now())`, JobTypeScannedAlertEmail, payload, worker.LetterMaxAttempts); err != nil {
 					return err
 				}
 			} else {

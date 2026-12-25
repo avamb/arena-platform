@@ -6451,8 +6451,9 @@ type CheckoutStatusResponse struct {
 	// It lets a buyer who bounced off the payment page — closed the tab,
 	// lost signal, hit back — return to the SAME hosted session instead
 	// of rebuilding their cart. Omitted once the order is paid, expired
-	// or failed, and omitted once the hosted session's own expiry has
-	// passed.
+	// or failed, and omitted once the page has ended, was closed, or
+	// asks for another amount than the order costs now. After
+	// `POST .../recover` it is omitted: that call opens no new page.
 	PaymentUrl *string `json:"payment_url,omitempty"`
 
 	// PlatformFee Platform service fee; null until pricing_confirmed.
@@ -8495,7 +8496,7 @@ type DisputeCard struct {
 	// Dispute The dispute.
 	Dispute Dispute `json:"dispute"`
 
-	// DraftError Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable).
+	// DraftError Set by the rebuild route — why the draft was not saved (key_not_writable, dispute_not_found when the payment key belongs to another account, closed_for_evidence, provider_unavailable).
 	DraftError *string `json:"draft_error"`
 
 	// DraftSaved Set by the rebuild route — the evidence was saved as a draft at the provider.

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // A date that is still a draft inside a published event is neither shown nor
@@ -63,6 +65,24 @@ func TestDraftDateOfPublishedEvent_NotOfferedNorSold(t *testing.T) {
 			t.Fatalf("places taken on a draft date: %d held, %d sold", held, sold)
 		}
 	}
+
+	// The events list does not call an event on sale for its draft dates.
+	facts := func() gen.EventSalesFacts {
+		t.Helper()
+		all, err := gen.New(pool).ListEventSalesFacts(ctx, []uuid.UUID{f.eventID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all[f.eventID]
+	}
+	if got := facts(); !got.Selling || got.FutureSessions != 3 || got.FutureDraftSessions != 2 {
+		t.Errorf("facts next to a scheduled date = %+v", got)
+	}
+	mustExec(t, ctx, pool, `UPDATE sessions SET status = 'draft' WHERE id = $1`, f.sessionID)
+	if got := facts(); got.Selling || got.PlacesLeft || got.FutureDraftSessions != 3 {
+		t.Errorf("facts of an event with draft dates only = %+v; want nothing on sale", got)
+	}
+	mustExec(t, ctx, pool, `UPDATE sessions SET status = 'scheduled' WHERE id = $1`, f.sessionID)
 
 	// Publishing the published event again changes nothing.
 	eventPath := "/v1/organizations/" + f.orgID.String() + "/events/" + f.eventID.String()

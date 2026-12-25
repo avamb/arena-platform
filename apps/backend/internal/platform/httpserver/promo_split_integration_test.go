@@ -62,18 +62,7 @@ func TestPromoSplit_LimitedCodeDiscountsItsOwnLines(t *testing.T) {
 	t.Cleanup(f.cleanupPromos)
 	hs, seatTier, gaTier := f.addHybridSession(t, ctx)
 	t.Cleanup(moneyChecksCleanup(pool, f.orgID))
-	t.Cleanup(func() {
-		bg := context.Background()
-		_, _ = pool.Exec(bg, `DELETE FROM checkout_consents WHERE org_id = $1`, f.orgID)
-		_, _ = pool.Exec(bg, `UPDATE order_items SET ticket_id = NULL WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID)
-		_, _ = pool.Exec(bg, `DELETE FROM worker_jobs WHERE payload->>'ticket_id' IN (SELECT id::text FROM tickets WHERE session_id = $1)
-			OR payload->>'checkout_session_id' IN (SELECT id::text FROM checkout_sessions WHERE org_id = $2)
-			OR payload->>'reservation_id' IN (SELECT id::text FROM reservations WHERE session_id = $1)`, hs, f.orgID)
-		for _, table := range []string{"barcodes", "delivery_jobs"} {
-			_, _ = pool.Exec(bg, `DELETE FROM `+table+` WHERE ticket_id IN (SELECT id FROM tickets WHERE session_id = $1)`, hs)
-		}
-		_, _ = pool.Exec(bg, `DELETE FROM tickets WHERE session_id = $1`, hs)
-	})
+	t.Cleanup(func() { f.cleanupTickets(hs) })
 	srv := buildHostedCheckoutServer(t, pool, newStubStripe(t).baseURL())
 	f.insertPromo(t, ctx, "GAFREE", "percent", 100, ", applies_to_tier_ids", ", ARRAY[$6::uuid]", gaTier.String())
 	limited := f.insertPromo(t, ctx, "GAFIX", "fixed_amount", 700, ", currency, applies_to_tier_ids", ", 'EUR', ARRAY[$6::uuid]", gaTier.String())
@@ -175,4 +164,19 @@ func TestPromoSplit_LimitedCodeDiscountsItsOwnLines(t *testing.T) {
 	if seen != 5 {
 		t.Fatalf("exported tickets = %d; want 5", seen)
 	}
+}
+
+// cleanupTickets removes the tickets and jobs of one more session, before the
+// cleanup of that session.
+func (f *hostedOrgFixture) cleanupTickets(session uuid.UUID) {
+	bg := context.Background()
+	_, _ = f.pool.Exec(bg, `DELETE FROM checkout_consents WHERE org_id = $1`, f.orgID)
+	_, _ = f.pool.Exec(bg, `UPDATE order_items SET ticket_id = NULL WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID)
+	_, _ = f.pool.Exec(bg, `DELETE FROM worker_jobs WHERE payload->>'ticket_id' IN (SELECT id::text FROM tickets WHERE session_id = $1)
+		OR payload->>'checkout_session_id' IN (SELECT id::text FROM checkout_sessions WHERE org_id = $2)
+		OR payload->>'reservation_id' IN (SELECT id::text FROM reservations WHERE session_id = $1)`, session, f.orgID)
+	for _, table := range []string{"barcodes", "delivery_jobs"} {
+		_, _ = f.pool.Exec(bg, `DELETE FROM `+table+` WHERE ticket_id IN (SELECT id FROM tickets WHERE session_id = $1)`, session)
+	}
+	_, _ = f.pool.Exec(bg, `DELETE FROM tickets WHERE session_id = $1`, session)
 }

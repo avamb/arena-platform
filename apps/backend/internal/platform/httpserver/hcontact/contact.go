@@ -229,7 +229,7 @@ func (h *Handler) HandleSend(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "insert", err)
 		return
 	}
-	if _, err := worker.EnqueueInTx(ctx, tx, contactform.JobType, contactform.Payload{MessageID: id.String(), ToOwner: toOwner}, 8); err != nil {
+	if _, err := worker.EnqueueInTx(ctx, tx, contactform.JobType, contactform.Payload{MessageID: id.String(), ToOwner: toOwner}, worker.LetterMaxAttempts); err != nil {
 		h.fail(w, r, "enqueue", err)
 		return
 	}

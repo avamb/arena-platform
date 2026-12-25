@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -24,8 +26,8 @@ import (
 //
 // This job closes that gap the same way order.expire_sweep
 // (internal/platform/ordering/expire_sweep.go) closes the equivalent gap for
-// pending_payment orders: it is self-scheduling — each successful run
-// enqueues the next one via worker_jobs — so a worker restart resumes the
+// pending_payment orders: it is self-scheduling — each run
+// enqueues the next one via worker_jobs before its work — so a worker restart resumes the
 // cadence from ScheduleInitialJob and there is no separate ticker goroutine
 // to supervise.
 //
@@ -78,16 +80,9 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler {
 }
 
 // ScheduleNext implements Scheduler by inserting a pending worker_jobs row
-// due at `at`.
+// due at `at` unless one is already pending.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, JobType, at); err != nil {
-		return fmt.Errorf("reservationexpiry: schedule next sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // Options configures the handler returned by NewHandler.
@@ -126,6 +121,13 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 	}
 
 	return func(ctx context.Context, _ []byte) error {
+		// Before the work: a run that fails every retry must not end the chain.
+		if opts.Scheduler != nil {
+			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
+				return fmt.Errorf("reservationexpiry: schedule next run: %w", err)
+			}
+		}
+
 		total := 0
 		ran := 0
 		for i := 0; i < maxBatchesPerRun; i++ {
@@ -144,12 +146,6 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 			}
 		}
 
-		if opts.Scheduler != nil {
-			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
-				return fmt.Errorf("reservationexpiry: schedule next run: %w", err)
-			}
-		}
-
 		opts.Logger.Info("reservation expire sweep complete",
 			"expired", total,
 			"batches", ran,
@@ -162,26 +158,5 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 // one is already pending or claimed. Every later run is self-scheduled by
 // the handler.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*)
-		  FROM worker_jobs
-		 WHERE job_type = $1
-		   AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("reservationexpiry: check initial sweep job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, JobType); err != nil {
-		return fmt.Errorf("reservationexpiry: enqueue initial sweep job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }

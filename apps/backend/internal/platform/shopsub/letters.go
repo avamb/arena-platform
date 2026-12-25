@@ -72,6 +72,9 @@ const PurposeReminder = "reminder"
 const (
 	// EventLetterSent: the letter job sent the letter of a key.
 	EventLetterSent = "letter_sent"
+	// EventLetterUnconfirmed: the mail server got the letter of a key and
+	// never answered; it is not sent again by itself.
+	EventLetterUnconfirmed = "letter_unconfirmed"
 	// EventLetterQueued: the sweep queued the 5-day reminder of a cycle.
 	EventLetterQueued = "letter_queued"
 )
@@ -328,7 +331,17 @@ func LockLetterTx(ctx context.Context, tx pgx.Tx, subscriptionID uuid.UUID, key 
 
 // RecordLetterSentTx journals a sent letter (or chat message) under its key.
 func RecordLetterSentTx(ctx context.Context, tx pgx.Tx, subscriptionID uuid.UUID, p LetterPayload) error {
-	return Append(ctx, gen.New(tx), Event{SubscriptionID: subscriptionID, Kind: EventLetterSent, Actor: Actor{Type: ActorSystem},
+	return recordLetterTx(ctx, tx, subscriptionID, EventLetterSent, p)
+}
+
+// RecordLetterUnconfirmedTx journals a letter the mail server got and never
+// answered for.
+func RecordLetterUnconfirmedTx(ctx context.Context, tx pgx.Tx, subscriptionID uuid.UUID, p LetterPayload) error {
+	return recordLetterTx(ctx, tx, subscriptionID, EventLetterUnconfirmed, p)
+}
+
+func recordLetterTx(ctx context.Context, tx pgx.Tx, subscriptionID uuid.UUID, kind string, p LetterPayload) error {
+	return Append(ctx, gen.New(tx), Event{SubscriptionID: subscriptionID, Kind: kind, Actor: Actor{Type: ActorSystem},
 		Data: map[string]any{"key": LetterKey(p), "letter": p.Kind}})
 }
 

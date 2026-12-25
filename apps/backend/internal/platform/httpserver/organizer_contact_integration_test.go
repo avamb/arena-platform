@@ -511,6 +511,10 @@ VALUES ($1, $2, 'p', 'New', 'new@b.example', 'a recent message', now() - interva
 	if err := contactform.ScheduleInitialPurge(ctx, pool); err != nil { // never a second chain
 		t.Fatal(err)
 	}
+	// The worker claims the run before it calls the handler.
+	if tag, err := pool.Exec(ctx, `UPDATE worker_jobs SET status = 'claimed', claimed_at = now() WHERE job_type = $1 AND status = 'pending'`, contactform.PurgeJobType); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("first purge runs booked: %d (%v), want 1", tag.RowsAffected(), err)
+	}
 	if err := contactform.NewPurgeHandler(pool, nil)(ctx, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -25,12 +25,18 @@ import (
 // bearer token of a platform superadmin.
 func staffSaleServer(t *testing.T, stripeBase string) (*Server, func(method, path, body string) (int, map[string]any)) {
 	t.Helper()
+	return staffSaleServerCfg(t, stripeBase, func(*config.Config) {})
+}
+
+func staffSaleServerCfg(t *testing.T, stripeBase string, more func(*config.Config)) (*Server, func(method, path, body string) (int, map[string]any)) {
+	t.Helper()
 	srv, secret := productionIntegrationServerCfg(t, func(c *config.Config) {
 		c.StripeAPIBaseURL = stripeBase
 		c.CORSAllowedOrigins = []string{hostedTicketsBaseURL}
 		c.PublicTicketsBaseURL = hostedTicketsBaseURL
 		c.WidgetPaymentWindowSeconds = 1860
 		c.WidgetPaymentGraceSeconds = 120
+		more(c)
 	})
 	ctx := context.Background()
 	u, err := gen.New(srv.pgxPool).InsertUser(ctx, "sale-staff-"+uuid.NewString()+"@example.test", "x", "en")

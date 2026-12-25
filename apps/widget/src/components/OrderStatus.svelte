@@ -32,6 +32,11 @@
     expiresAt?: string | null;
     /** Called when buyer clicks "Reclaim seats" (expired state). */
     onRecover?: () => void;
+    /** Set once a recovery was refused for good: replaces "Reclaim seats"
+     * with a way back to the picker (expired state). */
+    onChooseAgain?: () => void;
+    /** The refused order had numbered seats: that button says "seats", else "tickets". */
+    chooseSeats?: boolean;
     /** Called when buyer clicks "Try again" (failed state). */
     onRetry?: () => void;
     /** Called when buyer clicks "Resend tickets" (paid state). */
@@ -74,6 +79,8 @@
     locale = 'en',
     expiresAt = null,
     onRecover,
+    onChooseAgain,
+    chooseSeats = false,
     onRetry,
     onSendAgain,
     onDone,
@@ -184,7 +191,7 @@
     <div class="status-unpaid" role="status" data-testid="order-unpaid">
       <div class="status-icon warning" aria-hidden="true">!</div>
       <h2 class="status-title">{t.unpaid_title}</h2>
-      <p class="status-message">{t.unpaid_note}</p>
+      <p class="status-message">{paymentUrl ? t.unpaid_note : t.unpaid_note_ended}</p>
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} data-testid="hold-countdown">
           ⏱ {holdCountdown} {t.remaining}
@@ -201,13 +208,13 @@
       {#if onChooseSeats}
         <button
           type="button"
-          class="action-btn secondary"
+          class="action-btn {paymentUrl ? 'secondary' : 'primary'}"
           onclick={onChooseSeats}
           disabled={actionLoading}
           aria-busy={actionLoading}
           data-testid="choose-other-seats"
         >
-          {t.unpaid_choose_seats}
+          {paymentUrl ? t.unpaid_choose_seats : t.recover_choose_tickets}
         </button>
       {/if}
     </div>
@@ -334,7 +341,17 @@
         <p class="action-error" role="alert">{actionError}</p>
       {/if}
 
-      {#if onRecover}
+      {#if onChooseAgain}
+        <button
+          type="button"
+          class="action-btn primary"
+          onclick={onChooseAgain}
+          disabled={actionLoading}
+          data-testid="choose-seats-again"
+        >
+          {chooseSeats ? t.recover_choose_again : t.recover_choose_tickets}
+        </button>
+      {:else if onRecover}
         <button
           type="button"
           class="action-btn primary"

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentmode"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
@@ -162,7 +163,10 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		}
 	}
 
-	pi, err := s.findPayment(ctx, in.OrgID, in.Provider, pd.PaymentIntentID)
+	// unread: some payment of the organization could not be read, so "not our
+	// payment" is not certain.
+	unread := false
+	pi, err := s.findPayment(ctx, in.OrgID, in.Provider, pd.PaymentIntentID, in.ConfigID)
 	if err != nil {
 		return RecordResult{}, err
 	}
@@ -174,6 +178,7 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		case errors.Is(ferr, payments.ErrDisputeNotWritable), errors.Is(ferr, payments.ErrDisputeNotFound):
 			// A charge the key may not read, or one this account does not
 			// have: a redelivery would end the same way.
+			unread = errors.Is(ferr, payments.ErrDisputeNotWritable) && pd.PaymentIntentID == ""
 			s.logger.Warn("disputes: the charge of a dispute cannot be read",
 				slog.String("org_id", in.OrgID.String()), slog.String("provider", in.Provider))
 		case ferr != nil:
@@ -182,7 +187,7 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 			if pd.PaymentIntentID == "" {
 				pd.PaymentIntentID = facts.PaymentIntentID
 			}
-			if pi, err = s.findPayment(ctx, in.OrgID, in.Provider, facts.PaymentIntentID); err != nil {
+			if pi, err = s.findPayment(ctx, in.OrgID, in.Provider, facts.PaymentIntentID, in.ConfigID); err != nil {
 				return RecordResult{}, err
 			}
 		}
@@ -190,11 +195,14 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 	if pi == nil && pd.PaymentIntentID != "" && resp != nil {
 		// A payment whose charge reference was never stored (it is known
 		// only by its checkout id): resolve the latest few and look again.
-		if pi, err = s.resolveMissingChargeRefs(ctx, in.OrgID, in.Provider, resp, pd.PaymentIntentID); err != nil {
+		if pi, unread, err = s.resolveMissingChargeRefs(ctx, in.OrgID, in.Provider, resp, pd.PaymentIntentID, in.ConfigID); err != nil {
 			return RecordResult{}, err
 		}
 	}
 	if pi == nil {
+		if unread {
+			return RecordResult{}, s.recordUnresolved(ctx, in, pd)
+		}
 		return RecordResult{}, nil
 	}
 
@@ -252,6 +260,17 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 			// is never touched through this one's configuration.
 			return RecordResult{}, nil
 		}
+		if d.PaymentIntentID != nil {
+			// Nor a dispute of a payment the configuration does not speak for.
+			var speaks bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents pi WHERE pi.id = $1`+spokenForSQL("$2")+`)`,
+				*d.PaymentIntentID, in.ConfigID).Scan(&speaks); err != nil {
+				return RecordResult{}, err
+			}
+			if !speaks {
+				return RecordResult{}, nil
+			}
+		}
 	}
 	res.DisputeID = d.ID
 
@@ -293,8 +312,10 @@ type paymentRef struct {
 }
 
 // findPayment finds the organization's payment a provider reference names:
-// Stripe's pi_… is provider_charge_ref, AllPay's order id is both.
-func (s *Service) findPayment(ctx context.Context, orgID uuid.UUID, provider, ref string) (*paymentRef, error) {
+// Stripe's pi_… is provider_charge_ref, AllPay's order id is both. configID, when
+// set, is the configuration that verified the event: only a payment it speaks
+// for is found (paymentmode).
+func (s *Service) findPayment(ctx context.Context, orgID uuid.UUID, provider, ref string, configID *uuid.UUID) (*paymentRef, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return nil, nil
@@ -304,8 +325,8 @@ func (s *Service) findPayment(ctx context.Context, orgID uuid.UUID, provider, re
 		FROM payment_intents pi
 		LEFT JOIN orders o ON o.checkout_session_id = pi.checkout_session_id AND o.org_id = pi.org_id
 		WHERE pi.org_id = $1 AND pi.provider = $2
-		  AND (pi.provider_charge_ref = $3 OR pi.provider_payment_id = $3)
-		ORDER BY pi.created_at DESC LIMIT 1`, orgID, provider, ref).Scan(&p.id, &p.orderID, &p.amount, &p.currency)
+		  AND (pi.provider_charge_ref = $3 OR pi.provider_payment_id = $3)`+spokenForSQL("$4")+`
+		ORDER BY pi.created_at DESC LIMIT 1`, orgID, provider, ref, configID).Scan(&p.id, &p.orderID, &p.amount, &p.currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -313,6 +334,12 @@ func (s *Service) findPayment(ctx context.Context, orgID uuid.UUID, provider, re
 		return nil, fmt.Errorf("disputes: find payment: %w", err)
 	}
 	return &p, nil
+}
+
+// spokenForSQL limits payments (alias pi) to those the configuration arg
+// speaks for; a NULL arg does not limit them.
+func spokenForSQL(arg string) string {
+	return ` AND (` + arg + `::uuid IS NULL OR ` + paymentmode.AcceptsConfigSQL("pi", arg) + `)`
 }
 
 type newDisputeRow struct {
@@ -425,18 +452,21 @@ func isUniqueViolation(err error) bool {
 
 // resolveMissingChargeRefs asks the provider for the charge reference of the
 // organization's latest succeeded payments that are known only by their
-// checkout id, stores what it learns and looks for ref again.
-func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, provider string, resp payments.DisputeResponder, ref string) (*paymentRef, error) {
+// checkout id, stores what it learns and looks for ref again. unread: the key
+// was refused for one of them, so ref may be its payment and a repeat would
+// not tell. A failure that may pass (no answer, 5xx, 429) is an error: the
+// provider delivers the event again.
+func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, provider string, resp payments.DisputeResponder, ref string, configID *uuid.UUID) (found *paymentRef, unread bool, err error) {
 	resolver, ok := resp.(payments.ChargeRefResolver)
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
-	rows, err := s.db.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents
+	rows, err := s.db.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents pi
 		WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
-		  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - interval '180 days'
-		ORDER BY created_at DESC LIMIT 5`, orgID, provider)
+		  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - interval '180 days'`+spokenForSQL("$3")+`
+		ORDER BY created_at DESC LIMIT 5`, orgID, provider, configID)
 	if err != nil {
-		return nil, fmt.Errorf("disputes: list payments without a charge reference: %w", err)
+		return nil, false, fmt.Errorf("disputes: list payments without a charge reference: %w", err)
 	}
 	type cand struct {
 		id  uuid.UUID
@@ -447,31 +477,48 @@ func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID,
 		var c cand
 		if err := rows.Scan(&c.id, &c.ref); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		cands = append(cands, c)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	var temporary error
 	for _, c := range cands {
 		cctx, cancel := context.WithTimeout(ctx, s.callTimeout)
 		got, rerr := resolver.ResolveChargeRef(cctx, c.ref)
 		cancel()
 		got = strings.TrimSpace(got)
+		if rerr != nil {
+			_, _, declined := payments.RefundDeclined(rerr)
+			switch {
+			case errors.Is(rerr, payments.ErrCredentialRefused):
+				unread = true
+			case !declined:
+				temporary = rerr
+			}
+			if errors.Is(rerr, context.DeadlineExceeded) {
+				break // the next one would wait as long
+			}
+		}
 		if rerr != nil || got == "" {
 			continue
 		}
 		if _, err := s.db.Exec(ctx, `UPDATE payment_intents SET provider_charge_ref = $2
 			WHERE id = $1 AND provider_charge_ref IS NULL`, c.id, got); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if got == ref {
-			return s.findPayment(ctx, orgID, provider, ref)
+			found, err = s.findPayment(ctx, orgID, provider, ref, configID)
+			return found, false, err
 		}
 	}
-	return nil, nil
+	if temporary != nil {
+		return nil, false, fmt.Errorf("disputes: read a payment's charge reference: %w", temporary)
+	}
+	return nil, unread, nil
 }
 
 // ManualInput is a dispute the organizer enters from a provider's letter.

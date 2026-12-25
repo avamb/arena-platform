@@ -24,6 +24,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/gaquota"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobType is the worker_jobs.job_type this package handles.
@@ -91,14 +92,7 @@ func NewPGScheduler(pool *pgxpool.Pool) *PGScheduler {
 
 // ScheduleNext implements Scheduler.
 func (s *PGScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)
-	`
-	if _, err := s.pool.Exec(ctx, q, JobType, at); err != nil {
-		return fmt.Errorf("tierchain: schedule next sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.pool, JobType, at)
 }
 
 // Options configures the handler returned by NewHandler.
@@ -129,6 +123,12 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 	}
 
 	return func(ctx context.Context, _ []byte) error {
+		// Before the work: a run that fails every retry must not end the chain.
+		if opts.Scheduler != nil {
+			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
+				return fmt.Errorf("tierchain: schedule next run: %w", err)
+			}
+		}
 		links, err := opts.Store.DueHandOvers(ctx, opts.BatchSize)
 		if err != nil {
 			return fmt.Errorf("tierchain: list due hand-overs: %w", err)
@@ -153,12 +153,6 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 				"places", res.Moved,
 				"first", res.First)
 		}
-
-		if opts.Scheduler != nil {
-			if err := opts.Scheduler.ScheduleNext(ctx, time.Now().Add(opts.Interval)); err != nil {
-				return fmt.Errorf("tierchain: schedule next run: %w", err)
-			}
-		}
 		if len(links) > 0 {
 			opts.Logger.Info("tier chain sweep complete", "handed_over", moved, "failed", failed)
 		}
@@ -169,23 +163,5 @@ func NewHandler(opts Options) func(ctx context.Context, payload []byte) error {
 // ScheduleInitialJob enqueues the first sweep at arena-worker start-up unless
 // one is already pending or claimed.
 func ScheduleInitialJob(ctx context.Context, pool *pgxpool.Pool) error {
-	const checkSQL = `
-		SELECT count(*) FROM worker_jobs
-		 WHERE job_type = $1 AND status IN ('pending', 'claimed')
-	`
-	var cnt int64
-	if err := pool.QueryRow(ctx, checkSQL, JobType).Scan(&cnt); err != nil {
-		return fmt.Errorf("tierchain: check initial sweep job: %w", err)
-	}
-	if cnt > 0 {
-		return nil
-	}
-	const insertSQL = `
-		INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())
-	`
-	if _, err := pool.Exec(ctx, insertSQL, JobType); err != nil {
-		return fmt.Errorf("tierchain: enqueue initial sweep job: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, pool, JobType)
 }

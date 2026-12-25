@@ -41,6 +41,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opsalert"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // JobCycleSweep is the worker job type.
@@ -169,18 +170,19 @@ type SweepStats struct {
 	Failed        int
 }
 
-// NewSweepHandler is the shop_subscription.cycle_sweep handler: one run, then
-// the next one scheduled.
+// NewSweepHandler is the shop_subscription.cycle_sweep handler: the next
+// run is scheduled, then one run.
 func NewSweepHandler(w *Sweeper) func(ctx context.Context, payload []byte) error {
 	return func(ctx context.Context, _ []byte) error {
-		st, err := w.RunOnce(ctx)
-		if err != nil {
-			return fmt.Errorf("shopsub: cycle sweep: %w", err)
-		}
+		// Before the work: a run that fails every retry must not end the chain.
 		if w.o.Scheduler != nil {
 			if err := w.o.Scheduler.ScheduleNext(ctx, time.Now().Add(w.o.Interval)); err != nil {
 				return fmt.Errorf("shopsub: schedule the next cycle sweep: %w", err)
 			}
+		}
+		st, err := w.RunOnce(ctx)
+		if err != nil {
+			return fmt.Errorf("shopsub: cycle sweep: %w", err)
 		}
 		w.o.Logger.Info("shop subscription cycle sweep complete",
 			"cycles_created", st.CyclesCreated, "reminders", st.Reminders, "prepared", st.Prepared, "blocked", st.Blocked,
@@ -406,30 +408,13 @@ type PGSweepScheduler struct {
 
 // ScheduleNext enqueues the next run due at `at`.
 func (s PGSweepScheduler) ScheduleNext(ctx context.Context, at time.Time) error {
-	const q = `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', $2)`
-	if _, err := s.DB.Exec(ctx, q, JobCycleSweep, at); err != nil {
-		return fmt.Errorf("shopsub: schedule the next cycle sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleNext(ctx, s.DB, JobCycleSweep, at)
 }
 
 // ScheduleInitialSweep enqueues the first run at worker start-up unless one
 // is already pending or claimed; every later run is self-scheduled.
 func ScheduleInitialSweep(ctx context.Context, db gen.DBTX) error {
-	var n int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND status IN ('pending', 'claimed')`,
-		JobCycleSweep).Scan(&n); err != nil {
-		return fmt.Errorf("shopsub: check the cycle sweep job: %w", err)
-	}
-	if n > 0 {
-		return nil
-	}
-	if _, err := db.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, max_attempts, status, scheduled_at)
-		VALUES ($1, '{}', 3, 'pending', now())`, JobCycleSweep); err != nil {
-		return fmt.Errorf("shopsub: enqueue the first cycle sweep: %w", err)
-	}
-	return nil
+	return worker.ScheduleInitial(ctx, db, JobCycleSweep)
 }
 
 // chargingEnabled tells whether step 3 can charge cards at all.

@@ -809,9 +809,11 @@ func (h *Handler) cancelReservationTx(ctx context.Context, id uuid.UUID) (gen.Re
 		return gen.ReservationRow{}, fmt.Errorf("look for an open order: %w", err)
 	}
 	if !openOrder {
-		if openOrder, err = payableAttemptExists(ctx, tx, ids, uuid.Nil); err != nil {
+		pays, err := loadOtherPayments(ctx, tx, ids, uuid.Nil)
+		if err != nil {
 			return gen.ReservationRow{}, fmt.Errorf("look for an open payment: %w", err)
 		}
+		openOrder = pays.canPay || pays.inReview
 	}
 	if openOrder {
 		return gen.ReservationRow{}, errReservationInUse
@@ -826,20 +828,35 @@ func (h *Handler) cancelReservationTx(ctx context.Context, id uuid.UUID) (gen.Re
 	return cancelled, tx.Commit(ctx)
 }
 
-// payableAttemptExists reports a payment attempt, other than except, of one of
-// the checkouts that may still bring money or has brought some: a page inside
-// its life, a payment being confirmed, one under review, one that succeeded.
-func payableAttemptExists(ctx context.Context, db gen.DBTX, checkouts []uuid.UUID, except uuid.UUID) (bool, error) {
-	var found bool
-	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
-		WHERE checkout_session_id = ANY($1::uuid[]) AND id <> $2
-		  AND COALESCE(failure_code, '') <> $3
-		  AND (state IN ('processing', 'authorized', 'manual_review', 'succeeded')
-		       OR (state IN ('created', 'requires_action')
+// otherPayments says what the payments of some checkouts, except one of them,
+// may still do.
+type otherPayments struct {
+	// canPay: one may still bring its money or keeps it: a page inside its
+	// life, a payment being confirmed, a succeeded one that was not returned.
+	canPay bool
+	// returning: one is being returned in full, the refund is not finished.
+	returning bool
+	// inReview: one waits for an operator.
+	inReview bool
+}
+
+func loadOtherPayments(ctx context.Context, db gen.DBTX, checkouts []uuid.UUID, except uuid.UUID) (o otherPayments, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(pi.state IN ('processing', 'authorized')
 		           -- No page lives longer than a day.
-		           AND COALESCE(page_expires_at, created_at + interval '24 hours') > now())))`,
-		checkouts, except, gen.PaymentIntentFailureSuperseded).Scan(&found)
-	return found, err
+		           OR (pi.state IN ('created', 'requires_action')
+		               AND COALESCE(pi.page_expires_at, pi.created_at + interval '24 hours') > now())
+		           OR (pi.state = 'succeeded' AND r.sent < pi.amount)), false),
+		       COALESCE(bool_or(pi.state = 'succeeded' AND r.sent >= pi.amount AND r.finished < pi.amount), false),
+		       COALESCE(bool_or(pi.state = 'manual_review'), false)
+		  FROM payment_intents pi
+		 CROSS JOIN LATERAL (
+		       SELECT COALESCE(sum(amount) FILTER (WHERE state IN ('approved', 'provider_pending', 'succeeded')), 0) AS sent,
+		              COALESCE(sum(amount) FILTER (WHERE state = 'succeeded' AND (provider IS NULL OR settled_at IS NOT NULL)), 0) AS finished
+		         FROM refunds WHERE payment_intent_id = pi.id) r
+		 WHERE pi.checkout_session_id = ANY($1::uuid[]) AND pi.id <> $2 AND COALESCE(pi.failure_code, '') <> $3`,
+		checkouts, except, gen.PaymentIntentFailureSuperseded).Scan(&o.canPay, &o.returning, &o.inReview)
+	return o, err
 }
 
 func writeReservationStateChanged(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
