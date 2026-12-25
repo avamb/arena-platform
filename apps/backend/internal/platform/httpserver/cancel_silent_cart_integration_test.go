@@ -43,6 +43,12 @@ func (c *lcCart) pageEnded(t *testing.T, recorded bool, minutes int) {
 	lsExec(t, c.allpayFixture, `UPDATE orders SET expires_at = now() - make_interval(mins => $2) WHERE checkout_session_id = $1`, c.cs, hold)
 }
 
+// shelf is the state of the goods without the history of their holds.
+func (g lcGoods) shelf() lcGoods {
+	g.Reserved, g.Released = 0, 0
+	return g
+}
+
 func (c *lcCart) wantHeld(t *testing.T, what string) {
 	t.Helper()
 	s, g := lsRead(t, c.allpayFixture, c.cs), c.goods(t)
@@ -66,7 +72,7 @@ func TestCancelAsks_SilentCartEndsWithItsPage(t *testing.T) {
 				c.pageEnded(t, recorded, 16)
 				sweepHolds(t, t.Context(), c.pool)
 				s, g := lsRead(t, c.allpayFixture, c.cs), c.goods(t)
-				if s.Checkout != "expired" || s.Order != "expired" || s.PlacesHeld != 0 || s.LiveHolds != 0 || g != (lcGoods{Order: "expired", Stock: 4}) {
+				if s.Checkout != "expired" || s.Order != "expired" || s.PlacesHeld != 0 || s.LiveHolds != 0 || g.shelf() != (lcGoods{Order: "expired", Stock: 4}) {
 					t.Fatalf("16 minutes after the page: %+v, goods %+v; want everything closed", s, g)
 				}
 
@@ -92,7 +98,7 @@ func TestCancelAsks_SilentCartEndsWithItsPage(t *testing.T) {
 					// The organizer decides about goods that are not there.
 					want = lcGoods{Order: "manual_review"}
 				}
-				if g != want || s.Outcome != "reacquired" || s.PlacesSold != 2 {
+				if g.shelf() != want || s.Outcome != "reacquired" || s.PlacesSold != 2 {
 					t.Errorf("%+v, goods %+v; want %+v", s, g, want)
 				}
 			})
@@ -231,11 +237,11 @@ func TestCancelAsks_GoodsComeBackAfterACancel(t *testing.T) {
 					}
 					return lsRead(t, c.allpayFixture, c.cs), c.goods(t)
 				}
-				if s, g := after(14); s.PlacesHeld != 0 || g != (lcGoods{Order: "pending_payment", Stock: 4, Held: 1}) {
+				if s, g := after(14); s.PlacesHeld != 0 || g.shelf() != (lcGoods{Order: "pending_payment", Stock: 4, Held: 1}) {
 					t.Fatalf("14 minutes after the page: %+v, goods %+v", s, g)
 				}
 				for range 2 {
-					if s, g := after(16); s.Order != "cancelled" || g != (lcGoods{Order: "cancelled", Stock: 4}) {
+					if s, g := after(16); s.Order != "cancelled" || g.shelf() != (lcGoods{Order: "cancelled", Stock: 4}) {
 						t.Fatalf("16 minutes after the page: %+v, goods %+v; want the goods back", s, g)
 					}
 					assertLinkedShopHold(t, c.pool, c.cs, shop.StatusCancelled, 1)

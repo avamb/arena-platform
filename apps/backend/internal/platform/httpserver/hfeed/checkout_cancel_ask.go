@@ -130,12 +130,9 @@ func (s *StripePaymentStarter) LookupPaymentAttempt(ctx context.Context, pi gen.
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: read the configuration of attempt %s: %w", pi.ID, err)
 	}
 	if configID != nil {
-		cfg, err := s.orgQueries.GetPaymentProviderConfigByIDUnscoped(ctx, *configID)
+		cfg, err := s.recordedConfig(ctx, pi, entry, *configID)
 		if err != nil {
-			return HostedPaymentLookup{}, fmt.Errorf("hfeed: load the configuration of attempt %s: %w", pi.ID, err)
-		}
-		if cfg.OrgID != pi.OrgID || cfg.Provider != entry.Descriptor.Name {
-			return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration %s is not one of attempt %s", cfg.ID, pi.ID)
+			return HostedPaymentLookup{}, err
 		}
 		lk, err := s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
 		if err == nil && lk.Result.NotFound && cfg.UpdatedAt.After(pi.CreatedAt) {
@@ -155,6 +152,19 @@ func (s *StripePaymentStarter) LookupPaymentAttempt(ctx context.Context, pi gen.
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: nobody recorded whose attempt %s is, and configuration %s does not know its payment", pi.ID, cfg.ID)
 	}
 	return lk, err
+}
+
+// recordedConfig loads the configuration attempt pi was started with, switched
+// off or deleted included.
+func (s *StripePaymentStarter) recordedConfig(ctx context.Context, pi gen.PaymentIntentRow, entry payments.Entry, id uuid.UUID) (gen.PaymentProviderConfigRow, error) {
+	cfg, err := s.orgQueries.GetPaymentProviderConfigByIDUnscoped(ctx, id)
+	if err != nil {
+		return cfg, fmt.Errorf("hfeed: load the configuration of attempt %s: %w", pi.ID, err)
+	}
+	if cfg.OrgID != pi.OrgID || cfg.Provider != entry.Descriptor.Name {
+		return cfg, fmt.Errorf("hfeed: configuration %s is not one of attempt %s", cfg.ID, pi.ID)
+	}
+	return cfg, nil
 }
 
 // attemptAnswer is what the provider said about one attempt.

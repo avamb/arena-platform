@@ -34,9 +34,10 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/allpay"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/allpaylinkcancel"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
@@ -53,24 +54,19 @@ func (s linksOfOrg) Due(ctx context.Context, _, _ int) ([]allpaylinkcancel.Link,
 	return slices.DeleteFunc(all, func(l allpaylinkcancel.Link) bool { return l.OrgID != s.org }), err
 }
 
-// cancelLinks runs one pass, wired as in cmd/arena-worker.
+// cancelLinks runs one pass of the job arena-worker runs.
 func cancelLinks(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, stub *stubAllPayServer) allpaylinkcancel.Report {
 	t.Helper()
-	modules := hcheckout.NewRefundModuleSource(gen.New(pool), payments.Options{AllPayAPIBaseURL: stub.baseURL()})
-	rep, err := allpaylinkcancel.New(allpaylinkcancel.Options{
-		Store: linksOfOrg{allpaylinkcancel.NewPGStore(pool), org},
-		Canceller: func(ctx context.Context, orgID uuid.UUID) (allpaylinkcancel.Canceller, error) {
-			mod, err := modules.Build(ctx, orgID, allpay.Name)
-			if err != nil {
-				return nil, err
-			}
-			return mod.(allpaylinkcancel.Canceller), nil
-		},
-		CallTimeout: 2 * time.Second,
-		Logger:      slog.New(slog.DiscardHandler),
-	}).Run(t.Context())
+	return runLinksPass(t, pool, org, NewPaymentRecoverer(pool, &config.Config{AllPayAPIBaseURL: stub.baseURL()}, slog.New(slog.DiscardHandler)))
+}
+
+func runLinksPass(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, r *hfeed.PaymentRecoverer) allpaylinkcancel.Report {
+	t.Helper()
+	o := AllPayCancelLinksOptions(pool, r, slog.New(slog.DiscardHandler))
+	o.Store, o.CallTimeout = linksOfOrg{allpaylinkcancel.NewPGStore(pool), org}, 2*time.Second
+	rep, err := allpaylinkcancel.New(o).Run(t.Context())
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	return rep
 }
@@ -187,8 +183,20 @@ func TestAllPayCancelLinks_Answers(t *testing.T) {
 	wantLink(t, pool, ref, "cancelled", 2)
 
 	wantLink(t, pool, cancelled(allpay.ErrCodeOrderCancelled), "already_cancelled", 1)
-	wantLink(t, pool, cancelled(allpay.ErrCodeAlreadyPaid), "already_paid", 1)
-	wantLink(t, pool, cancelled(allpay.ErrCodeOrderNotFound), "not_found", 1)
+	// Paid by its error code, while the status AllPay reports is still unpaid:
+	// nothing is settled on the code alone.
+	wantLink(t, pool, cancelled(allpay.ErrCodeAlreadyPaid), "pending", 1)
+	// Another merchant's keys get this answer about a page that exists.
+	ref = cancelled(allpay.ErrCodeOrderNotFound)
+	wantLink(t, pool, ref, "pending", 1)
+	// No page ever reached arena, so no buyer could pay.
+	if _, err := pool.Exec(ctx, `UPDATE payment_intents SET hosted_checkout_url = NULL, created_at = now() - interval '5 minutes' WHERE provider_payment_id = $1`, ref); err != nil {
+		t.Fatal(err)
+	}
+	retryNow(t, pool, ref)
+	stub.set(func(s *stubAllPayServer) { s.cancelErrors = []int{allpay.ErrCodeOrderNotFound} })
+	cancelLinks(t, pool, f.orgID, stub)
+	wantLink(t, pool, ref, "not_found", 2)
 }
 
 // Waiting for payment: never touched. A checkout revived before the job came
@@ -277,6 +285,31 @@ func TestAllPayCancelLinks_ShopOrder(t *testing.T) {
 	}
 	cancelLinks(t, f.pool, f.orgA, f.stub)
 	wantLink(t, f.pool, o.ID.String(), "cancelled", 1)
+}
+
+// A closed shop order AllPay reports paid is settled like its notification: the
+// goods are still on the shelf, so the order is paid.
+func TestAllPayCancelLinks_PaidShopOrder(t *testing.T) {
+	f := newShopAllPayFixture(t)
+	_, variant := f.openShop(4500, 3)
+	code, body := f.checkout(variant, 1)
+	if code != http.StatusCreated {
+		t.Fatalf("checkout = %d %v", code, body)
+	}
+	o, _ := f.intentOf(body["order_token"].(string))
+	if code, body, _ := f.do(http.MethodPost, f.orgPath(f.orgA, "/orders/"+o.ID.String()+"/cancel"), f.ownerA, ""); code != http.StatusOK {
+		t.Fatalf("shop cancel = %d %v", code, body)
+	}
+	f.stub.markPaid(t, o.ID.String())
+	if rep := cancelLinks(t, f.pool, f.orgA, f.stub); rep.Paid != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+	wantLink(t, f.pool, o.ID.String(), "already_paid", 1)
+	pi, err := f.q.GetPaymentIntentByProviderID(t.Context(), o.ID.String())
+	got, _ := f.q.GetShopOrder(t.Context(), o.ID, f.orgA)
+	if err != nil || pi.State != "succeeded" || got.Status != shop.StatusPaid {
+		t.Errorf("payment %s, shop order %s, %v; want a paid order", pi.State, got.Status, err)
+	}
 }
 
 // liveAllPay is an AllPay fixture whose configuration is filed as live.

@@ -43,7 +43,10 @@ func (m *memStore) Record(ctx context.Context, id uuid.UUID, r Result) error {
 type fakeAllPay struct {
 	answer func(ctx context.Context, ref string) (payments.CancelOutcome, error)
 	calls  []string
+	settle func() error
 }
+
+func (f *fakeAllPay) SettlePaid(context.Context) error { return f.settle() }
 
 func (f *fakeAllPay) CancelPayment(ctx context.Context, ref string) (payments.CancelOutcome, error) {
 	f.calls = append(f.calls, ref)
@@ -61,7 +64,7 @@ func link(org uuid.UUID, ref string, attempts int) Link {
 func newJob(links []Link, fake *fakeAllPay, over func(*Options)) (*Job, *memStore) {
 	st := &memStore{links: links, notOver: map[uuid.UUID]bool{}, recorded: map[uuid.UUID]Result{}}
 	o := Options{Store: st, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return start },
-		Canceller: func(context.Context, uuid.UUID) (Canceller, error) { return fake, nil }}
+		Account: func(context.Context, Link) (Account, error) { return fake, nil }}
 	if over != nil {
 		over(&o)
 	}
@@ -90,13 +93,15 @@ func TestRun_WhatEachAnswerMeans(t *testing.T) {
 	}{
 		{"closed", 0, payments.CancelClosed, nil, OutcomeCancelled, 0, false},
 		{"already closed (28)", 0, payments.CancelAlreadyClosed, nil, OutcomeAlreadyCancelled, 0, false},
-		{"already paid (15)", 0, payments.CancelAlreadyPaid, nil, OutcomeAlreadyPaid, 0, false},
 		{"no such order (6)", 0, "", fmt.Errorf("x: %w", payments.ErrPaymentOrderNotFound), OutcomeNotFound, 0, false},
+		{"another account's keys (6)", 0, "", fmt.Errorf("known: %w", payments.ErrPaymentOrderNotFound), OutcomePending, time.Minute, true},
 		{"paying now (27)", 0, payments.CancelInProgress, nil, OutcomePending, time.Minute, false},
 		{"paying now, third time", 2, payments.CancelInProgress, nil, OutcomePending, 4 * time.Minute, false},
 		{"paying now, last time", MaxAttempts - 1, payments.CancelInProgress, nil, OutcomeGaveUp, 0, false},
 		{"unreachable", 0, "", unreachable, OutcomePending, time.Minute, true},
 		{"unreachable, later", 7, "", unreachable, OutcomePending, 15 * time.Minute, true},
+		{"unreachable for two hours", 11, "", unreachable, OutcomePending, time.Hour, true},
+		{"unreachable for a day", 35, "", unreachable, OutcomePending, 6 * time.Hour, true},
 		{"unreachable, last time", MaxAttempts - 1, "", unreachable, OutcomeGaveUp, 0, true},
 		{"429 says when", 0, "", &payments.RateLimitedError{RetryAfter: 5 * time.Minute}, OutcomePending, 5 * time.Minute, true},
 		{"429 sooner than the back-off", 0, "", &payments.RateLimitedError{RetryAfter: time.Second}, OutcomePending, time.Minute, true},
@@ -106,6 +111,7 @@ func TestRun_WhatEachAnswerMeans(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			l := link(uuid.New(), "o", c.attempts)
+			l.PageKnown = strings.HasPrefix(c.name, "another account")
 			fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return c.outcome, c.err }}
 			j, st := newJob([]Link{l}, fake, nil)
 			run(t, j)
@@ -124,7 +130,8 @@ func TestRun_WhatEachAnswerMeans(t *testing.T) {
 	}
 }
 
-// The retries end: from the first to the last attempt pass about two hours.
+// The retries outlive an outage of hours and a few days of wrong keys, and end
+// after a week.
 func TestBackoff_IsBounded(t *testing.T) {
 	var total time.Duration
 	for n := 1; n < MaxAttempts; n++ {
@@ -133,7 +140,7 @@ func TestBackoff_IsBounded(t *testing.T) {
 		}
 		total += backoff(n)
 	}
-	if total < time.Hour || total > 3*time.Hour {
+	if total < 6*24*time.Hour || total > 8*24*time.Hour {
 		t.Errorf("all attempts span %v", total)
 	}
 }
@@ -162,8 +169,8 @@ func TestRun_ABrokenOrganizationDoesNotBlockOthers(t *testing.T) {
 	links := []Link{link(broken, "b1", 0), link(good, "g1", 0), link(broken, "b2", 0), link(good, "g2", 0)}
 	fake := &fakeAllPay{answer: closes}
 	j, st := newJob(links, fake, func(o *Options) {
-		o.Canceller = func(_ context.Context, org uuid.UUID) (Canceller, error) {
-			if org == broken {
+		o.Account = func(_ context.Context, l Link) (Account, error) {
+			if l.OrgID == broken {
 				return nil, errors.New("no configuration")
 			}
 			return fake, nil
@@ -225,21 +232,35 @@ func TestDefaults_KeepThePassShort(t *testing.T) {
 	}
 }
 
-// Nothing reads back a paid shop order without tickets, so it is a warning; a
-// ticket order is settled by checkout.payment_recover.
-func TestRun_PaidShopOrderIsAWarning(t *testing.T) {
-	for shopOnly, want := range map[bool]string{true: "level=WARN", false: "level=INFO"} {
-		var out strings.Builder
-		l := link(uuid.New(), "o", 0)
-		l.ShopOnly = shopOnly
-		fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return payments.CancelAlreadyPaid, nil }}
-		j, st := newJob([]Link{l}, fake, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&out, nil)) })
-		if rep := run(t, j); rep.Paid != 1 || st.recorded[l.PaymentID].Outcome != OutcomeAlreadyPaid {
-			t.Errorf("report %+v, recorded %+v", rep, st.recorded)
-		}
-		if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), l.PaymentID.String()) {
-			t.Errorf("shop only %v: log %q; want %s", shopOnly, out.String(), want)
-		}
+// "Already paid" is final only when the payment itself has moved, whoever moved
+// it and whatever the settlement said.
+func TestRun_PaidIsFinalOnlyWhenSettled(t *testing.T) {
+	for name, c := range map[string]struct {
+		settleErr error
+		moved     bool
+		overErr   error
+		want      string
+	}{
+		"settled":                          {nil, true, nil, OutcomeAlreadyPaid},
+		"the notification was faster":      {errors.New("conflict"), true, nil, OutcomeAlreadyPaid},
+		"settling failed":                  {errors.New("db"), false, nil, OutcomePending},
+		"the answer changed nothing":       {nil, false, nil, OutcomePending},
+		"the payment could not be re-read": {nil, true, errors.New("db"), OutcomePending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := link(uuid.New(), "o", 0)
+			fake := &fakeAllPay{answer: func(context.Context, string) (payments.CancelOutcome, error) { return payments.CancelAlreadyPaid, nil }}
+			j, st := newJob([]Link{l}, fake, nil)
+			fake.settle = func() error {
+				st.notOver[l.PaymentID], st.overErr = c.moved, c.overErr
+				return c.settleErr
+			}
+			rep := run(t, j)
+			got := st.recorded[l.PaymentID]
+			if got.Outcome != c.want || (got.LastError == "") != (c.want == OutcomeAlreadyPaid) || (rep.Paid == 1) != (c.want == OutcomeAlreadyPaid) {
+				t.Errorf("recorded %+v, report %+v; want %s", got, rep, c.want)
+			}
+		})
 	}
 }
 
@@ -253,8 +274,8 @@ func (c *chain) ScheduleNext(_ context.Context, at time.Time) error {
 func TestHandler_SchedulesTheNextPassAfterAFailedOneToo(t *testing.T) {
 	c := &chain{}
 	h := NewHandler(Options{Store: &memStore{listErr: errors.New("db")}, Scheduler: c, Now: func() time.Time { return start },
-		Logger:    slog.New(slog.DiscardHandler),
-		Canceller: func(context.Context, uuid.UUID) (Canceller, error) { return nil, errors.New("unused") }})
+		Logger:  slog.New(slog.DiscardHandler),
+		Account: func(context.Context, Link) (Account, error) { return nil, errors.New("unused") }})
 	if err := h(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
