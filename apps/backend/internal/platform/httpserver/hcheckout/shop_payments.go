@@ -14,7 +14,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,6 +44,13 @@ const (
 	ticketsLateNoProviderRefund
 )
 
+// linkedGoodsOfTicketPaymentSQL is true for a goods order (alias o) that a
+// payment with shop_amount 0 settles: free goods always, also closed ones.
+// Goods with a price that were closed before the payment (their hold ended and
+// /recover brought back the tickets alone) are not part of it: to such a payment
+// the cart is tickets only, for its completion, its refund and an operator.
+const linkedGoodsOfTicketPaymentSQL = `(o.status NOT IN ('expired', 'cancelled') OR o.total = 0)`
+
 // hasLinkedShopPayment includes carts with free products: their shop_amount
 // is zero, but they still have stock to settle. Removed pickup rows have no items.
 func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (bool, error) {
@@ -63,6 +69,7 @@ func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.Pa
 			SELECT 1 FROM shop_orders o
 			JOIN shop_order_items i ON i.order_id = o.id
 			WHERE o.checkout_session_id = $1 AND o.org_id = $2 AND o.origin = 'ticket_cart'
+			  AND `+linkedGoodsOfTicketPaymentSQL+`
 		)`, *pi.CheckoutSessionID, pi.OrgID).Scan(&exists)
 	if err != nil {
 		return false, err
@@ -95,18 +102,6 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 		err := h.shopPayments.FulfillLinkedOrderTx(ctx, tx, pi.ID, shop.LinkedTicketsCompleted, meta)
 		if !errors.Is(err, shop.ErrLinkedOrderClosed) {
 			return err
-		}
-		covered, err := paymentCoversLinkedGoods(ctx, tx, pi)
-		if err != nil {
-			return err
-		}
-		if !covered {
-			// /recover brought back the tickets alone and the buyer paid for
-			// them alone: the goods stay closed, their stock stays free.
-			h.logger.Warn("webhook: goods closed before this payment are not part of it; only the tickets are fulfilled",
-				slog.String("payment_intent_id", pi.ID.String()),
-				slog.String("checkout_session_id", pi.CheckoutSessionID.String()))
-			return nil
 		}
 		// The products can be released before the payment arrives: by an
 		// expiry before the webhook retakes the places, or by the end of a
@@ -150,24 +145,6 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 	default:
 		return fmt.Errorf("unknown ticket payment outcome %d", outcome)
 	}
-}
-
-// paymentCoversLinkedGoods reports whether the payment pays for the closed
-// goods of its checkout: it has a product portion, or the goods cost nothing.
-// The caller already holds the shop order locks.
-func paymentCoversLinkedGoods(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (bool, error) {
-	if pi.ShopAmount > 0 {
-		return true, nil
-	}
-	var total int64
-	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(sum(total), 0)::bigint FROM shop_orders
-		WHERE checkout_session_id = $1 AND org_id = $2 AND origin = 'ticket_cart'`,
-		*pi.CheckoutSessionID, pi.OrgID).Scan(&total)
-	if err != nil {
-		return false, fmt.Errorf("read the total of closed linked goods: %w", err)
-	}
-	return total == 0, nil
 }
 
 // refundLateLinkedOrderTx completes the refund after the ticket decision.

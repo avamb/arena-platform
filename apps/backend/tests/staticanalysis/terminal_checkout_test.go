@@ -208,7 +208,7 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.applyPlanTx":            "подтверждение платежа",
 	"hcheckout.reholdForLatePaymentTx": "завершение по принятому платежу",
 	"hcheckout.completeOnLiveHoldTx":   "завершение по принятому платежу (succeeded): оплаченные им товары той же транзакцией проводит applyLinkedShopTx, а товары, закрытые раньше и в платёж не вошедшие, остаются закрытыми",
-	"hcheckout.closeLiveHoldTx":        "платёж уже succeeded и держит товары, закрытие ничего бы не закрыло: ещё удержанные товары той же транзакцией возвращает refundLateLinkedOrderTx или оставляет оператору applyLinkedShopTx",
+	"hcheckout.closeLiveHoldTx":        "платёж уже succeeded и держит товары, закрытие ничего бы не закрыло: ещё удержанные товары той же транзакцией возвращает refundLateLinkedOrderTx или оставляет оператору applyLinkedShopTx, а закрытые раньше и в платёж не вошедшие уже на полке",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",
 	"hcheckout.releaseHoldTx":          "низкоуровневая запись, места вызова проверяются",

@@ -7,18 +7,26 @@
 package httpserver
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
 // goodsFootprint is everything the settlement of a mixed cart leaves behind.
@@ -85,9 +93,8 @@ func newGoodsCart(t *testing.T, pool *pgxpool.Pool, free bool) goodsCart {
 	return c
 }
 
-// runWorker runs the job once, as if the attempt were ten minutes old and had
-// not been asked about yet.
-func (c goodsCart) runWorker(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) (failed int) {
+// age makes the attempt ten minutes old and not asked about yet.
+func (c goodsCart) age(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) {
 	t.Helper()
 	// The hold ages with its attempt: an attempt older than the hold means
 	// that /recover replaced the hold.
@@ -95,6 +102,13 @@ func (c goodsCart) runWorker(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) (
 		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID)
 	shopCartExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '10 minutes', provider_checked_at = NULL
 		WHERE checkout_session_id = $1`, csID)
+}
+
+// runWorker runs the job once, as if the attempt were ten minutes old and had
+// not been asked about yet.
+func (c goodsCart) runWorker(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) (failed int) {
+	t.Helper()
+	c.age(t, pool, csID)
 	r := testPaymentRecoverer(pool, c.srv, c.stub)
 	first, err := r.RecoverStalledPayments(t.Context(), 100)
 	if err != nil {
@@ -207,6 +221,278 @@ func TestCheckoutPaymentRecover_LateGoodsPaymentIsRefundedOnce(t *testing.T) {
 	}
 }
 
+// recoverTicketsOnly prepares a cart, ends its hold (expired, or released), takes
+// the places again with /recover and records the new payment as the payment
+// start does: for what the checkout owes now, the tickets alone.
+func (c goodsCart) recoverTicketsOnly(t *testing.T, pool *pgxpool.Pool, released bool) (csID uuid.UUID, tickets int64) {
+	t.Helper()
+	ctx, q := t.Context(), gen.New(pool)
+	body := c.f.gaCart(1, "", "")
+	body["prepare"] = true
+	body["capabilities"] = []string{"stripe_elements"}
+	body["shop_items"] = []any{checkoutShopItem(c.f.sessionID, c.variant, 2)}
+	body["age_confirmed"] = true
+	code, started, _ := postJSON(t, c.srv, "/v1/public/feeds/"+c.f.feedToken+"/checkout/start", body)
+	token, _ := started["checkout_token"].(string)
+	if code != http.StatusCreated || token == "" {
+		t.Fatalf("prepare = %d %v", code, started)
+	}
+	cs, err := q.GetCheckoutSessionByToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "expired"
+	if released {
+		closed = "cancelled"
+		if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - interval '1 minute' WHERE id = $1`, cs.ReservationID)
+		if _, err := hcheckout.NewReservationProcessor(pool, q, slog.New(slog.NewTextHandler(io.Discard, nil))).
+			WithCheckoutQueries(q).ProcessExpiredReservations(ctx, 200); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertLinkedShopHold(t, pool, cs.ID, closed, 1)
+	if code, out, _ := postJSON(t, c.srv, "/v1/public/checkout/"+token+"/recover", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("recover = %d %v", code, out)
+	}
+	buyer := map[string]any{"email": c.f.buyerMail, "name": "Cart Buyer", "phone": c.f.buyerPhone}
+	if code, out := attachBuyer(t, c.srv, token, buyer, nil); code != http.StatusOK {
+		t.Fatalf("attach buyer = %d %v", code, out)
+	}
+	if cs, err = q.GetCheckoutSessionByID(ctx, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	tickets, goods, err := hcheckout.PayableTotal(ctx, pool, cs)
+	if err != nil || tickets <= 0 || goods != 0 {
+		t.Fatalf("payable after recover: tickets %d, goods %d, err %v", tickets, goods, err)
+	}
+	shopCartExec(t, pool, `INSERT INTO payment_intents
+		(checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency, state,
+		 hosted_checkout_url, provider_config_id, provider_mode)
+		SELECT $1, org_id, provider, $3, $4, 0, 'ILS', 'created', 'https://pay.example.test/page', id, mode
+		FROM payment_provider_configs WHERE id = $2`, cs.ID, c.f.configID, uuid.NewString(), tickets)
+	return cs.ID, tickets
+}
+
+// arrive makes the provider report the checkout's payment paid with amount.
+func (c goodsCart) arrive(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID, amount int64) {
+	t.Helper()
+	pis, err := gen.New(pool).ListPaymentIntentsByCheckout(t.Context(), csID)
+	if err != nil || len(pis) != 1 {
+		t.Fatalf("payments of the checkout = %d, err %v", len(pis), err)
+	}
+	c.stub.paidOrder(c.f.login, *pis[0].ProviderPaymentID, amount, "ILS")
+}
+
+func (c goodsCart) cancel(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) {
+	t.Helper()
+	var token string
+	if err := pool.QueryRow(t.Context(), `SELECT checkout_token FROM checkout_sessions WHERE id = $1`, csID).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := postCancel(t, c.srv, token); code != http.StatusOK || body["cancelled"] != true {
+		t.Fatalf("cancel = %d %v", code, body)
+	}
+}
+
+// ticketsOnlyRefunded is a recovered cart whose tickets-only payment came after
+// the buyer's cancel: all of it goes back once, the closed goods are untouched.
+func ticketsOnlyRefunded(tickets int64) goodsFootprint {
+	return goodsFootprint{
+		Intent: "succeeded", Checkout: "abandoned", Tickets: "cancelled", Goods: "expired",
+		Stock: 4, Available: 4, Moves: "release:2 reserve:-2", LateLetters: 1, Refunds: 1, RefundSum: int(tickets),
+	}
+}
+
+func TestSharedCartLateTicketsPaymentAfterRecoverIsRefundedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		free bool
+	}{{"webhook", false}, {"worker", false}, {"webhook", true}, {"worker", true}} {
+		t.Run(goodsKind(tc.free)+"/"+tc.path, func(t *testing.T) {
+			pool := integrationPool(t)
+			c := newGoodsCart(t, pool, tc.free)
+			csID, tickets := c.recoverTicketsOnly(t, pool, false)
+			c.cancel(t, pool, csID)
+			c.arrive(t, pool, csID, tickets)
+			want := ticketsOnlyRefunded(tickets)
+			if tc.free {
+				want.Goods = "cancelled" // part of the payment: closed with its refund
+			}
+			for _, when := range []string{"late payment", "repeated"} {
+				if tc.path == "webhook" {
+					c.postPaid(t, pool, csID)
+				} else if failed := c.runWorker(t, pool, csID); failed != 0 {
+					t.Fatalf("%s: the worker failed %d payment(s)", when, failed)
+				}
+				if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
+					t.Fatalf("%s\n got %+v\nwant %+v", when, got, want)
+				}
+			}
+		})
+	}
+}
+
+// An operator decides a tickets-only payment parked after /recover (the
+// provider reports another amount). It is an ordinary ticket payment: the goods
+// closed before it are neither held again nor in the way of the decision.
+func TestSharedCartOperatorDecidesTicketsPaymentAfterRecover(t *testing.T) {
+	for _, outcome := range []string{"succeeded", "failed"} {
+		t.Run(outcome, func(t *testing.T) {
+			pool := integrationPool(t)
+			c := newGoodsCart(t, pool, false)
+			csID, tickets := c.recoverTicketsOnly(t, pool, false)
+			c.arrive(t, pool, csID, tickets-100)
+			c.postPaid(t, pool, csID)
+			want := goodsFootprint{
+				Intent: "manual_review", Checkout: "pricing_confirmed", Tickets: "pending_payment", Goods: "expired",
+				Stock: 4, Available: 4, Moves: "release:2 reserve:-2",
+			}
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
+				t.Errorf("parked\n got %+v\nwant %+v", got, want)
+			}
+			q := gen.New(pool)
+			pis, err := q.ListPaymentIntentsByCheckout(t.Context(), csID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := hcheckout.New(q, q, q, q, q, q, q, q, q, q, pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
+				hcheckout.PricingRules{}, "", "", nil, nil, nil).WithShopPayments(shop.New(pool, nil)).
+				WithRowOrgAccess(func(_ http.ResponseWriter, _ *http.Request, id uuid.UUID, write bool, _, _ string) bool {
+					return id == c.f.orgID && write
+				})
+			r := chi.NewRouter()
+			r.Post("/{id}", h.HandleTransitionPaymentIntent)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequestWithContext(auth.WithActor(t.Context(), auth.Actor{ID: uuid.NewString()}),
+				http.MethodPost, "/"+pis[0].ID.String(), strings.NewReader(`{"state":"`+outcome+`"}`)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("decision = %d %s", w.Code, w.Body)
+			}
+			want.Intent = outcome
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
+				t.Fatalf("decided\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
+// The webhook and the worker apply one payment at the same moment: both have
+// made their plan and wait for the payment row when it is let go.
+func TestCheckoutPaymentRecover_WebhookAndWorkerAtOnce(t *testing.T) {
+	pool := integrationPool(t)
+	paid := goodsFootprint{
+		Intent: "succeeded", Checkout: "completed", Tickets: "paid", Goods: "paid", GoodsPaid: true, GoodsBound: true,
+		Stock: 2, Available: 2, Moves: "reserve:-2 sale:-2", Events: "v1.shop.order.paid", IssueJobs: 1,
+	}
+	for round := range 20 {
+		kind := []string{"priced", "free", "tickets after recover", "cancelled after recover"}[round%4]
+		workerFirst := round/4%2 == 0
+		t.Run(fmt.Sprintf("%02d %s worker first %t", round, kind, workerFirst), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			c := newGoodsCart(t, pool, kind == "free")
+			var csID uuid.UUID
+			want := paid
+			if strings.HasSuffix(kind, "after recover") {
+				var tickets int64
+				csID, tickets = c.recoverTicketsOnly(t, pool, false)
+				want = goodsFootprint{
+					Intent: "succeeded", Checkout: "completed", Tickets: "paid", Goods: "expired",
+					Stock: 4, Available: 4, Moves: "release:2 reserve:-2", IssueJobs: 1,
+				}
+				if kind == "cancelled after recover" {
+					c.cancel(t, pool, csID)
+					want = ticketsOnlyRefunded(tickets)
+				}
+				c.arrive(t, pool, csID, tickets)
+			} else {
+				csID, _ = startLinkedShopForCloseTest(t, c.f, c.srv, c.variant, 2)
+				c.stub.markPaid(t, csID.String())
+			}
+			pis, err := gen.New(pool).ListPaymentIntentsByCheckout(ctx, csID)
+			if err != nil || len(pis) != 1 {
+				t.Fatalf("payments = %d, err %v", len(pis), err)
+			}
+			hook := c.f.webhook(t, *pis[0].ProviderPaymentID, 1, pis[0].Amount, c.f.apiKey)
+			c.age(t, pool, csID)
+
+			// The worker stops with the provider's answer in hand, so that its
+			// own bookkeeping writes are done before the row is locked.
+			r := testPaymentRecoverer(pool, c.srv, c.stub)
+			apply, atApply, letGo := r.Apply, make(chan struct{}), make(chan struct{})
+			r.Apply = func(ctx context.Context, src hcheckout.ConfirmedPaymentSource, ev payments.NormalizedEvent) error {
+				close(atApply)
+				<-letGo
+				return apply(ctx, src, ev)
+			}
+			workerDone, hookDone := make(chan error, 1), make(chan int, 1)
+			go func() {
+				_, err := r.ReconcileUnsettledPayments(ctx, 100)
+				workerDone <- err
+			}()
+			select {
+			case <-atApply:
+			case <-ctx.Done():
+				t.Fatal("the worker did not reach the payment")
+			}
+			blocker, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer blocker.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+			if _, err := blocker.Exec(ctx, `SELECT 1 FROM payment_intents WHERE id = $1 FOR UPDATE`, pis[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			waiting := func(n int) {
+				t.Helper()
+				for {
+					var got int
+					if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+						t.Fatalf("waiting for %d at the payment row: %v", n, err)
+					}
+					if got == n {
+						return
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
+			startHook := func() {
+				go func() {
+					code, _ := postAllPayWebhook(t, c.srv, c.f.configWebhookPath(), hook)
+					hookDone <- code
+				}()
+			}
+			if workerFirst {
+				close(letGo)
+				waiting(1)
+				startHook()
+			} else {
+				startHook()
+				waiting(1)
+				close(letGo)
+			}
+			waiting(2)
+			if err := blocker.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-workerDone; err != nil {
+				t.Fatal(err)
+			}
+			if code := <-hookDone; code != http.StatusOK {
+				t.Errorf("webhook = %d", code)
+			}
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
+				t.Fatalf("after the race\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
+}
+
 // The goods closed with the first hold, /recover took the places again and the
 // buyer paid the new, tickets-only amount. The payment must be processed:
 // goods that cost nothing are restored, goods nobody paid for stay closed.
@@ -226,74 +512,26 @@ func TestSharedCartPaymentAfterRecoverWithClosedGoods(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := integrationPool(t)
-			ctx := t.Context()
 			c := newGoodsCart(t, pool, tc.free)
-			q := gen.New(pool)
-			body := c.f.gaCart(1, "", "")
-			body["prepare"] = true
-			body["capabilities"] = []string{"stripe_elements"}
-			body["shop_items"] = []any{checkoutShopItem(c.f.sessionID, c.variant, 2)}
-			body["age_confirmed"] = true
-			code, started, _ := postJSON(t, c.srv, "/v1/public/feeds/"+c.f.feedToken+"/checkout/start", body)
-			token, _ := started["checkout_token"].(string)
-			if code != http.StatusCreated || token == "" {
-				t.Fatalf("prepare = %d %v", code, started)
-			}
-			cs, err := q.GetCheckoutSessionByToken(ctx, token)
-			if err != nil {
-				t.Fatal(err)
-			}
+			csID, tickets := c.recoverTicketsOnly(t, pool, tc.released)
 			closed := "expired"
 			if tc.released {
 				closed = "cancelled"
-				if _, err := hcheckout.ReleaseHold(ctx, pool, q, cs.ReservationID); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - interval '1 minute' WHERE id = $1`, cs.ReservationID)
-				if _, err := hcheckout.NewReservationProcessor(pool, q, slog.New(slog.NewTextHandler(io.Discard, nil))).
-					WithCheckoutQueries(q).ProcessExpiredReservations(ctx, 200); err != nil {
-					t.Fatal(err)
-				}
 			}
-			assertLinkedShopHold(t, pool, cs.ID, closed, 1)
-
-			if code, out, _ := postJSON(t, c.srv, "/v1/public/checkout/"+token+"/recover", map[string]any{}); code != http.StatusOK {
-				t.Fatalf("recover = %d %v", code, out)
-			}
-			buyer := map[string]any{"email": c.f.buyerMail, "name": "Cart Buyer", "phone": c.f.buyerPhone}
-			if code, out := attachBuyer(t, c.srv, token, buyer, nil); code != http.StatusOK {
-				t.Fatalf("attach buyer = %d %v", code, out)
-			}
-			// The new payment asks for what the recovered checkout owes: the
-			// tickets alone. It is recorded as the payment start records it.
-			if cs, err = q.GetCheckoutSessionByID(ctx, cs.ID); err != nil {
-				t.Fatal(err)
-			}
-			tickets, goods, err := hcheckout.PayableTotal(ctx, pool, cs)
-			if err != nil || tickets <= 0 || goods != 0 {
-				t.Fatalf("payable after recover: tickets %d, goods %d, err %v", tickets, goods, err)
-			}
-			reference := uuid.NewString()
-			shopCartExec(t, pool, `INSERT INTO payment_intents
-				(checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency, state,
-				 hosted_checkout_url, provider_config_id, provider_mode)
-				SELECT $1, org_id, provider, $3, $4, 0, 'ILS', 'created', 'https://pay.example.test/page', id, mode
-				FROM payment_provider_configs WHERE id = $2`, cs.ID, c.f.configID, reference, tickets)
 			if tc.soldOut {
 				shopCartExec(t, pool, `UPDATE shop_variants SET stock = 1 WHERE id = $1`, c.variant)
 			}
 
-			c.stub.paidOrder(c.f.login, reference, tickets, "ILS")
+			c.arrive(t, pool, csID, tickets)
 			pay := func() {
 				t.Helper()
 				if tc.path == "worker" {
-					if failed := c.runWorker(t, pool, cs.ID); failed != 0 {
+					if failed := c.runWorker(t, pool, csID); failed != 0 {
 						t.Fatalf("the worker failed %d payment(s)", failed)
 					}
 					return
 				}
-				c.postPaid(t, pool, cs.ID)
+				c.postPaid(t, pool, csID)
 			}
 			want := goodsFootprint{
 				Intent: "succeeded", Checkout: "completed", Tickets: "paid", Goods: closed,
@@ -309,12 +547,12 @@ func TestSharedCartPaymentAfterRecoverWithClosedGoods(t *testing.T) {
 				want.Moves, want.Events = "release:2 reserve:-4 sale:-2", "v1.shop.order.paid"
 			}
 			pay()
-			if got := goodsFootprintOf(t, pool, cs.ID, c.variant); got != want {
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
 				t.Fatalf("paid after recover\n got %+v\nwant %+v", got, want)
 			}
 			pay()
-			c.postPaid(t, pool, cs.ID)
-			if got := goodsFootprintOf(t, pool, cs.ID, c.variant); got != want {
+			c.postPaid(t, pool, csID)
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
 				t.Fatalf("repeated delivery\n got %+v\nwant %+v", got, want)
 			}
 		})
