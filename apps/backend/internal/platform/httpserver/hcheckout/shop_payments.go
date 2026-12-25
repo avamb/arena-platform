@@ -44,6 +44,13 @@ const (
 	ticketsLateNoProviderRefund
 )
 
+// linkedGoodsOfTicketPaymentSQL is true for a goods order (alias o) that a
+// payment with shop_amount 0 settles: free goods always, also closed ones.
+// Goods with a price that were closed before the payment (their hold ended and
+// /recover brought back the tickets alone) are not part of it: to such a payment
+// the cart is tickets only, for its completion, its refund and an operator.
+const linkedGoodsOfTicketPaymentSQL = `(o.status NOT IN ('expired', 'cancelled') OR o.total = 0)`
+
 // hasLinkedShopPayment includes carts with free products: their shop_amount
 // is zero, but they still have stock to settle. Removed pickup rows have no items.
 func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (bool, error) {
@@ -53,7 +60,7 @@ func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.Pa
 	if pi.ShopAmount > 0 {
 		return true, nil
 	}
-	if h.shopPayments == nil || (pi.State != "succeeded" && pi.State != "manual_review") {
+	if pi.State != "succeeded" && pi.State != "manual_review" {
 		return false, nil
 	}
 	var exists bool
@@ -62,9 +69,22 @@ func (h *Handler) hasLinkedShopPayment(ctx context.Context, tx pgx.Tx, pi gen.Pa
 			SELECT 1 FROM shop_orders o
 			JOIN shop_order_items i ON i.order_id = o.id
 			WHERE o.checkout_session_id = $1 AND o.org_id = $2 AND o.origin = 'ticket_cart'
+			  AND `+linkedGoodsOfTicketPaymentSQL+`
 		)`, *pi.CheckoutSessionID, pi.OrgID).Scan(&exists)
-	return exists, err
+	if err != nil {
+		return false, err
+	}
+	if exists && h.shopPayments == nil {
+		// Answering false would complete the tickets and leave the goods
+		// waiting for good, with nothing to retry.
+		return false, errShopUnavailable
+	}
+	return exists, nil
 }
+
+// errShopUnavailable: the payment covers goods, but the handler was built
+// without WithShopPayments. The event is refused and applied again later.
+var errShopUnavailable = errors.New("shop settlement is unavailable")
 
 // applyLinkedShopTx runs after all ticket writes so that shop order and stock
 // locks are acquired last. Its caller rolls back the full webhook on error.
@@ -72,7 +92,7 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 	switch outcome {
 	case ticketsCompleted, ticketsReacquired:
 		if h.shopPayments == nil {
-			return errors.New("shop settlement is unavailable")
+			return errShopUnavailable
 		}
 		// Linked fulfilment binds the winning intent before touching stock.
 		meta := map[string]any{
@@ -80,11 +100,13 @@ func (h *Handler) applyLinkedShopTx(ctx context.Context, tx pgx.Tx, pi gen.Payme
 			"provider_payment_id": derefStr(pi.ProviderPaymentID),
 		}
 		err := h.shopPayments.FulfillLinkedOrderTx(ctx, tx, pi.ID, shop.LinkedTicketsCompleted, meta)
-		if outcome != ticketsReacquired || !errors.Is(err, shop.ErrLinkedOrderClosed) {
+		if !errors.Is(err, shop.ErrLinkedOrderClosed) {
 			return err
 		}
-		// Expiry can release the products before the webhook retakes the
-		// places. Restore the product hold, then let fulfilment check stock.
+		// The products can be released before the payment arrives: by an
+		// expiry before the webhook retakes the places, or by the end of a
+		// hold the buyer then recovered. Restore the product hold, then let
+		// fulfilment check stock.
 		if err := shop.ParkLinkedTx(ctx, tx, *pi.CheckoutSessionID, latepayment.OutcomeReacquired); err != nil {
 			return err
 		}
