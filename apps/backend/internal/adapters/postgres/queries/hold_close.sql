@@ -15,7 +15,9 @@
 -- succeeded; the processor's checkoutOwnsHold re-checks it under lock) is
 -- never a candidate, and neither is a hold of the click with a checkout in
 -- manual_review or a succeeded payment attempt (same guard as holdclose's
--- Release). These rows are filtered BEFORE the LIMIT, so they cannot fill
+-- Release), unless that payment was settled as a late payment (late_payments)
+-- without taking places again, of a checkout that is abandoned or expired: it owns no
+-- places. These rows are filtered BEFORE the LIMIT, so they cannot fill
 -- every batch and keep later rows from being expired.
 SELECT r.id, r.org_id, r.channel_id, r.session_id, r.tier_id, r.user_id, r.quantity, r.state,
        r.expires_at, r.created_at, r.updated_at, r.cancelled_at, r.converted_at, r.expired_at
@@ -59,7 +61,11 @@ WHERE  r.state IN ('draft', 'active')
                        AND (cs.state = 'manual_review'
                             OR EXISTS (SELECT 1 FROM payment_intents pi
                                        WHERE  pi.checkout_session_id = cs.id
-                                         AND  pi.state = 'succeeded'))))
+                                         AND  pi.state = 'succeeded'
+                                         AND  NOT (cs.state IN ('abandoned', 'expired')
+                                                   AND EXISTS (SELECT 1 FROM late_payments lp
+                                                               WHERE lp.payment_intent_id = pi.id
+                                                                 AND lp.outcome <> 'reacquired'))))))
        )
   AND NOT EXISTS (
           SELECT 1 FROM checkout_sessions cs

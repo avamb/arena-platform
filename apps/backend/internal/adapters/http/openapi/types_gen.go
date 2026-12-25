@@ -6451,8 +6451,9 @@ type CheckoutStatusResponse struct {
 	// It lets a buyer who bounced off the payment page — closed the tab,
 	// lost signal, hit back — return to the SAME hosted session instead
 	// of rebuilding their cart. Omitted once the order is paid, expired
-	// or failed, and omitted once the hosted session's own expiry has
-	// passed.
+	// or failed, and omitted once the page has ended, was closed, or
+	// asks for another amount than the order costs now. After
+	// `POST .../recover` it is omitted: that call opens no new page.
 	PaymentUrl *string `json:"payment_url,omitempty"`
 
 	// PlatformFee Platform service fee; null until pricing_confirmed.
