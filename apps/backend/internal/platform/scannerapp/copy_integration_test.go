@@ -1085,3 +1085,30 @@ func TestSessionBoundaries_LiveDB(t *testing.T) {
 		t.Errorf("session result %v %v", res[0].Verdict, res[0].Reason)
 	}
 }
+
+func TestSessionDisplayValue_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	f := newCopyFix(t, pool)
+	id, code := f.ticket(t, f.session, nil, "")
+	check := func(expected *string) {
+		t.Helper()
+		rows, err := gen.New(pool).ListGuestListRows(ctx, f.session, f.org, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatal("expected one row")
+		}
+		value := rows[0].Barcode
+		if (value == nil) != (expected == nil) || value != nil && *value != *expected {
+			t.Errorf("unexpected display value")
+		}
+	}
+	check(&code)
+	mustExec(t, pool, "UPDATE barcodes SET status='revoked' WHERE ticket_id=$1", id)
+	empty := ""
+	check(&empty)
+	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
+	check(nil)
+}

@@ -6,6 +6,7 @@ package orderexport
 import (
 	"context"
 	"fmt"
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"strings"
 	"time"
 
@@ -145,7 +146,7 @@ LEFT JOIN i18n_text t_en ON t_en.namespace = 'geo.cities'
     AND t_en.key = ci.slug AND t_en.locale = 'en'
 LEFT JOIN session_seats ss ON ss.session_id = t.session_id
     AND ss.seat_key = t.seat_key AND t.seat_key IS NOT NULL
-LEFT JOIN ticket_credentials tc ON tc.ticket_id = t.id AND tc.type = 'ean13'
+` + gen.TicketDisplayJoin + `
 LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
 LEFT JOIN reservations r ON r.id = cs.reservation_id
 LEFT JOIN reservation_ga_items gi ON gi.reservation_id = r.id AND gi.tier_id = t.tier_id
