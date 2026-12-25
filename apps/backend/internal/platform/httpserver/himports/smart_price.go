@@ -727,6 +727,15 @@ func (h *Handler) smartImportOnce(ctx context.Context, orgID, sessionID uuid.UUI
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := gen.New(tx)
+	// The import below locks every session of the event in id order; taking
+	// this one first would break that order for two sessions of one event.
+	sctx, err := q.GetSessionImportContext(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := q.LockEventSessions(ctx, sctx.EventID); err != nil {
+		return nil, err
+	}
 	if err := q.LockSmartSession(ctx, sessionID); err != nil {
 		return nil, err
 	}

@@ -400,7 +400,7 @@ func (q *Queries) endSmartWindows(ctx context.Context, tierID uuid.UUID, o Smart
 }
 
 const lockSmartSession = `-- name: LockSmartSession :exec
-SELECT id FROM sessions WHERE id = $1 FOR UPDATE`
+SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE`
 
 const lockSmartTiers = `-- name: LockSmartTiers :exec
 SELECT id FROM ticket_tiers WHERE session_id = $1 ORDER BY id FOR UPDATE`

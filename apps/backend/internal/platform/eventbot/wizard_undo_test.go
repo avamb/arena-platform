@@ -300,8 +300,9 @@ func TestSameTickets_TrimsPriceChangesAfterTheNewDate(t *testing.T) {
 	s := f.sessions[0]
 	tier := openapi.TicketTierItem{Id: uuid.New(), SessionId: s.Id, Name: "Вход", PriceAmount: 50000, Currency: "CZK", Capacity: i32p(250)}
 	f.tiers[s.Id] = []openapi.TicketTierItem{tier}
+	december := time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC()
 	f.windows[tier.Id] = []openapi.TierPriceWindow{
-		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 60000},
+		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), ValidTo: &december, PriceAmount: 60000},
 		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 70000},
 	}
 	d, _, err := r.w.LoadEventDraft(context.Background(), f, r.ws, f.event.Id)
@@ -352,11 +353,11 @@ func TestSendPlan_SkipsADateWithoutCategoriesOnACurrencyChange(t *testing.T) {
 }
 
 // "For all dates" says before the press that the first date's way of selling
-// becomes every date's.
+// is what it gives to the others.
 func TestTicketsDate_ForAllNamesTheMode(t *testing.T) {
 	x := loadTwoDates(t)
 	x.r.press("e:tickets", stTDate)
-	if text := render(t, x.r).Text; !strings.Contains(text, "даёт всем сеансам способ продажи первого") || !strings.Contains(text, "одновременно") {
+	if text := render(t, x.r).Text; !strings.Contains(text, "даёт способ продажи первого сеанса") || !strings.Contains(text, "одновременно") {
 		t.Fatalf("date choice:\n%s", text)
 	}
 }
@@ -386,6 +387,9 @@ func TestCancel_EditListsTheDraft(t *testing.T) {
 // The import's "categories closed" warning reaches the organizer in words.
 func TestWarningText_TierNotInPayload(t *testing.T) {
 	r := newWizardRun(t, newFakeRefs())
+	if r.w.warningText("ru", "import.currency_locked") == "" {
+		t.Fatal("no text for import.currency_locked")
+	}
 	if r.w.warningText("ru", "import.tier_not_in_payload") == "" {
 		t.Fatal("no text for import.tier_not_in_payload")
 	}

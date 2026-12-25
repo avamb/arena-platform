@@ -147,11 +147,11 @@ func (d *Draft) extDone() {
 		d.External = d.Scratch.Ext.clone()
 		for i := range d.Sessions {
 			s := &d.Sessions[i]
-			if s.External == nil {
+			if s.External == nil || s.Gone {
 				continue
 			}
 			s.External = d.External.clone()
-			s.Dirty = true
+			s.Dirty, s.Clash = true, false
 			if i < len(d.Saved.Sessions) {
 				d.Saved.Sessions[i].Done = false
 			}
@@ -275,9 +275,9 @@ func (w *Wizard) dateSalesText(loc string, d *Draft, i int) string {
 // salesLines is the "how it is sold" part of the summary when a partner sells
 // at least one date: once when every date reads the same, else date by date.
 func (w *Wizard) salesLines(loc string, d *Draft) string {
-	first := w.dateSalesText(loc, d, 0)
+	first := w.dateSalesText(loc, d, d.firstLive())
 	same := true
-	for i := 1; i < len(d.Sessions); i++ {
+	for _, i := range d.liveDates() {
 		if w.dateSalesText(loc, d, i) != first {
 			same = false
 			break
@@ -287,8 +287,8 @@ func (w *Wizard) salesLines(loc string, d *Draft) string {
 		return first
 	}
 	lines := []string{w.texts.T(loc, "bot.wz.summary_tickets_by_date", nil)}
-	for i, s := range d.Sessions {
-		lines = append(lines, "• "+dateLabel(s)+": "+w.dateSalesText(loc, d, i))
+	for _, i := range d.liveDates() {
+		lines = append(lines, "• "+dateLabel(d.Sessions[i])+": "+w.dateSalesText(loc, d, i))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -300,7 +300,7 @@ func (d *Draft) externalChanged() bool {
 		return false
 	}
 	for _, s := range d.Sessions {
-		if s.SessionID == "" || s.External == nil {
+		if s.SessionID == "" || s.External == nil || s.Gone {
 			continue
 		}
 		if l, ok := d.Loaded.Dates[s.SessionID]; ok && !extEqual(s.External, l.External) {
@@ -330,7 +330,7 @@ func (d *Draft) undoExternal() {
 		if s.SessionID == "" || !ok || l.External == nil {
 			continue
 		}
-		s.External, s.Dirty = l.External.clone(), false
+		s.External, s.Dirty, s.Clash = l.External.clone(), false, false
 		if d.External == nil {
 			d.External = l.External.clone()
 		}

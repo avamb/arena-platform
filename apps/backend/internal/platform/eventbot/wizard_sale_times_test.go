@@ -85,8 +85,8 @@ func TestWizard_SalesEndAndDoorsQuestions(t *testing.T) {
 	}
 }
 
-// The offsets reach the bundle as instants in the venue's zone; a date read
-// back from an existing session without a doors time clears it.
+// The offsets reach the bundle of a new date as instants in the venue's zone;
+// a date that exists keeps its own.
 func TestBuildBundle_SaleTimes(t *testing.T) {
 	d := NewDraft()
 	d.Sessions = []DraftSession{{Date: "2026-12-15", Time: "22:00", Timezone: "Europe/Madrid", SalesEndMin: 180, DoorsMin: 30}}
@@ -100,10 +100,7 @@ func TestBuildBundle_SaleTimes(t *testing.T) {
 
 	d.Sessions[0] = DraftSession{Date: "2026-12-15", Time: "22:00", Timezone: "Europe/Madrid", SessionID: "s1"}
 	req = BuildBundle(d, 0, 0, "", "ref")
-	if got := req.ActionEvent.SellEndTime; got != "2026-12-15T22:00:00+01:00" {
-		t.Errorf("default sellEndTime = %q, want the start", got)
-	}
-	if got := req.ActionEvent.DoorsOpenTime; got == nil || *got != "" {
-		t.Errorf("an existing session without doors must clear them, got %v", got)
+	if e := req.ActionEvent; e.SellEndTime != "" || e.DoorsOpenTime != nil {
+		t.Errorf("an existing date sends its sales end or doors: %+v", e)
 	}
 }
