@@ -408,12 +408,12 @@ const insertReplacementSQL = `
 INSERT INTO tickets (
     checkout_session_id, session_id, tier_id, holder_email,
     seat_key, seat_sector, seat_row, seat_number, ordinal,
-    order_id, holder_name, vip, vip_set_by, vip_set_at, complimentary_issuance_id)
+    order_id, holder_name, vip, vip_set_by, vip_set_at, complimentary_issuance_id, scanner_message)
 SELECT src.checkout_session_id, src.session_id, src.tier_id, $2,
        src.seat_key, src.seat_sector, src.seat_row, src.seat_number,
        (SELECT COALESCE(max(o2.ordinal), -1) + 1 FROM tickets o2
         WHERE o2.checkout_session_id = src.checkout_session_id),
-       src.order_id, src.holder_name, src.vip, src.vip_set_by, src.vip_set_at, src.complimentary_issuance_id
+       src.order_id, src.holder_name, src.vip, src.vip_set_by, src.vip_set_at, src.complimentary_issuance_id, src.scanner_message
 FROM   tickets src
 WHERE  src.id = $1
 RETURNING id, system_ticket_id`

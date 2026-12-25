@@ -8281,6 +8281,18 @@ other = "<b>{{.Label}}</b>\n\nLink for the controller:\n<code>{{.URL}}</code>\n\
 ["bot.scan.link_done"]
 other = "The new link is ready. The old link no longer works."
 
+["bot.scan.confirm_off"]
+other = "Turn off the pass? All linked phones will lose access to new entries."
+
+["bot.scan.confirm_remove"]
+other = "Remove this phone? Unsynced entries may be lost. Sync the phone first."
+
+["bot.scan.confirm_no"]
+other = "Back"
+
+["bot.scan.confirm_yes"]
+other = "Confirm"
+
 ["bot.scan.off_done"]
 other = "The pass is turned off. The phones can still send their scans for 24 hours. To turn it on again, press “New link”."
 
