@@ -8492,7 +8492,10 @@ type DisputeCard struct {
 	// TestOutcomeAvailable The payment key is a test one, so submit may ask for a test outcome.
 	TestOutcomeAvailable bool `json:"test_outcome_available"`
 
-	// TicketsStayCancelled Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand.
+	// TicketsNeverIssued Present when the dispute was lost before the order's tickets were issued, so none were made, and the outcome was corrected later. That many tickets must be issued by hand. Absent while the whole payment is back with the buyer all the same.
+	TicketsNeverIssued *int `json:"tickets_never_issued,omitempty"`
+
+	// TicketsStayCancelled Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand. Absent while the whole payment is back with the buyer all the same.
 	TicketsStayCancelled *int `json:"tickets_stay_cancelled,omitempty"`
 }
 

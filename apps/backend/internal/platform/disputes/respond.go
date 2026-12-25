@@ -411,7 +411,7 @@ func (s *Service) SetDeadline(ctx context.Context, orgID, id uuid.UUID, in Deadl
 
 // ErrOutcomeWrongChannel: the bank's outcome of an API dispute comes from the
 // provider itself, never by hand.
-var ErrOutcomeWrongChannel = &ErrInvalid{Code: "dispute.wrong_channel", Message: "the outcome of this dispute comes from the payment provider; it cannot be set by hand"}
+var ErrOutcomeWrongChannel = &ErrInvalid{Code: "dispute.wrong_channel", Message: "the outcome of this dispute comes from the payment provider; it can be set by hand only after its deadline, when the provider does not answer about it"}
 
 // ErrInvalidOutcome: the outcome is not won, withdrawn or lost.
 var ErrInvalidOutcome = &ErrInvalid{Code: "dispute.invalid_outcome", Message: "outcome must be won, withdrawn or lost"}
@@ -427,7 +427,9 @@ type OutcomeInput struct {
 // (such disputes often never get one from the provider): state closed, the
 // outcome, closed_at, and a 'note' event with the note. auditTx, when set,
 // writes the caller's audit row in the same transaction. An API dispute is
-// refused with ErrOutcomeWrongChannel. Setting it again replaces the outcome
+// refused with ErrOutcomeWrongChannel, except one whose deadline passed and
+// about which the provider cannot be asked (overdue.go): its last event may be
+// lost for good. Setting it again replaces the outcome
 // (a correction is journaled the same way).
 func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in OutcomeInput, actor Actor,
 	auditTx func(ctx context.Context, tx pgx.Tx, before Dispute) error) (Dispute, error) {
@@ -440,6 +442,18 @@ func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in Outcom
 	if len(note) > 2000 {
 		return Dispute{}, &ErrInvalid{Code: "dispute.invalid_request", Message: "note is limited to 2000 characters"}
 	}
+	payload := map[string]any{"outcome_set": in.Outcome, "note": note}
+	silent := false
+	if before, err := s.Get(ctx, orgID, id); err != nil {
+		return Dispute{}, err
+	} else if before.Channel == ChannelAPI {
+		// The provider is asked first, outside the transaction.
+		why, err := s.providerSilent(ctx, before)
+		if err != nil {
+			return Dispute{}, err
+		}
+		silent, payload["provider_answer"] = true, why
+	}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return Dispute{}, err
@@ -450,8 +464,11 @@ func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in Outcom
 		return Dispute{}, err
 	}
 	if d.Channel == ChannelAPI {
-		return Dispute{}, ErrOutcomeWrongChannel
+		if ok, err := outcomeByHand(ctx, tx, d, s.now()); err != nil || !ok || !silent {
+			return Dispute{}, errors.Join(err, ErrOutcomeWrongChannel)
+		}
 	}
+	payload["previous_state"] = d.State
 	wasLost, err := refunds.DisputeFinallyLostTx(ctx, tx, id)
 	if err != nil {
 		return Dispute{}, err
@@ -463,9 +480,7 @@ func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in Outcom
 	if err := queueLossTx(ctx, tx, d, wasLost); err != nil {
 		return Dispute{}, err
 	}
-	if _, err := insertEvent(ctx, tx, d, "note", "", "", actor, map[string]any{
-		"outcome_set": in.Outcome, "previous_state": d.State, "note": note,
-	}); err != nil {
+	if _, err := insertEvent(ctx, tx, d, "note", "", "", actor, payload); err != nil {
 		return Dispute{}, err
 	}
 	if auditTx != nil {

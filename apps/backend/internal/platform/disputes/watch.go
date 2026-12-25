@@ -85,6 +85,7 @@ func (s *Service) RunWatch(ctx context.Context, n Notifier, now time.Time) (int,
 		  AND due_by_source <> 'default'`, now); err != nil {
 		return 0, err
 	}
+	s.rereadOverdue(ctx, now)
 	if _, err := s.failStaleEmails(ctx); err != nil {
 		return 0, err
 	}

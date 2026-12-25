@@ -15227,9 +15227,16 @@ export interface paths {
          *     with `refund.payment_disputed`; `won` and `withdrawn` lift that, `lost`
          *     counts the disputed amount as money already returned to the buyer. A
          *     `lost` outcome that, with the refunds made, returns the whole payment
-         *     also cancels the order's active tickets that were not scanned; no
-         *     refund is recorded. Correcting a loss later does not bring the tickets
-         *     back: the answer then carries `tickets_stay_cancelled`.
+         *     also cancels the order's active tickets that were not scanned; a
+         *     scanned one stays valid, on review hold. No refund is recorded.
+         *     Correcting a loss later does not bring the tickets back: the answer
+         *     then carries `tickets_stay_cancelled` or `tickets_never_issued`.
+         *
+         *     The outcome of a dispute of the provider's API (channel `api`) comes
+         *     from the provider. It is accepted here only when the dispute's deadline
+         *     passed, the decision never came, and the provider, asked at that
+         *     moment, does not answer or does not know the dispute. If it answers,
+         *     its answer is applied and this request is refused.
          */
         post: operations["postV1OrganizationsOrgIdDisputesDisputeIdOutcome"];
         delete?: never;
@@ -23739,8 +23746,10 @@ export interface components {
             low_value: components["schemas"]["DisputeLowValue"];
             /** @description The payment key is a test one, so submit may ask for a test outcome. */
             test_outcome_available: boolean;
-            /** @description Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand. */
+            /** @description Present when the dispute was lost, the loss cancelled tickets of the order, and the outcome was corrected later. That many tickets stay cancelled and must be issued again by hand. Absent while the whole payment is back with the buyer all the same. */
             tickets_stay_cancelled?: number;
+            /** @description Present when the dispute was lost before the order's tickets were issued, so none were made, and the outcome was corrected later. That many tickets must be issued by hand. Absent while the whole payment is back with the buyer all the same. */
+            tickets_never_issued?: number;
             /** @description Set by the rebuild route — the evidence was saved as a draft at the provider. */
             draft_saved?: boolean;
             /** @description Set by the rebuild route — why the draft was not saved (key_not_writable, closed_for_evidence, provider_unavailable). */
@@ -99894,7 +99903,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The dispute is answered through the provider's API; its outcome comes from the provider (dispute.wrong_channel). */
+            /** @description The outcome of this dispute comes from the provider's API: its deadline has not passed, it is decided, or the provider answered about it just now (dispute.wrong_channel). */
             409: {
                 headers: {
                     [name: string]: unknown;

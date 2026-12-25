@@ -231,8 +231,11 @@ func (s *Server) writeDisputeCard(w http.ResponseWriter, r *http.Request, svc *d
 		s.writeDisputeError(w, r, "read", err)
 		return
 	}
-	if stay > 0 {
-		body["tickets_stay_cancelled"] = stay
+	if stay.Cancelled > 0 {
+		body["tickets_stay_cancelled"] = stay.Cancelled
+	}
+	if stay.NotIssued > 0 {
+		body["tickets_never_issued"] = stay.NotIssued
 	}
 	for k, v := range extra {
 		body[k] = v
