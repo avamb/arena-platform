@@ -204,7 +204,9 @@ func TestEngine_CashbackCompletesTheReturn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, testPool(t), "pay03fake")
 			e, got := f.announcing(&fakeModule{partial: true})
-			cashback := func() { f.drive(t, e, f.row(t, 500, `, state, origin, ticket_id`, `, 'provider_pending', 'referral_cashback', $5`, f.tickets[0])) }
+			cashback := func() {
+				f.drive(t, e, f.row(t, 500, `, state, origin, ticket_id`, `, 'provider_pending', 'referral_cashback', $5`, f.tickets[0]))
+			}
 			if !cashbackLast {
 				cashback()
 				f.wantTickets(t, "paid", 2, 0)
