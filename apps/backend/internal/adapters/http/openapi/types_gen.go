@@ -5713,14 +5713,15 @@ type BotWebLoginNoticesResponse struct {
 type BulkSessionPricingRequest struct {
 	// Prices The grid - one row per category name.
 	Prices []struct {
-		// PriceAmount New base price in minor units.
+		// PriceAmount New base price in minor units; 0 is refused for a fixed-price category.
 		PriceAmount int64 `json:"price_amount"`
 
 		// TierName Category (tier) name, matched case-insensitively.
 		TierName string `json:"tier_name"`
 
-		// Windows Optional schedule to install for the category (replaces any existing schedule).
-		Windows *[]TierPriceWindowInput `json:"windows,omitempty"`
+		// Windows Absent or null keeps the category's planned price steps, an
+		// empty list clears them, a list replaces them.
+		Windows *[]TierPriceWindowInput `json:"windows"`
 	} `json:"prices"`
 
 	// SessionIds Sessions of this event to apply the grid to.
@@ -5731,7 +5732,7 @@ type BulkSessionPricingRequest struct {
 type BulkSessionPricingResponse struct {
 	// Results One entry per requested session, in request order.
 	Results []struct {
-		// Applied Tier names updated in this session.
+		// Applied Tier names updated in this session; empty when error is set.
 		Applied []string `json:"applied"`
 
 		// Error Per-session failure message; null on success.
@@ -8968,17 +8969,30 @@ type EventContactResponse struct {
 // EventDeleteImpact Dry run of deleting an event: what the delete would touch and whether
 // it is allowed. Nothing is written.
 type EventDeleteImpact struct {
-	// Blocked Empty when the event may be deleted, otherwise why not (has_paid_orders).
+	// Blocked Empty when the event may be deleted, otherwise why not:
+	// has_paid_orders (sales, archive the event) or has_open_orders
+	// (no sales, but buyers hold places or are paying now, try again
+	// later). has_paid_orders comes first when both apply.
 	Blocked string `json:"blocked"`
 
 	// CanArchive Whether the lifecycle allows moving the event to archived from its current status.
 	CanArchive bool `json:"can_archive"`
 
-	// CanDelete False when the event has paid orders or tickets; such an event can only be archived.
+	// CanDelete False when `blocked` is not empty.
 	CanDelete bool `json:"can_delete"`
 
 	// EventId The event.
 	EventId openapi_types.UUID `json:"event_id"`
+
+	// LiveHolds Holds of places that have not expired, on any session of the event.
+	LiveHolds *int `json:"live_holds,omitempty"`
+
+	// OpenOrders Orders that wait for a payment (pending_payment) or for a decision (manual_review).
+	OpenOrders *int `json:"open_orders,omitempty"`
+
+	// OpenPayments Payments that may still succeed: processing, authorized or in
+	// manual review, and started ones while their payment page is open.
+	OpenPayments *int `json:"open_payments,omitempty"`
 
 	// PaidOrders Orders that were ever paid (paid, partially_refunded or refunded).
 	PaidOrders int `json:"paid_orders"`
@@ -14406,7 +14420,7 @@ type OnboardingApplication struct {
 	// Email Contact e-mail.
 	Email string `json:"email"`
 
-	// EmailConfirmed True once the confirmation link was opened.
+	// EmailConfirmed True once the address was confirmed. In the bot routes: true once the code from the e-mail was entered in the bot, an opened link does not count.
 	EmailConfirmed bool `json:"email_confirmed"`
 
 	// ExpiresAt When an unfinished draft expires.
@@ -14498,6 +14512,9 @@ type OnboardingBotFormSchema struct {
 type OnboardingBotNotice struct {
 	// ApplicationId UUID of the application.
 	ApplicationId openapi_types.UUID `json:"application_id"`
+
+	// ByEmail True for an approval whose organization this Telegram account does not work in: the bot says only that the decision is in the e-mail, and org_name is empty.
+	ByEmail bool `json:"by_email"`
 
 	// Locale Language to write in.
 	Locale string `json:"locale"`
