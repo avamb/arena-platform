@@ -410,6 +410,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
