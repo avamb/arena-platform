@@ -25,6 +25,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/htickets"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
@@ -594,30 +595,297 @@ func TestLostDispute_CartWithGoods(t *testing.T) {
 			if code != http.StatusConflict {
 				t.Errorf("one more ticket refund = %d %v", code, out)
 			}
+			// Now the whole payment went back: tickets, goods and the loss.
+			if _, err := e.work(t, e.svc); err != nil {
+				t.Fatal(err)
+			}
+			e.want(t, s, "partially_refunded", 0)
 		})
 	}
 }
 
-func TestLostDispute_AfterAPartialRefund(t *testing.T) {
+// Refunds and finally lost disputes together: what counts is that the whole
+// payment went back, in whatever order. Refunds alone never start this.
+func TestLostDispute_TogetherWithRefunds(t *testing.T) {
 	srv := newRBIServer(t)
-	for _, whole := range []bool{true, false} {
-		t.Run(fmt.Sprintf("whole=%v", whole), func(t *testing.T) {
+	refund := func(e *ltEnv, t *testing.T, s rbiSale, ticket int, amount int64, cancel bool) {
+		t.Helper()
+		if code, out := e.call(http.MethodPost, "/v1/organizations/"+e.f.orgID.String()+"/orders/"+s.order.String()+"/refunds",
+			map[string]any{"items": []any{map[string]any{"ticket_id": e.ticketIDs(t, s)[ticket], "amount": amount}},
+				"reason": "one ticket", "cancel_tickets": cancel}); code != http.StatusAccepted {
+			t.Fatalf("refund = %d %v", code, out)
+		}
+	}
+	// row records a refund as some other path left it.
+	row := func(e *ltEnv, t *testing.T, s rbiSale, amount int64, state, more string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		e.exec(t, `INSERT INTO refunds (id, payment_intent_id, org_id, order_id, amount, currency, reason, state, settlement, provider)
+			VALUES ($1, $2, $3, $4, $5, 'ILS', 'lt', $6, 'provider', 'allpay')`, id, s.pay, e.f.orgID, s.order, amount, state)
+		if more != "" {
+			e.exec(t, `UPDATE refunds SET `+more+` WHERE id = $1`, id)
+		}
+		return id
+	}
+	// replay: the same news and the same job again change nothing.
+	replay := func(e *ltEnv, t *testing.T, s rbiSale, id, order string, active int64) {
+		t.Helper()
+		rows := e.refunds(t, s)
+		d := e.mustEvent(t, s, id, "lost", s.paid)
+		e.refundSweep(t)
+		if n := e.jobs(t); n != 0 {
+			t.Errorf("%d jobs after the repeated news", n)
+		}
+		if res, err := e.svc.CancelTicketsAfterLoss(context.Background(), d); err != nil || len(res.Cancelled) != 0 {
+			t.Errorf("repeated job = %+v, %v", res, err)
+		}
+		e.want(t, s, order, active)
+		if n := e.refunds(t, s); n != rows {
+			t.Errorf("%d refund rows, had %d", n, rows)
+		}
+	}
+	run := func(name string, fn func(t *testing.T, e *ltEnv, s rbiSale, half int64)) {
+		t.Run(name, func(t *testing.T) {
 			e := srv.lost(t)
 			s := e.sold(t, false)
-			if code, out := e.call(http.MethodPost, "/v1/organizations/"+e.f.orgID.String()+"/orders/"+s.order.String()+"/refunds",
-				map[string]any{"items": []any{map[string]any{"ticket_id": e.ticketIDs(t, s)[0]}}, "reason": "one ticket"}); code != http.StatusAccepted {
-				t.Fatalf("refund = %d %v", code, out)
-			}
-			e.want(t, s, "partially_refunded", 1)
-			rows, lost, left := e.refunds(t, s), s.paid, int64(0)
-			if !whole {
-				lost, left = s.paid/2, 1 // the organizer decides
-			}
-			e.mustEvent(t, s, dpID(), "lost", lost)
+			fn(t, e, s, s.paid/2)
+		})
+	}
+
+	run("refund_then_loss_of_the_rest", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		refund(e, t, s, 0, half, true)
+		if n := e.jobs(t); n != 0 {
+			t.Fatalf("%d jobs without any loss", n)
+		}
+		e.want(t, s, "partially_refunded", 1)
+		id := dpID()
+		d := e.mustEvent(t, s, id, "lost", s.paid-half)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 0)
+		if got := e.str(t, `SELECT (payload->>'lost_minor') || '+' || (payload->>'refunded_minor') || '=' || (payload->>'payment_minor')
+			FROM payment_dispute_events WHERE dispute_id = $1 AND payload->>'tickets_after_loss' = 'cancelled'`, d); got != fmt.Sprintf("%d+%d=%d", s.paid-half, half, s.paid) {
+			t.Errorf("journal %s", got)
+		}
+		replay(e, t, s, id, "partially_refunded", 0)
+	})
+	run("refund_then_loss_of_everything", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		// The dispute is about the refunded money too: no more than the payment.
+		refund(e, t, s, 0, half, true)
+		e.mustEvent(t, s, dpID(), "lost", s.paid)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 0)
+	})
+	run("refund_then_loss_that_leaves_a_part", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		refund(e, t, s, 0, half, true)
+		e.mustEvent(t, s, dpID(), "lost", s.paid-half-1)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 1)
+	})
+	run("loss_then_refund_of_the_rest", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		id := dpID()
+		e.mustEvent(t, s, id, "lost", half)
+		e.mustWork(t)
+		e.want(t, s, "paid", 2)
+		refund(e, t, s, 0, s.paid-half-1, false)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 2)
+		refund(e, t, s, 1, 1, false)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 0)
+		e.refundSweep(t)
+		if n := e.jobs(t); n != 0 {
+			t.Errorf("%d jobs after the sweep", n)
+		}
+	})
+	run("a_scanned_ticket_stays", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		refund(e, t, s, 0, half, false)
+		e.exec(t, `UPDATE tickets SET used_at = now() WHERE id = $1`, e.ticketIDs(t, s)[1])
+		e.mustEvent(t, s, dpID(), "lost", s.paid-half)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 1)
+	})
+	run("returned_outside_arena_after_the_loss", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		e.mustEvent(t, s, dpID(), "lost", s.paid-half)
+		e.mustWork(t)
+		if _, err := e.srv.ticketsHandler().RefundTicketForGateway(context.Background(), htickets.GatewayRefundParams{
+			TicketID: e.ticketIDs(t, s)[0], OrgID: e.f.orgID, Reason: "lt", RefundPrice: &half, Actor: "gateway:1"}); err != nil {
+			t.Fatal(err)
+		}
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 0) // the site returned one ticket's money
+	})
+	for _, succeeds := range []bool{true, false} {
+		run(fmt.Sprintf("pending_refund_succeeds=%v", succeeds), func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+			id := row(e, t, s, half, "provider_pending", `provider_refund_id = 'lt-' || id::text, provider_attempts = 1, cancel_ticket = false, settled_at = now()`)
+			e.mustEvent(t, s, dpID(), "lost", s.paid-half)
 			e.mustWork(t)
-			e.want(t, s, "partially_refunded", left)
-			if n := e.refunds(t, s); n != rows {
-				t.Errorf("%d refund rows, had %d", n, rows)
+			e.want(t, s, "paid", 2)
+			if succeeds { // as the sweep's look-up writes it
+				e.exec(t, `UPDATE refunds SET state = 'succeeded', succeeded_at = now(), settled_at = NULL WHERE id = $1`, id)
+				e.refundSweep(t)
+				e.mustWork(t)
+				e.want(t, s, "partially_refunded", 0)
+				return
+			}
+			e.exec(t, `UPDATE refunds SET state = 'failed', failed_at = now() WHERE id = $1`, id)
+			e.refundSweep(t)
+			if n := e.jobs(t); n != 0 {
+				t.Errorf("%d jobs after a failed refund", n)
+			}
+			e.want(t, s, "paid", 2)
+		})
+	}
+	run("closed_by_an_operator_after_the_loss", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		id := row(e, t, s, half, "manual_review", `provider_attempts = 1, cancel_ticket = false`)
+		e.mustEvent(t, s, dpID(), "lost", s.paid-half)
+		e.mustWork(t)
+		e.want(t, s, "paid", 2)
+		if _, err := e.srv.refundEngine().Resolve(context.Background(), refunds.ResolveInput{OrgID: e.f.orgID, RefundID: id,
+			Outcome: refunds.ResolveRefunded, Note: "seen at the provider", Actor: refunds.Actor{Type: "user"}}); err != nil {
+			t.Fatal(err)
+		}
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 0)
+	})
+	run("money_that_did_not_go_back", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		for state, more := range map[string]string{"requested": "", "provider_pending": `provider_refund_id = 'lt-' || id::text, settled_at = now()`,
+			"manual_review": `failure_code = 'reversed_after_success', provider_attempts = 1`, "failed": "", "rejected": ""} {
+			row(e, t, s, half, state, more)
+		}
+		row(e, t, s, half, "succeeded", `origin = 'referral_cashback', settled_at = now()`)
+		row(e, t, s, half, "succeeded", `currency = 'USD', settled_at = now()`)
+		d := e.mustEvent(t, s, dpID(), "lost", s.paid-half)
+		e.mustWork(t)
+		if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, s.cs); n != 2 || e.notes(t, d, disputes.LossPartial) != 1 {
+			t.Errorf("%d active tickets, want 2", n)
+		}
+	})
+	run("one_return_recorded_twice", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		// The site's refund and the provider's for the same ticket; a third of
+		// the payment stays unlost.
+		ticket := e.ticketIDs(t, s)[0]
+		row(e, t, s, half, "succeeded", fmt.Sprintf(`ticket_id = '%s', cancel_ticket = false, settled_at = now()`, ticket))
+		e.exec(t, `INSERT INTO refunds (org_id, order_id, ticket_id, amount, currency, reason, state, settlement)
+			VALUES ($1, $2, $3, $4, 'ILS', 'lt', 'succeeded', 'external')`, e.f.orgID, s.order, ticket, half)
+		e.mustEvent(t, s, dpID(), "lost", s.paid/3)
+		e.mustWork(t)
+		e.want(t, s, "paid", 2)
+	})
+	run("loss_in_another_currency", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		id := dpID()
+		if _, err := e.svc.RecordProviderEvent(context.Background(), disputes.RecordInput{OrgID: e.f.orgID, Provider: "allpay",
+			Event: payments.NormalizedEvent{ProviderEventID: id, Dispute: &payments.Dispute{ID: id, PaymentIntentID: s.cs.String(),
+				Status: "lost", AmountMinor: s.paid, Currency: "USD"}}}); err != nil {
+			t.Fatal(err)
+		}
+		row(e, t, s, half, "succeeded", `settled_at = NULL, cancel_ticket = false`)
+		e.mustWork(t)
+		e.refundSweep(t)
+		e.mustWork(t)
+		e.want(t, s, "partially_refunded", 2)
+	})
+	run("a_loss_before_this_rule_then_a_refund", func(t *testing.T, e *ltEnv, s rbiSale, half int64) {
+		id := dpID()
+		e.mustEvent(t, s, id, "needs_response", s.paid-half)
+		e.exec(t, `UPDATE payment_disputes SET state = 'closed', outcome = 'lost', closed_at = now(), provider_status = 'lost' WHERE provider_dispute_id = $1`, id)
+		refund(e, t, s, 0, half, false)
+		e.refundSweep(t)
+		if n := e.jobs(t); n != 0 {
+			t.Errorf("%d jobs", n)
+		}
+		e.want(t, s, "partially_refunded", 2)
+	})
+}
+
+// A refund made in the provider's dashboard after a loss.
+func TestLostDispute_ThenADashboardRefund(t *testing.T) {
+	e := newDashEnv(t, "DASHLOSS")
+	ctx := context.Background()
+	t.Cleanup(func() {
+		e.exec(t, `DELETE FROM worker_jobs WHERE job_type = $1`, disputes.JobTicketsAfterLoss)
+		cleanupDisputes(e.f.pool, e.org)
+	})
+	svc := disputes.New(disputes.Options{DB: e.f.pool, CancelTicket: e.srv.ticketsHandler().DisputeCanceller()})
+	res, err := svc.RecordProviderEvent(ctx, disputes.RecordInput{OrgID: e.org, Provider: "stripe", Event: payments.NormalizedEvent{
+		ProviderEventID: uuid.NewString(), Dispute: &payments.Dispute{ID: dpID(), PaymentIntentID: e.piRef, Status: "lost", AmountMinor: 3000, Currency: "EUR"}}})
+	if err != nil || !res.Created {
+		t.Fatalf("%+v %v", res, err)
+	}
+	active := func() (n int) {
+		if err := e.f.pool.QueryRow(ctx, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, e.f.cs).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := svc.CancelTicketsAfterLoss(ctx, res.DisputeID); err != nil || active() != 2 {
+		t.Fatalf("after the loss of a part: %d tickets, %v", active(), err)
+	}
+	e.exec(t, `DELETE FROM worker_jobs WHERE job_type = $1`, disputes.JobTicketsAfterLoss)
+	ref := "re_loss_" + uuid.NewString()
+	e.stub.setRefund(ref, "succeeded", 2000, "eur", e.piRef)
+	if code, body := e.post(t, "refund.updated", ref, e.piRef, 2000); code != http.StatusOK || body["processed"] != true {
+		t.Fatalf("delivery = %d %v", code, body)
+	}
+	var queued int
+	if err := e.f.pool.QueryRow(ctx, `SELECT count(*) FROM worker_jobs WHERE job_type = $1 AND payload->>'dispute_id' = $2`,
+		disputes.JobTicketsAfterLoss, res.DisputeID.String()).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("%d jobs, %v; want 1", queued, err)
+	}
+	if _, err := svc.CancelTicketsAfterLoss(ctx, res.DisputeID); err != nil || active() != 0 {
+		t.Fatalf("after the refund of the rest: %d tickets, %v", active(), err)
+	}
+}
+
+// The refund settles while the loss arrives: whichever is written second sees
+// the first, so the jobs queued by the two always end with no valid ticket.
+func TestLostDispute_RacesWithARefundThatSettles(t *testing.T) {
+	srv := newRBIServer(t)
+	for i := range 16 {
+		t.Run(fmt.Sprintf("%02d", i), func(t *testing.T) {
+			e := srv.lost(t)
+			s := e.sold(t, false)
+			half := s.paid / 2
+			ticket := e.ticketIDs(t, s)[0]
+			var wg sync.WaitGroup
+			var code int
+			var eventErr error
+			stop := make(chan struct{})
+			worked := make(chan error, 1)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				code, _ = e.call(http.MethodPost, "/v1/organizations/"+e.f.orgID.String()+"/orders/"+s.order.String()+"/refunds",
+					map[string]any{"items": []any{map[string]any{"ticket_id": ticket, "amount": half}}, "reason": "race", "cancel_tickets": false})
+			}()
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Duration(i) * 8 * time.Millisecond)
+				_, eventErr = e.event(s, dpID(), uuid.NewString(), "lost", s.paid-half)
+			}()
+			go func() { // the worker takes jobs as they come
+				var errs error
+				for {
+					_, err := e.work(t, e.svc)
+					errs = errors.Join(errs, err)
+					select {
+					case <-stop:
+						worked <- errs
+						return
+					case <-time.After(3 * time.Millisecond):
+					}
+				}
+			}()
+			wg.Wait()
+			close(stop)
+			if err := errors.Join(<-worked, eventErr); err != nil || code != http.StatusAccepted {
+				t.Fatalf("refund %d, %v", code, err)
+			}
+			if _, err := e.work(t, e.svc); err != nil {
+				t.Fatal(err)
+			}
+			e.want(t, s, "partially_refunded", 0)
+			if n := e.refunds(t, s); n != 1 {
+				t.Errorf("%d refund rows, want 1", n)
 			}
 		})
 	}

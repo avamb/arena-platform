@@ -236,7 +236,7 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 			return RecordResult{}, err
 		}
 		res.Created = true
-		if err := queueLossTx(ctx, tx, d.ID, false); err != nil {
+		if err := queueLossTx(ctx, tx, d, false); err != nil {
 			return RecordResult{}, err
 		}
 		if !d.Open() {
@@ -292,7 +292,7 @@ func (s *Service) recordProviderEvent(ctx context.Context, in RecordInput) (Reco
 		if err := applyProviderState(ctx, tx, d, pd, now); err != nil {
 			return RecordResult{}, err
 		}
-		if err := queueLossTx(ctx, tx, d.ID, wasLost); err != nil {
+		if err := queueLossTx(ctx, tx, d, wasLost); err != nil {
 			return RecordResult{}, err
 		}
 	}

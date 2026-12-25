@@ -85485,8 +85485,9 @@ paths:
         A request from the web event center (`X-Client-Channel: event_center_web`) must carry `X-Step-Up-Token` from `POST /v1/auth/step-up`, or it is 403 `auth.step_up_required`.
         Gives up the disputed amount: for a dispute answered through the provider's
         API the provider closes it now; for another provider the dispute is marked
-        accepted in arena. An accepted dispute of the whole payment also cancels
-        the order's active tickets that were not scanned; no refund is recorded.
+        accepted in arena. An accepted dispute that, with the refunds made,
+        returns the whole payment also cancels the order's active tickets that
+        were not scanned; no refund is recorded.
         Requires `dispute.respond`.
       tags: [v1]
       security:
@@ -85563,8 +85564,9 @@ paths:
         audited. While a dispute is open, every refund of its payment is refused
         with `refund.payment_disputed`; `won` and `withdrawn` lift that, `lost`
         counts the disputed amount as money already returned to the buyer. A
-        `lost` outcome of the whole payment also cancels the order's active
-        tickets that were not scanned; no refund is recorded.
+        `lost` outcome that, with the refunds made, returns the whole payment
+        also cancels the order's active tickets that were not scanned; no
+        refund is recorded.
       tags: [v1]
       security:
         - bearerAuth: []

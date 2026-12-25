@@ -1211,9 +1211,7 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, updateErr := h.refundQueries.UpdateRefundState(ctx,
-		refund.ID, targetState, &req.ProviderRefundID, req.FailureReason,
-	)
+	updated, updateErr := h.applyLegacyRefundState(ctx, refund, targetState, &req.ProviderRefundID, req.FailureReason)
 	if updateErr != nil {
 		h.logger.Error("refund_webhook: state update failed",
 			slog.String("id", refund.ID.String()),
@@ -1268,6 +1266,31 @@ func (h *Handler) HandleRefundWebhook(w http.ResponseWriter, r *http.Request) {
 		"processed":    true,
 		"refund":       refundFromRow(updated),
 	})
+}
+
+// applyLegacyRefundState writes the refund's new state. A success is written
+// under the payment's refund lock together with the check for a lost dispute
+// of the payment (refunds.QueueLossCheckTx).
+func (h *Handler) applyLegacyRefundState(ctx context.Context, refund gen.RefundRow, state string, providerRefundID, failure *string) (gen.RefundRow, error) {
+	if state != "succeeded" || refund.PaymentIntentID == nil || h.pool == nil {
+		return h.refundQueries.UpdateRefundState(ctx, refund.ID, state, providerRefundID, failure)
+	}
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return gen.RefundRow{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := refunds.LockPayment(ctx, tx, *refund.PaymentIntentID); err != nil {
+		return gen.RefundRow{}, err
+	}
+	updated, err := h.refundQueries.WithTx(tx).UpdateRefundState(ctx, refund.ID, state, providerRefundID, failure)
+	if err != nil {
+		return gen.RefundRow{}, err
+	}
+	if err := refunds.QueueLossCheckTx(ctx, tx, *refund.PaymentIntentID); err != nil {
+		return gen.RefundRow{}, err
+	}
+	return updated, tx.Commit(ctx)
 }
 
 // applyFullInboundRefundCancellation handles a FULL inbound provider

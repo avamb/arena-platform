@@ -2,14 +2,17 @@ package disputes
 
 // tickets_after_loss.go: what a finally lost dispute means for the tickets.
 //
-// When the whole payment of an order is finally lost, the buyer has all the
-// money back and the order's tickets must stop admitting. When only a part is
-// lost, the organizer decides and nothing is cancelled.
+// When finally lost disputes, alone or together with the refunds whose money
+// went back, cover the whole payment of an order, the buyer has all the money
+// and the order's tickets must stop admitting (refunds.MoneyGone). When only a
+// part went back, the organizer decides and nothing is cancelled.
 //
 // The transition is noticed in the transaction that writes the outcome (a
 // provider event, the organizer's "accept", an outcome recorded by platform
-// staff), and only a job is queued there: a failing cancellation never loses
-// the outcome. A dispute that was lost before is never picked up again.
+// staff). It is marked in the journal and only a job is queued there: a
+// failing cancellation never loses the outcome. A refund that succeeds after a
+// marked loss queues the same job (refunds.QueueLossCheckTx). A dispute that
+// was lost before this rule has no mark and starts nothing.
 //
 // The cancellation is not a refund: no refunds row is written and no provider
 // is called. The order keeps its status, exactly as after a cancellation with
@@ -32,9 +35,9 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
-// JobTicketsAfterLoss cancels the tickets of an order whose payment was
-// finally lost in a dispute.
-const JobTicketsAfterLoss = "dispute.tickets_after_loss"
+// JobTicketsAfterLoss cancels the tickets of an order whose whole payment went
+// back, at least a part of it in a finally lost dispute.
+const JobTicketsAfterLoss = refunds.JobTicketsAfterLoss
 
 // CancelTicketFunc cancels one ticket on the caller's transaction, without any
 // refund. A ticket that is not active any more is refunds.ErrTicketNotActive.
@@ -59,18 +62,21 @@ type lossJob struct {
 	Try       int    `json:"try,omitempty"`
 }
 
-// queueLossTx queues JobTicketsAfterLoss when the dispute has just become
-// finally lost: wasLost is what refunds.DisputeFinallyLostTx said before the
+// queueLossTx marks the loss in the journal and queues JobTicketsAfterLoss
+// when the dispute has just become finally lost: wasLost is what refunds.DisputeFinallyLostTx said before the
 // change, under the dispute's row lock.
-func queueLossTx(ctx context.Context, tx pgx.Tx, disputeID uuid.UUID, wasLost bool) error {
+func queueLossTx(ctx context.Context, tx pgx.Tx, d Dispute, wasLost bool) error {
 	if wasLost {
 		return nil
 	}
-	lost, err := refunds.DisputeFinallyLostTx(ctx, tx, disputeID)
+	lost, err := refunds.DisputeFinallyLostTx(ctx, tx, d.ID)
 	if err != nil || !lost {
 		return err
 	}
-	_, err = worker.EnqueueInTx(ctx, tx, JobTicketsAfterLoss, lossJob{DisputeID: disputeID.String()}, lossJobAttempts)
+	if _, err := insertEvent(ctx, tx, d, "note", refunds.FinalLossMark, "", Actor{Label: "system"}, map[string]any{"final_loss": true}); err != nil {
+		return err
+	}
+	_, err = worker.EnqueueInTx(ctx, tx, JobTicketsAfterLoss, lossJob{DisputeID: d.ID.String()}, lossJobAttempts)
 	return err
 }
 
@@ -103,9 +109,9 @@ func (s *Service) TicketsAfterLossHandler() func(ctx context.Context, payload []
 
 // Results of CancelTicketsAfterLoss (LossResult.Decision, also in the journal).
 const (
-	// LossCancelled: the whole payment is lost; what could be cancelled is.
+	// LossCancelled: the whole payment went back; what could be cancelled is.
 	LossCancelled = "cancelled"
-	// LossPartial: a part is lost; the tickets stay.
+	// LossPartial: only a part of the payment went back; the tickets stay.
 	LossPartial = "kept_partial_loss"
 	// LossOtherPayment: the payment did not buy the order's tickets, or
 	// another payment may still pay for them.
@@ -176,11 +182,11 @@ func (s *Service) applyLossTx(ctx context.Context, tx pgx.Tx, d Dispute) (res Lo
 		res.Decision = LossNotFinal
 		return res, nil, err
 	}
-	lost, paid, err := refunds.FinalLossOfPayment(ctx, tx, *payID)
+	gone, err := refunds.MoneyGoneTx(ctx, tx, *payID)
 	if err != nil {
 		return res, nil, err
 	}
-	meta := map[string]any{"payment_intent_id": payID.String(), "lost_minor": lost, "payment_minor": paid}
+	meta := map[string]any{"payment_intent_id": payID.String(), "lost_minor": gone.Lost, "refunded_minor": gone.Refunded, "payment_minor": gone.Paid}
 	other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, *payID)
 	if err != nil {
 		return res, nil, err
@@ -204,7 +210,7 @@ func (s *Service) applyLossTx(ctx context.Context, tx pgx.Tx, d Dispute) (res Lo
 		res.Decision = LossNoOrder
 	case other || len(payers) > 1:
 		res.Decision = LossOtherPayment
-	case lost < paid:
+	case !gone.Whole():
 		res.Decision = LossPartial
 	default:
 		res.Decision = LossCancelled

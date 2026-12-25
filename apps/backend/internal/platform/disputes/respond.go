@@ -271,8 +271,8 @@ func (s *Service) queueEmail(ctx context.Context, d Dispute, pkg *Package, overr
 
 // Accept gives the dispute up: the money stays with the buyer. Through the
 // provider's API for an API channel dispute; recorded only otherwise. It is a
-// final loss: an accepted dispute of the whole payment cancels the order's
-// tickets (tickets_after_loss.go).
+// final loss: when the whole payment went back with it, the order's tickets
+// are cancelled (tickets_after_loss.go).
 func (s *Service) Accept(ctx context.Context, orgID, id uuid.UUID, actor Actor) (Dispute, error) {
 	d, err := s.Get(ctx, orgID, id)
 	if err != nil {
@@ -322,7 +322,7 @@ func (s *Service) Accept(ctx context.Context, orgID, id uuid.UUID, actor Actor) 
 		return Dispute{}, err
 	}
 	// cur was open under the row lock, so it was not lost before.
-	if err := queueLossTx(ctx, tx, id, false); err != nil {
+	if err := queueLossTx(ctx, tx, cur, false); err != nil {
 		return Dispute{}, err
 	}
 	if _, err := insertEvent(ctx, tx, cur, "accepted", "", status, actor, nil); err != nil {
@@ -460,7 +460,7 @@ func (s *Service) SetOutcome(ctx context.Context, orgID, id uuid.UUID, in Outcom
 			closed_at = COALESCE(closed_at, now()), updated_at = now() WHERE id = $1`, id, in.Outcome); err != nil {
 		return Dispute{}, err
 	}
-	if err := queueLossTx(ctx, tx, id, wasLost); err != nil {
+	if err := queueLossTx(ctx, tx, d, wasLost); err != nil {
 		return Dispute{}, err
 	}
 	if _, err := insertEvent(ctx, tx, d, "note", "", "", actor, map[string]any{

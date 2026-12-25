@@ -91,9 +91,13 @@ func (e *Engine) finish(ctx, stop context.Context, r Refund, pay Payment) bool {
 // (which clears settled_at) still owes its publish.
 func (e *Engine) markSettled(ctx context.Context, r Refund) bool {
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE refunds SET settled_at = now()
+		tag, err := tx.Exec(ctx, `UPDATE refunds SET settled_at = now()
 			WHERE id = $1 AND state = $2 AND settled_at IS NULL`, r.ID, r.State)
-		return err
+		if err != nil || tag.RowsAffected() == 0 || r.State != StateSucceeded || r.Origin == OriginReferralCashback {
+			return err
+		}
+		// The money went back: with a lost dispute it may be the whole payment.
+		return QueueLossCheckTx(ctx, tx, r.PaymentIntentID)
 	}); err != nil {
 		e.logger.Error("refunds: marking the refund settled failed; the sweep repair retries it", "refund_id", r.ID.String(), "error", err.Error())
 		return false

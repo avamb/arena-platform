@@ -68,7 +68,7 @@ const openDisputeStatesSQL = `('needs_response', 'draft_ready', 'submitted', 'un
 // expression pay ("$1", "r.payment_intent_id"). A dispute stated in another
 // currency than the payment counts as the whole payment.
 func disputesOfPaymentSQL(pay string) string {
-	return `SELECT pd.channel, pd.state, pd.outcome, pd.provider_status, pd.is_charge_refundable, pd.is_inquiry,
+	return `SELECT pd.id, pd.channel, pd.state, pd.outcome, pd.provider_status, pd.is_charge_refundable, pd.is_inquiry,
 	       upper(btrim(pd.currency)) = upper(btrim(pp.currency)) AS same_currency,
 	       CASE WHEN upper(btrim(pd.currency)) = upper(btrim(pp.currency)) THEN pd.amount_minor ELSE pp.amount END AS amount_minor
 	FROM payment_disputes pd
@@ -129,20 +129,6 @@ func DisputeFinallyLostTx(ctx context.Context, q rowQuerier, disputeID uuid.UUID
 	var lost bool
 	err := q.QueryRow(ctx, `SELECT `+finalLossSQL+` FROM payment_disputes d WHERE d.id = $1`, disputeID).Scan(&lost)
 	return lost, err
-}
-
-// FinalLossOfPayment sums the finally lost disputes of the payment that are
-// stated in its own currency, and returns the amount of the payment. The same
-// chargeback may be there twice, from the provider and entered by hand, so the
-// two sources are not added up: the larger one counts.
-func FinalLossOfPayment(ctx context.Context, q rowQuerier, paymentID uuid.UUID) (lost, paid int64, err error) {
-	err = q.QueryRow(ctx, `SELECT
-		(SELECT GREATEST(
-		   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel <> 'manual' AND d.same_currency AND `+finalLossSQL+`), 0),
-		   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel = 'manual' AND d.same_currency AND `+finalLossSQL+`), 0))::bigint
-		   FROM (`+disputesOfPaymentSQL("$1")+`) d),
-		(SELECT amount FROM payment_intents WHERE id = $1)`, paymentID).Scan(&lost, &paid)
-	return lost, paid, err
 }
 
 // liveRefundedSQL is the sum of the live refunds of payment $1 that count
