@@ -65,6 +65,12 @@ func salePricing(ctx context.Context, db gen.DBTX, orgID uuid.UUID, includeUpcom
 		"s.state = 'published' AND s.ends_at > now() AND ($2 OR s.starts_at <= now())", includeUpcoming)
 }
 
+// ActiveSalePricing reads the sales in effect and the database clock for
+// PriceAt. Inside a transaction, pass that transaction as db.
+func ActiveSalePricing(ctx context.Context, db gen.DBTX, orgID uuid.UUID) (SalePricing, error) {
+	return salePricing(ctx, db, orgID, false)
+}
+
 func (s *Service) SalePricing(ctx context.Context, orgID uuid.UUID) (SalePricing, error) {
 	if err := s.ready(); err != nil {
 		return SalePricing{}, err
