@@ -303,7 +303,7 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 	if err != nil {
 		return res, fmt.Errorf("scannerapp: read ticket card: %w", err)
 	}
-	res.Ticket = buildCard(card, dc.showNames)
+
 	// Replays and wrong-gate responses may refer to a ticket outside the
 	// device's current scope. Never expose the private message there.
 	scope, scopeErr := loadCopyScope(ctx, db, dc.d, card.SessionID, now)
@@ -317,6 +317,7 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 			return res, fmt.Errorf("scannerapp: check message scope: %w", err)
 		}
 	}
+	res.Ticket = buildCard(card, dc.showNames && allowed && scope.namesIncluded(now))
 	if !allowed {
 		res.Ticket.Message = nil
 	}

@@ -214,12 +214,20 @@ type copyScope struct {
 	namesAllowed bool
 	// passUntil is the end of a standard pass window (nil for demo and
 	// organizer devices).
+	passFrom    *time.Time
 	passUntil   *time.Time
 	fingerprint string
 }
 
-// loadCopyScope reads the scope of d on the date: the date must be one d
-// sees (GetSession), else ErrSessionNotFound.
+// loadDownloadScope applies the preparation window only to downloads.
+func loadDownloadScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) (copyScope, error) {
+	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	if err == nil && sc.passFrom != nil && now.Before(sc.passFrom.Add(-24*time.Hour)) {
+		return copyScope{}, ErrSessionNotFound
+	}
+	return sc, err
+}
+
 func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) (copyScope, error) {
 	q := gen.New(db)
 	pass := devicePass(d)
@@ -253,6 +261,7 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 		sc.namesAllowed = p.ShowGuestNames
 		if p.Kind == PassKindStandard {
 			sc.passUntil = p.ValidUntil
+			sc.passFrom = p.ValidFrom
 		}
 	}
 	sc.fingerprint = scopeFingerprint(d.Kind, sc.passID, sessionID, sc.allTiers, sc.tierIDs, sc.namesAllowed)
@@ -348,7 +357,7 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 			return Copy{}, errNoCursorKey
 		}
 		now = now.UTC().Truncate(time.Microsecond)
-		sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+		sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 		if err != nil {
 			return Copy{}, err
 		}
@@ -406,7 +415,7 @@ func copyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 			return Copy{}, err
 		}
 	}
-	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 	if err != nil {
 		return Copy{}, err
 	}
@@ -572,7 +581,7 @@ func changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.
 	}
 	// A date the device does not see is ErrSessionNotFound whatever the
 	// cursor is.
-	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 	if err != nil {
 		return ChangeSet{}, err
 	}

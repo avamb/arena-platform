@@ -492,6 +492,7 @@ func (q *Queries) FirstAdmittedScanEventOfTicket(ctx context.Context, ticketID, 
 // ticket: the doors, the exit mode and, for a pass, whether the pass takes
 // the category.
 type ScannerSessionRulesRow struct {
+	Cancelled       bool
 	DoorsOpenAt     *time.Time `json:"doors_open_at"`
 	ScanExitEnabled bool       `json:"scan_exit_enabled"`
 	// PassAllTiers is NULL without a pass (or when the pass has no such date).
@@ -502,7 +503,7 @@ type ScannerSessionRulesRow struct {
 }
 
 const scannerSessionRules = `-- name: ScannerSessionRules :one
-SELECT s.doors_open_at, s.scan_exit_enabled,
+SELECT s.doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
        (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
        scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
@@ -513,7 +514,7 @@ WHERE  s.id = $1
 // tierID, as seen by the pass passID (nil for an organizer device).
 func (q *Queries) ScannerSessionRules(ctx context.Context, sessionID uuid.UUID, passID, tierID *uuid.UUID, ticketID uuid.UUID) (ScannerSessionRulesRow, error) {
 	var r ScannerSessionRulesRow
-	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID, ticketID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled,
+	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID, ticketID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled, &r.Cancelled,
 		&r.PassAllTiers, &r.TierInPass)
 	return r, err
 }
