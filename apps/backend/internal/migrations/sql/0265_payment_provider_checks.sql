@@ -6,6 +6,20 @@
 -- state is derived from it, only operator alerts. Holds no buyer data.
 SET LOCAL lock_timeout = '5s';
 
+-- payment_intents is altered first: the strongest lock is taken at once. After
+-- the weaker locks of the new table and index it would deadlock with a
+-- notification that has read the payment and is about to update it.
+--
+-- The configuration a payment was started with. Events and answers of a
+-- configuration of the other mode never touch the payment (paymentmode).
+ALTER TABLE payment_intents
+    ADD COLUMN provider_config_id uuid REFERENCES payment_provider_configs(id) ON DELETE SET NULL,
+    ADD COLUMN provider_mode      text CHECK (provider_mode IN ('test', 'live'));
+COMMENT ON COLUMN payment_intents.provider_config_id IS
+    'The payment configuration the payment was started with. NULL: none, or the payment is older than this column.';
+COMMENT ON COLUMN payment_intents.provider_mode IS
+    'Mode (test or live) of that configuration. Only a configuration of the same mode settles, fails, refunds or disputes the payment. NULL: not recorded.';
+
 CREATE TABLE payment_provider_checks (
     payment_intent_id uuid        PRIMARY KEY REFERENCES payment_intents(id) ON DELETE CASCADE,
     attempts          integer     NOT NULL DEFAULT 1 CHECK (attempts >= 1),
@@ -50,16 +64,6 @@ COMMENT ON COLUMN payment_provider_checks.charge_ref IS
     'The provider''s own id of the payment on a paid page. A refund event that arrives before the payment is known names it.';
 COMMENT ON COLUMN payment_provider_checks.config_id IS
     'The payment configuration that gave the last answer. It is asked first next time.';
-
--- The configuration a payment was started with. Events and answers of a
--- configuration of the other mode never touch the payment (paymentmode).
-ALTER TABLE payment_intents
-    ADD COLUMN provider_config_id uuid REFERENCES payment_provider_configs(id) ON DELETE SET NULL,
-    ADD COLUMN provider_mode      text CHECK (provider_mode IN ('test', 'live'));
-COMMENT ON COLUMN payment_intents.provider_config_id IS
-    'The payment configuration the payment was started with. NULL: none, or the payment is older than this column.';
-COMMENT ON COLUMN payment_intents.provider_mode IS
-    'Mode (test or live) of that configuration. Only a configuration of the same mode settles, fails, refunds or disputes the payment. NULL: not recorded.';
 
 ALTER TABLE early_provider_refunds
     ADD COLUMN provider_mode text CHECK (provider_mode IN ('test', 'live'));
