@@ -177,6 +177,7 @@ func lsWantPaid(t *testing.T, s lsState, tickets int, seats ...string) {
 	if s.Checkout != "completed" || s.Order != "paid" || s.Refunds != 0 || s.Letters != 0 {
 		t.Errorf("%+v; want completed/paid without a refund", s)
 	}
+	seats = slices.Sorted(slices.Values(seats)) // "A|1|10" comes before "A|1|9"
 	if s.Tickets != tickets || !slices.Equal(s.Seats, seats) {
 		t.Errorf("tickets = %d of seats %v; want %d of %v", s.Tickets, s.Seats, tickets, seats)
 	}
@@ -396,7 +397,7 @@ func TestLateSeats_RaceWithAnotherBuyer(t *testing.T) {
 			// The notice reads the payment back first: give it a varying lead,
 			// so that both sides win some rounds.
 			time.Sleep(time.Duration(i%8) * 10 * time.Millisecond)
-			rec :=callCheckoutShopItems(t, f.srv, http.MethodPost, "/v1/public/feeds/"+f.feedToken+"/checkout/start", body)
+			rec := callCheckoutShopItems(t, f.srv, http.MethodPost, "/v1/public/feeds/"+f.feedToken+"/checkout/start", body)
 			start.code, start.body = rec.Code, rec.Body.Bytes()
 		})
 		close(begin)
