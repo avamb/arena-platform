@@ -3,10 +3,10 @@ package eventbot
 // wizard_new_event.go — the life of a NEW event's draft between its first
 // answer and the moment everything of it is on the site.
 //
-//   - Every draft has a random key of its own (Draft.Key). The dates of a save
-//     are addressed by "tg:<org>:<key>:<n>", so a repeated save of one draft
-//     writes the same dates and another draft never does. A draft stored
-//     before the key existed goes on under the id of its row.
+//   - Every draft has a random key of its own (Draft.Key), and every date it
+//     adds is saved under "tg:<org>:<key>:<key of the date>"
+//     (wizard_unknown.go), so a repeated save of one draft writes the same
+//     dates and another draft never does.
 //   - A save of a new event that stopped after its first date turns the draft
 //     into an edit of the event it created (followCreated). From there the
 //     rules of an edit apply: a correction reaches the dates that are on the
@@ -16,8 +16,9 @@ package eventbot
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
+	"net/http"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -28,15 +29,6 @@ import (
 
 // newDraftKey is the key of one draft: random, so no two drafts share it.
 func newDraftKey() string { return uuid.NewString() }
-
-// saveKey is the key the dates of the draft are saved under; rowID is the id
-// of the stored row, the key of a draft that has none of its own.
-func (d *Draft) saveKey(rowID string) string {
-	if d.Key != "" {
-		return d.Key
-	}
-	return rowID
-}
 
 // createdPartly reports a new event that is on the site only in part.
 func (d *Draft) createdPartly() bool {
@@ -50,49 +42,51 @@ func (d *Draft) holdsWork() bool {
 	case d.Step == stDone:
 		return false
 	case d.Mode == ModeEdit:
+		if d.Scratch.Edit != "" {
+			// A date or categories being entered are work too.
+			return len(d.History) > 0 || len(d.changes()) > 0
+		}
 		return d.publishable()
 	}
 	return !d.Untouched
 }
 
 // followCreated turns the draft of a new event that is on the site in part
-// into an edit of that event. The dates keep their positions, because the
-// keys of the save count them. A date the site has and the draft counts as not
-// saved (its answer never came) is recognised by its start and its venue. On
-// an error the draft is as it was.
+// into an edit of that event. The dates keep their positions. On an error the
+// draft is as it was. The notes are what the person has to know: a date that
+// is at another time on the site, an event that is not there any more.
 //
-// A draft with a key of its own could not be changed since the save, so what
-// is on the site is what it said. An older draft may hold corrections the
-// site does not have yet: they become changes of the edit.
-func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d *Draft) error {
+// The draft is not changed while an answer is missing (wizard_unknown.go), so
+// what is on the site is what it said. A draft of an older version (Old) may
+// hold corrections the site does not have: they become changes of the edit.
+// The time and the place of a date are the site's either way.
+func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d *Draft) ([]string, error) {
 	if d.Mode == ModeEdit || d.Saved.EventID == "" {
-		return nil
+		return nil, nil
 	}
 	eventID, err := uuid.Parse(d.Saved.EventID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	site, _, err := w.LoadEventDraft(ctx, io, ws, eventID)
+	site, err := w.loadCreated(ctx, io, ws, eventID)
+	if IsAPIError(err, http.StatusNotFound) {
+		// The event was deleted: what the draft holds is a new event again.
+		d.Saved, d.Key = DraftSaved{}, newDraftKey()
+		for i := range d.Sessions {
+			d.Sessions[i].Ref = ""
+		}
+		return []string{w.texts.T(ws.Locale, "bot.wz.created_deleted", nil)}, nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	corrected := d.Key == ""
+	corrected := d.Old
+	var notes []string
 	at := map[string]int{}
 	for i, s := range site.Sessions {
 		at[s.SessionID] = i
 	}
 	used := map[int]bool{}
-	same := func(a, b DraftSession) bool {
-		return a.VenueID == b.VenueID && a.Date == b.Date && a.Time == b.Time
-	}
-	find := func(s DraftSession) (int, bool) {
-		for i, x := range site.Sessions {
-			if !used[i] && same(s, x) && !d.savedSession(x.SessionID) {
-				return i, true
-			}
-		}
-		return 0, false
-	}
 	// onSite is a date of the draft as the site has it.
 	onSite := func(mine *DraftSession, i int) DraftSession {
 		used[i] = true
@@ -101,7 +95,11 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 			return out
 		}
 		out.CountryID, out.CountryName, out.CityName = mine.CountryID, mine.CountryName, mine.CityName
-		out.PlanName = mine.PlanName
+		out.PlanName, out.Ref = mine.PlanName, mine.Ref
+		if mine.VenueID != out.VenueID || mine.Date != out.Date || mine.Time != out.Time {
+			was, now := w.dateWords(ws.Locale, *mine, out)
+			notes = append(notes, w.texts.T(ws.Locale, "bot.wz.fresh_moved", map[string]any{"Old": was, "Now": now}))
+		}
 		tk := mine.Tickets
 		if tk == nil {
 			tk = &d.Tickets
@@ -122,7 +120,7 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 		return out
 	}
 
-	var dates, late []DraftSession
+	var dates []DraftSession
 	var saved []SavedSession
 	for i := 0; i < len(d.Sessions) || i < len(d.Saved.Sessions); i++ {
 		var mine *DraftSession
@@ -138,14 +136,8 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 			rec := d.Saved.Sessions[i]
 			p, live := at[rec.SessionID]
 			switch {
-			case live && mine != nil && same(*mine, site.Sessions[p]):
-				dates = append(dates, onSite(mine, p))
 			case live:
-				// The dates were entered again since: this one stays.
-				dates = append(dates, onSite(nil, p))
-				if mine != nil {
-					late = append(late, *mine)
-				}
+				dates = append(dates, onSite(mine, p))
 			default:
 				// Cancelled or deleted elsewhere: it only keeps its place.
 				gone := DraftSession{SessionID: rec.SessionID, Gone: true}
@@ -163,18 +155,7 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 			dates, saved = append(dates, DraftSession{Gone: true}), append(saved, SavedSession{})
 			continue
 		}
-		if p, ok := find(*mine); ok {
-			s := onSite(mine, p)
-			dates, saved = append(dates, s), append(saved, SavedSession{SessionID: s.SessionID, Done: !s.Dirty})
-			continue
-		}
 		dates, saved = append(dates, *mine), append(saved, SavedSession{})
-	}
-	for _, s := range late {
-		if p, ok := find(s); ok {
-			s = onSite(&s, p)
-		}
-		dates, saved = append(dates, s), append(saved, SavedSession{SessionID: s.SessionID, Done: s.SessionID != "" && !s.Dirty})
 	}
 	for i, s := range site.Sessions {
 		if !used[i] {
@@ -201,26 +182,48 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 	}
 	event.SeriesID, event.SeriesName = d.Event.SeriesID, d.Event.SeriesName
 
-	d.Mode, d.Created = ModeEdit, true
+	d.Mode, d.Created, d.Old = ModeEdit, true, false
 	d.Event, d.Loaded, d.Publish = event, site.Loaded, site.Publish
 	d.Sessions, d.Saved.Sessions = dates, saved
-	if !corrected || d.Currency == "" {
+	switch {
+	case site.Currency == "":
+		d.Loaded.Currency = d.Currency // no date of it sells anything
+	case !corrected || d.Currency == "":
 		d.Currency = site.Currency
 	}
 	d.Tickets = cloneTickets(*d.ticketsOf(d.firstLive()))
 	d.Cur = len(d.Sessions) - 1
 	d.Scratch, d.History, d.Step = DraftScratch{}, nil, stEditMenu
 	d.refreshChanged()
-	return nil
+	return notes, nil
 }
 
-// afterStoppedSave follows a save that stopped: once the new event exists, what
-// is left goes on as an edit of it. When the event cannot be read now, the next
-// press reads it (continueCreated).
-func (w *Wizard) afterStoppedSave(ctx context.Context, io SaveIO, ws WizSession, d *Draft) {
-	if site, ok := io.(EditIO); ok {
-		_ = w.followCreated(ctx, site, ws, d)
+// loadCreated is LoadEventDraft that also reads an event none of whose dates
+// is left: the draft then has no date on the site, and the person adds one or
+// opens the event.
+func (w *Wizard) loadCreated(ctx context.Context, io EditIO, ws WizSession, eventID uuid.UUID) (*Draft, error) {
+	site, _, err := w.LoadEventDraft(ctx, io, ws, eventID)
+	if !errors.Is(err, ErrNotEditable) {
+		return site, err
 	}
+	ev, gErr := io.GetEvent(ctx, ws.JWT, eventID)
+	if gErr != nil {
+		return nil, gErr
+	}
+	sessions, sErr := io.ListSessions(ctx, ws.JWT, ws.OrgID, eventID)
+	if sErr != nil {
+		return nil, sErr
+	}
+	for _, s := range sessions {
+		if string(s.Status) != "cancelled" {
+			return nil, err
+		}
+	}
+	if ev.OrgId != ws.OrgID {
+		return nil, err
+	}
+	e := draftEventOf(ev)
+	return &Draft{Event: e, Publish: string(ev.Status) == "published", Loaded: &DraftLoaded{Event: e, Dates: map[string]DraftLoadedDate{}}}, nil
 }
 
 func draftART(e DraftEvent) string {
@@ -229,15 +232,6 @@ func draftART(e DraftEvent) string {
 		format = richtext.FormatART
 	}
 	return normalizedART(e.Description, format, richtext.ProfileDescription)
-}
-
-func (d *Draft) savedSession(id string) bool {
-	for _, s := range d.Saved.Sessions {
-		if s.SessionID == id {
-			return true
-		}
-	}
-	return false
 }
 
 // changesSite reports a change of what is on the site already: something other
@@ -252,13 +246,12 @@ func (d *Draft) changesSite() bool {
 }
 
 // dropUnsent takes a date that is not on the site out of an event created in
-// part. The date keeps its place in the list, so no other date moves onto its
-// key.
+// part. Its key goes with it.
 func (d *Draft) dropUnsent(i int) bool {
 	if !d.Created || i < 0 || i >= len(d.Sessions) || d.Sessions[i].SessionID != "" || d.Sessions[i].Gone {
 		return false
 	}
-	d.Sessions[i].Gone = true
+	d.removeDate(i)
 	d.refreshChanged()
 	return true
 }
@@ -394,33 +387,21 @@ func (w *Wizard) priceText(loc string, minor int64, cur string) string {
 
 // ─── the bot's side ───────────────────────────────────────────────────────────
 
-// continueCreated turns a new event saved in part into an edit before the
-// person goes on with it. It reports whether the press may be handled as
-// usual; when it may not, the person has been shown what to do next.
-func (b *Bot) continueCreated(ctx context.Context, chatID int64, msgID *int, tgID int64, ws WizSession, d *Draft, data string) bool {
-	if d.Mode == ModeEdit || d.Saved.EventID == "" || d.Step != stSummary || data == "cancel" {
-		return true
-	}
-	if err := b.wizard.followCreated(ctx, b.arena, ws, d); err != nil {
-		b.logger.Warn("eventbot: an event created in part could not be read", slog.String("error", routeOnly(err)))
-		b.reply(ctx, chatID, msgID, b.texts.T(ws.Locale, "bot.wz.edit_check_failed", map[string]any{"Name": Esc(d.Event.Name)}), b.checkFailedKeyboard(ws.Locale))
-		return false
-	}
-	b.keepDraft(ctx, tgID, ws, d)
-	if data == "retry" && !d.changesSite() {
-		return true
-	}
-	b.wizardRender(ctx, chatID, msgID, ws, d, "")
-	return false
-}
-
 // askBeforeOpening asks what to do with a draft that still holds something
 // before "Edit" or "Repeat as new" takes its place. It reports whether it
 // asked.
-func (b *Bot) askBeforeOpening(ctx context.Context, chatID int64, msgID *int, tgID int64, ws WizSession, eventID uuid.UUID, copy bool) (bool, error) {
-	d, _, err := b.loadDraft(ctx, tgID, ws)
-	if err != nil || d == nil || !d.holdsWork() {
+func (b *Bot) askBeforeOpening(ctx context.Context, chatID int64, msgID *int, from *models.User, ws WizSession, eventID uuid.UUID, copy, force bool) (bool, error) {
+	d, _, err := b.loadDraft(ctx, from.ID, ws)
+	if err != nil {
 		return false, err
+	}
+	stop, closed, found := b.settleBefore(ctx, chatID, msgID, from, ws, d)
+	if stop {
+		return true, nil
+	}
+	// force is the answer to this question; what was found since is news.
+	if d == nil || closed || !d.holdsWork() || (force && !found) {
+		return false, nil
 	}
 	key := "bot.wz.open_ask"
 	switch {
@@ -443,3 +424,6 @@ func (b *Bot) askBeforeOpening(ctx context.Context, chatID int64, msgID *int, tg
 		}})
 	return true, nil
 }
+
+// openEventData starts the press that opens an event's card.
+const openEventData = "event:"

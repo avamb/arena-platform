@@ -166,7 +166,7 @@ func loadSeatedTickets(tiers []openapi.TicketTierItem) DraftTickets {
 func CopyDraft(src *Draft) *Draft {
 	d := *src
 	d.Mode = ModeCreate
-	d.Key, d.Untouched, d.Created = newDraftKey(), true, false
+	d.Key, d.Untouched, d.Created, d.Old, d.OldRefs = newDraftKey(), true, false, false, nil
 	d.Step = stSDate
 	d.History = nil
 	d.Event.EventID, d.Event.UpdatedAt = "", ""

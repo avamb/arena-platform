@@ -251,6 +251,9 @@ func (d *Draft) canRemoveDate(i int) bool {
 
 // removeDate takes date i out of the draft.
 func (d *Draft) removeDate(i int) {
+	if p := d.Saved.Pending; p != nil && p.Ref == d.Sessions[i].Ref {
+		d.Saved.Pending = nil // its key goes with it
+	}
 	d.Sessions = append(d.Sessions[:i:i], d.Sessions[i+1:]...)
 	if i < len(d.Saved.Sessions) {
 		d.Saved.Sessions = append(d.Saved.Sessions[:i:i], d.Saved.Sessions[i+1:]...)

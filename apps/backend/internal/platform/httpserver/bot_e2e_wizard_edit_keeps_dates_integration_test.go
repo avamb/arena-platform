@@ -111,7 +111,7 @@ func (w *keepWorld) row(sql string, args []any, dst ...any) {
 }
 
 // step sends one update, waits until the bot is quiet and returns all it said.
-func (w *keepWorld) step(label, upd string, expect string) string {
+func (w *keepWorld) step(upd string, expect string) string {
 	w.t.Helper()
 	m := w.tg.mark()
 	w.tg.push(upd)
@@ -137,18 +137,18 @@ func (w *keepWorld) press(data, expect string) string {
 	if !w.tg.waitButton(w.user, data, 3*time.Second) {
 		w.t.Fatalf("no live button %s", data)
 	}
-	return w.step("press "+data, e2eCallbackAs(w.user, data), expect)
+	return w.step(e2eCallbackAs(w.user, data), expect)
 }
 
 // open presses a button of another screen, after /menu.
 func (w *keepWorld) open(data, expect string) string {
 	w.t.Helper()
-	w.step("menu", e2eMessageAs(w.user, "/menu"), "Что будем делать")
-	return w.step("open "+data, e2eCallbackAs(w.user, data), expect)
+	w.step(e2eMessageAs(w.user, "/menu"), "Что будем делать")
+	return w.step(e2eCallbackAs(w.user, data), expect)
 }
 func (w *keepWorld) say(s, expect string) string {
 	w.t.Helper()
-	return w.step("say "+s, e2eMessageAs(w.user, s), expect)
+	return w.step(e2eMessageAs(w.user, s), expect)
 }
 
 func (w *keepWorld) event(name, day, start, end string, cats []bil24compat.ImportSessionCategory) (ev, ses uuid.UUID) {

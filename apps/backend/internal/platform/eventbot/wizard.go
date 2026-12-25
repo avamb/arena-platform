@@ -124,13 +124,17 @@ var AgeOptions = []string{"0+", "6+", "12+", "16+", "18+"}
 type Draft struct {
 	Version int `json:"version"`
 	// Key names the draft in the idempotency keys of its save; empty in a draft
-	// stored before it existed (saveKey, wizard_new_event.go).
+	// stored before it existed (adoptRow, wizard_unknown.go).
 	Key string `json:"key,omitempty"`
 	// Untouched is a draft the person has not answered anything in yet.
 	Untouched bool `json:"untouched,omitempty"`
 	// Created marks the edit of an event this draft itself created and saved
 	// only in part (followCreated).
-	Created  bool           `json:"created,omitempty"`
+	Created bool `json:"created,omitempty"`
+	// Old marks a draft stored before the keys, OldRefs the keys its row may
+	// have sent dates under (wizard_unknown.go).
+	Old      bool           `json:"old,omitempty"`
+	OldRefs  []string       `json:"old_refs,omitempty"`
 	Mode     string         `json:"mode"` // ModeCreate or ModeEdit
 	Step     string         `json:"step"`
 	History  []string       `json:"history"`
@@ -221,7 +225,10 @@ type DraftSession struct {
 	// SessionID is the arena id of an existing session (ModeEdit); "" for a
 	// date the draft adds. An existing date is re-sent by id and keeps the
 	// key it was created under.
-	SessionID   string `json:"session_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Ref is the key a date the draft adds is saved under. It is given at the
+	// first save and never passes to another date (wizard_unknown.go).
+	Ref         string `json:"ref,omitempty"`
 	Date        string `json:"date"` // YYYY-MM-DD
 	Time        string `json:"time"` // HH:MM
 	CountryID   string `json:"country_id"`
@@ -431,6 +438,8 @@ type DraftSaved struct {
 	Sessions   []SavedSession `json:"sessions"`
 	Warnings   []string       `json:"warnings"`
 	LastReason string         `json:"last_reason"`
+	// Pending is the date that was sent and whose answer did not come.
+	Pending *PendingSend `json:"pending,omitempty"`
 	// SeriesDone is set once the new event's tour bind was tried (L-2).
 	SeriesDone bool `json:"series_done,omitempty"`
 }
@@ -538,6 +547,8 @@ type WizSession struct {
 	// sign-in code, so the bot draws no «Править в редакторе» button for them.
 	// The wizard itself never reads it.
 	Superadmin bool
+	// keep stores the draft in the middle of a save; nil outside the bot.
+	keep func(ctx context.Context, d *Draft) error
 }
 
 // WizInput is one answer: a typed text, a button, or an accepted poster.
@@ -1721,10 +1732,14 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		if raw, ok := strings.CutPrefix(data, "e:drop:"); ok {
 			// A date of an event created in part that is not on the site yet.
 			n, err := strconv.Atoi(raw)
-			if err != nil || !d.dropUnsent(n-1) {
+			if err != nil || n < 1 || n > len(d.Sessions) {
 				return "", nil
 			}
-			return t("bot.wz.s_removed", map[string]any{"When": dateLabel(d.Sessions[n-1])}), nil
+			when := dateLabel(d.Sessions[n-1])
+			if !d.dropUnsent(n - 1) {
+				return "", nil
+			}
+			return t("bot.wz.s_removed", map[string]any{"When": when}), nil
 		}
 		switch data {
 		case "publish":

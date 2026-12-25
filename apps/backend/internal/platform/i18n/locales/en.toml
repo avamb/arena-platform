@@ -644,6 +644,27 @@ other = "A price change has no date. Enter the date from which the new price app
 ["bot.wz.price_free"]
 other = "free of charge"
 
+["bot.wz.save_unknown"]
+other = "I do not know if date {{.When}} is saved: no answer came from the site. Press “Retry”. I will look at the site first, and I will not save the date two times."
+
+["bot.wz.save_unknown_event"]
+other = "A part of “{{.Name}}” can be on the site, but I cannot read it now. Press “Retry” in a minute. You can change the draft after that."
+
+["bot.wz.created_deleted"]
+other = "This event was deleted on the site. The draft is a new event again."
+
+["bot.wz.created_all_cancelled"]
+other = "The event “{{.Name}}” is created, but all its dates are cancelled on the site. Add a new date or open the event."
+
+["bot.wz.open_event_btn"]
+other = "Open the event"
+
+["bot.wz.cancel_ask_partly"]
+other = "Exit? A part is on the site and stays there. You can keep the remaining part as a draft or delete it."
+
+["bot.wz.cancelled_partly"]
+other = "The draft is deleted. The part that is on the site stays there."
+
 ["bot.wz.resume_btn"]
 other = "Continue"
 

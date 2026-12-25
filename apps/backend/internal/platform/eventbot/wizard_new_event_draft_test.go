@@ -2,70 +2,238 @@ package eventbot
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 )
 
-// A draft stored before it had a key goes on under the id of its row.
-func TestSaveKey_AnOldDraftKeepsTheRowID(t *testing.T) {
-	d := NewDraft()
-	if d.saveKey("row") != d.Key || d.Key == "" {
-		t.Errorf("a new draft saves under %q", d.saveKey("row"))
+// oldDraft is the event of halfCreated as a draft of an older version holds
+// it: a new event without keys, corrected after the first date was saved.
+func oldDraft(r *wizardRun, site *createdSite, saved bool) *Draft {
+	old := NewDraft()
+	old.Key, old.Step, old.Untouched = "", stSummary, false
+	old.Event = DraftEvent{Name: "Концерт", Age: "18+"}
+	old.Currency = "CZK"
+	old.Tickets = DraftTickets{Mode: ModeSingle, Categories: []DraftCategory{{Name: "Входной билет", PriceMinor: 7000}}}
+	for _, s := range r.d.Sessions {
+		s.SessionID, s.Ref, s.Tickets, s.External = "", "", nil, nil
+		old.Sessions = append(old.Sessions, s)
 	}
-	d.Key = ""
-	if d.saveKey("row") != "row" {
-		t.Errorf("an old draft saves under %q", d.saveKey("row"))
+	old.Saved = DraftSaved{LastReason: "no answer"}
+	if saved {
+		old.Saved.EventID = site.event.Id.String()
+		old.Saved.Sessions = []SavedSession{{SessionID: site.sessions[0].Id.String(), Done: true}, {}}
+	}
+	return old
+}
+
+func rowRef(r *wizardRun, n string) string { return "tg:" + r.ws.OrgID.String() + ":row:" + n }
+
+// The keys of a draft stored before them are the ones its save would have
+// used, whatever happens to its dates afterwards.
+func TestOldDraft_KeepsTheKeysItMayHaveUsed(t *testing.T) {
+	r, site := halfCreated(t)
+	d := oldDraft(r, site, false)
+	d.adoptRow(r.ws.OrgID, "row")
+	if d.Key == "" || d.Key == "row" || len(d.OldRefs) != 2 || d.Sessions[1].Ref != rowRef(r, "2") || !d.unsettled() {
+		t.Fatalf("key %q, refs %v, dates %+v", d.Key, d.OldRefs, d.Sessions)
+	}
+	d.removeDate(0)
+	d.adoptRow(r.ws.OrgID, "row")
+	if d.Sessions[0].Ref != rowRef(r, "2") || len(d.OldRefs) != 2 {
+		t.Fatalf("a removed date moved the keys: %+v", d.Sessions)
 	}
 }
 
-// A draft of an older version was corrected after a part save and still holds
-// it as a new event: the corrections become changes of the edit.
-func TestFollowCreated_CorrectionsOfAnOldDraft(t *testing.T) {
-	r, site, _ := halfCreated(t, false)
-	old := NewDraft()
-	old.Key, old.Step, old.Publish = "", stSummary, true
-	old.Event = DraftEvent{Name: "Другое имя", Age: "16+"}
-	old.Currency = "CZK"
-	old.Tickets = DraftTickets{Mode: ModeSingle, Categories: []DraftCategory{{Name: "Вход", PriceMinor: 7000}}}
-	for _, s := range r.d.Sessions {
-		s.SessionID, s.Tickets, s.External = "", nil, nil
-		old.Sessions = append(old.Sessions, s)
+// Its first date was saved and corrected since: the corrections are changes.
+func TestOldDraft_CorrectionsBecomeChanges(t *testing.T) {
+	for name, saved := range map[string]bool{"the date was recorded": true, "its answer was lost": false} {
+		r, site := halfCreated(t)
+		d := oldDraft(r, site, saved)
+		site.refs[rowRef(r, "1")] = site.sessions[0].Id.String()
+		d.adoptRow(r.ws.OrgID, "row")
+		res := r.w.settle(context.Background(), site, r.ws, d, true)
+		if res.Open || len(d.OldRefs) != 0 || len(site.posts) != 0 {
+			t.Fatalf("%s: settle = %+v, posts %d", name, res, len(site.posts))
+		}
+		if got := changeKeys(d); got != "age tickets:1 date:2" {
+			t.Fatalf("%s: changes = %q", name, got)
+		}
+		if d.savedDone(0) || d.Sessions[0].Tickets.Categories[0].TierID == "" || !d.changesSite() || d.unsettled() {
+			t.Fatalf("%s: the written date is not sent again: %+v", name, d.Sessions[0])
+		}
 	}
-	old.Saved = DraftSaved{ActionID: 1, EventID: site.event.Id.String(), Sessions: []SavedSession{{SessionID: site.sessions[0].Id.String(), Done: true}, {}}}
-	moved := *old
-	moved.Sessions = append([]DraftSession(nil), old.Sessions...)
-	moved.Sessions[0].Date = "2026-12-20"
-	moved.Saved.Sessions = append([]SavedSession(nil), old.Saved.Sessions...)
+}
 
-	if err := r.w.followCreated(context.Background(), site, r.ws, old); err != nil {
-		t.Fatal(err)
+// The row held another event before: its session is not this draft's.
+func TestOldDraft_AnotherEventUnderTheRowIsLeftAlone(t *testing.T) {
+	r, site := halfCreated(t)
+	d := oldDraft(r, site, false)
+	d.Event.Name, d.Sessions[0].Date = "Другое мероприятие", "2026-12-20"
+	site.refs[rowRef(r, "1")] = site.sessions[0].Id.String()
+	d.adoptRow(r.ws.OrgID, "row")
+	if res := r.w.settle(context.Background(), site, r.ws, d, true); res.Open || res.Found || d.Mode != ModeCreate {
+		t.Fatalf("settle = %+v, mode %s", res, d.Mode)
 	}
-	if got := changeKeys(old); got != "name tickets:1 date:2" {
-		t.Fatalf("changes = %q", got)
+	if out := r.w.Save(context.Background(), site, r.ws, d, d.Key); !out.Done || strings.Contains(site.posts[0].ExternalRef, ":row:") {
+		t.Fatalf("save = %+v, key %s", out, site.posts[0].ExternalRef)
 	}
-	if old.savedDone(0) || old.Sessions[0].Tickets.Categories[0].TierID == "" || !old.changesSite() {
-		t.Fatalf("the written date is not sent again: %+v", old.Sessions[0])
+}
+
+// A date that is at another time on the site by now stays there, and no second
+// one is made at the old time.
+func TestFollowCreated_TheTimeIsTheSites(t *testing.T) {
+	r, site := halfCreated(t)
+	d := oldDraft(r, site, true)
+	d.Tickets.Categories[0].PriceMinor, d.Event.Age = 5000, "16+"
+	d.adoptRow(r.ws.OrgID, "row")
+	site.sessions[0].StartAt = site.sessions[0].StartAt.AddDate(0, 0, 5)
+	res := r.w.settle(context.Background(), site, r.ws, d, true)
+	if res.Open || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "20.12.2026") {
+		t.Fatalf("settle = %+v", res)
+	}
+	if len(d.Sessions) != 2 || d.Sessions[0].Date != "2026-12-20" || changeKeys(d) != "date:2" {
+		t.Fatalf("dates %+v, changes %q", d.Sessions, changeKeys(d))
+	}
+}
+
+func TestFollowCreated_NothingOfItIsLeft(t *testing.T) {
+	r, site := newEvent(t)
+	d := r.d
+	d.Sessions = d.Sessions[:1]
+	site.lost, site.down = map[string]bool{"15.12.2026": true}, true
+	if out := r.w.Save(context.Background(), site, r.ws, d, d.Key); !out.Unknown {
+		t.Fatalf("save = %+v", out)
+	}
+	site.down, site.lost = false, nil
+	site.sessions[0].Status = "cancelled"
+	if res := r.w.settle(context.Background(), site, r.ws, d, true); res.Open || d.Mode != ModeEdit {
+		t.Fatalf("settle = %+v, mode %s", res, d.Mode)
+	}
+	screen := render(t, r)
+	if data := buttonsData(screen); !strings.Contains(screen.Text, "все его сеансы отменены") || !strings.Contains(data, "e:date") || !strings.Contains(data, "event:"+site.event.Id.String()) {
+		t.Fatalf("screen = %s %s", screen.Text, data)
+	}
+	addDateAt(r, "18.12.2026", "18:00")
+	if out := r.w.Save(context.Background(), site, r.ws, d, d.Key); !out.Done || len(site.sessions) != 2 {
+		t.Fatalf("save = %+v, %d dates", out, len(site.sessions))
 	}
 
-	// Its dates were entered again: the one on the site stays, the entered one
-	// is a new date under a key nothing was written with.
-	if err := r.w.followCreated(context.Background(), site, r.ws, &moved); err != nil {
-		t.Fatal(err)
-	}
-	if len(moved.Sessions) != 3 || moved.Sessions[0].Date != "2026-12-15" || moved.Sessions[2].Date != "2026-12-20" || moved.Sessions[2].SessionID != "" {
-		t.Fatalf("dates = %+v", moved.Sessions)
+	// The event itself is gone: the draft is a new event again.
+	r, site = halfCreated(t)
+	d = oldDraft(r, site, true)
+	d.adoptRow(r.ws.OrgID, "row")
+	key := d.Key
+	site.event.Id = uuid.New()
+	if res := r.w.settle(context.Background(), site, r.ws, d, true); res.Open || len(res.Notes) != 1 || d.Mode != ModeCreate || d.Saved.EventID != "" || d.Key == key || d.unsettled() {
+		t.Fatalf("settle = %+v, draft %+v", res, d.Saved)
 	}
 }
 
 func TestFollowCreated_AnUnreadEventLeavesTheDraft(t *testing.T) {
-	r, site, _ := halfCreated(t, false)
-	d := NewDraft()
-	d.Step, d.Saved.EventID = stSummary, site.event.Id.String()
+	r, site := halfCreated(t)
+	d := oldDraft(r, site, true)
+	d.adoptRow(r.ws.OrgID, "row")
 	site.failSessions = true
-	if err := r.w.followCreated(context.Background(), site, r.ws, d); err == nil || d.Mode != ModeCreate || d.Step != stSummary {
-		t.Fatalf("err %v, mode %s, step %s", err, d.Mode, d.Step)
+	if res := r.w.settle(context.Background(), site, r.ws, d, true); !res.Open || d.Mode != ModeCreate || d.Step != stSummary || !d.unsettled() {
+		t.Fatalf("settle %+v, mode %s, step %s", res, d.Mode, d.Step)
+	}
+}
+
+// ─── an answer that did not come ─────────────────────────────────────────────
+
+// The date is on the site: the save goes on and ends as a save does.
+func TestLostAnswer_ASavedDateIsFoundAtOnce(t *testing.T) {
+	r, site := newEvent(t)
+	site.lost = map[string]bool{"15.12.2026": true, "16.12.2026": true}
+	out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
+	if !out.Done || len(site.sessions) != 2 || len(site.posts) != 2 || r.d.Saved.Pending != nil {
+		t.Fatalf("save = %+v, %d dates, %d posts", out, len(site.sessions), len(site.posts))
+	}
+	if r.d.Mode != ModeEdit || !r.d.Created || r.d.publishable() {
+		t.Fatalf("mode %s, changes %q", r.d.Mode, changeKeys(r.d))
+	}
+}
+
+// The bundle and its key are in the stored draft before it is sent, and the
+// same bundle goes out again when the site has nothing under the key.
+func TestLostAnswer_TheSameBundleIsSentAgain(t *testing.T) {
+	r, site := newEvent(t)
+	var stored []byte
+	r.ws.keep = func(_ context.Context, d *Draft) error {
+		if len(site.posts) == 0 {
+			stored, _ = json.Marshal(d)
+		}
+		return nil
+	}
+	site.failDay, site.down = map[string]error{"15.12.2026": &APIError{Status: 502}}, true
+	if out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key); !out.Unknown || out.FailedIdx != 0 {
+		t.Fatalf("save = %+v", out)
+	}
+	var d Draft
+	if err := json.Unmarshal(stored, &d); err != nil || d.Saved.Pending == nil || !d.unsettled() || d.Saved.Pending.Ref != d.Sessions[0].Ref {
+		t.Fatalf("stored = %s (%v)", stored, err)
+	}
+	r.d, site.failDay = &d, nil
+	if res := r.w.settle(context.Background(), site, r.ws, &d, true); !res.Open || len(site.posts) != 0 {
+		t.Fatalf("a site that does not answer: %+v, posts %d", res, len(site.posts))
+	}
+	site.down = false
+	want, _ := json.Marshal(d.Saved.Pending.Bundle)
+	if res := r.w.settle(context.Background(), site, r.ws, &d, false); res.Open || res.Found || d.Saved.Pending == nil {
+		t.Fatalf("a look alone = %+v", res)
+	}
+	if res := r.w.settle(context.Background(), site, r.ws, &d, true); res.Open || !res.Found || d.Saved.Pending != nil {
+		t.Fatalf("settle = %+v", res)
+	}
+	if got, _ := json.Marshal(site.posts[0]); string(got) != string(want) {
+		t.Errorf("sent %s\nwant %s", got, want)
+	}
+	if d.Mode != ModeEdit || changeKeys(&d) != "date:2" {
+		t.Errorf("mode %s, changes %q", d.Mode, changeKeys(&d))
+	}
+}
+
+func TestLostAnswer_WhatClearsTheMark(t *testing.T) {
+	for status, unknown := range map[int]bool{400: false, 409: false, 422: false, 429: false, 408: true, 500: true, 502: true, 504: true} {
+		r, site := newEvent(t)
+		site.failDay = map[string]error{"15.12.2026": &APIError{Status: status}}
+		out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
+		if out.Unknown != unknown || (r.d.Saved.Pending != nil) != unknown {
+			t.Errorf("%d: unknown %v, mark %v", status, out.Unknown, r.d.Saved.Pending != nil)
+		}
+	}
+	r, site := newEvent(t)
+	site.failDay = map[string]error{"15.12.2026": &APIError{Status: 409, Code: "import.external_ref_conflict"}}
+	if out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key); !out.Unknown {
+		t.Errorf("a key in use = %+v", out)
+	}
+}
+
+// A date added to an edited event.
+func TestLostAnswer_AnAddedDate(t *testing.T) {
+	r, site := halfCreated(t)
+	if out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key); !out.Done {
+		t.Fatalf("save = %+v", out)
+	}
+	d, _, err := r.w.LoadEventDraft(context.Background(), site, r.ws, site.event.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.d = d
+	addDateAt(r, "18.12.2026", "18:00")
+	site.lost, site.down = map[string]bool{"18.12.2026": true}, true
+	if out := r.w.Save(context.Background(), site, r.ws, d, d.Key); !out.Unknown || !d.unsettled() {
+		t.Fatalf("save = %+v", out)
+	}
+	site.down = false
+	if res := r.w.settle(context.Background(), site, r.ws, d, true); !res.Found || d.publishable() || len(d.Sessions) != 3 || d.Sessions[2].SessionID == "" {
+		t.Fatalf("settle = %+v, dates %+v", res, d.Sessions)
+	}
+	if len(site.sessions) != 3 {
+		t.Fatalf("%d dates on the site", len(site.sessions))
 	}
 }
 
@@ -108,6 +276,23 @@ func TestHoldsWork(t *testing.T) {
 	if !c.holdsWork() {
 		t.Error("a copy with a date holds work")
 	}
+	x = loadTwoDates(t)
+	x.r.press("e:date", stSDate)
+	if x.d.holdsWork() {
+		t.Error("an opened question holds nothing")
+	}
+	x.r.text("18.12.2026", stSTime)
+	if !x.d.holdsWork() {
+		t.Error("a date being entered is work")
+	}
+	x = loadTwoDates(t)
+	x.r.press("e:tickets", stTDate)
+	x.r.press("td:1", stTCatName)
+	x.r.text("Взрослый", stTCatPrice)
+	if !x.d.holdsWork() {
+		t.Error("categories being entered are work")
+	}
+	x = loadTwoDates(t)
 	x.d.Event.Name = "Другое имя " + uuid.NewString()
 	if !x.d.holdsWork() {
 		t.Error("an edit with a change holds work")

@@ -219,7 +219,22 @@ func TestSummary_ACategoryWithoutAPriceIsCalledFree(t *testing.T) {
 type createdSite struct {
 	*fakeEdit
 	fakeSave
-	lost map[string]bool
+	lost   map[string]bool   // by day
+	refs   map[string]string // key -> session
+	down   bool              // the site answers no lookup
+	looked int
+}
+
+func (s *createdSite) LookUpImport(_ context.Context, _ string, _ uuid.UUID, ref string) (ImportLookup, error) {
+	s.looked++
+	if s.down {
+		return ImportLookup{}, errors.New("no answer")
+	}
+	id := s.refs[ref]
+	if id == "" {
+		return ImportLookup{}, nil
+	}
+	return ImportLookup{EventID: s.event.Id.String(), SessionID: id}, nil
 }
 
 func (s *createdSite) ImportEventBundle(ctx context.Context, jwt string, org uuid.UUID, req bil24compat.ImportSessionRequest) (ImportResult, error) {
@@ -235,13 +250,8 @@ func (s *createdSite) ImportEventBundle(ctx context.Context, jwt string, org uui
 	if err != nil {
 		return res, err
 	}
-	var id uuid.UUID
-	for _, x := range s.sessions {
-		if x.StartAt.Equal(at) {
-			id = x.Id
-		}
-	}
-	if id == uuid.Nil {
+	id, err := uuid.Parse(s.refs[req.ExternalRef])
+	if err != nil {
 		id = uuid.New()
 		s.sessions = append(s.sessions, openapi.SessionItem{Id: id, EventId: s.event.Id, VenueId: uuid.MustParse(req.Venue.ArenaVenueID),
 			StartAt: at.UTC(), EndAt: at.Add(2 * time.Hour).UTC(), SalesEndAt: at.UTC(), Status: "scheduled", CapacityTotal: 250, Currency: req.ActionEvent.Currency})
@@ -251,15 +261,19 @@ func (s *createdSite) ImportEventBundle(ctx context.Context, jwt string, org uui
 		s.tiers[id] = append(s.tiers[id], openapi.TicketTierItem{Id: uuid.New(), SessionId: id, Name: c.CategoryPriceName,
 			PriceAmount: int64(c.Price * 100), Currency: req.ActionEvent.Currency, Capacity: i32p(c.Availability)})
 	}
-	if s.lost[req.ExternalRef] {
+	if s.refs == nil {
+		s.refs = map[string]string{}
+	}
+	s.refs[req.ExternalRef] = id.String()
+	if s.lost[req.ActionEvent.Day] {
 		return ImportResult{}, errors.New("no answer")
 	}
 	res.SessionID = id.String()
 	return res, nil
 }
 
-// halfCreated saves a new event with two dates at 50 whose second date fails.
-func halfCreated(t *testing.T, lost bool) (*wizardRun, *createdSite, string) {
+// newEvent is a new event with two dates at 50 on its summary.
+func newEvent(t *testing.T) (*wizardRun, *createdSite) {
 	t.Helper()
 	r, f := loadRun(t)
 	f.sessions, f.event.Name, f.event.Description, f.event.PromoterId, f.event.PromoterName = nil, "Концерт", nil, nil, nil
@@ -285,22 +299,23 @@ func halfCreated(t *testing.T, lost bool) (*wizardRun, *createdSite, string) {
 	r.press("skip", stXCurrency)
 	r.press("cur:CZK", stXPublish)
 	r.press("pub:now", stSummary)
-	ref := "tg:" + r.ws.OrgID.String() + ":d1:2"
-	site := &createdSite{fakeEdit: f}
-	if lost {
-		site.lost = map[string]bool{ref: true}
-	} else {
-		site.failRef = map[string]error{ref: errors.New("boom")}
-	}
+	return r, &createdSite{fakeEdit: f}
+}
+
+// halfCreated saves that event with its second date refused.
+func halfCreated(t *testing.T) (*wizardRun, *createdSite) {
+	t.Helper()
+	r, site := newEvent(t)
+	site.failDay = map[string]error{"16.12.2026": &APIError{Status: 422, Code: "import.invalid_venue", Message: "boom"}}
 	if out := r.w.Save(context.Background(), site, r.ws, r.d, "d1"); out.Done || out.FailedIdx != 1 {
 		t.Fatalf("first save = %+v", out)
 	}
-	site.failRef, site.lost, site.posts = nil, nil, nil
-	return r, site, ref
+	site.failDay, site.posts = nil, nil
+	return r, site
 }
 
 func TestHalfCreated_CorrectionsReachTheWrittenDate(t *testing.T) {
-	r, site, ref := halfCreated(t, false)
+	r, site := halfCreated(t)
 	d := r.d
 	if d.Mode != ModeEdit || d.Step != stEditMenu || d.Event.EventID != site.event.Id.String() || len(d.Sessions) != 2 {
 		t.Fatalf("the draft is not an edit of the created event: mode %s step %s sessions %d", d.Mode, d.Step, len(d.Sessions))
@@ -332,35 +347,28 @@ func TestHalfCreated_CorrectionsReachTheWrittenDate(t *testing.T) {
 	if first.CategoryList[0].Price != 70 || first.CategoryList[0].ArenaTierID == "" {
 		t.Errorf("the written date = %+v, want 70 in the same category", first.CategoryList)
 	}
-	if second.ExternalRef != ref || second.CategoryList[0].Price != 70 {
+	if second.ExternalRef != d.Sessions[1].Ref || second.ExternalRef == "" || second.CategoryList[0].Price != 70 {
 		t.Errorf("the missing date: ref %s, %+v", second.ExternalRef, second.CategoryList)
 	}
 }
 
 // The dates that are on the site stay in the draft when dates are changed.
 func TestHalfCreated_DatesOnTheSiteStay(t *testing.T) {
-	r, site, _ := halfCreated(t, false)
+	r, site := halfCreated(t)
 	if data := buttonsData(render(t, r)); !strings.Contains(data, "e:drop:2") || strings.Contains(data, "e:drop:1") {
 		t.Fatalf("buttons = %s: only the missing date may be taken out", data)
 	}
 	r.press("e:drop:1", stEditMenu)
+	dropped := r.d.Sessions[1].Ref
 	r.press("e:drop:2", stEditMenu)
 	addDateAt(r, "18.12.2026", "18:00")
-	if got := changeKeys(r.d); got != "date:3" {
+	if got := changeKeys(r.d); got != "date:2" {
 		t.Fatalf("changes = %q", got)
 	}
-	if out := r.w.Save(context.Background(), site, r.ws, r.d, "d1"); !out.Done || len(site.posts) != 1 || !strings.HasSuffix(site.posts[0].ExternalRef, ":d1:3") {
+	if out := r.w.Save(context.Background(), site, r.ws, r.d, "d1"); !out.Done || len(site.posts) != 1 || site.posts[0].ExternalRef == dropped {
 		t.Fatalf("save = %+v, posts %+v", out, site.posts)
 	}
 	if len(site.sessions) != 2 {
 		t.Fatalf("%d dates on the site, want 2", len(site.sessions))
-	}
-}
-
-// A date whose answer was lost is on the site: it is not a new one.
-func TestHalfCreated_ALostAnswerIsRecognised(t *testing.T) {
-	r, site, _ := halfCreated(t, true)
-	if r.d.Mode != ModeEdit || len(r.d.Sessions) != 2 || r.d.Sessions[1].SessionID != site.sessions[1].Id.String() || len(r.d.changes()) != 0 || r.d.unsent() {
-		t.Fatalf("dates = %+v, changes %q", r.d.Sessions, changeKeys(r.d))
 	}
 }

@@ -449,6 +449,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			Buttons: nav([]Button{btn("bot.wz.publish_now_btn", "pub:now")}, []Button{btn("bot.wz.publish_later_btn", "pub:later")})}, nil
 
 	case stEditMenu:
+		if d.Created && len(d.liveDates()) == 0 {
+			// Every saved date was cancelled on the site and none is left to send.
+			return Screen{Text: t("bot.wz.created_all_cancelled", map[string]any{"Name": Esc(d.Event.Name)}), Buttons: [][]Button{
+				{btn("bot.wz.edit_b_date", "e:date")},
+				{btn("bot.wz.open_event_btn", openEventData+d.Event.EventID+":1")},
+				{btn("bot.wz.edit_exit_btn", "cancel")},
+			}}, nil
+		}
 		text := t("bot.wz.edit_card_title", nil) + w.Summary(loc, d)
 		changes := d.changes()
 		marked := map[string]bool{}
@@ -519,9 +527,13 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		if d.Mode == ModeEdit {
 			// Leaving an edit says what the draft holds, so "keep" and
 			// "delete" are about something the person can see.
-			text := t("bot.wz.cancel_ask_edit", nil) + "\n\n" + t("bot.wz.cancel_draft_empty", nil)
+			ask := "bot.wz.cancel_ask_edit"
+			if d.partlySaved() {
+				ask = "bot.wz.cancel_ask_partly"
+			}
+			text := t(ask, nil) + "\n\n" + t("bot.wz.cancel_draft_empty", nil)
 			if lines := w.changeLines(loc, ws.OrgName, d); len(lines) > 0 {
-				text = t("bot.wz.cancel_ask_edit", nil) + "\n\n" + t("bot.wz.cancel_draft_has", map[string]any{"List": strings.Join(lines, "\n")})
+				text = t(ask, nil) + "\n\n" + t("bot.wz.cancel_draft_has", map[string]any{"List": strings.Join(lines, "\n")})
 			}
 			return Screen{Text: clipMessage(text, maxMessageRunes), Buttons: [][]Button{
 				{btn("bot.wz.cancel_keep_btn", "cancel:keep")},

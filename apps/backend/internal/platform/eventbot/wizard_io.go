@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -339,8 +338,10 @@ type SaveOutcome struct {
 	Done bool
 	// FailedIdx is the date that was refused, eventFailed for the event itself.
 	FailedIdx int
-	Reason    string
-	Warnings  []string
+	// Unknown: no answer came, so the date may be on the site.
+	Unknown  bool
+	Reason   string
+	Warnings []string
 }
 
 // eventFailed is SaveOutcome.FailedIdx when the event's own parts were refused.
@@ -351,7 +352,17 @@ const eventFailed = -1
 // first date of a new event creates it; the others join it through its
 // actionId. An edited event (ModeEdit) is addressed by its arena ids: its own
 // parts are written first (wizard_event_save.go), then the dates sendPlan names.
+//
+// A date is stored in the draft with its key before it is sent, and a date
+// without an answer is settled before anything else is
+// (wizard_unknown.go). draftID is the draft's part of the keys.
 func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, draftID string) SaveOutcome {
+	if p := d.Saved.Pending; p != nil {
+		i := d.dateOfRef(p.Ref)
+		if res := w.settle(ctx, io, ws, d, true); res.Open || res.Refused != "" {
+			return SaveOutcome{FailedIdx: i, Unknown: res.Open, Reason: res.Refused}
+		}
+	}
 	if len(d.Saved.Sessions) < len(d.Sessions) {
 		d.Saved.Sessions = append(d.Saved.Sessions, make([]SavedSession, len(d.Sessions)-len(d.Saved.Sessions))...)
 	}
@@ -361,13 +372,7 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 		return SaveOutcome{FailedIdx: eventFailed, Reason: d.Saved.LastReason}
 	}
 	plan := d.sendPlan()
-	posterURL := ""
-	if d.Mode != ModeEdit && d.Event.PosterMediaID != "" {
-		u, err := io.MediaSignedURL(ctx, ws.JWT, d.Event.PosterMediaID)
-		if err == nil {
-			posterURL = u
-		}
-	}
+	posterURL := w.posterURL(ctx, io, ws, d)
 	for i := range d.Sessions {
 		if d.Saved.Sessions[i].Done || !plan[i] {
 			continue
@@ -377,40 +382,49 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 			d.refreshChanged()
 			return SaveOutcome{FailedIdx: i, Reason: why}
 		}
-		ref := fmt.Sprintf("tg:%s:%s:%d", ws.OrgID.String(), draftID, i+1)
+		ref := ""
+		if d.Sessions[i].SessionID == "" {
+			ref = d.refOf(ws.OrgID, draftID, i)
+		}
 		req := BuildBundle(d, i, d.Saved.ActionID, posterURL, ref)
+		if ref != "" {
+			d.Saved.Pending = &PendingSend{Ref: ref, Bundle: req}
+			if ws.keep != nil {
+				if err := ws.keep(ctx, d); err != nil {
+					d.Saved.Pending = nil
+					return SaveOutcome{FailedIdx: i, Reason: w.texts.T(ws.Locale, "bot.error_generic", nil)}
+				}
+			}
+		}
 		res, err := io.ImportEventBundle(ctx, ws.JWT, ws.OrgID, req)
 		if err != nil {
 			d.Saved.LastReason = w.saveReason(ws.Locale, err)
+			unknown := !refusedByServer(err)
+			if unknown && ref != "" {
+				if found := w.settle(ctx, io, ws, d, false); found.Found && !found.Open {
+					return w.Save(ctx, io, ws, d, draftID) // the date is there: on with the rest
+				}
+			} else if ref != "" {
+				d.Saved.Pending = nil
+				_ = w.settle(ctx, io, ws, d, false) // an event created in part goes on as an edit
+			}
 			// What did go out is now what the site has: the card lists only
 			// what is still to send.
 			d.refreshChanged()
-			out := SaveOutcome{FailedIdx: i, Reason: d.Saved.LastReason}
-			w.afterStoppedSave(ctx, io, ws, d)
-			return out
+			return SaveOutcome{FailedIdx: i, Unknown: unknown, Reason: d.Saved.LastReason}
 		}
-		d.Saved.Sessions[i] = SavedSession{ExternalRef: req.ExternalRef, SessionID: res.SessionID, Done: true}
-		if d.Saved.ActionID == 0 {
-			d.Saved.ActionID = res.CompatIDs.ActionID
-			d.Saved.EventID = res.EventID
+		if ref != "" {
+			w.recordAnswer(ws, d, ref, res)
+		} else {
+			d.Saved.Sessions[i] = SavedSession{SessionID: res.SessionID, Done: true}
+			if d.Saved.EventID == "" {
+				d.Saved.ActionID, d.Saved.EventID = res.CompatIDs.ActionID, res.EventID
+			}
+			d.recordSaved(i)
+			d.recordSavedStamp(res.EventUpdatedAt)
+			w.keepWarnings(ws.Locale, d, res)
 		}
 		w.linkNewEventSeries(ctx, io, ws, d) // the tour of a new event (L-2)
-		if d.Mode == ModeEdit {
-			// A date added to an existing event now has an id of its own; a
-			// later retry re-sends it by that id, never under a second key.
-			d.Sessions[i].SessionID = res.SessionID
-			d.recordSaved(i)
-			// This write moved the event's updated_at. Take the server's
-			// own mark of it, so a retry or the preview after a save that
-			// stopped half way does not take it for an edit made elsewhere;
-			// an edit made after it still differs and is still caught.
-			d.recordSavedStamp(res.EventUpdatedAt)
-		}
-		for _, wn := range res.Warnings {
-			if text := w.warningText(ws.Locale, wn.Code); text != "" && !contains(d.Saved.Warnings, text) {
-				d.Saved.Warnings = append(d.Saved.Warnings, text)
-			}
-		}
 	}
 	d.foldCurrency()
 	d.Saved.LastReason = ""
