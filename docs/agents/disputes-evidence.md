@@ -46,8 +46,11 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     lost of 100). The sum never exceeds the payment. Only a part: nothing is
     cancelled, the organizer decides.
   - Refunds count only in state `succeeded` (the provider's dashboard and money
-    returned outside arena included), per ticket up to its price, in the
-    payment's currency. Requested, pending, failed, reversed and
+    returned outside arena included), in the payment's currency. One return may
+    be recorded twice (dashboard refund without a ticket plus an external
+    refund of a ticket), so they are not added up: `moneyGoneSQL` adds only
+    refunds with a provider id, and compares external ones and those closed
+    without an id with them (the larger counts). In doubt nothing is cancelled. Requested, pending, failed, reversed and
     `manual_review` ones do not, nor does a referral cashback.
   - Provider disputes add up. Hand-entered rows are not added to them (they may
     be the same chargeback): the larger sum counts. A dispute in another
@@ -65,14 +68,18 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     cancels nothing. An old loss still counts in the sum when a NEW loss of the
     same payment is marked. A dispute arena first hears of when it is already
     lost IS a transition and starts the check: the money is gone.
-  - Tickets not issued yet: `decideIssuanceTx` applies the same rule (accepted
-    refunds count there), issues nothing, releases the places and writes the
+  - Tickets not issued yet: `decideIssuanceTx` applies the same rule. A refund
+    the provider only accepted does not count (it may fail, a voided issuance is
+    final): the tickets are issued, and its success cancels them. When all is
+    back it issues nothing, releases the places and writes the
     `v1.ticket.issuance_voided` row with reason `lost_dispute`.
   - A loss corrected later (`lost`, then `won` or `withdrawn`, by the provider
     or by staff) brings no ticket back: the places may be sold. The dispute's
-    card carries `tickets_stay_cancelled`, and `dispute.watch` sends the
-    operator one message (notice key `tickets_stay_cancelled`). Issue them
-    again by hand.
+    card carries `tickets_stay_cancelled` or, when the issuance was given up,
+    `tickets_never_issued`, and `dispute.watch` sends the operator one message
+    per order (notice key `tickets_stay_cancelled`). Issue them again by hand.
+    Nothing is said while the payment is all back through another lost dispute
+    or refunds.
   - The job locks the payment and reads everything again. A payment that did
     not buy the order (`PaidByAnother`), an old checkout that does not say which
     of its payments did, or no checkout (a shop order, a renewal): nothing is
@@ -81,7 +88,10 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     `refunds` row. The order keeps its status, as after any cancellation with
     `none`: `refunded` would claim a refund arena never made, and `cancelled`
     would take a real sale out of billing and reports.
-  - A scanned ticket stays and is journaled. A ticket whose refund the provider
+  - A scanned ticket stays valid and goes on review hold with a reason that
+    names the dispute (`refunds.HoldUsedTicketsTx`), once per ticket: the
+    journal event `arena.used_ticket.<ticket>` keeps a repeated run from
+    bringing back a hold a person took off. An older hold keeps its reason. A ticket whose refund the provider
     has already accepted is left to the refund engine. Goods of the same cart
     are only named in the journal, no stock moves.
   - One savepoint per ticket: a ticket that fails does not hold back the
@@ -94,5 +104,13 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     organizer accepts them, or a platform superadmin (with `X-Admin-Reason`)
     records the bank's letter: `POST .../disputes/{dispute_id}/outcome`
     `{outcome: won|withdrawn|lost, note}`. A dispute of the provider's API is
-    refused there (409 `dispute.wrong_channel`).
+    refused there (409 `dispute.wrong_channel`), except an overdue one.
+  - Overdue API disputes (`overdue.go`: deadline passed, no decision): the
+    closing event may be lost, and the dispute then blocks every refund.
+    `dispute.watch` asks the provider again (each dispute every 6 h, after two
+    weeks once a day; 5 per pass; notice key `provider_reread` holds the time)
+    and applies news through `RecordProviderEvent`. An unchanged answer is
+    ignored, or an expired dispute would reopen and expire again. When the
+    provider does not answer or does not know the dispute, the outcome route
+    accepts a superadmin's decision; it asks the provider first.
   - Tests: `httpserver.TestLostDispute_*`.

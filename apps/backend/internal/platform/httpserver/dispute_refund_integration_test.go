@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +59,24 @@ type drStripe struct {
 	// chargeDisputed makes POST /v1/refunds answer as real Stripe does for a
 	// charge with an open dispute; decline answers a plain card refusal.
 	chargeDisputed, decline bool
+
+	// The dispute API: down answers 500; status, when set, is what the
+	// provider says of every dispute, whose deadline is then over.
+	down   bool
+	status string
+	reads  int
+}
+
+func (s *drStripe) disputeAPI(down bool, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down, s.status = down, status
+}
+
+func (s *drStripe) disputeReads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
 }
 
 func newDRStripe(t *testing.T) *drStripe {
@@ -82,6 +101,12 @@ func newDRStripe(t *testing.T) *drStripe {
 				_, _ = fmt.Fprintf(w, `{"id":"re_dr_%s","object":"refund","status":"succeeded"}`, uuid.NewString()[:8])
 			}
 		case r.Method == http.MethodGet && strings.Contains(p, "/disputes/"):
+			s.reads++
+			if s.down {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprint(w, `{"error":{"type":"api_error","message":"down"}}`)
+				return
+			}
 			id := p[strings.LastIndex(p, "/")+1:]
 			pi, ok := s.disputes[id]
 			if !ok {
@@ -89,7 +114,12 @@ func newDRStripe(t *testing.T) *drStripe {
 				_, _ = fmt.Fprint(w, `{"error":{"type":"invalid_request_error","message":"no such dispute"}}`)
 				return
 			}
-			_, _ = fmt.Fprint(w, drDisputeObject(id, pi))
+			obj := drDisputeObject(id, pi)
+			if s.status != "" {
+				obj = strings.Replace(obj, `"status":"needs_response"`, `"status":"`+s.status+`"`, 1)
+				obj = regexp.MustCompile(`"due_by":\d+`).ReplaceAllString(obj, fmt.Sprintf(`"due_by":%d`, time.Now().Add(-time.Hour).Unix()))
+			}
+			_, _ = fmt.Fprint(w, obj)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"error":{"type":"invalid_request_error","message":"no such object"}}`)
