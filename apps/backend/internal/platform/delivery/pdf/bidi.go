@@ -497,13 +497,40 @@ func wrapRunes(doc *gofpdf.Fpdf, runes []rune, w float64) [][2]int {
 // first line, and returns every line in visual order with the direction of its
 // paragraph.
 func wrapVisual(doc *gofpdf.Fpdf, w float64, text string, dir textDir) []string {
-	text = strings.TrimRight(strings.ReplaceAll(text, "\r", ""), "\n")
 	out := []string{}
+	for _, l := range visualLines(doc, w, text, dir) {
+		out = append(out, l.Text)
+	}
+	return out
+}
+
+// VisualLine is one wrapped line in visual order; RTL is the direction of its
+// paragraph.
+type VisualLine struct {
+	Text string
+	RTL  bool
+}
+
+// HasRTL reports whether s needs reordering before gofpdf draws it.
+func HasRTL(s string) bool { return hasRTL(s) }
+
+// VisualText reorders one unwrapped line, its direction taken from the text.
+func VisualText(s string) string { return visualText(s, dirAuto) }
+
+// VisualLines wraps text to width w in doc's current font and returns the
+// lines in visual order, each paragraph's direction taken from its text.
+func VisualLines(doc *gofpdf.Fpdf, w float64, text string) []VisualLine {
+	return visualLines(doc, w, text, dirAuto)
+}
+
+func visualLines(doc *gofpdf.Fpdf, w float64, text string, dir textDir) []VisualLine {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r", ""), "\n")
+	out := []VisualLine{}
 	for _, paragraph := range strings.Split(text, "\n") {
 		runes := []rune(paragraph)
 		p := newBidiParagraph(runes, dir)
 		for _, l := range wrapRunes(doc, runes, w) {
-			out = append(out, p.line(l[0], l[1]))
+			out = append(out, VisualLine{Text: p.line(l[0], l[1]), RTL: p.base == 1})
 		}
 	}
 	return out

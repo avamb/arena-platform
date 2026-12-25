@@ -2972,6 +2972,35 @@ components:
           type: integer
           description: Number of rows returned (post-filter).
 
+    AuthVerifyCheckResponse:
+      type: object
+      required: [password_required, expires_at]
+      properties:
+        password_required:
+          type: boolean
+          description: Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+          example: true
+        expires_at:
+          type: string
+          format: date-time
+          description: ISO 8601 / RFC 3339 time until which the token works
+          example: "2024-01-02T12:00:00Z"
+
+    AuthVerifyConfirmBody:
+      type: object
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+          description: One-time verification token received in the registration e-mail
+          example: "a3f8c2d1e0b9..."
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+          example: "NewSecr3tP@ss"
+
     AuthVerifyResponse:
       type: object
       required: [user_id, email, email_verified_at, message]
@@ -2994,7 +3023,7 @@ components:
         message:
           type: string
           description: Human-readable confirmation message
-          example: "Email address verified successfully."
+          example: "Email address verified and password saved. Please log in with your new password."
 
     # Organization schemas — feature #119
     MembershipItem:
@@ -38663,7 +38692,9 @@ paths:
       summary: Authenticate with email and password
       description: |
         Validates the supplied email and password, enforces a per-IP+email
-        sliding-window rate limit (5 attempts / 15 min), and on success returns
+        sliding-window rate limit (5 attempts / 15 min) and a limit of failed
+        attempts per client address (60 / 15 min, successful sign-ins are not
+        counted, IPv6 clients are grouped by /64), and on success returns
         a short-lived JWT access token (15 min) and a long-lived refresh token
         (30 days). Both tokens are in the response body; the refresh token must
         be stored securely by the client. No authentication header required.
@@ -38704,7 +38735,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
-          description: Rate limit exceeded — too many login attempts for this IP+email (`auth.rate_limited`, with `Retry-After` in seconds).
+          description: Rate limit exceeded — too many login attempts for this IP+email, or too many failed attempts from this client address (`auth.rate_limited`, with `Retry-After` in seconds).
           content:
             application/json:
               schema:
@@ -40006,12 +40037,13 @@ paths:
   /v1/auth/verify:
     get:
       operationId: getV1AuthVerify
-      summary: Verify email address via one-time token
+      summary: Check an email verification token
       description: |
-        Marks the user's email as verified when a valid, unexpired one-time
-        token is supplied in the ?token= query parameter. The token is
-        generated at registration time and emailed to the user. Each token
-        may only be used once.
+        Tells whether the one-time token of the registration e-mail can still
+        be used. It changes nothing, however often it is called: the address
+        is confirmed by `POST /v1/auth/verify`, together with a password the
+        person chooses. Requests are limited per client address (one limit
+        with the POST). No Authorization header required.
       tags: [v1, auth]
       parameters:
         - name: token
@@ -40022,11 +40054,11 @@ paths:
             type: string
       responses:
         "200":
-          description: Email verified successfully
+          description: The token can be used
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthVerifyResponse"
+                $ref: "#/components/schemas/AuthVerifyCheckResponse"
         "400":
           description: Token parameter missing or malformed
           content:
@@ -40034,7 +40066,69 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "404":
-          description: Token not found or already used
+          description: Token not found (`auth.token_not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Token already used (`auth.token_already_used`) or expired (`auth.token_expired`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: Too many requests from this client address (`auth.rate_limited`, with `retry_after_seconds` and `Retry-After` in seconds).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database pool not available
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    post:
+      operationId: postV1AuthVerify
+      summary: Confirm an email address and choose a password
+      description: |
+        Confirms the address of a registered account together with a new
+        password. In one transaction the password is replaced, the address is
+        marked as confirmed (an earlier confirmation keeps its time), the
+        token and every other unused verification or password-reset token of
+        the user are closed and all refresh tokens are revoked. Of two
+        parallel requests with one token one succeeds and the other answers
+        410. Requests are limited per client address (one limit with the
+        GET). No Authorization header required.
+      tags: [v1, auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthVerifyConfirmBody"
+      responses:
+        "200":
+          description: Address confirmed and password saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthVerifyResponse"
+        "400":
+          description: Missing or invalid request body / password validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Token not found (`auth.token_not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          description: Token already used (`auth.token_already_used`) or expired (`auth.token_expired`)
           content:
             application/json:
               schema:
@@ -41521,6 +41615,11 @@ paths:
         returns 409 `membership.duplicate`. Grants take effect on the
         next request — permission resolution unions JWT roles with
         active membership roles, so no re-authentication is required.
+        This route sends no letter, so a user whose e-mail address was
+        never confirmed is refused with 409 `membership.email_not_confirmed`
+        unless the user already holds an active membership in this
+        organization; invite such a person by e-mail
+        (`POST /v1/organizations/{org_id}/bot-invitations`).
         Requires JWT + the `membership.grant` permission.
       tags: [v1]
       security:
@@ -41582,7 +41681,8 @@ paths:
         "409":
           description: |
             User already holds that role in this organization
-            (`membership.duplicate`).
+            (`membership.duplicate`), or the user's e-mail address was never
+            confirmed (`membership.email_not_confirmed`).
           content:
             application/json:
               schema:
