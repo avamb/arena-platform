@@ -1536,6 +1536,12 @@ other = "Puertas ahora: <b>{{.Now}}</b>. La sesión empieza a las {{.Start}}.\n\
 ["bot.ses.doors_clear_btn"]
 other = "No indicar la apertura de puertas"
 
+["bot.ses.no_zone"]
+other = "No se pudo leer la zona horaria del recinto. Sin ella no se puede fijar una hora para esta fecha. No se ha cambiado nada. Pulsa «Actualizar»."
+
+["bot.ses.no_zone_btn"]
+other = "🔄 Actualizar"
+
 ["bot.ses.sale_times_saved"]
 other = "Guardado. A los compradores no se les envía nada."
 
@@ -2120,6 +2126,9 @@ other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pe
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>«{{.Name}}» no se puede eliminar.</b>\n\nTiene {{.Orders}} pedido(s) pagado(s) y {{.Tickets}} entrada(s) vendida(s), y los compradores tienen entradas válidas. El evento se queda en el archivo."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>«{{.Name}}» no se puede eliminar ahora.</b>\n\nNo hay entradas vendidas, pero alguien tiene plazas en el carrito o está pagando, o un pedido espera tu decisión. Revisa los pedidos e inténtalo más tarde."
+
 ["bot.evs.delete_word"]
 other = "ELIMINAR"
 
@@ -2279,6 +2288,33 @@ other = "hay más de un e-mail en la línea (un invitado por línea)"
 ["bot.inv.rcpt_too_many"]
 other = "Ese mensaje tiene {{.Sent}} invitados pero solo faltan {{.Left}}. Envía exactamente los que faltan o pulsa «Atrás» para cambiar la cantidad."
 
+["bot.inv.started"]
+other = "⚠ <b>El envío de estas invitaciones no ha terminado</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPulsa «Reintentar»: solo se emitirán las invitaciones que faltan y nadie recibirá una segunda entrada. No se pueden cambiar los invitados ni la categoría. Podrás empezar otras invitaciones cuando termine este envío o cuando pulses «Finalizar»."
+
+["bot.inv.started_other_org"]
+other = "⚠ <b>En otra organización hay un envío de invitaciones sin terminar</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\n\nPara continuar, abre esa organización y elige «Entradas gratuitas». Podrás empezar otras invitaciones cuando termine ese envío o cuando pulses «Finalizar»."
+
+["bot.inv.partial_unknown"]
+other = "Resultado desconocido, reinténtalo. El servidor no respondió, así que estos invitados quizá ya tengan entrada:\n{{.List}}"
+
+["bot.inv.not_saved"]
+other = "No se pudo guardar la operación, así que no se ha enviado nada. Pulsa «Reintentar»."
+
+["bot.inv.why_not_saved"]
+other = "no se pudo guardar la operación y la siguiente solicitud no se envió. Pulsa «Reintentar»."
+
+["bot.inv.finish_btn"]
+other = "✖ Finalizar"
+
+["bot.inv.finish_ask"]
+other = "⚠ <b>¿Finalizar sin enviar las invitaciones que faltan?</b>\n\nAlgunos invitados quizá ya tengan entrada. Mira antes «Invitaciones emitidas». Si finalizas y vuelves a invitar a las mismas personas, pueden recibir una segunda entrada."
+
+["bot.inv.finish_yes_btn"]
+other = "✖ Sí, finalizar"
+
+["bot.inv.finished"]
+other = "Envío finalizado. No se enviarán más invitaciones de esta operación. Las entradas ya emitidas siguen siendo válidas."
+
 ["bot.inv.confirm"]
 other = "🎟 <b>¿Enviar las invitaciones?</b>\n\n{{.Name}}\n{{.When}} · {{.Tier}}\nEntradas: {{.N}}\n\n{{.List}}\n\nSon entradas reales con código de barras: ocupan {{.N}} plazas de la categoría y cada invitado recibe un e-mail con su entrada. Puedes anular una más tarde."
 
@@ -2371,6 +2407,9 @@ other = "🪑 Elegir asientos"
 
 ["bot.inv.seated_failed"]
 other = "Ahora no he podido abrir el plano. Pulsa «Atrás» e inténtalo de nuevo en un minuto, o abre el centro de eventos web."
+
+["bot.inv.why_partner"]
+other = "las entradas de esta sesión las vende ahora un socio."
 
 ["bot.inv.why_cancelled"]
 other = "la fecha está cancelada."
@@ -3066,6 +3105,9 @@ other = "✔ Guardar el precio"
 
 ["bot.cat.price_saved"]
 other = "✔ Precio guardado: {{.Price}} para las compras nuevas."
+
+["bot.cat.price_stale"]
+other = "El calendario de precios de esta categoría cambió mientras mirabas, así que el precio nuevo no se guardó. Aquí tienes la categoría como está ahora."
 
 ["bot.cat.price_saved_window"]
 other = "✔ Precio guardado: {{.Price}} para las compras nuevas (se cambió el precio programado que está en vigor ahora)."
@@ -8340,6 +8382,9 @@ other = "No se pudo confirmar el cambio. Comprueba la marca actual antes de volv
 
 ["bot.hp.i.gs.controllers"]
 other = "Abre los pases del personal de la puerta para este evento."
+
+["bot.mn.invite_run_btn"]
+other = "⚠ Continuar el envío de invitaciones"
 
 ["bot.mn.ads_btn"]
 other = "📊 Publicidad y ventas"

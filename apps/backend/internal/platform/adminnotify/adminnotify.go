@@ -30,7 +30,7 @@ const (
 	// JobTypeEmail is the worker_jobs.job_type of one e-mail to a platform admin.
 	JobTypeEmail = "admin_notify.email"
 
-	jobAttempts = 5
+	jobAttempts = worker.LetterMaxAttempts
 
 	defaultButton = "Открыть"
 	defaultIcon   = "🆕"

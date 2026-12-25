@@ -182,7 +182,7 @@ func (h *shopEmail) handle(ctx context.Context, payload []byte) error {
 			slog.String("order_id", orderID.String()), slog.String("kind", p.Kind))
 		return fmt.Errorf("delivery: send shop e-mail for order %s: %w", orderID, err)
 	}
-	if err := h.markSent(ctx, orderID, sentKey(p.Kind, refundID)); err != nil {
+	if err := h.markSent(context.WithoutCancel(ctx), orderID, sentKey(p.Kind, refundID)); err != nil {
 		// The letter is out; failing here would retry (and mail) it again.
 		h.logger.Error("delivery: could not remember the shop e-mail", slog.String("order_id", orderID.String()),
 			slog.String("error", err.Error()))

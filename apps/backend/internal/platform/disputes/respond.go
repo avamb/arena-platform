@@ -257,7 +257,7 @@ func (s *Service) queueEmail(ctx context.Context, d Dispute, pkg *Package, overr
 	if actor.UserID != nil {
 		job.ActorID = actor.UserID.String()
 	}
-	if _, err := worker.EnqueueInTx(ctx, tx, JobSendEmail, job, 5); err != nil {
+	if _, err := worker.EnqueueInTx(ctx, tx, JobSendEmail, job, worker.LetterMaxAttempts); err != nil {
 		return Dispute{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE payment_disputes SET state = $2, submitted_at = now(), submitted_by = $3,

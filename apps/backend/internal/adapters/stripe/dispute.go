@@ -15,6 +15,7 @@ package stripe
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -128,8 +129,9 @@ func normalizeDisputeEvent(ev *payments.NormalizedEvent, kind payments.EventKind
 
 // KeyFingerprint implements payments.KeyFingerprinter.
 func (a *Adapter) KeyFingerprint() string {
-	sum := sha256.Sum256([]byte("arena-stripe-key:" + a.cfg.SecretKey))
-	return hex.EncodeToString(sum[:8])
+	mac := hmac.New(sha256.New, []byte(a.cfg.SecretKey))
+	_, _ = mac.Write([]byte("arena-stripe-key"))
+	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 // GetDispute implements payments.DisputeResponder.
