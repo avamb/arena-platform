@@ -512,6 +512,15 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		  AND `+countsAgainstBudgetSQL, pay.ID).Scan(&paymentTaken, &shopTaken); err != nil {
 		return nil, err
 	}
+	// A dispute at the buyer's bank (disputed.go): an open one refuses every
+	// refund, a lost one already returned its amount out of the whole charge.
+	hold, err := DisputeHoldOf(ctx, tx, pay.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ref := DisputeRefusal(hold, paymentTaken, batchTotal, pay.Amount); ref != nil {
+		return nil, ref
+	}
 	// Match Options: product refunds spend the charge but leave the ticket
 	// allocation available. The charge still caps the sum of all refunds.
 	ticketTaken := paymentTaken - shopTaken

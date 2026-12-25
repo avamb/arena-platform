@@ -3688,6 +3688,12 @@ other = "{{if .Ticket}}Ticket {{.Ticket}}{{else}}This ticket{{end}} has an entra
 ["bot.ref.err_scanned_nobody"]
 other = "{{if .Ticket}}Ticket {{.Ticket}}{{else}}This ticket{{end}} has an entrance scan. Arena cannot refund the money for it. We refunded no money. Arena has no e-mail address of the organization's owners. We told the platform operator.{{if .Next}} {{.Next}}{{end}}"
 
+["bot.ref.err_disputed"]
+other = "The buyer's bank has an open dispute about this payment. Until the dispute is closed, Arena cannot refund the money: the buyer would get it two times. If the dispute was decided in your favour by letter, write to support."
+
+["bot.ref.err_disputed_lost"]
+other = "The buyer's bank already returned all or part of the money of this payment. Arena cannot refund this amount: the buyer would get it two times. Arena sent no money now."
+
 ["bot.ref.still_sending"]
 other = "The refund of order #{{.Num}} is in progress. The answer comes here. You cannot change anything until then."
 

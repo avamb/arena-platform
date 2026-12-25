@@ -117,6 +117,7 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		r             Refund
 		pay           Payment
 		parked        bool
+		disputed      bool
 		scannedTicket uuid.UUID
 	)
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
@@ -133,24 +134,38 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		if err := LockPayment(ctx, tx, *piID); err != nil {
 			return err
 		}
-		var busy bool
+		// The claim runs once per provider call and must stay short: the rule
+		// itself is read only when the payment may have a dispute.
+		var busy, mayHaveDispute bool
+		var hold DisputeHold
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM refunds
 			WHERE  payment_intent_id = $1 AND id <> $2 AND state = 'provider_pending'
 			  AND  provider IS NOT NULL AND provider_refund_id IS NULL
-			  AND  provider_attempted_at > now() - $3::interval)`,
-			*piID, id, intervalText(CallStaleAfter)).Scan(&busy); err != nil {
+			  AND  provider_attempted_at > now() - $3::interval), `+mayHaveDisputeSQL,
+			*piID, id, intervalText(CallStaleAfter)).Scan(&busy, &mayHaveDispute); err != nil {
 			return err
 		}
 		if busy {
 			return ErrNotClaimable
 		}
 		var err error
+		if mayHaveDispute {
+			if hold, err = DisputeHoldOf(ctx, tx, *piID); err != nil {
+				return err
+			}
+		}
 		if pay, err = getPayment(ctx, tx, *piID); err != nil {
 			return err
 		}
 		if pay.OtherRefunded, pay.OtherUncertain, err = otherProviderRefunds(ctx, tx, *piID, id); err != nil {
 			return err
+		}
+		if d, derr := e.blockDisputedAtClaim(ctx, tx, id, pay, hold); derr != nil || d != nil {
+			if d != nil {
+				r, disputed = *d, true
+			}
+			return derr // the stop commits
 		}
 		if b, ticket, berr := e.blockScannedAtClaim(ctx, tx, id); berr != nil || b != nil {
 			if b != nil {
@@ -188,6 +203,14 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 	}
 	if err == nil && parked {
 		e.logReview(r)
+		return r, pay, ErrNotClaimable
+	}
+	if err == nil && disputed {
+		if r.State == StateManualReview {
+			e.logReview(r)
+		} else {
+			e.logger.Info("refunds: not sent, the payment has a dispute", "refund_id", r.ID.String())
+		}
 		return r, pay, ErrNotClaimable
 	}
 	return r, pay, err

@@ -35,3 +35,87 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     - refunds without a batch (the flat routes, the ticket-cancel route);
     - refunds made in the provider's dashboard.
 - **Every buyer download and view of tickets is logged in `ticket_access_events` (migration 0184, spec 51 R-13) — the access log a chargeback answer quotes.** `hfeed/ticket_access.go` writes a `pdf_download` row for `GET /v1/public/checkout/{token}/tickets/{id}/pdf` (not repeated for the same ticket, IP, source and automation flag within a minute) and one `tickets_view` row when the status answer lists a paid order's tickets (deduplicated per checkout + IP + flag for ten minutes in SQL, the widget polls). **`likely_automated` marks a request that looks like a machine** (`ticketAccessLooksAutomated`: prefetch/preview headers, empty UA, a scanner/script fragment in the UA, or no `Accept-Language`) — corporate mail security (Safe Links, Mimecast, Proofpoint) opens every link of a letter at delivery, so an unmarked "downloaded from the e-mail" row would be false evidence; anything that quotes this log to a payment provider must leave those rows out or label them. The IP is stored in the clear on purpose (owner decision R-10) and is only the buyer's real address when `TRUSTED_PROXY_COUNT` matches the proxy chain. Recording is best effort: the write runs on `context.WithoutCancel` with a 2 s timeout, a failure is logged and the PDF still goes out. The e-mail link carries the checkout token, which also opens the order's status answer — deliberate, the letter already carries every ticket as an attachment. The ticket e-mail links each ticket's PDF with `?src=email` (`delivery/download_links.go`, `HandlerOptions.APIBaseURL` from `cfg.APIPublicBaseURL()` in arena-worker; empty = no links), because Brevo sees neither the attachment being opened nor the reader's IP. A new `source`/`action` value needs the migration CHECK too (`TestTicketAccessValues_MatchMigration`). No purge job yet: retention counted from the event date is a follow-up.
+- **When finally lost disputes and refunds together cover the whole payment, the order's tickets are cancelled, without a refund (`disputes/tickets_after_loss.go`, `refunds/money_gone.go`, job `dispute.tickets_after_loss`).**
+  - FINALLY lost (`refunds.finalLossSQL`): outcome `lost`, state `accepted`, or
+    state `expired` once the provider's own status is `lost`. An inquiry is
+    never a loss. A deadline arena saw pass is not final: the bank has not
+    decided and the dispute may be reopened. The refund rule uses the same
+    definition and calls such a dispute open.
+  - "Whole" (`refunds.MoneyGone`): at least one final loss, and losses plus
+    refunds reach the payment, goods included (owner rule: 30 refunded and 70
+    lost of 100). The sum never exceeds the payment. Only a part: nothing is
+    cancelled, the organizer decides.
+  - Refunds count only in state `succeeded` (the provider's dashboard and money
+    returned outside arena included), in the payment's currency. One return may
+    be recorded twice (dashboard refund without a ticket plus an external
+    refund of a ticket), so they are not added up: `moneyGoneSQL` adds only
+    refunds with a provider id, and compares external ones and those closed
+    without an id with them (the larger counts). In doubt nothing is cancelled. Requested, pending, failed, reversed and
+    `manual_review` ones do not. A referral cashback counts once it succeeded.
+  - Provider disputes add up. Hand-entered rows are not added to them (they may
+    be the same chargeback): the larger sum counts. A dispute in another
+    currency counts as nothing here, though it still blocks refunds. The
+    bank's fee is not part of `amount_minor`.
+  - Either event may be the last one, so both queue the job. The loss:
+    `queueLossTx` in the transaction that writes the outcome (first and later
+    provider events, `Accept`, `SetOutcome`). The refund:
+    `refunds.QueueLossCheckTx` where its success is final (`markSettled`, the
+    dashboard insert, `Resolve`, an external refund, the legacy refund
+    webhook). New code that writes an outcome or a succeeded refund must do the
+    same: under `LockPayment`, or after the success is committed.
+  - `queueLossTx` leaves a journal mark (`arena.final_loss`). A dispute lost
+    before this rule has none, so a refund that settles later on its order
+    cancels nothing. An old loss still counts in the sum when a NEW loss of the
+    same payment is marked. A dispute arena first hears of when it is already
+    lost IS a transition and starts the check: the money is gone.
+  - Tickets not issued yet: `decideIssuanceTx` applies the same rule. A refund
+    the provider only accepted does not count (it may fail, a voided issuance is
+    final): the tickets are issued, and its success cancels them. When all is
+    back it issues nothing, releases the places and writes the
+    `v1.ticket.issuance_voided` row with reason `lost_dispute`.
+  - A loss corrected later (`lost`, then `won` or `withdrawn`, by the provider
+    or by staff) brings no ticket back: the places may be sold. The dispute's
+    card carries `tickets_stay_cancelled` or, when the issuance was given up,
+    `tickets_never_issued`, and `dispute.watch` sends the operator one message
+    per order (notice key `tickets_stay_cancelled`). Issue them again by hand.
+    Nothing is said while the payment is all back through another lost dispute
+    or refunds.
+  - The job locks the payment and reads everything again. A payment that did
+    not buy the order (`PaidByAnother`), an old checkout that does not say which
+    of its payments did, or no checkout (a shop order, a renewal): nothing is
+    cancelled.
+  - Tickets go through `CancelTicketInTx` with `refund_mode` `none`: no
+    `refunds` row. The order keeps its status, as after any cancellation with
+    `none`: `refunded` would claim a refund arena never made, and `cancelled`
+    would take a real sale out of billing and reports.
+  - A scanned ticket stays valid and goes on review hold with a reason that
+    names the dispute (`refunds.HoldUsedTicketsTx`), once per ticket: the
+    journal event `arena.used_ticket.<ticket>` keeps a repeated run from
+    bringing back a hold a person took off. An older hold keeps its reason. A ticket whose refund the provider
+    has already accepted is left to the refund engine. Goods of the same cart
+    are only named in the journal, no stock moves.
+  - One savepoint per ticket: a ticket that fails does not hold back the
+    others. The job repeats itself with growing pauses (12 times, up to an
+    hour), then fails for good and the watchdog reports it.
+  - Journal: event `note` with `tickets_after_loss`
+    (`cancelled`/`kept_partial_loss`/`kept_other_payment`/`no_ticket_order`),
+    audit `v1.dispute.tickets_after_loss`, order event `ticket_cancelled`.
+  - AllPay and hand-entered disputes never get `lost` from the provider. The
+    organizer accepts them, or a platform superadmin (with `X-Admin-Reason`)
+    records the bank's letter: `POST .../disputes/{dispute_id}/outcome`
+    `{outcome: won|withdrawn|lost, note}`. A dispute of the provider's API is
+    refused there (409 `dispute.wrong_channel`), except an overdue one.
+  - Overdue API disputes (`overdue.go`: deadline passed, no decision): the
+    closing event may be lost, and the dispute then blocks every refund.
+    `dispute.watch` asks the provider again (each dispute every 6 h, after two
+    weeks once a day; 5 per pass; notice key `provider_reread` holds the time)
+    and applies news through `RecordProviderEvent`. An unchanged answer is
+    ignored, or an expired dispute would reopen and expire again. The outcome
+    route asks the provider first and accepts a superadmin's decision when the
+    dispute is unknown there or this key may not read it, or when an earlier
+    question (`provider_silent`, at least 30 minutes old, written by the watch
+    and by the route, deleted by any answer) had no answer either; the first
+    silence is 503 `dispute.provider_unavailable`. A guessed deadline
+    (`due_by_source` `default`) counts as passed only 30 days later
+    (`guessedDueMargin`), for these two alone: it never expires a dispute.
+  - Tests: `httpserver.TestLostDispute_*`.

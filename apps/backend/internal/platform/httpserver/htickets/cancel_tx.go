@@ -456,6 +456,9 @@ func recordCancelRefundTx(ctx context.Context, tx pgx.Tx, txq *gen.Queries, t ge
 			switch {
 			case iErr == nil:
 				refundID = &row.ID
+				if err := refunds.QueueCheckoutLossCheckTx(ctx, tx, t.CheckoutSessionID); err != nil {
+					return gen.TicketRow{}, fmt.Errorf("lost dispute check: %w", err)
+				}
 			case errors.Is(iErr, pgx.ErrNoRows):
 				// Already booked for this ticket — the cancellation
 				// itself cannot run twice, so this is a leftover row.
