@@ -407,11 +407,12 @@ func TestAllPayPaidClosed_RefundWaitsForADispute(t *testing.T) {
 // has begun still sells.
 func TestAllPayPaidClosed_DateCancelledOrOver(t *testing.T) {
 	dates := map[string]string{
-		"cancelled":     `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
-		"date_deleted":  `UPDATE sessions SET deleted_at = now() WHERE id = $1`,
-		"event_deleted": `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
-		"over":          `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
-		"begun":         `UPDATE sessions SET start_at = now() - interval '1 hour', end_at = now() + interval '1 hour' WHERE id = $1`,
+		"cancelled":       `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
+		"event_cancelled": `UPDATE events SET status = 'cancelled' WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date_deleted":    `UPDATE sessions SET deleted_at = now() WHERE id = $1`,
+		"event_deleted":   `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"over":            `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
+		"begun":           `UPDATE sessions SET start_at = now() - interval '1 hour', end_at = now() + interval '1 hour' WHERE id = $1`,
 	}
 	orders := map[string]func(*testing.T) *closedOrder{
 		"general_admission": func(t *testing.T) *closedOrder { return newClosedOrder(t, false) },
