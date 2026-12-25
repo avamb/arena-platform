@@ -792,7 +792,7 @@ func TestScan_TicketWithoutCategoryPassesAPassOfOneCategory_LiveDB(t *testing.T)
 	f := newCopyFix(t, pool)
 	tier2 := f.addTier(t, f.session, "Balcony")
 	_, plain := f.ticket(t, f.session, nil, "")
-	_, balcony := f.ticket(t, f.session, &tier2, "")
+	balconyID, balcony := f.ticket(t, f.session, &tier2, "")
 	_, d := f.passDev(t, "Parterre only", f.session, []uuid.UUID{f.tier}, now)
 	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{
 		{ScanID: uuid.New(), Kind: scannerapp.ScanEntry, SessionIDs: []uuid.UUID{f.session}, Code: plain, ScannedAt: testNow(), ClockSynced: true},
@@ -806,6 +806,24 @@ func TestScan_TicketWithoutCategoryPassesAPassOfOneCategory_LiveDB(t *testing.T)
 	}
 	if res[1].Verdict != scannerapp.VerdictRefused || res[1].Reason != scannerapp.ScanReasonWrongGate {
 		t.Fatalf("ticket of another category: %+v", res[1])
+	}
+	q := gen.New(pool)
+	history, err := q.ListTicketScans(ctx, f.org, []uuid.UUID{balconyID}, 1)
+	if err != nil || len(history) != 1 || history[0].Result != "denied" || history[0].Source != "arena_scanner" {
+		t.Errorf("ticket history: %+v, %v", history, err)
+	}
+	other, err := q.ListTicketScans(ctx, uuid.New(), []uuid.UUID{balconyID}, 1)
+	if err != nil || len(other) != 0 {
+		t.Fatalf("unexpected result outside organization: %v", err)
+	}
+	page, err := q.ListSessionTicketsForEntry(ctx, f.session, f.org, nil, 10, 0)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("session page: %d tickets, %v", len(page), err)
+	}
+	for _, ticket := range page {
+		if ticket.LastResult == nil || ticket.LastSource == nil || *ticket.LastSource != "arena_scanner" {
+			t.Error("session page is missing the latest scan")
+		}
 	}
 }
 
