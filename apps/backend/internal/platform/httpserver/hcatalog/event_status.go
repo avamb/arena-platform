@@ -58,6 +58,13 @@ func (h *Handler) applyEventStatus(w http.ResponseWriter, r *http.Request, curre
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Publishing writes the sessions too, so it locks them before the event
+	// row: the order of the event delete and of every hold.
+	if to == "published" {
+		if err := h.eventQueries.WithTx(tx).LockEventSessions(ctx, current.ID); err != nil {
+			return fail(err, "event.update_status_failed", "failed to update event status")
+		}
+	}
 	updated, err := h.eventQueries.WithTx(tx).UpdateEventStatus(ctx, current.ID, orgID, to)
 	if err != nil {
 		return fail(err, "event.update_status_failed", "failed to update event status")
