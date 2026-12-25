@@ -39,11 +39,6 @@ const (
 	redeliverBatch = 100
 )
 
-// noAnswerRe matches the failure of a job, recorded by the worker before
-// 2026-12-25, whose message was handed over and got no 4xx or 5xx answer: the
-// buyer may have that letter. Such a failure is permanent since then.
-const noAnswerRe = `smtp: final DATA response: (?![45][0-9]{2}( |$))`
-
 // redeliverKey counts, in the payload of a job this sweep queued, which
 // requeue of the letter it is. The delivery handler ignores it.
 const redeliverKey = "redelivery"
@@ -62,7 +57,10 @@ const redeliverKey = "redelivery"
 //
 // $1 job type, $2 oldest queued_at, $3 newest queued_at and newest job, $4
 // requeues allowed, $5 limit, $6 the prefix of a failure no retry can cure, $7
-// the payload key of the requeue number, $8 noAnswerRe.
+// the payload key of the requeue number, $8 worker.LetterMaxAttempts: a
+// job with fewer attempts was queued by the older worker, which repeated a
+// letter that got no answer and kept only the last error, so its buyer may
+// have the letter.
 const lostLettersSQL = `
 WITH cand AS MATERIALIZED (
 	SELECT dj.ticket_id, dj.queued_at, dj.recipient_email, t.order_id,
@@ -85,7 +83,7 @@ WITH cand AS MATERIALIZED (
 	JOIN   tickets t ON t.order_id = c.order_id
 	JOIN   delivery_jobs dj ON dj.ticket_id = t.id AND dj.recipient_email = c.recipient_email
 ), jobs AS MATERIALIZED (
-	SELECT payload->>'ticket_id' AS ticket_id, payload, status, last_error, created_at, scheduled_at
+	SELECT payload->>'ticket_id' AS ticket_id, payload, status, last_error, max_attempts, created_at, scheduled_at
 	FROM   worker_jobs
 	WHERE  job_type = $1 AND payload->>'ticket_id' IN (SELECT ticket_id::text FROM grp)
 ), state AS (
@@ -95,7 +93,7 @@ WITH cand AS MATERIALIZED (
 	       (array_agg(j.status ORDER BY j.created_at DESC, j.scheduled_at DESC)
 	            FILTER (WHERE j.created_at >= l.asked_at))[1] AS last_status,
 	       bool_or(j.created_at >= l.asked_at
-	               AND (starts_with(j.last_error, $6) OR j.last_error ~ $8)) AS keep_off,
+	               AND (starts_with(j.last_error, $6) OR j.max_attempts < $8)) AS keep_off,
 	       max(j.created_at) FILTER (WHERE j.created_at >= l.asked_at) AS last_at
 	FROM   letters l
 	JOIN   grp g ON g.letter = l.letter
@@ -143,7 +141,7 @@ func RedeliverLost(ctx context.Context, pool *pgxpool.Pool, now time.Time) (int,
 			return err
 		}
 		rows, err := tx.Query(ctx, lostLettersSQL, JobType, now.Add(-redeliverUntil), now.Add(-redeliverAfter),
-			redeliverMax, redeliverBatch, worker.PermanentPrefix, redeliverKey, noAnswerRe)
+			redeliverMax, redeliverBatch, worker.PermanentPrefix, redeliverKey, worker.LetterMaxAttempts)
 		if err != nil {
 			return err
 		}

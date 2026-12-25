@@ -145,18 +145,22 @@ func NewScannedAlertHandler(opts ScannedAlertOptions) worker.HandlerFunc {
 			}
 		}
 		noticeID, _ := uuid.Parse(p.NoticeID)
-		sent := func(addr string) bool {
+		sent := func(addr string) (done bool, err error) {
 			if noticeID == uuid.Nil {
-				return false
+				return false, nil
 			}
-			var done bool
-			_ = opts.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refund_scan_notice_sends WHERE notice_id = $1 AND email = $2)`,
+			err = opts.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM refund_scan_notice_sends WHERE notice_id = $1 AND email = $2)`,
 				noticeID, addr).Scan(&done)
-			return done
+			return done, err
 		}
 		var errs []error
 		for _, o := range owners {
-			if sent(o.email) {
+			done, derr := sent(o.email)
+			if derr != nil {
+				errs = append(errs, derr)
+				continue
+			}
+			if done {
 				continue // a retry: this address already has the notice
 			}
 			data.RecipientEmail = o.email
@@ -178,7 +182,8 @@ func NewScannedAlertHandler(opts ScannedAlertOptions) worker.HandlerFunc {
 				// this one again, so it is marked too.
 			}
 			if noticeID != uuid.Nil {
-				if _, merr := opts.DB.Exec(ctx, `INSERT INTO refund_scan_notice_sends (notice_id, email) VALUES ($1, $2)
+				// Also when the worker is stopping: the letter is out.
+				if _, merr := opts.DB.Exec(context.WithoutCancel(ctx), `INSERT INTO refund_scan_notice_sends (notice_id, email) VALUES ($1, $2)
 					ON CONFLICT DO NOTHING`, noticeID, o.email); merr != nil {
 					logger.Warn("delivery: refund-blocked alert sent but not marked", slog.String("org_id", orgID.String()))
 				}

@@ -140,33 +140,15 @@ func TestRedeliver_RowWithoutAJobIsLeftAlone(t *testing.T) {
 	r.wantQueued(0, "only a job from before the row was asked for again")
 }
 
-// TestRedeliver_FailuresAfterTheHandOver: jobs of the older worker carry no
-// "permanent" mark, so the text decides whether the buyer may have the letter.
-func TestRedeliver_FailuresAfterTheHandOver(t *testing.T) {
-	const final = "delivery: send email to b@example.test: smtp: final DATA response: "
-	for text, want := range map[string]int{
-		final + "EOF": 0,
-		final + "read tcp 127.0.0.1:1->127.0.0.1:2: i/o timeout": 0,
-		final + `short response: "??"`:                           0,
-		final + "354 go on":                                      0,
-		final + "451 4.3.0 try again later":                      1,
-		final + "554 5.6.0 message rejected":                     1,
-		final + "421":                                            1,
-		"smtp: dial: connection refused":                         1,
-	} {
-		t.Run(text, func(t *testing.T) {
-			r := lostRig(t)
-			r.exec(`UPDATE worker_jobs SET last_error = $2 WHERE payload->>'ticket_id' = ANY($1)`, r.tickets, text)
-			r.wantQueued(want, text)
-		})
-	}
-	t.Run("one job of the order got no answer", func(t *testing.T) {
-		r := lostRig(t)
-		r.exec(`UPDATE worker_jobs SET last_error = $2, created_at = created_at + interval '1 second'
-			WHERE payload->>'ticket_id' = $1`, r.tickets[0], final+"EOF")
-		r.exec(`UPDATE worker_jobs SET created_at = created_at + interval '5 seconds' WHERE payload->>'ticket_id' = $1`, r.tickets[1])
-		r.wantQueued(0, "an earlier job may have delivered it")
-	})
+// TestRedeliver_JobsOfTheOlderWorkerAreLeftAlone: that worker repeated a letter
+// that got no answer and kept only the last error, so whatever the error says
+// the buyer may have the letter. One such job of the order is enough.
+func TestRedeliver_JobsOfTheOlderWorkerAreLeftAlone(t *testing.T) {
+	r := lostRig(t)
+	r.exec(`UPDATE worker_jobs SET max_attempts = 5, attempts = 5 WHERE payload->>'ticket_id' = $1`, r.tickets[0])
+	r.wantQueued(0, "one job of the order is of the older worker")
+	r.exec(`UPDATE worker_jobs SET max_attempts = 12, attempts = 12 WHERE payload->>'ticket_id' = $1`, r.tickets[0])
+	r.wantQueued(1, "every job is of this worker")
 }
 
 // TestRedeliver_Exclusions: each case alone keeps the sweep's hands off.
