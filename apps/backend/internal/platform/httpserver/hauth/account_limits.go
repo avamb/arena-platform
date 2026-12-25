@@ -53,13 +53,15 @@ func newAccountLimiters() accountLimiters {
 	}
 }
 
-// allowAccountRequest records the request in the address limiter and, when
-// email is not empty, in the e-mail limiter. Both are counted even when one
-// refuses. It answers 429 and returns false when either limit is exceeded.
+// allowAccountRequest records the request in the address limiter and, when that
+// one allows it and email is not empty, in the e-mail limiter. It answers 429
+// and returns false when either limit is exceeded.
 func (h *Handler) allowAccountRequest(w http.ResponseWriter, r *http.Request, byIP, byEmail ratelimit.Limiter, email string) bool {
-	ipAllowed := byIP == nil || byIP.Allow("ip:"+httputil.TrustedClientIP(r, h.trustedProxyCount))
-	emailAllowed := email == "" || byEmail == nil || byEmail.Allow("email:"+email)
-	if ipAllowed && emailAllowed {
+	allowed := byIP == nil || byIP.Allow("ip:"+httputil.TrustedClientIP(r, h.trustedProxyCount))
+	if allowed && email != "" && byEmail != nil {
+		allowed = byEmail.Allow("email:" + email)
+	}
+	if allowed {
 		return true
 	}
 	logging.FromContext(r.Context()).Warn("auth: account route rate limit exceeded", "path", r.URL.Path)

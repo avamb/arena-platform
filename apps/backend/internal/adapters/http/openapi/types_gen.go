@@ -2106,6 +2106,24 @@ type AuthTelegramMiniappResponse struct {
 	UserId openapi_types.UUID `json:"user_id"`
 }
 
+// AuthVerifyCheckResponse defines model for AuthVerifyCheckResponse.
+type AuthVerifyCheckResponse struct {
+	// ExpiresAt ISO 8601 / RFC 3339 time until which the token works
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// PasswordRequired Always true. The address is confirmed by POST /v1/auth/verify together with a new password.
+	PasswordRequired bool `json:"password_required"`
+}
+
+// AuthVerifyConfirmBody defines model for AuthVerifyConfirmBody.
+type AuthVerifyConfirmBody struct {
+	// NewPassword Password the person chooses for the account (bcrypt-hashed server-side; 8–72 chars). It replaces the password typed at registration.
+	NewPassword string `json:"new_password"`
+
+	// Token One-time verification token received in the registration e-mail
+	Token string `json:"token"`
+}
+
 // AuthVerifyResponse defines model for AuthVerifyResponse.
 type AuthVerifyResponse struct {
 	// Email Verified email address
@@ -32977,6 +32995,9 @@ type PostV1AuthStepUpJSONRequestBody = AuthStepUpRequest
 
 // PostV1AuthTelegramMiniappJSONRequestBody defines body for PostV1AuthTelegramMiniapp for application/json ContentType.
 type PostV1AuthTelegramMiniappJSONRequestBody = AuthTelegramMiniappRequest
+
+// PostV1AuthVerifyJSONRequestBody defines body for PostV1AuthVerify for application/json ContentType.
+type PostV1AuthVerifyJSONRequestBody = AuthVerifyConfirmBody
 
 // PostV1AuthWebLinkJSONRequestBody defines body for PostV1AuthWebLink for application/json ContentType.
 type PostV1AuthWebLinkJSONRequestBody = AuthWebLinkRequest
