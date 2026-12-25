@@ -40,6 +40,10 @@ func (c chargeModules) CurrentTokenModule(context.Context, uuid.UUID) (TokenModu
 	return c.m, nil
 }
 
+func (c chargeModules) IssuedLinkModule(context.Context, uuid.UUID) (TokenModule, error) {
+	return c.m, nil
+}
+
 // chargeApplier moves the payment intent like the webhook's state machine
 // for the cases these tests drive (a terminal intent ignores the event, a
 // paid event of a failed intent parks it as paid after failure, one row per

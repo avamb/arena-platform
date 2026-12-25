@@ -454,7 +454,7 @@ func (h *Handler) HandleCreatePaymentIntent(w http.ResponseWriter, r *http.Reque
 		provider = strings.ToLower(channelProvider)
 	}
 	if h.orgQueries != nil {
-		if _, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider); cfgErr != nil {
+		if _, cfgErr := ResolveSaleProviderConfig(ctx, h.orgQueries, orgID, provider); cfgErr != nil {
 			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 				cfgErr.Code, cfgErr.Message, r, cfgErr.Details,
 			))

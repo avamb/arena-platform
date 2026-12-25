@@ -1100,7 +1100,7 @@ func (h *Handler) HandleCompleteCheckout(w http.ResponseWriter, r *http.Request)
 				))
 				return
 			}
-			if _, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, preCS.OrgID, channelProvider); cfgErr != nil {
+			if _, cfgErr := ResolveSaleProviderConfig(ctx, h.orgQueries, preCS.OrgID, channelProvider); cfgErr != nil {
 				httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 					cfgErr.Code, cfgErr.Message, r, cfgErr.Details,
 				))
