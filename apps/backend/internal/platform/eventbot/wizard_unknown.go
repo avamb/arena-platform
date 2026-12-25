@@ -201,7 +201,11 @@ func (w *Wizard) settle(ctx context.Context, io SaveIO, ws WizSession, d *Draft,
 			res, err := io.ImportEventBundle(ctx, ws.JWT, ws.OrgID, req)
 			switch {
 			case err == nil:
-				w.recordAnswer(ws, d, p.Ref, res)
+				// Time has passed since the save checked the event: a change
+				// somebody else made is not taken for this write (takeStamp).
+				d.recordSent(p.Ref, res.EventID, res.SessionID, res.CompatIDs.ActionID)
+				w.keepWarnings(ws.Locale, d, res)
+				w.takeStamp(ctx, io, ws, d)
 				out.Found = true
 			case refusedByServer(err):
 				d.Saved.Pending = nil

@@ -654,7 +654,7 @@ other = "A part of “{{.Name}}” can be on the site, but I cannot read it now.
 other = "This event was deleted on the site. The draft is a new event again."
 
 ["bot.wz.created_all_cancelled"]
-other = "The event “{{.Name}}” is created, but all its dates are cancelled on the site. Add a new date or open the event."
+other = "The event “{{.Name}}” is created, but all its dates are canceled on the site. Add a new date or open the event."
 
 ["bot.wz.open_event_btn"]
 other = "Open the event"

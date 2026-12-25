@@ -135,7 +135,9 @@ func (w *keepWorld) step(upd string, expect string) string {
 func (w *keepWorld) press(data, expect string) string {
 	w.t.Helper()
 	if !w.tg.waitButton(w.user, data, 3*time.Second) {
-		w.t.Fatalf("no live button %s", data)
+		w.tg.mu.Lock()
+		defer w.tg.mu.Unlock()
+		w.t.Fatalf("no live button %s, the last message:\n%s", data, w.tg.sent[len(w.tg.sent)-1])
 	}
 	return w.step(e2eCallbackAs(w.user, data), expect)
 }
