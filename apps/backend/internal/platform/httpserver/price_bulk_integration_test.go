@@ -154,3 +154,69 @@ func TestPriceScheduleBulk_FailedSessionListsNothingApplied(t *testing.T) {
 	}
 	b.want("failed session", 1, 2500, 2)
 }
+
+// A grid over a chain that rises by tickets sold ends the chain with the
+// grid's own prices, in every order of the rows and also when only one step
+// changed; a step the grid does not name stops rising.
+func TestPriceScheduleBulk_SmartChainEndsWithGridPrices(t *testing.T) {
+	const first, second, third = 2500, 3000, 3500
+	row := func(name string, price int64) string {
+		return fmt.Sprintf(`{"tier_name":%q,"price_amount":%d}`, name, price)
+	}
+	for _, c := range []struct {
+		name string
+		rows string
+		want [3]int64
+	}{
+		{"both changed", row("Standing", 2600) + "," + row("Step 2", 3100), [3]int64{2600, 3100, 3100}},
+		{"both changed, rows reversed", row("Step 2", 3100) + "," + row("Standing", 2600), [3]int64{2600, 3100, 3100}},
+		{"only the first changed", row("Standing", 2600) + "," + row("Step 2", second), [3]int64{2600, second, second}},
+		{"only the second changed", row("Step 2", 3100) + "," + row("Standing", first), [3]int64{first, 3100, 3100}},
+		{"a gap in the chain", row("Step 3", 3600) + "," + row("Standing", 2600), [3]int64{2600, 2600, 3600}},
+	} {
+		// Several rounds: the defect showed only in some of them.
+		for round := range 4 {
+			t.Run(fmt.Sprintf("%s/%d", c.name, round), func(t *testing.T) {
+				b := newBulkPriceFixture(t)
+				s := b.sessions[0]
+				b.exec(`DELETE FROM ticket_tier_prices WHERE tier_id = $1`, b.tiers[0])
+				chain := []uuid.UUID{b.tiers[0], uuid.New(), uuid.New()}
+				names := []string{"Standing", "Step 2", "Step 3"}
+				for i, price := range []int64{second, third} {
+					b.exec(`INSERT INTO ticket_tiers (id, session_id, name, pricing_mode, price_amount, currency, sort_order, unit_seq, is_open)
+					        VALUES ($1, $2, $3, 'fixed', $4, 'EUR', $5, $6, false)`, chain[i+1], s, names[i+1], price, i+1, i+2)
+					b.exec(`INSERT INTO ticket_tier_chain (tier_id, next_tier_id) VALUES ($1, $2)`, chain[i], chain[i+1])
+				}
+				b.exec(`INSERT INTO smart_price_rules (org_id, session_id, tier_id, kind, params, base_price, step_tier_ids)
+				        VALUES ($1, $2, $3, 'by_sales', '{}', $4, $5)`, b.orgID, s, chain[0], int64(first), chain[1:])
+
+				st, body, res := b.post(c.rows)
+				if st != http.StatusOK || len(res) != 2 || res[0].Error != nil {
+					t.Fatalf("bulk: %d %v", st, body)
+				}
+				ctx := context.Background()
+				var got [3]int64
+				for i, id := range chain {
+					if err := b.pool.QueryRow(ctx, `SELECT price_amount FROM ticket_tiers WHERE id = $1`, id).Scan(&got[i]); err != nil {
+						t.Fatal(err)
+					}
+					var audits, right int
+					if err := b.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE (metadata->>'price_amount_to')::bigint = $2)
+					        FROM audit_events WHERE action = 'v1.tier.price.bulk' AND resource_id = $1`, id.String(), got[i]).Scan(&audits, &right); err != nil {
+						t.Fatal(err)
+					}
+					if audits != right {
+						t.Errorf("%s: the audit row does not carry the stored price %d", names[i], got[i])
+					}
+				}
+				if got != c.want {
+					t.Errorf("prices = %v, want %v", got, c.want)
+				}
+				var active int
+				if err := b.pool.QueryRow(ctx, `SELECT count(*) FROM smart_price_rules WHERE session_id = $1 AND status = 'active'`, s).Scan(&active); err != nil || active != 0 {
+					t.Errorf("active smart prices = %d (%v), want 0", active, err)
+				}
+			})
+		}
+	}
+}
