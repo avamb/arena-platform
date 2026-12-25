@@ -2301,6 +2301,9 @@ other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid
 ["bot.evs.delete_blocked_arch"]
 other = "🚫 <b>You cannot delete «{{.Name}}».</b>\n\nIt has {{.Orders}} paid order(s) and {{.Tickets}} ticket(s) sold, and the buyers hold valid tickets. The event stays in the archive."
 
+["bot.evs.delete_blocked_open"]
+other = "🚫 <b>You cannot delete «{{.Name}}» now.</b>\n\nNo tickets are sold, but a buyer holds places or pays now, or an order waits for your decision. Look at the orders and try again later."
+
 ["bot.evs.delete_word"]
 other = "DELETE"
 
