@@ -305,6 +305,35 @@ func TicketScannedTx(ctx context.Context, tx pgx.Tx, ticketID uuid.UUID) (bool, 
 	return scanned, err
 }
 
+// usedTicketHoldPrefix starts the review-hold text of a ticket that was used
+// at the gate although its money went back.
+const usedTicketHoldPrefix = "the whole ticket money was returned"
+
+// UsedTicketHoldReason is the review-hold text of a used ticket; how says what
+// returned the money.
+func UsedTicketHoldReason(how string) string {
+	return usedTicketHoldPrefix + " (" + how + "), but this ticket was already used at the gate: it was not cancelled and keeps its place"
+}
+
+// HoldUsedTicketsTx puts the review hold on those of the tickets that are
+// active and were used at the gate, and returns them. The hold flags the
+// ticket for a person and never blocks the entrance. A ticket that is on hold
+// already keeps its older reason. The caller locked the ticket rows before:
+// this later statement then sees every scan that came first.
+func HoldUsedTicketsTx(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, reason string) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT t.id FROM tickets t WHERE t.id = ANY($1::uuid[]) AND t.status = 'active' AND `+ticketScannedSQL+` ORDER BY t.id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	used, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil || len(used) == 0 {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE tickets SET review_hold = true, review_hold_reason = $2, updated_at = now()
+		WHERE id = ANY($1::uuid[]) AND NOT review_hold`, used, reason)
+	return used, err
+}
+
 // TicketScannedIgnoringExceptions is TicketScannedTx on its own transaction.
 func (e *Engine) TicketScannedIgnoringExceptions(ctx context.Context, ticketID uuid.UUID) (bool, error) {
 	var scanned bool

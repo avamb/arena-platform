@@ -86,8 +86,12 @@ func decideIssuanceTx(ctx context.Context, tx pgx.Tx, checkoutID uuid.UUID, paym
 			if err != nil {
 				return d, fmt.Errorf("read lost disputes: %w", err)
 			}
-			gone.Refunded = returned.Total // accepted ones count here
-			if gone.Whole() {
+			// Only money that is really back: a refund still on its way may
+			// fail, and a voided issuance is never undone. If it succeeds, its
+			// settle cancels the tickets (refunds.QueueLossCheckTx). Money
+			// returned outside arena names the order, not one of several
+			// payments, so then the losses alone must cover each of them.
+			if gone.Whole() && (len(payments) == 1 || gone.Lost >= gone.Paid) {
 				returned.AllReturned, lostDispute = true, true
 			}
 		}

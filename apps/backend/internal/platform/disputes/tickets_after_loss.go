@@ -127,7 +127,7 @@ type LossResult struct {
 	Decision string
 	// Cancelled are the tickets this run cancelled.
 	Cancelled []uuid.UUID
-	// Scanned tickets were used at the gate and stay as they are.
+	// Scanned tickets were used at the gate: they stay valid, on review hold.
 	Scanned []uuid.UUID
 	// LeftToRefund tickets are being cancelled by a refund the provider has
 	// already accepted.
@@ -279,6 +279,9 @@ func (s *Service) cancelOrderTicketsTx(ctx context.Context, tx pgx.Tx, d Dispute
 			return nil, err
 		}
 		if scanned {
+			if err := s.holdUsedTicketTx(ctx, tx, d, t.ID); err != nil {
+				return nil, err
+			}
 			res.Scanned = append(res.Scanned, t.ID)
 			continue
 		}
@@ -297,6 +300,30 @@ func (s *Service) cancelOrderTicketsTx(ctx context.Context, tx pgx.Tx, d Dispute
 		}
 	}
 	return failed, nil
+}
+
+// holdUsedTicketTx puts a ticket that was used at the gate on review hold, as a
+// refund of the whole payment does. Once per ticket: the journal remembers it,
+// so a repeated run never brings back a hold that a person took off.
+func (s *Service) holdUsedTicketTx(ctx context.Context, tx pgx.Tx, d Dispute, ticketID uuid.UUID) error {
+	mark := "arena.used_ticket." + ticketID.String()
+	var before bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_dispute_events e JOIN payment_disputes o ON o.id = e.dispute_id
+		WHERE o.org_id = $1 AND e.provider_event_id = $2 AND (o.id = $3 OR o.payment_intent_id = $4 OR o.order_id = $5))`,
+		d.OrgID, mark, d.ID, d.PaymentIntentID, d.OrderID).Scan(&before); err != nil || before {
+		return err
+	}
+	if _, err := refunds.HoldUsedTicketsTx(ctx, tx, []uuid.UUID{ticketID},
+		refunds.UsedTicketHoldReason("by the bank, lost dispute "+d.ID.String())); err != nil {
+		return err
+	}
+	if _, err := insertEvent(ctx, tx, d, "note", mark, "", Actor{Label: "system"},
+		map[string]any{"used_ticket_kept": ticketID.String()}); err != nil {
+		return err
+	}
+	s.logger.Error("disputes: THE MONEY OF A USED TICKET WAS RETURNED; it was not cancelled and waits for review",
+		slog.String("event", "refund_of_used_ticket"), slog.String("dispute_id", d.ID.String()), slog.String("ticket_id", ticketID.String()))
+	return nil
 }
 
 // cancelLostTicketTx cancels one ticket and writes the order's event in a

@@ -34,8 +34,9 @@ type MoneyGone struct {
 	// sums counts. Another currency than the payment's counts as nothing.
 	Lost int64
 	// Refunded: the refunds whose money went back (state succeeded), made in
-	// the provider's dashboard and outside arena included. A referral cashback
-	// is a reward, not a refund of the order.
+	// the provider's dashboard and outside arena included. Records that may be
+	// the same money are not added up (moneyGoneSQL). A referral cashback is a
+	// reward, not a refund of the order.
 	Refunded int64
 	// Paid is the amount of the payment, goods included.
 	Paid int64
@@ -47,29 +48,55 @@ func (m MoneyGone) Total() int64 { return min(m.Lost+m.Refunded, m.Paid) }
 
 // Whole reports that nothing of the payment is left and a final loss is a part
 // of that.
-func (m MoneyGone) Whole() bool { return m.Lost > 0 && m.Paid > 0 && m.Total() >= m.Paid }
+func (m MoneyGone) Whole() bool { return m.Lost > 0 && m.AllBack() }
+
+// AllBack reports that nothing of the payment is left, whatever returned it.
+func (m MoneyGone) AllBack() bool { return m.Paid > 0 && m.Total() >= m.Paid }
 
 // FinalLossSQL is finalLossSQL for the disputes package.
 const FinalLossSQL = finalLossSQL
 
-// moneyGoneSQL answers (lost, refunded, paid) for the payment $1. The refunds
-// of one ticket count up to its price: the same return may be recorded twice,
-// by the seller and by the provider.
+// moneyGoneSQL answers (lost, refunded, paid) for the payment $1. The same
+// return may be recorded twice: by the provider and by the seller, who often
+// returns the money in the provider's dashboard and then tells arena. In doubt
+// the smaller sum counts, because a cancelled ticket is not given back.
+//
+//   - proven (p): the provider named the refund; each one is money of its own.
+//   - noid (n): a refund closed without the provider's id, and outside (x):
+//     one recorded as made outside arena. Either may be the same money as
+//     another row.
+//
+// Per ticket or goods order the largest of the three counts (x up to the
+// ticket's price). What n and x add there is compared with the proven refunds
+// that name nothing (made in the dashboard), not added to them; n and x that
+// name nothing are compared with everything.
 var moneyGoneSQL = `SELECT
 	(SELECT GREATEST(
 	   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel <> 'manual' AND d.same_currency AND ` + finalLossSQL + `), 0),
 	   COALESCE(SUM(d.amount_minor) FILTER (WHERE d.channel = 'manual' AND d.same_currency AND ` + finalLossSQL + `), 0))::bigint
 	   FROM (` + disputesOfPaymentSQL("$1") + `) d),
-	(SELECT COALESCE(SUM(LEAST(g.amount, COALESCE(g.price, g.amount))), 0)::bigint FROM (
-	   SELECT SUM(b.amount) AS amount, CASE WHEN b.ticket IS NOT NULL THEN
+	(SELECT GREATEST(
+	   COALESCE(SUM(k.p) FILTER (WHERE k.named), 0) + GREATEST(
+	     COALESCE(SUM(k.p) FILTER (WHERE NOT k.named), 0),
+	     COALESCE(SUM(GREATEST(k.p, k.n, LEAST(k.x, COALESCE(k.price, k.x))) - k.p) FILTER (WHERE k.named), 0)),
+	   COALESCE(MAX(k.n) FILTER (WHERE NOT k.named), 0),
+	   COALESCE(MAX(k.x) FILTER (WHERE NOT k.named), 0))::bigint
+	 FROM (
+	   SELECT b.ticket IS NOT NULL OR b.goods IS NOT NULL AS named,
+	          COALESCE(SUM(b.amount) FILTER (WHERE b.kind = 'p'), 0) AS p,
+	          COALESCE(SUM(b.amount) FILTER (WHERE b.kind = 'n'), 0) AS n,
+	          COALESCE(SUM(b.amount) FILTER (WHERE b.kind = 'x'), 0) AS x,
+	          CASE WHEN b.ticket IS NOT NULL THEN
 	            (SELECT oi.total FROM order_items oi WHERE oi.ticket_id = b.ticket ORDER BY oi.id DESC LIMIT 1) END AS price
-	   FROM (SELECT r.amount, COALESCE(r.ticket_id, r.cancelled_ticket_id) AS ticket
+	   FROM (SELECT r.amount, COALESCE(r.ticket_id, r.cancelled_ticket_id) AS ticket, r.shop_order_id AS goods,
+	                CASE WHEN r.settlement = 'external' THEN 'x'
+	                     WHEN COALESCE(r.provider_refund_id, '') = '' THEN 'n' ELSE 'p' END AS kind
 	         FROM refunds r
 	         WHERE r.state = 'succeeded' AND r.origin <> '` + OriginReferralCashback + `'
 	           AND upper(btrim(r.currency)) = upper(btrim(pi.currency))
 	           AND (r.payment_intent_id = pi.id OR (r.settlement = 'external' AND r.order_id IN (
 	                 SELECT o.id FROM orders o WHERE o.checkout_session_id = pi.checkout_session_id AND o.org_id = pi.org_id)))) b
-	   GROUP BY b.ticket) g),
+	   GROUP BY b.ticket, b.goods) k),
 	pi.amount
 	FROM payment_intents pi WHERE pi.id = $1`
 

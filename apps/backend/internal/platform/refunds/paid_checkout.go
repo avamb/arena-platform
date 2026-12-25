@@ -91,8 +91,6 @@ type ReturnedPart struct {
 
 // ReturnedTicketMoney is what the provider accepted to give back of a payment.
 type ReturnedTicketMoney struct {
-	// Total is everything the provider accepted to give back, goods included.
-	Total int64
 	// AllReturned: nothing of the ticket money is left.
 	AllReturned bool
 	// Any: some of the ticket money is back.
@@ -154,7 +152,6 @@ func TicketMoneyReturnedTx(ctx context.Context, tx pgx.Tx, paymentID uuid.UUID) 
 		}
 		tickets += r.Amount
 	}
-	out.Total = total
 	out.Any = tickets > 0 || len(out.Unallocated) > 0
 	out.AllReturned = tickets >= pay.TicketAmount() || total >= pay.Amount
 	return out, nil
