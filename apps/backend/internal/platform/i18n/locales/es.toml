@@ -912,13 +912,13 @@ other = "{{.What}}: con cambios"
 other = "El nombre, la descripción, el cartel, la edad y la marca siguen como al abrirlos. Ha cambiado otra parte, por ejemplo las fechas o los precios."
 
 ["bot.wz.preview_conflict_footer"]
-other = "«Guardar igualmente» escribe tu versión encima de sus cambios. Para empezar desde la nueva versión, pulsa «Cancelar», luego «Eliminar los cambios», y abre el evento de nuevo."
+other = "«Guardar igualmente» escribe tu versión de lo que has cambiado. El resto y la hora de las sesiones se quedan como están en la web. Para empezar desde la nueva versión, pulsa «Cancelar», luego «Eliminar los cambios», y abre el evento de nuevo."
 
 ["bot.wz.preview_check_failed"]
 other = "⚠ No hemos podido comprobar si el evento se ha modificado en otro sitio. El bot lo comprobará de nuevo cuando pulses «Publicar»."
 
 ["bot.wz.edit_check_failed"]
-other = "No hemos podido comprobar si «{{.Name}}» se ha modificado en otro sitio. Por eso no hemos guardado nada. Pulsa «Reintentar» dentro de un minuto. Si estás seguro de tu versión, pulsa «Guardar igualmente»."
+other = "No hemos podido comprobar si «{{.Name}}» se ha modificado en otro sitio. Por eso no hemos guardado nada. Pulsa «Reintentar» dentro de un minuto."
 
 ["bot.wz.edit_saved"]
 other = "<b>Guardado.</b> «{{.Name}}» está actualizado.{{.Link}}{{.Warnings}}"
@@ -3873,7 +3873,7 @@ other = "<b>{{.What}} · paso {{.N}} de {{.Total}}</b>"
 other = "Nada cambia hasta que respondas la última pregunta."
 
 ["bot.wz.t_date_all_note"]
-other = "«Para todas las sesiones» da a todas la forma de venta de la primera: «{{.Value}}»."
+other = "«Para todas las sesiones» da la forma de venta de la primera («{{.Value}}») a las sesiones que se venden igual y tienen categorías con los mismos nombres."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Los cambios de precio y las etapas de venta posteriores al {{.Date}} no encajan en esta fecha. Los quité o los moví al {{.Date}} ({{.Count}})."
@@ -3908,8 +3908,50 @@ other = "Nueva fecha {{.When}} · {{.Venue}}, {{.Capacity}} plazas. {{.List}}"
 ["bot.wz.preview_date_tickets"]
 other = "Sesión {{.When}}, categorías nuevas: {{.List}}"
 
-["bot.wz.preview_date_resent"]
-other = "La sesión {{.When}} se envía de nuevo, sus categorías no cambian."
+["bot.wz.preview_date_currency"]
+other = "Sesión {{.When}}: solo cambia la moneda, ahora {{.Currency}}. La hora, las categorías y los precios no cambian."
+
+["bot.wz.summary_web_only"]
+other = "los precios y las categorías se configuran en el centro de eventos web"
+
+["bot.wz.web_only_note"]
+other = "Este evento tiene sesiones con precios especiales: precio inteligente, tramos u otras condiciones. Cambia sus precios y categorías en el centro de eventos web. El resto se puede editar aquí."
+
+["bot.wz.web_only_tickets"]
+other = "Los precios de esta sesión se configuran en el centro de eventos web. El bot no puede mostrarlos completos, por eso no los cambia. Cambia los precios y las categorías en el centro de eventos web."
+
+["bot.wz.web_only_currency"]
+other = "La moneda es común a todas las sesiones, y los precios de una de ellas se configuran en el centro de eventos web. Cambia la moneda allí."
+
+["bot.wz.t_date_web_note"]
+other = "Aquí no aparecen las sesiones cuyos precios se configuran en el centro de eventos web. Cámbialas allí."
+
+["bot.wz.web_event_btn"]
+other = "🌐 Abrir en el centro de eventos web"
+
+["bot.wz.fresh_moved"]
+other = "Una sesión se ha modificado en otro sitio.\nAntes: {{.Old}}\nAhora: {{.Now}}\nPublicar no lo cambia: se queda como está ahora."
+
+["bot.wz.fresh_gone"]
+other = "La sesión {{.When}} se ha cancelado o eliminado en otro sitio. Tus cambios para ella no se enviarán. Puedes publicar el resto."
+
+["bot.wz.fresh_dropped"]
+other = "En la sesión {{.When}} se ha cambiado en otro sitio el plano de la sala o el vendedor de las entradas. Tus precios ya no encajan y no se enviarán. Introdúcelos de nuevo en la ficha."
+
+["bot.wz.fresh_web"]
+other = "Los precios de la sesión {{.When}} se configuran en el centro de eventos web. Tus cambios en sus categorías no se enviarán. Hazlos en el centro de eventos web."
+
+["bot.wz.fresh_currency_web"]
+other = "La nueva moneda no se enviará: los precios de una de las sesiones se configuran en el centro de eventos web. Cambia la moneda allí."
+
+["bot.wz.fresh_clash"]
+other = "Las categorías de la sesión {{.When}} también se han modificado en otro sitio. Ahora en la web: {{.List}}"
+
+["bot.wz.copy_intro_no_tickets"]
+other = "Una copia de «{{.Name}}»: se mantiene la descripción, las fechas son nuevas. Te preguntaré de nuevo por las entradas y los precios. ¿Cuándo es la primera fecha?"
+
+["bot.wz.save_event_failed"]
+other = "Los cambios del evento no se han guardado. {{.Reason}}\n\nPulsa “Reintentar” y enviaré lo que aún no está en la web."
 
 ["bot.wz.preview_unchanged"]
 other = "Sin cambios: {{.List}}."
@@ -3931,18 +3973,93 @@ other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. Las ent
 
 ["bot.wz.preview_warn_renamed_many"]
 other = "Sesión {{.When}}: las categorías {{.Old}} quedarán cerradas. En su lugar habrá otras nuevas: {{.New}}. Un nombre nuevo es una categoría nueva. Las entradas vendidas siguen siendo válidas."
-["bot.wz.preview_warn_places"]
-other = "La categoría cerrada conserva sus plazas. Por eso la sesión tendrá más plazas en total."
-
 
 ["bot.wz.preview_footer"]
-other = "Pulsa «Publicar» para enviarlo. Las entradas vendidas no cambian: un precio nuevo se aplica a las próximas compras."
+other = "Pulsa «Publicar» para enviarlo. El precio de las entradas vendidas no cambia: un precio nuevo se aplica a las próximas compras."
 
 ["bot.wz.preview_publish_btn"]
 other = "✅ Publicar"
 
 ["bot.wz.preview_back_btn"]
 other = "← Volver a la ficha"
+
+["bot.wz.preview_warn_taken"]
+other = "Sesión {{.When}}: en las categorías que se cierran ya hay plazas ocupadas: {{.Count}}. Las categorías nuevas reciben estas plazas: {{.List}}."
+
+["bot.wz.preview_warn_taken_before"]
+other = "Sesión {{.When}}: hay {{.Count}} plazas ocupadas en categorías cerradas antes. Comprueba que el nuevo número de plazas las tiene en cuenta."
+
+["bot.wz.refuse_no_places"]
+other = "La sesión {{.When}} no se cambió: en las categorías que se cerrarían hay {{.Count}} plazas ocupadas y no quedan suficientes para las nuevas. Devuelve a las categorías sus nombres anteriores o indica más plazas."
+
+["bot.wz.refuse_shape"]
+other = "La sesión {{.When}} no se cambió: se vende de otra forma, o su serie tiene otras categorías u otro orden. Cámbialo en el centro de eventos web."
+
+["bot.wz.refuse_end_kept"]
+other = "La sesión {{.When}} no se cambió: la categoría «{{.Name}}» tiene un último día de venta y un número de entradas solo no lo quita. Indica la fecha con el número o quita la fecha en el centro de eventos web."
+
+["bot.wz.refuse_period"]
+other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la categoría «{{.Name}}» terminaría antes de empezar. Indica otras fechas o cámbialas en el centro de eventos web."
+
+["bot.wz.end_kept"]
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Example}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+
+["bot.wz.preview_warn_rename"]
+other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."
+
+["bot.wz.preview_rename_item"]
+other = "{{.Old}} → {{.New}}, entradas vendidas: {{.Count}}"
+
+["bot.wz.refuse_nothing_free"]
+other = "La sesión {{.When}} no se cambió: ninguna categoría abierta tendría plazas libres. Indica más plazas. Para parar la venta, usa «Sesiones» en la ficha."
+
+["bot.wz.preview_warn_grows"]
+other = "Sesión {{.When}}: estas categorías reciben más plazas: {{.List}}. Comprueba que el recinto las tiene."
+
+["bot.wz.line_fixed"]
+other = "El precio de esta sesión cambia por etapas y su serie tiene este número de categorías: {{.Count}}. Aquí puedes cambiar sus nombres, precios, límites de entradas y fechas de fin. Para añadir, quitar o mover una categoría, abre el centro de eventos web."
+
+["bot.wz.t_date_all_skips"]
+other = "«Para todas las sesiones» no cambia estas sesiones: {{.List}}. Se venden de otra forma, o sus categorías tienen otros nombres o fechas. Cámbialas una por una."
+
+["bot.wz.refuse_closed_name"]
+other = "La sesión {{.When}} no se cambió: una categoría con uno de estos nombres está cerrada. Pon otro nombre a la categoría o abre la cerrada en la lista de categorías de la sesión."
+
+["bot.wz.fresh_no_zone"]
+other = "No se conoce la zona horaria del recinto de la sesión {{.When}}. Tus cambios de sus categorías no se envían al sitio."
+
+["bot.wz.no_zone_note"]
+other = "No se conoce la zona horaria del recinto de una sesión. Aquí no se pueden cambiar sus precios ni categorías. El resto sí se puede editar."
+
+["bot.wz.no_zone_tickets"]
+other = "El bot no conoce la zona horaria del recinto de esta sesión y por eso no cambia sus precios ni categorías. Comprueba el recinto en el centro de eventos web."
+
+["bot.wz.no_zone_currency"]
+other = "La moneda cambia junto con los precios de todas las sesiones, y no se conoce la zona horaria del recinto de una de ellas. Por eso el bot no cambia la moneda ahora."
+
+["bot.wz.no_zone_same"]
+other = "No se conoce la zona horaria del recinto de la sesión anterior. Elige el recinto de la lista."
+
+["bot.wz.no_zone_steps"]
+other = "No se conoce la zona horaria del recinto, por eso el bot no puede fijar un precio o un fin de venta por fechas. Continúa sin fechas o elige otro recinto."
+
+["bot.wz.t_date_no_zone_note"]
+other = "Las sesiones en un recinto con zona horaria desconocida no están en esta lista."
+
+["bot.wz.summary_no_zone"]
+other = "no se conoce la zona horaria del recinto, el bot no cambia los precios"
+
+["bot.wz.venue_unknown"]
+other = "recinto no encontrado"
+
+["bot.wz.s_tickets_no_copy"]
+other = "El bot no puede copiar estas categorías por completo. Introduce las categorías de la nueva sesión."
+
+["bot.wz.s_tickets_closed_skipped"]
+other = "Las categorías cerradas no se copiaron: {{.List}}."
+
+["bot.wz.warn_currency_locked"]
+other = "La moneda de la sesión no cambia: ya hay entradas emitidas."
 
 ["bot.wz.warn_tier_not_in_payload"]
 other = "Las categorías que no están en la lista nueva quedaron cerradas. Las entradas vendidas siguen siendo válidas."

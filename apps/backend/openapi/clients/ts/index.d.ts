@@ -41683,6 +41683,10 @@ export interface components {
              *     not a session of this organization answers 422
              *     import.invalid_session; a session other than the one externalRef
              *     or actionEventId names answers 409 import.external_ref_conflict.
+             *     A bundle that names a session this way may leave out what it does
+             *     not change: `day` and `time` both empty keep the stored start and
+             *     end, an absent venue block keeps the venue, and an absent
+             *     `sellEndTime` or `doorsOpenTime` keeps the stored value.
              */
             arenaSessionId?: string;
             /**
@@ -41732,13 +41736,17 @@ export interface components {
             actionEventId: number;
             /**
              * @description Local calendar day of the session in the legacy Bil24 "DD.MM.YYYY"
-             *     format, interpreted in the venue timezone.
+             *     format, interpreted in the venue timezone. Required (422
+             *     import.invalid_start_time), except for a source=arena bundle that
+             *     names an existing session in `arenaSessionId`: when `day` and
+             *     `time` are both empty, the session keeps its start and end.
+             *     `time` without `day` is always refused.
              * @example 26.04.2026
              */
             day: string;
             /**
              * @description Local wall-clock start time in "HH:MM", interpreted in the venue
-             *     timezone. Defaults to midnight when omitted.
+             *     timezone. Defaults to midnight when `day` is given without it.
              * @example 17:00
              */
             time?: string;
@@ -41768,8 +41776,11 @@ export interface components {
             /**
              * @description Optional local wall-clock end time in "HH:MM", interpreted in the
              *     venue timezone (event-bundle spec §3). A value at or before `time`
-             *     means the session ends the NEXT calendar day. Omitted — the import
-             *     keeps its default session duration (currently 3 hours).
+             *     means the session ends the NEXT calendar day. Omitted for a new
+             *     session (and for every source=bil24 bundle), the session gets the
+             *     default duration, currently 3 hours. Omitted for an existing
+             *     session of a source=arena bundle, the session keeps its length.
+             *     Without `day` it is refused (422 import.end_time_invalid).
              * @example 22:00
              */
             endTime?: string;
@@ -42201,8 +42212,9 @@ export interface components {
         ImportDryRunDefault: {
             /**
              * @description Stable key of the default: `start_time` (00:00), `session_end_time`
-             *     (start plus 3 hours), `sales_end_time` (the session start, new
-             *     sessions only), `venue_timezone` (the stored venue zone),
+             *     (start plus 3 hours, or plus the stored length for an existing
+             *     session of a source=arena bundle), `sales_end_time` (the session
+             *     start, new sessions only), `venue_timezone` (the stored venue zone),
              *     `category_name`, `event_slug` (the public address of a new event)
              *     or `session_status` (draft, or scheduled with publish).
              * @example session_end_time

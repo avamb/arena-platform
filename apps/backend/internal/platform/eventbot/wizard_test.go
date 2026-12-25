@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/http/openapi"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/i18n"
 )
 
@@ -654,6 +655,29 @@ type fakeSave struct {
 	// session id (an existing date carries no external ref).
 	failSession map[string]error
 	next        int64
+	// patches and promoters are the writes to the event itself; failPatch and
+	// failPromoter refuse them. patchedAt is the updated_at a patch answers.
+	patches      []EventPatch
+	promoters    []string
+	failPatch    error
+	failPromoter error
+	patchedAt    time.Time
+}
+
+func (f *fakeSave) PatchEvent(_ context.Context, _ string, _, _ uuid.UUID, p EventPatch) (openapi.EventItem, error) {
+	if f.failPatch != nil {
+		return openapi.EventItem{}, f.failPatch
+	}
+	f.patches = append(f.patches, p)
+	return openapi.EventItem{UpdatedAt: f.patchedAt}, nil
+}
+
+func (f *fakeSave) PutEventPromoter(_ context.Context, _ string, _, _ uuid.UUID, promoterID string) error {
+	if f.failPromoter != nil {
+		return f.failPromoter
+	}
+	f.promoters = append(f.promoters, promoterID)
+	return nil
 }
 
 func (f *fakeSave) MediaSignedURL(context.Context, string, string) (string, error) {

@@ -70,6 +70,9 @@ func (d *Draft) changes() []editChange {
 		out = append(out, editChange{Key: "external", Field: "external"})
 	}
 	for i, s := range d.Sessions {
+		if s.Gone {
+			continue // cancelled or deleted elsewhere: nothing of it is sent
+		}
 		if s.SessionID == "" {
 			// A date counts once it is finished: place chosen and categories
 			// given. One still being entered is not a change yet.
@@ -130,7 +133,7 @@ func (d *Draft) refreshChanged() {
 			continue
 		}
 		if l, ok := d.Loaded.Dates[s.SessionID]; ok && ticketsEqual(*s.Tickets, l.Tickets) && !d.extDiffers(i) {
-			s.Dirty, s.Capacity = false, l.Capacity
+			s.Dirty, s.Clash, s.Capacity = false, false, l.Capacity
 		}
 	}
 	var fields []string
@@ -140,52 +143,6 @@ func (d *Draft) refreshChanged() {
 		}
 	}
 	d.Changed = fields
-	d.keepEventFieldsRiding()
-}
-
-// rideFields are the event's own parts every posted date carries in its
-// bundle (the currency is stored per date and has its own place in sendPlan).
-var rideFields = []string{"name", "description", "poster", "age", "promoter"}
-
-// eventFieldsChanged reports whether one of the event's own parts differs
-// from what the site has.
-func (d *Draft) eventFieldsChanged() bool {
-	if d.Mode != ModeEdit || d.Loaded == nil {
-		return false
-	}
-	for _, f := range rideFields {
-		if d.fieldChanged(f) {
-			return true
-		}
-	}
-	return false
-}
-
-// keepEventFieldsRiding makes sure a change of the event's own parts still
-// has a date to ride on. After a save that stopped half way every date the
-// plan names may be on the site already (a date put back to what was loaded
-// is no longer sent); the save would then post nothing and say "saved"
-// while the new age or name never left. The first date the plan names is
-// sent again in that case, and the preview lists it as sent.
-func (d *Draft) keepEventFieldsRiding() {
-	if !d.partlySaved() || !d.eventFieldsChanged() {
-		return
-	}
-	first := -1
-	for i, p := range d.sendPlan() {
-		if !p {
-			continue
-		}
-		if !d.savedDone(i) {
-			return
-		}
-		if first < 0 {
-			first = i
-		}
-	}
-	if first >= 0 && first < len(d.Saved.Sessions) {
-		d.Saved.Sessions[first].Done = false
-	}
 }
 
 // savedDone reports whether date i is on the site from this draft's save.
@@ -200,7 +157,7 @@ func (d *Draft) unsent() bool {
 	if d.Mode != ModeEdit {
 		return false
 	}
-	for i, p := range d.plannedDates() {
+	for i, p := range d.sendPlan() {
 		if p && !d.savedDone(i) {
 			return true
 		}
@@ -210,37 +167,36 @@ func (d *Draft) unsent() bool {
 
 // recordSaved folds what a posted date carried into Loaded: after a save
 // that stopped half way, Loaded is what the site has, so the card lists only
-// what is still to send, and a part put back by hand (the old name typed in
-// again) is a change that is sent, not a silent no-op. The currency is left
-// alone until every date that sells something has it.
-func (d *Draft) recordSaved(i int, posterSent bool) {
+// what is still to send. The currency is left alone until every date that
+// sells something has it.
+func (d *Draft) recordSaved(i int) {
 	if d.Mode != ModeEdit || d.Loaded == nil || i < 0 || i >= len(d.Sessions) {
 		return
 	}
 	l := d.Loaded
-	l.Event.Name, l.Event.Description, l.Event.Age = d.Event.Name, d.Event.Description, d.Event.Age
-	l.Event.DescriptionFormat = d.Event.DescriptionFormat
-	l.Event.PromoterID, l.Event.PromoterName = d.Event.PromoterID, d.Event.PromoterName
-	if posterSent {
-		l.Event.PosterMediaID, l.Event.PosterW, l.Event.PosterH = d.Event.PosterMediaID, d.Event.PosterW, d.Event.PosterH
-	}
 	if l.Dates == nil {
 		l.Dates = map[string]DraftLoadedDate{}
 	}
-	s := d.Sessions[i]
+	s := &d.Sessions[i]
+	s.SaleCurrency, s.Clash = d.dateCurrency(i), false
 	if s.SessionID != "" {
 		l.Dates[s.SessionID] = DraftLoadedDate{Tickets: cloneTickets(*d.ticketsOf(i)), Capacity: s.Capacity, External: s.External.clone()}
 	}
-	everywhere := true
-	for j := range d.Sessions {
-		if hasCategories(*d.ticketsOf(j)) && !d.savedDone(j) {
-			everywhere = false
-			break
+	d.foldCurrency()
+}
+
+// foldCurrency makes the picked currency the site's once every date that
+// sells something has it.
+func (d *Draft) foldCurrency() {
+	if !d.currencyChanged() {
+		return
+	}
+	for _, j := range d.liveDates() {
+		if hasCategories(*d.ticketsOf(j)) && d.Sessions[j].SaleCurrency != d.Currency {
+			return
 		}
 	}
-	if everywhere {
-		l.Currency = d.Currency
-	}
+	d.Loaded.Currency = d.Currency
 }
 
 // ticketsEqual compares two ticket parts exactly, tier ids included.
@@ -249,7 +205,8 @@ func ticketsEqual(a, b DraftTickets) bool {
 		return false
 	}
 	for i := range a.Categories {
-		if a.Categories[i] != b.Categories[i] {
+		// A sale or a closed mark is not a change the person made.
+		if a.Categories[i].site() != b.Categories[i].site() {
 			return false
 		}
 	}
@@ -349,7 +306,7 @@ func (d *Draft) undo(key string) bool {
 			return false // nothing loaded to go back to
 		}
 		t := cloneTickets(ld.Tickets)
-		s.Tickets, s.Capacity, s.Dirty = &t, ld.Capacity, false
+		s.Tickets, s.Capacity, s.Dirty, s.Clash = &t, ld.Capacity, false, false
 		if found.Idx == 0 {
 			d.Tickets = cloneTickets(t)
 		}
