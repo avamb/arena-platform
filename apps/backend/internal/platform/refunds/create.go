@@ -423,6 +423,11 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 		scanned    bool
 	}
 	info := make(map[uuid.UUID]*ticketInfo, len(ids))
+	// The order row first (insertBatch references it): a ticket reissue holds
+	// the order and then closes its tickets.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM orders WHERE id = $1 FOR KEY SHARE`, ord.ID); err != nil {
+		return nil, err
+	}
 	// Before the scan state is read: a scan being written now is waited for.
 	if err := lockTicketsTx(ctx, tx, ids); err != nil {
 		return nil, err
