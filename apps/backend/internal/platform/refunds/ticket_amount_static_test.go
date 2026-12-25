@@ -62,7 +62,7 @@ func TestStaticTicketAmountUses(t *testing.T) {
 		{"dashboard.go", "left := pay.Amount - taken", "a dashboard refund spends the whole payment's provider budget"},
 		{"dashboard.go", "AND shop_order_id IS NULL", "ticket refunds alone decide a full ticket refund"},
 		{"options.go", "SUM(amount) FILTER (WHERE shop_order_id IS NULL)", "shop refunds spend the shop part, not the tickets' budget"},
-		{"settle.go", "case r.ShopOrderID != nil:", "a shop-order refund covers no ticket"},
+		{"settle.go", "return nil, nil // a shop-order refund returns goods money and covers no ticket", "a shop-order refund covers no ticket"},
 		{"drive.go", "PaymentAmountMinor:  pay.Amount", "the provider receives the original whole charge for its payment-level refund budget"},
 		{"drive.go", "payUsed+cur.Amount > pay.Amount", "provider acceptance cannot exceed the whole payment"},
 		{"resolve.go", "live <= pay.Amount", "provider reconciliation checks the whole payment total"},
