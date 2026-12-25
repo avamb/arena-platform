@@ -2,11 +2,14 @@
 // deleted (package dategone has the rule).
 //
 //   - Paid after the cancellation: no ticket is issued and the organizer
-//     decides. The payment webhook applies this before the order gets here, so
+//     decides. With an unknown time of the cancellation an order that got
+//     here was completed by the webhook, under the lock of the date, so it was
+//     paid before. The payment webhook applies this before the order gets here, so
 //     this is the last line of defence (a payment confirmed by an operator).
 //   - Paid before it and not issued yet: the tickets are issued, so the order
 //     is refunded like any other order of the cancelled date, but the buyer
-//     gets the letter about the cancellation instead of the tickets.
+//     gets the letter about the cancellation instead of the tickets. A
+//     cancelled event has no such letter: the tickets go out as usual.
 //
 // Gateway orders are left alone: the selling site writes to its own buyers and
 // its refunds go through the gateway protocol.
@@ -48,13 +51,17 @@ func decideDateGoneTx(ctx context.Context, tx pgx.Tx, order *gen.OrderRow, payme
 	}
 	d.state = state
 	after := false
-	if len(payments) > 0 && order.PaidAt != nil && !state.PaidBefore(order.PaidAt) {
+	if len(payments) > 0 && order.PaidAt != nil && !state.At.IsZero() && !state.PaidBefore(order.PaidAt) {
 		// The cancellation that found the order paid wrote it a notice, and the
-		// webhook marks a payment the provider dates before it.
+		// webhook marks a payment the provider dates before it. paid_at is the
+		// clock of the application, the cancellation that of the database:
+		// completed_at, written with the payment by the database, settles two
+		// that ran one right after the other.
 		if err := tx.QueryRow(ctx, `SELECT
 			NOT EXISTS (SELECT 1 FROM session_change_notices WHERE change_id = $1 AND order_id = $2)
-			AND NOT EXISTS (SELECT 1 FROM order_events WHERE order_id = $2 AND type = 'paid' AND payload ? $3)`,
-			state.ChangeID, order.ID, dategone.PaidBeforeKey).Scan(&after); err != nil {
+			AND NOT EXISTS (SELECT 1 FROM order_events WHERE order_id = $2 AND type = 'paid' AND payload ? $3)
+			AND NOT EXISTS (SELECT 1 FROM checkout_sessions WHERE id = $4 AND completed_at < $5)`,
+			state.ChangeID, order.ID, dategone.PaidBeforeKey, order.CheckoutSessionID, state.At).Scan(&after); err != nil {
 			return d, fmt.Errorf("compare the payment with the cancellation: %w", err)
 		}
 	}

@@ -150,7 +150,7 @@ func (h *Handler) HandleAccountingXLSX(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "workbook", err)
 		return
 	}
-	h.auditAccounting(r, orgID, summary, len(tickets), locale)
+	h.auditAccounting(r, orgID, summary, len(tickets), len(unissued), locale)
 
 	w.Header().Set("Content-Type", xlsxexport.ContentType)
 	w.Header().Set("X-Row-Count", strconv.Itoa(len(tickets)+len(unissued)))
@@ -263,7 +263,7 @@ func accountingUnissuedRows(orders []gen.AccountingUnissuedOrderRow) [][]csvexpo
 	return rows
 }
 
-func (h *Handler) auditAccounting(r *http.Request, orgID uuid.UUID, s horders.OrgSummary, tickets int, locale string) {
+func (h *Handler) auditAccounting(r *http.Request, orgID uuid.UUID, s horders.OrgSummary, tickets, unissued int, locale string) {
 	if h.audit == nil {
 		return
 	}
@@ -290,7 +290,9 @@ func (h *Handler) auditAccounting(r *http.Request, orgID uuid.UUID, s horders.Or
 			"event_id": strings.TrimSpace(q.Get("event_id")),
 			"sessions": len(s.Sessions),
 			"tickets":  tickets,
-			"locale":   locale,
+			// Paid orders without tickets; X-Row-Count is the sum of both.
+			"orders_without_tickets": unissued,
+			"locale":                 locale,
 		},
 	}
 	if err := h.audit.Write(ctx, ev); err != nil {

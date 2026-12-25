@@ -1,5 +1,5 @@
 // Package dategone is the ONE rule for a payment that arrives after its date
-// was cancelled, or after its event or date was deleted (owner decision
+// or its whole event was cancelled, or after its event or date was deleted (owner decision
 // 2026-12-25):
 //
 //   - the payment is recorded as received: the order is paid;
@@ -7,7 +7,8 @@
 //   - arena returns nothing by itself, the organizer decides on the refund.
 //
 // The payment webhook applies it (hcheckout/date_gone.go) under the lock of
-// the sessions row, which every cancellation and deletion takes too, so a
+// the sessions row, which every cancellation (of a date or of the event) and
+// deletion takes too, so a
 // payment and a cancellation that run together end in exactly one of two
 // states: the order is paid before the cancellation and the cancellation sees
 // it, or the payment sees the cancellation. Ticket issuance asks again
@@ -36,21 +37,26 @@ const PaidBeforeKey = "paid_before_cancellation"
 
 // State says whether a date still takes place.
 type State struct {
-	// Gone: the date is cancelled, or it or its event is deleted.
+	// Gone: the date or its event is cancelled or deleted. An event archived
+	// after its cancellation still counts, one that was only archived does not.
 	Gone bool
-	// ChangeID and At are the journaled cancellation or deletion of the date
-	// (session_changes). uuid.Nil when there is none: the event was deleted, or
-	// the date was cancelled before the journal existed. Then nobody can say
-	// when, and every payment counts as made after it.
+	// ChangeID is the journaled cancellation or deletion of the date
+	// (session_changes), which has a letter to the buyers; uuid.Nil without one.
+	// An event cancelled as a whole writes no journal row and no letter.
 	ChangeID uuid.UUID
-	At       time.Time
+	// At is the EARLIEST known cancellation: of the date (ChangeID) or of the
+	// event (events.cancelled_at). Zero when nobody can say when: the event was
+	// only deleted, or it was cancelled before the column or the journal
+	// existed, or by an older image.
+	At time.Time
 }
 
 // PaidBefore reports whether a payment the provider dates paidAt was made
-// before the date was cancelled. An unknown time is the time of processing,
-// which is never before.
+// before the cancellation. An unknown time of the payment is the time of its
+// processing, which is never before; with an unknown time of the cancellation
+// no payment is before it.
 func (s State) PaidBefore(paidAt *time.Time) bool {
-	return s.ChangeID != uuid.Nil && paidAt != nil && paidAt.Before(s.At)
+	return !s.At.IsZero() && paidAt != nil && paidAt.Before(s.At)
 }
 
 // LoadLocked locks the sessions row and then reads the state. The lock is the
@@ -72,22 +78,26 @@ func Load(ctx context.Context, db interface {
 	var (
 		dateGone, eventGone bool
 		change              *uuid.UUID
-		at                  *time.Time
+		at, eventAt         *time.Time
 	)
 	if err := db.QueryRow(ctx, `
-		SELECT s.status = 'cancelled' OR s.deleted_at IS NOT NULL, e.deleted_at IS NOT NULL, c.id, c.created_at
+		SELECT s.status = 'cancelled' OR s.deleted_at IS NOT NULL, e.deleted_at IS NOT NULL OR e.status = 'cancelled' OR (e.status = 'archived' AND e.cancelled_at IS NOT NULL),
+		       c.id, c.created_at, CASE WHEN e.status IN ('cancelled', 'archived') THEN e.cancelled_at END
 		  FROM sessions s
 		  JOIN events e ON e.id = s.event_id
 		  LEFT JOIN LATERAL (
 		        SELECT id, created_at FROM session_changes
 		         WHERE session_id = s.id AND 'cancelled' = ANY (kinds)
 		         ORDER BY created_at DESC, id DESC LIMIT 1) c ON true
-		 WHERE s.id = $1`, sessionID).Scan(&dateGone, &eventGone, &change, &at); err != nil {
+		 WHERE s.id = $1`, sessionID).Scan(&dateGone, &eventGone, &change, &at, &eventAt); err != nil {
 		return State{}, fmt.Errorf("dategone: read the date: %w", err)
 	}
 	st := State{Gone: dateGone || eventGone}
-	if dateGone && !eventGone && change != nil && at != nil {
+	if dateGone && change != nil && at != nil {
 		st.ChangeID, st.At = *change, *at
+	}
+	if eventAt != nil && (st.At.IsZero() || eventAt.Before(st.At)) {
+		st.At = *eventAt
 	}
 	return st, nil
 }

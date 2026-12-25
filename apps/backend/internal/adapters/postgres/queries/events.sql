@@ -191,7 +191,9 @@ RETURNING id, display_number, org_id, name, description, status, first_session_a
 -- UpdateEventStatus transitions an event to a new status.
 -- Scoped by org_id. Status invariant is enforced at the application layer.
 UPDATE events
-SET    status     = $3,
+SET    cancelled_at = CASE WHEN $3 = 'cancelled' THEN COALESCE(CASE WHEN status IN ('cancelled', 'archived') THEN cancelled_at END, clock_timestamp())
+                           WHEN $3 = 'archived' THEN cancelled_at END,
+       status     = $3,
        updated_at = now()
 WHERE  id = $1
   AND  org_id = $2

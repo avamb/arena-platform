@@ -399,6 +399,181 @@ func TestPaymentAfterCancel_IssuanceRefuses(t *testing.T) {
 	e.pacRecorded(t, s)
 }
 
+// eventStatus moves the whole event with the organizer's route.
+func (e *rbiEnv) eventStatus(to string) (int, map[string]any) {
+	return e.call(http.MethodPost, "/v1/organizations/"+e.f.orgID.String()+"/events/"+e.f.eventID.String()+"/status", map[string]any{"status": to})
+}
+
+func (e *rbiEnv) mustEventStatus(t *testing.T, to string) {
+	t.Helper()
+	if code, out := e.eventStatus(to); code != http.StatusOK {
+		t.Fatalf("event %s = %d %v", to, code, out)
+	}
+}
+
+// pacIssued: the order was paid before the cancellation, both tickets exist
+// and nobody has to decide anything.
+func (e *rbiEnv) pacIssued(t *testing.T, s rbiSale, ticketLetters int64) {
+	t.Helper()
+	e.convert(t, s)
+	e.mustIssue(t, s)
+	e.ledgerAgrees(t)
+	if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, s.cs); n != 2 {
+		t.Errorf("%d tickets, want 2", n)
+	}
+	if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n != 0 {
+		t.Error("an order paid before the cancellation is not a late payment")
+	}
+	if n := e.n(t, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND action = 'v1.ticket.issuance_voided'`, s.cs.String()); n != 0 {
+		t.Error("the issuance was given up")
+	}
+	if n := e.n(t, `SELECT count(*) FROM delivery_jobs d JOIN tickets t ON t.id = d.ticket_id WHERE t.checkout_session_id = $1`, s.cs); (n > 0) != (ticketLetters > 0) {
+		t.Errorf("%d ticket letters, want some: %v", n, ticketLetters > 0)
+	}
+}
+
+// The whole event is cancelled and its dates stay as they are: a payment after
+// it follows the same rule, an order paid before it keeps its tickets.
+func TestPaymentAfterCancel_WholeEvent(t *testing.T) {
+	srv := newRBIServer(t)
+	run := func(name string, f func(t *testing.T, e *rbiEnv, s rbiSale)) {
+		t.Run(name, func(t *testing.T) {
+			e := pacEnv(t, srv)
+			s, _ := e.pacStart(t, false)
+			f(t, e, s)
+			if n := e.n(t, `SELECT count(*) FROM session_change_notices n JOIN session_changes c ON c.id = n.change_id
+				WHERE c.session_id = $1 AND NOT ('cancelled' = ANY (c.kinds))`, e.f.sessionID); n != 0 {
+				t.Error("the event cancellation wrote to the buyers")
+			}
+		})
+	}
+	noTime := func(t *testing.T, e *rbiEnv) { // what an older image writes
+		e.exec(t, `UPDATE events SET status = 'cancelled', cancelled_at = NULL WHERE id = $1`, e.f.eventID)
+	}
+	run("webhook after it", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustEventStatus(t, "cancelled")
+		if n := e.n(t, `SELECT count(*) FROM sessions WHERE id = $1 AND status = 'cancelled'`, e.f.sessionID); n != 0 {
+			t.Error("the event cancellation cancelled the date")
+		}
+		e.mustPacPay(t, s)
+		e.pacRecorded(t, s)
+	})
+	run("read back after it", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustEventStatus(t, "cancelled")
+		e.stub.markPaid(t, s.cs.String())
+		e.exec(t, `UPDATE payment_intents SET created_at = now() - interval '10 minutes' WHERE id = $1`, s.pay)
+		if rs, err := testPaymentRecoverer(e.pool, e.srv, e.stub).ReconcileUnsettledPayments(t.Context(), 10); err != nil || rs.Settled != 1 {
+			t.Fatalf("reconcile = %+v %v", rs, err)
+		}
+		e.pacRecorded(t, s)
+	})
+	run("webhook after it, unknown time", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		noTime(t, e)
+		e.mustPacPay(t, s)
+		e.pacRecorded(t, s)
+	})
+	run("cancelled then archived", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustEventStatus(t, "cancelled")
+		e.mustEventStatus(t, "archived")
+		e.mustPacPay(t, s)
+		e.pacRecorded(t, s)
+	})
+	for _, st := range []string{"archived", "draft"} {
+		run("only "+st, func(t *testing.T, e *rbiEnv, s rbiSale) {
+			e.mustEventStatus(t, st)
+			e.mustPacPay(t, s)
+			e.pacIssued(t, s, 1)
+		})
+	}
+	run("paid before it, issued after", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustPacPay(t, s)
+		e.mustEventStatus(t, "cancelled")
+		// The clock of the application runs ahead of the database.
+		e.exec(t, `UPDATE orders SET paid_at = now() + interval '5 seconds' WHERE id = $1`, s.order)
+		e.pacIssued(t, s, 1)
+	})
+	run("paid before it, issued after, unknown time", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustPacPay(t, s)
+		noTime(t, e)
+		e.pacIssued(t, s, 1)
+	})
+	for _, how := range []string{"cancelled", "deleted"} {
+		run("paid, then the date is cancelled, then the event is "+how, func(t *testing.T, e *rbiEnv, s rbiSale) {
+			e.mustPacPay(t, s)
+			e.mustPacCancel(t)
+			if how == "cancelled" {
+				e.mustEventStatus(t, "cancelled")
+			} else {
+				e.exec(t, `UPDATE events SET deleted_at = now() WHERE id = $1`, e.f.eventID)
+			}
+			e.pacIssued(t, s, 0)
+			if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 1 {
+				t.Errorf("%d letters about the cancelled date, want 1", n)
+			}
+		})
+	}
+	run("paid, then the event is cancelled, then the date", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustPacPay(t, s)
+		e.mustEventStatus(t, "cancelled")
+		e.mustPacCancel(t)
+		e.pacIssued(t, s, 0)
+	})
+	run("the event is cancelled, paid, then the date is cancelled", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustEventStatus(t, "cancelled")
+		e.mustPacPay(t, s)
+		e.mustPacCancel(t)
+		e.pacRecorded(t, s)
+		if n := e.n(t, `SELECT count(*) FROM session_change_notices WHERE order_id = $1`, s.order); n != 0 {
+			t.Error("two letters for one order")
+		}
+	})
+	for _, paymentFirst := range []bool{true, false} {
+		run(fmt.Sprintf("both at once, payment first %v", paymentFirst), func(t *testing.T, e *rbiEnv, s rbiSale) {
+			e.stub.markPaid(t, s.cs.String())
+			e.inOrder(t, paymentFirst, func() { e.pacPay(t, s) }, func() { e.eventStatus("cancelled") })
+			e.mustPacPay(t, s)
+			if paymentFirst {
+				e.pacIssued(t, s, 1)
+			} else {
+				e.pacRecorded(t, s)
+			}
+		})
+	}
+}
+
+// inOrder runs a payment and a cancellation that both wait for the row of the
+// date, in a known order: the first to queue gets it first.
+func (e *rbiEnv) inOrder(t *testing.T, paymentFirst bool, pay, cancel func()) {
+	t.Helper()
+	tx, err := e.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, e.f.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	steps := []func(){pay, cancel}
+	if !paymentFirst {
+		steps[0], steps[1] = cancel, pay
+	}
+	var wg sync.WaitGroup
+	for i, step := range steps {
+		wg.Go(step)
+		deadline := time.Now().Add(15 * time.Second)
+		for e.n(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) <= int64(i) {
+			if time.Now().After(deadline) {
+				t.Fatalf("step %d does not wait for the date", i)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+}
+
 // Three equal deliveries at once, and a cancellation racing a payment.
 func TestPaymentAfterCancel_Races(t *testing.T) {
 	srv := newRBIServer(t)
@@ -445,33 +620,7 @@ func TestPaymentAfterCancel_Races(t *testing.T) {
 			e := pacEnv(t, srv)
 			s, _ := e.pacStart(t, false)
 			e.stub.markPaid(t, s.cs.String())
-			tx, err := e.pool.Begin(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback(context.Background()) //nolint:errcheck
-			if _, err := tx.Exec(t.Context(), `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`, e.f.sessionID); err != nil {
-				t.Fatal(err)
-			}
-			steps := []func(){func() { e.pacPay(t, s) }, func() { e.pacCancel() }}
-			if !paymentFirst {
-				steps[0], steps[1] = steps[1], steps[0]
-			}
-			var wg sync.WaitGroup
-			for i, step := range steps {
-				wg.Go(step)
-				deadline := time.Now().Add(15 * time.Second)
-				for e.n(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) <= int64(i) {
-					if time.Now().After(deadline) {
-						t.Fatalf("step %d does not wait for the date", i)
-					}
-					time.Sleep(10 * time.Millisecond)
-				}
-			}
-			if err := tx.Commit(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			wg.Wait()
+			e.inOrder(t, paymentFirst, func() { e.pacPay(t, s) }, func() { e.pacCancel() })
 			if got := check(t, e, s); got != paymentFirst {
 				t.Errorf("paid before the cancellation = %v, want %v", got, paymentFirst)
 			}
@@ -652,6 +801,10 @@ func TestPaymentAfterCancel_AccountingExport(t *testing.T) {
 		}
 		if rec.Header().Get("X-Row-Count") != "1" {
 			t.Errorf("X-Row-Count = %s", rec.Header().Get("X-Row-Count"))
+		}
+		if n := e.n(t, `SELECT (metadata->>'tickets')::int + (metadata->>'orders_without_tickets')::int FROM audit_events
+			WHERE action = 'v1.org.accounting_export.download' AND resource_id = $1 ORDER BY occurred_at DESC LIMIT 1`, e.f.orgID.String()); n != 1 {
+			t.Errorf("the audit counts %d rows, the workbook has 1", n)
 		}
 		return row
 	}

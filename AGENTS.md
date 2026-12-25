@@ -416,6 +416,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 * Rolling back only the image: the letter of a payment for a cancelled date has its own job type, the old worker never sends the old promise (0266)
+* A cancelled event (events.cancelled_at) is a cancelled date for a payment: LockEventSessions first, no letters, earliest known time decides, unknown time never voids an issued order
 * A payment after its date was cancelled or its event deleted: order paid, no tickets, no automatic refund, the organizer decides (dategone, late_payments organizer_decides, 0266)
 * Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 

@@ -10,6 +10,11 @@
 --     yet (or none is due), 'sent' the owners were written to, 'unreachable'
 --     no owner has an e-mail address or a linked Telegram, so ops.watchdog
 --     tells the operator.
+--
+-- events.cancelled_at
+--     When the whole event was cancelled (events.status). A payment after it
+--     follows the same rule. NULL for an event cancelled before this column or
+--     by an older image: the time is then unknown.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -28,12 +33,19 @@ ALTER TABLE late_payments
 COMMENT ON COLUMN late_payments.organizer_notice IS
     'Notice to the organizer about a payment for a cancelled date: empty, sent or unreachable.';
 
+ALTER TABLE events ADD COLUMN cancelled_at timestamptz;
+
+COMMENT ON COLUMN events.cancelled_at IS
+    'When the event was cancelled; kept when it is archived afterwards. NULL when it was not, or the time is unknown.';
+
 CREATE INDEX late_payments_order_idx ON late_payments (order_id) WHERE outcome = 'organizer_decides';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 
 DROP INDEX IF EXISTS late_payments_order_idx;
+
+ALTER TABLE events DROP COLUMN IF EXISTS cancelled_at;
 
 -- The older code knows neither value: such a payment reads as one a person
 -- must return.
