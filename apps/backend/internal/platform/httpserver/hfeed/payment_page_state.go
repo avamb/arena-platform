@@ -22,9 +22,11 @@ type paymentPage struct {
 
 // paymentPages reads the pages of a checkout by payment intent.
 //
-// A page ends at page_expires_at. Without one it ends with the hold it was
-// opened for: it is offered while the checkout still stands on that hold, and
-// not after POST .../recover gave the checkout a newer one.
+// A page ends at page_expires_at. Without one it was opened to end the payment
+// grace before the hold it is for (hostedPaymentInput.pageExpiry): it is
+// offered until then, and not after POST .../recover gave the checkout a newer
+// hold. In the grace itself a payment may still be on its way, so such a page
+// does not count as ended.
 func (h *Handler) paymentPages(ctx context.Context, checkoutSessionID uuid.UUID) (map[uuid.UUID]paymentPage, error) {
 	rows, err := h.checkoutQueries.DB().Query(ctx, `
 		SELECT p.id,
@@ -32,11 +34,12 @@ func (h *Handler) paymentPages(ctx context.Context, checkoutSessionID uuid.UUID)
 		         AND NOT EXISTS (SELECT 1 FROM payment_link_cancellations c WHERE c.payment_intent_id = p.id)
 		         AND (p.total IS NULL OR p.amount = p.total)
 		         AND (p.cs_currency IS NULL OR upper(p.currency) = upper(p.cs_currency)),
-		       NOT p.live AND (p.recovered OR p.page_expires_at + make_interval(secs => $2::float8) <= now())
+		       COALESCE(NOT p.live AND (p.recovered OR p.page_expires_at + make_interval(secs => $2::float8) <= now()), false)
 		  FROM (SELECT pi.id, pi.amount - pi.shop_amount AS amount, pi.currency::text AS currency, pi.page_expires_at,
 		               cs.total, cs.currency::text AS cs_currency,
 		               r.created_at > pi.created_at AS recovered,
-		               COALESCE(pi.page_expires_at > now(), r.created_at <= pi.created_at) AS live
+		               COALESCE(pi.page_expires_at > now(), r.created_at <= pi.created_at
+		                 AND r.expires_at - make_interval(secs => $2::float8) > now()) AS live
 		          FROM payment_intents pi
 		          JOIN checkout_sessions cs ON cs.id = pi.checkout_session_id
 		          JOIN reservations r ON r.id = cs.reservation_id

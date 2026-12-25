@@ -220,3 +220,35 @@ func TestRecoverGA_AClosedOrderIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A page without a recorded end was opened to end the payment grace before its
+// hold: in the grace it is not offered, and a payment may still be arriving.
+func TestRecoverGA_PageWithoutAnEndStopsBeforeItsHold(t *testing.T) {
+	pool, ctx := integrationPool(t), t.Context()
+	f := newHostedOrgFixture(t, ctx, pool, "lpn")
+	defer f.cleanup()
+	srv := buildHostedCheckoutServer(t, pool, newStubStripe(t).baseURL())
+	cs, _, _ := startHostedCheckout(t, ctx, srv, f)
+	base := &allpayFixture{hostedOrgFixture: f}
+	var token string
+	if err := pool.QueryRow(ctx, `SELECT checkout_token FROM checkout_sessions WHERE id = $1`, cs).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	lsExec(t, base, `UPDATE payment_intents SET page_expires_at = NULL WHERE checkout_session_id = $1`, cs)
+	for _, c := range []struct {
+		left    string
+		offered bool
+	}{{"10 minutes", true}, {"30 seconds", false}, {"-1 second", false}} {
+		lsExec(t, base, `UPDATE reservations SET expires_at = now() + $2::interval WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, cs, c.left)
+		s, to := getLateStatus(t, srv, token), lsResume(t, srv, token)
+		if (s.PaymentURL != nil) != c.offered {
+			t.Errorf("%s of the hold left: status = %+v, want a page offered: %v", c.left, s, c.offered)
+		}
+		if atProvider := !strings.HasPrefix(to, hostedTicketsBaseURL); atProvider != c.offered {
+			t.Errorf("%s of the hold left: resume leads to %q, want the payment page: %v", c.left, to, c.offered)
+		}
+		if code, body := postCancel(t, srv, token); code != http.StatusConflict {
+			t.Errorf("%s of the hold left: cancel = %d %v; want 409, the page has not ended", c.left, code, body)
+		}
+	}
+}
