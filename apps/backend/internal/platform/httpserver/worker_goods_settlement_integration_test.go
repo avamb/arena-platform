@@ -89,6 +89,10 @@ func newGoodsCart(t *testing.T, pool *pgxpool.Pool, free bool) goodsCart {
 // not been asked about yet.
 func (c goodsCart) runWorker(t *testing.T, pool *pgxpool.Pool, csID uuid.UUID) (failed int) {
 	t.Helper()
+	// The hold ages with its attempt: an attempt older than the hold means
+	// that /recover replaced the hold.
+	shopCartExec(t, pool, `UPDATE reservations SET created_at = now() - interval '11 minutes'
+		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID)
 	shopCartExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '10 minutes', provider_checked_at = NULL
 		WHERE checkout_session_id = $1`, csID)
 	r := testPaymentRecoverer(pool, c.srv, c.stub)
