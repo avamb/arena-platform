@@ -122,7 +122,7 @@ type scopeTicket struct {
 // byRest: the refund cancels the ticket only because the whole ticket money is
 // back, not because it was asked to cancel this one.
 func (t scopeTicket) byRest(r Refund) bool {
-	return t.cancel && !(t.own && r.CancelTicket)
+	return t.cancel && (!t.own || !r.CancelTicket)
 }
 
 // refunded is the money of r that belongs to the ticket: the refund's own
