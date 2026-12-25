@@ -24,6 +24,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/email"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/emailstatus"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
@@ -449,5 +450,30 @@ func TestFanOutError(t *testing.T) {
 	}
 	if !worker.IsPermanent(fanOutError([]error{down, unknown})) {
 		t.Error("a retry would mail the address that may have the letter")
+	}
+}
+
+// alertLog keeps the watchdog's messages.
+type alertLog struct{ msgs []string }
+
+func (a *alertLog) Send(_ context.Context, html string) error {
+	a.msgs = append(a.msgs, html)
+	return nil
+}
+
+// TestLettersWaiting_AnOrderIsOneLetter: three jobs of one order are one
+// letter for ops.watchdog, so a single slow mailbox alarms nobody.
+func TestLettersWaiting_AnOrderIsOneLetter(t *testing.T) {
+	r := newLetterRig(t, relayDown)
+	r.enqueue()
+	r.exec(`UPDATE worker_jobs SET attempts = 5, scheduled_at = now() + interval '1 day' WHERE payload->>'ticket_id' = ANY($1)`, r.tickets)
+	log := &alertLog{}
+	if err := opswatchdog.NewHandler(opswatchdog.Options{Pool: r.pool, Notifier: log, Logger: testLogger(), LetterJobTypes: []string{JobType}})(r.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range log.msgs {
+		if strings.Contains(m, "letters are waiting") {
+			t.Fatalf("alert for one letter: %s", m)
+		}
 	}
 }

@@ -4,7 +4,6 @@ package opswatchdog_test
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -108,15 +107,29 @@ func TestQueueChecks_LettersWaiting(t *testing.T) {
 	}
 	clean()
 	t.Cleanup(clean)
-	for _, attempts := range []int{3, 4, 7} {
-		if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, attempts, max_attempts, last_error, scheduled_at)
-			VALUES ($1, '{"email":"buyer@example.test"}', $2, 12, 'send to buyer@example.test failed', now() + interval '1 day')`, jt, attempts); err != nil {
+	insert := func(attempts int, waits string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO worker_jobs (job_type, payload, attempts, max_attempts, last_error, created_at, scheduled_at)
+			VALUES ($1, jsonb_build_object('email', 'buyer@example.test', 'n', $3::text), $2, 12, 'send to buyer@example.test failed',
+			        now() - $4::interval, now() + interval '1 day')`, jt, attempts, uuid.NewString(), waits); err != nil {
 			t.Fatal(err)
 		}
 	}
 	opts := opswatchdog.Options{LetterJobTypes: []string{jt}}
+	quiet := func(what string) {
+		t.Helper()
+		if msgs := queueRun(t, opts); countContaining(msgs, "letters are waiting") != 0 {
+			t.Fatalf("%s: %v", what, msgs)
+		}
+	}
+	insert(4, "20 minutes")
+	quiet("one letter")
+	insert(7, "50 minutes")
+	insert(3, "5 hours")
+	quiet("two letters and one that failed three times")
+	insert(4, "10 minutes")
 	msgs := queueRun(t, opts)
-	if countContaining(msgs, fmt.Sprintf("mail is not going out, %d letters wait", 2)) != 1 {
+	if countContaining(msgs, "3 letters are waiting to be sent") != 1 || countContaining(msgs, "50m0s") != 1 {
 		t.Fatalf("messages = %v", msgs)
 	}
 	if strings.Contains(strings.Join(msgs, "\n"), "buyer@example.test") {
@@ -125,7 +138,7 @@ func TestQueueChecks_LettersWaiting(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE worker_jobs SET status = 'done' WHERE job_type = $1`, jt); err != nil {
 		t.Fatal(err)
 	}
-	if msgs := queueRun(t, opts); countContaining(msgs, "resolved: <b>mail is not going out") != 1 {
+	if msgs := queueRun(t, opts); countContaining(msgs, "resolved: <b>letters are waiting to be sent") != 1 {
 		t.Fatalf("not resolved: %v", msgs)
 	}
 }

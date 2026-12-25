@@ -157,7 +157,7 @@ func (h *refundEmail) handle(ctx context.Context, payload []byte) error {
 		return nil
 	}
 
-	if done, err := h.settleEarlierRun(ctx, batchID); err != nil || done {
+	if done, err := h.settleEarlierRun(ctx, batchID, orderID, orgID); err != nil || done {
 		return err
 	}
 
@@ -213,16 +213,18 @@ func (h *refundEmail) handle(ctx context.Context, payload []byte) error {
 	}
 	letter.TicketNumbers = letterTicketNumbers(ctx, h.opts.DB, refundTickets)
 	if sendErr := sendRecorded(ctx, h.opts.Sender, h.opts.DB, h.logger, letter, msg, nil); sendErr != nil {
-		if worker.IsPermanent(sendErr) {
+		if email.IsOutcomeUnknown(sendErr) {
 			// The sweep queues an unmailed refund's letter again unless it is
-			// given up: a refused address stays refused, and a letter the
-			// relay never confirmed must not go out twice.
+			// given up, and this one must not go out twice.
 			h.giveUp(ctx, ids)
 		} else {
+			// A refused address too: the sweep asks a few more times and then
+			// tells the operator, which it does only for letters that nobody
+			// gave up (refunds.alertLostBuyerNotices).
 			h.release(ctx, ids)
 		}
-		h.logger.Warn("delivery: refund e-mail send failed; worker will retry", slog.String("batch_id", batchID.String()))
-		return fmt.Errorf("delivery: send refund e-mail for batch %s: %w", batchID, sendErr)
+		h.logger.Warn("delivery: refund e-mail not sent", slog.String("batch_id", batchID.String()))
+		return fmt.Errorf("delivery: send refund e-mail for batch %s, order %s, organization %s: %w", batchID, orderID, orgID, sendErr)
 	}
 	if err := h.markNotified(context.WithoutCancel(ctx), ids); err != nil {
 		// The letter is out; a lost mark would mail it again after the claim
@@ -252,7 +254,7 @@ func (h *refundEmail) markNotified(ctx context.Context, ids []uuid.UUID) error {
 // settleEarlierRun looks at the letter an earlier run of this job handed over
 // before its worker died. Its refunds are still claimed and unmailed, so
 // without this the sweep would queue a second letter for them later.
-func (h *refundEmail) settleEarlierRun(ctx context.Context, batchID uuid.UUID) (bool, error) {
+func (h *refundEmail) settleEarlierRun(ctx context.Context, batchID, orderID, orgID uuid.UUID) (bool, error) {
 	attempt, _, _ := worker.AttemptFromContext(ctx)
 	earlier, err := emailstatus.EarlierHandoff(ctx, h.opts.DB, worker.JobIDFromContext(ctx), attempt)
 	if err != nil || earlier == emailstatus.HandoffNone {
@@ -271,11 +273,12 @@ func (h *refundEmail) settleEarlierRun(ctx context.Context, batchID uuid.UUID) (
 		return true, h.markNotified(ctx, ids)
 	}
 	h.giveUp(ctx, ids)
-	return true, fmt.Errorf("delivery: refund e-mail for batch %s: %w", batchID, errStoppedWaiting())
+	return true, fmt.Errorf("delivery: refund e-mail for batch %s, order %s, organization %s: %w", batchID, orderID, orgID, errStoppedWaiting())
 }
 
-// giveUp ends the letter of these refunds: the sweep does not queue it again
-// and the order card says the buyer was not told.
+// giveUp ends the letter of these refunds when it may be out: the sweep does
+// not queue it again and the order card says the buyer was not told. The
+// operator learns of it from the dead letter, whose error names the order.
 func (h *refundEmail) giveUp(ctx context.Context, ids []uuid.UUID) {
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

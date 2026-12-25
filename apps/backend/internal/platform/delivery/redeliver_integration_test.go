@@ -120,19 +120,53 @@ func TestRedeliver_AtMostTwiceAndAnHourApart(t *testing.T) {
 	giveUp()
 	r.age("90 minutes")
 	r.wantQueued(0, "third requeue")
-	// A resend by hand is a new request with its own two requeues.
-	r.exec(`UPDATE delivery_jobs SET queued_at = now() - interval '61 minutes' WHERE ticket_id::text = ANY($1)`, r.tickets)
+	// A resend by hand is a new request with its own job and two requeues.
+	r.exec(`UPDATE delivery_jobs SET queued_at = now() WHERE ticket_id::text = ANY($1)`, r.tickets)
+	r.enqueue()
+	giveUp()
+	r.age("61 minutes")
 	r.wantQueued(1, "asked for again")
 }
 
-func TestRedeliver_LetterThatNeverGotAJob(t *testing.T) {
+// TestRedeliver_RowWithoutAJobIsLeftAlone: the gateway's SEND_TICKETS_TO_EMAIL
+// sets the row back to pending and queues no job; nobody promised that letter.
+func TestRedeliver_RowWithoutAJobIsLeftAlone(t *testing.T) {
 	r := newLetterRig(t, relayUp)
 	r.age("2 hours")
-	r.exec(`UPDATE checkout_sessions SET buyer_locale = 'es' WHERE id = (SELECT checkout_session_id FROM orders WHERE id = $1)`, r.seed.OrderID)
-	r.wantQueued(1, "no job at all")
-	if n := r.jobs(`payload->>'locale' = 'es'`); n != 1 {
-		t.Error("the buyer's language was lost")
+	r.wantQueued(0, "no job at all")
+
+	r = lostRig(t)
+	r.exec(`UPDATE delivery_jobs SET queued_at = now() - interval '90 minutes' WHERE ticket_id::text = ANY($1)`, r.tickets)
+	r.wantQueued(0, "only a job from before the row was asked for again")
+}
+
+// TestRedeliver_FailuresAfterTheHandOver: jobs of the older worker carry no
+// "permanent" mark, so the text decides whether the buyer may have the letter.
+func TestRedeliver_FailuresAfterTheHandOver(t *testing.T) {
+	const final = "delivery: send email to b@example.test: smtp: final DATA response: "
+	for text, want := range map[string]int{
+		final + "EOF": 0,
+		final + "read tcp 127.0.0.1:1->127.0.0.1:2: i/o timeout": 0,
+		final + `short response: "??"`:                           0,
+		final + "354 go on":                                      0,
+		final + "451 4.3.0 try again later":                      1,
+		final + "554 5.6.0 message rejected":                     1,
+		final + "421":                                            1,
+		"smtp: dial: connection refused":                         1,
+	} {
+		t.Run(text, func(t *testing.T) {
+			r := lostRig(t)
+			r.exec(`UPDATE worker_jobs SET last_error = $2 WHERE payload->>'ticket_id' = ANY($1)`, r.tickets, text)
+			r.wantQueued(want, text)
+		})
 	}
+	t.Run("one job of the order got no answer", func(t *testing.T) {
+		r := lostRig(t)
+		r.exec(`UPDATE worker_jobs SET last_error = $2, created_at = created_at + interval '1 second'
+			WHERE payload->>'ticket_id' = $1`, r.tickets[0], final+"EOF")
+		r.exec(`UPDATE worker_jobs SET created_at = created_at + interval '5 seconds' WHERE payload->>'ticket_id' = $1`, r.tickets[1])
+		r.wantQueued(0, "an earlier job may have delivered it")
+	})
 }
 
 // TestRedeliver_Exclusions: each case alone keeps the sweep's hands off.

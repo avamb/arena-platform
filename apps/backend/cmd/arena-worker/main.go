@@ -68,8 +68,6 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/egress"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventnote"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventwatch"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlist"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/guestlistteam"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hbil24"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
@@ -339,124 +337,15 @@ func run() error {
 	registerJobRetentionHandler(registry, pool.Pool, logger)
 	registerAnalyticsHandlers(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 
-	// 7b. Idempotency cleanup startup scheduling (feature #48) ---------------
-	// Enqueue an idempotency.cleanup job immediately if none is already
-	// pending in the queue. The handler self-schedules the next run after
-	// each completion, providing cron-like periodic execution.
-	if err := idempotency.ScheduleInitialCleanupJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the cleanup job is a maintenance task. Log the failure
-		// and continue — data correctness is not compromised if the first
-		// cleanup run is delayed.
-		logger.Warn("could not schedule initial idempotency cleanup job", "error", err.Error())
-	} else {
-		logger.Info("idempotency cleanup job scheduled at startup")
-	}
+	// 7b. Periodic jobs -------------------------------------------------------
+	// Every periodic job queues its own next run. seedPeriodicJobs queues the
+	// first one, and it is repeated while the worker runs, because a run can
+	// still end without a next one (a crash, a pass over the claim limit).
+	go keepPeriodicJobsSeeded(rootCtx, reseedInterval, func(ctx context.Context) {
+		seedPeriodicJobs(ctx, pool.Pool, cfg, logger)
+	})
 
-	// 7c. Order expire-sweep startup scheduling (feature #487) ---------------
-	// Same cron-like pattern as the idempotency cleanup above: seed the queue
-	// once, and every subsequent run is enqueued by the handler itself.
-	if err := ordering.ScheduleInitialExpireSweepJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a delayed first sweep only means an already-dead order
-		// lingers in pending_payment a little longer. This job only closes
-		// the order aggregate — the held inventory itself is released by
-		// reservation.expire_sweep, scheduled separately below.
-		logger.Warn("could not schedule initial order expire sweep job", "error", err.Error())
-	} else {
-		logger.Info("order expire sweep job scheduled at startup")
-	}
-
-	if err := conversions.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial conversions sweep job", "error", err.Error())
-	}
-
-	// 7d. Reservation expire-sweep startup scheduling ------------------------
-	// Same cron-like pattern: seed the queue once, and every subsequent run
-	// is enqueued by the handler itself. This is the job that actually
-	// releases TTL-expired reservation holds (session_seats/ga_unit rows and
-	// inventory_ledger.capacity_held) — without it a reservation the buyer
-	// abandoned stays held forever and the session shows sold out with
-	// nothing sold.
-	if err := reservationexpiry.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a delayed first sweep only means an already-dead hold
-		// lingers a little longer before its inventory is released.
-		logger.Warn("could not schedule initial reservation expire sweep job", "error", err.Error())
-	} else {
-		logger.Info("reservation expire sweep job scheduled at startup")
-	}
-	if err := worker.ScheduleInitial(rootCtx, pool.Pool, delivery.JobTypeRedeliverSweep); err != nil {
-		// Non-fatal: a lost ticket letter goes out again a little later.
-		logger.Warn("could not schedule initial ticket redeliver sweep job", "error", err.Error())
-	}
-	scheduleRefundSweep(rootCtx, pool.Pool, logger)
-	scheduleAllPayRefundSweep(rootCtx, pool.Pool, logger)
-	scheduleAllPayReconcile(rootCtx, pool.Pool, logger)
-	scheduleAllPayCancelLinks(rootCtx, pool.Pool, logger)
-	schedulePaymentRecover(rootCtx, pool.Pool, logger)
-	scheduleHoldClose(rootCtx, pool.Pool, logger)
-	scheduleAnalyticsJobs(rootCtx, pool.Pool, logger)
-	scheduleReferralSweep(rootCtx, pool.Pool, logger)
-	if err := cartreminder.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial cart reminder sweep job", "error", err.Error())
-	}
-	scheduleDisputeWatch(rootCtx, pool.Pool, logger)
-	schedulePaymentDomainsSweep(rootCtx, pool.Pool, cfg, logger)
-	scheduleShopSweep(rootCtx, pool.Pool, logger)
-	scheduleShopSubscriptionSweep(rootCtx, pool.Pool, logger)
-
-	// billing.collect writes the billable events the rate job turns into
-	// charges. It runs only once the owner names the date X
-	// (BILLING_COLLECT_SINCE); without it nothing is seeded and the handler
-	// does nothing.
-	if !cfg.BillingCollectSince.IsZero() {
-		if err := billingcollect.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-			logger.Warn("could not schedule initial billing collect job", "error", err.Error())
-		} else {
-			logger.Info("billing collect job scheduled at startup", "since", cfg.BillingCollectSince.Format(time.RFC3339))
-		}
-		if err := billingrate.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-			logger.Warn("could not schedule initial billing rate job", "error", err.Error())
-		}
-	}
-	scheduleBillingReconcile(rootCtx, pool.Pool, cfg, logger)
-	scheduleJobRetention(rootCtx, pool.Pool, logger)
-	if err := tierchain.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the next category opens a little later than announced.
-		logger.Warn("could not schedule initial tier chain sweep job", "error", err.Error())
-	}
-	if err := onboarding.ScheduleInitialSweep(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: reminders and expiry of onboarding drafts run a little later.
-		logger.Warn("could not schedule initial onboarding sweep job", "error", err.Error())
-	}
-	if err := venueplangenerate.ScheduleInitialSweep(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: a stalled hall plan intake reaches an administrator later.
-		logger.Warn("could not schedule initial venue plan generate sweep job", "error", err.Error())
-	}
-	if err := contactform.ScheduleInitialPurge(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: old contact-form messages are deleted a little later.
-		logger.Warn("could not schedule initial contact form purge job", "error", err.Error())
-	}
-	if err := eventwatch.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the operator hears about an event a little later.
-		logger.Warn("could not schedule initial event change watch job", "error", err.Error())
-	}
-	if err := salesalert.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the organizer hears about a sell-out a little later.
-		logger.Warn("could not schedule initial sales state watch job", "error", err.Error())
-	}
-	if err := guestlist.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first guest list goes out a minute later.
-		logger.Warn("could not schedule initial guest list job", "error", err.Error())
-	}
-	if err := guestlistteam.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first team guest list goes out five minutes later.
-		logger.Warn("could not schedule initial team guest list job", "error", err.Error())
-	}
-	if err := scanreport.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		// Non-fatal: the first door report goes out five minutes later.
-		logger.Warn("could not schedule initial scanner session report job", "error", err.Error())
-	}
-
-	// 7e. Ops watchdog startup scheduling -------------------------------------
+	// 7c. Ops watchdog startup scheduling -------------------------------------
 	// ops.watchdog (internal/platform/opswatchdog) is a strictly read-only,
 	// self-scheduling job that turns sales and early-warning conditions into
 	// Telegram messages (internal/platform/opsalert) — built for the first
@@ -467,11 +356,6 @@ func run() error {
 		// which is equally safe (never replays history) — this call just
 		// does it eagerly and up front.
 		logger.Warn("could not seed initial ops watchdog cursors", "error", err.Error())
-	}
-	if err := opswatchdog.ScheduleInitialJob(rootCtx, pool.Pool); err != nil {
-		logger.Warn("could not schedule initial ops watchdog job", "error", err.Error())
-	} else {
-		logger.Info("ops watchdog job scheduled at startup")
 	}
 	opswatchdog.SendStartupMessage(rootCtx, opsNotifier, cfg.AppVersion, cfg.AppCommit)
 

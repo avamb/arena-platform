@@ -325,11 +325,13 @@ func (h *Handler) Handle(ctx context.Context, payload []byte) error {
 					To: to, From: from, FromName: fromName, ReplyTo: m.SenderEmail, Subject: subject, HTMLBody: htmlBody, TextBody: textBody,
 				}); err != nil {
 					failed = append(failed, err)
-					if !worker.IsPermanent(err) {
+					if !emailadapter.IsOutcomeUnknown(err) {
+						// A refused address is asked again too, so the job ends
+						// as a dead letter once only refusals are left.
 						continue
 					}
-					// Refused for good or possibly out: recorded below so a
-					// retry for another address does not mail this one again.
+					// Possibly out: recorded below so a retry for another
+					// address does not mail this one again.
 				}
 				// Recorded at once: a retry after a later address failed
 				// must not mail this one again.

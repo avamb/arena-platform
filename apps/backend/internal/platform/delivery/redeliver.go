@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,6 +39,11 @@ const (
 	redeliverBatch = 100
 )
 
+// noAnswerRe matches the failure of a job, recorded by the worker before
+// 2026-12-25, whose message was handed over and got no 4xx or 5xx answer: the
+// buyer may have that letter. Such a failure is permanent since then.
+const noAnswerRe = `smtp: final DATA response: (?![45][0-9]{2}( |$))`
+
 // redeliverKey counts, in the payload of a job this sweep queued, which
 // requeue of the letter it is. The delivery handler ignores it.
 const redeliverKey = "redelivery"
@@ -53,12 +57,15 @@ const redeliverKey = "redelivery"
 //	jobs  the ticket.deliver jobs of those tickets
 //
 // Only jobs since the letter was last asked for (queued_at: a resend moves it)
-// count towards its attempts. $1 job type, $2 oldest queued_at, $3 newest
-// queued_at and newest job, $4 requeues allowed, $5 limit, $6 the prefix of a
-// failure no retry can cure, $7 the payload key of the requeue number.
+// count, and there must be one: a row nobody queued a job for (the gateway's
+// SEND_TICKETS_TO_EMAIL) is not this sweep's to mail.
+//
+// $1 job type, $2 oldest queued_at, $3 newest queued_at and newest job, $4
+// requeues allowed, $5 limit, $6 the prefix of a failure no retry can cure, $7
+// the payload key of the requeue number, $8 noAnswerRe.
 const lostLettersSQL = `
 WITH cand AS MATERIALIZED (
-	SELECT dj.ticket_id, dj.queued_at, dj.recipient_email, t.order_id, t.complimentary_issuance_id,
+	SELECT dj.ticket_id, dj.queued_at, dj.recipient_email, t.order_id,
 	       CASE WHEN t.order_id IS NOT NULL AND dj.recipient_email IS NOT NULL
 	            THEN t.order_id::text || '|' || dj.recipient_email
 	            ELSE dj.ticket_id::text END AS letter
@@ -85,59 +92,42 @@ WITH cand AS MATERIALIZED (
 	SELECT l.letter,
 	       bool_or(j.status IN ('pending', 'claimed')) AS live,
 	       count(*) FILTER (WHERE j.created_at >= l.asked_at AND j.payload ? $7) AS requeued,
-	       (array_agg(j.status || ':' || COALESCE(j.last_error, '') ORDER BY j.created_at DESC, j.scheduled_at DESC)
-	            FILTER (WHERE j.created_at >= l.asked_at))[1] AS last_outcome,
+	       (array_agg(j.status ORDER BY j.created_at DESC, j.scheduled_at DESC)
+	            FILTER (WHERE j.created_at >= l.asked_at))[1] AS last_status,
+	       bool_or(j.created_at >= l.asked_at
+	               AND (starts_with(j.last_error, $6) OR j.last_error ~ $8)) AS keep_off,
 	       max(j.created_at) FILTER (WHERE j.created_at >= l.asked_at) AS last_at
 	FROM   letters l
 	JOIN   grp g ON g.letter = l.letter
-	LEFT JOIN jobs j ON j.ticket_id = g.ticket_id::text
+	JOIN   jobs j ON j.ticket_id = g.ticket_id::text
 	GROUP  BY l.letter
 ), lost AS (
 	SELECT letter, requeued FROM state
-	WHERE  COALESCE(live, false) = false AND requeued < $4
-	  AND  (last_at IS NULL
-	        OR (last_at <= $3 AND last_outcome LIKE 'failed:%' AND last_outcome NOT LIKE 'failed:' || $6 || '%'))
+	WHERE  NOT live AND requeued < $4 AND last_status = 'failed' AND last_at <= $3
+	  AND  NOT COALESCE(keep_off, false)
 )
-SELECT DISTINCT ON (lost.letter)
-       c.ticket_id, lost.requeued, own.payload,
-       COALESCE((SELECT cs.buyer_locale FROM tickets t JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
-                 WHERE t.id = c.ticket_id), ''),
-       (c.complimentary_issuance_id IS NOT NULL
-        OR EXISTS (SELECT 1 FROM orders o WHERE o.id = c.order_id AND o.source = 'complimentary'))
+SELECT DISTINCT ON (lost.letter) lost.requeued, own.payload
 FROM   lost
 JOIN   cand c ON c.letter = lost.letter
-LEFT JOIN LATERAL (
-	SELECT payload, created_at, scheduled_at FROM jobs j WHERE j.ticket_id = c.ticket_id::text
+JOIN LATERAL (
+	SELECT payload, created_at FROM jobs j WHERE j.ticket_id = c.ticket_id::text
 	ORDER  BY created_at DESC, scheduled_at DESC LIMIT 1
 ) own ON true
-ORDER  BY lost.letter, own.created_at DESC NULLS LAST, c.ticket_id
+ORDER  BY lost.letter, own.created_at DESC, c.ticket_id
 LIMIT  $5`
 
 // lostLetter is one letter to queue again.
 type lostLetter struct {
-	ticketID   uuid.UUID
-	requeued   int
-	payload    []byte
-	locale     string
-	invitation bool
+	requeued int
+	payload  []byte
 }
 
 // body is the payload of the new job: a copy of the ticket's last job, which
-// keeps its template, language and branding, or the least a job needs.
+// keeps its template, language and branding.
 func (l lostLetter) body() ([]byte, error) {
 	fields := map[string]any{}
-	if len(l.payload) > 0 {
-		if err := json.Unmarshal(l.payload, &fields); err != nil {
-			return nil, err
-		}
-	} else {
-		fields["ticket_id"] = l.ticketID.String()
-		if l.locale != "" {
-			fields["locale"] = l.locale
-		}
-		if l.invitation {
-			fields["template"] = TemplateInvitation
-		}
+	if err := json.Unmarshal(l.payload, &fields); err != nil {
+		return nil, err
 	}
 	fields[redeliverKey] = l.requeued + 1
 	return json.Marshal(fields)
@@ -153,13 +143,13 @@ func RedeliverLost(ctx context.Context, pool *pgxpool.Pool, now time.Time) (int,
 			return err
 		}
 		rows, err := tx.Query(ctx, lostLettersSQL, JobType, now.Add(-redeliverUntil), now.Add(-redeliverAfter),
-			redeliverMax, redeliverBatch, worker.PermanentPrefix, redeliverKey)
+			redeliverMax, redeliverBatch, worker.PermanentPrefix, redeliverKey, noAnswerRe)
 		if err != nil {
 			return err
 		}
 		lost, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (lostLetter, error) {
 			var l lostLetter
-			err := row.Scan(&l.ticketID, &l.requeued, &l.payload, &l.locale, &l.invitation)
+			err := row.Scan(&l.requeued, &l.payload)
 			return l, err
 		})
 		if err != nil {

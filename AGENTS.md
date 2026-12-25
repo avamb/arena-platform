@@ -309,7 +309,7 @@ Outbox tables and dead letters, worker_jobs retention, per-binary config, ops wa
 * Every job that mails a person has worker.LetterMaxAttempts = 12 attempts (about an hour) and is listed in letterJobTypes
 * A failure no retry can cure is worker.Permanent(err) or an error with Permanent() bool: wrap send errors with %w
 * A letter whose outcome is unknown (handed over, no answer) is never sent again by itself; a rerun finds it by delivery job or JobLetterID
-* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes
+* A periodic job schedules its next run BEFORE its work with worker.ScheduleNext and is listed in periodicJobTypes and seedPeriodicJobs (repeated every 5 minutes)
 * worker.Run and the outbox dispatcher leave the loop only on a shutdown (check ctx.Err(), not the query's error); otherwise the process exits 1
 * A claimed job without attempts left is dead-lettered by the reaper
 * ticket.redeliver_sweep queues lost ticket letters again (1 to 48 h old, at most twice)

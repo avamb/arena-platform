@@ -14,9 +14,12 @@ const (
 	// anybody taking it. The backlog check needs outboxBacklogThreshold rows,
 	// which a quiet shop collects in days.
 	outboxStalledAfter = 10 * time.Minute
-	// lettersWaitingAttempts: a letter job with this many failed attempts that
-	// is still queued means mail is not going out.
+	// lettersWaitingAttempts: failed attempts after which a letter that is
+	// still queued counts as waiting.
 	lettersWaitingAttempts = 4
+	// lettersWaitingMin letters must wait before anybody is told: one or two
+	// can be a slow mailbox of the recipient.
+	lettersWaitingMin = 3
 )
 
 // Alert fingerprint prefixes of these checks.
@@ -55,7 +58,8 @@ func (r *runner) checkOutboxStalled(ctx context.Context) error {
 }
 
 // checkPeriodicJobs alerts for every expected periodic job without a pending
-// or running row: nothing will ever start it again but a worker restart.
+// or running row. The worker queues such a job again within minutes, so an
+// alert that comes back means its runs keep dying.
 func (r *runner) checkPeriodicJobs(ctx context.Context) error {
 	title := func(jobType string) string { return "periodic job " + jobType + " has no next run" }
 	var current []AlertInput
@@ -78,7 +82,7 @@ func (r *runner) checkPeriodicJobs(ctx context.Context) error {
 				Fingerprint: fpPeriodicLost + ":" + jt,
 				Severity:    "critical",
 				Title:       title(jt),
-				Details:     map[string]any{"job_type": jt, "action": "restart arena-worker"},
+				Details:     map[string]any{"job_type": jt, "action": "arena-worker queues it again within 5 minutes; if this repeats, read its dead letters"},
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -90,26 +94,39 @@ func (r *runner) checkPeriodicJobs(ctx context.Context) error {
 	})
 }
 
-// checkLettersWaiting alerts while letters keep failing: they are still
-// queued, so nothing is lost yet and the mail server can still be repaired.
+// checkLettersWaiting alerts while several letters keep failing: they are
+// still queued, so nothing is lost yet and the mail server can be repaired.
+// The jobs of one order's tickets are one letter.
 func (r *runner) checkLettersWaiting(ctx context.Context) error {
+	const title = "letters are waiting to be sent"
 	var waiting int64
+	var oldest *time.Time
 	if len(r.letterJobTypes) > 0 {
 		if err := r.pool.QueryRow(ctx, `
-			SELECT count(*) FROM worker_jobs
-			 WHERE status = 'pending' AND attempts >= $2 AND job_type = ANY($1)`,
-			r.letterJobTypes, lettersWaitingAttempts).Scan(&waiting); err != nil {
+			SELECT count(DISTINCT w.job_type || '|' || COALESCE(t.order_id::text || '|' || dj.recipient_email, w.payload::text)),
+			       min(w.created_at)
+			  FROM (SELECT job_type, payload, created_at,
+			               CASE WHEN payload->>'ticket_id' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+			                    THEN (payload->>'ticket_id')::uuid END AS ticket_id
+			          FROM worker_jobs
+			         WHERE status = 'pending' AND attempts >= $2 AND job_type = ANY($1)) w
+			  LEFT JOIN tickets t ON t.id = w.ticket_id
+			  LEFT JOIN delivery_jobs dj ON dj.ticket_id = t.id`,
+			r.letterJobTypes, lettersWaitingAttempts).Scan(&waiting, &oldest); err != nil {
 			return fmt.Errorf("letters waiting: %w", err)
 		}
 	}
 	var current []AlertInput
-	if waiting > 0 {
+	if waiting >= lettersWaitingMin && oldest != nil {
 		current = append(current, AlertInput{
 			Fingerprint: fpLettersWaiting + ":mail",
 			Severity:    "critical",
-			Title:       fmt.Sprintf("mail is not going out, %d letters wait", waiting),
-			Details:     map[string]any{"failed_attempts_at_least": lettersWaitingAttempts},
+			Title:       fmt.Sprintf("%d %s", waiting, title),
+			Details: map[string]any{
+				"oldest_waits":             r.clk.Now().Sub(*oldest).Round(time.Minute).String(),
+				"failed_attempts_at_least": lettersWaitingAttempts,
+			},
 		})
 	}
-	return r.engine.Sync(ctx, fpLettersWaiting, current, func(string) string { return "mail is not going out" })
+	return r.engine.Sync(ctx, fpLettersWaiting, current, func(string) string { return title })
 }

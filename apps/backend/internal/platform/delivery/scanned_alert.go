@@ -169,11 +169,13 @@ func NewScannedAlertHandler(opts ScannedAlertOptions) worker.HandlerFunc {
 				// retries (a repeat is a harmless duplicate notice).
 				logger.Warn("delivery: refund-blocked alert not sent", slog.String("org_id", orgID.String()))
 				errs = append(errs, serr)
-				if !worker.IsPermanent(serr) {
+				if !email.IsOutcomeUnknown(serr) {
+					// A refused address is asked again too, so the job ends
+					// as a dead letter once only refusals are left.
 					continue
 				}
-				// Refused for good or possibly out: a retry for the other
-				// owners must not mail this one again, so it is marked too.
+				// Possibly out: a retry for the other owners must not mail
+				// this one again, so it is marked too.
 			}
 			if noticeID != uuid.Nil {
 				if _, merr := opts.DB.Exec(ctx, `INSERT INTO refund_scan_notice_sends (notice_id, email) VALUES ($1, $2)

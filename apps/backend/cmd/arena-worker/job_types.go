@@ -49,7 +49,7 @@ import (
 
 // periodicJobTypes are the self-scheduling jobs this process seeds at start
 // under cfg. ops.watchdog alerts when one of them has no pending or running
-// row. A new periodic job goes here (TestPeriodicJobs_SurviveFailures compares
+// row. A new periodic job goes here and into seedPeriodicJobs (TestPeriodicJobs_SurviveFailures compares
 // the list with what the handlers really schedule).
 func periodicJobTypes(cfg *config.Config) []string {
 	types := []string{
@@ -102,7 +102,8 @@ func periodicJobTypes(cfg *config.Config) []string {
 }
 
 // letterJobTypes are the jobs that send a letter to a person; ops.watchdog
-// counts the ones that keep failing.
+// counts the ones that keep failing. report.deliver is missing on purpose: this
+// process registers no handler for it, so its failures say nothing about mail.
 func letterJobTypes() []string {
 	return []string{
 		adminnotify.JobTypeEmail,

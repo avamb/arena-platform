@@ -93,8 +93,8 @@ func TestRefundBuyerEmail_NoAnswerIsNotRequeued(t *testing.T) {
 	}
 
 	b1 := newBatch()
-	if err := run(b1, uuid.NewString(), 1); !worker.IsPermanent(err) {
-		t.Fatalf("no answer from the mail server: %v, want a permanent failure", err)
+	if err := run(b1, uuid.NewString(), 1); !worker.IsPermanent(err) || !strings.Contains(err.Error(), org.String()) || !strings.Contains(err.Error(), "order ") {
+		t.Fatalf("no answer from the mail server: %v, want a permanent failure that names the order and the organization", err)
 	}
 	if n := requeued(b1); n != 0 {
 		t.Fatalf("the sweep queued %d more letters", n)
@@ -122,4 +122,35 @@ func TestRefundBuyerEmail_NoAnswerIsNotRequeued(t *testing.T) {
 	if n := requeued(b2); n != 0 {
 		t.Fatalf("the sweep queued %d more letters after a crash", n)
 	}
+
+	// A refused address: the sweep asks again, and after its last try the
+	// operator hears which order of which organization it was.
+	b3 := newBatch()
+	if err := srv.pgxPool.QueryRow(ctx, `SELECT order_id FROM refund_batches WHERE id = $1`, b3).Scan(&orderID); err != nil {
+		t.Fatal(err)
+	}
+	sender.fail = &email.RecipientError{Err: errors.New("550 5.1.1 no such user")}
+	if err := run(b3, uuid.NewString(), 1); !worker.IsPermanent(err) {
+		t.Fatalf("refused address: %v, want a permanent failure", err)
+	}
+	exec(`INSERT INTO worker_jobs (job_type, payload, status, max_attempts, created_at)
+		SELECT $1, jsonb_build_object('batch_id', $2::text), 'failed', 12, now() FROM generate_series(1, 6)`, refunds.JobTypeBuyerEmail, b3)
+	told := &lostNoticeChat{}
+	if _, err := engine.AlertLostBuyerNotices(ctx, told); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(told.text, orderID.String()) || !strings.Contains(told.text, org.String()) {
+		t.Fatalf("the operator was not told about the refused letter: %q", told.text)
+	}
+	if n := requeued(b3); n != 6 {
+		t.Fatalf("the sweep queued %d more letters after the alert", n-6)
+	}
+}
+
+// lostNoticeChat collects the operator's messages.
+type lostNoticeChat struct{ text string }
+
+func (c *lostNoticeChat) Send(_ context.Context, html string) error {
+	c.text += html + "\n"
+	return nil
 }
