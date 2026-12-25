@@ -24,10 +24,9 @@
 //	─────────────────────  ────────────────────────────────────────────────────────
 //	users                  Anonymize: email → deleted-{uuid}@arena.invalid,
 //	                         password_hash → '', anonymized_at → now()
-//	email_verification_tokens  CASCADE-deleted when user row is anonymized
-//	                            (ON DELETE CASCADE on user_id FK)
+//	email_verification_tokens  Unused ones are closed (used_at → now())
 //	refresh_tokens         CASCADE-deleted (ON DELETE CASCADE)
-//	password_reset_tokens  CASCADE-deleted (ON DELETE CASCADE)
+//	password_reset_tokens  Unused ones are closed (used_at → now())
 //	memberships            Retained with user_id FK (org membership history)
 //	                         — may be purged in a later cleanup pass
 //	orders / payments      RETAINED (accounting law — not yet implemented)
@@ -259,6 +258,13 @@ func (p *GDPRProcessor) processDelete(ctx context.Context, req gen.DataSubjectRe
 		}
 	} else if err := p.forgetMarketing(ctx, addr); err != nil {
 		return fmt.Errorf("processDelete: forget marketing consents: %w", err)
+	}
+	// No e-mailed link may set a password on the anonymized account.
+	if err := p.queries.InvalidateUserVerificationTokens(ctx, req.UserID); err != nil {
+		return fmt.Errorf("processDelete: close verification tokens: %w", err)
+	}
+	if err := p.queries.InvalidateUserPasswordResetTokens(ctx, req.UserID); err != nil {
+		return fmt.Errorf("processDelete: close password reset tokens: %w", err)
 	}
 	// AnonymizeUser replaces PII with placeholder values and sets anonymized_at.
 	if err := p.queries.AnonymizeUser(ctx, req.UserID); err != nil {

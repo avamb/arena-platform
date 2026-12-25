@@ -30,14 +30,6 @@ SELECT token, user_id, expires_at, used_at
 FROM email_verification_tokens
 WHERE token = $1;
 
--- name: MarkEmailVerified :one
--- Sets email_verified_at on the user row. Returns the updated timestamps
--- so the handler can include them in the response.
-UPDATE users
-SET email_verified_at = now()
-WHERE id = $1
-RETURNING id, email, email_verified_at;
-
 -- name: MarkEmailVerifiedIfUnset :exec
 -- Sets email_verified_at when it is still NULL. A completed password reset
 -- proves the address is read by the account's owner.
@@ -45,11 +37,27 @@ UPDATE users
 SET email_verified_at = now()
 WHERE id = $1 AND email_verified_at IS NULL;
 
--- name: MarkVerificationTokenUsed :exec
--- Stamps used_at on the token so replay attempts are rejected with 410.
+-- name: ConsumeEmailVerificationToken :one
+-- Stamps used_at on an unused, unexpired token and returns its owner.
+-- No row is returned when it is unknown, already used or expired.
 UPDATE email_verification_tokens
 SET used_at = now()
-WHERE token = $1;
+WHERE token = $1 AND used_at IS NULL AND expires_at > now()
+RETURNING user_id;
+
+-- name: InvalidateUserVerificationTokens :exec
+-- Closes every verification token of the user that is still unused.
+UPDATE email_verification_tokens
+SET used_at = now()
+WHERE user_id = $1 AND used_at IS NULL;
+
+-- name: LockUserEmailState :one
+-- Locks the user row against changes until the transaction ends and returns
+-- when the address was confirmed.
+SELECT email_verified_at
+FROM users
+WHERE id = $1
+FOR NO KEY UPDATE;
 
 -- name: UpdateUserPassword :exec
 -- Updates the bcrypt password_hash for the given user ID.

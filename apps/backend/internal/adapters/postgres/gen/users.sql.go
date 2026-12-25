@@ -120,33 +120,6 @@ func (q *Queries) GetEmailVerificationToken(ctx context.Context, token string) (
 	return i, err
 }
 
-const markEmailVerified = `-- name: MarkEmailVerified :one
-UPDATE users
-SET email_verified_at = now()
-WHERE id = $1
-RETURNING id, email, email_verified_at
-`
-
-// MarkEmailVerifiedRow is the result type for MarkEmailVerified.
-type MarkEmailVerifiedRow struct {
-	ID              uuid.UUID  `json:"id"`
-	Email           string     `json:"email"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at"`
-}
-
-// MarkEmailVerified sets email_verified_at = now() on the user row identified by id.
-// Returns the updated row. Used by the email-verification handler after the token check.
-func (q *Queries) MarkEmailVerified(ctx context.Context, id uuid.UUID) (MarkEmailVerifiedRow, error) {
-	row := q.db.QueryRow(ctx, markEmailVerified, id)
-	var i MarkEmailVerifiedRow
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.EmailVerifiedAt,
-	)
-	return i, err
-}
-
 const markEmailVerifiedIfUnset = `-- name: MarkEmailVerifiedIfUnset :exec
 UPDATE users
 SET email_verified_at = now()
@@ -154,24 +127,58 @@ WHERE id = $1 AND email_verified_at IS NULL
 `
 
 // MarkEmailVerifiedIfUnset sets email_verified_at = now() when it is still
-// NULL and leaves an earlier confirmation as it is. Used by the
-// password-reset confirm handler: the reset link proves the address.
+// NULL and leaves an earlier confirmation as it is. Used when a password is
+// set through an e-mailed link: the link proves the address.
 func (q *Queries) MarkEmailVerifiedIfUnset(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markEmailVerifiedIfUnset, id)
 	return err
 }
 
-const markVerificationTokenUsed = `-- name: MarkVerificationTokenUsed :exec
+const consumeEmailVerificationToken = `-- name: ConsumeEmailVerificationToken :one
 UPDATE email_verification_tokens
 SET used_at = now()
-WHERE token = $1
+WHERE token = $1 AND used_at IS NULL AND expires_at > now()
+RETURNING user_id
 `
 
-// MarkVerificationTokenUsed stamps used_at on the token row so subsequent
-// replay attempts are rejected with 410 Gone.
-func (q *Queries) MarkVerificationTokenUsed(ctx context.Context, token string) error {
-	_, err := q.db.Exec(ctx, markVerificationTokenUsed, token)
+// ConsumeEmailVerificationToken stamps used_at on an unused, unexpired token
+// and returns its owner. A token is consumed at most once. Returns
+// pgx.ErrNoRows when the token is unknown, already used or expired.
+func (q *Queries) ConsumeEmailVerificationToken(ctx context.Context, token string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, consumeEmailVerificationToken, token)
+	var userID uuid.UUID
+	err := row.Scan(&userID)
+	return userID, err
+}
+
+const invalidateUserVerificationTokens = `-- name: InvalidateUserVerificationTokens :exec
+UPDATE email_verification_tokens
+SET used_at = now()
+WHERE user_id = $1 AND used_at IS NULL
+`
+
+// InvalidateUserVerificationTokens closes every verification token of the
+// user that is still unused.
+func (q *Queries) InvalidateUserVerificationTokens(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, invalidateUserVerificationTokens, userID)
 	return err
+}
+
+const lockUserEmailState = `-- name: LockUserEmailState :one
+SELECT email_verified_at
+FROM users
+WHERE id = $1
+FOR NO KEY UPDATE
+`
+
+// LockUserEmailState locks the user row against changes until the transaction
+// ends and returns when the address was confirmed (nil = never). Returns
+// pgx.ErrNoRows when the user does not exist.
+func (q *Queries) LockUserEmailState(ctx context.Context, id uuid.UUID) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, lockUserEmailState, id)
+	var emailVerifiedAt *time.Time
+	err := row.Scan(&emailVerifiedAt)
+	return emailVerifiedAt, err
 }
 
 const updateUserPassword = `-- name: UpdateUserPassword :exec
