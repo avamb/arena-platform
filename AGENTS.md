@@ -413,6 +413,7 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* A payment after its date was cancelled or its event deleted: order paid, no tickets, no automatic refund, the organizer decides (dategone, late_payments organizer_decides, 0266)
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -456,6 +457,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The old refund webhook applies an event in one transaction, a failure answers 500 and keeps nothing
 * A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
+* An order without tickets is refunded as one unit whose ticket_id is the order's id (status not_issued, refunds/unissued.go)
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -580,6 +582,7 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
 * An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
 * The bulk price keeps the planned price steps unless windows is sent
+* A cancellation also reaches an order paid a moment ago whose tickets are still being issued (AffectedOrders, TicketsPending)
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
