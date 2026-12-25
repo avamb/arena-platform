@@ -67,7 +67,7 @@ func (o GrowthLetterOptions) renderer() (*templates.Renderer, error) {
 	if o.Templates != nil {
 		return o.Templates, nil
 	}
-	return templates.New()
+	return templates.Shared()
 }
 
 // ResumePath is the API path the reminder links to: it sends the buyer to

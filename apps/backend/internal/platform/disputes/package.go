@@ -148,7 +148,13 @@ func BuildPackage(d Dispute, f Facts, orgLocale string, budget Budget, emailTo s
 	return b, nil
 }
 
-func renderFile(kind string, d Dispute, f Facts, l labels, maxPages int) (RenderedFile, error) {
+func renderFile(kind string, d Dispute, f Facts, l labels, maxPages int) (file RenderedFile, err error) {
+	// A renderer panic fails the build instead of the worker.
+	defer func() {
+		if p := recover(); p != nil {
+			file, err = RenderedFile{}, fmt.Errorf("disputes: render %s: pdf renderer panic: %v", kind, p)
+		}
+	}()
 	orderNo := "—"
 	if f.Order != nil {
 		orderNo = strconv.FormatInt(f.Order.Number, 10)
