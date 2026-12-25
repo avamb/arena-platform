@@ -46,7 +46,7 @@
     preloadMode,
     type PreparedCheckout,
   } from './lib/preparedCheckout.js';
-  import { cartQuoteKey, promoErrorMessage, isPromoErrorCode } from './lib/promo.js';
+  import { cartQuoteKey, formatAmount, promoErrorMessage, isPromoErrorCode } from './lib/promo.js';
   import {
     afterCheckoutErrorChange,
     checkoutError as makeCheckoutError,
@@ -58,12 +58,15 @@
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
   import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
   import { createStartAttempts } from './lib/startAttempt.js';
+  import { CHECK_AGAIN_AFTER, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
+  import { withTimeout } from './lib/timeout.js';
+  import { priceFixFrom, shownAmounts, type PriceFix } from './lib/priceChange.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
   import { forgetWantedPromo, resolveWantedPromo } from './lib/referral.js';
   import { MAX_CART_SEATS, cartLimitMessage, seatCapMessage } from './lib/cartLimits.js';
-  import { buyerErrorText } from './lib/errorI18n.js';
+  import { buyerErrorText, getErrorStrings } from './lib/errorI18n.js';
   import { pausedSalesState } from './lib/saleSubscribe.js';
   import { buildTierColorMap } from './lib/seatmap-render.js';
   import { createPaymentInfoNotifier } from './lib/paymentInfo.js';
@@ -555,6 +558,9 @@
   /** …and the refusal was about numbered seats, not general admission. */
   let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
+  // Set while the order status could not be read (lib/statusRetry.ts).
+  let statusRetry = $state.raw<{ failures: number; run: () => void } | null>(null);
+  let statusBusy = $state(false);
   // When a pending order on the status view turns into "not paid yet" with
   // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
   // null: the plain spinner (status-only, or a payment going through here).
@@ -738,10 +744,10 @@
 
   // The cart bar names the same total as the Pay button: with a platform quote
   // of this cart (promo code or the mailing tick) it shows that quote.
-  const miniQuote = $derived.by(() => {
-    const q = sheetQuote(promo.quote, marketingQ, marketingTicked, cartKey, promo.code);
-    return q && q.cartKey === cartKey ? { total: q.total, fee: q.fee, currency: q.currency } : null;
-  });
+  const cartQuote = $derived(sheetQuote(promo.quote, marketingQ, marketingTicked, cartKey, promo.code));
+  const miniQuote = $derived(
+    currentPriceFix ? { ...currentPriceFix, fee: 0 } : cartQuote?.cartKey === cartKey ? cartQuote : null,
+  );
 
   const promoCtl = createPromoController({
     getCartKey: () => cartKey,
@@ -816,6 +822,30 @@
   const shopQuoteContext = $derived(JSON.stringify([cartKey, promo.code, marketingTicked, marketingDiscountUsedFor]));
   const currentShopPrice = $derived(shopPrice?.key === shopQuoteContext ? shopPrice.pricing : null);
   const shopPricePending = $derived(selectedShopItems.length > 0 && currentShopPrice === null);
+
+  // ── The total the buyer sees (lib/priceChange.ts) ──────────────────────────
+  //
+  // checkout/start names it as `expected_total`. After 409 price_changed the
+  // sheet shows the platform's total instead, for as long as the cart, the
+  // code, the tick and the listed total stay what they were.
+
+  let priceFix = $state.raw<PriceFix | null>(null);
+  const listed = $derived(
+    shownAmounts(cart.lines, selectedSession?.service_fee_percent, cartQuote, cartKey, currentShopPrice),
+  );
+  const priceKey = $derived(JSON.stringify([shopQuoteContext, selectedShopItems, listed.total, listed.currency]));
+  const currentPriceFix = $derived(priceFix?.key === priceKey ? priceFix : null);
+  /** Undefined when the sheet shows no total, or the tick's reward is not priced (yet). */
+  const expectedTotal = $derived.by(() => {
+    if (currentPriceFix) return currentPriceFix.total;
+    const rewardUnpriced =
+      marketingTicked &&
+      !currentShopPrice &&
+      !!selectedSession?.marketing_optin?.discount &&
+      marketingDiscountUsedFor !== selectedSession.id &&
+      cartQuote === promo.quote;
+    return listed.currency && !rewardUnpriced ? listed.total : undefined;
+  });
 
   $effect(() => {
     const session = selectedSession?.id;
@@ -1080,6 +1110,7 @@
     if (holdView.holdToken) payload.hold_token = holdView.holdToken;
     else if (seats.length > 0) payload.seats = seats;
     if (gaItems.length > 0) payload.ga_items = gaItems;
+    payload.expected_total = expectedTotal;
     const returnUrl = buildReturnUrl();
     if (returnUrl) payload.return_url = returnUrl;
     if (typeof normLocale === 'string' && normLocale.length > 0) payload.locale = normLocale;
@@ -1101,7 +1132,11 @@
   // Spec 67 §4.5 (cancel): with a hold the order goes and the seats stay in the hold.
   const preparedCtl = createPreparedCheckout({
     prepare: (idempotencyKey) =>
-      postCheckoutPrepare(normFeedToken, buildPreparePayload(), resolvedApiBase, idempotencyKey),
+      postCheckoutPrepare(normFeedToken, buildPreparePayload(), resolvedApiBase, idempotencyKey).catch((err: unknown) => {
+        // Said before "Pay": the classic start then goes with the new total.
+        priceFix = priceFixFrom(err, priceKey) ?? priceFix;
+        throw err;
+      }),
     attach: (token, body) => postCheckoutBuyer(token, body, resolvedApiBase),
     cancel: (token) =>
       postCheckoutCancel(token, resolvedApiBase, { keepalive: true, keepHold: holdView.holdToken !== null }),
@@ -1688,6 +1723,8 @@
 
   async function handleCheckout(values: BuyerFormValues): Promise<void> {
     if (!selectedSession || !normFeedToken || shopPricePending || shopLocked || shopStepOffers) return;
+    // The total on the button at the press, whatever changes while it is sent.
+    const agreedTotal = expectedTotal;
     // preload-payment="checkout": a prepared checkout is used when it can be;
     // otherwise (or after any failure) the classic path below runs unchanged.
     if (preload === 'checkout' && selectedShopItems.length === 0) {
@@ -1725,6 +1762,7 @@
         selectedSession.buyer_fields as import('./lib/checkout.js').BuyerFieldConfig[],
         promo.code,
       );
+      payload.expected_total = agreedTotal;
       if (selectedShopItems.length) {
         payload.shop_items = selectedShopItems;
         payload.age_confirmed = selectedShopAgeConfirmed;
@@ -1872,9 +1910,15 @@
       // WID-S2: parse nested envelope 409 seat conflicts and surface them on
       // the seat map via the conflictKeys prop (SeatMapView → applyConflictHighlight).
       const conflicts = parseConflictsFromApiError(err);
+      const newPrice = priceFixFrom(err, priceKey);
       if (conflicts.length > 0) {
         conflictKeys = conflictKeySet(conflicts);
         checkoutError = makeCheckoutError('conflict', t.conflict_notice);
+      } else if (newPrice) {
+        // Nothing was held or charged: the sheet shows the new total and its
+        // notice, and the next "Pay" agrees to it.
+        conflictKeys = new Set();
+        priceFix = newPrice;
       } else if (err instanceof ApiError && isPromoErrorCode(err.code)) {
         // The quote said yes but start says no (a cap was used up in between,
         // or the buyer's e-mail is over the per-customer limit, which a quote
@@ -1939,10 +1983,17 @@
    *                 a bank's own page.
    */
   async function loadOrderStatus(token: string, resume = false, fromBank = false): Promise<void> {
+    statusBusy = true;
     try {
-      orderStatus = resume
-        ? await getCheckoutStatus(token, resolvedApiBase, { includePayment: true })
-        : await getCheckoutStatus(token, resolvedApiBase);
+      const read = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
+        resume
+          ? getCheckoutStatus(token, resolvedApiBase, { includePayment: true })
+          : getCheckoutStatus(token, resolvedApiBase),
+      );
+      // The buyer left this order while it was being read.
+      if (checkoutToken !== token) return;
+      orderStatus = read;
+      statusRetry = null;
       // WID-T3: use server-side expires_at from order-status to drive countdown.
       holdExpiresAt = orderStatus.expires_at ?? null;
       const resumed = orderStatus.payment;
@@ -1997,6 +2048,18 @@
         });
       }
     } catch (err) {
+      if (checkoutToken !== token) return;
+      if (isLostAnswer(err)) {
+        // Nothing is known about the order: keep the token and ask again. The
+        // view says "checking" and has no way to a second purchase.
+        orderStatus = null;
+        statusRetry = {
+          failures: (statusRetry?.failures ?? 0) + 1,
+          run: () => void loadOrderStatus(token, resume, fromBank),
+        };
+        return;
+      }
+      statusRetry = null;
       const apiErr = err as ApiError;
       if (apiErr?.status === 401) {
         // WID-T3: Token may have expired — attempt silent recovery without page reload.
@@ -2041,8 +2104,19 @@
       }
       loadError = buyerErrorText(err, normLocale, t.error_order_status);
       stage = 'selecting';
+    } finally {
+      statusBusy = false;
     }
   }
+
+  // The next read after a lost answer: growing pauses, only while the page is
+  // visible. A read in flight (also one the buyer asked for) stops the clock.
+  $effect(() => {
+    const retry = statusRetry;
+    if (retry && !statusBusy && stage === 'order-status') {
+      return retryWhenVisible(retry.run, retryPauseMs(retry.failures));
+    }
+  });
 
   /**
    * A new tab found the token a closed tab kept (localStorage). It is resumed
@@ -2125,7 +2199,7 @@
     const timer = setInterval(() => {
       if (inFlight || !alive) return;
       inFlight = true;
-      void getCheckoutStatus(token, resolvedApiBase)
+      void withTimeout(STATUS_READ_TIMEOUT_MS, () => getCheckoutStatus(token, resolvedApiBase))
         .then(
           async (s) => {
             if (!alive || checkoutToken !== token || stage !== 'order-status') return;
@@ -2424,19 +2498,30 @@
     <!-- Pay on this page: the payment screen below, outside this chain, so a
          prepared (hidden) screen is the same instance once shown. -->
 
-  {:else if stage === 'redirecting'}
-    <!-- ── Redirecting to payment ─────────────────────────────────────────── -->
+  {:else if stage === 'order-status' && statusRetry}
+    <!-- ── The status could not be read: asked again, no way to buy twice ── -->
     <div class="arena-tickets-frame">
-      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.redirecting_to_payment}</div>
+      <OrderStatus
+        status={{ status: 'pending', items: [], tickets: [] } as unknown as CheckoutStatusResponse}
+        locale={normLocale}
+        checking
+        onCheckAgain={statusRetry.failures < CHECK_AGAIN_AFTER ? undefined : () => {
+          if (!statusBusy) statusRetry?.run();
+        }}
+      />
+    </div>
+
+  {:else if stage === 'redirecting' || stage === 'order-status'}
+    <!-- ── Redirecting to payment, or the first read of the order status ──── -->
+    <div class="arena-tickets-frame">
+      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{stage === 'redirecting' ? t.redirecting_to_payment : t.loading}</div>
     </div>
 
   {:else if statusOnly}
-    <!-- status-only: there is no picker to fall back to, only the wait for the
-         status or the reason it could not be read. -->
+    <!-- status-only: there is no picker to fall back to, only the reason the
+         status could not be read. -->
     {#if loadError}
       <div class="arena-tickets-error" role="alert">{loadError}</div>
-    {:else if stage === 'order-status'}
-      <div class="arena-tickets-loading" aria-live="polite" aria-busy="true">{t.loading}</div>
     {/if}
 
   {:else if hasToken}
@@ -2703,6 +2788,7 @@
         locale={normLocale}
         submitting={checkoutSubmitting}
         submitError={checkoutError?.text ?? null}
+        priceFix={currentPriceFix}
         promoCode={promo.code}
         promoQuote={promo.quote}
         {cartKey}

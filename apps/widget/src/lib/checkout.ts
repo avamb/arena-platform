@@ -252,6 +252,8 @@ export interface CheckoutStartPayload {
    * when the host page set `tracking-consent` to granted or denied.
    */
   buyer_context?: import('./buyerContext.js').BuyerContextPayload;
+  /** The total the sheet showed, minor units: another price is 409 `checkout.price_changed`. */
+  expected_total?: number;
 }
 
 /**
@@ -273,6 +275,8 @@ export interface CheckoutPreparePayload {
   /** Must contain `stripe_elements`. */
   capabilities: string[];
   buyer_context?: import('./buyerContext.js').BuyerContextPayload;
+  /** The total the sheet showed, minor units: another price is 409 `checkout.price_changed`. */
+  expected_total?: number;
   prepare: true;
 }
 

@@ -99,6 +99,12 @@ interface Platform {
   /** A status read with ?include=payment re-supplies the embedded payment block. */
   resumePayment: boolean;
   starts: number;
+  /** How the next status reads fail: an HTTP status, or 0 for a network error. */
+  statusFailures: number[];
+  /** What the cart costs now, minor units: another `expected_total` is 409 checkout.price_changed. */
+  price: number;
+  startBodies: { expected_total?: number; prepare?: boolean }[];
+  startKeys: string[];
 }
 
 /**
@@ -116,6 +122,10 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
     cancelOffline: false,
     resumePayment: false,
     starts: 0,
+    statusFailures: [],
+    price: 2500,
+    startBodies: [],
+    startKeys: [],
   };
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   // Anything not mocked below answers 404 (fire-and-forget calls such as /paying).
@@ -125,6 +135,23 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
   await target.route(`**/v1/public/feeds/${FEED_TOKEN}/events/${EVENT_ID}`, (route) => route.fulfill(json(eventDetail())));
   await target.route(`**/v1/public/feeds/${FEED_TOKEN}/checkout/start`, (route) => {
     p.starts += 1;
+    const sent = route.request().postDataJSON() as Platform['startBodies'][number];
+    p.startBodies.push(sent);
+    p.startKeys.push(route.request().headers()['idempotency-key'] ?? '');
+    if (sent.expected_total !== undefined && sent.expected_total !== p.price) {
+      return route.fulfill(
+        json(
+          {
+            error: {
+              code: 'checkout.price_changed',
+              message: 'The price of this cart has changed.',
+              details: { expected_total: sent.expected_total, actual_total: p.price, currency: 'EUR' },
+            },
+          },
+          409,
+        ),
+      );
+    }
     const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
     if (start === 'elements') {
       return route.fulfill(
@@ -147,6 +174,9 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
   await target.route(/\/v1\/public\/checkout\/([^/?]+)(\?.*)?$/, (route) => {
     const t = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '');
     p.statusCalls.push(t);
+    const failure = p.statusFailures.shift();
+    if (failure === 0) return route.abort('internetdisconnected');
+    if (failure !== undefined) return route.fulfill(json({ error: { code: 'unavailable', message: 'busy' } }, failure));
     const s = p.status.get(t) ?? 'pending';
     const withPayment = p.resumePayment && s === 'pending' && route.request().url().includes('include=payment');
     return route.fulfill(
@@ -479,6 +509,67 @@ for (const [label, device] of [
       const events = await page.evaluate(() => (window as unknown as { __arenaEvents: string[] }).__arenaEvents);
       expect(events.filter((e) => e === 'arena:order_paid')).toHaveLength(1);
     });
+
+    test('a return from the bank whose status cannot be read: "checking", then paid by itself', async ({ page }) => {
+      const p = await mockPlatform(page, 'hosted', 'ck-lost');
+      p.status.set('ck-lost', 'paid');
+      p.statusFailures = [0, 503, 429];
+      await page.goto(`${DEMO}?checkout_token=ck-lost`);
+      const widget = page.locator('#widget-exit');
+      await expect(widget.getByText('Checking your payment')).toBeVisible({ timeout: 15_000 });
+      await expect(widget.getByText('Checking your payment')).toContainText('your tickets will come by e-mail');
+      // No way to a second purchase, and no word of a failure.
+      await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toHaveCount(0);
+      await expect(widget.locator('.arena-tickets-error')).toHaveCount(0);
+      await expect(widget.getByTestId('check-again')).toBeVisible({ timeout: 10_000 });
+      await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
+      expect(p.statusCalls).toEqual(['ck-lost', 'ck-lost', 'ck-lost', 'ck-lost']);
+      expect(p.starts).toBe(0);
+    });
+
+    test('"Check again" asks at once', async ({ page }) => {
+      const p = await mockPlatform(page, 'hosted', 'ck-again');
+      p.status.set('ck-again', 'paid');
+      // The fourth read would come 4 s after the third failure, the fifth 8 s later.
+      p.statusFailures = [503, 503, 503, 503];
+      await page.goto(`${DEMO}?checkout_token=ck-again`);
+      const widget = page.locator('#widget-exit');
+      await expect.poll(() => p.statusCalls.length, { timeout: 15_000 }).toBe(4);
+      await widget.getByTestId('check-again').click();
+      await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 3000 });
+      expect(p.statusCalls).toHaveLength(5);
+    });
+
+    for (const prepared of [false, true]) {
+      test(`a changed price is shown first and paid only by the next "Pay"${prepared ? ' (prepared order)' : ''}`, async ({ page }) => {
+        await page.addInitScript(fakeStripe);
+        if (prepared) {
+          await page.addInitScript(() => {
+            document.addEventListener('DOMContentLoaded', () =>
+              document.querySelector('arena-tickets')?.setAttribute('preload-payment', 'checkout'),
+            );
+          });
+        }
+        const p = await mockPlatform(page, 'elements', 'ck-price');
+        p.price = 2700;
+        await choseOneTicketAndPay(page);
+        const sheet = page.locator('#widget-exit').locator('.sheet');
+        if (!prepared) {
+          await expect(sheet.getByTestId('price-changed')).toContainText('€27');
+          await expect(sheet.locator('button[type="submit"]')).toContainText('€27');
+          await expect(page.getByTestId('payment-screen')).toHaveCount(0);
+          await page.waitForTimeout(500);
+          expect(p.startBodies.map((b) => b.expected_total)).toEqual([2500]);
+          await sheet.locator('button[type="submit"]').click();
+        } else {
+          // The refusal of the prepared start came before "Pay": the button already named the new total.
+          expect(p.startBodies[0]).toMatchObject({ prepare: true, expected_total: 2500 });
+        }
+        await expect(page.getByTestId('payment-screen')).toBeVisible({ timeout: 15_000 });
+        expect(p.startBodies.map((b) => b.expected_total)).toEqual([2500, 2700]);
+        expect(p.startKeys[1]).not.toBe(p.startKeys[0]);
+      });
+    }
 
     test('a closed tab: a new tab resumes a pending order', async ({ context }) => {
       await mockPlatform(context, 'hosted', 'ck-tab');

@@ -25,6 +25,12 @@ export interface ErrorStrings {
   invalid_email: string;
   /** Anything unexpected. */
   generic: string;
+  /** The order status could not be read yet; it never says that the payment failed. */
+  status_checking: string;
+  /** Button: read the order status now. */
+  check_again: string;
+  /** The platform prices the cart otherwise than the sheet did; {total} is the new total. */
+  price_changed: string;
 }
 
 export const ERROR_I18N: Record<string, ErrorStrings> = {
@@ -34,6 +40,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'Check the e-mail address. It must look like anna@example.com, without spaces. Correct it and try again.',
     generic: 'Something went wrong. Please try again.',
+    status_checking: 'Checking your payment… If you have paid, do not pay again: your tickets will come by e-mail.',
+    check_again: 'Check again',
+    price_changed: 'The price has changed. The new total is {total}. Check it before you continue.',
   },
   ru: {
     payment_unavailable:
@@ -41,6 +50,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'Проверьте адрес электронной почты. Он должен выглядеть так: anna@example.com, без пробелов. Исправьте его и попробуйте ещё раз.',
     generic: 'Произошла ошибка. Пожалуйста, попробуйте ещё раз.',
+    status_checking: 'Проверяем оплату… Если вы уже заплатили, не платите ещё раз: билеты придут на электронную почту.',
+    check_again: 'Проверить ещё раз',
+    price_changed: 'Цена изменилась. Новая сумма: {total}. Проверьте её, прежде чем продолжить.',
   },
   cs: {
     payment_unavailable:
@@ -48,6 +60,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'Zkontrolujte e-mailovou adresu. Musí vypadat jako anna@example.com, bez mezer. Opravte ji a zkuste to znovu.',
     generic: 'Něco se pokazilo. Zkuste to prosím znovu.',
+    status_checking: 'Ověřujeme platbu… Pokud jste už zaplatili, neplaťte znovu: vstupenky přijdou e-mailem.',
+    check_again: 'Zkontrolovat znovu',
+    price_changed: 'Cena se změnila. Nová celková částka: {total}. Než budete pokračovat, zkontrolujte ji.',
   },
   he: {
     payment_unavailable:
@@ -55,6 +70,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'בדקו את כתובת האימייל. היא צריכה להיראות כמו anna@example.com, בלי רווחים. תקנו אותה ונסו שוב.',
     generic: 'משהו השתבש. אנא נסה שוב.',
+    status_checking: 'בודקים את התשלום… אם כבר שילמתם, אל תשלמו שוב: הכרטיסים יישלחו באימייל.',
+    check_again: 'בדיקה חוזרת',
+    price_changed: 'המחיר השתנה. הסכום החדש: {total}. בדקו אותו לפני שתמשיכו.',
   },
   es: {
     payment_unavailable:
@@ -62,6 +80,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'Revisa la dirección de correo electrónico. Debe tener la forma anna@example.com, sin espacios. Corrígela e inténtalo de nuevo.',
     generic: 'Algo ha salido mal. Inténtalo de nuevo.',
+    status_checking: 'Estamos comprobando el pago… Si ya has pagado, no pagues otra vez: las entradas llegarán por correo electrónico.',
+    check_again: 'Comprobar de nuevo',
+    price_changed: 'El precio ha cambiado. El nuevo total es {total}. Compruébalo antes de continuar.',
   },
   de: {
     payment_unavailable:
@@ -69,6 +90,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       'Prüfen Sie die E-Mail-Adresse. Sie muss wie anna@example.com aussehen, ohne Leerzeichen. Korrigieren Sie sie und versuchen Sie es erneut.',
     generic: 'Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.',
+    status_checking: 'Wir prüfen Ihre Zahlung… Wenn Sie schon bezahlt haben, zahlen Sie nicht noch einmal: Die Tickets kommen per E-Mail.',
+    check_again: 'Erneut prüfen',
+    price_changed: 'Der Preis hat sich geändert. Der neue Gesamtbetrag ist {total}. Prüfen Sie ihn, bevor Sie fortfahren.',
   },
   fr: {
     payment_unavailable:
@@ -76,6 +100,9 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     invalid_email:
       "Vérifiez l'adresse e-mail. Elle doit ressembler à anna@example.com, sans espaces. Corrigez-la et réessayez.",
     generic: "Une erreur s'est produite. Veuillez réessayer.",
+    status_checking: 'Nous vérifions votre paiement… Si vous avez déjà payé, ne payez pas une deuxième fois : les billets arriveront par e-mail.',
+    check_again: 'Vérifier à nouveau',
+    price_changed: 'Le prix a changé. Le nouveau total est {total}. Vérifiez-le avant de continuer.',
   },
 };
 

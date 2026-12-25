@@ -50,7 +50,7 @@ function orderPart(payload: CheckoutStartPayload): string {
  * the platform looks at the key, so they say nothing about an order an earlier,
  * lost answer may have created.
  */
-function settles(status: number): boolean {
+export function settles(status: number): boolean {
   return status < 500 && status !== 408 && status !== 425 && status !== 429;
 }
 
