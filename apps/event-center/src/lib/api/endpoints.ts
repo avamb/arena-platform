@@ -165,6 +165,13 @@ export function listEvents(orgId: string, lang?: string): Promise<EventListRespo
   return call<EventListResponse>({ route: API.events, params: { org_id: orgId }, query: { lang } });
 }
 
+/** The status of one event as it is now on the server (the list is the route that carries it). */
+export async function fetchEventStatus(orgId: string, eventId: string): Promise<string> {
+  const found = (await listEvents(orgId)).events.find((e) => e.id === eventId);
+  if (found === undefined) throw new ApiError(404, "event.not_found", "");
+  return found.status;
+}
+
 export function fetchEventSummary(orgId: string, eventId: string): Promise<EventSummary> {
   return call<EventSummary>({ route: API.eventSummary, params: { org_id: orgId, event_id: eventId } });
 }
@@ -1321,7 +1328,8 @@ export function checkEventBundle(orgId: string, bundle: unknown): Promise<Import
 /**
  * Creates the event: the SAME route as the check, without `dry_run`. The
  * bundle's `externalRef` is the idempotency key (a repeat edits the session it
- * made, 200 `created: false`), and `publish: false` keeps the event a draft.
+ * made, 200 `created: false`), and `publish: false` keeps the event a draft;
+ * a date added to a published event is sent without `publish` (it goes on sale).
  * Never retried by the client on its own (lib/wizard/save.ts decides).
  */
 export function createEventFromBundle(orgId: string, bundle: unknown): Promise<ImportBil24SessionResponse> {

@@ -99,6 +99,27 @@ export interface PosterRef {
   eventId: string;
 }
 
+/**
+ * What a save has already written, kept from the first date on: the event exists while the form is still open.
+ * (`poster.eventId` is another fact: every date is saved and only the poster waits, so it closes the form.)
+ * The dates go in order and each has the key of its place, so `dates` counts the places that are written.
+ * A stored draft without it reads as nothing written, so no version bump.
+ */
+export interface WrittenRef {
+  eventId: string;
+  dates: number;
+}
+
+export function nothingWritten(): WrittenRef {
+  return { eventId: "", dates: 0 };
+}
+
+function parseWritten(raw: unknown): WrittenRef {
+  const w = (raw ?? {}) as Partial<Record<keyof WrittenRef, unknown>>;
+  if (typeof w.eventId !== "string" || w.eventId === "" || !Number.isInteger(w.dates) || (w.dates as number) < 1) return nothingWritten();
+  return { eventId: w.eventId, dates: w.dates as number };
+}
+
 export function emptyPoster(): PosterRef {
   return { mediaId: "", eventId: "" };
 }
@@ -139,6 +160,7 @@ export interface WizardDraft {
   currencySource: "auto" | "typed";
   poster: PosterRef;
   posterDecision: PosterDecision;
+  written: WrittenRef;
   updatedAt: string;
 }
 
@@ -180,6 +202,7 @@ export function newDraft(id: string, now: Date = new Date(), defaultName = ""): 
     currencySource: "auto",
     poster: emptyPoster(),
     posterDecision: "",
+    written: nothingWritten(),
     updatedAt: now.toISOString(),
   };
 }
@@ -202,6 +225,8 @@ export type DraftAction =
   | { type: "venueNew"; field: "newName" | "cityName" | "capacity" | "address"; value: string }
   /** F-004: the save created the new venue; from now on the draft names it (a retry never makes a second one). */
   | { type: "venueCreated"; venue: VenueChoice }
+  /** The save wrote the date at `index` (from 0) into the event. */
+  | { type: "dateWritten"; eventId: string; index: number }
   | { type: "country"; iso2: string }
   | { type: "timezone"; value: string }
   | { type: "currency"; value: string; source: "auto" | "typed" }
@@ -268,6 +293,11 @@ function apply(d: WizardDraft, a: DraftAction): WizardDraft {
           existingCountry: a.venue.country ?? "",
         },
       };
+    case "dateWritten": {
+      // Another event (the first one is gone) starts the count again.
+      const before = d.written.eventId === a.eventId ? d.written.dates : 0;
+      return { ...d, written: { eventId: a.eventId, dates: Math.max(before, a.index + 1) } };
+    }
     case "country": {
       const iso2 = a.iso2.trim().toUpperCase();
       if (iso2 === d.venue.countryIso2) return d;
@@ -427,6 +457,20 @@ export function recordVenueCreated(
   saveDraft(orgId, reduceDraft(stored, { type: "venueCreated", venue }), storage);
 }
 
+/** Records a written date in the STORED draft `draftId`, so that a closed tab does not lose the event. */
+export function recordDateWritten(
+  orgId: string,
+  draftId: string,
+  eventId: string,
+  index: number,
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null = safeStorage(),
+): void {
+  if (storage === null) return;
+  const stored = loadDraft(orgId, storage);
+  if (stored === null || stored.id !== draftId) return;
+  saveDraft(orgId, reduceDraft(stored, { type: "dateWritten", eventId, index }), storage);
+}
+
 export function clearDraft(orgId: string, storage: Pick<Storage, "removeItem"> | null = safeStorage()): void {
   if (storage === null) return;
   try {
@@ -560,6 +604,7 @@ export function parseDraft(raw: unknown): WizardDraft | null {
     currencySource: source,
     poster,
     posterDecision,
+    written: parseWritten(o.written),
     updatedAt,
   };
 }
