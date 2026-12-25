@@ -32,8 +32,10 @@ func TestGAQuota_HandOver_MovesFreePlacesAndSwitchesCategories(t *testing.T) {
 	f.setOpen(ctx, last, false)
 	f.markUnits(ctx, best, "sold", 2)
 	f.markUnits(ctx, best, "held", 1)
-	// And a place behind reservation_seats (a converted hold) never moves.
-	pinned := f.referenceHighestPlace(ctx, best)
+	// And a place linked to a live reservation never moves.
+	bestPlaces := f.places(ctx, best)
+	pinned := bestPlaces[len(bestPlaces)-1]
+	f.linkPlace(ctx, pinned, "active")
 
 	f.closeWindow(ctx, best)
 	f.chain(ctx, q, best, last)
@@ -59,7 +61,7 @@ func TestGAQuota_HandOver_MovesFreePlacesAndSwitchesCategories(t *testing.T) {
 	f.wantNoDuplicateKeys(ctx)
 	f.wantKeyPrefix(ctx, last, "ga|t2|")
 	if !f.placeInTier(ctx, pinned, best) {
-		t.Errorf("a place behind reservation_seats moved")
+		t.Errorf("a place linked to a live reservation moved")
 	}
 
 	// Nothing left to move: the link is no longer due.
@@ -234,4 +236,117 @@ func (f *quotaFixture) placeInTier(ctx context.Context, placeID, tierID uuid.UUI
 		f.t.Fatalf("place tier: %v", err)
 	}
 	return n == 1
+}
+
+// linkPlace ties a place to a new reservation in the given state.
+func (f *quotaFixture) linkPlace(ctx context.Context, placeID uuid.UUID, state string) {
+	f.t.Helper()
+	res := uuid.New()
+	if _, err := f.pool.Exec(ctx,
+		`INSERT INTO reservations (id, org_id, channel_id, session_id, quantity, state, expires_at)
+		 VALUES ($1, $2, $3, $4, 1, $5, now() + interval '1 hour')`,
+		res, f.orgID, f.channelID, f.sessionID, state); err != nil {
+		f.t.Fatalf("insert reservation: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx,
+		`INSERT INTO reservation_seats (reservation_id, session_seat_id) VALUES ($1, $2)`, res, placeID); err != nil {
+		f.t.Fatalf("link place: %v", err)
+	}
+}
+
+func (f *quotaFixture) places(ctx context.Context, tierID uuid.UUID) []uuid.UUID {
+	f.t.Helper()
+	rows, err := f.pool.Query(ctx, `SELECT id FROM session_seats WHERE session_id=$1 AND tier_id=$2 ORDER BY seat_key`, f.sessionID, tierID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// A returned place of a closed step keeps the link of its finished
+// reservation and still goes to the step selling now.
+func TestGAQuota_HandOver_ReturnedPlaceOfFinishedReservationMoves(t *testing.T) {
+	for _, state := range []string{"converted", "cancelled", "expired"} {
+		t.Run(state, func(t *testing.T) {
+			ctx, pool, q := quotaDB(t)
+			f := newQuotaFixture(t, ctx, pool, quotaFixtureOpts{})
+			defer f.cleanup()
+			early, std := f.addTier(ctx, "Early", 0), f.addTier(ctx, "Standard", 1)
+			f.mustCreate(ctx, q, early, 4)
+			f.mustCreate(ctx, q, std, 1)
+			places := f.places(ctx, early)
+			f.linkPlace(ctx, places[0], state)
+			f.linkPlace(ctx, places[1], "active")
+			f.markUnits(ctx, early, "sold", 1)
+			f.closeWindow(ctx, early)
+			f.chain(ctx, q, early, std)
+			f.mustHandOver(ctx, q, f.dueLink(ctx, q, early))
+			f.wantUnitCount(ctx, std, 3)
+			if containsLink(f.dueLinks(ctx, q), early) {
+				t.Error("nothing is left to move, the link must not be due")
+			}
+
+			// The sold place comes back.
+			if _, err := pool.Exec(ctx, `UPDATE session_seats SET status='available' WHERE id=$1`, places[0]); err != nil {
+				t.Fatal(err)
+			}
+			res := f.mustHandOver(ctx, q, f.dueLink(ctx, q, early))
+			if res.First || res.Moved != 1 || !f.placeInTier(ctx, places[0], std) {
+				t.Errorf("hand-over of the returned place = %+v", res)
+			}
+			if !f.placeInTier(ctx, places[1], early) {
+				t.Error("a place linked to a live reservation moved")
+			}
+			f.wantTierOpen(ctx, early, false)
+			f.wantNoDuplicateKeys(ctx)
+		})
+	}
+}
+
+// A quantity step that ran out stays closed when one of its tickets is
+// returned: the place goes on to the next category.
+func TestGAQuota_HandOver_ReturnedPlaceNeverReopensQuantityStep(t *testing.T) {
+	ctx, pool, q := quotaDB(t)
+	f := newQuotaFixture(t, ctx, pool, quotaFixtureOpts{})
+	defer f.cleanup()
+	early, std := f.addTier(ctx, "First ten", 0), f.addTier(ctx, "Standard", 1)
+	f.mustCreate(ctx, q, early, 2)
+	f.mustCreate(ctx, q, std, 3)
+	f.setOpen(ctx, std, false)
+	f.chain(ctx, q, early, std)
+	limit := int32(2)
+	if err := q.SetTierChainSellLimit(ctx, early, &limit); err != nil {
+		t.Fatal(err)
+	}
+	places := f.places(ctx, early)
+	for _, p := range places {
+		f.linkPlace(ctx, p, "converted")
+	}
+	f.markUnits(ctx, early, "sold", 2)
+	if res := f.mustHandOver(ctx, q, f.dueLink(ctx, q, early)); !res.First {
+		t.Fatalf("the sold-out step must hand over: %+v", res)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE session_seats SET status='available' WHERE id=$1`, places[1]); err != nil {
+		t.Fatal(err)
+	}
+	f.mustHandOver(ctx, q, f.dueLink(ctx, q, early))
+	if err := gaquota.InTx(ctx, pool, q, func(txq *gen.Queries) error {
+		_, err := gaquota.RebalanceSession(ctx, txq, f.sessionID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantUnitCount(ctx, early, 1)
+	f.wantUnitCount(ctx, std, 4)
+	f.wantTierOpen(ctx, early, false)
+	f.wantTierOpen(ctx, std, true)
 }

@@ -72,3 +72,4 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   ticket cancellation, refund creation and the claim. NOT covered:
   `hscanner/scanner_callback.go` (internal, for tests) reads the status without
   the lock.
+- **The accounting workbook shows per ticket the sum of its succeeded refunds (`ListAccountingTickets`).** Provider and external refunds count, cashback and shop refunds do not, the rule of the "By sessions" sheet. `tickets.refund_price` is the amount of the refund that cancelled the ticket, not the total: it answers only for a ticket without a refund row. Settlement and reference are those of the latest refund.

@@ -4852,7 +4852,9 @@ export interface paths {
          *     refunded, refunded) and the tickets issued for it, and whether the
          *     delete is allowed. An event with paid orders or tickets cannot be
          *     deleted (`can_delete` false, `blocked` `has_paid_orders`) and can only
-         *     be archived (`can_archive`). Writes nothing. Requires the
+         *     be archived (`can_archive`). An event without sales whose buyers hold
+         *     places or are paying now is `blocked` `has_open_orders` until those
+         *     purchases end. Writes nothing. Requires the
          *     `event.delete` permission; an event of another organization is a 404.
          */
         get: operations["getV1OrganizationsOrgIdEventsEventIdDeleteImpact"];
@@ -6321,7 +6323,9 @@ export interface paths {
          *     schedule) to every listed session of the event. Each session is
          *     applied in its own transaction with one audit event per tier
          *     (`v1.tier.price.bulk`); per-session outcomes are reported so a
-         *     partial failure is visible. Requires JWT + `tier.update`.
+         *     partial failure is visible. The planned price steps of a category
+         *     stay as they are unless `windows` is sent. Requires JWT +
+         *     `tier.update`.
          */
         post: operations["bulkSessionPricing"];
         delete?: never;
@@ -30572,12 +30576,26 @@ export interface components {
             paid_orders: number;
             /** @description Tickets issued for any session of the event, whatever their status. */
             tickets: number;
-            /** @description False when the event has paid orders or tickets; such an event can only be archived. */
+            /** @description False when `blocked` is not empty. */
             can_delete: boolean;
             /** @description Whether the lifecycle allows moving the event to archived from its current status. */
             can_archive: boolean;
-            /** @description Empty when the event may be deleted, otherwise why not (has_paid_orders). */
+            /**
+             * @description Empty when the event may be deleted, otherwise why not:
+             *     has_paid_orders (sales, archive the event) or has_open_orders
+             *     (no sales, but buyers hold places or are paying now, try again
+             *     later). has_paid_orders comes first when both apply.
+             */
             blocked: string;
+            /** @description Holds of places that have not expired, on any session of the event. */
+            live_holds?: number;
+            /** @description Orders that wait for a payment (pending_payment) or for a decision (manual_review). */
+            open_orders?: number;
+            /**
+             * @description Payments that may still succeed: processing, authorized or in
+             *     manual review, and started ones while their payment page is open.
+             */
+            open_payments?: number;
         };
         /** @description One artist/performer record attached to an event. */
         EventArtist: {
@@ -32771,11 +32789,14 @@ export interface components {
                 tier_name: string;
                 /**
                  * Format: int64
-                 * @description New base price in minor units.
+                 * @description New base price in minor units; 0 is refused for a fixed-price category.
                  */
                 price_amount: number;
-                /** @description Optional schedule to install for the category (replaces any existing schedule). */
-                windows?: components["schemas"]["TierPriceWindowInput"][];
+                /**
+                 * @description Absent or null keeps the category's planned price steps, an
+                 *     empty list clears them, a list replaces them.
+                 */
+                windows?: components["schemas"]["TierPriceWindowInput"][] | null;
             }[];
         };
         /** @description Per-session outcomes; a partial failure is visible, never silent. */
@@ -32787,7 +32808,7 @@ export interface components {
                  * @description The session the row describes.
                  */
                 session_id: string;
-                /** @description Tier names updated in this session. */
+                /** @description Tier names updated in this session; empty when error is set. */
                 applied: string[];
                 /** @description Grid names with no matching tier in this session. */
                 missing_tiers: string[];
@@ -63441,6 +63462,9 @@ export interface operations {
              * @description The event has paid orders or issued tickets (`event.has_paid_orders`).
              *     `error.details` carries `paid_orders`, `tickets` and `sessions`.
              *     Nothing is changed; archive the event instead.
+             *     Without sales, but while buyers hold places or are paying
+             *     (`event.has_open_orders`), `error.details` carries `live_holds`,
+             *     `open_orders`, `open_payments` and `sessions`; try again later.
              */
             409: {
                 headers: {
@@ -69670,6 +69694,20 @@ export interface operations {
                 };
             };
             /**
+             * @description Buyers hold places of the session or have an order that waits for
+             *     a payment or a decision (`session.has_open_orders`).
+             *     `error.details` carries `live_holds` and `open_orders`. Nothing is
+             *     deleted; try again later.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
              * @description The cancellation cannot be made. Possible error codes:
              *     `organization.contact_missing` (buyers hold tickets and the
              *     organizer has no contact e-mail),
@@ -71510,7 +71548,11 @@ export interface operations {
                     "application/json": components["schemas"]["BulkSessionPricingResponse"];
                 };
             };
-            /** @description Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`, `tier.invalid_prices`). */
+            /**
+             * @description Malformed body (`tier.invalid_body`, `tier.invalid_session_ids`,
+             *     `tier.invalid_prices`), or a price of 0 for a fixed-price category
+             *     (`tier.invalid_fixed_price`). Nothing is changed.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;

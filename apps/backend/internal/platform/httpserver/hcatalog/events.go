@@ -1360,8 +1360,14 @@ func (h *Handler) HandleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 	// EC-10: an event that has sold anything is archived, never deleted. The
 	// check runs on the transaction and is answered with the counts, so the
 	// caller can say how many orders and tickets stand in the way.
+	// The sessions are locked first, so no hold is taken between the count and
+	// the delete.
 	if ev, gErr := qtx.GetEventRaw(ctx, eventID); gErr == nil && ev.OrgID == orgID {
-		imp, iErr := qtx.EventDeleteImpact(ctx, eventID)
+		iErr := qtx.LockEventSessions(ctx, eventID)
+		var imp gen.EventDeleteImpactRow
+		if iErr == nil {
+			imp, iErr = qtx.EventDeleteImpact(ctx, eventID)
+		}
 		if iErr != nil {
 			h.logger.Error("event: delete guard failed", slog.String("error", iErr.Error()))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
@@ -1369,8 +1375,12 @@ func (h *Handler) HandleDeleteEvent(w http.ResponseWriter, r *http.Request) {
 			))
 			return
 		}
-		if eventHasSales(imp) {
+		switch eventDeleteBlock(imp) {
+		case eventDeleteBlockedPaidOrders:
 			writeEventHasPaidOrders(w, r, imp)
+			return
+		case eventDeleteBlockedOpenOrders:
+			writeEventHasOpenOrders(w, r, imp)
 			return
 		}
 	}
