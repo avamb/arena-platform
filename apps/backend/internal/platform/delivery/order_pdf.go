@@ -66,9 +66,23 @@ func RenderOrderPDF(ctx context.Context, opts OrderPDFOptions, ticketIDs []uuid.
 	for i, pg := range pages {
 		tickets[i] = pg.ticket
 	}
-	out, err := pdf.RenderMany(ctx, tickets)
+	out, err := renderManyRecovered(ctx, tickets)
 	if err != nil {
 		return nil, fmt.Errorf("delivery: render order pdf: %w", err)
 	}
 	return out, nil
+}
+
+// renderManyPDF is the order renderer; a variable so tests can make it fail.
+var renderManyPDF = pdf.RenderMany
+
+// renderManyRecovered is renderManyPDF with a renderer panic turned into an
+// error.
+func renderManyRecovered(ctx context.Context, tickets []pdf.Ticket) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = nil, fmt.Errorf("delivery: pdf renderer panic: %v", r)
+		}
+	}()
+	return renderManyPDF(ctx, tickets)
 }

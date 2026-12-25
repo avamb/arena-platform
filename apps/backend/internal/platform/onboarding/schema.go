@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/users"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/worldgeo"
 )
 
@@ -272,6 +273,9 @@ func NormalizeValue(f Field, v any) (any, string) {
 	}
 	switch f.Kind {
 	case KindEmail:
+		if len(strings.ToLower(s)) > users.MaxEmailLength {
+			return nil, "too_long"
+		}
 		addr, err := mail.ParseAddress(s)
 		if err != nil || addr.Address != s || !strings.Contains(s[strings.LastIndex(s, "@"):], ".") {
 			return nil, "invalid"

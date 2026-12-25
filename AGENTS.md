@@ -336,7 +336,8 @@ Org-scoped access, roles and scopes, API keys, memberships, owners, archived org
 * A refresh token records WHY it was revoked (migrat…
 * /v1/me shows the shop only on memberships whose role holds shop.read
 * An existing account that was never used gets a NEW membership only with a fresh secret (accountclaim)
-* Register, password reset and e-mail verification are rate limited, and register never says an address is taken
+* An e-mail is confirmed only with a password chosen through the letter (GET verify writes nothing); a grant by user_id needs a confirmed account (RequireConfirmed)
+* Register, password reset, e-mail verification and failed sign-ins per client address are rate limited, and register never says an address is taken
 * A door-scanner phone is its own subject (auth.ActorTypeDevice): fixed permissions, token only under /v1/scanner-app/, legacy org guards refuse it everywhere
 * A scanner device's tokens come only from a pairing code; refresh is confirmed by use, lock order pass then code, closed pass = 24 h upload only (DeviceStateOf)
 
@@ -490,6 +491,8 @@ Delivery jobs, the e-ticket PDF layout, barcodes, buyer letters, tracking, local
 * Letters and the e-ticket know 14 languages since spec 63 L-4; the 7 site languages ship only buyer kinds, parity test + glossary (docs/letter_translation_glossary.md)
 * In a letter the brand is ArenaSoldOut.com and nothing else; brand_guard_test.go scans…
 * Letters are queued in the issuance transaction; a failure rolls the issuance back
+* A ticket PDF is the real layout or an error; user text for gofpdf goes through pdf.CleanText, pictures are normalised, MIME lines stay short
+* One parsed letter-template set per process: templates.Shared(), New is for tests
 
 ### [Seating, GA inventory and holds](docs/agents/seating-ga-inventory.md)
 
