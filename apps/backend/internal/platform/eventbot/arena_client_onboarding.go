@@ -96,6 +96,9 @@ type OnbNotice struct {
 	Locale         string `json:"locale"`
 	OrgName        string `json:"org_name"`
 	Message        string `json:"message"`
+	// ByEmail: this Telegram works for another person, say only that the
+	// decision is in the e-mail.
+	ByEmail bool `json:"by_email"`
 }
 
 type onbApplicationEnvelope struct {
