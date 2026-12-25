@@ -16,6 +16,7 @@
 package delivery
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -465,8 +466,8 @@ func ticketLinesFor(kind string, members []*letterMember, locale string, withPri
 
 // ticketPDFBytes returns the PDF of one ticket: the stored credential when
 // there is one, otherwise a fresh render that is stored for next time. Without
-// a credential store it renders on the fly and, if even that fails, returns no
-// bytes so the e-mail still goes out (without an attachment).
+// a credential store it renders on the fly. A failed render is an error: the
+// letter is not sent without its PDF.
 func ticketPDFBytes(
 	ctx context.Context,
 	opts HandlerOptions,
@@ -479,13 +480,9 @@ func ticketPDFBytes(
 	if opts.CredentialQueries == nil {
 		// No credential store — render on the fly so we still attach a PDF.
 		poster := resolvePoster(ctx, opts.Media, p.PosterMediaID, logger)
-		pdfPayload, prErr := renderTicketPDF(ctx, ticketID, p, branding, logoBytes, poster)
+		pdfPayload, prErr := renderTicketPDF(ctx, logger, ticketID, p, branding, logoBytes, poster)
 		if prErr != nil {
-			logger.Warn("delivery: render pdf failed; sending without attachment",
-				slog.String("ticket_id", ticketID.String()),
-				slog.String("error", prErr.Error()),
-			)
-			return nil, nil
+			return nil, fmt.Errorf("delivery: render pdf for ticket %s: %w", ticketID, prErr)
 		}
 		return pdfPayload, nil
 	}
@@ -499,8 +496,8 @@ func ticketPDFBytes(
 		// never revives its PDF on the public routes.
 		return freshTicketPDF(ctx, opts, logger, ticketID, p, branding, logoBytes)
 	}
-	if credErr != nil {
-		if !errors.Is(credErr, pgx.ErrNoRows) {
+	if credErr != nil || isBareSheet(cred.Payload) {
+		if credErr != nil && !errors.Is(credErr, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("delivery: get pdf credential for ticket %s: %w", ticketID, credErr)
 		}
 		// Generate and store a new PDF credential. The poster bytes are
@@ -509,7 +506,7 @@ func ticketPDFBytes(
 		// large, slow or not a drawable image yields nil and the page simply
 		// has no poster column (see resolvePoster).
 		poster := resolvePoster(ctx, opts.Media, p.PosterMediaID, logger)
-		pdfPayload, prErr := renderTicketPDF(ctx, ticketID, p, branding, logoBytes, poster)
+		pdfPayload, prErr := renderTicketPDF(ctx, logger, ticketID, p, branding, logoBytes, poster)
 		if prErr != nil {
 			return nil, fmt.Errorf("delivery: render pdf for ticket %s: %w", ticketID, prErr)
 		}
@@ -526,6 +523,17 @@ func ticketPDFBytes(
 	return pdfBytes, nil
 }
 
+// isBareSheet reports a stored text-only substitute page written by an earlier
+// version: it has no codes, so it counts as no PDF at all.
+func isBareSheet(encoded string) bool {
+	if len(encoded) > 4096 {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	// Only the text sheets use the built-in font; the ticket embeds its own.
+	return err == nil && bytes.Contains(raw, []byte("/BaseFont /Helvetica"))
+}
+
 // freshTicketPDF renders the ticket again in place of a revoked PDF
 // credential and stores the render only when the ticket is active.
 func freshTicketPDF(
@@ -538,7 +546,7 @@ func freshTicketPDF(
 	logoBytes []byte,
 ) ([]byte, error) {
 	poster := resolvePoster(ctx, opts.Media, p.PosterMediaID, logger)
-	pdfPayload, err := renderTicketPDF(ctx, ticketID, p, branding, logoBytes, poster)
+	pdfPayload, err := renderTicketPDF(ctx, logger, ticketID, p, branding, logoBytes, poster)
 	if err != nil {
 		return nil, fmt.Errorf("delivery: render pdf for ticket %s: %w", ticketID, err)
 	}

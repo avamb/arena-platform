@@ -59,7 +59,7 @@ func NewChangeEmailHandler(opts ChangeEmailOptions) worker.HandlerFunc {
 	}
 	renderer := opts.Templates
 	if renderer == nil {
-		r, err := templates.New()
+		r, err := templates.Shared()
 		if err != nil {
 			// Without templates there is nothing honest to send; every job
 			// fails loudly and retries rather than mailing a bare stub.
@@ -302,7 +302,7 @@ func (h *changeEmail) renderTickets(ctx context.Context, tickets []uuid.UUID, lo
 		p := h.ticketPayload(ctx, id, locale)
 		brand := resolveBranding(ctx, h.opts.Media, p, h.logger)
 		poster := resolvePoster(ctx, h.opts.Media, p.PosterMediaID, h.logger)
-		data, err := renderTicketPDF(ctx, id, p, brand.Branding, brand.LogoBytes, poster)
+		data, err := renderTicketPDF(ctx, h.logger, id, p, brand.Branding, brand.LogoBytes, poster)
 		if err != nil {
 			return nil, fmt.Errorf("delivery: render pdf for ticket %s: %w", id, err)
 		}

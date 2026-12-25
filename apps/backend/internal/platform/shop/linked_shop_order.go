@@ -214,7 +214,11 @@ func changeLinkedShopOrdersTx(ctx context.Context, q *gen.Queries, checkoutID, o
 	}
 	ordered := orderedLinkedSelections(selections)
 	if len(items) != 0 {
-		if err := priceLinkedSelections(ordered, variants, ownHold, int(settings.MaxLineQty)); err != nil {
+		pricing, err := ActiveSalePricing(ctx, q.DB(), checkout.OrgID)
+		if err != nil {
+			return nil, err
+		}
+		if err := priceLinkedSelections(ordered, variants, pricing, ownHold, int(settings.MaxLineQty)); err != nil {
 			return nil, err
 		}
 	}
@@ -345,7 +349,7 @@ func loadLinkedSelection(ctx context.Context, q *gen.Queries, checkout gen.Check
 }
 
 func priceLinkedSelections(selections []*linkedSelection,
-	variants []gen.ShopCheckoutVariantRow, ownHold map[uuid.UUID]int, maxLineQty int,
+	variants []gen.ShopCheckoutVariantRow, pricing SalePricing, ownHold map[uuid.UUID]int, maxLineQty int,
 ) error {
 	byID := make(map[uuid.UUID]gen.ShopCheckoutVariantRow, len(variants))
 	for _, v := range variants {
@@ -357,7 +361,7 @@ func priceLinkedSelections(selections []*linkedSelection,
 		if len(sel.items) == 0 {
 			continue
 		}
-		if err := priceLinkedSelection(sel, sel.session.StartAt, now, sel.offers, byID, maxLineQty, requested); err != nil {
+		if err := priceLinkedSelection(sel, sel.session.StartAt, now, sel.offers, byID, pricing, maxLineQty, requested); err != nil {
 			return err
 		}
 	}
@@ -381,7 +385,7 @@ func priceLinkedSelections(selections []*linkedSelection,
 }
 
 func priceLinkedSelection(sel *linkedSelection, start, now time.Time, offers []gen.EventShopOfferRow,
-	variants map[uuid.UUID]gen.ShopCheckoutVariantRow, maxLineQty int, requested map[uuid.UUID]int,
+	variants map[uuid.UUID]gen.ShopCheckoutVariantRow, pricing SalePricing, maxLineQty int, requested map[uuid.UUID]int,
 ) error {
 	byProduct := make(map[uuid.UUID]gen.EventShopOfferRow, len(offers))
 	for _, offer := range offers {
@@ -411,17 +415,23 @@ func priceLinkedSelection(sel *linkedSelection, start, now time.Time, offers []g
 		}
 		delete(variantQty, item.VariantID)
 		v := variants[item.VariantID]
-		if v.PriceMinor > (math.MaxInt64-sel.total)/int64(qty) {
+		price := PriceAt(v.ShopVariantRow, pricing.Sales, pricing.ServerNow)
+		if price.PriceMinor > (math.MaxInt64-sel.total)/int64(qty) {
 			return invalid("shop.invalid_items", "The product total is too large.")
 		}
-		total := v.PriceMinor * int64(qty)
+		total := price.PriceMinor * int64(qty)
 		sel.total += total
 		requested[v.ID] += qty
-		sel.lines = append(sel.lines, gen.ShopOrderItemRow{
+		line := gen.ShopOrderItemRow{
 			VariantID: &v.ID, ProductTitle: v.ProductTitle, VariantTitle: v.Title, SKU: v.SKU,
-			Qty: int32(qty), UnitPriceMinor: v.PriceMinor, TotalMinor: total, //nolint:gosec // qty <= 99
+			Qty: int32(qty), UnitPriceMinor: price.PriceMinor, TotalMinor: total, //nolint:gosec // qty <= 99
 			Ordinal: int32(len(sel.lines) + 1), ProductKind: KindPhysical, //nolint:gosec // bounded by the validated product quantities
-		})
+		}
+		if price.Sale != nil {
+			line.ListPriceMinor = &v.PriceMinor
+			line.SaleID = &price.Sale.ID
+		}
+		sel.lines = append(sel.lines, line)
 	}
 	return nil
 }

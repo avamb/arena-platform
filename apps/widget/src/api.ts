@@ -41,6 +41,7 @@ import type {
   CheckoutShopItemsPayload,
   CheckoutShopItemsResponse,
 } from './lib/checkout.js';
+import type { StartAttempts } from './lib/startAttempt.js';
 import type { SaleSubscriptionPayload, SaleSubscriptionResponse } from './lib/saleSubscribe.js';
 import { applySeatCategoryOverlay } from './lib/seatCategories.js';
 import type { ReferralCode } from './lib/referral.js';
@@ -277,6 +278,10 @@ export async function apiErrorFromResponse(res: Response, label: string): Promis
  * @param payload    Checkout start payload.
  * @param apiBase    Optional API base URL (e.g. "https://api.example.com").
  *                   When empty (default) the request uses a relative URL.
+ * @param attempts   The caller's attempts (lib/startAttempt.ts). With them the
+ *                   request carries an Idempotency-Key, and a press after a
+ *                   lost answer replays the same order. Its answer then has an
+ *                   empty `payment.client_secret` (read it from the status).
  * @throws ApiError when the response is non-2xx — carries `status`, `code`,
  *         and `details` (e.g. `details.conflicts` on a 409 seat conflict).
  */
@@ -284,15 +289,23 @@ export async function postCheckoutStart(
   feedToken: string,
   payload: CheckoutStartPayload,
   apiBase = '',
+  attempts?: StartAttempts,
 ): Promise<CheckoutStartResponse> {
   const url = `${apiBase}/v1/public/feeds/${encodeURIComponent(feedToken)}/checkout/start`;
+  const attempt = attempts?.take(url, payload);
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers: { 'Content-Type': 'application/json', ...(attempt && { 'Idempotency-Key': attempt.key }) },
+    body: attempt?.body ?? JSON.stringify(payload),
   });
-  if (!res.ok) throw await apiErrorFromResponse(res, 'postCheckoutStart');
-  return res.json() as Promise<CheckoutStartResponse>;
+  if (!res.ok) {
+    if (attempt) attempts?.answered(attempt, res.status);
+    throw await apiErrorFromResponse(res, 'postCheckoutStart');
+  }
+  // A 2xx whose body breaks off is a lost answer too: settled only once read.
+  const answer = (await res.json()) as CheckoutStartResponse;
+  if (attempt) attempts?.answered(attempt, res.status);
+  return answer;
 }
 
 /**

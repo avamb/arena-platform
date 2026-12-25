@@ -33,7 +33,6 @@
 package delivery
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -353,7 +352,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 		// Best-effort lazy construction. If the embedded templates fail
 		// to parse, fall back to nil so the hard-coded renderers below
 		// take over — never block delivery on a template-load error.
-		if r, err := templates.New(); err == nil {
+		if r, err := templates.Shared(); err == nil {
 			renderer = r
 		} else {
 			logger.Warn("delivery: failed to initialise embedded templates; falling back to legacy renderers",
@@ -675,7 +674,7 @@ func NewHandler(opts HandlerOptions) worker.HandlerFunc {
 				TicketID:       ticketNumber,
 				RecipientEmail: recipientEmail,
 				HolderName:     p.HolderName,
-				EventName:      defaultStr(p.EventName, "ArenaSoldOut.com Event"),
+				EventName:      defaultStr(p.EventName, pdf.DefaultEventName),
 				SessionStart:   formatSessionForEmail(p.SessionStart, p.SessionTZ),
 				DoorsOpen:      formatClockForEmail(p.DoorsOpenAt, p.SessionTZ),
 				VenueName:      joinNonEmpty(", ", p.VenueName, p.VenueCity),
@@ -958,30 +957,44 @@ func renderInvitationEmailText(ticketNumber, recipientEmail string) string {
 	)
 }
 
-// renderTicketPDF tries the T-1 PDF renderer first (full QR + layout) and
-// falls back to the legacy minimal PDF generator on any error so a missing
-// font / IO issue does not block delivery.
+// renderPDF is the ticket renderer; a variable so tests can make it fail.
+var renderPDF = pdf.Render
+
+// renderTicketPDF renders one e-ticket. A failed render is tried once more
+// without the logo and the poster; if that fails too the error is returned, so
+// the job is retried and reaches the dead letter. There is no substitute page.
 //
 // branding carries the EU-required header/footer text; logoBytes is the
-// optional resolved org-logo image. It is the caller's responsibility
-// (the worker handler) to apply the platform-logo fallback when the
-// organisation has no logo_media_id. When logoBytes is empty the PDF
-// header simply omits the image slot and prints the OrgName wordmark.
-//
-// posterBytes is the optional event/session poster, already fetched and
-// validated by resolvePoster. Empty means the date/venue block spans the
-// full page width — no placeholder, no reserved gutter.
-func renderTicketPDF(ctx context.Context, ticketID uuid.UUID, p Payload, branding templates.Branding, logoBytes, posterBytes []byte) ([]byte, error) {
+// optional resolved org-logo image (empty prints the OrgName wordmark);
+// posterBytes is the optional event/session poster from resolvePoster.
+func renderTicketPDF(ctx context.Context, logger *slog.Logger, ticketID uuid.UUID, p Payload, branding templates.Branding, logoBytes, posterBytes []byte) ([]byte, error) {
 	t := buildPDFTicket(ticketID, p, branding, logoBytes, posterBytes)
-	bytesOut, err := pdf.Render(ctx, t)
-	if err == nil {
-		return bytesOut, nil
+	out, err := renderRecovered(ctx, t)
+	if err == nil || ctx.Err() != nil {
+		return out, err
 	}
-	// On any validation/render failure, keep delivery moving with the
-	// legacy minimal PDF — the worker is not the right place to block on
-	// a missing event name. It prints the same buyer-facing number as the
-	// real layout, never the internal UUID.
-	return renderMinimalPDF(pdf.DisplayNumber(p.TicketNumber, ticketID.String()), time.Now().UTC()), nil
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Error("delivery: ticket pdf render failed; trying without pictures",
+		slog.String("ticket_id", ticketID.String()),
+		slog.String("error", err.Error()),
+	)
+	if len(t.OrgLogo) == 0 && len(t.PosterImage) == 0 {
+		return nil, err
+	}
+	t.OrgLogo, t.PosterImage = nil, nil
+	return renderRecovered(ctx, t)
+}
+
+// renderRecovered is renderPDF with a renderer panic turned into an error.
+func renderRecovered(ctx context.Context, t pdf.Ticket) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, err = nil, fmt.Errorf("delivery: pdf renderer panic: %v", r)
+		}
+	}()
+	return renderPDF(ctx, t)
 }
 
 // buildPDFTicket maps a resolved payload onto the PDF layout's input.
@@ -996,7 +1009,7 @@ func buildPDFTicket(ticketID uuid.UUID, p Payload, branding templates.Branding, 
 		TicketNumber:           p.TicketNumber,
 		OrderNumber:            p.OrderNumber,
 		Locale:                 p.Locale,
-		EventName:              defaultStr(p.EventName, "ArenaSoldOut.com Event"),
+		EventName:              defaultStr(p.EventName, pdf.DefaultEventName),
 		SessionStart:           defaultTime(p.SessionStart),
 		SessionTZ:              p.SessionTZ,
 		DoorsOpenAt:            p.DoorsOpenAt,
@@ -1188,43 +1201,4 @@ func joinNonEmpty(sep string, parts ...string) string {
 		out += p
 	}
 	return out
-}
-
-// renderMinimalPDF generates a minimal valid PDF/1.4 document for the ticket.
-// This is a lightweight alternative to loading the full credential generation
-// code; the worker uses this when CredentialQueries is nil or when generating
-// on-the-fly without a DB write.
-func renderMinimalPDF(ticketNumber string, issuedAt time.Time) []byte {
-	cs := fmt.Sprintf(
-		"BT\n/F1 14 Tf\n72 720 Td\n(ArenaSoldOut.com Ticket) Tj\n"+
-			"/F1 10 Tf\n0 -30 Td\n(Ticket ID: %s) Tj\n"+
-			"0 -20 Td\n(Issued: %s) Tj\nET",
-		ticketNumber,
-		issuedAt.Format(time.RFC3339),
-	)
-
-	var buf bytes.Buffer
-	buf.WriteString("%PDF-1.4\n")
-
-	offsets := make([]int, 6)
-	offsets[1] = buf.Len()
-	buf.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
-	offsets[2] = buf.Len()
-	buf.WriteString("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
-	offsets[3] = buf.Len()
-	buf.WriteString("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]\n" +
-		"   /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n")
-	offsets[4] = buf.Len()
-	fmt.Fprintf(&buf, "4 0 obj\n<< /Length %d >>\nstream\n%s\nendstream\nendobj\n",
-		len(cs)+1, cs)
-	offsets[5] = buf.Len()
-	buf.WriteString("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
-
-	xref := buf.Len()
-	buf.WriteString("xref\n0 6\n0000000000 65535 f \n")
-	for i := 1; i <= 5; i++ {
-		fmt.Fprintf(&buf, "%010d 00000 n \n", offsets[i])
-	}
-	fmt.Fprintf(&buf, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
-	return buf.Bytes()
 }
