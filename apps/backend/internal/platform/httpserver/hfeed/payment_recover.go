@@ -78,6 +78,8 @@ type HostedPaymentLookup struct {
 	Result   payments.HostedPaymentLookupResult
 	Provider string
 	ConfigID uuid.UUID
+	// Mode is the configuration's mode.
+	Mode string
 }
 
 // PaymentRecoverProvider is the provider side (StripePaymentStarter).
@@ -262,6 +264,7 @@ func (p *PaymentRecoverer) recoverOne(
 	var tooLate, stored bool
 	err = p.Store.WithOpenHostedAttempt(ctx, row, func(q recoverAttemptQueries, attempt openHostedAttempt) error {
 		url := strings.TrimSpace(lk.Result.URL)
+		config := gen.PaymentConfigRef{ID: lk.ConfigID, Mode: lk.Mode}
 		if action == recoverRecreate {
 			pageExpires := attempt.holdExpiresAt.Add(-p.Grace)
 			// Reconciliation uses the original deadline even after a lost response.
@@ -273,8 +276,15 @@ func (p *PaymentRecoverer) recoverOne(
 				return nil
 			}
 			var err error
-			url, err = p.recreateHostedPage(ctx, q, attempt.checkout, row, pageExpires)
+			url, config, err = p.recreateHostedPage(ctx, q, attempt.checkout, row, pageExpires)
 			if err != nil {
+				return err
+			}
+		}
+		// The page is the one of the configuration that just answered, which may
+		// be another one than the attempt was recorded with.
+		if config.ID != uuid.Nil {
+			if err := gen.New(q.DB()).SetPaymentIntentConfig(ctx, row.OrgID, row.Provider, row.ProviderPaymentID, config); err != nil {
 				return err
 			}
 		}
@@ -294,10 +304,10 @@ func (p *PaymentRecoverer) recoverOne(
 	}
 }
 
-func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAttemptQueries, cs gen.CheckoutSessionRow, row gen.StalledHostedPaymentAttemptRow, pageExpires time.Time) (string, error) {
+func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAttemptQueries, cs gen.CheckoutSessionRow, row gen.StalledHostedPaymentAttemptRow, pageExpires time.Time) (string, gen.PaymentConfigRef, error) {
 	returnBase, err := p.ReturnURLs.Resolve(derefOr(row.ReturnURL))
 	if err != nil {
-		return "", fmt.Errorf("resolve payment return URL: %w", err)
+		return "", gen.PaymentConfigRef{}, fmt.Errorf("resolve payment return URL: %w", err)
 	}
 	productName := strings.TrimSpace(row.EventName)
 	if productName == "" {
@@ -307,11 +317,11 @@ func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAtte
 	if row.ShopAmount > 0 {
 		ticketPart := row.Amount - row.ShopAmount
 		if cs.Total == nil || ticketPart < 0 || *cs.Total != ticketPart {
-			return "", errors.New("stored payment amount disagrees with checkout pricing")
+			return "", gen.PaymentConfigRef{}, errors.New("stored payment amount disagrees with checkout pricing")
 		}
 		lines, err = loadHostedLines(ctx, q, cs, ticketPart, row.ShopAmount)
 		if err != nil {
-			return "", fmt.Errorf("rebuild payment lines: %w", err)
+			return "", gen.PaymentConfigRef{}, fmt.Errorf("rebuild payment lines: %w", err)
 		}
 	}
 	provider := p.Provider
@@ -344,12 +354,12 @@ func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAtte
 		ExpectProvider:    row.Provider,
 	})
 	if err != nil {
-		return "", fmt.Errorf("ask the provider for the payment page: %w", err)
+		return "", gen.PaymentConfigRef{}, fmt.Errorf("ask the provider for the payment page: %w", err)
 	}
 	if res == nil || res.SessionID != row.ProviderPaymentID || strings.TrimSpace(res.RedirectURL) == "" {
-		return "", errors.New("the provider did not return a page under the recorded reference")
+		return "", gen.PaymentConfigRef{}, errors.New("the provider did not return a page under the recorded reference")
 	}
-	return res.RedirectURL, nil
+	return res.RedirectURL, res.Config, nil
 }
 
 // LookupHostedPayment implements PaymentRecoverProvider: it reads one
@@ -381,5 +391,5 @@ func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uu
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}
-	return HostedPaymentLookup{Result: res, Provider: entry.Descriptor.Name, ConfigID: cfg.ID}, nil
+	return HostedPaymentLookup{Result: res, Provider: entry.Descriptor.Name, ConfigID: cfg.ID, Mode: cfg.Mode}, nil
 }

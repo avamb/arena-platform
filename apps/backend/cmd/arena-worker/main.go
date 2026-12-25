@@ -332,6 +332,7 @@ func run() error {
 	registerContentTranslateHandler(registry, pool.Pool, cfg, logger)
 	registerTicketReissueHandler(registry, pool.Pool, cfg, logger)
 	registerPaymentRecoverHandler(registry, pool.Pool, cfg, logger)
+	registerPaymentUnconfirmedHandler(registry, pool.Pool, cfg, logger)
 	registerHoldCloseHandlers(registry, pool.Pool, cfg, metrics, logger)
 	registerBillingReconcileHandler(registry, pool.Pool, cfg, metrics, opsNotifier, logger)
 	registerJobRetentionHandler(registry, pool.Pool, logger)

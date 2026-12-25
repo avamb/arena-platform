@@ -17,6 +17,14 @@
 //	                             never a partial delivery
 //	after_window                 full refund
 //
+// The seat links of a closed hold are gone, so the numbered seats are read
+// from the order's items (held_units.go) and all of them are taken again, or
+// none: a list that does not describe exactly the old hold is a refund.
+//
+// A checkout that /recover gave a new hold while a payment of the old page was
+// on its way is settled here too (recovered_payment.go): the live hold is
+// completed or released, never joined by a second one.
+//
 // Each part of a mixed cart gets its own provider_pending refund. The
 // ticket refund keeps the late_payment:<intent> key. refund.sweep sends
 // these refunds to the provider through the refund engine. A provider arena
@@ -68,6 +76,10 @@ func lateReholdTTL(configured time.Duration) time.Duration {
 	return max(lateReholdMinTTL, configured)
 }
 
+// errSeatsUnknown: the hold had numbered seats, and which ones cannot be told
+// for sure.
+var errSeatsUnknown = errors.New("hcheckout: the seats of the closed hold are not known")
+
 // errLateAmountMismatch: the re-priced order does not equal the money taken.
 var errLateAmountMismatch = errors.New("hcheckout: the re-acquired order total differs from the payment")
 
@@ -101,6 +113,10 @@ func (h *Handler) settleLatePaymentTx(
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return lateSettlement{}, fmt.Errorf("late payment: load order: %w", err)
 	}
+	live, err := loadLiveHold(ctx, tx, txq, pi, cur)
+	if err != nil {
+		return lateSettlement{}, fmt.Errorf("late payment: %w", err)
+	}
 	orderStatus, windowEnd := "", time.Time{}
 	if ord != nil {
 		orderStatus = ord.Status
@@ -113,8 +129,17 @@ func (h *Handler) settleLatePaymentTx(
 			return lateSettlement{}, fmt.Errorf("late payment: load window bounds: %w", err)
 		}
 		windowEnd = latepayment.WindowEnd(ord.ExpiresAt, payingUntil, pageExpiresAt)
+		if live.open {
+			// The checkout holds places now (/recover): a payment made while
+			// it does is in time.
+			windowEnd = latepayment.WindowEnd(&windowEnd, &live.expiresAt)
+		}
 	}
 	lateCase, ok := latepayment.Classify(cur.State, orderStatus, paidAt, windowEnd)
+	if !ok && live.open && live.newerThanPayment && orderStatus == ordering.StatusPendingPayment {
+		// The hold this payment was for has ended and /recover made another.
+		lateCase, ok = latepayment.CaseDelayedNotice, true
+	}
 	if !ok {
 		return lateSettlement{}, nil
 	}
@@ -123,7 +148,10 @@ func (h *Handler) settleLatePaymentTx(
 
 	if lateCase == latepayment.CaseDelayedNotice && ord != nil {
 		err := savepoint(ctx, tx, func(sp pgx.Tx) error {
-			return h.reholdForLatePaymentTx(ctx, gen.New(sp), pi, cur, *ord)
+			if live.open {
+				return completeOnLiveHoldTx(ctx, sp, pi, cur, *ord, live)
+			}
+			return h.reholdForLatePaymentTx(ctx, sp, pi, cur, *ord, linkedShop)
 		})
 		if err == nil {
 			out.completed, out.outcome = true, latepayment.OutcomeReacquired
@@ -134,6 +162,15 @@ func (h *Handler) settleLatePaymentTx(
 				slog.String("checkout_session_id", cur.ID.String()),
 				slog.String("reason", reason),
 				slog.String("error", err.Error()))
+		}
+	}
+
+	if !out.completed && live.open && lateCase != latepayment.CaseBuyerCancelled {
+		// The money goes back, so the hold must not keep the places. This is
+		// part of the settlement: the caller answers a failure with 500, and
+		// the whole event is rolled back.
+		if err := closeLiveHoldTx(ctx, txq, cur, ord, live); err != nil {
+			return lateSettlement{}, fmt.Errorf("%w: %w", errLiveHoldNotClosed, err)
 		}
 	}
 
@@ -209,6 +246,8 @@ func reholdRefusalReason(err error) string {
 		return "sold_out"
 	case errors.Is(err, errLateAmountMismatch):
 		return "amount_mismatch"
+	case errors.Is(err, errSeatsUnknown):
+		return "seats_unknown"
 	}
 	var pgErr interface{ SQLState() string }
 	if errors.As(err, &pgErr) && pgErr.SQLState() == pgUniqueViolation {
@@ -221,7 +260,12 @@ func reholdRefusalReason(err error) string {
 // reservation, at the prices the buyer paid, re-opens the order and
 // completes the checkout. Lock order as every hold mutation: the sessions
 // row (version bump) first, then inventory_ledger, then the places.
-func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow) error {
+//
+// A hold with numbered seats is taken again whole (every seat and every
+// general admission place) or not at all. With goods in the same purchase
+// (linkedShop) it is not taken again: that payment is refunded, as before.
+func (h *Handler) reholdForLatePaymentTx(ctx context.Context, sp pgx.Tx, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, ord gen.OrderRow, linkedShop bool) error {
+	q := gen.New(sp)
 	if cs.Subtotal == nil || cs.Total == nil || cs.Currency == nil {
 		return errors.New("late payment: the checkout has no price snapshot")
 	}
@@ -232,40 +276,60 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if err != nil {
 		return fmt.Errorf("load reservation: %w", err)
 	}
-	seats, err := q.ListReservationSeats(ctx, orig.ID)
+	if orig.State != "expired" && orig.State != "cancelled" {
+		// The old hold still owns its places: a second one would count them twice.
+		return fmt.Errorf("late payment: the hold is %s", orig.State)
+	}
+	version, err := q.IncrementSessionSeatStatusVersion(ctx, orig.SessionID)
 	if err != nil {
-		return fmt.Errorf("list seats: %w", err)
+		return fmt.Errorf("bump seat_status_version: %w", err)
 	}
 	gaLines, err := q.ListReservationGAItems(ctx, orig.ID)
 	if err != nil {
 		return fmt.Errorf("list GA lines: %w", err)
 	}
-	if len(seats) == 0 && len(gaLines) == 0 {
+	// Read under the session's lock, so that a cancellation is seen.
+	units, err := LoadHeldUnits(ctx, q, orig, &ord.ID)
+	if err != nil {
+		return err
+	}
+	var seats []HeldSeat
+	gaUnits := make([]GAUnitLine, 0, len(gaLines))
+	// The prices the buyer paid, per seat, from the order's own lines.
+	seatPrices := map[uuid.UUID]int64{}
+	if units.MayHaveSeats(gaLines, orig.Quantity) {
+		if linkedShop {
+			return errors.New("late payment: numbered seats bought together with goods")
+		}
+		if units.SessionCancelled {
+			return errors.New("late payment: the session is cancelled")
+		}
+		if seats, gaUnits, err = units.seatedComposition(gaLines, orig.Quantity); err != nil {
+			return err
+		}
+		if units.ItemsSubtotal != *cs.Subtotal {
+			return errLateAmountMismatch
+		}
+		for _, s := range seats {
+			seatPrices[s.ID] = s.UnitPrice
+		}
+	} else {
+		for _, g := range gaLines {
+			id := g.TierID
+			gaUnits = append(gaUnits, GAUnitLine{TierID: &id, Quantity: g.Quantity})
+		}
+	}
+	if len(seats) == 0 && len(gaUnits) == 0 {
 		// A legacy hold without lines cannot be re-priced line by line.
 		return errors.New("late payment: a legacy hold without lines")
 	}
-	// The prices the buyer paid, per seat, from the order's own lines.
-	items, err := q.ListOrderItemsByOrder(ctx, ord.ID)
-	if err != nil {
-		return fmt.Errorf("list order items: %w", err)
-	}
-	seatPrices := make(map[uuid.UUID]int64, len(items))
-	for _, it := range items {
-		if it.SessionSeatID != nil {
-			seatPrices[*it.SessionSeatID] = it.UnitPrice
-		}
-	}
 
-	version, err := q.IncrementSessionSeatStatusVersion(ctx, orig.SessionID)
-	if err != nil {
-		return fmt.Errorf("bump seat_status_version: %w", err)
-	}
 	var locked []gen.SessionSeatRow
 	var seatQty int32
 	if len(seats) > 0 {
 		keys := make([]string, len(seats))
 		for i, s := range seats {
-			keys[i] = s.SeatKey
+			keys[i] = s.Key
 		}
 		normalized, _, nerr := NormalizeSeatKeys(keys)
 		if nerr != nil || len(normalized) == 0 {
@@ -278,6 +342,11 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 		if conflicts := SeatConflicts(normalized, locked); len(conflicts) > 0 {
 			return &SeatConflictsError{Conflicts: conflicts}
 		}
+		for _, s := range locked {
+			if _, paid := seatPrices[s.ID]; !paid || s.Kind != seatKindSeat {
+				return errSeatsUnknown
+			}
+		}
 		if _, err := q.ReserveCapacity(ctx, orig.SessionID, nil, seatQty); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return &CapacityError{Requested: seatQty}
@@ -286,7 +355,7 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 		}
 	}
 	var gaQty int32
-	for _, g := range gaLines {
+	for _, g := range gaUnits {
 		gaQty += g.Quantity
 	}
 	if gaQty > 0 {
@@ -307,6 +376,9 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 	if err != nil {
 		return fmt.Errorf("insert reservation: %w", err)
 	}
+	if err := CopyHoldCustomerTx(ctx, q, newRes.ID, orig.ID, &ord.ID); err != nil {
+		return err
+	}
 	for _, s := range locked {
 		if _, err := q.HoldSessionSeat(ctx, s.ID, newRes.ID, version); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -318,12 +390,12 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 			return fmt.Errorf("link seat %s: %w", s.SeatKey, err)
 		}
 	}
-	for _, g := range gaLines {
-		id := g.TierID
-		if _, err := AllocateGAUnitsTx(ctx, q, orig.SessionID, newRes.ID, version,
-			[]GAUnitLine{{TierID: &id, Quantity: g.Quantity}}); err != nil {
+	if len(gaUnits) > 0 {
+		if _, err := AllocateGAUnitsTx(ctx, q, orig.SessionID, newRes.ID, version, gaUnits); err != nil {
 			return err
 		}
+	}
+	for _, g := range gaLines {
 		if err := q.InsertReservationGAItem(ctx, newRes.ID, g.TierID, g.Quantity, g.UnitPrice); err != nil {
 			return fmt.Errorf("insert GA line: %w", err)
 		}
@@ -338,12 +410,8 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, q *gen.Queries, pi
 		return fmt.Errorf("re-confirm checkout: %w", err)
 	}
 	if ord.Status == ordering.StatusExpired {
-		reopened, err := q.ReopenExpiredOrderForLatePayment(ctx, ord.ID)
-		if err != nil {
-			return fmt.Errorf("re-open order: %w", err)
-		}
-		if !reopened {
-			return errors.New("late payment: the order changed meanwhile")
+		if err := ReopenExpiredOrderTx(ctx, sp, ord, newRes.ID); err != nil {
+			return err
 		}
 	} else if ord.Status != ordering.StatusPendingPayment {
 		return fmt.Errorf("late payment: order in status %s", ord.Status)

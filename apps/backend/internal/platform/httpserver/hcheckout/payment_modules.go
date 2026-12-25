@@ -83,6 +83,8 @@ type legacyWebhookSigner struct {
 	// Provider is the module whose secret verified the body (organization or
 	// platform). Empty in dev/mock mode.
 	Provider string
+	// ConfigID is the organization's configuration the secret came from.
+	ConfigID *uuid.UUID
 	// Platform is true when the process-env (platform) secret verified it.
 	Platform bool
 }
@@ -92,6 +94,8 @@ type legacyWebhookSigner struct {
 type legacyOrgSecrets struct {
 	OrgID   *uuid.UUID
 	Secrets map[string]string
+	// Configs is the configuration each secret came from, per provider.
+	Configs map[string]uuid.UUID
 }
 
 // verifyLegacyWebhook is the legacy route's signature check, provider by
@@ -124,7 +128,11 @@ func verifyLegacyWebhook(ctx context.Context, r *http.Request, body []byte, org 
 		}
 		if fromOrg {
 			id := *org.OrgID
-			return legacyWebhookSigner{OrgID: &id, Provider: name}, nil
+			signer := legacyWebhookSigner{OrgID: &id, Provider: name}
+			if configID, ok := org.Configs[name]; ok {
+				signer.ConfigID = &configID
+			}
+			return signer, nil
 		}
 		return legacyWebhookSigner{Provider: name, Platform: true}, nil
 	}

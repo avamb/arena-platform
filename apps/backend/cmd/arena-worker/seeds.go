@@ -76,6 +76,7 @@ func seedPeriodicJobs(ctx context.Context, pool *pgxpool.Pool, cfg *config.Confi
 	scheduleAllPayReconcile(ctx, pool, logger)
 	scheduleAllPayCancelLinks(ctx, pool, logger)
 	schedulePaymentRecover(ctx, pool, logger)
+	schedulePaymentUnconfirmed(ctx, pool, logger)
 	scheduleHoldClose(ctx, pool, logger)
 	scheduleAnalyticsJobs(ctx, pool, logger)
 	scheduleReferralSweep(ctx, pool, logger)

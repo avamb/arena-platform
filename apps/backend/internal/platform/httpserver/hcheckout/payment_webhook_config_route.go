@@ -59,10 +59,17 @@ import (
 // Answers, in order:
 //
 //	400 — unreadable / empty body, or a config_id that is not a UUID
-//	404 — unknown, deleted, inactive or unusable config (no detail: the
-//	      response must not let a caller enumerate which config ids exist)
-//	401 — the config has no signing secret, or the signature does not verify
+//	404 — unknown config, or a retired one (switched off, incomplete,
+//	      deleted) whose delivery does not verify (no detail: the response
+//	      must not let a caller enumerate which config ids exist)
+//	401 — an active config has no signing secret, or the signature does not
+//	      verify
 //	200 — everything else, including a verified event that is not arena's
+//
+// A retired config still receives: a buyer may pay on a page that was opened
+// before the config was switched off, replaced or deleted, and refunds and
+// disputes of its payments arrive for months. Its own secret proves the
+// delivery exactly like an active config's does.
 func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *http.Request) {
 	// Read the body first: the HMAC is computed over the raw bytes, and a
 	// forged request must be rejected without revealing anything about
@@ -86,17 +93,18 @@ func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *
 		return
 	}
 
-	cfg, ok := h.usableWebhookConfig(r, configID)
+	cfg, ok := h.webhookConfig(r, configID)
 	if !ok {
-		// Deliberately detail-free and identical for "no such id", "deleted",
-		// "inactive" and "not fully configured": this endpoint is public, and
-		// a caller must not be able to enumerate our organizers' config ids.
-		httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(
-			"webhook.config_not_found", "webhook endpoint not found", r))
+		writeWebhookConfigNotFound(w, r)
 		return
 	}
+	retired := retiredConfigReason(cfg)
 
 	secret := WebhookSecretFromConfig(cfg)
+	if secret == "" && retired != "" {
+		h.refuseRetiredConfig(w, r, cfg, retired, "no webhook secret")
+		return
+	}
 	if secret == "" {
 		// The organizer saved a config but never pasted their signing secret.
 		// Refusing is the only safe answer — accepting unsigned events on a
@@ -128,6 +136,10 @@ func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *
 			"webhook.provider_unconfirmed", "the payment provider could not confirm the event; deliver it again later", r))
 		return
 	}
+	if sigErr != nil && retired != "" {
+		h.refuseRetiredConfig(w, r, cfg, retired, sigErr.Error())
+		return
+	}
 	if sigErr != nil {
 		h.logger.Warn("webhook: invalid signature on the per-config route; rejecting request",
 			slog.String("config_id", configID.String()),
@@ -142,12 +154,23 @@ func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *
 		return
 	}
 
+	if retired != "" {
+		h.logger.Info("webhook: a verified event arrived on a retired payment config; processing it",
+			slog.String("config_id", configID.String()),
+			slog.String("org_id", cfg.OrgID.String()),
+			slog.String("provider", cfg.Provider),
+			slog.String("config_state", retired),
+		)
+	}
+
 	orgID := cfg.OrgID
 	route := webhookRoute{
 		Kind:          observability.RouteKindConfig,
 		ExpectedOrgID: &orgID,
 		Provider:      entryDesc.Name,
 		ConfigID:      &configID,
+		// A deleted configuration settles only what was started on it.
+		ConfigDeletedAt: cfg.DeletedAt,
 		// The whole reason this route exists.
 		ForeignEventIsOK: true,
 	}
@@ -165,15 +188,11 @@ func (h *Handler) HandlePaymentIntentWebhookForConfig(w http.ResponseWriter, r *
 	h.processPaymentWebhook(w, r, body, route)
 }
 
-// usableWebhookConfig loads the config named in the URL and decides whether
-// it may receive webhooks at all.
-//
-// "Usable" here deliberately mirrors SelectProviderConfig's notion — active
-// and fully configured — minus the KYB/live gating, which governs whether an
-// org may CHARGE, not whether an already-created payment may report its
-// outcome. An org whose live config was switched off mid-flight must still
-// hear that yesterday's payment succeeded.
-func (h *Handler) usableWebhookConfig(r *http.Request, configID uuid.UUID) (gen.PaymentProviderConfigRow, bool) {
+// webhookConfig loads the config named in the URL, whatever its state: an
+// active one, one switched off, incomplete or deleted. Whether a delivery on
+// it is accepted is decided by the config's own secret. false: no such config
+// (or it could not be read).
+func (h *Handler) webhookConfig(r *http.Request, configID uuid.UUID) (gen.PaymentProviderConfigRow, bool) {
 	if h.orgQueries == nil {
 		return gen.PaymentProviderConfigRow{}, false
 	}
@@ -187,10 +206,46 @@ func (h *Handler) usableWebhookConfig(r *http.Request, configID uuid.UUID) (gen.
 		}
 		return gen.PaymentProviderConfigRow{}, false
 	}
-	if cfg.DeletedAt != nil || !cfg.IsActive || cfg.Status != providerConfigStatusConfigured {
-		return gen.PaymentProviderConfigRow{}, false
-	}
 	return cfg, true
+}
+
+// retiredConfigReason names why a config takes no new payments ("" for an
+// active, fully configured one).
+func retiredConfigReason(cfg gen.PaymentProviderConfigRow) string {
+	switch {
+	case cfg.DeletedAt != nil:
+		return "deleted"
+	case !cfg.IsActive:
+		return "switched_off"
+	case cfg.Status != providerConfigStatusConfigured:
+		return "incomplete"
+	}
+	return ""
+}
+
+// refuseRetiredConfig answers a delivery that a retired config cannot verify
+// exactly like an unknown config id, and leaves a trace of it: the provider
+// may still be sending events of real payments to this address.
+func (h *Handler) refuseRetiredConfig(w http.ResponseWriter, r *http.Request, cfg gen.PaymentProviderConfigRow, state, reason string) {
+	h.logger.Warn("webhook: a delivery on a retired payment config could not be verified; rejecting",
+		slog.String("config_id", cfg.ID.String()),
+		slog.String("org_id", cfg.OrgID.String()),
+		slog.String("provider", cfg.Provider),
+		slog.String("config_state", state),
+		slog.String("reason", reason),
+	)
+	h.recordSignatureFailure(observability.RouteKindConfig)
+	h.recordWebhookEvent(observability.PaymentWebhookEventOther, webhookOutcomeRejected)
+	writeWebhookConfigNotFound(w, r)
+}
+
+// writeWebhookConfigNotFound is the one answer for "no such config" and for a
+// retired config that verifies nothing. Deliberately detail-free and
+// identical: this endpoint is public, and a caller must not be able to
+// enumerate our organizers' config ids.
+func writeWebhookConfigNotFound(w http.ResponseWriter, r *http.Request) {
+	httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope(
+		"webhook.config_not_found", "webhook endpoint not found", r))
 }
 
 // verifyConfigWebhookSignature checks the request against ONE config — the

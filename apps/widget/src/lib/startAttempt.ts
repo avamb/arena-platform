@@ -25,6 +25,8 @@ export interface StartAttempt {
   readonly startedAt: number;
   /** What the attempt is recognised by: the URL and the order part of the body. */
   readonly match: string;
+  /** The `expected_total` in the body; undefined when the sheet had none to agree to. */
+  readonly expected: number | undefined;
 }
 
 export interface StartAttempts {
@@ -32,13 +34,17 @@ export interface StartAttempts {
   take(url: string, payload: CheckoutStartPayload): StartAttempt;
   /** An answer arrived: 2xx and a definite refusal end the attempt, a 5xx keeps it. */
   answered(attempt: StartAttempt, status: number): void;
+  /** The attempt's order exists but costs another total: it waits for the next press. */
+  waiting(attempt: StartAttempt, token: string): void;
+  /** The token of that waiting order when `payload` would not open it but start another. */
+  leftOrder(payload: CheckoutStartPayload): string | null;
   /** The buyer left the order. */
   drop(): void;
 }
 
 /** The order part of the body; the order of seats and lines does not matter. */
 function orderPart(payload: CheckoutStartPayload): string {
-  const { attribution: _attribution, buyer_context, ...order } = payload;
+  const { attribution: _attribution, buyer_context, expected_total: _total, ...order } = payload;
   // A consent changed between two presses must reach the platform.
   return JSON.stringify({ ...order, consent_given: buyer_context?.tracking_consent }, (_k, v: unknown) =>
     Array.isArray(v) ? v.map((x) => JSON.stringify(x)).sort() : v,
@@ -50,7 +56,7 @@ function orderPart(payload: CheckoutStartPayload): string {
  * the platform looks at the key, so they say nothing about an order an earlier,
  * lost answer may have created.
  */
-function settles(status: number): boolean {
+export function settles(status: number): boolean {
   return status < 500 && status !== 408 && status !== 425 && status !== 429;
 }
 
@@ -60,12 +66,26 @@ export function createStartAttempts(
   const now = deps.now ?? Date.now;
   const newKey = deps.newKey ?? randomKey;
   let current: StartAttempt | null = null;
+  let order: { of: StartAttempt; token: string } | null = null;
+  const fresh = (a: StartAttempt): boolean => now() - a.startedAt <= START_ATTEMPT_TTL_MS;
 
   return {
+    waiting(attempt, token) {
+      order = { of: attempt, token };
+    },
+    leftOrder(payload) {
+      if (!current || order?.of !== current) return null;
+      return fresh(current) && current.match.endsWith(`\n${orderPart(payload)}`) ? null : order.token;
+    },
     take(url, payload) {
       const match = `${url}\n${orderPart(payload)}`;
-      if (!current || current.match !== match || now() - current.startedAt > START_ATTEMPT_TTL_MS) {
-        current = { key: newKey(), body: JSON.stringify(payload), startedAt: now(), match };
+      const expected = payload.expected_total;
+      // Another total than the one agreed to is another attempt. A body without
+      // a total goes again even when the sheet names one by now: a new key would
+      // meet the order the lost answer may have created.
+      const agreed = current?.expected === undefined || current.expected === expected;
+      if (!current || current.match !== match || !agreed || !fresh(current)) {
+        current = { key: newKey(), body: JSON.stringify(payload), startedAt: now(), match, expected };
       }
       return current;
     },

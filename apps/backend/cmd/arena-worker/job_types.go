@@ -34,6 +34,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentdomains"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentrecover"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentunconfirmed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/referral"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/reservationexpiry"
@@ -76,6 +77,7 @@ func periodicJobTypes(cfg *config.Config) []string {
 		ordering.ExpireSweepJobType,
 		paymentdomains.JobSweep,
 		paymentrecover.JobType,
+		paymentunconfirmed.JobType,
 		referral.JobTypeSweep,
 		refunds.JobType,
 		reservationexpiry.JobType,

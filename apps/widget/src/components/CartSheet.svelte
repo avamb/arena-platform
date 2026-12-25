@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { removeCartLine, cartTotal, cartServiceFee, cartItemCount, countdownSeconds, isTwoMinWarning, formatCountdown } from '../lib/cart.js';
+  import { cartTotal, cartItemCount, countdownSeconds, isTwoMinWarning, formatCountdown } from '../lib/cart.js';
   import { getCheckoutI18n, interpolate, payButtonLabel, shouldShowWithdrawalNotice } from '../lib/checkout.js';
-  import { sheetAmounts, formatAmount, formatDiscount } from '../lib/promo.js';
+  import { formatAmount, formatDiscount } from '../lib/promo.js';
+  import { shownAmounts, type Total } from '../lib/priceChange.js';
+  import { getErrorStrings } from '../lib/errorI18n.js';
   import type { PromoQuote } from '../lib/promo.js';
   import { promoPayBlocked } from '../lib/promoController.js';
   import { sheetQuote, type MarketingQuoteState } from '../lib/marketingQuote.js';
@@ -63,6 +65,8 @@
     cartReminder?: boolean;
     submitting?: boolean;
     submitError?: string | null;
+    /** The platform's new total after 409 price_changed: it replaces the money rows, with a notice. */
+    priceFix?: Total | null;
     /**
      * The promo code applied to this cart, as the buyer typed it; null when
      * none. While it is set the field shows the applied state instead.
@@ -116,7 +120,7 @@
     buyerDraft?: BuyerDraft | null;
   }
   const {
-    cart, oneStep = false, buyerFields, locale = 'en', serviceFeePercent = null, showWithdrawalNotice = false, consent = null, marketing = null, marketingDiscountUsed = false, marketingTicked = false, marketingQuote = null, onMarketingChange, cartReminder = false, submitting = false, submitError = null,
+    cart, oneStep = false, buyerFields, locale = 'en', serviceFeePercent = null, showWithdrawalNotice = false, consent = null, marketing = null, marketingDiscountUsed = false, marketingTicked = false, marketingQuote = null, onMarketingChange, cartReminder = false, submitting = false, submitError = null, priceFix = null,
     promoCode = null, promoQuote = null, cartKey = '', promoAvailable = false, promoExpanded = false, promoPrefill = '', promoBusy = false, promoError = null, promoNote = null,
     onApplyPromo, onRemovePromo, onContinue,
     conflictKeys, onContinueWithoutConflicts,
@@ -128,7 +132,6 @@
   const p = $derived(getPromoStrings(locale));
   const count = $derived(cartItemCount(cart.lines));
   const total = $derived(cartTotal(cart.lines));
-  const localFee = $derived(cartServiceFee(total.amount, serviceFeePercent));
   // With an applied code the money rows are the platform's own quote of this
   // cart (the discount changes the service fee's base, so the sheet must not
   // work it out itself); without one they are the list prices and the same
@@ -138,15 +141,7 @@
   const pricedBy = $derived(
     marketingQuote ? sheetQuote(promoQuote, marketingQuote, marketingTicked, cartKey, promoCode) : promoQuote,
   );
-  const ticketAmounts = $derived(sheetAmounts({ subtotal: total.amount, fee: localFee, currency: total.currency }, pricedBy, cartKey));
-  const amounts = $derived(shopPricing ? {
-    subtotal: shopPricing.subtotal ?? ticketAmounts.subtotal,
-    discount: shopPricing.discount ?? ticketAmounts.discount,
-    fee: shopPricing.platform_fee ?? ticketAmounts.fee,
-    total: shopPricing.total,
-    currency: shopPricing.currency,
-    discounted: shopPricing.discount !== undefined || ticketAmounts.discounted,
-  } : ticketAmounts);
+  const amounts = $derived(shownAmounts(cart.lines, serviceFeePercent, pricedBy, cartKey, shopPricing, priceFix));
   const fee = $derived(amounts.fee);
   const payTotal = $derived(amounts.total);
   // The pay button waits for the quote of THIS cart; with no code applied it
@@ -272,6 +267,8 @@
         {t.continue_without_conflicts}
       </button>
     {/if}
+  {:else}
+    {@render priceNotice()}
   {/if}
   <BuyerForm
     {buyerFields}
@@ -288,6 +285,12 @@
     {onEmailChange}
     draft={buyerDraft}
   />
+{/snippet}
+
+{#snippet priceNotice()}
+  {#if priceFix}
+    <p class="submit-error" role="alert" data-testid="price-changed">{interpolate(getErrorStrings(locale).price_changed, { total: formatAmount(priceFix.total, priceFix.currency) })}</p>
+  {/if}
 {/snippet}
 
 {#snippet shopStatus()}
@@ -421,6 +424,7 @@
         {#if oneStep}
           {@render buyerBlock()}
         {:else}
+          {@render priceNotice()}
           <button class="cta-btn" onclick={handleContinue} disabled={count === 0 || payBlocked}>
             {t.submit_label}
           </button>

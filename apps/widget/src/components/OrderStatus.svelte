@@ -17,6 +17,7 @@
    */
 
   import { getCheckoutI18n } from '../lib/checkout.js';
+  import { getErrorStrings } from '../lib/errorI18n.js';
   import type {
     CheckoutStatusResponse,
     CheckoutStatusTicketItem,
@@ -32,6 +33,11 @@
     expiresAt?: string | null;
     /** Called when buyer clicks "Reclaim seats" (expired state). */
     onRecover?: () => void;
+    /** Set once a recovery was refused for good: replaces "Reclaim seats"
+     * with a way back to the picker (expired state). */
+    onChooseAgain?: () => void;
+    /** The refused order had numbered seats: that button says "seats", else "tickets". */
+    chooseSeats?: boolean;
     /** Called when buyer clicks "Try again" (failed state). */
     onRetry?: () => void;
     /** Called when buyer clicks "Resend tickets" (paid state). */
@@ -67,6 +73,10 @@
     unpaidAfterMs?: number | null;
     /** "Cancel and choose seats" on the not-paid-yet view. */
     onChooseSeats?: () => void;
+    /** The status could not be read yet: the pending view says "checking your payment". */
+    checking?: boolean;
+    /** "Check again" on that view (after the first few failed reads). */
+    onCheckAgain?: () => void;
   }
 
   const {
@@ -74,6 +84,8 @@
     locale = 'en',
     expiresAt = null,
     onRecover,
+    onChooseAgain,
+    chooseSeats = false,
     onRetry,
     onSendAgain,
     onDone,
@@ -85,6 +97,8 @@
     actionError = null,
     unpaidAfterMs = null,
     onChooseSeats,
+    checking = false,
+    onCheckAgain,
   }: Props = $props();
 
   // The not-paid-yet view of a pending order (see unpaidAfterMs). The parent
@@ -109,6 +123,7 @@
   });
 
   const t = $derived(getCheckoutI18n(locale));
+  const s = $derived(getErrorStrings(locale));
 
   // The thank-you blocks live in their own chunk, fetched only when the paid
   // view shows. A failed load leaves the blocks out, with no error UI.
@@ -184,7 +199,7 @@
     <div class="status-unpaid" role="status" data-testid="order-unpaid">
       <div class="status-icon warning" aria-hidden="true">!</div>
       <h2 class="status-title">{t.unpaid_title}</h2>
-      <p class="status-message">{t.unpaid_note}</p>
+      <p class="status-message">{paymentUrl ? t.unpaid_note : t.unpaid_note_ended}</p>
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} data-testid="hold-countdown">
           ⏱ {holdCountdown} {t.remaining}
@@ -201,22 +216,25 @@
       {#if onChooseSeats}
         <button
           type="button"
-          class="action-btn secondary"
+          class="action-btn {paymentUrl ? 'secondary' : 'primary'}"
           onclick={onChooseSeats}
           disabled={actionLoading}
           aria-busy={actionLoading}
           data-testid="choose-other-seats"
         >
-          {t.unpaid_choose_seats}
+          {paymentUrl ? t.unpaid_choose_seats : t.recover_choose_tickets}
         </button>
       {/if}
     </div>
 
   {:else if status.status === 'pending'}
     <!-- ── Pending ─────────────────────────────────────────────────────────── -->
-    <div class="status-pending" aria-live="polite" aria-busy="true">
+    <div class="status-pending" aria-live="polite" aria-busy={!checking}>
       <span class="spinner large" aria-hidden="true"></span>
-      <p class="status-message">{t.status_pending}</p>
+      <p class="status-message">{checking ? s.status_checking : t.status_pending}</p>
+      {#if onCheckAgain}
+        <button type="button" class="action-btn secondary" onclick={onCheckAgain} data-testid="check-again">{s.check_again}</button>
+      {/if}
       {#if holdCountdown}
         <p class="hold-countdown" class:warn={holdIsWarning} aria-live="polite" data-testid="hold-countdown">
           ⏱ {holdCountdown} {t.remaining}
@@ -334,7 +352,17 @@
         <p class="action-error" role="alert">{actionError}</p>
       {/if}
 
-      {#if onRecover}
+      {#if onChooseAgain}
+        <button
+          type="button"
+          class="action-btn primary"
+          onclick={onChooseAgain}
+          disabled={actionLoading}
+          data-testid="choose-seats-again"
+        >
+          {chooseSeats ? t.recover_choose_again : t.recover_choose_tickets}
+        </button>
+      {:else if onRecover}
         <button
           type="button"
           class="action-btn primary"

@@ -409,6 +409,10 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
+* A payment that finds its checkout on another hold (/recover) completes that hold at an equal amount, else releases it and refunds (recovered_payment.go)
+* A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
+* A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
+* A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -543,6 +547,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
+* A closed hold keeps no seat links: its seats are read from the order's items (LoadHeldUnits), taken again whole or refunded, and /recover refuses them
 * A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
 * What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
 
@@ -746,6 +751,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * "My tickets" on the tickets page: /{org}/my-tickets by feed token, bare /my-tickets by e-mail alone; "my-tickets" is a reserved slug
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
+* The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 
