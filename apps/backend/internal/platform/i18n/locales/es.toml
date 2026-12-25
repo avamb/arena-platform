@@ -8318,7 +8318,7 @@ other = "Teléfono"
 other = "Quitar: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "El teléfono se ha quitado. Ya no puede escanear."
+other = "Teléfono eliminado. El enlace anterior del pase ha caducado. Crea otro para conectar más teléfonos."
 
 ["bot.scan.err_revoked"]
 other = "El pase está desactivado. Pulsa «Nuevo enlace» para activarlo de nuevo."
@@ -8363,7 +8363,7 @@ other = "<b>Tus teléfonos en la app de control</b>"
 other = "Todavía no hay ningún teléfono vinculado."
 
 ["bot.scan.mydev_removed"]
-other = "El teléfono se ha quitado. Ya no puede escanear."
+other = "Teléfono eliminado. El acceso terminará cuando vuelva a conectarse al servidor."
 
 ["bot.scan.entry_all"]
 other = "Acceso: todas las categorías"

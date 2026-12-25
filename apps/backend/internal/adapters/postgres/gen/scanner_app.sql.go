@@ -987,6 +987,19 @@ func (q *Queries) ListScannerDevicesOfOrg(ctx context.Context, orgID uuid.UUID, 
 	return out, rows.Err()
 }
 
+const lockScannerDevicePass = `-- name: LockScannerDevicePass :one
+SELECT p.id FROM scanner_passes p
+JOIN scanner_devices d ON d.pass_id = p.id AND d.org_id = p.org_id
+WHERE d.id = $1 AND d.org_id = $2 AND d.revoked_at IS NULL
+FOR UPDATE OF p
+`
+
+func (q *Queries) LockScannerDevicePass(ctx context.Context, id, orgID uuid.UUID) (uuid.UUID, error) {
+	var passID uuid.UUID
+	err := q.db.QueryRow(ctx, lockScannerDevicePass, id, orgID).Scan(&passID)
+	return passID, err
+}
+
 const revokeScannerDeviceOfOrg = `-- name: RevokeScannerDeviceOfOrg :execrows
 UPDATE scanner_devices
 SET    revoked_at = $3, revoked_by_user_id = $5, revoke_reason = $6

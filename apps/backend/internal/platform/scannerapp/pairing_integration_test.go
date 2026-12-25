@@ -621,6 +621,27 @@ func TestRefresh_LiveDB(t *testing.T) {
 			t.Fatalf("from another organization: err = %v", err)
 		}
 	})
+	t.Run("pass lifecycle after device removal", func(t *testing.T) {
+		admin := newUser(t, pool)
+		passID, code := standardPass(t, pool, a, "Shift", now.Add(-time.Hour), now.Add(time.Hour), 2, now)
+		r, err := scannerapp.Pair(ctx, pool, pairParams(code), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := scannerapp.RevokeDeviceOf(ctx, pool, a.org, r.Device.ID, nil, &admin, now); err != nil || !ok {
+			t.Fatalf("remove %v %v", ok, err)
+		}
+		if _, err := scannerapp.Pair(ctx, pool, pairParams(code), now); !errors.Is(err, scannerapp.ErrCodeNotFound) {
+			t.Errorf("previous link: %v", err)
+		}
+		next, err := scannerapp.IssuePassCode(ctx, pool, a.org, passID, &admin, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scannerapp.Pair(ctx, pool, pairParams(next.Code), now); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("a revoked device of a closed pass is out at once", func(t *testing.T) {
 		admin := newUser(t, pool)
 		passID, code := standardPass(t, pool, a, "Lost phone", now.Add(-time.Hour), now.Add(5*time.Hour), 1, now)

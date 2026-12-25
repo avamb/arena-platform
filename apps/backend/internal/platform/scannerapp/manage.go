@@ -71,7 +71,28 @@ func ListDevices(ctx context.Context, db gen.DBTX, orgID uuid.UUID, onlyUser *uu
 // organization, or not the person's, is ErrDeviceNotFound; an already
 // revoked one is (false, nil). justRevoked is true when this call revoked
 // it (the caller writes the audit event).
-func RevokeDeviceOf(ctx context.Context, db gen.DBTX, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
+func RevokeDeviceOf(ctx context.Context, db TxDB, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
+	err = inTx(ctx, db, func(tx pgx.Tx) error {
+		q := gen.New(tx)
+		var passID uuid.UUID
+		if onlyUser == nil {
+			id, lockErr := q.LockScannerDevicePass(ctx, deviceID, orgID)
+			if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
+				return fmt.Errorf("scannerapp: lock device pass: %w", lockErr)
+			}
+			passID = id
+		}
+		var e error
+		justRevoked, e = revokeDeviceRow(ctx, tx, orgID, deviceID, onlyUser, by, now)
+		if e != nil || !justRevoked || passID == uuid.Nil {
+			return e
+		}
+		return q.DeleteScannerPassCodes(ctx, passID)
+	})
+	return justRevoked && err == nil, err
+}
+
+func revokeDeviceRow(ctx context.Context, db gen.DBTX, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
 	q := gen.New(db)
 	n, err := q.RevokeScannerDeviceOfOrg(ctx, deviceID, orgID, now, onlyUser, by, ReasonRevokedByUser)
 	if err != nil {

@@ -246,6 +246,8 @@ FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 JOIN   events   e ON e.id = s.event_id
 WHERE  t.system_ticket_id = ANY($1::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))
   AND  e.org_id = $2
 ORDER  BY t.system_ticket_id
 LIMIT  1

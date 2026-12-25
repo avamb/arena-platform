@@ -8486,7 +8486,7 @@ other = "Phone"
 other = "Remove: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "The phone is removed. It cannot scan any more."
+other = "Phone removed. The previous pass link is no longer valid. Create a new link to connect more phones."
 
 ["bot.scan.err_revoked"]
 other = "The pass is turned off. Press “New link” to turn it on again."
@@ -8531,7 +8531,7 @@ other = "<b>Your phones in the control app</b>"
 other = "No phone is paired yet."
 
 ["bot.scan.mydev_removed"]
-other = "The phone is removed. It cannot scan any more."
+other = "Phone removed. Access ends when it next contacts the server."
 
 ["bot.scan.entry_all"]
 other = "Entrance: all categories"

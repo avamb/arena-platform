@@ -216,7 +216,7 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput, re
 
 // resolveCode looks for a read code in the organization: a stored barcode
 // of any authority (in its EAN-13 forms), a static QR payload or human code,
-// the retired platform formula, and last a sample code.
+// the fallback for unassigned tickets, and last a sample code.
 func resolveCode(ctx context.Context, q *gen.Queries, orgID uuid.UUID, code string) (ticketID uuid.UUID, revoked, sample, found bool, err error) {
 	code = strings.TrimSpace(code)
 	cands := CodeCandidates(code)
