@@ -28,6 +28,8 @@ describe('status-only', () => {
 
   it('hands out no way back to the picker', () => {
     expect(widgetSource).toContain('onRetry={statusOnly ? undefined : handleRetry}');
+    // Nor an order of the same places anew: there is no picker to go on to.
+    expect(widgetSource).toContain('onRecover={statusOnly ? undefined : handleRecover}');
     expect(widgetSource).toContain('onRestart={statusOnly ? undefined : restartPayment}');
     expect(widgetSource).toContain('onBack={!statusOnly ? backToCart : undefined}');
     const restartButtons = paymentSource.match(/[^\n]*onclick=\{onRestart\}[^\n]*/g) ?? [];

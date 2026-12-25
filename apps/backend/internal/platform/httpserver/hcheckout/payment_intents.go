@@ -1543,11 +1543,13 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 	// forever. It takes the late-payment path below (full refund) — except
 	// an order superseded by the same buyer's new checkout whose hold is
 	// still active, which completes and is revived by the fulfilment tail.
+	// The same path settles an order that expired under an open checkout and
+	// a payment that is older than the checkout's hold (recovered_payment.go).
 	checkoutCompleted := false
 	var late lateSettlement
 	if updated.State == "succeeded" && updated.CheckoutSessionID != nil {
 		csID := *updated.CheckoutSessionID
-		closed, closedErr := orderClosedForPayment(ctx, txQ, lockedCheckout, lockedHold)
+		closed, closedErr := orderClosedForPayment(ctx, txQ, updated, lockedCheckout, lockedHold)
 		if closedErr != nil {
 			h.logger.Error("webhook: order state check before checkout completion failed",
 				slog.String("checkout_session_id", csID.String()),
@@ -1625,8 +1627,8 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 				var lateErr error
 				late, lateErr = h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt, linkedShop)
 				if lateErr != nil {
-					if linkedShop {
-						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
+					if linkedShop || errors.Is(lateErr, errLiveHoldNotClosed) {
+						h.logger.Error("webhook: late payment failed; rolling back so the provider redelivers", slog.Any("error", lateErr))
 						return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to settle the late payment", "")
 					}
 					h.logger.Error("webhook: late payment handling failed; parking for manual review",
@@ -1886,10 +1888,15 @@ func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eve
 // supersede fix, and races). Such an order is completed as usual and revived
 // by FulfillCompletedCheckoutTx.
 //
+// Two more payments must not complete the checkout as it stands, and go to
+// settleLatePaymentTx (recovered_payment.go): one whose order has expired
+// while the checkout is open, and one started before the checkout's present
+// hold was taken (POST .../recover re-priced it in between).
+//
 // Every other state answers false and leaves the decision to the existing
 // completion logic. A read error is returned: the transaction is aborted and
 // the caller answers 500 so the provider redelivers.
-func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow) (bool, error) {
+func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow) (bool, error) {
 	ord, err := txQ.GetOrderByCheckoutSession(ctx, cs.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -1904,7 +1911,23 @@ func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, cs gen.Checkou
 	if err != nil {
 		return false, fmt.Errorf("lock order: %w", err)
 	}
-	if cs.State != "pricing_confirmed" || ord.Status != ordering.StatusCancelled {
+	if cs.State != "pricing_confirmed" {
+		return false, nil
+	}
+	switch ord.Status {
+	case ordering.StatusCancelled:
+	case ordering.StatusExpired:
+		return true, nil
+	case ordering.StatusPendingPayment:
+		if hold.State != "draft" && hold.State != "active" {
+			return false, nil
+		}
+		res, err := txQ.GetReservationByID(ctx, hold.ID)
+		if err != nil {
+			return false, fmt.Errorf("hold lookup: %w", err)
+		}
+		return res.CreatedAt.After(pi.CreatedAt), nil
+	default:
 		return false, nil
 	}
 	events, err := txQ.ListOrderEventsByOrder(ctx, ord.ID)
