@@ -794,7 +794,11 @@ func buildCopyTicket(r gen.ScannerCopyTicketRow, codes []gen.ScannerCopyCodeRow,
 	if exitMode && r.Inside != nil {
 		t.Inside = *r.Inside
 	}
-	t.Codes = copyCodes(codes, r.SystemTicketID)
+	var number int64
+	if r.UseNumber {
+		number = r.SystemTicketID
+	}
+	t.Codes = copyCodes(codes, number)
 	return t
 }
 
@@ -811,7 +815,7 @@ func copyState(status string, refunded bool) string {
 }
 
 // copyCodes lists the codes of a ticket: the stored ones in their order,
-// then the code of the retired formula by ticket number (when the number
+// or the fallback by ticket number for unassigned tickets (when the number
 // fits it, the same rule as legacySystemID); a code already listed is not
 // listed again. Never nil.
 func copyCodes(stored []gen.ScannerCopyCodeRow, systemTicketID int64) []CopyCode {
@@ -827,7 +831,8 @@ func copyCodes(stored []gen.ScannerCopyCodeRow, systemTicketID int64) []CopyCode
 	for _, c := range stored {
 		add(c.Code, c.Source, c.Revoked)
 	}
-	if code := ean13.PlatformCode(systemTicketID); systemTicketID > 0 {
+	if systemTicketID > 0 && len(stored) == 0 {
+		code := ean13.PlatformCode(systemTicketID)
 		if id, ok := legacySystemID(code); ok && id == systemTicketID {
 			add(code, CodeSourceNumber, false)
 		}

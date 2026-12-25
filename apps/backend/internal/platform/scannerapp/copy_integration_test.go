@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
@@ -556,8 +558,8 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 			codes[1].Source != scannerapp.CodeSourceQR || codes[2].Code != "K7M2Q9TX" || codes[2].Source != scannerapp.CodeSourceHuman {
 			t.Fatalf("codes of t1 %+v", codes)
 		}
-		if last := codes[len(codes)-1]; last.Source != scannerapp.CodeSourceNumber {
-			t.Fatalf("no number code: %+v", codes)
+		if len(codes) != 3 {
+			t.Fatalf("unexpected codes: %+v", codes)
 		}
 		if got[t3].TierID != nil || got[t3].Codes[0].Code != c3 {
 			t.Fatalf("ticket without a category %+v", got[t3])
@@ -1006,4 +1008,45 @@ func TestCopyJournal_SavepointRollback_LiveDB(t *testing.T) {
 	if got := journalSince(t, pool, f.session, mark); len(got) != 1 || got[0] != ticket {
 		t.Fatalf("committed rows %v, want one row of %s", got, ticket)
 	}
+}
+
+func TestCopySelection_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	id, _ := f.ticket(t, f.session, nil, "")
+	var num int64
+	if err := pool.QueryRow(ctx, "SELECT system_ticket_id FROM tickets WHERE id=$1", id).Scan(&num); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		got, err := gen.New(pool).ResolveScannerCodeBySystemID(ctx, []int64{num}, f.org)
+		if want && (err != nil || got != id) || !want && !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("selection %v: %v", want, err)
+		}
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 0, now, scannerapp.ScanSinks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cp.Tickets) != 1 {
+			t.Fatal("unexpected ticket count")
+		}
+		found := false
+		for _, c := range cp.Tickets[0].Codes {
+			if c.Source == scannerapp.CodeSourceNumber {
+				found = true
+			}
+		}
+		if found != want {
+			t.Errorf("copy selection %v, want %v", found, want)
+		}
+	}
+	check(false)
+	mustExec(t, pool, "UPDATE barcodes SET status='revoked' WHERE ticket_id=$1", id)
+	check(false)
+	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
+	check(true)
 }

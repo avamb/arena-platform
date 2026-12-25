@@ -90,7 +90,8 @@ WHERE  t.session_id = $1
         (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL))))));
 
 -- name: ListScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        t.status, (t.refund_id IS NOT NULL), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
@@ -117,7 +118,8 @@ ORDER  BY t.id
 LIMIT  $6;
 
 -- name: GetScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        t.status, (t.refund_id IS NOT NULL), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END

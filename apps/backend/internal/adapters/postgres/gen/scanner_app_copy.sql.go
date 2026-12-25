@@ -272,6 +272,7 @@ func (q *Queries) CountScannerCopyTickets(ctx context.Context, sessionID uuid.UU
 // ScannerCopyTicketRow is one ticket as the copy reads it.
 type ScannerCopyTicketRow struct {
 	TicketID       uuid.UUID  `json:"ticket_id"`
+	UseNumber      bool       `json:"use_number"`
 	SystemTicketID int64      `json:"system_ticket_id"`
 	OrderSystemID  *int64     `json:"order_system_id"`
 	TierID         *uuid.UUID `json:"tier_id"`
@@ -293,7 +294,8 @@ type ScannerCopyTicketRow struct {
 	HolderName *string `json:"holder_name"`
 }
 
-const scannerCopyTicketSelect = `SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+const scannerCopyTicketSelect = `SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
        t.status, (t.refund_id IS NOT NULL), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
        CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
@@ -323,7 +325,7 @@ func (q *Queries) scannerCopyTickets(ctx context.Context, sql string, args ...an
 	var out []ScannerCopyTicketRow
 	for rows.Next() {
 		var r ScannerCopyTicketRow
-		if err := rows.Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID, &r.TierID, &r.SeatSector, &r.SeatRow,
+		if err := rows.Scan(&r.TicketID, &r.SystemTicketID, &r.UseNumber, &r.OrderSystemID, &r.TierID, &r.SeatSector, &r.SeatRow,
 			&r.SeatNumber, &r.VIP, &r.Message, &r.Status, &r.Refunded, &r.UsedAt, &r.Inside, &r.FirstEntryAt, &r.FirstGate,
 			&r.FirstController, &r.HolderName); err != nil {
 			return nil, err
