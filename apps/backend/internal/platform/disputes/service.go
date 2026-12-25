@@ -432,8 +432,10 @@ func isUniqueViolation(err error) bool {
 
 // resolveMissingChargeRefs asks the provider for the charge reference of the
 // organization's latest succeeded payments that are known only by their
-// checkout id, stores what it learns and looks for ref again. unread: one of
-// them could not be read, so ref may be its payment.
+// checkout id, stores what it learns and looks for ref again. unread: the key
+// was refused for one of them, so ref may be its payment and a repeat would
+// not tell. A failure that may pass (no answer, 5xx, 429) is an error: the
+// provider delivers the event again.
 func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, provider string, resp payments.DisputeResponder, ref string) (found *paymentRef, unread bool, err error) {
 	resolver, ok := resp.(payments.ChargeRefResolver)
 	if !ok {
@@ -463,6 +465,7 @@ func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID,
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
+	var temporary error
 	for _, c := range cands {
 		cctx, cancel := context.WithTimeout(ctx, s.callTimeout)
 		got, rerr := resolver.ResolveChargeRef(cctx, c.ref)
@@ -470,7 +473,15 @@ func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID,
 		got = strings.TrimSpace(got)
 		if rerr != nil {
 			_, _, declined := payments.RefundDeclined(rerr)
-			unread = unread || !declined || errors.Is(rerr, payments.ErrCredentialRefused)
+			switch {
+			case errors.Is(rerr, payments.ErrCredentialRefused):
+				unread = true
+			case !declined:
+				temporary = rerr
+			}
+			if errors.Is(rerr, context.DeadlineExceeded) {
+				break // the next one would wait as long
+			}
 		}
 		if rerr != nil || got == "" {
 			continue
@@ -483,6 +494,9 @@ func (s *Service) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID,
 			found, err = s.findPayment(ctx, orgID, provider, ref)
 			return found, false, err
 		}
+	}
+	if temporary != nil {
+		return nil, false, fmt.Errorf("disputes: read a payment's charge reference: %w", temporary)
 	}
 	return nil, unread, nil
 }

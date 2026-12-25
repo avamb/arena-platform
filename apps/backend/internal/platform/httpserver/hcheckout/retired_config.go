@@ -19,11 +19,15 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
 )
 
+// deletionGrace covers a checkout that read the configuration just before it
+// was deleted and recorded its payment after.
+const deletionGrace = 10 * time.Minute
+
 // startedAfterDeletion reports whether a payment was started after the
-// configuration that verified the event was deleted. Such a payment belongs to
+// configuration that verified the event was deleted (deletionGrace on). Such a payment belongs to
 // a configuration the organization uses now, which receives its own events.
 func (h *Handler) startedAfterDeletion(route WebhookRoute, paymentIntentID uuid.UUID, createdAt time.Time) bool {
-	if route.ConfigDeletedAt == nil || !createdAt.After(*route.ConfigDeletedAt) {
+	if route.ConfigDeletedAt == nil || !createdAt.After(route.ConfigDeletedAt.Add(deletionGrace)) {
 		return false
 	}
 	configID := ""
@@ -119,14 +123,22 @@ func (m *retiredModule) ChargeFacts(ctx context.Context, id string) (payments.Ch
 	return withSecondKey(ctx, m, func(p readBackModule) (payments.ChargeFacts, error) { return p.ChargeFacts(ctx, id) })
 }
 
-func (m *retiredModule) UploadDisputeFile(ctx context.Context, f payments.DisputeFile, key string) (string, error) {
-	return withSecondKey(ctx, m, func(p readBackModule) (string, error) { return p.UploadDisputeFile(ctx, f, key) })
-}
-
-func (m *retiredModule) UpdateDisputeEvidence(ctx context.Context, id string, evidence map[string]string, submit bool, key string) (payments.Dispute, error) {
-	return withSecondKey(ctx, m, func(p readBackModule) (payments.Dispute, error) {
-		return p.UpdateDisputeEvidence(ctx, id, evidence, submit, key)
-	})
+// ResponderForDispute implements payments.DisputeKeyChooser. An answer to a
+// dispute (its files, then the evidence that names them) goes through one key,
+// so uploads and evidence have no second key of their own here.
+func (m *retiredModule) ResponderForDispute(ctx context.Context, id string) (payments.DisputeResponder, error) {
+	_, err := m.readBackModule.GetDispute(ctx, id)
+	if err == nil {
+		return m.readBackModule, nil
+	}
+	if keyRefused(err) {
+		for _, other := range m.inUse(ctx) {
+			if _, serr := other.GetDispute(ctx, id); serr == nil {
+				return other, nil
+			}
+		}
+	}
+	return nil, err
 }
 
 func (m *retiredModule) CloseDispute(ctx context.Context, id, key string) (payments.Dispute, error) {
@@ -168,7 +180,10 @@ func (s *RefundModuleSource) retiredModuleFor(cfg gen.PaymentProviderConfigRow, 
 	}}
 }
 
-var _ readBackModule = (*retiredModule)(nil)
+var (
+	_ readBackModule             = (*retiredModule)(nil)
+	_ payments.DisputeKeyChooser = (*retiredModule)(nil)
+)
 
 // buildFromConfig builds the module from one named configuration of the
 // organization (the one that verified a webhook), also when it was switched

@@ -11,7 +11,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -233,6 +236,8 @@ func TestDeletedConfig_SettlesOnlyPaymentsStartedBefore(t *testing.T) {
 	}
 	oldCS, total, oldPID := startHostedCheckout(t, ctx, srv, f)
 	current := replaceConfig(t, pool, f.orgID, f.configID, "sk_new", "whsec_new")
+	retiredExec(t, pool, `UPDATE payment_provider_configs SET deleted_at = now() - interval '11 minutes' WHERE id = $1`, f.configID)
+	retiredExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '1 hour' WHERE provider_payment_id = $1`, oldPID)
 	newPath := "/v1/payment-intents/webhook/" + current.String()
 	newCS, newTotal, newPID := startHostedCheckout(t, ctx, srv, f)
 	ref := "pi_after_" + uuid.NewString()[:8]
@@ -259,6 +264,14 @@ func TestDeletedConfig_SettlesOnlyPaymentsStartedBefore(t *testing.T) {
 	}
 	if code, body := postSignedWebhookTo(t, srv, newPath, paid, "whsec_new"); code != http.StatusOK || !processed(t, body) {
 		t.Fatalf("later payment = %d %s", code, body)
+	}
+	// A checkout that was starting while the config was deleted still counts
+	// as its own.
+	_, lateTotal, latePID := startHostedCheckout(t, ctx, srv, f)
+	retiredExec(t, pool, `UPDATE payment_intents SET created_at = now() - interval '2 minutes' WHERE provider_payment_id = $1`, latePID)
+	if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(),
+		stripeSessionCompletedWithAmount(latePID, "pi_grace_"+uuid.NewString()[:8], lateTotal, "eur"), f.webhookSecret); code != http.StatusOK || !processed(t, body) {
+		t.Fatalf("payment nine minutes after the deletion = %d %s", code, body)
 	}
 	re := "re_after_" + uuid.NewString()[:8]
 	stub.setRefund(re, "succeeded", int(newTotal), "eur", ref)
@@ -323,5 +336,125 @@ func TestUnconfirmedAlert_OperatorClosesThePayment(t *testing.T) {
 	}
 	if out := watch(); !strings.Contains(out, "resolved") || !strings.Contains(out, "an operator closed the payment as failed") || strings.Contains(out, "settled in arena") {
 		t.Fatalf("after the operator's decision:\n%s", out)
+	}
+}
+
+// TestRetiredConfigDeadKey_AnswerGoesThroughOneAccount: the files of an answer
+// go to the account that has the dispute, never to another account of the
+// organization that merely takes the upload.
+func TestRetiredConfigDeadKey_AnswerGoesThroughOneAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		liveKey string // a second configuration, of the other mode
+		saved   bool
+	}{{"one of the keys in use has the dispute", "sk_new", true}, {"none has it", "sk_dead2", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pi := "pi_one_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+			stub := newStubStripeDisputes(t, pi)
+			account := keyGate(t, stub.server.Config.Handler, pi, "sk_new")
+			// Another account takes any upload, and knows no dispute.
+			var strayUploads atomic.Int32
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/files") && r.Header.Get("Authorization") == "Bearer sk_other" {
+					_, _ = fmt.Fprintf(w, `{"id":"file_stray_%d"}`, strayUploads.Add(1))
+					return
+				}
+				target, _ := url.Parse(strings.TrimSuffix(account, "/v1"))
+				httputil.NewSingleHostReverseProxy(target).ServeHTTP(w, r)
+			}))
+			t.Cleanup(front.Close)
+			srv, _ := productionIntegrationServerCfg(t, func(c *config.Config) { c.StripeAPIBaseURL = front.URL + "/v1" })
+			pool := srv.pgxPool
+			suffix := uuid.NewString()[:8]
+			org, err := gen.New(pool).InsertOrganization(ctx, "One account "+suffix, "one-account-"+suffix, "ES", "ru", 1200)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newPay03Order(t, pool, org.ID, "stripe")
+			t.Cleanup(func() { cleanupDisputes(pool, org.ID) })
+			retiredExec(t, pool, `UPDATE payment_intents SET provider_charge_ref = $2 WHERE id = $1`, f.pay, pi)
+			var configID uuid.UUID
+			if err := pool.QueryRow(ctx, `SELECT id FROM payment_provider_configs WHERE org_id = $1`, org.ID).Scan(&configID); err != nil {
+				t.Fatal(err)
+			}
+			replaceConfig(t, pool, org.ID, configID, "sk_other", "whsec_new") // asked first: the same mode
+			retiredExec(t, pool, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
+				VALUES ($1, 'stripe', 'live', jsonb_build_object('api_key', $2::text, 'webhook_secret', 'whsec_live'), 'configured', true)`, org.ID, tc.liveKey)
+			if code, body := postSignedWebhookTo(t, srv, "/v1/payment-intents/webhook/"+configID.String(), stub.event("charge.dispute.created"), "whsec_pay03"); code != http.StatusOK || !processed(t, body) {
+				t.Fatalf("dispute event = %d %s", code, body)
+			}
+			var disputeID uuid.UUID
+			if err := pool.QueryRow(ctx, `SELECT id FROM payment_disputes WHERE org_id = $1`, org.ID).Scan(&disputeID); err != nil {
+				t.Fatal(err)
+			}
+			if err := srv.disputeService().BuildJobHandler()(ctx, []byte(fmt.Sprintf(`{"dispute_id":%q}`, disputeID))); err != nil {
+				t.Fatal(err)
+			}
+			var fileIDs string
+			if err := pool.QueryRow(ctx, `SELECT provider_file_ids::text FROM payment_dispute_packages WHERE dispute_id = $1`, disputeID).Scan(&fileIDs); err != nil {
+				t.Fatal(err)
+			}
+			stub.mu.Lock()
+			defer stub.mu.Unlock()
+			if strayUploads.Load() != 0 || strings.Contains(fileIDs, "stray") {
+				t.Fatalf("%d files went to another account; stored %s", strayUploads.Load(), fileIDs)
+			}
+			if tc.saved != (stub.uploads > 0 && len(stub.evidence) == 1 && fileIDs != "{}") || (!tc.saved && (stub.uploads != 0 || fileIDs != "{}")) {
+				t.Fatalf("uploads %d, evidence %d, stored %s; want saved %v", stub.uploads, len(stub.evidence), fileIDs, tc.saved)
+			}
+		})
+	}
+}
+
+// TestDispute_TemporaryFailureIsDeliveredAgain: while the provider does not
+// answer about the organization's payments, a dispute event is not
+// acknowledged, and no operator is called.
+func TestDispute_TemporaryFailureIsDeliveredAgain(t *testing.T) {
+	ctx := context.Background()
+	pi := "pi_tmp_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	stub := newStubStripeDisputes(t, pi)
+	var status atomic.Int32
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/checkout/sessions/") {
+			stub.server.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		if code := int(status.Load()); code != http.StatusOK {
+			w.WriteHeader(code)
+			_, _ = fmt.Fprint(w, `{"error":{"type":"api_error","message":"try again"}}`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id":"cs_x","payment_intent":%q}`, pi)
+	}))
+	t.Cleanup(gate.Close)
+	srv, _ := productionIntegrationServerCfg(t, func(c *config.Config) { c.StripeAPIBaseURL = gate.URL + "/v1" })
+	pool := srv.pgxPool
+	suffix := uuid.NewString()[:8]
+	org, err := gen.New(pool).InsertOrganization(ctx, "Temporary "+suffix, "temporary-"+suffix, "ES", "ru", 1200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPay03Order(t, pool, org.ID, "stripe")
+	t.Cleanup(func() {
+		cleanupDisputes(pool, org.ID)
+		_, _ = pool.Exec(ctx, `DELETE FROM audit_events WHERE resource_type = 'provider_dispute' AND resource_id = $1`, stub.disputeID)
+	})
+	var configID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM payment_provider_configs WHERE org_id = $1`, org.ID).Scan(&configID); err != nil {
+		t.Fatal(err)
+	}
+	event := stub.event("charge.dispute.created")
+	for _, tc := range []struct{ provider, want int }{{503, 500}, {429, 500}, {200, 200}} {
+		status.Store(int32(tc.provider)) //nolint:gosec // an HTTP status
+		if code, body := postSignedWebhookTo(t, srv, "/v1/payment-intents/webhook/"+configID.String(), event, "whsec_pay03"); code != tc.want {
+			t.Fatalf("provider answers %d: dispute event = %d %s, want %d", tc.provider, code, body, tc.want)
+		}
+	}
+	if n := retiredCount(t, pool, `SELECT count(*) FROM payment_disputes WHERE org_id = $1`, org.ID); n != 1 {
+		t.Fatalf("recorded disputes = %d, want 1", n)
+	}
+	if n := retiredCount(t, pool, `SELECT count(*) FROM audit_events WHERE resource_type = 'provider_dispute' AND resource_id = $1`, stub.disputeID); n != 0 {
+		t.Fatal("a temporary failure was reported to the operator")
 	}
 }

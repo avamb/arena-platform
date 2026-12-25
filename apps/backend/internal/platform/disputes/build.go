@@ -165,6 +165,17 @@ func nullJSON(b []byte) any {
 // saveDraft uploads the provider files that have no provider id yet and
 // writes the evidence. submit=true sends it to the bank.
 func (s *Service) saveDraft(ctx context.Context, d Dispute, pkg *Package, resp payments.DisputeResponder, extra map[string]string, submit bool, keySuffix string) (payments.Dispute, error) {
+	if c, ok := resp.(payments.DisputeKeyChooser); ok {
+		// Before the first upload: a file sent to another provider account is
+		// of no use to this dispute.
+		cctx, cancel := context.WithTimeout(ctx, s.callTimeout)
+		chosen, cerr := c.ResponderForDispute(cctx, *d.ProviderDisputeID)
+		cancel()
+		if cerr != nil {
+			return payments.Dispute{}, cerr
+		}
+		resp = chosen
+	}
 	files, err := packageFiles(ctx, s.db, pkg.ID)
 	if err != nil {
 		return payments.Dispute{}, err

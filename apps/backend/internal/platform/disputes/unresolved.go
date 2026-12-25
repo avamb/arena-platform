@@ -1,9 +1,9 @@
 package disputes
 
 // unresolved.go — a verified dispute event whose payment could not be looked
-// up because the provider gave no answer or refused the organization's key.
-// The delivery is acknowledged (a repeat would end the same way), so it leaves
-// a record in the audit trail (v1.dispute.provider_event_unresolved) and the
+// up because the provider refused every key of the organization. The delivery
+// is acknowledged (a repeat would end the same way), so it leaves a record in
+// the audit trail (v1.dispute.provider_event_unresolved) and the
 // watch tells the operator once.
 
 import (

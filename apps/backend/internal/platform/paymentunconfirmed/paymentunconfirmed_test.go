@@ -229,6 +229,7 @@ func TestHandler_AccountInUseDecides(t *testing.T) {
 	}{
 		{"in use answered, retired is dead", []Config{config("good", true), config("dead", false)}, OutcomeOpen},
 		{"retired is asked first", []Config{config("dead", false), config("good", true)}, OutcomeOpen},
+		{"live in use is dead, test in use answered", []Config{config("dead", true), config("good", true)}, OutcomeError},
 		{"in use is dead, retired answered", []Config{config("dead", true), config("good", false)}, OutcomeError},
 	} {
 		st := &fakeStore{due: []Candidate{row}, configs: tc.configs}

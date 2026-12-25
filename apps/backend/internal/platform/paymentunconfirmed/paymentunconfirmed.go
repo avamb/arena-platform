@@ -322,7 +322,16 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 		return failed(err)
 	}
 	var firstErr error
-	var noPayment, inUseNoPayment, called bool
+	var noPayment, sellingNoPayment, called bool
+	// The configuration the organization sells with: the first one in use in
+	// the order of the store, live before test.
+	selling := uuid.Nil
+	for _, cfg := range configs {
+		if cfg.InUse {
+			selling = cfg.ID
+			break
+		}
+	}
 	for _, cfg := range answeredFirst(configs, row.ConfigID) {
 		reader, err := c.reader(row.Provider, cfg)
 		if err != nil {
@@ -364,14 +373,15 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 			return Result{Outcome: OutcomeOpen, ConfigID: &id}, true
 		default:
 			noPayment = true
-			inUseNoPayment = inUseNoPayment || cfg.InUse
+			sellingNoPayment = sellingNoPayment || cfg.ID == selling
 		}
 	}
 	switch {
-	case inUseNoPayment, noPayment && firstErr == nil:
+	case sellingNoPayment, noPayment && firstErr == nil:
 		// Nobody paid yet, as far as the accounts that answered know. The one
 		// the organization sells with is enough: a retired configuration whose
-		// key died must not make every open page an error.
+		// key died must not make every open page an error. A test configuration
+		// beside a live one is not: it cannot speak for a dead live key.
 		return Result{Outcome: OutcomeOpen}, true
 	case firstErr != nil:
 		return failed(firstErr)

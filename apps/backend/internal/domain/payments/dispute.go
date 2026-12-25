@@ -98,3 +98,13 @@ type DisputeResponder interface {
 	// CloseDispute accepts the dispute: the money stays with the buyer.
 	CloseDispute(ctx context.Context, disputeID, idempotencyKey string) (Dispute, error)
 }
+
+// DisputeKeyChooser is implemented by a DisputeResponder that has more than one
+// key (a retired configuration and the ones in use). A file belongs to the
+// provider account that took it, and an upload names no dispute: the caller
+// chooses the key first and makes every call of one answer with it.
+type DisputeKeyChooser interface {
+	// ResponderForDispute returns the responder of the key that can read the
+	// dispute. An error means no key can; nothing must be uploaded then.
+	ResponderForDispute(ctx context.Context, disputeID string) (DisputeResponder, error)
+}
