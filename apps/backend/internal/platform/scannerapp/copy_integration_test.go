@@ -1050,3 +1050,38 @@ func TestCopySelection_LiveDB(t *testing.T) {
 	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
 	check(true)
 }
+
+func TestSessionBoundaries_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	_, code := f.ticket(t, f.session, nil, "Guest")
+	d := f.organizerDev(t, now)
+	pass, pd := f.passDev(t, "Shift", f.session, nil, now)
+	mustExec(t, pool, "UPDATE scanner_passes SET valid_from=$1, valid_until=$2 WHERE id=$3", now.Add(25*time.Hour), now.Add(32*time.Hour), pass)
+	if _, err := scannerapp.CopyPage(ctx, pool, copyKey, pd, f.session, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
+		t.Errorf("early copy: %v", err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2 WHERE id=$3", now.Add(time.Hour), now.Add(10*time.Hour), f.session)
+	_, until, err := scannerapp.DefaultPassWindow(ctx, pool, f.org, []uuid.UUID{f.session})
+	if err != nil || !until.Equal(now.Add(12*time.Hour).Truncate(time.Microsecond)) {
+		t.Errorf("end %v: %v", until, err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2 WHERE id=$3", now.Add(-4*time.Hour), now.Add(-3*time.Hour), f.session)
+	answers, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{{ScanID: uuid.New(), Kind: scannerapp.ScanCheck, SessionIDs: []uuid.UUID{f.session}, Code: code, ScannedAt: now, ClockSynced: true}}, scannerapp.ScanSinks{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answers[0].Ticket == nil || answers[0].Ticket.HolderName != nil {
+		t.Error("name retention boundary")
+	}
+	mustExec(t, pool, "UPDATE sessions SET status='cancelled' WHERE id=$1", f.session)
+	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{{ScanID: uuid.New(), Kind: scannerapp.ScanEntry, SessionIDs: []uuid.UUID{f.session}, Code: code, ScannedAt: now, ClockSynced: true}}, scannerapp.ScanSinks{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Verdict != scannerapp.VerdictRefused || res[0].Reason != scannerapp.ScanReasonCancelled {
+		t.Errorf("session result %v %v", res[0].Verdict, res[0].Reason)
+	}
+}

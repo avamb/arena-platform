@@ -760,11 +760,12 @@ func (q *Queries) ListLiveScannerDevicesOfPasses(ctx context.Context, passIDs []
 type ScannerSessionsWindowRow struct {
 	Count       int64      `json:"count"`
 	EarliestIn  *time.Time `json:"earliest_in"`
+	LatestEnd   *time.Time
 	LatestStart *time.Time `json:"latest_start"`
 }
 
 const scannerSessionsWindow = `-- name: ScannerSessionsWindow :one
-SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at)
+SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at), max(s.end_at)
 FROM   sessions s
 JOIN   events e ON e.id = s.event_id
 WHERE  e.org_id = $1
@@ -776,7 +777,7 @@ WHERE  e.org_id = $1
 // ScannerSessionsWindow reads the times a default pass window is built from.
 func (q *Queries) ScannerSessionsWindow(ctx context.Context, orgID uuid.UUID, sessionIDs []uuid.UUID) (ScannerSessionsWindowRow, error) {
 	var r ScannerSessionsWindowRow
-	err := q.db.QueryRow(ctx, scannerSessionsWindow, orgID, sessionIDs).Scan(&r.Count, &r.EarliestIn, &r.LatestStart)
+	err := q.db.QueryRow(ctx, scannerSessionsWindow, orgID, sessionIDs).Scan(&r.Count, &r.EarliestIn, &r.LatestStart, &r.LatestEnd)
 	return r, err
 }
 

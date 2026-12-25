@@ -228,7 +228,7 @@ WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL
 ORDER  BY pass_id, created_at, id;
 
 -- name: ScannerSessionsWindow :one
-SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at)
+SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at), max(s.end_at)
 FROM   sessions s
 JOIN   events e ON e.id = s.event_id
 WHERE  e.org_id = $1

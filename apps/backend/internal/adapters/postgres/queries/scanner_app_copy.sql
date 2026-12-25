@@ -12,7 +12,7 @@
 -- ── scope of a pass on a date ───────────────────────────────────────────────
 
 -- name: GetScannerCopyPass :one
-SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
+SELECT p.kind, p.valid_from, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
                  WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p

@@ -16,6 +16,7 @@ import (
 // ScannerCopyPassRow is what the copy reads about the pass of a device on
 // one of its dates.
 type ScannerCopyPassRow struct {
+	ValidFrom      *time.Time
 	Kind           string     `json:"kind"`
 	ValidUntil     *time.Time `json:"valid_until"`
 	ShowGuestNames bool       `json:"show_guest_names"`
@@ -28,7 +29,7 @@ type ScannerCopyPassRow struct {
 }
 
 const getScannerCopyPass = `-- name: GetScannerCopyPass :one
-SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
+SELECT p.kind, p.valid_from, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
                  WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p
@@ -41,7 +42,7 @@ WHERE  p.id = $1 AND p.org_id = $2
 // Not a date of the pass: pgx.ErrNoRows.
 func (q *Queries) GetScannerCopyPass(ctx context.Context, passID, orgID, sessionID uuid.UUID) (ScannerCopyPassRow, error) {
 	var r ScannerCopyPassRow
-	err := q.db.QueryRow(ctx, getScannerCopyPass, passID, orgID, sessionID).Scan(&r.Kind, &r.ValidUntil,
+	err := q.db.QueryRow(ctx, getScannerCopyPass, passID, orgID, sessionID).Scan(&r.Kind, &r.ValidFrom, &r.ValidUntil,
 		&r.ShowGuestNames, &r.AllTiers, &r.TierIDs, &r.PlanVersionID, &r.CurrentPlanVersionID, &r.SectorKeys)
 	if r.TierIDs == nil {
 		r.TierIDs = []uuid.UUID{}

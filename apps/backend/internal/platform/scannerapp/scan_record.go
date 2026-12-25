@@ -575,6 +575,9 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 		return out, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
 	rec.TicketID, rec.SessionID = &t.ID, &t.SessionID
+	if rules.Cancelled && t.Status == "active" {
+		t.Status = "cancelled"
+	}
 	v := verdictInput{
 		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt, receivedAt: rec.ReceivedAt,
 		facts:    TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
