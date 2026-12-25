@@ -367,7 +367,7 @@ The event-bundle import (source=arena) and its dry run, read-back, venue and cha
 * POST .../imports/event-bundle?dry_run=true checks…
 * An event is read back as importable bundles by GET…
 * A bundle with arenaSessionId and no day/time keeps the stored start and end; a start without endTime keeps the length
-* An import of an existing session locks the event, then the session with NOWAIT and a retry (lockEventThenSession)
+* An import locks the sessions of its event by id (LockEventSessions), then writes the events row; never the event row first
 
 ### [Payments, hosted checkout and payment webhooks](docs/agents/payments-checkout-webhooks.md)
 

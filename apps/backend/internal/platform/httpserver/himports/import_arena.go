@@ -51,20 +51,27 @@ type arenaMatch struct {
 	Before sessionchange.Session
 }
 
-// lockArenaSession locks the addressed session's event and the session before
-// anything is written (import_lock.go) and reads its context again under the
-// lock, so a move, a venue change or a deletion committed meanwhile is what
-// the import keeps or changes. A new session has nothing to lock.
+// lockArenaSession locks every session of the addressed session's event before
+// anything is written and reads the context again under the lock, so a move, a
+// venue change or a deletion committed meanwhile is what the import keeps or
+// changes. A new session has nothing to read again: resolveArenaEvent locks
+// the sessions of its event.
+//
+// The order is the one of publishing: the sessions of the event by id, then
+// the events row. A sale fits it too, because an UPDATE of a session updates
+// events afterwards (the trigger of migration 0080).
 func lockArenaSession(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, m *arenaMatch) error {
 	if m.SessionID == uuid.Nil {
 		return nil
 	}
-	if err := lockEventThenSession(ctx, tx, m.SessionID, m.Ctx.EventID); err != nil {
-		return err
+	if err := q.LockEventSessions(ctx, m.Ctx.EventID); err != nil {
+		return fmt.Errorf("lock the sessions of event %s: %w", m.Ctx.EventID, err)
 	}
-	before, err := sessionchange.Load(ctx, tx, m.SessionID, true)
+	// Locked above. Asking for a stronger lock here would wait for a sale that
+	// may itself wait for this one.
+	before, err := sessionchange.Load(ctx, tx, m.SessionID, false)
 	if err != nil {
-		return fmt.Errorf("lock session: %w", err)
+		return fmt.Errorf("read the locked session: %w", err)
 	}
 	sctx, err := q.GetSessionImportContext(ctx, m.SessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -72,6 +79,10 @@ func lockArenaSession(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan impor
 	}
 	if err != nil {
 		return fmt.Errorf("read session %s: %w", m.SessionID, err)
+	}
+	if sctx.EventID != m.Ctx.EventID {
+		return failImportAt(http.StatusConflict, "import.action_mismatch", "/actionEvent/arenaSessionId",
+			"the session was given to another event meanwhile; send the bundle again")
 	}
 	m.Before, m.Ctx = before, sctx
 	return nil
@@ -428,6 +439,12 @@ func (h *Handler) resolveArenaEvent(ctx context.Context, q *gen.Queries, tx pgx.
 	eventID, err := h.findArenaEvent(ctx, q, tx, plan, m)
 	if err != nil {
 		return uuid.Nil, err
+	}
+	if eventID != uuid.Nil && m.SessionID == uuid.Nil {
+		// Sessions first, then the events row, as for an existing session.
+		if err := q.LockEventSessions(ctx, eventID); err != nil {
+			return uuid.Nil, fmt.Errorf("lock the sessions of event %s: %w", eventID, err)
+		}
 	}
 	if eventID == uuid.Nil {
 		created, err := q.InsertEvent(ctx, plan.OrgID, a.Name(), desc, "draft", "public", nil, richtext.FormatART)

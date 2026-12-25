@@ -441,6 +441,13 @@ func (h *Handler) resolveEvent(ctx context.Context, q *gen.Queries, tx pgx.Tx, p
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if eventID != uuid.Nil {
+		// Sessions first, then the events row: the order of publishing and of
+		// every sale.
+		if err := q.LockEventSessions(ctx, eventID); err != nil {
+			return uuid.Nil, fmt.Errorf("lock the sessions of event %s: %w", eventID, err)
+		}
+	}
 	if eventID == uuid.Nil {
 		created, insErr := q.InsertEvent(ctx, plan.OrgID, a.Name(), desc, "draft", "public", nil, richtext.FormatART)
 		if insErr != nil {
@@ -573,7 +580,8 @@ func (h *Handler) resolveSession(
 	if plan.Request.Publish && sctx.Status == "draft" {
 		status = "scheduled"
 	}
-	before, err := sessionchange.Load(ctx, tx, sessionID, true)
+	// resolveEvent locked it with the other sessions of its event.
+	before, err := sessionchange.Load(ctx, tx, sessionID, sctx.EventID != eventID)
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("lock session: %w", err)
 	}
