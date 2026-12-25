@@ -221,6 +221,7 @@ func TestCheckoutPrepare_AttachThenCompletedWebhookPaysWithBuyerEmail(t *testing
 	ctx := t.Context()
 	f, pk := embeddedFixture(t, ctx, pool, "pra")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 	defer func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM checkout_reminders WHERE order_id IN (SELECT id FROM orders WHERE org_id = $1)`, f.orgID)
 	}()

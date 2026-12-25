@@ -344,10 +344,10 @@ func TestUnconfirmedAlert_OperatorClosesThePayment(t *testing.T) {
 // organization that merely takes the upload.
 func TestRetiredConfigDeadKey_AnswerGoesThroughOneAccount(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		liveKey string // a second configuration, of the other mode
-		saved   bool
-	}{{"one of the keys in use has the dispute", "sk_new", true}, {"none has it", "sk_dead2", false}} {
+		name   string
+		newKey string // of the configuration in use
+		saved  bool
+	}{{"the key in use has the dispute", "sk_new", true}, {"the key in use is another account's", "sk_other", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			pi := "pi_one_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
@@ -378,9 +378,7 @@ func TestRetiredConfigDeadKey_AnswerGoesThroughOneAccount(t *testing.T) {
 			if err := pool.QueryRow(ctx, `SELECT id FROM payment_provider_configs WHERE org_id = $1`, org.ID).Scan(&configID); err != nil {
 				t.Fatal(err)
 			}
-			replaceConfig(t, pool, org.ID, configID, "sk_other", "whsec_new") // asked first: the same mode
-			retiredExec(t, pool, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
-				VALUES ($1, 'stripe', 'live', jsonb_build_object('api_key', $2::text, 'webhook_secret', 'whsec_live'), 'configured', true)`, org.ID, tc.liveKey)
+			replaceConfig(t, pool, org.ID, configID, tc.newKey, "whsec_new")
 			if code, body := postSignedWebhookTo(t, srv, "/v1/payment-intents/webhook/"+configID.String(), stub.event("charge.dispute.created"), "whsec_pay03"); code != http.StatusOK || !processed(t, body) {
 				t.Fatalf("dispute event = %d %s", code, body)
 			}

@@ -369,6 +369,7 @@ func (h *Handler) recordHostedFallback(ctx context.Context, pc gen.CheckoutPayme
 		pageExpiresAt:     pageExpiresAt,
 		supersededID:      supersededID,
 		reuseExisting:     true,
+		config:            result.Config,
 	}, shopPart, lines)
 	return err
 }

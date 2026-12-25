@@ -16,9 +16,10 @@ import (
 
 const insertEmbeddedPaymentIntentWithPage = `-- name: InsertEmbeddedPaymentIntentWithPage :one
 INSERT INTO payment_intents (
-    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state, page_expires_at
+    checkout_session_id, org_id, provider, provider_payment_id, amount, currency, state, page_expires_at,
+    provider_config_id, provider_mode
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'created', $7)
+VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8, $9)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
@@ -35,9 +36,11 @@ func (q *Queries) InsertEmbeddedPaymentIntentWithPage(
 	amount int64,
 	currency string,
 	pageExpiresAt *time.Time,
+	cfg PaymentConfigRef,
 ) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, insertEmbeddedPaymentIntentWithPage,
 		checkoutSessionID, orgID, provider, providerPaymentID, amount, currency, pageExpiresAt,
+		cfg.id(), cfg.mode(),
 	)
 	return scanPaymentIntentRow(row)
 }
@@ -45,9 +48,9 @@ func (q *Queries) InsertEmbeddedPaymentIntentWithPage(
 const insertHostedPaymentIntentWithPage = `-- name: InsertHostedPaymentIntentWithPage :one
 INSERT INTO payment_intents (
     checkout_session_id, org_id, provider, provider_payment_id, amount, currency,
-    state, hosted_checkout_url, page_expires_at
+    state, hosted_checkout_url, page_expires_at, provider_config_id, provider_mode
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8)
+VALUES ($1, $2, $3, $4, $5, $6, 'created', $7, $8, $9, $10)
 RETURNING id, checkout_session_id, org_id, provider, provider_payment_id, amount, shop_amount, currency,
           state, sca_redirect_url, client_secret, failure_code, failure_message,
           authorized_at, succeeded_at, failed_at, hosted_checkout_url, provider_charge_ref,
@@ -65,10 +68,11 @@ func (q *Queries) InsertHostedPaymentIntentWithPage(
 	currency string,
 	hostedCheckoutURL string,
 	pageExpiresAt *time.Time,
+	cfg PaymentConfigRef,
 ) (PaymentIntentRow, error) {
 	row := q.db.QueryRow(ctx, insertHostedPaymentIntentWithPage,
 		checkoutSessionID, orgID, provider, providerPaymentID, amount, currency,
-		hostedCheckoutURL, pageExpiresAt,
+		hostedCheckoutURL, pageExpiresAt, cfg.id(), cfg.mode(),
 	)
 	return scanPaymentIntentRow(row)
 }

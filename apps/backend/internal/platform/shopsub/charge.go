@@ -199,7 +199,7 @@ func (s *Service) prepareChargeTx(ctx context.Context, tx pgx.Tx, due gen.ShopSu
 
 	chargeID := uuid.New()
 	intent, err := q.InsertHostedPaymentAttempt(ctx, nil, sub.OrgID, CardProvider, chargeID.String(),
-		placed.Order.Total, placed.Order.Currency)
+		placed.Order.Total, placed.Order.Currency, mod.configRef())
 	if err != nil {
 		return preparedCharge{}, fmt.Errorf("shopsub: record the payment attempt: %w", err)
 	}

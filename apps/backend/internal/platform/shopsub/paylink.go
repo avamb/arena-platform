@@ -419,7 +419,7 @@ func (s *Service) reserveLinkSlotTx(ctx context.Context, tx pgx.Tx, sub gen.Shop
 
 	chargeID := uuid.New()
 	slot.intent, err = q.InsertHostedPaymentAttempt(ctx, nil, sub.OrgID, ch.Provider, chargeID.String(),
-		placed.Order.Total, placed.Order.Currency)
+		placed.Order.Total, placed.Order.Currency, gen.PaymentConfigRef{}) // set by the starter
 	if err != nil {
 		return linkSlot{}, fmt.Errorf("shopsub: record the payment attempt: %w", err)
 	}

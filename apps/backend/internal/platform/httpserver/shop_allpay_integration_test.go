@@ -139,6 +139,7 @@ func (f *shopAllPay) refund(orderID uuid.UUID, body string) (int, map[string]any
 
 func TestShopAllPay_CheckoutCallbackAndPartialRefund(t *testing.T) {
 	f := newShopAllPayFixture(t)
+	defer func() { requireConfigRecorded(t, f.pool, f.orgA) }()
 	ctx := context.Background()
 	_, variant := f.openShop(4500, 3)
 

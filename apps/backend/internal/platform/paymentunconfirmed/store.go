@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentmode"
 )
 
 // PGStore is the Store on PostgreSQL.
@@ -24,9 +25,10 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 // have closed it as failed after a refund.
 //
 // The providers take turns (turn is the payment's place among its provider's).
-const dueSQL = `
-	SELECT id, org_id, provider, provider_payment_id, attempts, config_id FROM (
+var dueSQL = `
+	SELECT id, org_id, provider, provider_payment_id, attempts, config_id, mode FROM (
 	SELECT pi.id, pi.org_id, pi.provider, pi.provider_payment_id, COALESCE(c.attempts, 0) AS attempts, c.config_id,
+	       COALESCE(` + paymentmode.SQL("pi") + `, '') AS mode,
 	       row_number() OVER (PARTITION BY pi.provider
 	                          ORDER BY COALESCE(c.next_check_at, pi.created_at + $5::interval), pi.id) AS turn
 	  FROM payment_intents pi
@@ -53,7 +55,7 @@ func (s *PGStore) Due(ctx context.Context, providers []string, now time.Time, li
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		if err := rows.Scan(&c.PaymentIntentID, &c.OrgID, &c.Provider, &c.Reference, &c.Attempts, &c.ConfigID); err != nil {
+		if err := rows.Scan(&c.PaymentIntentID, &c.OrgID, &c.Provider, &c.Reference, &c.Attempts, &c.ConfigID, &c.Mode); err != nil {
 			return nil, fmt.Errorf("paymentunconfirmed: scan payment: %w", err)
 		}
 		out = append(out, c)

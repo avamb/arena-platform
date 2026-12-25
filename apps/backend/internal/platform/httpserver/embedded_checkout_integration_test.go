@@ -184,6 +184,7 @@ func TestEmbeddedCheckout_StartReturnsClientSecretAndCompletedWebhookPays(t *tes
 	ctx := t.Context()
 	f, pk := embeddedFixture(t, ctx, pool, "ema")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stripe := newStubStripe(t)
 	srv := buildEmbeddedServer(t, pool, stripe.baseURL(), true)
 
@@ -295,6 +296,7 @@ func TestEmbeddedCheckout_HostedFallbackExpiresFirstAndDoublePaymentPaysOnceAndA
 	ctx := t.Context()
 	f, _ := embeddedFixture(t, ctx, pool, "emc")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stripe := newStubStripe(t)
 	srv := buildEmbeddedServer(t, pool, stripe.baseURL(), true)
 

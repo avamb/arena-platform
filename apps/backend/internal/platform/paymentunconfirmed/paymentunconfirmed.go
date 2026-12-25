@@ -85,6 +85,8 @@ type Candidate struct {
 	Attempts int
 	// ConfigID is the configuration that answered last time, if any.
 	ConfigID *uuid.UUID
+	// Mode is the payment's mode (paymentmode), empty when it is not known.
+	Mode string
 }
 
 // Config is one payment configuration of an organization.
@@ -321,6 +323,7 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 	if err != nil {
 		return failed(err)
 	}
+	configs = ofMode(configs, row.Mode)
 	var firstErr error
 	var noPayment, sellingNoPayment, called bool
 	// The configuration the organization sells with: the first one in use in
@@ -380,8 +383,7 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 	case sellingNoPayment, noPayment && firstErr == nil:
 		// Nobody paid yet, as far as the accounts that answered know. The one
 		// the organization sells with is enough: a retired configuration whose
-		// key died must not make every open page an error. A test configuration
-		// beside a live one is not: it cannot speak for a dead live key.
+		// key died must not make every open page an error.
 		return Result{Outcome: OutcomeOpen}, true
 	case firstErr != nil:
 		return failed(firstErr)
@@ -426,6 +428,27 @@ func cmpErr(first, err error) error {
 		return first
 	}
 	return err
+}
+
+// ofMode keeps the configurations that speak for a payment of the mode. When
+// that is not known a live one does, and a test one only without any live one
+// (the rule of paymentmode).
+func ofMode(configs []Config, mode string) []Config {
+	if mode == "" {
+		mode = "test"
+		for _, c := range configs {
+			if c.Mode == "live" {
+				mode = "live"
+			}
+		}
+	}
+	out := make([]Config, 0, len(configs))
+	for _, c := range configs {
+		if c.Mode == mode {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // answeredFirst moves the configuration that answered last time to the front.

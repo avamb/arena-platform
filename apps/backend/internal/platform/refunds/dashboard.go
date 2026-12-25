@@ -244,9 +244,9 @@ func (e *Engine) RecordDashboardRefundGuarded(ctx context.Context, orgID uuid.UU
 		return out, nil
 	}
 	err = e.inTx(ctx, func(tx pgx.Tx) error {
-		pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)
-			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef))
+		pay, err := scanPayment(tx.QueryRow(ctx, `SELECT `+paymentColumns+` FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`
+			ORDER BY created_at DESC LIMIT 1`, orgID, provider, chargeRef, configArg(ctx)))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // not a payment of this organization
 		}
@@ -491,9 +491,9 @@ func (e *Engine) projectPaymentTx(ctx context.Context, tx pgx.Tx, pay Payment) e
 func (e *Engine) knownPayment(ctx context.Context, orgID uuid.UUID, provider, chargeRef string) (bool, error) {
 	var known bool
 	err := e.inTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3))`,
-			orgID, provider, chargeRef).Scan(&known)
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`)`,
+			orgID, provider, chargeRef, configArg(ctx)).Scan(&known)
 	})
 	return known, err
 }
@@ -520,16 +520,16 @@ func (e *Engine) resolveMissingChargeRefs(ctx context.Context, orgID uuid.UUID, 
 		total int
 	)
 	if err := e.inTx(ctx, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_intents
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
-			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`,
-			orgID, provider, missingChargeRefWindow).Scan(&total); err != nil {
+			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`+spokenForSQL("$4"),
+			orgID, provider, missingChargeRefWindow, configArg(ctx)).Scan(&total); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents
+		rows, err := tx.Query(ctx, `SELECT id, provider_payment_id FROM payment_intents pi
 			WHERE org_id = $1 AND provider = $2 AND state = 'succeeded' AND provider_charge_ref IS NULL
-			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval
-			ORDER BY created_at DESC LIMIT `+strconv.Itoa(missingChargeRefPerEvent), orgID, provider, missingChargeRefWindow)
+			  AND COALESCE(provider_payment_id, '') <> '' AND created_at > now() - $3::interval`+spokenForSQL("$4")+`
+			ORDER BY created_at DESC LIMIT `+strconv.Itoa(missingChargeRefPerEvent), orgID, provider, missingChargeRefWindow, configArg(ctx))
 		if err != nil {
 			return err
 		}

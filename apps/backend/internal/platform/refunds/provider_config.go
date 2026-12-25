@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentmode"
 )
 
 type providerConfigKey struct{}
@@ -14,6 +16,20 @@ type providerConfigKey struct{}
 // organization (a live key for a test refund) would find nothing.
 func WithProviderConfig(ctx context.Context, configID uuid.UUID) context.Context {
 	return context.WithValue(ctx, providerConfigKey{}, configID)
+}
+
+// spokenForSQL limits payments (alias pi) to those the configuration of an
+// event speaks for. arg is the placeholder of configArg(ctx).
+func spokenForSQL(arg string) string {
+	return ` AND (` + arg + `::uuid IS NULL OR ` + paymentmode.AcceptsConfigSQL("pi", arg) + `)`
+}
+
+// configArg is the configuration that verified the event, nil without one.
+func configArg(ctx context.Context) *uuid.UUID {
+	if id, ok := ProviderConfigFromContext(ctx); ok {
+		return &id
+	}
+	return nil
 }
 
 // ProviderConfigFromContext returns the configuration named by

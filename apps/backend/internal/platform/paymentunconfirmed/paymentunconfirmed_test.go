@@ -221,6 +221,7 @@ func TestHandler_AccountInUseDecides(t *testing.T) {
 		return Config{ID: uuid.New(), Mode: "live", InUse: inUse,
 			Secrets: map[string]string{"api_key": key, "secret_key": "s", "payment_page_uid": "p"}}
 	}
+	test := func(c Config) Config { c.Mode = "test"; return c }
 	row := Candidate{PaymentIntentID: uuid.New(), Provider: "payplus", Reference: "page-1"}
 	for _, tc := range []struct {
 		name    string
@@ -231,6 +232,8 @@ func TestHandler_AccountInUseDecides(t *testing.T) {
 		{"retired is asked first", []Config{config("dead", false), config("good", true)}, OutcomeOpen},
 		{"live in use is dead, test in use answered", []Config{config("dead", true), config("good", true)}, OutcomeError},
 		{"in use is dead, retired answered", []Config{config("dead", true), config("good", false)}, OutcomeError},
+		{"live switched off and dead, test in use answered", []Config{config("dead", false), test(config("good", true))}, OutcomeError},
+		{"test only", []Config{test(config("good", true)), test(config("dead", false))}, OutcomeOpen},
 	} {
 		st := &fakeStore{due: []Candidate{row}, configs: tc.configs}
 		_ = NewHandler(Options{Store: st, Modules: payments.Options{PayPlusAPIBaseURL: srv.URL}})(t.Context(), nil)

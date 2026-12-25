@@ -453,19 +453,22 @@ func (h *Handler) HandleCreatePaymentIntent(w http.ResponseWriter, r *http.Reque
 		}
 		provider = strings.ToLower(channelProvider)
 	}
+	var startedWith gen.PaymentConfigRef
 	if h.orgQueries != nil {
-		if _, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider); cfgErr != nil {
+		cfg, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider)
+		if cfgErr != nil {
 			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 				cfgErr.Code, cfgErr.Message, r, cfgErr.Details,
 			))
 			return
 		}
+		startedWith = cfg.Ref()
 	}
 
-	pi, err := h.paymentIntentQueries.InsertPaymentIntent(ctx,
+	pi, err := h.paymentIntentQueries.InsertPaymentIntentWithConfig(ctx,
 		checkoutSessionID, orgID, provider, req.ProviderPaymentID,
 		req.Amount, req.Currency, req.InitialState,
-		req.ScaRedirectURL, req.ClientSecret,
+		req.ScaRedirectURL, req.ClientSecret, startedWith,
 	)
 	if err != nil {
 		h.logger.Error("payment_intent: create failed",
@@ -1092,6 +1095,7 @@ func (h *Handler) HandlePaymentIntentWebhook(w http.ResponseWriter, r *http.Requ
 		}
 		route.ExpectedOrgID = signer.OrgID
 		route.SignerProvider = signer.Provider
+		route.SignerConfigID = signer.ConfigID
 	}
 
 	h.processPaymentWebhook(w, r, body, route)
@@ -1158,6 +1162,9 @@ type WebhookRoute struct {
 	// provider is "not ours". Unlike ExpectedProvider it changes nothing else
 	// in the processing (amount guard, duplicate answer).
 	SignerProvider string
+	// SignerConfigID is the organization's configuration whose secret verified
+	// a legacy-route delivery: it speaks only for payments of its mode.
+	SignerConfigID *uuid.UUID
 	// readBack: a job read the event back from the provider
 	// (ApplyProviderConfirmedPayment); the provider did not deliver it.
 	readBack bool
@@ -1214,14 +1221,14 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		req = parsed
 	}
 
-	if later, err := h.namesPaymentAfterDeletion(ctx, route); err != nil {
+	if foreign, err := h.namesForeignPayment(ctx, route, req); err != nil {
 		h.logger.Error("webhook: looking up the payment of an event failed", slog.String("error", err.Error()))
 		h.recordWebhookEvent(req.EventType, webhookOutcomeError)
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 			"webhook.lookup_failed", "failed to locate payment intent", r))
 		return
-	} else if later {
-		h.writeApplyResult(w, r, route, ApplyResult{Outcome: ApplyNotOurs, EventType: req.EventType, Reason: "not an arena payment", ProviderPaymentID: req.ProviderPaymentID})
+	} else if foreign != nil {
+		h.writeApplyResult(w, r, route, *foreign)
 		return
 	}
 	if route.Event != nil && route.Event.Kind == payments.EventRefundUpdated {
@@ -1807,7 +1814,11 @@ func (h *Handler) writeApplyError(w http.ResponseWriter, r *http.Request, eventT
 func (h *Handler) writeApplyResult(w http.ResponseWriter, r *http.Request, route webhookRoute, res ApplyResult) {
 	switch res.Outcome {
 	case ApplyNotOurs:
-		h.writeNotOurPayment(w, r, res.EventType)
+		outcome := webhookOutcomeNotOurs
+		if res.metric != "" {
+			outcome = res.metric
+		}
+		h.writeNotOurPayment(w, r, res.EventType, outcome)
 	case ApplyIgnored:
 		h.recordWebhookEvent(res.EventType, webhookOutcomeIgnored)
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1853,8 +1864,8 @@ func (h *Handler) writeApplyResult(w http.ResponseWriter, r *http.Request, route
 // provider's multi-day retry schedule and the "your endpoint is failing"
 // mail; identical wording means the response cannot be used to probe whether
 // a given provider id exists in arena.
-func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eventType string) {
-	h.recordWebhookEvent(eventType, webhookOutcomeNotOurs)
+func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eventType, outcome string) {
+	h.recordWebhookEvent(eventType, outcome)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"acknowledged": true,
 		"event_type":   eventType,

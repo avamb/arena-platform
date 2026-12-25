@@ -429,6 +429,7 @@ func TestAllPay_StartAndWebhookPayTheOrder(t *testing.T) {
 	ctx := t.Context()
 	f := newAllPayFixture(t, ctx, pool, "ap")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)

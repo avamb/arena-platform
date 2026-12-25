@@ -362,7 +362,7 @@ func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf 
 	var recorded gen.PaymentIntentRow
 	if o.Origin == "ticket_topup" {
 		req.RecordAttempt = func(ctx context.Context, attempt hfeed.PaymentAttempt) error {
-			pi, err := h.o.Service.RecordTopUpPayment(ctx, o, attempt.Provider, attempt.ProviderPaymentID)
+			pi, err := h.o.Service.RecordTopUpPayment(ctx, o, attempt.Provider, attempt.ProviderPaymentID, attempt.Config)
 			if err == nil {
 				recorded = pi
 			}
@@ -391,7 +391,7 @@ func (h *Handler) startPlacedPayment(w http.ResponseWriter, r *http.Request, sf 
 		o, res.RedirectURL, err = h.o.Service.FinishTopUpPayment(ctx, o, recorded.ID, res.RedirectURL)
 	} else {
 		_, err = h.o.Service.AttachPayment(ctx, o, shop.HostedPayment{
-			Provider: res.Provider, ProviderPaymentID: res.SessionID, URL: res.RedirectURL,
+			Provider: res.Provider, ProviderPaymentID: res.SessionID, URL: res.RedirectURL, Config: res.Config,
 		})
 	}
 	if err != nil {
@@ -482,6 +482,10 @@ func (l subscriptionLinks) StartLinkPage(ctx context.Context, req shopsub.LinkPa
 	}
 	hreq.HideWallets = true
 	hreq.ExpectProvider = shopsub.CardProvider
+	// The attempt exists already; the configuration is known only now.
+	hreq.RecordAttempt = func(ctx context.Context, a hfeed.PaymentAttempt) error {
+		return l.h.o.Service.SetPaymentConfig(ctx, req.OrgID, a.Provider, a.ProviderPaymentID, a.Config)
+	}
 	if !req.ExpiresAt.IsZero() {
 		hreq.ExpiresAtUnix = req.ExpiresAt.Unix()
 	}

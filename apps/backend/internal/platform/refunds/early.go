@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentmode"
 )
 
 // LockEarlyRefundCharge takes the transaction-scoped advisory lock both sides
@@ -52,6 +54,8 @@ func TakeEarlyRefundTx(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, provider
 	rows, err := tx.Query(ctx, `UPDATE early_provider_refunds
 		   SET matched_payment_intent_id = $4, matched_at = COALESCE(matched_at, now())
 		 WHERE org_id = $1 AND provider = $2 AND provider_charge_ref = $3
+		   AND (provider_mode IS NULL OR EXISTS (SELECT 1 FROM payment_intents pi
+		         WHERE pi.id = $4 AND `+paymentmode.AcceptsModeSQL("pi", "early_provider_refunds.provider_mode")+`))
 		RETURNING provider_refund_id, amount, currency`,
 		orgID, provider, chargeRef, paymentIntentID)
 	if err != nil {
@@ -96,28 +100,33 @@ func (e *Engine) RememberEarlyRefund(ctx context.Context, orgID uuid.UUID, provi
 		if err := LockEarlyRefundCharge(ctx, tx, orgID, provider, chargeRef); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3))`,
-			orgID, provider, chargeRef).Scan(&known); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND (provider_charge_ref = $3 OR provider_payment_id = $3)`+spokenForSQL("$4")+`)`,
+			orgID, provider, chargeRef, configArg(ctx)).Scan(&known); err != nil {
 			return err
 		}
 		if known {
 			return nil
 		}
 		var open bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents
-			WHERE org_id = $1 AND provider = $2 AND state IN `+openPaymentStatesSQL+`)`,
-			orgID, provider).Scan(&open); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intents pi
+			WHERE org_id = $1 AND provider = $2 AND state IN `+openPaymentStatesSQL+spokenForSQL("$3")+`)`,
+			orgID, provider, configArg(ctx)).Scan(&open); err != nil {
 			return err
 		}
 		if !open {
 			return nil // no payment could still turn out to be this one
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO early_provider_refunds
-			(org_id, provider, provider_charge_ref, provider_refund_id, amount, currency)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (org_id, provider, provider_refund_id) DO NOTHING`,
-			orgID, provider, chargeRef, refundID, amt, cur)
+			(org_id, provider, provider_charge_ref, provider_refund_id, amount, currency, provider_mode)
+			VALUES ($1, $2, $3, $4, $5, $6, (SELECT mode FROM payment_provider_configs WHERE id = $7::uuid))
+			ON CONFLICT (org_id, provider, provider_refund_id) DO UPDATE
+			   SET provider_charge_ref = EXCLUDED.provider_charge_ref, amount = EXCLUDED.amount,
+			       currency = EXCLUDED.currency, provider_mode = EXCLUDED.provider_mode
+			 -- The live event wins over a test one of the same id.
+			 WHERE early_provider_refunds.provider_mode = 'test' AND EXCLUDED.provider_mode = 'live'
+			   AND early_provider_refunds.matched_payment_intent_id IS NULL`,
+			orgID, provider, chargeRef, refundID, amt, cur, configArg(ctx))
 		return err
 	})
 	return known, err

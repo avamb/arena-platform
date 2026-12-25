@@ -465,6 +465,7 @@ func (f *subE2E) letters() map[string]int {
 
 func TestShopSubscriptionE2E_FullPath(t *testing.T) {
 	f := newSubE2E(t)
+	defer func() { requireConfigRecorded(t, f.pool, f.orgA) }()
 	ctx := context.Background()
 	email := "e2e-" + uuid.NewString()[:8] + "@example.test"
 	boxTotal := 3*f.price + e2eShipping

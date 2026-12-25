@@ -45,6 +45,7 @@ const paymentEndSQL = `CASE
 		         WHERE er.org_id = pi.org_id AND er.provider = pi.provider
 		           AND er.provider_charge_ref IN (c.charge_ref, pi.provider_charge_ref)
 		           AND er.matched_payment_intent_id IS NULL
+		           AND COALESCE(er.provider_mode = pi.provider_mode, true)
 		           AND upper(COALESCE(er.currency, pi.currency)) = upper(pi.currency)) THEN 'refunded'
 		-- POST /v1/payment-intents/{id}/transition to failed leaves the state and
 		-- failed_at, no event. An event that failed the payment has a row, and a

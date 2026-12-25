@@ -173,6 +173,7 @@ func TestCheckoutPaymentRecover_LostAnswerIsRecovered(t *testing.T) {
 	ctx := t.Context()
 	f := newAllPayFixture(t, ctx, pool, "p19r")
 	defer f.cleanup()
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)
 	q := gen.New(pool)
@@ -277,6 +278,7 @@ func TestCheckoutPaymentRecover_UnknownPaymentRestoresCartLines(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := t.Context()
 	f, product, _ := newCheckoutShopItemsFixture(t, pool)
+	defer requireConfigRecorded(t, pool, f.orgID)
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)
 	stub.loseCreateAnswers = 1

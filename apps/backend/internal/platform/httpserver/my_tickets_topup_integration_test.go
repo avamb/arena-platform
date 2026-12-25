@@ -22,6 +22,7 @@ func TestMyTicketsTopUpOwnershipAvailabilityAndPayment(t *testing.T) {
 	ctx := t.Context()
 	f := newAllPayFixture(t, ctx, pool, "ticket-topup")
 	t.Cleanup(f.cleanup)
+	defer requireConfigRecorded(t, pool, f.orgID)
 	variant := installCheckoutShopFixture(t, pool, f.hostedOrgFixture)
 	stub := newStubAllPayServer(t, f)
 	srv := allpayServer(t, pool, stub)
