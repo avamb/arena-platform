@@ -11452,6 +11452,10 @@ type ImportBil24SessionActionEvent struct {
 	// not a session of this organization answers 422
 	// import.invalid_session; a session other than the one externalRef
 	// or actionEventId names answers 409 import.external_ref_conflict.
+	// A bundle that names a session this way may leave out what it does
+	// not change: `day` and `time` both empty keep the stored start and
+	// end, an absent venue block keeps the venue, and an absent
+	// `sellEndTime` or `doorsOpenTime` keeps the stored value.
 	ArenaSessionId *openapi_types.UUID `json:"arenaSessionId,omitempty"`
 
 	// ChargePercent Bil24 service-charge percentage. Informational only — arena never
@@ -11465,7 +11469,11 @@ type ImportBil24SessionActionEvent struct {
 	Currency *string `json:"currency,omitempty"`
 
 	// Day Local calendar day of the session in the legacy Bil24 "DD.MM.YYYY"
-	// format, interpreted in the venue timezone.
+	// format, interpreted in the venue timezone. Required (422
+	// import.invalid_start_time), except for a source=arena bundle that
+	// names an existing session in `arenaSessionId`: when `day` and
+	// `time` are both empty, the session keeps its start and end.
+	// `time` without `day` is always refused.
 	Day string `json:"day"`
 
 	// DoorsOpenTime Optional RFC3339 instant at which the venue opens its doors,
@@ -11477,8 +11485,11 @@ type ImportBil24SessionActionEvent struct {
 
 	// EndTime Optional local wall-clock end time in "HH:MM", interpreted in the
 	// venue timezone (event-bundle spec §3). A value at or before `time`
-	// means the session ends the NEXT calendar day. Omitted — the import
-	// keeps its default session duration (currently 3 hours).
+	// means the session ends the NEXT calendar day. Omitted for a new
+	// session (and for every source=bil24 bundle), the session gets the
+	// default duration, currently 3 hours. Omitted for an existing
+	// session of a source=arena bundle, the session keeps its length.
+	// Without `day` it is refused (422 import.end_time_invalid).
 	EndTime *string `json:"endTime,omitempty"`
 
 	// ExternalSale Arena extension, source=arena only (migration 0221): who sells
@@ -11523,7 +11534,7 @@ type ImportBil24SessionActionEvent struct {
 	SellStartTime *string `json:"sellStartTime,omitempty"`
 
 	// Time Local wall-clock start time in "HH:MM", interpreted in the venue
-	// timezone. Defaults to midnight when omitted.
+	// timezone. Defaults to midnight when `day` is given without it.
 	Time *string `json:"time,omitempty"`
 }
 
@@ -11903,8 +11914,9 @@ type ImportDryRunDefault struct {
 	Field string `json:"field"`
 
 	// Name Stable key of the default: `start_time` (00:00), `session_end_time`
-	// (start plus 3 hours), `sales_end_time` (the session start, new
-	// sessions only), `venue_timezone` (the stored venue zone),
+	// (start plus 3 hours, or plus the stored length for an existing
+	// session of a source=arena bundle), `sales_end_time` (the session
+	// start, new sessions only), `venue_timezone` (the stored venue zone),
 	// `category_name`, `event_slug` (the public address of a new event)
 	// or `session_status` (draft, or scheduled with publish).
 	Name string `json:"name"`

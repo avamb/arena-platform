@@ -20,6 +20,10 @@ type fakeEdit struct {
 	sessions []openapi.SessionItem
 	tiers    map[uuid.UUID][]openapi.TicketTierItem
 	windows  map[uuid.UUID][]openapi.TierPriceWindow
+	rules    map[uuid.UUID][]openapi.SmartPriceRule // by session
+	// failSessions and failTiers fail those reads.
+	failSessions, failTiers bool
+	reads                   int // category reads
 }
 
 func (f *fakeEdit) GetEvent(_ context.Context, _ string, id uuid.UUID) (openapi.EventItem, error) {
@@ -29,10 +33,20 @@ func (f *fakeEdit) GetEvent(_ context.Context, _ string, id uuid.UUID) (openapi.
 	return f.event, nil
 }
 func (f *fakeEdit) ListSessions(context.Context, string, uuid.UUID, uuid.UUID) ([]openapi.SessionItem, error) {
+	if f.failSessions {
+		return nil, errors.New("no sessions")
+	}
 	return f.sessions, nil
 }
-func (f *fakeEdit) ListTiers(_ context.Context, _ string, _, _, sessionID uuid.UUID) ([]openapi.TicketTierItem, error) {
-	return f.tiers[sessionID], nil
+func (f *fakeEdit) TiersWithLinks(_ context.Context, _ string, _, _, sessionID uuid.UUID) ([]openapi.TicketTierItem, error) {
+	f.reads++
+	if f.failTiers {
+		return nil, errors.New("no categories")
+	}
+	return append([]openapi.TicketTierItem(nil), f.tiers[sessionID]...), nil
+}
+func (f *fakeEdit) SmartPriceRules(_ context.Context, _ string, _, sessionID uuid.UUID) ([]openapi.SmartPriceRule, error) {
+	return f.rules[sessionID], nil
 }
 func (f *fakeEdit) TierPriceSchedule(_ context.Context, _ string, _, _, _, tierID uuid.UUID) ([]openapi.TierPriceWindow, error) {
 	return f.windows[tierID], nil
@@ -71,9 +85,10 @@ func TestLoadEventDraft_SingleCategoryWithSchedule(t *testing.T) {
 	s := f.sessions[0]
 	tier := openapi.TicketTierItem{Id: uuid.New(), SessionId: s.Id, Name: "Вход", PriceAmount: 50000, Currency: "CZK", Capacity: i32p(250)}
 	f.tiers[s.Id] = []openapi.TicketTierItem{tier}
+	december := time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC()
 	f.windows[tier.Id] = []openapi.TierPriceWindow{
 		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 12, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 70000},
-		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), PriceAmount: 60000},
+		{Id: uuid.New(), TierId: tier.Id, ValidFrom: time.Date(2026, 11, 1, 0, 0, 0, 0, prague).UTC(), ValidTo: &december, PriceAmount: 60000},
 	}
 
 	d, notes, err := r.w.LoadEventDraft(context.Background(), f, r.ws, f.event.Id)
@@ -140,7 +155,8 @@ func TestLoadEventDraft_SingleCategoryWithSchedule(t *testing.T) {
 	if req.ExternalRef != "" || req.Action.ArenaEventID != f.event.Id.String() || req.ActionEvent.ArenaSessionID != s.Id.String() || req.CategoryList[0].ArenaTierID != tier.Id.String() {
 		t.Fatalf("bundle ids = ref %q event %q session %q tier %q", req.ExternalRef, req.Action.ArenaEventID, req.ActionEvent.ArenaSessionID, req.CategoryList[0].ArenaTierID)
 	}
-	if req.CategoryList[0].Availability != 250 || req.CategoryList[0].Price != 550 || len(*req.CategoryList[0].PriceSchedule) != 0 {
+	if req.CategoryList[0].Availability != 0 || // the places of the date were not asked: they stay
+		req.CategoryList[0].Price != 550 || len(*req.CategoryList[0].PriceSchedule) != 0 {
 		t.Fatalf("bundle category = %+v", req.CategoryList[0])
 	}
 
@@ -200,21 +216,25 @@ func TestLoadEventDraft_SequenceAndParallelAndCopy(t *testing.T) {
 		t.Fatalf("sequence rules = %+v", cats)
 	}
 
-	// Re-entering the categories carries the ids over by name.
+	// A line keeps its categories by position, whatever they are called now.
 	r.d = d
 	r.press("e:tickets", stTCatName)
 	r.text("Early bird", stTCatPrice)
 	r.text("25", stTCatUntil)
 	r.text("30.11.2026", stTCatName)
-	r.text("Door price", stTCatPrice) // a new name: no id, a new category
+	r.text("Regular", stTCatPrice)
+	r.text("30", stTCatLast)
+	r.press("next", stTCatUntil)
+	r.text("5", stTCatName)
+	r.text("Door price", stTCatPrice)
 	r.text("45", stTCatLast)
 	r.press("last", stEditMenu)
 	cats = d.Tickets.Categories
-	if len(cats) != 2 || cats[0].TierID != early.String() || cats[0].PriceMinor != 2500 || cats[1].TierID != "" || cats[1].Name != "Door price" {
+	if len(cats) != 3 || cats[0].TierID != early.String() || cats[0].PriceMinor != 2500 || cats[2].TierID != last.String() || cats[2].Name != "Door price" {
 		t.Fatalf("re-entered sequence = %+v", cats)
 	}
 	req := BuildBundle(d, 0, 0, "", "")
-	if req.CategoryList[0].ArenaTierID != early.String() || req.CategoryList[1].ArenaTierID != "" || *req.CategoryList[0].SellLimit != 0 || *req.CategoryList[0].NextCategoryIndex != 1 {
+	if req.CategoryList[0].ArenaTierID != early.String() || req.CategoryList[2].ArenaTierID != last.String() || req.CategoryList[0].Availability != 0 || *req.CategoryList[0].SellLimit != 0 || *req.CategoryList[0].NextCategoryIndex != 1 {
 		t.Fatalf("sequence bundle = %+v", req.CategoryList)
 	}
 

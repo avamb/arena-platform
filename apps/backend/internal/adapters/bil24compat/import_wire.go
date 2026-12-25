@@ -161,7 +161,11 @@ func (a ImportSessionAction) Name() string {
 // EndTime and SellStartTime are the event-bundle additions (spec §3): EndTime
 // is another local "HH:MM" wall-clock value (a value at or before Time means
 // the session ends the NEXT day), SellStartTime another RFC3339 instant. Both
-// are optional; without EndTime the import keeps its default session length.
+// are optional; without EndTime a new session gets the default length and an
+// existing session of a source=arena bundle keeps the length it has.
+//
+// A bundle that addresses an existing session by ArenaSessionID may leave Day
+// AND Time empty: the session then keeps its start and end (see KeepsTimes).
 type ImportSessionActionEvent struct {
 	ActionEventID int64  `json:"actionEventId"`
 	Day           string `json:"day"`
@@ -577,6 +581,14 @@ func (r ImportSessionRequest) ArenaIDViolations() []IDViolation {
 		}
 	}
 	return out
+}
+
+// KeepsTimes reports a source=arena bundle that leaves the start and end of
+// the session it addresses as they are stored: ArenaSessionID is set, Day and
+// Time are both empty. A bundle for a new session always needs Day.
+func (e ImportSessionActionEvent) KeepsTimes() bool {
+	return strings.TrimSpace(e.ArenaSessionID) != "" &&
+		strings.TrimSpace(e.Day) == "" && strings.TrimSpace(e.Time) == ""
 }
 
 // ParseLocalStart converts the wire "DD.MM.YYYY" day and "HH:MM" time into an

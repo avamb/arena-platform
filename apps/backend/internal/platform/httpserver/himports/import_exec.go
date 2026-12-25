@@ -59,10 +59,14 @@ type importPlan struct {
 	// import.categories_required runs once the session is known
 	// (executeArenaImport) instead of in the pure validation.
 	CategoriesDeferred bool
-	Currency           string
-	StartAt            time.Time
-	// EndAt is the parsed actionEvent.endTime, nil when the payload carried
-	// none — the session then keeps defaultSessionDuration.
+	// KeepTimes is set for an arena bundle that addresses an existing session
+	// by arenaSessionId with neither a day nor a time: the session keeps its
+	// stored start and end.
+	KeepTimes bool
+	Currency  string
+	StartAt   time.Time
+	// EndAt is the parsed actionEvent.endTime of a source=bil24 payload, nil
+	// when it carried none — the session then gets defaultSessionDuration.
 	EndAt *time.Time
 	// SaleWindowStart is the parsed actionEvent.sellStartTime, nil when the
 	// payload carried none (sales open immediately).
@@ -437,6 +441,13 @@ func (h *Handler) resolveEvent(ctx context.Context, q *gen.Queries, tx pgx.Tx, p
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if eventID != uuid.Nil {
+		// Sessions first, then the events row: the order of publishing and of
+		// every sale.
+		if err := q.LockEventSessions(ctx, eventID); err != nil {
+			return uuid.Nil, fmt.Errorf("lock the sessions of event %s: %w", eventID, err)
+		}
+	}
 	if eventID == uuid.Nil {
 		created, insErr := q.InsertEvent(ctx, plan.OrgID, a.Name(), desc, "draft", "public", nil, richtext.FormatART)
 		if insErr != nil {
@@ -569,11 +580,12 @@ func (h *Handler) resolveSession(
 	if plan.Request.Publish && sctx.Status == "draft" {
 		status = "scheduled"
 	}
-	before, err := sessionchange.Load(ctx, tx, sessionID, true)
+	// resolveEvent locked it with the other sessions of its event.
+	before, err := sessionchange.Load(ctx, tx, sessionID, sctx.EventID != eventID)
 	if err != nil {
 		return uuid.Nil, false, fmt.Errorf("lock session: %w", err)
 	}
-	if _, err := q.UpdateSession(ctx, sessionID, sctx.EventID, &venueID, &plan.StartAt, &endAt, capacityPtr, nil, status, nil, &currency, "override"); err != nil {
+	if _, err := q.UpdateSession(ctx, sessionID, sctx.EventID, &venueID, &plan.StartAt, &endAt, capacityPtr, nil, status, nil, changedCurrency(currency, sctx.Currency), "override"); err != nil {
 		return uuid.Nil, false, fmt.Errorf("update session: %w", err)
 	}
 	if err := applyImportSaleTimes(ctx, q, plan, sessionID, sctx.EventID, plan.StartAt); err != nil {
