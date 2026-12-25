@@ -384,3 +384,20 @@ func TestAccountConfirmationIntegration_UnconfirmedMemberGoesOnAsBefore(t *testi
 		t.Fatalf("the account changed: password=%v setup tokens=%d", changed, tokens)
 	}
 }
+
+// An erased account cannot be opened by a link of an earlier letter.
+func TestAccountConfirmationIntegration_ErasureClosesTheLinks(t *testing.T) {
+	e := newConfirmEnv(t)
+	id, token := e.register(e.newEmail("confirm-erase"), "first-password-1")
+	q := gen.New(e.pool)
+	if _, err := q.InsertDataSubjectRequest(t.Context(), id, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewGDPRProcessor(e.pool, q, nil).ProcessPendingRequests(t.Context(), 100); err != nil {
+		t.Fatal(err)
+	}
+	if c, m := e.call(http.MethodPost, "/v1/auth/verify", "",
+		fmt.Sprintf(`{"token":%q,"new_password":"third-password-3"}`, token)); c != http.StatusGone {
+		t.Fatalf("link after the erasure: %d %v, want 410", c, m)
+	}
+}

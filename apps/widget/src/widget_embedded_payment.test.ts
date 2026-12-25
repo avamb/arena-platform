@@ -18,7 +18,7 @@ describe('checkout/start', () => {
 
   it('keeps the classic redirect when the answer has no payment block', () => {
     // The hosted branch is still there, after the embedded one.
-    expect(widgetSource).toMatch(/const embedded = response\.payment;[\s\S]{1,900}const redirectUrl = \(response\.redirect_url/);
+    expect(widgetSource).toMatch(/const embedded = response\.payment;[\s\S]{1,1400}const redirectUrl = \(response\.redirect_url/);
     expect(widgetSource).toContain('window.location.href = redirectUrl');
   });
 

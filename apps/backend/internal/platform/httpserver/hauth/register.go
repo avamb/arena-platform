@@ -76,10 +76,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 	email, err := users.NormalizeEmail(req.Email)
 	if err != nil {
-		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorEnvelopeWithDetails(
-			"validation.email_required", "email is required", r,
-			map[string]any{"field": "email"},
-		))
+		writeEmailError(w, r, err)
 		return
 	}
 	if !strings.Contains(email, "@") {

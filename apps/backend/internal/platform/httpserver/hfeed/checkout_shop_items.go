@@ -314,7 +314,11 @@ func quoteShopItems(ctx context.Context, q *gen.Queries, check gen.PublicCheckou
 	if err != nil {
 		return checkoutShopPricing{}, err
 	}
-	quoted, err := priceQuotedShopItems(pricing, session.StartAt, now, settings.MaxLineQty, items, offers, variants)
+	sales, err := shop.ActiveSalePricing(ctx, q.DB(), check.OrgID)
+	if err != nil {
+		return checkoutShopPricing{}, err
+	}
+	quoted, err := priceQuotedShopItems(pricing, session.StartAt, now, settings.MaxLineQty, items, offers, variants, sales)
 	quoted.AgeGateMinAge = settings.AgeGateMinAge
 	return quoted, err
 }
@@ -394,7 +398,7 @@ func readShopStock(ctx context.Context, q *gen.Queries, productIDs []uuid.UUID) 
 }
 
 func priceQuotedShopItems(pricing hcheckout.PricingBreakdown, start, now time.Time, maxQty int32, items []shop.LinkedItem,
-	offers map[uuid.UUID]gen.EventShopOfferRow, variants map[uuid.UUID]gen.ShopVariantRow,
+	offers map[uuid.UUID]gen.EventShopOfferRow, variants map[uuid.UUID]gen.ShopVariantRow, sales shop.SalePricing,
 ) (checkoutShopPricing, error) {
 	var subtotals int64
 	variantQty := make(map[uuid.UUID]int)
@@ -414,11 +418,12 @@ func priceQuotedShopItems(pricing hcheckout.PricingBreakdown, start, now time.Ti
 		}
 		variantQty[v.ID] += item.Qty
 		productQty[v.ProductID] += item.Qty
+		price := shop.PriceAt(v, sales.Sales, sales.ServerNow).PriceMinor
 		if variantQty[v.ID] > int(maxQty) || productQty[v.ProductID] > int(offer.MaxPerOrder) ||
-			v.PriceMinor > (math.MaxInt64-subtotals)/int64(item.Qty) {
+			price > (math.MaxInt64-subtotals)/int64(item.Qty) {
 			return checkoutShopPricing{}, shopCartError("shop.invalid_items", "A product exceeds the quantity or price limit.")
 		}
-		subtotals += v.PriceMinor * int64(item.Qty)
+		subtotals += price * int64(item.Qty)
 	}
 	stock := make([]checkoutShopStock, 0, len(variantIDs))
 	var shortage []map[string]any

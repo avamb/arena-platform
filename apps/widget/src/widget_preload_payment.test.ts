@@ -78,7 +78,7 @@ describe('preload-payment="checkout"', () => {
   it('tries the prepared checkout first at "Pay" and keeps the classic path after it', () => {
     const pay = widgetSource.indexOf('async function handleCheckout(');
     const prepared = widgetSource.indexOf('handled = await payPrepared(values);', pay);
-    const classic = widgetSource.indexOf('const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase);', pay);
+    const classic = widgetSource.indexOf('const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts);', pay);
     expect(prepared).toBeGreaterThan(pay);
     expect(classic).toBeGreaterThan(prepared);
   });
