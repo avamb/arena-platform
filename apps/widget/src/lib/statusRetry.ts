@@ -13,6 +13,8 @@ import { settles } from './startAttempt.js';
 export const STATUS_READ_TIMEOUT_MS = 20_000;
 /** From this many failed reads on the buyer gets a "Check again" button. */
 export const CHECK_AGAIN_AFTER = 3;
+/** Unread this long, an order nobody returned from the bank with may be left for a new one. */
+export const LEAVE_UNREAD_AFTER_MS = 2 * 60_000;
 
 const PAUSES_S = [1, 2, 4, 8, 15];
 

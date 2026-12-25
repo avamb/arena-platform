@@ -105,6 +105,10 @@ interface Platform {
   price: number;
   startBodies: { expected_total?: number; prepare?: boolean }[];
   startKeys: string[];
+  /** checkout/start answers only once this is settled. */
+  startGate: Promise<void> | null;
+  /** What each recover call answers: an HTTP status, or the new token. */
+  recoveries: (number | string)[];
 }
 
 /**
@@ -126,6 +130,8 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
     price: 2500,
     startBodies: [],
     startKeys: [],
+    startGate: null,
+    recoveries: [],
   };
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   // Anything not mocked below answers 404 (fire-and-forget calls such as /paying).
@@ -133,19 +139,21 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
   await target.route('**/v1/public/**', (route) => route.fulfill(json({ error: { code: 'not_found', message: 'not found' } }, 404)));
   await target.route(`**/v1/public/feeds/${FEED_TOKEN}/events`, (route) => route.fulfill(json({ events: [eventSummary()] })));
   await target.route(`**/v1/public/feeds/${FEED_TOKEN}/events/${EVENT_ID}`, (route) => route.fulfill(json(eventDetail())));
-  await target.route(`**/v1/public/feeds/${FEED_TOKEN}/checkout/start`, (route) => {
+  await target.route(`**/v1/public/feeds/${FEED_TOKEN}/checkout/start`, async (route) => {
     p.starts += 1;
+    const price = p.price;
     const sent = route.request().postDataJSON() as Platform['startBodies'][number];
     p.startBodies.push(sent);
     p.startKeys.push(route.request().headers()['idempotency-key'] ?? '');
-    if (sent.expected_total !== undefined && sent.expected_total !== p.price) {
+    if (p.startGate) await p.startGate;
+    if (sent.expected_total !== undefined && sent.expected_total !== price) {
       return route.fulfill(
         json(
           {
             error: {
               code: 'checkout.price_changed',
               message: 'The price of this cart has changed.',
-              details: { expected_total: sent.expected_total, actual_total: p.price, currency: 'EUR' },
+              details: { expected_total: sent.expected_total, actual_total: price, currency: 'EUR' },
             },
           },
           409,
@@ -199,6 +207,12 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
         order_number: s === 'paid' ? 4242 : null,
       }),
     );
+  });
+  await target.route(/\/v1\/public\/checkout\/[^/]+\/recover$/, (route) => {
+    const r = p.recoveries.shift() ?? 409;
+    return typeof r === 'string'
+      ? route.fulfill(json({ checkout_token: r, expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString() }))
+      : route.fulfill(json({ error: { code: 'unavailable', message: 'busy' } }, r));
   });
   await target.route(/\/v1\/public\/checkout\/[^/]+\/hosted$/, (route) => {
     p.hostedCalls += 1;
@@ -539,6 +553,91 @@ for (const [label, device] of [
       await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 3000 });
       expect(p.statusCalls).toHaveLength(5);
     });
+
+    test('an expired token whose recovery gets no answer is asked again, not forgotten', async ({ page }) => {
+      const p = await mockPlatform(page, 'hosted', 'ck-401');
+      p.statusFailures = [401, 401];
+      p.recoveries = [503, 'ck-401-new'];
+      p.status.set('ck-401-new', 'paid');
+      await page.goto(`${DEMO}?checkout_token=ck-401`);
+      const widget = page.locator('#widget-exit');
+      await expect(widget.getByText('Checking your payment')).toBeVisible({ timeout: 15_000 });
+      await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
+      expect(p.statusCalls).toEqual(['ck-401', 'ck-401', 'ck-401-new']);
+    });
+
+    for (const fromBank of [false, true]) {
+      test(`a status unread for two minutes ${fromBank ? 'after the bank: still no way to a new order' : 'without a return from the bank: a new order can be started'}`, async ({ page }) => {
+        const p = await mockPlatform(page, 'hosted', 'ck-stuck');
+        p.statusFailures = Array<number>(100).fill(503);
+        await page.clock.install();
+        if (!fromBank) {
+          await page.addInitScript(([k]) => sessionStorage.setItem(k, 'ck-stuck'), [STORAGE_KEY] as const);
+        }
+        await page.goto(fromBank ? `${DEMO}?checkout_token=ck-stuck` : DEMO);
+        const widget = page.locator('#widget-exit');
+        const leave = widget.getByTestId('start-new-order');
+        /** Lets `n` more reads fail, each after the longest pause. */
+        const fail = async (n: number): Promise<void> => {
+          for (let i = 0; i < n; i++) {
+            const seen = p.statusCalls.length;
+            await page.clock.runFor(15_000);
+            await expect.poll(() => p.statusCalls.length).toBeGreaterThan(seen);
+            await page.waitForTimeout(100);
+          }
+        };
+        await expect(widget.getByText('Checking your payment')).toBeVisible({ timeout: 15_000 });
+        await fail(6);
+        await expect(widget.getByTestId('check-again')).toBeVisible();
+        await expect(leave).toHaveCount(0);
+        await fail(4);
+        if (fromBank) {
+          await expect(widget.getByText('Checking your payment')).toBeVisible();
+          await expect(leave).toHaveCount(0);
+          return;
+        }
+        await expect(widget.getByText('do not pay again')).toBeVisible();
+        await leave.click();
+        await expect(widget.getByRole('button', { name: 'Increase quantity for Standard' })).toBeVisible({ timeout: 15_000 });
+        const reads = p.statusCalls.length;
+        await page.clock.runFor(60_000);
+        expect(p.statusCalls).toHaveLength(reads);
+      });
+    }
+
+    for (const prepared of [false, true]) {
+      test(`a price refusal for a cart the buyer has changed leaves the new cart's total alone${prepared ? ' (prepared order)' : ''}`, async ({ page }) => {
+        await page.addInitScript(fakeStripe);
+        const p = await mockPlatform(page, 'elements', 'ck-left');
+        p.price = 2700;
+        let answer = (): void => {};
+        p.startGate = new Promise((r) => (answer = r));
+        const widget = page.locator('#widget-exit');
+        const sheet = widget.locator('.sheet');
+        const plus = widget.getByRole('button', { name: 'Increase quantity for Standard' });
+        if (prepared) {
+          await page.goto(DEMO);
+          await page.evaluate(() => document.querySelector('arena-tickets')?.setAttribute('preload-payment', 'checkout'));
+          await plus.waitFor({ timeout: 15_000 });
+          if ((await widget.locator('.mini-cart-btn').count()) === 0) await plus.click();
+          await widget.locator('.mini-cart-btn').click();
+        } else {
+          await choseOneTicketAndPay(page);
+          await sheet.locator('.back-btn').click();
+        }
+        await expect.poll(() => p.starts).toBe(1);
+        await sheet.locator('.back-btn').click();
+        await plus.click();
+        await expect(widget.locator('.mini-cart-btn')).toContainText('€50');
+        p.price = 5000;
+        answer();
+        await page.waitForTimeout(500);
+        await expect(widget.locator('.mini-cart-btn')).toContainText('€50');
+        await widget.locator('.mini-cart-btn').click();
+        await expect(sheet.locator('.total-value')).toContainText('€50');
+        await expect(sheet.getByTestId('price-changed')).toHaveCount(0);
+      });
+    }
 
     for (const prepared of [false, true]) {
       test(`a changed price is shown first and paid only by the next "Pay"${prepared ? ' (prepared order)' : ''}`, async ({ page }) => {

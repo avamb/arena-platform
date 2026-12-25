@@ -31,6 +31,14 @@ export function priceFixFrom(err: unknown, key: string): PriceFix | null {
 }
 
 /**
+ * What to keep when `next` arrives while the sheet is at `key`: the answer for
+ * a cart the buyer has left never takes the place of the current cart's total.
+ */
+export function keepPriceFix(current: PriceFix | null, next: PriceFix | null, key: string): PriceFix | null {
+  return next && (next.key === key || current?.key !== key) ? next : current;
+}
+
+/**
  * The money rows of the order sheet. A quote of this very cart (promo code,
  * mailing tick) is printed as it came; `shop` is the platform's price of a cart
  * with goods, its total holds both. `fix` leaves the total alone: the platform

@@ -87,6 +87,18 @@ describe('the view', () => {
     expect(later).toContain(ERROR_I18N.ru!.check_again);
   });
 
+  it('"Start a new order" keeps the warning next to it, in every language', () => {
+    expect(render(OrderStatus, { props: { ...props, onCheckAgain: () => {} } }).body).not.toContain('start-new-order');
+    const labels = Object.entries(ERROR_I18N).map(([lang, w]) => {
+      const html = render(OrderStatus, { props: { ...props, locale: lang, onStartNew: () => {} } }).body;
+      expect(html, lang).toContain(w.status_checking);
+      expect(w.start_new, lang).toBeTruthy();
+      expect(html, lang).toContain(w.start_new);
+      return w.start_new;
+    });
+    expect(new Set(labels).size).toBe(7);
+  });
+
   it('has its words in every language, about e-mail and never about a failure', () => {
     const mail = /e-mail|correo|электронную почту|אימייל/i;
     for (const [lang, w] of Object.entries(ERROR_I18N)) {
@@ -105,10 +117,22 @@ describe('ArenaTickets.svelte', () => {
   const load = src.slice(src.indexOf('async function loadOrderStatus'), src.indexOf('async function resumeFromOtherTab'));
 
   it('a lost answer keeps the token and the status stage', () => {
-    const lost = load.slice(load.indexOf('if (isLostAnswer(err))'), load.indexOf('apiErr?.status === 401'));
+    const lost = load.slice(load.indexOf('const askLater'), load.indexOf('const read'));
     expect(lost).toContain('statusRetry = {');
     expect(lost).toContain('loadOrderStatus(token, resume, fromBank)');
     expect(lost).not.toMatch(/forgetCheckoutToken|loadError|stage =/);
+    expect(load).toMatch(/if \(isLostAnswer\(err\)\) \{\n\s*askLater\(\);\n\s*return;/);
+  });
+
+  it('a lost answer of the recovery after 401 is the same, and the recovery has a time limit', () => {
+    expect(load).toMatch(/withTimeout\(STATUS_READ_TIMEOUT_MS, \(\) => postCheckoutRecover\(token, resolvedApiBase\)\)/);
+    expect(load).toMatch(/if \(isLostAnswer\(recoveryErr\)\) \{\n\s*askLater\(\);\n\s*return;/);
+  });
+
+  it('a new order is offered only when nobody came back from the bank or paid here', () => {
+    expect(load).toContain('mayBePaid ||= fromBank;');
+    expect(load).toMatch(/leave: !mayBePaid && !statusOnly && Date\.now\(\) - since >= LEAVE_UNREAD_AFTER_MS/);
+    expect(src).toMatch(/async function finishPayment\(\)[\s\S]{0,200}mayBePaid = true;/);
   });
 
   it('401 and 404 keep their own ways', () => {

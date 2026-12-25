@@ -303,6 +303,18 @@ export async function postCheckoutStart(
   }
   // A 2xx whose body breaks off is a lost answer too: settled only once read.
   const answer = (await res.json()) as CheckoutStartResponse;
+  // The body named no total (an earlier press, before the sheet had one), and
+  // the order costs something else than the sheet shows now: said like a price
+  // change. The attempt stays, so the next press opens this very order.
+  const priced = answer.shop ?? answer.pricing;
+  const shown = payload.expected_total;
+  if (attempt && attempt.expected === undefined && shown !== undefined && priced && priced.total !== shown) {
+    throw new ApiError('postCheckoutStart: another total', {
+      status: 409,
+      code: 'checkout.price_changed',
+      details: { actual_total: priced.total, currency: priced.currency },
+    });
+  }
   if (attempt) attempts?.answered(attempt, res.status);
   return answer;
 }

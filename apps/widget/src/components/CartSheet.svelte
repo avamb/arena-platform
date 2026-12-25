@@ -267,8 +267,8 @@
         {t.continue_without_conflicts}
       </button>
     {/if}
-  {:else if priceFix}
-    <p class="submit-error" role="alert" data-testid="price-changed">{interpolate(getErrorStrings(locale).price_changed, { total: formatAmount(priceFix.total, priceFix.currency) })}</p>
+  {:else}
+    {@render priceNotice()}
   {/if}
   <BuyerForm
     {buyerFields}
@@ -285,6 +285,12 @@
     {onEmailChange}
     draft={buyerDraft}
   />
+{/snippet}
+
+{#snippet priceNotice()}
+  {#if priceFix}
+    <p class="submit-error" role="alert" data-testid="price-changed">{interpolate(getErrorStrings(locale).price_changed, { total: formatAmount(priceFix.total, priceFix.currency) })}</p>
+  {/if}
 {/snippet}
 
 {#snippet shopStatus()}
@@ -418,6 +424,7 @@
         {#if oneStep}
           {@render buyerBlock()}
         {:else}
+          {@render priceNotice()}
           <button class="cta-btn" onclick={handleContinue} disabled={count === 0 || payBlocked}>
             {t.submit_label}
           </button>

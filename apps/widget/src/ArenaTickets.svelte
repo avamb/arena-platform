@@ -58,9 +58,9 @@
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
   import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
   import { createStartAttempts } from './lib/startAttempt.js';
-  import { CHECK_AGAIN_AFTER, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
+  import { CHECK_AGAIN_AFTER, LEAVE_UNREAD_AFTER_MS, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
   import { withTimeout } from './lib/timeout.js';
-  import { priceFixFrom, shownAmounts, type PriceFix } from './lib/priceChange.js';
+  import { keepPriceFix, priceFixFrom, shownAmounts, type PriceFix } from './lib/priceChange.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
@@ -262,6 +262,8 @@
    */
   function forgetCheckoutToken(owner: string | null): void {
     startAttempts.drop();
+    statusRetry = null;
+    mayBePaid = false;
     clearCheckoutToken(undefined, tokenScope);
     if (owner) clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, owner);
   }
@@ -559,8 +561,11 @@
   let recoverSeats = $state(false);
   let orderStatus = $state<CheckoutStatusResponse | null>(null);
   // Set while the order status could not be read (lib/statusRetry.ts).
-  let statusRetry = $state.raw<{ failures: number; run: () => void } | null>(null);
+  let statusRetry = $state.raw<{ failures: number; since: number; leave: boolean; run: () => void } | null>(null);
   let statusBusy = $state(false);
+  // The order on screen may well be paid (a return from the bank, a payment
+  // that went through here): no way to a new order while its status is unread.
+  let mayBePaid = false;
   // When a pending order on the status view turns into "not paid yet" with
   // "Continue payment" and "Cancel and choose seats" (OrderStatus.unpaidAfterMs).
   // null: the plain spinner (status-only, or a payment going through here).
@@ -1131,12 +1136,14 @@
 
   // Spec 67 §4.5 (cancel): with a hold the order goes and the seats stay in the hold.
   const preparedCtl = createPreparedCheckout({
-    prepare: (idempotencyKey) =>
-      postCheckoutPrepare(normFeedToken, buildPreparePayload(), resolvedApiBase, idempotencyKey).catch((err: unknown) => {
+    prepare: (idempotencyKey) => {
+      const sentKey = priceKey;
+      return postCheckoutPrepare(normFeedToken, buildPreparePayload(), resolvedApiBase, idempotencyKey).catch((err: unknown) => {
         // Said before "Pay": the classic start then goes with the new total.
-        priceFix = priceFixFrom(err, priceKey) ?? priceFix;
+        priceFix = keepPriceFix(priceFix, priceFixFrom(err, sentKey), priceKey);
         throw err;
-      }),
+      });
+    },
     attach: (token, body) => postCheckoutBuyer(token, body, resolvedApiBase),
     cancel: (token) =>
       postCheckoutCancel(token, resolvedApiBase, { keepalive: true, keepHold: holdView.holdToken !== null }),
@@ -1725,6 +1732,8 @@
     if (!selectedSession || !normFeedToken || shopPricePending || shopLocked || shopStepOffers) return;
     // The total on the button at the press, whatever changes while it is sent.
     const agreedTotal = expectedTotal;
+    // The cart the request is about; the buyer may change it before the answer.
+    let sentKey = priceKey;
     // preload-payment="checkout": a prepared checkout is used when it can be;
     // otherwise (or after any failure) the classic path below runs unchanged.
     if (preload === 'checkout' && selectedShopItems.length === 0) {
@@ -1763,6 +1772,7 @@
         promo.code,
       );
       payload.expected_total = agreedTotal;
+      sentKey = priceKey;
       if (selectedShopItems.length) {
         payload.shop_items = selectedShopItems;
         payload.age_confirmed = selectedShopAgeConfirmed;
@@ -1864,7 +1874,7 @@
       window.location.href = redirectUrl;
     } catch (err) {
       await loadShopFor(err);
-      showCheckoutError(err, values);
+      showCheckoutError(err, values, sentKey);
     } finally {
       checkoutSubmitting = false;
     }
@@ -1905,20 +1915,20 @@
   }
 
   /** The sheet's message after checkout/start (or the prepared attach) refused. */
-  function showCheckoutError(err: unknown, values: BuyerFormValues): void {
+  function showCheckoutError(err: unknown, values: BuyerFormValues, sentKey = priceKey): void {
     {
       // WID-S2: parse nested envelope 409 seat conflicts and surface them on
       // the seat map via the conflictKeys prop (SeatMapView → applyConflictHighlight).
       const conflicts = parseConflictsFromApiError(err);
-      const newPrice = priceFixFrom(err, priceKey);
+      const newPrice = priceFixFrom(err, sentKey);
       if (conflicts.length > 0) {
         conflictKeys = conflictKeySet(conflicts);
         checkoutError = makeCheckoutError('conflict', t.conflict_notice);
       } else if (newPrice) {
-        // Nothing was held or charged: the sheet shows the new total and its
+        // Nothing was charged: the sheet shows the new total and its
         // notice, and the next "Pay" agrees to it.
         conflictKeys = new Set();
-        priceFix = newPrice;
+        priceFix = keepPriceFix(priceFix, newPrice, priceKey);
       } else if (err instanceof ApiError && isPromoErrorCode(err.code)) {
         // The quote said yes but start says no (a cap was used up in between,
         // or the buyer's e-mail is over the per-customer limit, which a quote
@@ -1984,6 +1994,20 @@
    */
   async function loadOrderStatus(token: string, resume = false, fromBank = false): Promise<void> {
     statusBusy = true;
+    mayBePaid ||= fromBank;
+    // Nothing is known about the order: keep the token and ask again. The view
+    // says "checking"; only much later, and only when the order is not likely
+    // to be paid, it lets the buyer choose to start a new one.
+    const askLater = (): void => {
+      orderStatus = null;
+      const since = statusRetry?.since ?? Date.now();
+      statusRetry = {
+        failures: (statusRetry?.failures ?? 0) + 1,
+        since,
+        leave: !mayBePaid && !statusOnly && Date.now() - since >= LEAVE_UNREAD_AFTER_MS,
+        run: () => void loadOrderStatus(token, resume, fromBank),
+      };
+    };
     try {
       const read = await withTimeout(STATUS_READ_TIMEOUT_MS, () =>
         resume
@@ -2050,21 +2074,15 @@
     } catch (err) {
       if (checkoutToken !== token) return;
       if (isLostAnswer(err)) {
-        // Nothing is known about the order: keep the token and ask again. The
-        // view says "checking" and has no way to a second purchase.
-        orderStatus = null;
-        statusRetry = {
-          failures: (statusRetry?.failures ?? 0) + 1,
-          run: () => void loadOrderStatus(token, resume, fromBank),
-        };
+        askLater();
         return;
       }
-      statusRetry = null;
       const apiErr = err as ApiError;
       if (apiErr?.status === 401) {
         // WID-T3: Token may have expired — attempt silent recovery without page reload.
         try {
-          const recovered = await postCheckoutRecover(token, resolvedApiBase);
+          const recovered = await withTimeout(STATUS_READ_TIMEOUT_MS, () => postCheckoutRecover(token, resolvedApiBase));
+          if (checkoutToken !== token) return;
           holdExpiresAt = recovered.expires_at;
           const newToken = recovered.checkout_token;
           checkoutToken = newToken;
@@ -2077,7 +2095,12 @@
           await loadOrderStatus(newToken, resume, fromBank);
           return;
         } catch (recoveryErr) {
-          // Recovery also failed — clear token, set visible error, fall back
+          if (checkoutToken !== token) return;
+          if (isLostAnswer(recoveryErr)) {
+            askLater();
+            return;
+          }
+          // Recovery was refused — clear token, set visible error, fall back
           // to normal init so the user can start a fresh checkout.
           forgetCheckoutToken(token);
           checkoutToken = null;
@@ -2102,6 +2125,7 @@
         }
         return;
       }
+      statusRetry = null;
       loadError = buyerErrorText(err, normLocale, t.error_order_status);
       stage = 'selecting';
     } finally {
@@ -2179,6 +2203,7 @@
       if (answer === 'status') {
         // Paid or otherwise settled after all: the plain status, never "cancel".
         orderUnpaidAfterMs = null;
+        mayBePaid = true;
         void loadOrderStatus(leaving);
         return;
       }
@@ -2206,6 +2231,7 @@
             if (s.status !== 'pending') {
               alive = false;
               clearInterval(timer);
+              mayBePaid = true;
               await loadOrderStatus(token);
             }
           },
@@ -2312,6 +2338,7 @@
   async function finishPayment(): Promise<void> {
     clearPaymentBlock();
     orderUnpaidAfterMs = null;
+    mayBePaid = true;
     stage = 'order-status';
     if (checkoutToken) await loadOrderStatus(checkoutToken);
   }
@@ -2508,6 +2535,7 @@
         onCheckAgain={statusRetry.failures < CHECK_AGAIN_AFTER ? undefined : () => {
           if (!statusBusy) statusRetry?.run();
         }}
+        onStartNew={statusRetry.leave ? chooseAgainAfterExpiry : undefined}
       />
     </div>
 

@@ -29,6 +29,8 @@ export interface ErrorStrings {
   status_checking: string;
   /** Button: read the order status now. */
   check_again: string;
+  /** Button: leave the order whose status stays unread. */
+  start_new: string;
   /** The platform prices the cart otherwise than the sheet did; {total} is the new total. */
   price_changed: string;
 }
@@ -42,6 +44,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'Something went wrong. Please try again.',
     status_checking: 'Checking your payment… If you have paid, do not pay again: your tickets will come by e-mail.',
     check_again: 'Check again',
+    start_new: 'Start a new order',
     price_changed: 'The price has changed. The new total is {total}. Check it before you continue.',
   },
   ru: {
@@ -52,6 +55,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'Произошла ошибка. Пожалуйста, попробуйте ещё раз.',
     status_checking: 'Проверяем оплату… Если вы уже заплатили, не платите ещё раз: билеты придут на электронную почту.',
     check_again: 'Проверить ещё раз',
+    start_new: 'Начать новый заказ',
     price_changed: 'Цена изменилась. Новая сумма: {total}. Проверьте её, прежде чем продолжить.',
   },
   cs: {
@@ -62,6 +66,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'Něco se pokazilo. Zkuste to prosím znovu.',
     status_checking: 'Ověřujeme platbu… Pokud jste už zaplatili, neplaťte znovu: vstupenky přijdou e-mailem.',
     check_again: 'Zkontrolovat znovu',
+    start_new: 'Začít novou objednávku',
     price_changed: 'Cena se změnila. Nová celková částka: {total}. Než budete pokračovat, zkontrolujte ji.',
   },
   he: {
@@ -72,6 +77,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'משהו השתבש. אנא נסה שוב.',
     status_checking: 'בודקים את התשלום… אם כבר שילמתם, אל תשלמו שוב: הכרטיסים יישלחו באימייל.',
     check_again: 'בדיקה חוזרת',
+    start_new: 'התחלת הזמנה חדשה',
     price_changed: 'המחיר השתנה. הסכום החדש: {total}. בדקו אותו לפני שתמשיכו.',
   },
   es: {
@@ -82,6 +88,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'Algo ha salido mal. Inténtalo de nuevo.',
     status_checking: 'Estamos comprobando el pago… Si ya has pagado, no pagues otra vez: las entradas llegarán por correo electrónico.',
     check_again: 'Comprobar de nuevo',
+    start_new: 'Empezar un pedido nuevo',
     price_changed: 'El precio ha cambiado. El nuevo total es {total}. Compruébalo antes de continuar.',
   },
   de: {
@@ -92,6 +99,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: 'Etwas ist schiefgelaufen. Bitte versuchen Sie es erneut.',
     status_checking: 'Wir prüfen Ihre Zahlung… Wenn Sie schon bezahlt haben, zahlen Sie nicht noch einmal: Die Tickets kommen per E-Mail.',
     check_again: 'Erneut prüfen',
+    start_new: 'Neue Bestellung starten',
     price_changed: 'Der Preis hat sich geändert. Der neue Gesamtbetrag ist {total}. Prüfen Sie ihn, bevor Sie fortfahren.',
   },
   fr: {
@@ -102,6 +110,7 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     generic: "Une erreur s'est produite. Veuillez réessayer.",
     status_checking: 'Nous vérifions votre paiement… Si vous avez déjà payé, ne payez pas une deuxième fois : les billets arriveront par e-mail.',
     check_again: 'Vérifier à nouveau',
+    start_new: 'Commencer une nouvelle commande',
     price_changed: 'Le prix a changé. Le nouveau total est {total}. Vérifiez-le avant de continuer.',
   },
 };

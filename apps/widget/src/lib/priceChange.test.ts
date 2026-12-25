@@ -7,7 +7,7 @@ import CartSheet from '../components/CartSheet.svelte';
 import { ApiError, postCheckoutStart } from '../api.js';
 import { buildGaLine } from './cart.js';
 import { ERROR_I18N } from './errorI18n.js';
-import { priceFixFrom, shownAmounts } from './priceChange.js';
+import { keepPriceFix, priceFixFrom, shownAmounts } from './priceChange.js';
 import { formatAmount, type PromoQuote } from './promo.js';
 import { createStartAttempts } from './startAttempt.js';
 
@@ -71,12 +71,22 @@ describe('409 checkout.price_changed', () => {
   });
 });
 
+describe('an answer for a cart the buyer has left', () => {
+  const fix = (key: string, total: number) => ({ key, total, currency: 'EUR' });
+  it('never replaces the current cart\'s total', () => {
+    expect(keepPriceFix(fix('now', 5500), fix('old', 2700), 'now')).toEqual(fix('now', 5500));
+    expect(keepPriceFix(fix('now', 5500), fix('now', 5700), 'now')).toEqual(fix('now', 5700));
+    expect(keepPriceFix(fix('older', 1), fix('old', 2700), 'now')).toEqual(fix('old', 2700));
+    expect(keepPriceFix(fix('now', 5500), null, 'now')).toEqual(fix('now', 5500));
+  });
+});
+
 describe('the sheet after a price change', () => {
-  const html = (locale: string, priceFix: { total: number; currency: string } | null) =>
+  const html = (locale: string, priceFix: { total: number; currency: string } | null, oneStep = true) =>
     render(CartSheet, {
       props: {
         cart: { checkoutToken: null, expiresAt: null, lines: [line(2, 2500)] },
-        oneStep: true, buyerFields: [], serviceFeePercent: '5.00', cartKey: 'K', locale, priceFix,
+        oneStep, buyerFields: [], serviceFeePercent: '5.00', cartKey: 'K', locale, priceFix,
         onClose: () => {}, onRemoveLine: () => {}, onCheckout: () => {},
       },
     }).body;
@@ -88,6 +98,14 @@ describe('the sheet after a price change', () => {
     expect(after).not.toContain(formatAmount(5250, 'EUR'));
     // Notice, total row and pay button.
     expect(after.split('€55').length - 1).toBe(3);
+  });
+
+  it('says it on the cart step of the two-step sheet too, once, under the total', () => {
+    const cart = html('en', { total: 5500, currency: 'EUR' }, false);
+    expect(cart.split('data-testid="price-changed"').length - 1).toBe(1);
+    expect(cart.indexOf('price-changed')).toBeGreaterThan(cart.indexOf('total-value'));
+    expect(html('en', null, false)).not.toContain('price-changed');
+    expect(html('en', { total: 5500, currency: 'EUR' }).split('data-testid="price-changed"').length - 1).toBe(1);
   });
 
   it('has the notice in every language, with the amount', () => {
@@ -109,7 +127,7 @@ describe('ArenaTickets.svelte', () => {
 
   it('a price change starts nothing by itself', () => {
     const branch = src.slice(src.indexOf('} else if (newPrice) {'), src.indexOf('isPromoErrorCode(err.code)) {'));
-    expect(branch).toContain('priceFix = newPrice;');
+    expect(branch).toContain('priceFix = keepPriceFix(priceFix, newPrice, priceKey);');
     expect(branch).not.toMatch(/handleCheckout|postCheckout/);
   });
 });
