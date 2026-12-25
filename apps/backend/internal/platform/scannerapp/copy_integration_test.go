@@ -42,6 +42,8 @@ type cpFix struct {
 func newCopyFix(t *testing.T, pool *pgxpool.Pool) *cpFix {
 	t.Helper()
 	f := &cpFix{orgFix: newOrg(t, pool), pool: pool}
+	// These fixtures exercise live entry, except tests that override the schedule.
+	mustExec(t, pool, "UPDATE sessions SET doors_open_at=now()-interval '1 hour' WHERE id IN ($1,$2)", f.session, f.session2)
 	t.Cleanup(func() {
 		ctx := context.Background()
 		sessions := `(SELECT s.id FROM sessions s JOIN events e ON e.id = s.event_id WHERE e.org_id = $1)`
@@ -1067,6 +1069,28 @@ func TestCopySelection_LiveDB(t *testing.T) {
 	check(false)
 	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
 	check(true)
+}
+
+func TestDefaultOpening_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	id, _ := f.ticket(t, f.session, nil, "")
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2, doors_open_at=NULL WHERE id=$3", now.Add(2*time.Hour), now.Add(3*time.Hour), f.session)
+	mark := func() scannerapp.ScanInput {
+		return scannerapp.ScanInput{ScanID: uuid.New(), Kind: scannerapp.ScanManual, SessionIDs: []uuid.UUID{f.session}, TicketID: &id, ScannedAt: now, ClockSynced: true}
+	}
+	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{mark()}, scannerapp.ScanSinks{}, nil)
+	if err != nil || len(res) != 1 || res[0].Reason != scannerapp.ScanReasonDoorsNotOpen || res[0].Marked {
+		t.Fatalf("default opening: %+v %v", res, err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET doors_open_at=$1 WHERE id=$2", now.Add(-time.Minute), f.session)
+	res, err = scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{mark()}, scannerapp.ScanSinks{}, nil)
+	if err != nil || len(res) != 1 || !res[0].Marked {
+		t.Fatalf("edited opening: %+v %v", res, err)
+	}
 }
 
 func TestSessionBoundaries_LiveDB(t *testing.T) {

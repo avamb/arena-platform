@@ -273,7 +273,7 @@ func GateReason(g GateFacts, at time.Time) (reason string, opensAt *time.Time) {
 	if g.IsPass && !g.PassAllTiers && !g.TierInPass {
 		return ScanReasonWrongGate, nil
 	}
-	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) {
+	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) && (g.DoorsOpenAt == nil || g.PassValidFrom.After(*g.DoorsOpenAt)) {
 		v := *g.PassValidFrom
 		return ScanReasonDoorsNotOpen, &v
 	}

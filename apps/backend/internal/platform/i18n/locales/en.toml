@@ -1661,7 +1661,7 @@ other = "When must ticket sales close? Type the time as HH:MM, for example 21:00
 other = "I do not understand the time. Type it as HH:MM, for example 21:00."
 
 ["bot.wz.ask_doors"]
-other = "When do the doors open? (optional)\nIf you give the time, guests come earlier. There is no queue at ticket scanning, and you can start your event on time. Type the time as HH:MM or select a button."
+other = "When do doors open? The default is one hour before the session. Earlier entries are refused. Choose an option or enter venue time as HH:MM."
 
 ["bot.wz.doors_before_btn"]
 other = "{{.Min}} min before · {{.Time}}"
@@ -1670,7 +1670,7 @@ other = "{{.Min}} min before · {{.Time}}"
 other = "{{.Hours}} h before · {{.Time}}"
 
 ["bot.wz.doors_none_btn"]
-other = "Do not show"
+other = "One hour before (default)"
 
 ["bot.wz.err_doors"]
 other = "The doors must open before the start, 12 hours before it at most. Type the time as HH:MM, for example 19:00."
@@ -1685,7 +1685,7 @@ other = "at the start, {{.Time}}"
 other = "Doors open"
 
 ["bot.wz.ack_doors_none"]
-other = "not shown"
+other = "one hour before by default"
 
 ["bot.ses.sale_times_line"]
 other = "Sales close: {{.SalesEnd}} · Doors: {{.Doors}}"
@@ -1703,10 +1703,10 @@ other = "Ticket sales for this session close at: <b>{{.Now}}</b>. The session st
 other = "At the start · {{.Time}}"
 
 ["bot.ses.doors_q"]
-other = "Doors open: <b>{{.Now}}</b>. The session starts at {{.Start}}.\n\nIf you give a time, guests come earlier: there is no queue at the ticket scan, and you can start on time. Select a button or type the time as HH:MM."
+other = "Doors open at <b>{{.Now}}</b>. The session starts at {{.Start}}. Earlier entries are refused. Choose an option or enter venue time as HH:MM. Refresh the scanners after changing this time."
 
 ["bot.ses.doors_clear_btn"]
-other = "Do not show a doors time"
+other = "One hour before (default)"
 
 ["bot.ses.sale_times_saved"]
 other = "Saved. We send nothing to the buyers."

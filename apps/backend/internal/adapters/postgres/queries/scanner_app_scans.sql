@@ -170,7 +170,7 @@ LIMIT  1;
 -- ── rules of a date ─────────────────────────────────────────────────────────
 
 -- name: ScannerSessionRules :one
-SELECT s.doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
+SELECT COALESCE(s.doors_open_at, s.start_at - interval '1 hour') AS doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
        (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
        scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
