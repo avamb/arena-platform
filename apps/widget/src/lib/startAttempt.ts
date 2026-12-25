@@ -38,8 +38,9 @@ export interface StartAttempts {
 
 /** The order part of the body; the order of seats and lines does not matter. */
 function orderPart(payload: CheckoutStartPayload): string {
-  const { attribution: _attribution, buyer_context: _buyerContext, ...order } = payload;
-  return JSON.stringify(order, (_k, v: unknown) =>
+  const { attribution: _attribution, buyer_context, ...order } = payload;
+  // A consent changed between two presses must reach the platform.
+  return JSON.stringify({ ...order, consent_given: buyer_context?.tracking_consent }, (_k, v: unknown) =>
     Array.isArray(v) ? v.map((x) => JSON.stringify(x)).sort() : v,
   );
 }

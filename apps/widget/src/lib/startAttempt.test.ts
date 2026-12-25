@@ -82,6 +82,17 @@ describe('the same order again', () => {
     expect(answer).toEqual({ checkout_token: `tok-${sent[0]!.key}` });
   });
 
+  it('a lost answer, then the buyer declines tracking: the new choice is sent', async () => {
+    const consent = (tracking_consent: boolean) =>
+      ({ buyer_context: { tracking_consent, tracking_consent_text_version: 'v1' } }) as Partial<CheckoutStartPayload>;
+    const t = tab();
+    replies = ['lost'];
+    await t.pay(cart(consent(true)));
+    await t.pay(cart(consent(false)));
+    expect(sent[1]!.key).not.toBe(sent[0]!.key);
+    expect(sent[1]!.body).toContain('"tracking_consent":false');
+  });
+
   it.each([500, 503, 429, 408, 'broken-body'] as Reply[])('%s settles nothing: the same key', async (reply) => {
     const t = tab();
     replies = [reply];
