@@ -57,6 +57,11 @@ export interface TicketsPart {
 /** One date (session) of the event. */
 export interface DateEntry {
   key: string;
+  /**
+   * The last part of the date's idempotency key (`externalRef`), made once with the date: it stays with the date when
+   * another date is removed. A draft stored before it has the place of the date there ("1", "2"...).
+   */
+  ref: string;
   /** ISO day, "" = not chosen. */
   day: string;
   /** Start time as typed ("19:00", "1900"). */
@@ -96,9 +101,10 @@ export function emptyTickets(categoryKey: string, defaultName: string): TicketsP
   return { mode: "single", categories: [emptyCategory(categoryKey, defaultName)], schedule: [] };
 }
 
-export function emptyDate(key: string, defaultName: string): DateEntry {
+export function emptyDate(key: string, defaultName: string, ref: string = key): DateEntry {
   return {
     key,
+    ref,
     day: "",
     time: "",
     endTime: "",
@@ -243,9 +249,18 @@ export function applyDateAction(d: WizardDraft, a: DateAction): WizardDraft {
     }
     case "dateExternal":
       return mapDate(d, a.key, (e) => (e.external[a.field] === a.value ? e : { ...e, external: { ...e.external, [a.field]: a.value } }));
-    case "dateRemove":
-      if (d.dates.length <= 1) return d;
-      return { ...d, dates: d.dates.filter((x) => x.key !== a.key) };
+    case "dateRemove": {
+      const i = d.dates.findIndex((x) => x.key === a.key);
+      if (d.dates.length <= 1 || i < 0) return d;
+      const dates = d.dates.slice();
+      const next = dates[i + 1];
+      // The next date sold what this one sells: it keeps a copy of its own.
+      if (next?.sameTickets === true && !dates[i].sameTickets) {
+        dates[i + 1] = { ...next, sameTickets: false, tickets: cloneTickets(dates[i].tickets) };
+      }
+      dates.splice(i, 1);
+      return { ...d, dates };
+    }
     case "dateDay":
       return mapDate(d, a.key, (e) => (e.day === a.value ? e : { ...e, day: a.value }));
     case "dateField":
@@ -372,7 +387,9 @@ export function parseDates(raw: unknown): DateEntry[] | null {
     if (key === null || day === null || time === null || endTime === null || salesEnd === null || doors === null || capacity === null) return null;
     if (typeof o.sameTickets !== "boolean" || tickets === null) return null;
     const ext = parseExternal(o.external);
-    out.push({ key, day, time, endTime, salesEnd, doors, capacity, sameTickets: o.sameTickets, tickets, sales: o.sales === "external" ? "external" : "platform", external: ext });
+    // A draft stored before `ref`: the date keeps the key it was sent with, its place.
+    const ref = str(o.ref) || String(out.length + 1);
+    out.push({ key, ref, day, time, endTime, salesEnd, doors, capacity, sameTickets: o.sameTickets, tickets, sales: o.sales === "external" ? "external" : "platform", external: ext });
   }
   if (out[0].sameTickets) return null; // the first date has nothing before it
   return out;

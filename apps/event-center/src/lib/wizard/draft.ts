@@ -18,6 +18,7 @@
  * never the file, a blob address, a signed link, a token or anything a model read.
  */
 import { artOfLegacy } from "@/lib/richText";
+import { makeId } from "@/lib/wizard/ids";
 import { applyDateAction, emptyDate, isBlankDate, isDateAction, parseDates, type DateAction, type DateEntry } from "@/lib/wizard/datesDraft";
 import { applySeatingAction, emptySeating, isSeatingAction, parseSeating, type SeatingAction, type SeatingSection } from "@/lib/wizard/seating";
 
@@ -102,22 +103,41 @@ export interface PosterRef {
 /**
  * What a save has already written, kept from the first date on: the event exists while the form is still open.
  * (`poster.eventId` is another fact: every date is saved and only the poster waits, so it closes the form.)
- * The dates go in order and each has the key of its place, so `dates` counts the places that are written.
  * A stored draft without it reads as nothing written, so no version bump.
  */
 export interface WrittenRef {
   eventId: string;
-  dates: number;
+  /** `DateEntry.ref` of every written date, a date removed from the form later included. */
+  refs: string[];
+  /** Dates that were sent and whose answer never came: they may be written. */
+  unsure: string[];
 }
 
 export function nothingWritten(): WrittenRef {
-  return { eventId: "", dates: 0 };
+  return { eventId: "", refs: [], unsure: [] };
 }
 
-function parseWritten(raw: unknown): WrittenRef {
-  const w = (raw ?? {}) as Partial<Record<keyof WrittenRef, unknown>>;
-  if (typeof w.eventId !== "string" || w.eventId === "" || !Number.isInteger(w.dates) || (w.dates as number) < 1) return nothingWritten();
-  return { eventId: w.eventId, dates: w.dates as number };
+/** What the event has of a date: nothing, the date itself, or nobody knows (the answer was lost). */
+export function writtenState(d: WizardDraft, ref: string): "no" | "yes" | "unsure" {
+  return d.written.refs.includes(ref) ? "yes" : d.written.unsure.includes(ref) ? "unsure" : "no";
+}
+
+/**
+ * True while the date may not be removed: its answer was lost before the event had a known id. That date is the only
+ * way back to the event it may have made, so without it the next date would make a second event.
+ */
+export function mustResend(d: WizardDraft, ref: string): boolean {
+  return d.written.eventId === "" && writtenState(d, ref) === "unsure";
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
+
+function parseWritten(raw: unknown, dates: readonly DateEntry[]): WrittenRef {
+  const w = (raw ?? {}) as Partial<Record<keyof WrittenRef | "dates", unknown>>;
+  const eventId = typeof w.eventId === "string" ? w.eventId : "";
+  // An older draft counted the written dates; their keys were their places.
+  const refs = Number.isInteger(w.dates) ? dates.slice(0, Math.max(w.dates as number, 0)).map((e) => e.ref) : strings(w.refs);
+  return { eventId: refs.length === 0 ? "" : eventId, refs: eventId === "" ? [] : refs, unsure: strings(w.unsure) };
 }
 
 export function emptyPoster(): PosterRef {
@@ -196,7 +216,7 @@ export function newDraft(id: string, now: Date = new Date(), defaultName = ""): 
     id,
     event: emptyEvent(),
     venue: emptyVenue(),
-    dates: [emptyDate("d1", defaultName)],
+    dates: [emptyDate("d1", defaultName, makeId())],
     seating: emptySeating(),
     currency: "",
     currencySource: "auto",
@@ -225,8 +245,13 @@ export type DraftAction =
   | { type: "venueNew"; field: "newName" | "cityName" | "capacity" | "address"; value: string }
   /** F-004: the save created the new venue; from now on the draft names it (a retry never makes a second one). */
   | { type: "venueCreated"; venue: VenueChoice }
-  /** The save wrote the date at `index` (from 0) into the event. */
-  | { type: "dateWritten"; eventId: string; index: number }
+  /** The save sends the date; a refusal takes that back, because nothing was written. */
+  | { type: "dateSent"; ref: string }
+  | { type: "dateRefused"; ref: string }
+  /** The save wrote the date into the event. */
+  | { type: "dateWritten"; eventId: string; ref: string }
+  /** The event is deleted: the old keys belong to its deleted dates, so the draft and its dates get new ones. */
+  | { type: "rekey"; id: string; refs: readonly string[] }
   | { type: "country"; iso2: string }
   | { type: "timezone"; value: string }
   | { type: "currency"; value: string; source: "auto" | "typed" }
@@ -294,10 +319,22 @@ function apply(d: WizardDraft, a: DraftAction): WizardDraft {
         },
       };
     case "dateWritten": {
-      // Another event (the first one is gone) starts the count again.
-      const before = d.written.eventId === a.eventId ? d.written.dates : 0;
-      return { ...d, written: { eventId: a.eventId, dates: Math.max(before, a.index + 1) } };
+      const refs = d.written.refs.includes(a.ref) ? d.written.refs : [...d.written.refs, a.ref];
+      return { ...d, written: { eventId: a.eventId, refs, unsure: d.written.unsure.filter((r) => r !== a.ref) } };
     }
+    case "dateSent":
+      if (writtenState(d, a.ref) !== "no") return d;
+      return { ...d, written: { ...d.written, unsure: [...d.written.unsure, a.ref] } };
+    case "dateRefused":
+      return { ...d, written: { ...d.written, unsure: d.written.unsure.filter((r) => r !== a.ref) } };
+    case "rekey":
+      return {
+        ...d,
+        id: a.id,
+        dates: d.dates.map((e, i) => ({ ...e, ref: a.refs[i] ?? e.ref })),
+        written: nothingWritten(),
+        poster: { ...d.poster, eventId: "" },
+      };
     case "country": {
       const iso2 = a.iso2.trim().toUpperCase();
       if (iso2 === d.venue.countryIso2) return d;
@@ -457,18 +494,22 @@ export function recordVenueCreated(
   saveDraft(orgId, reduceDraft(stored, { type: "venueCreated", venue }), storage);
 }
 
-/** Records a written date in the STORED draft `draftId`, so that a closed tab does not lose the event. */
-export function recordDateWritten(
+/** The action that gives the draft and its dates new keys. */
+export function rekeyOf(d: WizardDraft): Extract<DraftAction, { type: "rekey" }> {
+  return { type: "rekey", id: makeId(), refs: d.dates.map(() => makeId()) };
+}
+
+/** Folds a step of the save into the STORED draft `draftId`, so that a closed tab does not lose it. */
+export function recordSaveStep(
   orgId: string,
   draftId: string,
-  eventId: string,
-  index: number,
+  action: DraftAction,
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null = safeStorage(),
 ): void {
   if (storage === null) return;
   const stored = loadDraft(orgId, storage);
   if (stored === null || stored.id !== draftId) return;
-  saveDraft(orgId, reduceDraft(stored, { type: "dateWritten", eventId, index }), storage);
+  saveDraft(orgId, reduceDraft(stored, action), storage);
 }
 
 export function clearDraft(orgId: string, storage: Pick<Storage, "removeItem"> | null = safeStorage()): void {
@@ -604,7 +645,7 @@ export function parseDraft(raw: unknown): WizardDraft | null {
     currencySource: source,
     poster,
     posterDecision,
-    written: parseWritten(o.written),
+    written: parseWritten(o.written, dates),
     updatedAt,
   };
 }

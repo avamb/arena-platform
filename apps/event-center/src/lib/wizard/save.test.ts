@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/http";
 import type { ImportBil24SessionResponse } from "@/lib/api/types";
-import type { EventBundle } from "@/lib/wizard/bundle";
+import { buildBundle, type EventBundle } from "@/lib/wizard/bundle";
 import { clearDraftIfSaved, newDraft, reduceDraft, saveDraft, loadDraft, type DraftAction, type WizardDraft } from "@/lib/wizard/draft";
 import { classifySaveError, createSaver, newVenueBody, saveBlockers, type VenueApi } from "@/lib/wizard/save";
 
@@ -68,7 +68,7 @@ describe("createSaver", () => {
     const b = post.mock.calls[0][0];
     expect(b.publish).toBe(false);
     expect(b.source).toBe("arena");
-    expect(b.externalRef).toBe("web:org-1:draft-1:1");
+    expect(b.externalRef).toMatch(/^web:org-1:draft-1:.+/);
     expect(b.actionEvent.currency).toBe("EUR");
     expect(b.categoryList).toHaveLength(1);
     expect(b.categoryList[0]).toMatchObject({ categoryPriceName: "Admission", price: 18.9, availability: 200 });
@@ -133,8 +133,8 @@ describe("several dates (F-004)", () => {
     const out = await createSaver(post).save(complete(...SECOND), "org-1");
     expect(post).toHaveBeenCalledTimes(2);
     const [first, second] = post.mock.calls.map((c) => c[0]);
-    expect(first.externalRef).toBe("web:org-1:draft-1:1");
-    expect(second.externalRef).toBe("web:org-1:draft-1:2");
+    expect(first.externalRef).toMatch(/^web:org-1:draft-1:.+/);
+    expect(second.externalRef).toBe("web:org-1:draft-1:d2");
     expect(first.action.arenaEventId).toBeUndefined();
     expect(second.action.arenaEventId).toBe(ok.event_id);
     expect(out).toMatchObject({ kind: "saved", eventId: ok.event_id, sessionIds: [answer(1).session_id, answer(2).session_id], created: true });
@@ -153,16 +153,17 @@ describe("several dates (F-004)", () => {
     expect(failed).toMatchObject({ kind: "rejected", progress: { step: "date", dateIndex: 1, savedDates: 1, eventId: ok.event_id } });
     const again = await saver.save(draft, "org-1");
     expect(again.kind).toBe("saved");
-    expect(post.mock.calls.map((c) => c[0].externalRef)).toEqual([
-      "web:org-1:draft-1:1",
-      "web:org-1:draft-1:2",
-      "web:org-1:draft-1:1",
-      "web:org-1:draft-1:2",
-    ]);
+    expect(post.mock.calls.map((c) => c[0].externalRef)).toEqual(
+      [0, 1, 0, 1].map((i) => `web:org-1:draft-1:${draft.dates[i].ref}`),
+    );
   });
 
   const LEFT = { code: "import.session_left_draft", message: "left a draft" };
-  const written: DraftAction = { type: "dateWritten", eventId: ok.event_id, index: 0 };
+  /** Two dates, the first one written into the event. */
+  const halfWritten = () => {
+    const d = complete(...SECOND);
+    return reduceDraft(d, { type: "dateWritten", eventId: ok.event_id, ref: d.dates[0].ref }, NOW);
+  };
   const publishOf = (b: EventBundle) => ("publish" in b ? b.publish : "absent");
   const posts = (...answers: ImportBil24SessionResponse[]) => {
     const post = vi.fn<(b: EventBundle) => Promise<ImportBil24SessionResponse>>();
@@ -175,17 +176,30 @@ describe("several dates (F-004)", () => {
       [answer(2).session_id, second],
     ]);
 
-  it("reports every written date at once, with the event", async () => {
-    const onDate = vi.fn();
-    const post = posts(answer(1)).mockRejectedValueOnce(new ApiError(0, "network.timeout", "slow"));
-    await createSaver({ post, eventStatus: async () => "draft" }).save(complete(...SECOND), "org-1", { onDate });
-    expect(onDate.mock.calls).toEqual([[ok.event_id, 0]]);
+  it("reports every step of a date at once: sent, written, refused, or no answer", async () => {
+    const draft = complete(...SECOND);
+    const first = draft.dates[0].ref;
+    const run = async (err: ApiError, from = draft) => {
+      const onStep = vi.fn();
+      await createSaver({ post: posts(answer(1)).mockRejectedValueOnce(err), eventStatus: async () => "draft" }).save(from, "org-1", { onStep });
+      return onStep.mock.calls.map((c) => c[0]);
+    };
+    const upToSecond = [
+      { type: "dateSent", ref: first },
+      { type: "dateWritten", eventId: ok.event_id, ref: first },
+      { type: "dateSent", ref: "d2" },
+    ];
+    expect(await run(new ApiError(0, "network.timeout", "slow"))).toEqual(upToSecond);
+    expect(await run(new ApiError(422, "import.invalid_category", "bad"))).toEqual([...upToSecond, { type: "dateRefused", ref: "d2" }]);
+    // A refusal says nothing of the attempt before it, whose answer was lost.
+    const unsure = reduceDraft(draft, { type: "dateSent", ref: "d2" }, NOW);
+    expect(await run(new ApiError(422, "import.invalid_category", "bad"), unsure)).toEqual(upToSecond);
   });
 
   it("sends nothing when a written event is published and the person was not told so", async () => {
     const post = posts(answer(1), answer(2));
     const saver = createSaver({ post, eventStatus: async () => "published" });
-    const draft = complete(...SECOND, written);
+    const draft = halfWritten();
     expect(await saver.save(draft, "org-1", { shownPublished: false })).toMatchObject({
       kind: "statusChanged",
       status: "published",
@@ -199,7 +213,7 @@ describe("several dates (F-004)", () => {
 
   it("sends nothing when the event was taken off sale after the person was told it is published", async () => {
     const post = posts(answer(1), answer(2));
-    const out = await createSaver({ post, eventStatus: async () => "draft" }).save(complete(...SECOND, written), "org-1", { shownPublished: true });
+    const out = await createSaver({ post, eventStatus: async () => "draft" }).save(halfWritten(), "org-1", { shownPublished: true });
     expect(out).toMatchObject({ kind: "statusChanged", status: "draft" });
     expect(post).not.toHaveBeenCalled();
   });
@@ -214,17 +228,41 @@ describe("several dates (F-004)", () => {
   it("a draft event gets its dates with publish false", async () => {
     const post = posts(answer(1), answer(2));
     const deps = { post, eventStatus: async () => "draft", sessionStatuses: statuses("draft", "draft") };
-    const out = await createSaver(deps).save(complete(...SECOND, written), "org-1", { shownPublished: false });
+    const out = await createSaver(deps).save(halfWritten(), "org-1", { shownPublished: false });
     expect(post.mock.calls.map((c) => publishOf(c[0]))).toEqual([false, false]);
     expect(out).toMatchObject({ kind: "saved", dates: [{ state: null }, { state: null }] });
   });
 
-  it("makes a new event when the written one is gone", async () => {
+  it("sends the dates of a deleted event with new keys, as a new event", async () => {
+    const draft = halfWritten();
+    const old = draft.dates.map((_, n) => buildBundle(draft, { orgId: "org-1" }, n).externalRef);
     const post = posts(answer(1), answer(2));
     const eventStatus = vi.fn(async (): Promise<string> => "draft").mockRejectedValueOnce(new ApiError(404, "event.not_found", ""));
-    const out = await createSaver({ post, eventStatus }).save(complete(...SECOND, written), "org-1");
+    const onRekey = vi.fn();
+    const out = await createSaver({ post, eventStatus }).save(draft, "org-1", { onRekey });
     expect(out.kind).toBe("saved");
-    expect(post.mock.calls[0][0].action.arenaEventId).toBeUndefined();
+    const sent = post.mock.calls.map((c) => c[0]);
+    expect(sent[0].action.arenaEventId).toBeUndefined();
+    expect(new Set([...old, ...sent.map((b) => b.externalRef)]).size).toBe(4);
+    // The screen keeps the keys that were sent.
+    expect(buildBundle(reduceDraft(draft, onRekey.mock.calls[0][0], NOW), { orgId: "org-1" }, 1).externalRef).toBe(sent[1].externalRef);
+  });
+
+  it("a removed date leaves its session alone: the next date keeps its own key", async () => {
+    // The server's rule: a key names one session, a repeat edits it.
+    const days = new Map<string, string>();
+    const post = async (b: EventBundle): Promise<ImportBil24SessionResponse> => {
+      const created = !days.has(b.externalRef);
+      days.set(b.externalRef, b.actionEvent.day ?? "");
+      return { event_id: ok.event_id, session_id: b.externalRef, created } as ImportBil24SessionResponse;
+    };
+    const saver = createSaver(post);
+    const draft = complete(...SECOND);
+    await saver.save(draft, "org-1");
+    const before = [...days.values()];
+    expect(new Set(before).size).toBe(2);
+    await saver.save(reduceDraft(draft, { type: "dateRemove", key: "d1" }, NOW), "org-1");
+    expect([...days.values()]).toEqual(before);
   });
 
   it("sends no date when the status of the event cannot be read", async () => {
@@ -233,7 +271,7 @@ describe("several dates (F-004)", () => {
       throw new ApiError(503, "dependency.database_unavailable", "down");
     };
     const saver = createSaver({ post, eventStatus });
-    expect(await saver.save(complete(...SECOND, written), "org-1")).toMatchObject({ kind: "unknown", progress: { dateIndex: 1, savedDates: 1 } });
+    expect(await saver.save(halfWritten(), "org-1")).toMatchObject({ kind: "unknown", progress: { dateIndex: 1, savedDates: 1 } });
     expect(post).not.toHaveBeenCalled();
     expect(await saver.save(complete(...SECOND), "org-1")).toMatchObject({ kind: "unknown", progress: { dateIndex: 1, savedDates: 1 } });
     expect(post).toHaveBeenCalledTimes(1);
@@ -242,21 +280,21 @@ describe("several dates (F-004)", () => {
   it("a repeat after a lost answer (created false) says that the date is on sale", async () => {
     const post = posts({ ...answer(1), created: false }, { ...answer(2), created: false });
     const deps = { post, eventStatus: async () => "published", sessionStatuses: statuses("scheduled", "scheduled") };
-    const out = await createSaver(deps).save(complete(...SECOND, written), "org-1", { shownPublished: true });
+    const out = await createSaver(deps).save(halfWritten(), "org-1", { shownPublished: true });
     expect(out).toMatchObject({ kind: "saved", dates: [{ state: "onSale" }, { state: "onSale" }] });
   });
 
   it("takes a date left a draft from the sessions, and keeps the warnings of the answer", async () => {
     const post = posts(answer(1), { ...answer(2), created: true, warnings: [LEFT] });
     const deps = { post, eventStatus: async () => "published", sessionStatuses: statuses("scheduled", "draft") };
-    const out = await createSaver(deps).save(complete(...SECOND, written), "org-1", { shownPublished: true });
+    const out = await createSaver(deps).save(halfWritten(), "org-1", { shownPublished: true });
     expect(out).toMatchObject({ kind: "saved", dates: [{ state: "onSale" }, { state: "leftDraft", warnings: [LEFT] }] });
   });
 
   it("does not say on sale when the event was taken off sale while the date was sent", async () => {
     const post = posts(answer(1), answer(2));
     const eventStatus = vi.fn(async () => "draft").mockResolvedValueOnce("published").mockResolvedValueOnce("published");
-    const out = await createSaver({ post, eventStatus, sessionStatuses: statuses("scheduled", "scheduled") }).save(complete(...SECOND, written), "org-1", {
+    const out = await createSaver({ post, eventStatus, sessionStatuses: statuses("scheduled", "scheduled") }).save(halfWritten(), "org-1", {
       shownPublished: true,
     });
     expect(out).toMatchObject({ kind: "saved", dates: [{ state: null }, { state: null }] });
@@ -267,7 +305,7 @@ describe("several dates (F-004)", () => {
     const sessionStatuses = async (): Promise<Map<string, string>> => {
       throw new ApiError(0, "network.timeout", "slow");
     };
-    const out = await createSaver({ post, eventStatus: async () => "published", sessionStatuses }).save(complete(...SECOND, written), "org-1", {
+    const out = await createSaver({ post, eventStatus: async () => "published", sessionStatuses }).save(halfWritten(), "org-1", {
       shownPublished: true,
     });
     expect(out).toMatchObject({ kind: "saved", dates: [{ state: null }, { state: null }] });

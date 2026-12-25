@@ -59,25 +59,14 @@ func startCheckoutWithKey(t *testing.T, srv *Server, f *allpayFixture, key, retu
 	return rec.Code, rec.Body.Bytes()
 }
 
+// testPaymentRecoverer is the job arena-worker runs (its own constructor),
+// asking the AllPay stub only.
 func testPaymentRecoverer(pool *pgxpool.Pool, srv *Server, stub *stubAllPayServer) *hfeed.PaymentRecoverer {
-	q := gen.New(pool)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	webhook := hcheckout.New(q, q, q, q, nil, nil, nil, nil, nil, nil, pool, logger,
-		hcheckout.PricingRules{}, "", "", nil, nil, nil)
-	return &hfeed.PaymentRecoverer{
-		Store: hfeed.NewPaymentRecoverStore(pool),
-		Provider: hfeed.NewStripePaymentStarter(q, q, "").
-			WithFlitt("", srv.cfg.APIPublicBaseURL()).
-			WithAllPay(stub.baseURL()),
-		Apply: func(ctx context.Context, src hcheckout.ConfirmedPaymentSource, ev payments.NormalizedEvent) error {
-			_, _, err := webhook.ApplyProviderConfirmedPayment(ctx, src, ev)
-			return err
-		},
-		ReturnURLs: CheckoutReturnURLPolicy(srv.cfg),
-		Grace:      WidgetPaymentGrace(srv.cfg),
-		Providers:  []string{"allpay"},
-		Logger:     logger,
-	}
+	cfg := *srv.cfg
+	cfg.AllPayAPIBaseURL = stub.baseURL()
+	r := NewPaymentRecoverer(pool, &cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r.Providers = []string{"allpay"}
+	return r
 }
 
 type cancelDuringPaymentLookup struct {

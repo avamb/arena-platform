@@ -78,10 +78,11 @@ func (h *Handler) decideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentI
 		outcome = "failed" // Cancel the cart, preserving the captured payment.
 	}
 	// Free items also reserve stock. Detect them even if the shop service is offline.
+	// Priced goods closed before this payment are not part of it.
 	if pi.ShopAmount == 0 {
 		var linked bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shop_orders o JOIN shop_order_items i ON i.order_id=o.id
- WHERE o.checkout_session_id=$1 AND o.org_id=$2 AND o.origin='ticket_cart')`, *pi.CheckoutSessionID, pi.OrgID).Scan(&linked); err != nil {
+ WHERE o.checkout_session_id=$1 AND o.org_id=$2 AND o.origin='ticket_cart' AND `+linkedGoodsOfTicketPaymentSQL+`)`, *pi.CheckoutSessionID, pi.OrgID).Scan(&linked); err != nil {
 			return pi, false, err
 		}
 		if !linked {

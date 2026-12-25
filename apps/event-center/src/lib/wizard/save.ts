@@ -16,7 +16,10 @@
  *  - `externalRef` is the idempotency key. A repeat call with the same key
  *    EDITS the session it created (200, `created: false`) and never makes a
  *    second one, so a retry after an unknown result is safe as long as it
- *    carries the draft's own keys (`web:<org>:<draft id>:<n>`, `buildBundle`);
+ *    carries the draft's own keys (`web:<org>:<draft id>:<date ref>`,
+ *    `buildBundle`). The key belongs to the date, not to its place in the form;
+ *  - the keys of a deleted event answer with an error, so the draft gets new
+ *    ones and the save makes a new event (`SaveHooks.onRekey`);
  *  - `action.arenaEventId` adds a date to the event the first date created.
  *
  * The new venue is created ONCE: the save reports it (`onVenue`) and the
@@ -28,7 +31,7 @@ import { ApiError } from "@/lib/api/http";
 import type { CreateVenueRequest, ImportBil24SessionResponse } from "@/lib/api/types";
 import { buildBundle, type EventBundle } from "@/lib/wizard/bundle";
 import type { CheckWarning } from "@/lib/wizard/validation";
-import { nothingWritten, parseCapacity, reduceDraft, type VenueChoice, type WizardDraft } from "@/lib/wizard/draft";
+import { parseCapacity, reduceDraft, rekeyOf, writtenState, type DraftAction, type VenueChoice, type WizardDraft } from "@/lib/wizard/draft";
 
 /** Where a failed save stopped: the venue, or the date with this index. */
 export interface SaveProgress {
@@ -104,8 +107,10 @@ export interface SaveDeps {
 export interface SaveHooks {
   /** Called once the new venue exists, BEFORE the first date is sent. */
   onVenue?: (venue: VenueChoice) => void;
-  /** Called at once after each written date. */
-  onDate?: (eventId: string, index: number) => void;
+  /** Called at each step of a date, before the next one: it is sent, refused or written. */
+  onStep?: (action: Extract<DraftAction, { type: "dateSent" | "dateRefused" | "dateWritten" }>) => void;
+  /** The event of the draft is deleted: the draft goes on with these new keys. Called BEFORE anything is sent. */
+  onRekey?: (action: Extract<DraftAction, { type: "rekey" }>) => void;
   /** The person was told that the event is published and the new dates go on sale at once. */
   shownPublished?: boolean;
 }
@@ -201,14 +206,23 @@ async function ensureVenue(
 /** The status of an event that is not there any more: the save then makes a new one. */
 export const EVENT_GONE = "gone";
 
-/** `read` for one event, with a deleted event as a status of its own. */
+/**
+ * `read` for one event, with a deleted event as a status of its own. Only `event.not_found` says that: the list was
+ * read and the event is not in it (`fetchEventStatus`). Any other 404 is an answer of something on the way.
+ */
 export async function statusOrGone(read: () => Promise<string>): Promise<string> {
   try {
     return await read();
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404) return EVENT_GONE;
+    if (err instanceof ApiError && err.status === 404 && err.code === "event.not_found") return EVENT_GONE;
     throw err;
   }
+}
+
+/** A status that could not be read refuses nothing: only a missing right is told apart. */
+function unreadStatus(err: unknown): SaveFailure {
+  const f = classifySaveError(err);
+  return f.kind === "rejected" ? { kind: "unknown", status: f.status, code: f.code } : f;
 }
 
 /** How the written dates stand now; all null when that could not be read. */
@@ -254,28 +268,35 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
         let fresh = false;
         if (eventId !== "" && eventStatus !== undefined) {
           const known = eventId;
-          const at: SaveProgress = { step: "date", dateIndex: Math.min(d.written.dates, d.dates.length - 1), savedDates: d.written.dates, eventId };
+          const at: SaveProgress = { step: "date", dateIndex: Math.max(d.dates.findIndex((e) => writtenState(draft, e.ref) !== "yes"), 0), savedDates: d.written.refs.length, eventId };
           try {
             const status = await statusOrGone(() => eventStatus(known));
             if ((status === "published") !== shownPublished) return { kind: "statusChanged", status, progress: at };
             if (status === EVENT_GONE) {
               eventId = "";
-              d = { ...d, written: nothingWritten() };
+              const keys = rekeyOf(d);
+              hooks?.onRekey?.(keys);
+              d = reduceDraft(d, keys);
             }
             fresh = true;
           } catch (err) {
-            return withProgress(classifySaveError(err), at);
+            return withProgress(unreadStatus(err), at);
           }
         }
         for (let i = 0; i < d.dates.length; i++) {
+          const ref = d.dates[i].ref;
+          const known = writtenState(d, ref);
+          let sent = false;
           const progress = (): SaveProgress => ({ step: "date", dateIndex: i, savedDates: sessionIds.length, eventId });
           try {
             // A date that is not written yet joins the event as it is now.
-            if (eventId !== "" && i >= d.written.dates && !fresh && eventStatus !== undefined) {
+            if (eventId !== "" && known !== "yes" && !fresh && eventStatus !== undefined) {
               const status = await eventStatus(eventId);
               if ((status === "published") !== shownPublished) return { kind: "statusChanged", status, progress: progress() };
             }
             fresh = false;
+            sent = true;
+            hooks?.onStep?.({ type: "dateSent", ref });
             const res = await post(buildBundle(d, { orgId, eventId: eventId === "" ? undefined : eventId, eventPublished: shownPublished }, i));
             if (typeof res?.event_id !== "string" || typeof res?.session_id !== "string") {
               return { kind: "unknown", status: 200, code: "http.unreadable_answer", progress: progress() };
@@ -286,10 +307,13 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             eventId = res.event_id;
             sessionIds.push(res.session_id);
             warnings.push(Array.isArray(res.warnings) ? res.warnings.map((w) => ({ code: w.code, message: w.message })) : []);
-            hooks?.onDate?.(eventId, i);
+            hooks?.onStep?.({ type: "dateWritten", eventId, ref });
             if (i === 0) created = res.created !== false;
           } catch (err) {
-            return withProgress(classifySaveError(err), progress());
+            const failure = sent ? classifySaveError(err) : unreadStatus(err);
+            // A refusal says nothing of an earlier attempt whose answer was lost.
+            if (sent && known === "no" && failure.kind !== "unknown") hooks?.onStep?.({ type: "dateRefused", ref });
+            return withProgress(failure, progress());
           }
         }
         const states = await statesOf(all, eventId, sessionIds);
