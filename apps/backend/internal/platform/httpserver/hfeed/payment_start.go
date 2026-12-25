@@ -12,7 +12,7 @@
 //     inside that transaction — a provider call can hang for seconds.
 //  2. The channel says WHICH provider (sales_channels.provider) and the org's
 //     payment_provider_configs row supplies the credentials, through the
-//     existing hcheckout.ResolveProviderConfig (test/live + KYB rules
+//     existing hcheckout.ResolveSaleProviderConfig (test/live + KYB rules
 //     unchanged). Each organizer has their OWN Stripe account: the adapter is
 //     built per request from that row's secrets.api_key, never from a
 //     process-wide key.
@@ -448,7 +448,22 @@ type hostedPaymentConfig struct {
 // lets the checkout handler run it as a pre-flight inside an open
 // transaction. Both CheckPaymentConfigured and StartHostedCheckout go through
 // it, so the pre-flight can never drift from the real thing.
+//
+// It serves NEW payments (hcheckout.ResolveSaleProviderConfig). Reading or
+// closing a page that already exists uses resolveExistingConfig.
 func (s *StripePaymentStarter) resolveConfig(ctx context.Context, orgID, channelID uuid.UUID) (hostedPaymentConfig, error) {
+	return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveSaleProviderConfig)
+}
+
+// resolveExistingConfig is resolveConfig for a payment page that is already
+// open: it may still belong to a test configuration.
+func (s *StripePaymentStarter) resolveExistingConfig(ctx context.Context, orgID, channelID uuid.UUID) (hostedPaymentConfig, error) {
+	return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveProviderConfig)
+}
+
+type providerConfigResolver func(context.Context, *gen.Queries, uuid.UUID, string) (gen.PaymentProviderConfigRow, *hcheckout.ProviderConfigError)
+
+func (s *StripePaymentStarter) resolveConfigWith(ctx context.Context, orgID, channelID uuid.UUID, resolve providerConfigResolver) (hostedPaymentConfig, error) {
 	if s == nil || s.orgQueries == nil || s.channelQueries == nil {
 		return hostedPaymentConfig{}, &PaymentStartError{
 			Code:    ErrCodePaymentNotConfigured,
@@ -477,7 +492,7 @@ func (s *StripePaymentStarter) resolveConfig(ctx context.Context, orgID, channel
 	}
 	provider := entry.Descriptor.Name
 
-	cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, s.orgQueries, orgID, provider)
+	cfg, cfgErr := resolve(ctx, s.orgQueries, orgID, provider)
 	if cfgErr != nil {
 		return hostedPaymentConfig{}, &PaymentStartError{
 			Code:    ErrCodePaymentNotConfigured,

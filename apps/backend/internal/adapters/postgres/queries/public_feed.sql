@@ -72,7 +72,7 @@ WHERE ft.token    = $1
 -- reservation + checkout session (org_id, sales_channel_id).
 -- Returns pgx.ErrNoRows when:
 --   * the token is unknown or revoked (is_active = false)
---   * the session is not found or is soft-deleted
+--   * the session is not found, is soft-deleted or is still a draft
 --   * the session's event is not published to this feed token
 -- This implements the ADR-013 policy: the feed token is the credential for
 -- public (unauthenticated) checkout flows.
@@ -90,6 +90,7 @@ WHERE ft.token     = $1
   AND s.id          = $2
   AND e.status      = 'published'
   AND e.deleted_at  IS NULL
+  AND s.status     <> 'draft'
   AND s.deleted_at  IS NULL;
 
 -- name: GetFeedTokenBuyerFlags :one

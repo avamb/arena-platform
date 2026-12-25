@@ -42,6 +42,7 @@ const (
 
 	kybVerified                    = "verified"
 	providerConfigStatusConfigured = "configured"
+	providerConfigModeLive         = "live"
 )
 
 // ProviderConfigError is the typed outcome of a failed resolution.
@@ -61,7 +62,8 @@ func (e *ProviderConfigError) Error() string { return e.Code + ": " + e.Message 
 
 // SelectProviderConfig is the pure decision: given an org's config rows,
 // the channel's provider and the org's kyb_status, pick the usable config
-// or explain why none is. Preference when both modes are usable: live.
+// or explain why none is. Preference when both modes are usable: live. It
+// serves payments that already exist; see SelectSaleProviderConfig.
 func SelectProviderConfig(rows []gen.PaymentProviderConfigRow, provider, kybStatus string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	var candidates []gen.PaymentProviderConfigRow
@@ -123,10 +125,46 @@ func SelectProviderConfig(rows []gen.PaymentProviderConfigRow, provider, kybStat
 	}
 }
 
-// ResolveProviderConfig loads the org's configs + kyb_status and applies
-// SelectProviderConfig. A nil queries handle yields a not-configured
-// error — the caller must never fall through to a default.
+// SelectSaleProviderConfig is the decision for a NEW sale. A provider the
+// organization has any not deleted live config of, whatever its state, is
+// sold through live configs only: a switched-off, incomplete or not yet
+// verified live config refuses the sale, a test config never replaces it. An
+// organization with only test configs keeps selling through them.
+func SelectSaleProviderConfig(rows []gen.PaymentProviderConfigRow, provider, kybStatus string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
+	name := strings.TrimSpace(provider)
+	var live []gen.PaymentProviderConfigRow
+	for _, r := range rows {
+		if r.DeletedAt == nil && r.Mode == providerConfigModeLive && strings.EqualFold(r.Provider, name) {
+			live = append(live, r)
+		}
+	}
+	if len(live) > 0 {
+		rows = live
+	}
+	return SelectProviderConfig(rows, provider, kybStatus)
+}
+
+// ResolveSaleProviderConfig is the configuration a NEW payment is taken
+// with: a payment page or an embedded form, the pre-flights before a hold, a
+// staff-created intent, a subscription capture or charge. Everything about a
+// payment that already exists (refund, read-back, page expiry, webhook
+// secret, a staff completion with a succeeded payment) uses
+// ResolveProviderConfig.
+func ResolveSaleProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
+	return resolveProviderConfig(ctx, q, orgID, provider, SelectSaleProviderConfig)
+}
+
+// ResolveProviderConfig is the configuration an EXISTING payment is served
+// with: the org's configs + kyb_status through SelectProviderConfig. A new
+// sale uses ResolveSaleProviderConfig. A nil queries handle yields a
+// not-configured error — the caller must never fall through to a default.
 func ResolveProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
+	return resolveProviderConfig(ctx, q, orgID, provider, SelectProviderConfig)
+}
+
+type providerConfigSelector func([]gen.PaymentProviderConfigRow, string, string) (gen.PaymentProviderConfigRow, *ProviderConfigError)
+
+func resolveProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string, choose providerConfigSelector) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
 	if q == nil {
 		return gen.PaymentProviderConfigRow{}, &ProviderConfigError{
 			Code:      ErrCodeProviderNotConfigured,
@@ -155,7 +193,7 @@ func ResolveProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID,
 			Transient: true,
 		}
 	}
-	return SelectProviderConfig(rows, provider, kyb)
+	return choose(rows, provider, kyb)
 }
 
 // defaultWebhookSecretKey is the secrets key read for a provider whose

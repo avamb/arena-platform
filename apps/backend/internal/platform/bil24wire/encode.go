@@ -291,6 +291,19 @@ func ticketCharge(o orderexport.Order, charge int64, i int) int64 {
 	if charge == 0 || n == 0 {
 		return 0
 	}
+	// A code limited to some categories: the order's items already say what
+	// each ticket was charged.
+	var own int64
+	for _, t := range o.Tickets {
+		if t.ServiceCharge == nil {
+			own = -1
+			break
+		}
+		own += *t.ServiceCharge
+	}
+	if own == charge {
+		return *o.Tickets[i].ServiceCharge
+	}
 	// Prorating by price needs a positive price base; fall back to an even
 	// split (remainder on the last ticket) when every price is 0.
 	var base int64

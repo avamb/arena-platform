@@ -74,6 +74,9 @@ type ChargeModules interface {
 	// CurrentTokenModule is the configuration the organization takes card
 	// payments on now. An error wrapping ErrNoTokenModule: there is none.
 	CurrentTokenModule(ctx context.Context, orgID uuid.UUID) (TokenModule, error)
+	// IssuedLinkModule is the configuration an already created payment link
+	// is closed through. An error wrapping ErrNoTokenModule: there is none.
+	IssuedLinkModule(ctx context.Context, orgID uuid.UUID) (TokenModule, error)
 }
 
 // ChargeEventApplier applies a payment event arena learned itself (the

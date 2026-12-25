@@ -23,7 +23,7 @@ const (
 	SalesStateUpcoming = "upcoming" // future sessions exist, none is selling yet (or any more)
 	SalesStateSoldOut  = "sold_out" // future sessions exist and no free place is left in any of them
 	SalesStateArchived = "archived" // every session has ended, or the event is cancelled/archived
-	SalesStateDraft    = "draft"    // future sessions exist but the event is not published: nobody can buy
+	SalesStateDraft    = "draft"    // future sessions exist but the event, or every one of them, is a draft: nobody can buy
 	// SalesStateExternal: every future session is sold by a partner box
 	// office (sessions.sales_mode = 'external', migration 0221) — the
 	// session list's salesstate.External, for the whole event.
@@ -49,13 +49,15 @@ func salesStateFor(eventStatus string, f gen.EventSalesFacts, ok bool) string {
 	if !ok || f.FutureSessions == 0 {
 		return SalesStateArchived
 	}
-	if eventStatus == "draft" {
+	// A published event whose future dates are all still drafts sells
+	// nothing either.
+	if eventStatus == "draft" || f.FutureDraftSessions >= f.FutureSessions {
 		return SalesStateDraft
 	}
 	// Only partner box offices sell it: it is neither sold out nor upcoming
 	// here (it owns no seats). A mixed event falls through: its external
 	// sessions own no seats, so the rule below speaks of its platform ones.
-	if f.FutureExternalSessions >= f.FutureSessions {
+	if f.FutureExternalSessions >= f.FutureSessions-f.FutureDraftSessions {
 		return SalesStateExternal
 	}
 	switch {

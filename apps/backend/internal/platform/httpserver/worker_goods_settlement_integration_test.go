@@ -8,6 +8,7 @@ package httpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
@@ -336,20 +338,50 @@ func TestSharedCartLateTicketsPaymentAfterRecoverIsRefundedOnce(t *testing.T) {
 	}
 }
 
-// An operator decides a tickets-only payment parked after /recover (the
-// provider reports another amount). It is an ordinary ticket payment: the goods
-// closed before it are neither held again nor in the way of the decision.
+// An operator decides a tickets-only payment parked after /recover. It is an
+// ordinary ticket payment: "succeeded" is never answered without the tickets, and
+// the goods closed before it are neither held again nor in the way.
 func TestSharedCartOperatorDecidesTicketsPaymentAfterRecover(t *testing.T) {
-	for _, outcome := range []string{"succeeded", "failed"} {
-		t.Run(outcome, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome string
+		short         int64 // what the provider charged less
+		code          int
+		answer        string
+		want          func(*goodsFootprint)
+	}{
+		{"another amount is not sold", "succeeded", 100, http.StatusConflict, "payment_intent.refund_only", func(*goodsFootprint) {}},
+		{"another amount is closed", "failed", 100, http.StatusOK, "", func(f *goodsFootprint) {
+			f.Intent, f.Checkout, f.Tickets = "failed", "abandoned", "cancelled"
+		}},
+		{"the whole amount is sold", "succeeded", 0, http.StatusOK, "", func(f *goodsFootprint) {
+			f.Intent, f.Checkout, f.Tickets, f.IssueJobs = "succeeded", "completed", "paid", 1
+		}},
+		{"the whole amount is closed", "failed", 0, http.StatusOK, "", func(f *goodsFootprint) {
+			f.Intent, f.Checkout, f.Tickets = "failed", "abandoned", "cancelled"
+		}},
+		{"the whole amount is returned", "refund", 0, http.StatusOK, "", func(f *goodsFootprint) {
+			f.Intent, f.Checkout, f.Tickets, f.Refunds = "succeeded", "abandoned", "cancelled", 1
+		}},
+		{"sold, then returned before the tickets are issued", "succeeded", 0, http.StatusOK, "", func(f *goodsFootprint) {
+			f.Intent, f.Checkout, f.Tickets, f.IssueJobs = "succeeded", "completed", "paid", 1
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			pool := integrationPool(t)
 			c := newGoodsCart(t, pool, false)
 			csID, tickets := c.recoverTicketsOnly(t, pool, false)
-			c.arrive(t, pool, csID, tickets-100)
+			if tc.short == 0 {
+				// Reported failed first, then paid: parked as well.
+				shopCartExec(t, pool, `UPDATE payment_intents SET state = 'failed' WHERE checkout_session_id = $1`, csID)
+			}
+			c.arrive(t, pool, csID, tickets-tc.short)
 			c.postPaid(t, pool, csID)
 			want := goodsFootprint{
 				Intent: "manual_review", Checkout: "pricing_confirmed", Tickets: "pending_payment", Goods: "expired",
 				Stock: 4, Available: 4, Moves: "release:2 reserve:-2",
+			}
+			if tc.short == 0 {
+				want.Checkout, want.Tickets = "manual_review", "manual_review"
 			}
 			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
 				t.Errorf("parked\n got %+v\nwant %+v", got, want)
@@ -364,17 +396,72 @@ func TestSharedCartOperatorDecidesTicketsPaymentAfterRecover(t *testing.T) {
 				WithRowOrgAccess(func(_ http.ResponseWriter, _ *http.Request, id uuid.UUID, write bool, _, _ string) bool {
 					return id == c.f.orgID && write
 				})
+			h.WithRefundEngine(c.srv.refundEngine())
 			r := chi.NewRouter()
 			r.Post("/{id}", h.HandleTransitionPaymentIntent)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequestWithContext(auth.WithActor(t.Context(), auth.Actor{ID: uuid.NewString()}),
-				http.MethodPost, "/"+pis[0].ID.String(), strings.NewReader(`{"state":"`+outcome+`"}`)))
-			if w.Code != http.StatusOK {
-				t.Fatalf("decision = %d %s", w.Code, w.Body)
+			r.Post("/refunds", h.HandleCreateRefund)
+			r.Post("/refunds/{id}/approve", h.HandleApproveRefund)
+			post := func(path, body string) *httptest.ResponseRecorder {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequestWithContext(auth.WithActor(t.Context(), auth.Actor{ID: uuid.NewString()}),
+					http.MethodPost, path, strings.NewReader(body)))
+				return w
 			}
-			want.Intent = outcome
+			refund := func() *httptest.ResponseRecorder {
+				w := post("/refunds", fmt.Sprintf(`{"payment_intent_id":%q,"amount":%d,"currency":"ILS"}`, pis[0].ID, tickets))
+				var out struct {
+					Refund struct {
+						ID string `json:"id"`
+					} `json:"refund"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusCreated {
+					t.Fatalf("refund = %d %s", w.Code, w.Body)
+				}
+				return post("/refunds/"+out.Refund.ID+"/approve", "{}")
+			}
+			var w *httptest.ResponseRecorder
+			if tc.outcome == "refund" {
+				w, want.RefundSum = refund(), int(tickets)
+			} else {
+				w = post("/"+pis[0].ID.String(), `{"state":"`+tc.outcome+`"}`)
+			}
+			if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.answer) {
+				t.Fatalf("decision = %d %s; want %d %s", w.Code, w.Body, tc.code, tc.answer)
+			}
+			tc.want(&want)
 			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
 				t.Fatalf("decided\n got %+v\nwant %+v", got, want)
+			}
+			if !strings.HasPrefix(tc.name, "sold, then") {
+				return
+			}
+			// The issuance is given up and closes the hold: the conversion job
+			// has nothing to do, for this hold and for the one that ended.
+			if w := refund(); w.Code != http.StatusOK {
+				t.Fatalf("refund of the sold payment = %d %s", w.Code, w.Body)
+			}
+			if err := issueJobHandler(c.srv)(t.Context(), []byte(fmt.Sprintf(`{"checkout_session_id":%q}`, csID))); err != nil {
+				t.Fatalf("issue job: %v", err)
+			}
+			rows, err := pool.Query(t.Context(), `SELECT id FROM reservations WHERE session_id = $1`, c.f.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holds, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+			if err != nil || len(holds) != 2 {
+				t.Fatalf("holds = %d, err %v", len(holds), err)
+			}
+			for _, id := range holds {
+				if err := c.srv.checkoutHandler().ConvertReservationTx(t.Context(), id); err != nil {
+					t.Fatalf("convert job: %v", err)
+				}
+			}
+			want.Tickets, want.Refunds, want.RefundSum = "refunded", 1, int(tickets)
+			if got := goodsFootprintOf(t, pool, csID, c.variant); got != want {
+				t.Fatalf("returned before the issuance\n got %+v\nwant %+v", got, want)
+			}
+			if held, sold := placesOf(t, t.Context(), pool, c.f.sessionID); held != 0 || sold != 0 {
+				t.Fatalf("held %d sold %d; want the places on sale", held, sold)
 			}
 		})
 	}

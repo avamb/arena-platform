@@ -29,6 +29,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,6 +43,7 @@ import (
 	inventorydomain "github.com/abhteam/arena_new/apps/backend/internal/domain/inventory"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 )
 
@@ -668,10 +670,12 @@ func (h *Handler) HandleActivateReservation(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	updated, err := h.reservationQueries.UpdateReservationState(ctx, id, "active")
+	// Guarded: a hold that ended since the read above gave its places back
+	// and is never revived.
+	updated, err := h.reservationQueries.UpdateReservationStateGuarded(ctx, id, current.State, "active")
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteJSON(w, http.StatusNotFound, httputil.ErrorEnvelope("reservation.not_found", "reservation not found", r))
+			writeReservationStateChanged(w, r, id)
 			return
 		}
 		h.logger.Error("reservation: activate failed", slog.String("error", err.Error()))
@@ -740,94 +744,30 @@ func (h *Handler) HandleCancelReservation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Begin transaction: UpdateReservationStateGuarded + ReleaseCapacity atomically.
-	// The guarded UPDATE ensures capacity is released exactly once even when a
-	// concurrent TTL-expire or second cancel races this request. (feature #365)
-	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, httputil.ErrorEnvelope(
-			"dependency.database_unavailable", "failed to begin transaction", r,
+	var cancelled gen.ReservationRow
+	err = retryOnSerializationFailure(ctx, holdMutationRetryAttempts, func() error {
+		var txErr error
+		cancelled, txErr = h.cancelReservationTx(ctx, id)
+		return txErr
+	})
+	var ended *NotReleasableError
+	switch {
+	case err == nil:
+	case errors.Is(err, errReservationInUse):
+		httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
+			"reservation.payment_in_progress",
+			"the reservation belongs to an order that is paid, open or being paid: cancel the order instead",
+			r,
+			map[string]any{"reservation_id": id.String()},
 		))
 		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	resQ := h.reservationQueries.WithTx(tx)
-	invQ := h.inventoryQueries.WithTx(tx)
-
-	// Guarded state transition: only wins when state still matches current.State.
-	// If the TTL worker or a second cancel raced and already transitioned the
-	// reservation, pgx.ErrNoRows is returned and we return 409 Conflict without
-	// releasing capacity, preventing a double-release. (feature #365)
-	cancelled, err := resQ.UpdateReservationStateGuarded(ctx, id, current.State, "cancelled")
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// State changed between our read and this UPDATE — another transaction
-			// already handled this reservation. Report conflict so the caller knows.
-			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
-				"reservation.state_changed",
-				"reservation state changed concurrently — it may already be cancelled or expired",
-				r,
-				map[string]any{"reservation_id": id.String()},
-			))
-			return
-		}
-		h.logger.Error("reservation: cancel state update failed", slog.String("error", err.Error()))
+	case errors.As(err, &ended), errors.Is(err, ErrHoldNotFound), errors.Is(err, ErrHoldExpiryContended):
+		writeReservationStateChanged(w, r, id)
+		return
+	default:
+		h.logger.Error("reservation: cancel failed", slog.String("reservation_id", id.String()), slog.String("error", err.Error()))
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
 			"reservation.cancel_failed", "failed to cancel reservation", r,
-		))
-		return
-	}
-
-	// Release held seats atomically with the state transition. GA
-	// reservations have no reservation_seats rows and this call is a
-	// cheap no-op; seated / hybrid reservations get their session_seats
-	// flipped back to 'available' with a bumped seat_status_version so
-	// the delta seat-status endpoints observe the release immediately
-	// (feature #309 §5.2 contract). Seat release is non-fatal: the
-	// guarded state transition above already won the row.
-	releasedSeats, err := releaseReservationSeatsTx(ctx, resQ, current.SessionID, current.ID)
-	if err != nil {
-		h.logger.Warn("reservation: release seats on cancel failed (non-fatal)",
-			slog.String("reservation_id", id.String()),
-			slog.String("error", err.Error()),
-		)
-		// Non-fatal: cancel still proceeds. The TTL worker will eventually
-		// clean up any leftover seat holds.
-	}
-
-	// Release held capacity back to available. Only reached after winning
-	// the guarded transition, so capacity is released exactly once.
-	// AB-51: reservations with linked seat/GA-unit rows were reserved
-	// session-level (nil tier); legacy row-less reservations mirror
-	// their original per-tier reserve.
-	if releasedSeats > 0 {
-		relQty := int32(releasedSeats) //nolint:gosec // bounded by seat count
-		if _, err := invQ.ReleaseCapacity(ctx, current.SessionID, nil, relQty); err != nil {
-			h.logger.Error("reservation: release capacity failed",
-				slog.String("reservation_id", id.String()),
-				slog.String("error", err.Error()),
-			)
-		}
-	} else if _, err := invQ.ReleaseCapacity(ctx, current.SessionID, current.TierID, current.Quantity); err != nil {
-		h.logger.Error("reservation: release capacity failed",
-			slog.String("reservation_id", id.String()),
-			slog.String("error", err.Error()),
-		)
-		// Non-fatal for the cancel operation itself — the reservation is
-		// already marked cancelled. Log and continue.
-	}
-
-	if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, resQ, id, shop.StatusCancelled); err != nil {
-		h.logger.Error("reservation: close linked shop orders failed", slog.Any("error", err))
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"reservation.cancel_failed", "failed to cancel reservation", r,
-		))
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-			"reservation.commit_failed", "failed to commit transaction", r,
 		))
 		return
 	}
@@ -836,4 +776,99 @@ func (h *Handler) HandleCancelReservation(w http.ResponseWriter, r *http.Request
 		"reservation": reservationFromRow(cancelled),
 		"cancelled":   true,
 	})
+}
+
+// errReservationInUse: an order or a payment still counts on the reservation.
+var errReservationInUse = errors.New("hcheckout: the reservation is in use by an order")
+
+// cancelReservationTx releases a hold nobody is buying: its checkouts are
+// locked first, then the reservation, as the payment webhook does. A payment
+// notice that comes second finds the hold cancelled, one that comes first
+// makes this refuse.
+func (h *Handler) cancelReservationTx(ctx context.Context, id uuid.UUID) (gen.ReservationRow, error) {
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return gen.ReservationRow{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := h.reservationQueries.WithTx(tx)
+	_, checkouts, err := LockHoldForExpiryTx(ctx, q, id)
+	if err != nil {
+		return gen.ReservationRow{}, err
+	}
+	ids := make([]uuid.UUID, 0, len(checkouts))
+	for _, c := range checkouts {
+		if c.State == "completed" {
+			return gen.ReservationRow{}, errReservationInUse
+		}
+		ids = append(ids, c.ID)
+	}
+	var openOrder bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM orders
+		WHERE (reservation_id = $1 OR checkout_session_id = ANY($2::uuid[]))
+		  AND status IN ('pending_payment', 'manual_review', 'paid', 'partially_refunded'))`, id, ids).Scan(&openOrder); err != nil {
+		return gen.ReservationRow{}, fmt.Errorf("look for an open order: %w", err)
+	}
+	if !openOrder {
+		pays, err := loadOtherPayments(ctx, tx, ids, uuid.Nil)
+		if err != nil {
+			return gen.ReservationRow{}, fmt.Errorf("look for an open payment: %w", err)
+		}
+		openOrder = pays.canPay || pays.inReview
+	}
+	if openOrder {
+		return gen.ReservationRow{}, errReservationInUse
+	}
+	cancelled, err := releaseHoldTx(ctx, q, id)
+	if err != nil {
+		return gen.ReservationRow{}, err
+	}
+	if err := shop.CloseLinkedShopOrdersOfHoldTx(ctx, q, id, shop.StatusCancelled); err != nil {
+		return gen.ReservationRow{}, fmt.Errorf("close linked shop orders: %w", err)
+	}
+	return cancelled, tx.Commit(ctx)
+}
+
+// otherPayments says what the payments of some checkouts, except one of them,
+// may still do.
+type otherPayments struct {
+	// canPay: one may still bring its money or keeps it: a page inside its
+	// life, a payment being confirmed, a succeeded one that was not returned
+	// (money a lost dispute took counts as returned).
+	canPay bool
+	// returning: one is being returned in full, the refund is not finished.
+	returning bool
+	// inReview: one waits for an operator.
+	inReview bool
+}
+
+func loadOtherPayments(ctx context.Context, db gen.DBTX, checkouts []uuid.UUID, except uuid.UUID) (o otherPayments, err error) {
+	err = db.QueryRow(ctx, `
+		SELECT COALESCE(bool_or(pi.state IN ('processing', 'authorized')
+		           -- No page lives longer than a day.
+		           OR (pi.state IN ('created', 'requires_action')
+		               AND COALESCE(pi.page_expires_at, pi.created_at + interval '24 hours') > now())
+		           OR (pi.state = 'succeeded' AND r.sent + l.lost < pi.amount)), false),
+		       COALESCE(bool_or(pi.state = 'succeeded' AND r.sent + l.lost >= pi.amount AND r.finished + l.lost < pi.amount), false),
+		       COALESCE(bool_or(pi.state = 'manual_review'), false)
+		  FROM payment_intents pi
+		 CROSS JOIN LATERAL (
+		       SELECT COALESCE(sum(amount) FILTER (WHERE state IN ('approved', 'provider_pending', 'succeeded')), 0) AS sent,
+		              COALESCE(sum(amount) FILTER (WHERE state = 'succeeded' AND (provider IS NULL OR settled_at IS NOT NULL)), 0) AS finished
+		         FROM refunds WHERE payment_intent_id = pi.id) r
+		 CROSS JOIN LATERAL (
+		       SELECT COALESCE(sum(d.amount_minor), 0) AS lost FROM payment_disputes d
+		        WHERE d.payment_intent_id = pi.id AND upper(btrim(d.currency)) = upper(btrim(pi.currency)) AND `+refunds.FinalLossSQL+`) l
+		 WHERE pi.checkout_session_id = ANY($1::uuid[]) AND pi.id <> $2 AND COALESCE(pi.failure_code, '') <> $3`,
+		checkouts, except, gen.PaymentIntentFailureSuperseded).Scan(&o.canPay, &o.returning, &o.inReview)
+	return o, err
+}
+
+func writeReservationStateChanged(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+	httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelopeWithDetails(
+		"reservation.state_changed",
+		"reservation state changed concurrently, read it again",
+		r,
+		map[string]any{"reservation_id": id.String()},
+	))
 }

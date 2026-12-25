@@ -132,7 +132,13 @@ func newTicket(row Row, orderID int64) Ticket {
 	}
 
 	price := row.SoldPrice
+	var itemDiscount, serviceCharge *int64
+	if row.PromoLimited && row.ItemDiscount != nil {
+		itemDiscount, serviceCharge = row.ItemDiscount, row.ItemCharge
+	}
 	return Ticket{
+		itemDiscount:    itemDiscount,
+		ServiceCharge:   serviceCharge,
 		ID:              row.SystemTicketID,
 		SeatID:          row.SeatSystemID,
 		OrderID:         orderID, // rewritten once the order id is final
@@ -200,6 +206,17 @@ func showTimeLocal(row Row) string {
 	return row.SessionStartAt.In(loc).Format("2006-01-02T15:04:05") // allow:timeformat: local wall clock without TZ, required by MACS and the Bil24 wire
 }
 
+// limitedDiscounts reports whether every ticket carries its own order line
+// discount (an order whose code is limited to some categories).
+func limitedDiscounts(tickets []Ticket) bool {
+	for _, t := range tickets {
+		if t.itemDiscount == nil {
+			return false
+		}
+	}
+	return len(tickets) > 0
+}
+
 // finalizeMoney fills the per-ticket money that can only be known once the
 // whole order is grouped, and back-fills the final order id onto tickets.
 func finalizeMoney(o *Order) {
@@ -220,8 +237,17 @@ func finalizeMoney(o *Order) {
 
 	// (b) Prorate the order discount over the tickets by price; the last
 	//     ticket absorbs the rounding remainder so the per-ticket
-	//     discounts sum to the order discount EXACTLY (AB-50i).
-	if o.Subtotal > 0 && o.Discount > 0 {
+	//     discounts sum to the order discount EXACTLY (AB-50i). A code
+	//     limited to some categories discounts only their tickets: those
+	//     carry the discount stored on their order line.
+	if limitedDiscounts(o.Tickets) {
+		for j := range o.Tickets {
+			t := &o.Tickets[j]
+			t.Discount = *t.itemDiscount
+			t.Charge = t.Price - t.Discount
+			t.TotalPrice = t.Charge
+		}
+	} else if o.Subtotal > 0 && o.Discount > 0 {
 		var allocated int64
 		for j := range o.Tickets {
 			var d int64

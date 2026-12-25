@@ -41,7 +41,7 @@ SELECT
         JOIN   venues v ON v.id = s.venue_id
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
         ORDER BY s.start_at ASC
         LIMIT 1
     ) AS first_session_timezone,
@@ -50,7 +50,7 @@ SELECT
         FROM   sessions s
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
         ORDER BY s.start_at ASC
         LIMIT 1
     ) AS first_session_doors_at,
@@ -59,7 +59,7 @@ SELECT
         FROM   sessions s
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
     ) AS session_count,
     ft.token
 FROM organizations o
@@ -159,7 +159,7 @@ FROM (
             JOIN   venues v ON v.id = s.venue_id
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
             ORDER BY s.start_at ASC
             LIMIT 1
         ) AS first_session_timezone,
@@ -168,7 +168,7 @@ FROM (
             FROM   sessions s
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
             ORDER BY s.start_at ASC
             LIMIT 1
         ) AS first_session_doors_at,
@@ -177,7 +177,7 @@ FROM (
             FROM   sessions s
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
         ) AS session_count
     FROM events e
     JOIN event_publications ep ON ep.event_id = e.id
@@ -216,7 +216,7 @@ SELECT
         JOIN   venues v ON v.id = s.venue_id
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
         ORDER BY s.start_at ASC
         LIMIT 1
     ) AS first_session_timezone,
@@ -225,7 +225,7 @@ SELECT
         FROM   sessions s
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
         ORDER BY s.start_at ASC
         LIMIT 1
     ) AS first_session_doors_at,
@@ -234,7 +234,7 @@ SELECT
         FROM   sessions s
         WHERE  s.event_id   = e.id
           AND  s.deleted_at IS NULL
-          AND  s.status    <> 'cancelled'
+          AND  s.status    NOT IN ('cancelled', 'draft')
     ) AS session_count,
     ft.token
 FROM org_promoters p
@@ -296,7 +296,7 @@ FROM (
             JOIN   venues v ON v.id = s.venue_id
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
             ORDER BY s.start_at ASC
             LIMIT 1
         ) AS first_session_timezone,
@@ -305,7 +305,7 @@ FROM (
             FROM   sessions s
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
             ORDER BY s.start_at ASC
             LIMIT 1
         ) AS first_session_doors_at,
@@ -314,7 +314,7 @@ FROM (
             FROM   sessions s
             WHERE  s.event_id   = e.id
               AND  s.deleted_at IS NULL
-              AND  s.status    <> 'cancelled'
+              AND  s.status    NOT IN ('cancelled', 'draft')
         ) AS session_count
     FROM events e
     JOIN event_promoters epr ON epr.event_id = e.id AND epr.promoter_id = $2

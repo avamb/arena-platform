@@ -18,8 +18,8 @@ import (
 
 // RefundModuleSource builds payment modules for the refund engine from the
 // module registry and each organization's payment_provider_configs row —
-// the same resolution hosted checkout uses (ResolveProviderConfig), so a
-// refund goes through the configuration the organization sells with.
+// the choice for payments that already exist (ResolveProviderConfig), which
+// may still be a test configuration a new sale would refuse.
 type RefundModuleSource struct {
 	queries *gen.Queries
 	opts    payments.Options
