@@ -221,7 +221,7 @@ func (f *reviewFixture) acceptRefunds() *int {
 func TestTicketPaymentReview_AmountMismatchOnlyRefunds(t *testing.T) {
 	f, ctx := newReviewFixture(t, "revamt", 0), t.Context()
 	calls := f.acceptRefunds()
-	p := f.parked(t, ctx, -100)
+	p := f.parked(t, ctx, 100)
 	code, out := f.decide(p.intent, "succeeded")
 	f.mustRefuse(t, "succeeded with another amount", code, out, "payment_intent.refund_only")
 	if held, _ := placesOf(t, ctx, f.pool, f.sessionID); held != 2 {

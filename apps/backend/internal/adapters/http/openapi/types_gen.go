@@ -9309,9 +9309,10 @@ type EventItem struct {
 	// place is left in any live category of any of them), `upcoming`
 	// (future sessions exist but none is selling: the sale has not
 	// opened yet, only a closed category has places, or sales ended
-	// before the start), `draft` (future sessions exist but the event
-	// is not published, so nobody can buy, whatever its sessions
-	// say), `external` (every future session is sold by a partner box
+	// before the start), `draft` (future sessions exist but nobody can
+	// buy: the event is not published, whatever its sessions say, or
+	// it is published and every future session is still a draft),
+	// `external` (every future session is sold by a partner box
 	// office, `sales_mode` `external`, migration 0221; such sessions
 	// own no places here, so an event with platform sessions as well
 	// follows the rules above over those) and `archived` (every

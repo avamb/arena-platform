@@ -11141,9 +11141,10 @@ components:
             place is left in any live category of any of them), `upcoming`
             (future sessions exist but none is selling: the sale has not
             opened yet, only a closed category has places, or sales ended
-            before the start), `draft` (future sessions exist but the event
-            is not published, so nobody can buy, whatever its sessions
-            say), `external` (every future session is sold by a partner box
+            before the start), `draft` (future sessions exist but nobody can
+            buy: the event is not published, whatever its sessions say, or
+            it is published and every future session is still a draft),
+            `external` (every future session is sold by a partner box
             office, `sales_mode` `external`, migration 0221; such sessions
             own no places here, so an event with platform sessions as well
             follows the rules above over those) and `archived` (every
@@ -62821,8 +62822,11 @@ paths:
             `refund.ticket_scanned`; for a payment under review
             `payment_intent.full_refund_only`,
             `payment_intent.already_refunded` (the provider has returned the
-            money) or `payment_intent.second_payment` (another payment paid
-            the checkout: return this one at the provider).
+            money) or `payment_intent.refund_at_provider` (the provider
+            charged less than the payment is for, or another currency:
+            return the money at the provider, then set the payment to
+            `failed`). The second payment of a paid checkout is refunded
+            like any other and its refund leaves the tickets alone.
           content:
             application/json:
               schema:
@@ -63016,7 +63020,9 @@ paths:
             was already scanned at the gate (`refund.ticket_scanned`, see
             `error.details.owners_notice`), or the payment under review
             cannot be returned this way (`payment_intent.already_refunded`,
-            `payment_intent.second_payment`,
+            `payment_intent.refund_at_provider`,
+            `payment_intent.second_payment` (it is not known which payment
+            bought the tickets),
             `payment_intent.full_refund_only`,
             `payment_intent.another_payment`, `payment_intent.busy`).
           content:

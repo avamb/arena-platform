@@ -245,7 +245,8 @@ func (h *Handler) checkPaysOrderTx(ctx context.Context, tx pgx.Tx, t ticketRevie
 	}
 	// Another payment under review does not keep this one from selling: it is
 	// then the second payment of a completed checkout. A refund that is still
-	// being sent does: once finished it cancels the tickets of the checkout.
+	// being sent does: it was made while no payment had bought the checkout,
+	// and its last steps may close the order next to this decision.
 	others, err := loadOtherPayments(ctx, tx, []uuid.UUID{t.cs.ID}, t.pi.ID)
 	if err != nil {
 		return err
@@ -308,6 +309,11 @@ func (h *Handler) issueReviewedTicketsTx(ctx context.Context, tx pgx.Tx, t ticke
 func (h *Handler) reholdReviewedTx(ctx context.Context, tx pgx.Tx, t ticketReview, pi gen.PaymentIntentRow, ord gen.OrderRow) error {
 	if ord.Status != ordering.StatusPendingPayment && ord.Status != ordering.StatusExpired {
 		return reviewConflict("order_closed", "the order is closed, the payment can only be returned")
+	}
+	// The lock comes first and the check second, so that a cancellation which
+	// is being written is waited for and seen.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, ord.SessionID); err != nil {
+		return fmt.Errorf("lock session: %w", err)
 	}
 	var open bool
 	if err := tx.QueryRow(ctx, `SELECT s.status <> 'cancelled' AND s.deleted_at IS NULL AND e.deleted_at IS NULL
@@ -399,14 +405,17 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 // refundReview says whether a refund of pi is the way out of a review, and
 // refuses one that would leave the review half closed. The caller holds the
 // payment's locks. inReview=false: an ordinary refund.
+//
+// The second payment of a paid checkout is returned like any other: only the
+// payment that bought the tickets decides about them (refunds.PaidByAnother).
 func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, amount int64) (inReview bool, err error) {
 	if pi.CheckoutSessionID == nil || (pi.State != "manual_review" && pi.State != "succeeded") {
 		return false, nil
 	}
-	var goods, parked, completed bool
-	if err := tx.QueryRow(ctx, `SELECT cs.state = 'manual_review', cs.state = 'completed',
+	var goods, parked bool
+	if err := tx.QueryRow(ctx, `SELECT cs.state = 'manual_review',
 		EXISTS (SELECT 1 FROM shop_orders so WHERE so.checkout_session_id = cs.id AND so.origin = 'ticket_cart')
-		FROM checkout_sessions cs WHERE cs.id = $1`, *pi.CheckoutSessionID).Scan(&parked, &completed, &goods); err != nil {
+		FROM checkout_sessions cs WHERE cs.id = $1`, *pi.CheckoutSessionID).Scan(&parked, &goods); err != nil {
 		return false, fmt.Errorf("load checkout of the refund: %w", err)
 	}
 	if goods || pi.ShopAmount > 0 {
@@ -420,11 +429,10 @@ func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentInt
 	switch code := derefStr(pi.FailureCode); {
 	case code == failureCodeRefundedBeforePayment || code == "allpay_refunded_before_confirmed":
 		return false, reviewConflict("already_refunded", "the provider has returned this money, set the payment to failed")
-	case code == failureCodeDoublePayment || completed:
-		// The refund engine takes a full refund of any payment of a checkout
-		// for a refund of its tickets, which another payment bought.
-		return false, reviewConflict("second_payment",
-			"another payment paid this checkout: return this one in the provider's dashboard, then set the payment to failed")
+	case code == failureCodeAmountMismatch && !paidAtLeast(pi):
+		// The provider refuses to return more than it charged.
+		return false, reviewConflict("refund_at_provider",
+			"the provider charged less than this payment is for, or another currency: return the money in the provider's dashboard, then set the payment to failed")
 	case amount != pi.Amount:
 		return false, reviewConflict("full_refund_only", "a payment under review is returned in full")
 	}
@@ -433,16 +441,23 @@ func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentInt
 
 // closeReviewForRefundTx closes the review of a payment whose full refund is
 // being approved: the payment becomes succeeded (the money was taken, the
-// refund engine returns it), the checkout and the order are closed. It
-// returns the payment as it is now.
+// refund engine returns it), the checkout and the order are closed. For the
+// second payment of a paid checkout nothing else changes. It returns the
+// payment as it is now.
 func (h *Handler) closeReviewForRefundTx(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow) (gen.PaymentIntentRow, error) {
 	q := gen.New(tx)
 	t, err := h.lockTicketReviewTx(ctx, tx, q, pi)
 	if err != nil {
 		return pi, err
 	}
-	if t.cs.State == "completed" {
-		return pi, reviewConflict("second_payment", "another payment paid this checkout")
+	if t.second() {
+		// An old checkout may not say who paid it: the refund would then take
+		// the tickets along.
+		if other, err := refunds.PaidByAnotherPaymentTx(ctx, tx, pi.ID); err != nil {
+			return pi, fmt.Errorf("look for the payment of the tickets: %w", err)
+		} else if !other {
+			return pi, reviewConflict("second_payment", "arena does not know which payment bought the tickets of this checkout, ask the developers")
+		}
 	}
 	actor, _ := auth.ActorFromContext(ctx)
 	operatorID, _ := uuid.Parse(actor.ID)
