@@ -26,6 +26,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   "import.category_chain_cycle": "wizard.err.category_chain_cycle",
   "import.invalid_price_schedule": "wizard.err.invalid_price_schedule",
   "import.capacity_required": "wizard.err.capacity_required",
+  "import.duplicate_category": "wizard.err.duplicate_category",
   // A date sold by a partner box office (spec 63, L-3).
   "import.invalid_external_sale": "wizard.err.invalid_external_sale",
   "session.sold_externally": "wizard.err.sold_externally",
@@ -37,6 +38,8 @@ const WARNING_KEYS: Record<string, MessageKey> = {
   "import.venue_timezone_kept": "wizard.warn.venue_timezone_kept",
   "import.country_unresolved": "wizard.warn.country_unresolved",
   "import.city_unresolved": "wizard.warn.city_unresolved",
+  "import.session_left_draft": "wizard.warn.session_left_draft",
+  "import.category_repeated": "wizard.warn.category_repeated",
 };
 
 /** The catalog key for an error code, or null when the server's message is all there is. */

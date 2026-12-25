@@ -355,8 +355,8 @@ const eventFailed = -1
 func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, draftID string) SaveOutcome {
 	if p := d.Saved.Pending; p != nil {
 		i := d.dateOfRef(p.Ref)
-		if res := w.settle(ctx, io, ws, d, true); res.Open || res.Refused != "" {
-			return SaveOutcome{FailedIdx: i, Unknown: res.Open, Reason: res.Refused}
+		if res := w.settle(ctx, io, ws, d, true); res.Open || res.Refused+res.Stopped != "" {
+			return SaveOutcome{FailedIdx: i, Unknown: res.Open, Reason: res.Refused + res.Stopped}
 		}
 	}
 	if len(d.Saved.Sessions) < len(d.Sessions) {
@@ -401,7 +401,7 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 				}
 			}
 		}
-		res, err := io.ImportEventBundle(ctx, ws.JWT, ws.OrgID, req)
+		res, err := send(ctx, io, ws, req)
 		if err != nil {
 			d.Saved.LastReason = w.saveReason(ws.Locale, err)
 			unknown := !refusedByServer(err)
@@ -446,6 +446,9 @@ func (w *Wizard) saveReason(loc string, err error) string {
 		// reason, never the English message of the API.
 		return w.texts.T(loc, descriptionRefusalKey(ae.Reason), nil)
 	}
+	if errors.As(err, &ae) && ae.Code == "import.duplicate_category" {
+		return w.texts.T(loc, "bot.wz.err_cat_same_name", nil)
+	}
 	if errors.As(err, &ae) && ae.Message != "" {
 		return Esc(ae.Message)
 	}
@@ -466,6 +469,8 @@ func (w *Wizard) warningText(loc, code string) string {
 		return w.texts.T(loc, "bot.wz.warn_category_sold_out", nil)
 	case "session_left_draft":
 		return w.texts.T(loc, "bot.wz.warn_session_left_draft", nil)
+	case "category_repeated":
+		return w.texts.T(loc, "bot.wz.warn_category_repeated", nil)
 	case "publish_skipped":
 		return w.texts.T(loc, "bot.wz.warn_publish_skipped", nil)
 	case "poster_skipped":

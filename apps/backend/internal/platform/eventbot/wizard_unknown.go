@@ -13,8 +13,9 @@ package eventbot
 // (settle): the site is asked for the session of the key, writing nothing
 // (LookUpImport). A session that is there is recorded, and a new event goes on
 // as an edit of it (followCreated). When there is none, the stored bundle is
-// sent once more as it was, unless the person is leaving the date or the
-// draft. A question that stays open is asked again by "Retry".
+// sent once more by the buttons that save and by no other, and only while the
+// event is on sale or not as the bundle says (checkPending). A question that
+// stays open is asked again by "Retry".
 //
 // A draft stored before the keys has the ones its save would have built from
 // the row id and the place of the date (OldRefs). They are looked up before
@@ -80,12 +81,34 @@ func (c *ArenaClient) LookUpImport(ctx context.Context, jwt string, orgID uuid.U
 	return found, nil
 }
 
+// eventGone reports the answer of a read of the event itself that says it does
+// not exist. Any other 404, one without the server's own code or one about a
+// part of the event, says nothing of the event.
+func eventGone(err error) bool {
+	return IsAPIError(err, http.StatusNotFound) && APIErrorCode(err) == "event.not_found"
+}
+
+// errNoIDs is an answer that calls the import a success and names nothing.
+var errNoIDs = errors.New("eventbot: the import did not say what it saved")
+
+// send posts a bundle. A success without the ids of the event and the date is
+// no answer: what it did is not known.
+func send(ctx context.Context, io SaveIO, ws WizSession, req bil24compat.ImportSessionRequest) (ImportResult, error) {
+	res, err := io.ImportEventBundle(ctx, ws.JWT, ws.OrgID, req)
+	if err == nil && (res.EventID == "" || res.SessionID == "") {
+		return ImportResult{}, errNoIDs
+	}
+	return res, err
+}
+
 // refusedByServer reports an answer that says nothing was saved. A key bound
-// to another session may be the bot's own earlier request still at work.
+// to another session may be the bot's own earlier request still at work, and a
+// 404 without a code is not the import's.
 func refusedByServer(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 &&
-		ae.Status != http.StatusRequestTimeout && ae.Code != "import.external_ref_conflict"
+		ae.Status != http.StatusRequestTimeout && ae.Code != "import.external_ref_conflict" &&
+		(ae.Status != http.StatusNotFound || ae.Code != "")
 }
 
 // refOf is the key date i is saved under.
@@ -151,6 +174,9 @@ type settled struct {
 	Found bool
 	// Refused: the stored bundle was sent again and refused, with this reason.
 	Refused string
+	// Stopped is why the stored bundle was not sent again: the event is not
+	// published, or taken off sale, as the person was told. The next save sends it.
+	Stopped string
 	Notes   []string
 	// Warned is what the server said about the bundle sent again.
 	Warned []string
@@ -196,11 +222,32 @@ func (w *Wizard) settle(ctx context.Context, io SaveIO, ws WizSession, d *Draft,
 				d.Sessions[i].Ref = "" // the key is spent with its session
 			}
 		case again:
+			stopped, err := w.checkPending(ctx, io, ws, d)
+			switch {
+			case eventGone(err):
+				// There is nothing to add the date to.
+				d.Saved.Pending = nil
+				if d.Mode == ModeEdit {
+					out.Refused = w.saveReason(ws.Locale, err)
+					d.Saved.LastReason = out.Refused
+					return out
+				}
+			case err != nil:
+				out.Open = true
+				return out
+			case stopped != "":
+				out.Stopped = stopped
+				d.Saved.LastReason = stopped
+				return out
+			}
+			if d.Saved.Pending == nil {
+				break
+			}
 			req := p.Bundle
 			if req.Action.BigPosterURL != "" {
 				req.Action.BigPosterURL = w.posterURL(ctx, io, ws, d) // the link is short-lived
 			}
-			res, err := io.ImportEventBundle(ctx, ws.JWT, ws.OrgID, req)
+			res, err := send(ctx, io, ws, req)
 			switch {
 			case err == nil:
 				// Time has passed since the save checked the event: a change
@@ -311,7 +358,7 @@ func (w *Wizard) sameEvent(ctx context.Context, io EditIO, ws WizSession, d *Dra
 		return false, err
 	}
 	ev, err := io.GetEvent(ctx, ws.JWT, eventID)
-	if IsAPIError(err, http.StatusNotFound) {
+	if eventGone(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -421,7 +468,7 @@ func (w *Wizard) posterURL(ctx context.Context, io SaveIO, ws WizSession, d *Dra
 
 // ─── the bot's side ───────────────────────────────────────────────────────────
 
-// leaves reports a press that takes the date or the draft away: nothing is
+// leavesDraft reports a press that takes the date or the draft away: nothing is
 // sent for it.
 func leavesDraft(data string) bool {
 	return data == "cancel" || data == "sc:drop" || data == "e:sessions" ||
@@ -446,14 +493,19 @@ func (b *Bot) settleDraft(ctx context.Context, chatID int64, msgID *int, from *m
 	if !d.unsettled() && (!saving || len(d.OldRefs) == 0) {
 		return true
 	}
-	res := b.wizard.settle(ctx, b.arena, ws, d, !leavesDraft(data))
+	// Only a press that saves sends anything; any other one looks.
+	res := b.wizard.settle(ctx, b.arena, ws, d, saving)
 	b.keepDraft(ctx, from.ID, ws, d)
 	switch {
 	case res.Open:
 		b.showUnknown(ctx, chatID, msgID, ws, d, res.When)
 		return false
-	case res.Refused != "":
-		b.showNotSaved(ctx, chatID, ws, d, res.When, res.Refused)
+	case res.Refused != "" || res.Stopped != "":
+		b.showNotSaved(ctx, chatID, ws, d, res.When, res.Refused+res.Stopped)
+		return false
+	case d.Saved.Pending != nil && !leavesDraft(data):
+		// Not there, and it may still arrive: the draft stays as it was sent.
+		b.showUnknown(ctx, chatID, msgID, ws, d, res.When)
 		return false
 	case b.allSaved(d):
 		b.wizardDone(ctx, chatID, from, ws, d, true)
@@ -518,7 +570,7 @@ func (b *Bot) showNotSaved(ctx context.Context, chatID int64, ws WizSession, d *
 	case d.createdPartly():
 		key = "bot.wz.save_failed_partly"
 	}
-	if when != "" {
+	if when != "" && d.Saved.Pending == nil {
 		kb.InlineKeyboard = append(kb.InlineKeyboard, []models.InlineKeyboardButton{{Text: b.texts.T(loc, "bot.wz.save_fix_btn", nil), CallbackData: "wz:resume"}})
 	}
 	b.send(ctx, chatID, b.texts.T(loc, key, map[string]any{"When": when, "Reason": reason}), kb)

@@ -121,7 +121,7 @@ func TestPublish_AStoredBundleIsNotChanged(t *testing.T) {
 		t.Fatalf("save = %+v", out)
 	}
 	want, _ := json.Marshal(r.d.Saved.Pending.Bundle)
-	site.failDay, site.event.Status = nil, "published"
+	site.failDay = nil
 	res := r.w.settle(context.Background(), warningSite{site, "import.session_left_draft"}, r.ws, r.d, true)
 	if !res.Found || len(res.Warned) != 1 || !strings.Contains(res.Warned[0], "остался черновиком") || !contains(r.d.Saved.Warnings, res.Warned[0]) {
 		t.Fatalf("settle = %+v, warnings %q", res, r.d.Saved.Warnings)
@@ -185,5 +185,119 @@ func TestHalfCreated_TheWebsCategoriesStay(t *testing.T) {
 	}
 	if out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key); !out.Done || len(site.posts) != 1 || site.posts[0].ActionEvent.Day != "16.12.2026" {
 		t.Fatalf("save = %+v, posts %+v", out, site.posts)
+	}
+}
+
+// The event is not on sale as the stored bundle says: nothing goes out until
+// the person has read it, and then the same key goes with the new status.
+func TestPublish_AStoredBundleWaitsForAnAnswer(t *testing.T) {
+	for _, c := range []struct {
+		opened, now openapi.EventItemStatus
+		says        string
+	}{{"published", "draft", "сняли с продажи"}, {"draft", "published", "опубликовали"}} {
+		r, site := addedTo(t, c.opened)
+		site.failDay = map[string]error{"18.12.2026": &APIError{Status: 502}}
+		if out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key); !out.Unknown {
+			t.Fatalf("save = %+v", out)
+		}
+		ref := r.d.Saved.Pending.Ref
+		site.failDay, site.event.Status = nil, c.now
+		out := r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
+		if out.Done || out.Unknown || len(site.posts) != 0 || r.d.Saved.Pending == nil || !strings.Contains(out.Reason, c.says) {
+			t.Fatalf("%s to %s: save = %+v, %d posts", c.opened, c.now, out, len(site.posts))
+		}
+		out = r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
+		if !out.Done || len(site.posts) != 1 || site.posts[0].ExternalRef != ref || site.posts[0].Publish != (c.now == "published") {
+			t.Errorf("%s to %s: save = %+v, posts %+v", c.opened, c.now, out, site.posts)
+		}
+	}
+}
+
+// The event of a stored bundle cannot be read, or is gone.
+func TestPublish_AStoredBundleWithoutItsEvent(t *testing.T) {
+	r, site := addedTo(t, "published")
+	site.failDay = map[string]error{"18.12.2026": &APIError{Status: 502}}
+	_ = r.w.Save(context.Background(), site, r.ws, r.d, r.d.Key)
+	site.failDay = nil
+	foreign := foreign404{createdSite: site, event: &APIError{Status: 404}}
+	if res := r.w.settle(context.Background(), foreign, r.ws, r.d, true); !res.Open || r.d.Saved.Pending == nil || len(site.posts) != 0 {
+		t.Fatalf("not read: settle = %+v", res)
+	}
+	foreign.event = &APIError{Status: 404, Code: "event.not_found"}
+	if res := r.w.settle(context.Background(), foreign, r.ws, r.d, true); res.Open || res.Refused == "" || r.d.Saved.Pending != nil || len(site.posts) != 0 {
+		t.Fatalf("gone: settle = %+v", res)
+	}
+}
+
+// foreign404 answers reads of the event, or of its dates, with an error.
+type foreign404 struct {
+	*createdSite
+	event, sessions error
+}
+
+func (s foreign404) GetEvent(ctx context.Context, jwt string, id uuid.UUID) (openapi.EventItem, error) {
+	if s.event != nil {
+		return openapi.EventItem{}, s.event
+	}
+	return s.createdSite.GetEvent(ctx, jwt, id)
+}
+
+func (s foreign404) ListSessions(ctx context.Context, jwt string, org, id uuid.UUID) ([]openapi.SessionItem, error) {
+	if s.sessions != nil {
+		return nil, s.sessions
+	}
+	return s.createdSite.ListSessions(ctx, jwt, org, id)
+}
+
+// Only the event's own "not found" means that it was deleted.
+func TestFollowCreated_AnyOther404LeavesTheDraft(t *testing.T) {
+	for name, s := range map[string]foreign404{
+		"no code":      {event: &APIError{Status: 404}},
+		"another code": {event: &APIError{Status: 404, Code: "route.not_found"}},
+		"the dates":    {sessions: &APIError{Status: 404, Code: "event.not_found"}},
+	} {
+		r, site := halfCreated(t)
+		s.createdSite = site
+		d := oldDraft(r, site, true)
+		d.adoptRow(r.ws.OrgID, "row")
+		key, saved := d.Key, d.Saved.EventID
+		if res := r.w.settle(context.Background(), s, r.ws, d, true); !res.Open || d.Key != key || d.Saved.EventID != saved {
+			t.Errorf("%s: settle = %+v, saved %+v", name, res, d.Saved)
+		}
+		// The event of an old key is not known either.
+		d = oldDraft(r, site, false)
+		site.refs[rowRef(r, "1")] = site.sessions[0].Id.String()
+		d.adoptRow(r.ws.OrgID, "row")
+		refs := len(d.OldRefs)
+		if res := r.w.settle(context.Background(), s, r.ws, d, true); !res.Open || (s.event != nil && len(d.OldRefs) != refs) {
+			t.Errorf("%s: an old key: settle = %+v, keys %d", name, res, len(d.OldRefs))
+		}
+	}
+}
+
+type silentSite struct {
+	*createdSite
+	left *int
+}
+
+func (s silentSite) ImportEventBundle(ctx context.Context, jwt string, org uuid.UUID, req bil24compat.ImportSessionRequest) (ImportResult, error) {
+	if *s.left > 0 {
+		*s.left--
+		return ImportResult{}, nil // a success that names nothing, and nothing was saved
+	}
+	return s.createdSite.ImportEventBundle(ctx, jwt, org, req)
+}
+
+func TestLostAnswer_ASuccessWithoutIDsIsNoAnswer(t *testing.T) {
+	r, site := newEvent(t)
+	left := 2
+	io := silentSite{site, &left}
+	for i := 0; i < 2; i++ { // the save, then the repeat of its bundle
+		if out := r.w.Save(context.Background(), io, r.ws, r.d, r.d.Key); !out.Unknown || r.d.Saved.Pending == nil || r.d.savedDone(0) {
+			t.Fatalf("save %d = %+v, %+v", i+1, out, r.d.Saved)
+		}
+	}
+	if out := r.w.Save(context.Background(), io, r.ws, r.d, r.d.Key); !out.Done || len(site.sessions) != 2 {
+		t.Fatalf("save = %+v, %d dates", out, len(site.sessions))
 	}
 }

@@ -480,13 +480,13 @@ other = "Una parte de «{{.Name}}» puede estar ya en la web, pero ahora no pued
 other = "Este evento se ha eliminado en la web. El borrador vuelve a ser un evento nuevo."
 
 ["bot.wz.preview_on_sale"]
-other = "El evento está publicado, así que los compradores verán las fechas nuevas en cuanto guarde: {{.List}}."
+other = "El evento está publicado, así que los compradores verán las fechas nuevas en cuanto guardes: {{.List}}."
 
 ["bot.wz.published_meanwhile"]
-other = "Mientras tanto alguien publicó el evento. Los compradores verán esta fecha en cuanto la guarde. Si es lo que quiere, pulse «Reintentar»."
+other = "Mientras tanto alguien publicó el evento. Los compradores verán esta fecha en cuanto la guardes. Si es lo que quieres, pulsa «Reintentar»."
 
-["bot.wz.warn_session_left_draft"]
-other = "La fecha sigue siendo un borrador: el evento está publicado, pero los compradores no ven esta fecha. Revísela en la lista de fechas."
+["bot.wz.unpublished_meanwhile"]
+other = "Mientras tanto alguien retiró el evento de la venta, así que no he enviado nada. Si pulsas «Reintentar», guardaré la fecha y el evento seguirá sin venderse."
 
 ["bot.wz.created_all_cancelled"]
 other = "El evento «{{.Name}}» está creado, pero todas sus fechas están canceladas en la web. Añade una fecha nueva o abre el evento."
@@ -724,6 +724,15 @@ other = "Por ejemplo “Anticipada” → “Normal” → “Última hora”. S
 
 ["bot.wz.ask_t_cat_name"]
 other = "¿Nombre de la categoría {{.N}}? Por ejemplo “VIP” o “Anticipada”."
+
+["bot.wz.err_cat_same_name"]
+other = "Hay dos categorías con el mismo nombre. Pon a cada una su propio nombre."
+
+["bot.wz.warn_session_left_draft"]
+other = "El evento está publicado, pero esta fecha sigue en borrador y no se vende."
+
+["bot.wz.warn_category_repeated"]
+other = "Una categoría se ha enviado dos veces. Se han guardado su último nombre, precio y plazas."
 
 ["bot.wz.err_cat_dup"]
 other = "La categoría “{{.Name}}” está repetida."

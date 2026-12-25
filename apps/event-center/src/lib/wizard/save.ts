@@ -5,8 +5,14 @@
  * `dry_run`) per date, in order — exactly what the Telegram bot does.
  *
  * What the server guarantees, and this file relies on (himports/import_arena.go):
- *  - `publish: false` (always sent by `buildBundle`) makes a DRAFT event and
- *    DRAFT sessions: nothing is on sale, nothing is published into a channel;
+ *  - `publish: false` makes a DRAFT event and DRAFT sessions: nothing is on
+ *    sale, nothing is published into a channel;
+ *  - an event may be published between two attempts of one save. A date added to
+ *    a published event WITHOUT `publish` goes on sale with it, and one added
+ *    with `false` stays a draft there. So the save reads the event's status
+ *    before it adds a date (`SaveDeps.eventStatus`), and when that is not what
+ *    the person was shown it sends nothing (`statusChanged`);
+ *  - what became of the dates is read after the save (`SaveDeps.sessionStatuses`);
  *  - `externalRef` is the idempotency key. A repeat call with the same key
  *    EDITS the session it created (200, `created: false`) and never makes a
  *    second one, so a retry after an unknown result is safe as long as it
@@ -21,7 +27,8 @@
 import { ApiError } from "@/lib/api/http";
 import type { CreateVenueRequest, ImportBil24SessionResponse } from "@/lib/api/types";
 import { buildBundle, type EventBundle } from "@/lib/wizard/bundle";
-import { parseCapacity, reduceDraft, type VenueChoice, type WizardDraft } from "@/lib/wizard/draft";
+import type { CheckWarning } from "@/lib/wizard/validation";
+import { nothingWritten, parseCapacity, reduceDraft, type VenueChoice, type WizardDraft } from "@/lib/wizard/draft";
 
 /** Where a failed save stopped: the venue, or the date with this index. */
 export interface SaveProgress {
@@ -34,12 +41,27 @@ export interface SaveProgress {
   eventId: string;
 }
 
+/** What became of one date of a save. */
+export interface SavedDate {
+  sessionId: string;
+  /**
+   * How the date stands in a PUBLISHED event, read after the save. Null when the event is not published, or when the
+   * read did not work: nothing is said then.
+   */
+  state: "onSale" | "leftDraft" | null;
+  /** What the server said about the date it wrote. */
+  warnings: CheckWarning[];
+}
+
 export type SaveOutcome =
-  | { kind: "saved"; eventId: string; sessionId: string; sessionIds: string[]; created: boolean }
+  /** `dates` has one entry per date of the draft, in its order. */
+  | { kind: "saved"; eventId: string; sessionId: string; sessionIds: string[]; created: boolean; dates: SavedDate[] }
   /** The server looked at the request and said no (400, 409, 422): fix and send again. */
   | { kind: "rejected"; status: number; code: string; message: string; requestId?: string; progress?: SaveProgress }
   /** 401/403: the person may not write here. */
   | { kind: "denied"; status: number; code: string; progress?: SaveProgress }
+  /** The event's status is not the one the person was shown: the dates that are left were not sent. */
+  | { kind: "statusChanged"; status: string; progress?: SaveProgress }
   /** No answer, a 5xx or an unreadable answer: the write MAY have happened. Retry with the same keys, never start a new draft. */
   | { kind: "unknown"; status: number; code: string; progress?: SaveProgress };
 
@@ -73,11 +95,19 @@ export interface VenueApi {
 export interface SaveDeps {
   post: PostBundle;
   venues?: VenueApi;
+  /** The status of an event of the organization, read from the server, never from a cache. */
+  eventStatus?: (eventId: string) => Promise<string>;
+  /** The statuses of the event's sessions by session id, read from the server. */
+  sessionStatuses?: (eventId: string) => Promise<ReadonlyMap<string, string>>;
 }
 
 export interface SaveHooks {
   /** Called once the new venue exists, BEFORE the first date is sent. */
   onVenue?: (venue: VenueChoice) => void;
+  /** Called at once after each written date. */
+  onDate?: (eventId: string, index: number) => void;
+  /** The person was told that the event is published and the new dates go on sale at once. */
+  shownPublished?: boolean;
 }
 
 export interface Saver {
@@ -168,8 +198,38 @@ async function ensureVenue(
   }
 }
 
+/** The status of an event that is not there any more: the save then makes a new one. */
+export const EVENT_GONE = "gone";
+
+/** `read` for one event, with a deleted event as a status of its own. */
+export async function statusOrGone(read: () => Promise<string>): Promise<string> {
+  try {
+    return await read();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return EVENT_GONE;
+    throw err;
+  }
+}
+
+/** How the written dates stand now; all null when that could not be read. */
+async function statesOf(deps: SaveDeps, eventId: string, sessionIds: readonly string[]): Promise<SavedDate["state"][]> {
+  const silent = sessionIds.map(() => null);
+  if (deps.eventStatus === undefined || deps.sessionStatuses === undefined) return silent;
+  try {
+    const [event, sessions] = await Promise.all([deps.eventStatus(eventId), deps.sessionStatuses(eventId)]);
+    if (event !== "published") return silent;
+    return sessionIds.map((id) => {
+      const status = sessions.get(id);
+      return status === "scheduled" ? "onSale" : status === "draft" ? "leftDraft" : null;
+    });
+  } catch {
+    return silent;
+  }
+}
+
 export function createSaver(deps: PostBundle | SaveDeps): Saver {
-  const { post, venues } = typeof deps === "function" ? { post: deps, venues: undefined } : deps;
+  const all: SaveDeps = typeof deps === "function" ? { post: deps } : deps;
+  const { post, venues, eventStatus } = all;
   let current: Promise<SaveOutcome> | null = null;
   return {
     inFlight: () => current !== null,
@@ -184,13 +244,39 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
           if ("failure" in got) return got.failure;
           d = got.draft;
         }
-        let eventId = "";
+        // An earlier press may have written the event and its first dates already.
+        let eventId = d.written.eventId;
+        const shownPublished = hooks?.shownPublished === true;
         const sessionIds: string[] = [];
+        const warnings: CheckWarning[][] = [];
         let created = false;
+        // True while nothing was sent since the status was read.
+        let fresh = false;
+        if (eventId !== "" && eventStatus !== undefined) {
+          const known = eventId;
+          const at: SaveProgress = { step: "date", dateIndex: Math.min(d.written.dates, d.dates.length - 1), savedDates: d.written.dates, eventId };
+          try {
+            const status = await statusOrGone(() => eventStatus(known));
+            if ((status === "published") !== shownPublished) return { kind: "statusChanged", status, progress: at };
+            if (status === EVENT_GONE) {
+              eventId = "";
+              d = { ...d, written: nothingWritten() };
+            }
+            fresh = true;
+          } catch (err) {
+            return withProgress(classifySaveError(err), at);
+          }
+        }
         for (let i = 0; i < d.dates.length; i++) {
           const progress = (): SaveProgress => ({ step: "date", dateIndex: i, savedDates: sessionIds.length, eventId });
           try {
-            const res = await post(buildBundle(d, { orgId, eventId: eventId === "" ? undefined : eventId }, i));
+            // A date that is not written yet joins the event as it is now.
+            if (eventId !== "" && i >= d.written.dates && !fresh && eventStatus !== undefined) {
+              const status = await eventStatus(eventId);
+              if ((status === "published") !== shownPublished) return { kind: "statusChanged", status, progress: progress() };
+            }
+            fresh = false;
+            const res = await post(buildBundle(d, { orgId, eventId: eventId === "" ? undefined : eventId, eventPublished: shownPublished }, i));
             if (typeof res?.event_id !== "string" || typeof res?.session_id !== "string") {
               return { kind: "unknown", status: 200, code: "http.unreadable_answer", progress: progress() };
             }
@@ -199,12 +285,16 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             }
             eventId = res.event_id;
             sessionIds.push(res.session_id);
+            warnings.push(Array.isArray(res.warnings) ? res.warnings.map((w) => ({ code: w.code, message: w.message })) : []);
+            hooks?.onDate?.(eventId, i);
             if (i === 0) created = res.created !== false;
           } catch (err) {
             return withProgress(classifySaveError(err), progress());
           }
         }
-        return { kind: "saved", eventId, sessionId: sessionIds[0], sessionIds, created };
+        const states = await statesOf(all, eventId, sessionIds);
+        const dates = sessionIds.map((sessionId, i): SavedDate => ({ sessionId, state: states[i], warnings: warnings[i] }));
+        return { kind: "saved", eventId, sessionId: sessionIds[0], sessionIds, created, dates };
       };
       current = run().finally(() => {
         current = null;

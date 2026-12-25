@@ -32,6 +32,7 @@ var sessionWriterCall = regexp.MustCompile(`\.(UpdateSession|SoftDeleteSession)\
 // hcatalog/sessions.go also soft-deletes a session it has JUST created when a
 // seating bind fails; that session has no buyers and the call is not a change.
 var sessionWriterAllowlist = map[string]bool{
+	filepath.Join("internal", "platform", "eventpublish", "eventpublish.go"):           true,
 	filepath.Join("internal", "platform", "httpserver", "hcatalog", "sessions.go"):     true,
 	filepath.Join("internal", "platform", "httpserver", "himports", "import_arena.go"): true,
 	filepath.Join("internal", "platform", "httpserver", "himports", "import_exec.go"):  true,

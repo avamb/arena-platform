@@ -19,6 +19,7 @@ describe("buildBundle", () => {
     const b = buildBundle(draftOf(), opts);
     expect(b.source).toBe("arena");
     expect(b.publish).toBe(false);
+    expect("publish" in buildBundle(draftOf(), { ...opts, eventId: "e-1", eventPublished: true })).toBe(false);
   });
 
   it("carries the event answers as the bot does, trimmed", () => {

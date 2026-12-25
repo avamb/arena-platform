@@ -25,13 +25,20 @@ type newEventWorld struct {
 	*keepWorld
 	failer *importFailer
 	lose   atomic.Bool // the import finishes, its answer does not come
+	// answer replaces an answer of the API: it reports whether it gave one.
+	answer atomic.Pointer[answerFunc]
 }
+
+type answerFunc func(api http.Handler, rw http.ResponseWriter, r *http.Request) bool
 
 func newNewEventWorld(t *testing.T, user int64) *newEventWorld {
 	w := &newEventWorld{}
 	w.keepWorld = newKeepWorldVia(t, user, func(h http.Handler) http.Handler {
 		w.failer = &importFailer{next: h, refuse: true}
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if f := w.answer.Load(); f != nil && *f != nil && (*f)(h, rw, r) {
+				return
+			}
 			if w.lose.Load() && strings.HasSuffix(r.URL.Path, "/imports/event-bundle") {
 				h.ServeHTTP(httptest.NewRecorder(), r)
 				rw.WriteHeader(http.StatusBadGateway)

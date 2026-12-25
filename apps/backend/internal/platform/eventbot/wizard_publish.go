@@ -9,6 +9,7 @@ package eventbot
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -31,23 +32,55 @@ func (d *Draft) followStatus(ev openapi.EventItem) (turned bool) {
 // readStatus is followStatus with a read of the event, for a date that is
 // about to join it. There is nothing to read while the event does not exist.
 func (w *Wizard) readStatus(ctx context.Context, io SaveIO, ws WizSession, d *Draft) (turned bool, err error) {
+	ev, err := readTarget(ctx, io, ws, d)
+	if err != nil || ev == nil {
+		return false, err
+	}
+	return d.followStatus(*ev), nil
+}
+
+// checkPending compares the publication a stored bundle asks for with the
+// event as it is now. When they differ nothing may be sent: the bundle takes
+// the event's status, under the same key, and the text for the person is
+// returned. The next save then sends what they have read.
+func (w *Wizard) checkPending(ctx context.Context, io SaveIO, ws WizSession, d *Draft) (string, error) {
+	ev, err := readTarget(ctx, io, ws, d)
+	if err != nil || ev == nil {
+		return "", err
+	}
+	published := string(ev.Status) == "published"
+	if d.Saved.Pending.Bundle.Publish == published {
+		return "", nil
+	}
+	d.Saved.Pending.Bundle.Publish, d.Publish = published, published
+	if published {
+		return w.texts.T(ws.Locale, "bot.wz.published_meanwhile", nil), nil
+	}
+	return w.texts.T(ws.Locale, "bot.wz.unpublished_meanwhile", nil), nil
+}
+
+// readTarget reads the event the draft's dates join, nil when there is none yet.
+func readTarget(ctx context.Context, io SaveIO, ws WizSession, d *Draft) (*openapi.EventItem, error) {
 	id := d.Event.EventID
 	if id == "" {
 		id = d.Saved.EventID
 	}
 	site, ok := io.(EditIO)
 	if !ok || id == "" {
-		return false, nil
+		return nil, nil
 	}
 	eventID, err := uuid.Parse(id)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	ev, err := site.GetEvent(ctx, ws.JWT, eventID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return d.followStatus(ev), nil
+	if ev.Id != eventID {
+		return nil, errors.New("eventbot: the answer is not the event that was asked for")
+	}
+	return &ev, nil
 }
 
 // datesToAdd is the dates of the plan that are not on the site yet.

@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/go-telegram/bot/models"
@@ -68,8 +67,8 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 	if err != nil {
 		return nil, err
 	}
-	site, err := w.loadCreated(ctx, io, ws, eventID)
-	if IsAPIError(err, http.StatusNotFound) {
+	_, err = io.GetEvent(ctx, ws.JWT, eventID)
+	if eventGone(err) {
 		// The event was deleted: what the draft holds is a new event again.
 		d.Saved, d.Key = DraftSaved{}, newDraftKey()
 		for i := range d.Sessions {
@@ -77,6 +76,10 @@ func (w *Wizard) followCreated(ctx context.Context, io EditIO, ws WizSession, d 
 		}
 		return []string{w.texts.T(ws.Locale, "bot.wz.created_deleted", nil)}, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	site, err := w.loadCreated(ctx, io, ws, eventID)
 	if err != nil {
 		return nil, err
 	}

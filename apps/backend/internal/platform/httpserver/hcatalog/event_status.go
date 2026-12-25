@@ -28,6 +28,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventpublication"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/eventpublish"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/logging"
 )
@@ -71,11 +72,11 @@ func (h *Handler) applyEventStatus(w http.ResponseWriter, r *http.Request, curre
 	}
 	var scheduledSessions int64
 	if to == "published" && len(publishSessions) > 0 {
-		var err error
-		scheduledSessions, err = h.schedulePublishedSessions(ctx, tx, current.ID, publishSessions)
+		scheduled, err := eventpublish.Schedule(ctx, tx, current.ID, publishSessions)
 		if err != nil {
 			return fail(err, "event.schedule_sessions_failed", "failed to schedule event sessions")
 		}
+		scheduledSessions = int64(len(scheduled))
 	}
 	// UXH-22: an event published without any publication (the web event center
 	// saves with publish:false and publishes here) would answer 404 on its own
