@@ -79,6 +79,10 @@ func disputesOfPaymentSQL(pay string) string {
 	         WHERE dsp.id = ` + pay + `))`
 }
 
+// mayHaveDisputeSQL is false only for a payment $1 without a row in
+// disputesOfPaymentSQL: a cheap first look, on one table, without the joins.
+const mayHaveDisputeSQL = `EXISTS (SELECT 1 FROM payment_disputes md WHERE md.payment_intent_id = $1 OR md.channel = 'manual')`
+
 // openDisputeSQL is true for an open dispute row aliased d.
 const openDisputeSQL = `(d.state IN ` + openDisputeStatesSQL + ` AND NOT (d.is_inquiry AND d.is_charge_refundable) AND NOT ` + finalLossSQL + `)`
 

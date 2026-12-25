@@ -134,23 +134,27 @@ func (e *Engine) claim(ctx context.Context, id uuid.UUID) (Refund, Payment, erro
 		if err := LockPayment(ctx, tx, *piID); err != nil {
 			return err
 		}
-		// The disputes are read in the same statement: the claim runs once per
-		// provider call and must stay short.
-		var busy bool
+		// The claim runs once per provider call and must stay short: the rule
+		// itself is read only when the payment may have a dispute.
+		var busy, mayHaveDispute bool
 		var hold DisputeHold
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (
 			SELECT 1 FROM refunds
 			WHERE  payment_intent_id = $1 AND id <> $2 AND state = 'provider_pending'
 			  AND  provider IS NOT NULL AND provider_refund_id IS NULL
-			  AND  provider_attempted_at > now() - $3::interval), h.open, h.lost
-			FROM (`+disputeHoldSQL+`) h(open, lost)`,
-			*piID, id, intervalText(CallStaleAfter)).Scan(&busy, &hold.Open, &hold.Lost); err != nil {
+			  AND  provider_attempted_at > now() - $3::interval), `+mayHaveDisputeSQL,
+			*piID, id, intervalText(CallStaleAfter)).Scan(&busy, &mayHaveDispute); err != nil {
 			return err
 		}
 		if busy {
 			return ErrNotClaimable
 		}
 		var err error
+		if mayHaveDispute {
+			if hold, err = DisputeHoldOf(ctx, tx, *piID); err != nil {
+				return err
+			}
+		}
 		if pay, err = getPayment(ctx, tx, *piID); err != nil {
 			return err
 		}
