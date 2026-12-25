@@ -731,6 +731,25 @@ func TestPaymentAfterCancel_LettersAndNotice(t *testing.T) {
 		t.Errorf("organizer_notice = %q", st)
 	}
 
+	// Owners with a linked chat and no address are reached only by a process
+	// that can write to Telegram.
+	e.exec(t, `WITH owners AS (SELECT DISTINCT user_id FROM memberships WHERE org_id = $1)
+		INSERT INTO bot_telegram_links (telegram_user_id, user_id) SELECT 7000000000 + floor(random() * 1000000000)::bigint, user_id FROM owners`, e.f.orgID)
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(), `DELETE FROM bot_telegram_links WHERE user_id IN (SELECT user_id FROM memberships WHERE org_id = $1)`, e.f.orgID)
+	})
+	e.exec(t, `UPDATE users SET email = ' ' WHERE id IN (SELECT user_id FROM memberships WHERE org_id = $1)`, e.f.orgID)
+	for telegram, want := range map[bool]string{true: "sent", false: "unreachable"} {
+		e.exec(t, `UPDATE late_payments SET organizer_notice = '' WHERE payment_intent_id = $1`, s.pay)
+		h := adminnotify.NewPaymentAfterCancelHandler(e.pool, adminnotify.PaymentAfterCancelOptions{Options: adminnotify.Options{Telegram: telegram}})
+		if err := h(t.Context(), payload); err != nil {
+			t.Fatal(err)
+		}
+		if st := e.str(t, `SELECT organizer_notice FROM late_payments WHERE payment_intent_id = $1`, s.pay); st != want {
+			t.Errorf("only a chat, Telegram %v: organizer_notice = %q, want %s", telegram, st, want)
+		}
+	}
+
 	// Nobody can be reached: the operator is alerted until a refund is made.
 	e.exec(t, `UPDATE late_payments SET organizer_notice = '' WHERE payment_intent_id = $1`, s.pay)
 	e.exec(t, `UPDATE memberships SET status = 'suspended' WHERE org_id = $1`, e.f.orgID)
