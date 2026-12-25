@@ -3870,7 +3870,7 @@ other = "<b>{{.What}} · paso {{.N}} de {{.Total}}</b>"
 other = "Nada cambia hasta que respondas la última pregunta."
 
 ["bot.wz.t_date_all_note"]
-other = "«Para todas las sesiones» da a todas la forma de venta de la primera: «{{.Value}}»."
+other = "«Para todas las sesiones» da la forma de venta de la primera («{{.Value}}») a las sesiones que se venden igual."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Los cambios de precio y las etapas de venta posteriores al {{.Date}} no encajan en esta fecha. Los quité o los moví al {{.Date}} ({{.Count}})."
@@ -3989,8 +3989,20 @@ other = "Sesión {{.When}}: hay {{.Count}} plazas ocupadas en categorías cerrad
 ["bot.wz.refuse_no_places"]
 other = "La sesión {{.When}} no se cambió: en las categorías que se cerrarían hay {{.Count}} plazas ocupadas y no quedan suficientes para las nuevas. Devuelve a las categorías sus nombres anteriores o indica más plazas."
 
-["bot.wz.refuse_line_part"]
-other = "La sesión {{.When}} no se cambió: la primera categoría de la serie ya ha terminado. Mantén los nombres de todas las categorías o cámbialos todos."
+["bot.wz.refuse_shape"]
+other = "La sesión {{.When}} no se cambió: se vende de otra forma, o su serie tiene otras categorías u otro orden. Cámbialo en el centro de eventos web."
+
+["bot.wz.refuse_nothing_free"]
+other = "La sesión {{.When}} no se cambió: ninguna categoría abierta tendría plazas libres. Indica más plazas. Para parar la venta, usa «Sesiones» en la ficha."
+
+["bot.wz.preview_warn_grows"]
+other = "Sesión {{.When}}: estas categorías reciben más plazas: {{.List}}. Comprueba que el recinto las tiene."
+
+["bot.wz.line_fixed"]
+other = "El precio de esta sesión cambia por etapas y su serie tiene este número de categorías: {{.Count}}. Aquí puedes cambiar sus nombres, precios, límites de entradas y fechas de fin. Para añadir, quitar o mover una categoría, abre el centro de eventos web."
+
+["bot.wz.t_date_all_skips"]
+other = "«Para todas las sesiones» no cambia estas sesiones: {{.List}}. Se venden de otra forma o su serie de categorías es distinta. Cámbialas una por una."
 
 ["bot.wz.refuse_closed_name"]
 other = "La sesión {{.When}} no se cambió: una categoría con uno de estos nombres está cerrada. Pon otro nombre a la categoría o abre la cerrada en la lista de categorías de la sesión."

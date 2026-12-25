@@ -276,14 +276,15 @@ type DraftTickets struct {
 	// NoZone goes with WebOnly when the reason is that the time zone of the
 	// date's venue is not known: a day has no instant then.
 	NoZone bool `json:"no_zone,omitempty"`
-	// Advanced marks a line whose first category has handed its places on.
-	Advanced bool `json:"advanced,omitempty"`
+	// Selling is the index of the category of a line that is on sale now: the
+	// ones before it have had their turn.
+	Selling int `json:"selling,omitempty"`
 }
 
 // DraftCategory is one category.
 type DraftCategory struct {
-	// TierID is the arena id of an existing category (ModeEdit), carried
-	// over by name when the categories are re-entered so a re-priced
+	// TierID is the arena id of an existing category (ModeEdit), carried over
+	// when the categories are re-entered (carryOwnTierIDs) so a re-priced
 	// category is updated rather than minted afresh.
 	TierID     string `json:"tier_id,omitempty"`
 	Name       string `json:"name"`
@@ -1462,7 +1463,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		switch data {
 		case "no":
 			d.tk().Schedule = nil
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		case "yes":
 			if !d.workZonesKnown() {
 				return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
@@ -1496,7 +1497,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		case "more":
 			d.goTo(stTChangeDate)
 		case "done":
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		}
 
 	case stTKind:
@@ -1521,6 +1522,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				return d.reject("err_cat_dup", t("bot.wz.err_cat_dup", map[string]any{"Name": Esc(text)})), nil
 			}
 		}
+		if line := d.siteLine(); outOfTurn(line, len(d.tk().Categories), text) {
+			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
+		}
 		d.Scratch.Cat = DraftCategory{Name: text}
 		d.goTo(stTCatPrice)
 
@@ -1540,6 +1544,9 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		}
 
 	case stTCatLast:
+		if line, n := d.siteLine(), len(d.tk().Categories)+1; line != nil && ((data == "last" && n != len(line)) || (data == "next" && n >= len(line))) {
+			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
+		}
 		switch data {
 		case "last":
 			// The last category sells until the session starts: it has no end.
@@ -1547,7 +1554,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			d.carryTierID(&d.Scratch.Cat)
 			d.tk().Categories = append(d.tk().Categories, d.Scratch.Cat)
 			d.Scratch.Cat = DraftCategory{}
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		case "next":
 			d.goTo(stTCatUntil)
 		}
@@ -1602,7 +1609,7 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				last := &tk.Categories[len(tk.Categories)-1]
 				last.SellUntil, last.SellLimit = "", 0
 			}
-			d.ticketsDone()
+			note = w.endTickets(loc, d)
 		}
 
 	case stTCatAddon:

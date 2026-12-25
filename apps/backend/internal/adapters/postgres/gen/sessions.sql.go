@@ -193,6 +193,27 @@ WHERE  id       = $1
   AND  deleted_at IS NULL
 RETURNING ` + sessionColumns
 
+// updateSessionKeepCurrency is updateSession without the currency column. A
+// column that is assigned counts as changed, even to its own value, and
+// (id, currency) is a unique key: the row trigger then takes the lock that waits
+// for every foreign key check on the session, a sale included.
+const updateSessionKeepCurrency = `-- name: UpdateSessionKeepCurrency :one
+UPDATE sessions
+SET    venue_id          = CASE WHEN $3::uuid        IS NOT NULL THEN $3::uuid        ELSE venue_id END,
+       start_at          = CASE WHEN $4::timestamptz IS NOT NULL THEN $4::timestamptz ELSE start_at END,
+       end_at            = CASE WHEN $5::timestamptz IS NOT NULL THEN $5::timestamptz ELSE end_at END,
+       capacity_total    = CASE WHEN $6::integer     IS NOT NULL THEN $6::integer     ELSE capacity_total END,
+       capacity_override = CASE WHEN $7::integer     IS NOT NULL THEN $7::integer     ELSE capacity_override END,
+       status            = COALESCE(NULLIF($8, ''), status),
+       poster_media_id   = CASE WHEN $9::uuid        IS NOT NULL THEN $9::uuid        ELSE poster_media_id END,
+       currency_source   = COALESCE(NULLIF($11, ''), currency_source),
+       updated_at        = now()
+WHERE  id       = $1
+  AND  event_id = $2
+  AND  deleted_at IS NULL
+  AND  $10::text IS NULL
+RETURNING ` + sessionColumns
+
 // UpdateSession applies a partial update to an active session scoped by event_id.
 // Nil optional fields keep the existing values. capacityTotal carries the
 // re-derived capacity when the handler recomputed it. Setting currency
@@ -203,7 +224,11 @@ RETURNING ` + sessionColumns
 // Returns pgx.ErrNoRows when the session does not exist, belongs to a different
 // event, or has been soft-deleted.
 func (q *Queries) UpdateSession(ctx context.Context, id, eventID uuid.UUID, venueID *uuid.UUID, startAt, endAt *time.Time, capacityTotal, capacityOverride *int32, status string, posterMediaID *uuid.UUID, currency *string, currencySource string) (SessionRow, error) {
-	row := q.db.QueryRow(ctx, updateSession,
+	query := updateSession
+	if currency == nil {
+		query = updateSessionKeepCurrency
+	}
+	row := q.db.QueryRow(ctx, query,
 		id, eventID, venueID, startAt, endAt, capacityTotal, capacityOverride, status, posterMediaID, currency, currencySource,
 	)
 	return scanSessionRow(row)

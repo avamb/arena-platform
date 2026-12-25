@@ -4045,7 +4045,7 @@ other = "<b>{{.What}} · step {{.N}} of {{.Total}}</b>"
 other = "We make no change until you answer the last question."
 
 ["bot.wz.t_date_all_note"]
-other = "“For all dates” gives all dates the same sales setup as the first date: “{{.Value}}”."
+other = "“For all dates” gives the sales setup of the first date (“{{.Value}}”) to the dates that sell in the same way."
 
 ["bot.wz.s_tickets_trimmed"]
 other = "Price changes and sale steps after {{.Date}} do not fit this date. I removed them or moved them to {{.Date}} ({{.Count}})."
@@ -4164,8 +4164,20 @@ other = "Session {{.When}}: the categories closed earlier have taken places: {{.
 ["bot.wz.refuse_no_places"]
 other = "We did not change session {{.When}}. The categories that would close have taken places: {{.Count}}. Too few places stay for the new ones. Give the categories their old names, or enter more places."
 
-["bot.wz.refuse_line_part"]
-other = "We did not change session {{.When}}. The first category of the line has already ended. Keep the names of all categories, or change all of them."
+["bot.wz.refuse_shape"]
+other = "We did not change session {{.When}}. It sells in another way, or its line has other categories or another order. Change this in the web event center."
+
+["bot.wz.refuse_nothing_free"]
+other = "We did not change session {{.When}}. No open category would have free places. Enter more places. To stop the sales, use “Sessions” on the card."
+
+["bot.wz.preview_warn_grows"]
+other = "Session {{.When}}: these categories get more places: {{.List}}. Make sure that the venue has them."
+
+["bot.wz.line_fixed"]
+other = "The price of this session changes in steps, and the number of its categories is {{.Count}}. Here you can change their names, prices, ticket limits and end dates. To add, remove or move a category, open the web event center."
+
+["bot.wz.t_date_all_skips"]
+other = "“For all dates” does not change these sessions: {{.List}}. They sell in another way, or their line of categories is different. Change them one at a time."
 
 ["bot.wz.refuse_closed_name"]
 other = "We did not change session {{.When}}. One of these names belongs to a closed category. Give the category another name, or open the closed one in the list of categories of the session."

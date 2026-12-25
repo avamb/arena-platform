@@ -353,11 +353,11 @@ func TestSendPlan_SkipsADateWithoutCategoriesOnACurrencyChange(t *testing.T) {
 }
 
 // "For all dates" says before the press that the first date's way of selling
-// becomes every date's.
+// is what it gives to the others.
 func TestTicketsDate_ForAllNamesTheMode(t *testing.T) {
 	x := loadTwoDates(t)
 	x.r.press("e:tickets", stTDate)
-	if text := render(t, x.r).Text; !strings.Contains(text, "даёт всем сеансам способ продажи первого") || !strings.Contains(text, "одновременно") {
+	if text := render(t, x.r).Text; !strings.Contains(text, "даёт способ продажи первого сеанса") || !strings.Contains(text, "одновременно") {
 		t.Fatalf("date choice:\n%s", text)
 	}
 }

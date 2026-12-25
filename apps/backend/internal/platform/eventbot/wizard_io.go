@@ -114,30 +114,20 @@ func existingDateBundle(d *Draft, idx int) bil24compat.ImportSessionRequest {
 	default:
 		loc, _ := zoneOf(VenueRef{Timezone: s.Timezone}) // known: a date without a zone is not Dirty
 		req.CategoryList = saleCategories(tk, s.Capacity, loc)
-		sw, closes := d.placeSwapOf(idx)
-		switch {
-		case closes && sw.Places != nil:
+		if sw, closes := d.placeSwapOf(idx); closes {
 			for i := range req.CategoryList {
 				req.CategoryList[i].Availability = i32(sw.Places[i])
 			}
-		case closes:
-			req.CategoryList[0].Availability = i32(sw.Head)
-		case tk.Mode != ModeParallel && d.sameHead(s.SessionID, tk):
+		}
+		if tk.Mode != ModeParallel && len(tk.Categories) > 0 && tk.Categories[0].TierID != "" {
 			// The person is not asked for the places of the date: they stay.
 			req.CategoryList[0].Availability = 0
+			for i := 0; tk.Mode == ModeSequence && i <= d.siteTickets(idx).Selling && i < len(req.CategoryList); i++ {
+				req.CategoryList[i].SellStartTime = "" // on sale already, or has been
+			}
 		}
 	}
 	return req
-}
-
-// sameHead reports that the first category of tk is the one the site sells
-// first on the date, so its places are the date's places already.
-func (d *Draft) sameHead(sessionID string, tk DraftTickets) bool {
-	if d.Loaded == nil || len(tk.Categories) == 0 || tk.Categories[0].TierID == "" {
-		return false
-	}
-	site := d.Loaded.Dates[sessionID].Tickets
-	return len(site.Categories) > 0 && site.Mode == tk.Mode && site.Categories[0].TierID == tk.Categories[0].TierID
 }
 
 // keptCategories repeats a date's categories without changing any of them,

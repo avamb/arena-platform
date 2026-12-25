@@ -119,8 +119,8 @@ func markSiteState(tk *DraftTickets, tiers []openapi.TicketTierItem, s openapi.S
 		// In a line only one category is open at a time: the others wait for
 		// their turn or have had it, and a line is closed as a whole.
 		c.Closed = !tierOpen(t) && (tk.Mode != ModeSequence || !anyOpen)
-		if tk.Mode == ModeSequence && i > 0 && tierOpen(t) {
-			tk.Advanced = true
+		if tk.Mode == ModeSequence && tierOpen(t) {
+			tk.Selling = i
 		}
 		// The period the bot gives a step itself is not one of its own.
 		var from, to *time.Time
@@ -337,6 +337,131 @@ func (d *Draft) firstLive() int {
 		return live[0]
 	}
 	return 0
+}
+
+// siteTickets is what an existing date sells on the site, as last read; a date
+// the draft adds has nothing there.
+func (d *Draft) siteTickets(i int) DraftTickets {
+	id := d.Sessions[i].SessionID
+	if id == "" {
+		return DraftTickets{}
+	}
+	if d.Loaded != nil {
+		if l, ok := d.Loaded.Dates[id]; ok {
+			return l.Tickets
+		}
+	}
+	return *d.ticketsOf(i)
+}
+
+// soldAlone finds the one category a date sells, closed ones aside.
+func soldAlone(t DraftTickets) (at int, ok bool) {
+	if len(t.Categories) == 1 {
+		return 0, true
+	}
+	if t.Mode != ModeParallel {
+		return 0, false
+	}
+	n := 0
+	for i, c := range t.Categories {
+		if !c.Closed {
+			at, n = i, n+1
+		}
+	}
+	return at, n == 1
+}
+
+// sameWay reports that tk sells the way the site does: one category, several
+// at once, or a line of as many categories. The import closes a category that is
+// left out and never moves its places inside a line, so anything else could
+// leave an existing date with nothing on sale; it is changed in the web event
+// center. A date without categories takes any set.
+func sameWay(tk, site DraftTickets) bool {
+	if !hasCategories(site) {
+		return true
+	}
+	if _, one := soldAlone(site); tk.Mode == ModeSingle && one {
+		return true
+	}
+	return tk.Mode == site.Mode && (tk.Mode != ModeSequence || len(tk.Categories) == len(site.Categories))
+}
+
+// fitsSite is sameWay for the categories entered: a line also keeps its order,
+// because its categories keep what they sold by position.
+func fitsSite(tk, site DraftTickets) bool {
+	if !sameWay(tk, site) {
+		return false
+	}
+	if tk.Mode != ModeSequence {
+		return true
+	}
+	for i, c := range tk.Categories {
+		if outOfTurn(site.Categories, i, c.Name) {
+			return false
+		}
+	}
+	return true
+}
+
+// outOfTurn reports a name that belongs to another category of the line than
+// the one at position i.
+func outOfTurn(line []DraftCategory, i int, name string) bool {
+	if i < len(line) && sameName(line[i].Name, name) {
+		return false
+	}
+	for _, x := range line {
+		if sameName(x.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// siteLine is the line of the existing date the ticket questions are for (the
+// first date of "for all dates"), nil when a line may be entered freely.
+func (d *Draft) siteLine() []DraftCategory {
+	i := d.Scratch.WorkFor - 1
+	if d.Scratch.WorkAll {
+		i = d.firstLive()
+	}
+	if d.Scratch.Work == nil || d.Scratch.Work.Mode != ModeSequence || i < 0 || i >= len(d.Sessions) {
+		return nil
+	}
+	site := d.siteTickets(i)
+	if site.Mode != ModeSequence || !hasCategories(site) {
+		return nil
+	}
+	return site.Categories
+}
+
+// otherWays is the dates "for all dates" leaves as they are because they sell
+// in another way than the first one.
+func (d *Draft) otherWays() []string {
+	var out []string
+	first := *d.ticketsOf(d.firstLive())
+	for _, i := range d.liveDates() {
+		if !sameWay(first, d.siteTickets(i)) {
+			out = append(out, dateLabel(d.Sessions[i]))
+		}
+	}
+	return out
+}
+
+// lineRows is the button to the web event center next to the questions about a
+// line of an existing date: only there it gets or loses a category.
+func (w *Wizard) lineRows(ws WizSession, d *Draft) [][]Button {
+	if row := w.webEventRow(ws, d); row != nil && d.siteLine() != nil {
+		return [][]Button{row}
+	}
+	return nil
+}
+
+// skippedDates says which dates "for all dates" does not change, "" for none.
+func (w *Wizard) skippedDates(loc string, dates []string) string {
+	if len(dates) == 0 {
+		return ""
+	}
+	return w.texts.T(loc, "bot.wz.t_date_all_skips", map[string]any{"List": strings.Join(dates, ", ")})
 }
 
 // webEventRow is the button to the event in the web event center, nil when

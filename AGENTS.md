@@ -598,7 +598,8 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * The bot's edit card is a list of changes worked ou…
 * An edit in the bot writes only what changed: event fields by PATCH, an existing date's day, time and length are never sent, dates are re-read before every save
 * Categories the bot cannot say back in full are WebOnly: shown, not edited
-* Replaced categories never add places: new ones get the places of the date less those taken in the closed ones; a copy leaves closed categories behind
+* An existing date keeps its way of selling and the number and order of a line's categories; ids of a line go by position, the rest is the web's
+* Categories sold at once: a new one gets its places less those taken in the closed ones, growth is shown, nothing free left is refused; a copy leaves closed categories behind
 * An unknown time zone of a venue is not UTC: prices of such a date are refused, a failed venue read stops the save
 * A Telegram file link carries the bot token, and so…
 * DialogStore.Load reports an expired dialog exactly…

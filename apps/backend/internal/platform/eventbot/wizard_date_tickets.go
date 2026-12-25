@@ -47,7 +47,7 @@ func cloneTickets(t DraftTickets) DraftTickets {
 // adds can never address a category of another date.
 func withoutTierIDs(t DraftTickets) DraftTickets {
 	t = cloneTickets(t)
-	t.WebOnly, t.NoZone, t.Advanced = false, false, false
+	t.WebOnly, t.NoZone, t.Selling = false, false, 0
 	for i := range t.Categories {
 		c := t.Categories[i].site()
 		c.TierID = ""
@@ -161,35 +161,50 @@ func (d *Draft) startTickets(n int, src DraftTickets, carry bool) string {
 
 // ticketsDone ends the ticket questions: an edited event writes the working
 // copy to its date(s) and shows the new date's summary (a new date) or the
-// card; a new event walks on to the next section.
-func (d *Draft) ticketsDone() {
+// card; a new event walks on to the next section. It names the dates "for all
+// dates" left as they are.
+func (d *Draft) ticketsDone() (skipped []string) {
 	if d.Scratch.Work != nil {
-		d.commitTickets()
+		skipped = d.commitTickets()
 		if d.Scratch.Edit == "dates" {
 			d.goTo(stSConfirm)
-			return
+			return skipped
 		}
 	}
 	d.section(stXDescription)
+	return skipped
+}
+
+// endTickets is ticketsDone with its note for the person.
+func (w *Wizard) endTickets(loc string, d *Draft) string {
+	return w.skippedDates(loc, d.ticketsDone())
 }
 
 // commitTickets writes the working copy to the date it was entered for, or
-// to every date. The copy stays in Scratch so "back" can re-enter it.
-func (d *Draft) commitTickets() {
+// to every date it fits (fitsSite) and names the others. The copy stays in
+// Scratch so "back" can re-enter it.
+func (d *Draft) commitTickets() (skipped []string) {
 	work := cloneTickets(*d.Scratch.Work)
 	if d.Scratch.WorkAll {
 		for _, i := range d.liveDates() {
+			if !fitsSite(work, d.siteTickets(i)) {
+				skipped = append(skipped, dateLabel(d.Sessions[i]))
+				continue
+			}
 			t := cloneTickets(work)
 			carryOwnTierIDs(&t, d.Sessions[i].Tickets)
 			d.setDateTickets(i, t)
 		}
 		d.Tickets = cloneTickets(*d.ticketsOf(d.firstLive()))
-		return
+		return skipped
 	}
 	i := d.Scratch.WorkFor - 1
 	if i < 0 || i >= len(d.Sessions) {
 		d.Tickets = work
-		return
+		return nil
+	}
+	if site := d.siteTickets(i); work.Mode != ModeParallel && hasCategories(site) {
+		carryOwnTierIDs(&work, &site)
 	}
 	d.setDateTickets(i, work)
 	if i == 0 {
@@ -197,6 +212,7 @@ func (d *Draft) commitTickets() {
 		// event ("Repeat as new") starts from.
 		d.Tickets = cloneTickets(work)
 	}
+	return nil
 }
 
 // setDateTickets gives date i its categories and marks it for the save. A
@@ -223,9 +239,10 @@ func (d *Draft) setDateTickets(i int, t DraftTickets) {
 	}
 }
 
-// carryOwnTierIDs gives each category of t the tier id of the category of
-// the same name in own (a date's categories before the change); the single
-// category keeps its id whatever it is now called.
+// carryOwnTierIDs gives each category of t the tier id it has in own (a
+// date's categories before the change): the one category on sale and the
+// categories of a line by their position, whatever they are now called,
+// categories sold at once by name.
 func carryOwnTierIDs(t *DraftTickets, own *DraftTickets) {
 	for i := range t.Categories {
 		t.Categories[i].TierID = ""
@@ -233,8 +250,14 @@ func carryOwnTierIDs(t *DraftTickets, own *DraftTickets) {
 	if own == nil {
 		return
 	}
-	if t.Mode == ModeSingle && len(t.Categories) == 1 && len(own.Categories) == 1 {
-		t.Categories[0].TierID = own.Categories[0].TierID
+	switch at, one := soldAlone(*own); {
+	case t.Mode == ModeSingle && len(t.Categories) == 1 && one:
+		t.Categories[0].TierID = own.Categories[at].TierID
+		return
+	case t.Mode == ModeSequence && own.Mode == ModeSequence && len(t.Categories) == len(own.Categories):
+		for i := range t.Categories {
+			t.Categories[i].TierID = own.Categories[i].TierID
+		}
 		return
 	}
 	for i := range t.Categories {

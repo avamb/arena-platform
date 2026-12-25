@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -120,9 +119,6 @@ func applyArenaCategoryExtras(
 	ordered []uuid.UUID,
 ) (*chainIndex, error) {
 	list := plan.Request.CategoryList
-	if err := dropClosedLinks(ctx, q, sessionID, list, ordered); err != nil {
-		return nil, err
-	}
 	for i, c := range list {
 		if c.NextCategoryIndex == nil {
 			continue
@@ -329,33 +325,6 @@ func errNegativeSellLimit(i int) error {
 	return failImportAt(http.StatusUnprocessableEntity, "import.invalid_sell_limit",
 		fmt.Sprintf("/categoryList/%d/sellLimit", i),
 		fmt.Sprintf("categoryList[%d].sellLimit must be 0 (remove) or a positive number of tickets", i))
-}
-
-// dropClosedLinks removes the links of the categories a bundle that describes
-// its lines (nextCategoryIndex) leaves out. Such a category is closed for good:
-// its link would hand its free places on at the end of its period and open the
-// next category, or stand beside the link of the category that replaced it.
-func dropClosedLinks(ctx context.Context, q *gen.Queries, sessionID uuid.UUID, list []bil24compat.ImportSessionCategory, ordered []uuid.UUID) error {
-	described := false
-	for _, c := range list {
-		described = described || c.NextCategoryIndex != nil
-	}
-	if !described {
-		return nil
-	}
-	links, err := q.ListTierChainForSession(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("read category chain: %w", err)
-	}
-	for _, l := range links {
-		if slices.Contains(ordered, l.TierID) {
-			continue
-		}
-		if err := q.DeleteTierChain(ctx, l.TierID); err != nil {
-			return fmt.Errorf("remove the link of a closed category: %w", err)
-		}
-	}
-	return nil
 }
 
 // chainPlaces is the number of places every member of the chain owns
