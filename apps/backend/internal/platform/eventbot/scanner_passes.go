@@ -72,6 +72,7 @@ var scannerPassKeys = []string{
 	"bot.scan.created", "bot.scan.link_text", "bot.scan.link_done", "bot.scan.off_done", "bot.scan.ext_done", "bot.scan.ext_none",
 	"bot.scan.devs_head", "bot.scan.devs_none", "bot.scan.dev_line", "bot.scan.dev_never", "bot.scan.dev_unnamed",
 	"bot.scan.dev_remove_btn", "bot.scan.dev_removed",
+	"bot.scan.confirm_off", "bot.scan.confirm_remove", "bot.scan.confirm_no", "bot.scan.confirm_yes",
 	"bot.scan.err_revoked", "bot.scan.err_window_ended", "bot.scan.err_window", "bot.scan.err_session", "bot.scan.err_membership",
 	"bot.scan.gone", "bot.scan.dev_gone",
 	"bot.scan.app_text", "bot.scan.app_pair_btn", "bot.scan.app_devs_btn", "bot.scan.app_code_text", "bot.scan.app_code_sent",
@@ -186,7 +187,7 @@ func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, 
 			defer b.spLock(from.ID)()
 			b.spOpenEntrance(ctx, chatID, &msgID, id, jwt, passID, "")
 		}
-	case "v", "off", "ln", "dv":
+	case "v", "off", "offyes", "ln", "dv":
 		passID, err := uuid.Parse(arg)
 		if err != nil {
 			return
@@ -200,9 +201,9 @@ func (b *Bot) scannerPassCallback(ctx context.Context, chatID int64, msgID int, 
 			return
 		}
 		b.spPassPress(ctx, chatID, &msgID, id, jwt, kind, passID, h)
-	case "rv":
+	case "rv", "rvyes":
 		if deviceID, err := uuid.Parse(arg); err == nil {
-			b.spRemoveDevice(ctx, chatID, &msgID, id, jwt, deviceID)
+			b.spRemoveDevice(ctx, chatID, &msgID, id, jwt, deviceID, kind == "rvyes")
 		}
 	case "me":
 		b.spShowApp(ctx, chatID, &msgID, id, "")
@@ -327,7 +328,7 @@ func (b *Bot) spStart(ctx context.Context, chatID int64, editMsgID *int, id *Ide
 	var first *uuid.UUID
 	var whenOf []time.Time
 	for _, s := range sessions {
-		if string(s.Status) == "cancelled" || !s.EndAt.After(now) || len(coming) >= spMaxDates {
+		if s.SalesMode == "external" || string(s.Status) == "cancelled" || !s.EndAt.After(now) || len(coming) >= spMaxDates {
 			continue
 		}
 		sid := s.Id
@@ -635,7 +636,7 @@ func (b *Bot) spCardKeyboard(loc string, p ScannerPass) *models.InlineKeyboardMa
 	}
 	first = append(first, models.InlineKeyboardButton{Text: b.texts.T(loc, "bot.scan.link_btn", nil), CallbackData: "sp:ln:" + pid})
 	rows = append(rows, first)
-	if status != "off" && p.ValidUntil != nil {
+	if p.ValidUntil != nil && (status != "off" || !p.ValidUntil.After(time.Now())) {
 		var ext []models.InlineKeyboardButton
 		for _, h := range spExtendHours {
 			ext = append(ext, models.InlineKeyboardButton{
@@ -679,6 +680,8 @@ func (b *Bot) spPassPress(ctx context.Context, chatID int64, editMsgID *int, id 
 	case "v":
 		b.spShowCard(ctx, chatID, editMsgID, id, jwt, passID, "")
 	case "off":
+		b.spConfirmChange(ctx, chatID, editMsgID, loc, "bot.scan.confirm_off", "sp:offyes:"+passID.String(), "sp:v:"+passID.String())
+	case "offyes":
 		if err := b.arena.RevokeScannerPass(ctx, jwt, orgID, passID); err != nil {
 			b.spError(ctx, chatID, editMsgID, id, err, "home")
 			return
@@ -778,9 +781,18 @@ func (b *Bot) spShowPassDevices(ctx context.Context, chatID int64, editMsgID *in
 	b.reply(ctx, chatID, editMsgID, text, &models.InlineKeyboardMarkup{InlineKeyboard: rows})
 }
 
+func (b *Bot) spConfirmChange(ctx context.Context, chatID int64, editMsgID *int, loc, question, yes, back string) {
+	b.reply(ctx, chatID, editMsgID, b.texts.T(loc, question, nil), &models.InlineKeyboardMarkup{
+		InlineKeyboard: [][]models.InlineKeyboardButton{
+			spBtn(b.texts.T(loc, "bot.scan.confirm_no", nil), back),
+			spBtn(b.texts.T(loc, "bot.scan.confirm_yes", nil), yes),
+		},
+	})
+}
+
 // spRemoveDevice removes one phone and goes back to where the press came from:
 // the pass's phones, or the person's own.
-func (b *Bot) spRemoveDevice(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, deviceID uuid.UUID) {
+func (b *Bot) spRemoveDevice(ctx context.Context, chatID int64, editMsgID *int, id *Identity, jwt string, deviceID uuid.UUID, confirmed bool) {
 	loc := id.Locale()
 	orgID := id.Current.OrgID
 	devices, err := b.arena.ListScannerDevices(ctx, jwt, orgID)
@@ -797,6 +809,14 @@ func (b *Bot) spRemoveDevice(ctx context.Context, chatID int64, editMsgID *int, 
 	}
 	if !found {
 		b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.scan.dev_gone", nil), &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{b.spHomeRow(loc)}})
+		return
+	}
+	if !confirmed {
+		back := "sp:md"
+		if passID != nil {
+			back = "sp:dv:" + passID.String()
+		}
+		b.spConfirmChange(ctx, chatID, editMsgID, loc, "bot.scan.confirm_remove", "sp:rvyes:"+deviceID.String(), back)
 		return
 	}
 	if err := b.arena.RevokeScannerDevice(ctx, jwt, orgID, deviceID); err != nil {

@@ -8113,6 +8113,18 @@ other = "<b>{{.Label}}</b>\n\nEnlace para el controlador:\n<code>{{.URL}}</code>
 ["bot.scan.link_done"]
 other = "El nuevo enlace está listo. El enlace anterior ya no funciona."
 
+["bot.scan.confirm_off"]
+other = "¿Desactivar el pase? Los teléfonos vinculados perderán el acceso a nuevas entradas."
+
+["bot.scan.confirm_remove"]
+other = "¿Quitar este teléfono? Podrían perderse los registros pendientes. Sincroniza el teléfono primero."
+
+["bot.scan.confirm_no"]
+other = "Volver"
+
+["bot.scan.confirm_yes"]
+other = "Confirmar"
+
 ["bot.scan.off_done"]
 other = "El pase está desactivado. Los teléfonos pueden enviar sus escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
 
