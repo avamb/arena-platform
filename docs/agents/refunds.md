@@ -57,3 +57,36 @@ The refund engine, provider refund events, organizer refund API, refund retry an
   sessions, places, ledger, then tickets in id order (cancelling a whole
   checkout starts with `LockCheckoutTicketsTx`). A scan that arrives while the
   provider call is in flight is still possible.
+- **A payment with a dispute at the buyer's bank is not refunded (`refunds/disputed.go`, 409 `refund.payment_disputed`).**
+  - The disputes of payment P are its `payment_disputes` rows plus the
+    `channel='manual'` rows whose order was paid with P's checkout.
+  - OPEN (`needs_response`, `draft_ready`, `submitted`, `under_review`) refuses
+    every refund, `details.reason="open"`. Only an inquiry
+    (`is_inquiry` AND `is_charge_refundable`) may still be refunded.
+  - LOST (state `accepted` or `expired`, or outcome `lost`; never an inquiry)
+    counts its amount as money already returned. A refund that takes the live
+    refunds, its own amount and the loss past the payment is refused,
+    `details.reason="lost"` with `details.remaining`.
+  - A cart with goods: the loss comes off the WHOLE charge, for tickets and for
+    goods alike, because nobody says which part the bank took. Each part keeps
+    its own ceiling (`TicketAmount`, the goods order). Whoever is refunded
+    first uses the rest.
+  - Called from `planBatch` (org route, retry, ticket cashback),
+    `MarkApprovedTx` (flat approve, shop, shop cashback), the flat create and
+    approve routes, the ticket cancel with `refund_mode` `automatic` and
+    `manual` (`none` still cancels), the shop refund (the late charge of a
+    subscription too), `Options`, the queue's `retryBlockedColumn`, and once
+    more in the claim right before the provider call (`blockDisputedAtClaim`).
+    A new path that sends or books money must call `CheckDisputesTx`.
+  - The claim stops a refund approved before the dispute. Never sent: `failed`
+    with `payment_disputed`, or `manual_review` when it cannot be retried and
+    the dispute is still open (it does not count against the budget). An
+    earlier call without an answer: `manual_review`, still counting.
+  - Records of money already gone (external refunds, dashboard events, the
+    sweep's look-up, `Resolve`) are never refused.
+  - The same chargeback recorded by the provider and entered by hand counts
+    twice here on purpose: it can only refuse more. Platform staff clear it by
+    setting the hand-entered one to `withdrawn`.
+  - Referral cashback: open retries later, lost ends `not_possible`.
+  - Tests: `TestDisputeRefund_*`, `TestDisputeOpen_*`,
+    `TestLostDispute_CartWithGoods`, `refunds.TestDisputeRefusal`.

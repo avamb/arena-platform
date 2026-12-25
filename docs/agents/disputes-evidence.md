@@ -35,3 +35,37 @@ Chargebacks, the dispute package, provider receipts, seller and provider lines i
     - refunds without a batch (the flat routes, the ticket-cancel route);
     - refunds made in the provider's dashboard.
 - **Every buyer download and view of tickets is logged in `ticket_access_events` (migration 0184, spec 51 R-13) — the access log a chargeback answer quotes.** `hfeed/ticket_access.go` writes a `pdf_download` row for `GET /v1/public/checkout/{token}/tickets/{id}/pdf` (not repeated for the same ticket, IP, source and automation flag within a minute) and one `tickets_view` row when the status answer lists a paid order's tickets (deduplicated per checkout + IP + flag for ten minutes in SQL, the widget polls). **`likely_automated` marks a request that looks like a machine** (`ticketAccessLooksAutomated`: prefetch/preview headers, empty UA, a scanner/script fragment in the UA, or no `Accept-Language`) — corporate mail security (Safe Links, Mimecast, Proofpoint) opens every link of a letter at delivery, so an unmarked "downloaded from the e-mail" row would be false evidence; anything that quotes this log to a payment provider must leave those rows out or label them. The IP is stored in the clear on purpose (owner decision R-10) and is only the buyer's real address when `TRUSTED_PROXY_COUNT` matches the proxy chain. Recording is best effort: the write runs on `context.WithoutCancel` with a 2 s timeout, a failure is logged and the PDF still goes out. The e-mail link carries the checkout token, which also opens the order's status answer — deliberate, the letter already carries every ticket as an attachment. The ticket e-mail links each ticket's PDF with `?src=email` (`delivery/download_links.go`, `HandlerOptions.APIBaseURL` from `cfg.APIPublicBaseURL()` in arena-worker; empty = no links), because Brevo sees neither the attachment being opened nor the reader's IP. A new `source`/`action` value needs the migration CHECK too (`TestTicketAccessValues_MatchMigration`). No purge job yet: retention counted from the event date is a follow-up.
+- **A finally lost dispute of the whole payment cancels the order's tickets, without a refund (`disputes/tickets_after_loss.go`, job `dispute.tickets_after_loss`).**
+  - FINALLY lost (`refunds.finalLossSQL`): outcome `lost`, state `accepted`, or
+    state `expired` once the provider's own status is `lost`. An inquiry is
+    never a loss. A deadline arena saw pass is not final: the bank has not
+    decided and the dispute may be reopened (the refund rule does count it).
+  - Only the transition queues the job, in the transaction that writes the
+    outcome (`queueLossTx`: first and later provider events, `Accept`,
+    `SetOutcome`). There is no sweep, so a dispute lost before is never picked
+    up. New code that writes an outcome must call `queueLossTx` with the answer
+    of `DisputeFinallyLostTx` from before its change.
+  - The job locks the payment, reads the outcome again and compares the sum of
+    final losses with the payment amount. Provider rows and hand-entered rows
+    are not added up (they may be the same chargeback). A part: nothing is
+    cancelled. A payment that did not buy the order (`PaidByAnother`) or has no
+    checkout (a shop order, a renewal): nothing either.
+  - Tickets go through `CancelTicketInTx` with `refund_mode` `none`: no
+    `refunds` row. The order keeps its status, as after any cancellation with
+    `none`: `refunded` would claim a refund arena never made, and `cancelled`
+    would take a real sale out of billing and reports.
+  - A scanned ticket stays and is journaled. A ticket whose refund the provider
+    has already accepted is left to the refund engine. Goods of the same cart
+    are only named in the journal, no stock moves.
+  - One savepoint per ticket: a ticket that fails does not hold back the
+    others. The job repeats itself with growing pauses (12 times, up to an
+    hour), then fails for good and the watchdog reports it.
+  - Journal: event `note` with `tickets_after_loss`
+    (`cancelled`/`kept_partial_loss`/`kept_other_payment`/`no_ticket_order`),
+    audit `v1.dispute.tickets_after_loss`, order event `ticket_cancelled`.
+  - AllPay and hand-entered disputes never get `lost` from the provider. The
+    organizer accepts them, or a platform superadmin (with `X-Admin-Reason`)
+    records the bank's letter: `POST .../disputes/{dispute_id}/outcome`
+    `{outcome: won|withdrawn|lost, note}`. A dispute of the provider's API is
+    refused there (409 `dispute.wrong_channel`).
+  - Tests: `httpserver.TestLostDispute_*`.
