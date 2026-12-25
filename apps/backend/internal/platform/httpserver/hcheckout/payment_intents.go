@@ -453,19 +453,22 @@ func (h *Handler) HandleCreatePaymentIntent(w http.ResponseWriter, r *http.Reque
 		}
 		provider = strings.ToLower(channelProvider)
 	}
+	var startedWith gen.PaymentConfigRef
 	if h.orgQueries != nil {
-		if _, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider); cfgErr != nil {
+		cfg, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, orgID, provider)
+		if cfgErr != nil {
 			httputil.WriteJSON(w, http.StatusUnprocessableEntity, httputil.ErrorEnvelopeWithDetails(
 				cfgErr.Code, cfgErr.Message, r, cfgErr.Details,
 			))
 			return
 		}
+		startedWith = cfg.Ref()
 	}
 
-	pi, err := h.paymentIntentQueries.InsertPaymentIntent(ctx,
+	pi, err := h.paymentIntentQueries.InsertPaymentIntentWithConfig(ctx,
 		checkoutSessionID, orgID, provider, req.ProviderPaymentID,
 		req.Amount, req.Currency, req.InitialState,
-		req.ScaRedirectURL, req.ClientSecret,
+		req.ScaRedirectURL, req.ClientSecret, startedWith,
 	)
 	if err != nil {
 		h.logger.Error("payment_intent: create failed",
@@ -1092,6 +1095,7 @@ func (h *Handler) HandlePaymentIntentWebhook(w http.ResponseWriter, r *http.Requ
 		}
 		route.ExpectedOrgID = signer.OrgID
 		route.SignerProvider = signer.Provider
+		route.SignerConfigID = signer.ConfigID
 	}
 
 	h.processPaymentWebhook(w, r, body, route)
@@ -1143,6 +1147,9 @@ type WebhookRoute struct {
 	// the delivery (per-config route only). A refund event is read back with
 	// THIS configuration, not the organization's preferred one.
 	ConfigID *uuid.UUID
+	// ConfigDeletedAt, when set, is when that configuration was deleted: it
+	// speaks only for payments started before (retired_config.go).
+	ConfigDeletedAt *time.Time
 	// Event, when set, is the module's own normalization of the VERIFIED
 	// body (per-config route, Capabilities.WebhookConfigRouteOnly). The
 	// state machine then runs on it instead of parsing the body.
@@ -1155,6 +1162,9 @@ type WebhookRoute struct {
 	// provider is "not ours". Unlike ExpectedProvider it changes nothing else
 	// in the processing (amount guard, duplicate answer).
 	SignerProvider string
+	// SignerConfigID is the organization's configuration whose secret verified
+	// a legacy-route delivery: it speaks only for payments of its mode.
+	SignerConfigID *uuid.UUID
 	// readBack: a job read the event back from the provider
 	// (ApplyProviderConfirmedPayment); the provider did not deliver it.
 	readBack bool
@@ -1211,6 +1221,16 @@ func (h *Handler) processPaymentWebhook(w http.ResponseWriter, r *http.Request, 
 		req = parsed
 	}
 
+	if foreign, err := h.namesForeignPayment(ctx, route, req); err != nil {
+		h.logger.Error("webhook: looking up the payment of an event failed", slog.String("error", err.Error()))
+		h.recordWebhookEvent(req.EventType, webhookOutcomeError)
+		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+			"webhook.lookup_failed", "failed to locate payment intent", r))
+		return
+	} else if foreign != nil {
+		h.writeApplyResult(w, r, route, *foreign)
+		return
+	}
 	if route.Event != nil && route.Event.Kind == payments.EventRefundUpdated {
 		h.processRefundWebhook(w, r, route)
 		return
@@ -1523,11 +1543,13 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 	// forever. It takes the late-payment path below (full refund) — except
 	// an order superseded by the same buyer's new checkout whose hold is
 	// still active, which completes and is revived by the fulfilment tail.
+	// The same path settles an order that expired under an open checkout and
+	// a payment that is older than the checkout's hold (recovered_payment.go).
 	checkoutCompleted := false
 	var late lateSettlement
 	if updated.State == "succeeded" && updated.CheckoutSessionID != nil {
 		csID := *updated.CheckoutSessionID
-		closed, closedErr := orderClosedForPayment(ctx, txQ, lockedCheckout, lockedHold)
+		closed, closedErr := orderClosedForPayment(ctx, txQ, updated, lockedCheckout, lockedHold)
 		if closedErr != nil {
 			h.logger.Error("webhook: order state check before checkout completion failed",
 				slog.String("checkout_session_id", csID.String()),
@@ -1605,8 +1627,8 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 				var lateErr error
 				late, lateErr = h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt, linkedShop)
 				if lateErr != nil {
-					if linkedShop {
-						h.logger.Error("webhook: linked checkout late payment failed", slog.Any("error", lateErr))
+					if linkedShop || errors.Is(lateErr, errLiveHoldNotClosed) {
+						h.logger.Error("webhook: late payment failed; rolling back so the provider redelivers", slog.Any("error", lateErr))
 						return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to settle the late payment", "")
 					}
 					h.logger.Error("webhook: late payment handling failed; parking for manual review",
@@ -1794,7 +1816,11 @@ func (h *Handler) writeApplyError(w http.ResponseWriter, r *http.Request, eventT
 func (h *Handler) writeApplyResult(w http.ResponseWriter, r *http.Request, route webhookRoute, res ApplyResult) {
 	switch res.Outcome {
 	case ApplyNotOurs:
-		h.writeNotOurPayment(w, r, res.EventType)
+		outcome := webhookOutcomeNotOurs
+		if res.metric != "" {
+			outcome = res.metric
+		}
+		h.writeNotOurPayment(w, r, res.EventType, outcome)
 	case ApplyIgnored:
 		h.recordWebhookEvent(res.EventType, webhookOutcomeIgnored)
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1840,8 +1866,8 @@ func (h *Handler) writeApplyResult(w http.ResponseWriter, r *http.Request, route
 // provider's multi-day retry schedule and the "your endpoint is failing"
 // mail; identical wording means the response cannot be used to probe whether
 // a given provider id exists in arena.
-func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eventType string) {
-	h.recordWebhookEvent(eventType, webhookOutcomeNotOurs)
+func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eventType, outcome string) {
+	h.recordWebhookEvent(eventType, outcome)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"acknowledged": true,
 		"event_type":   eventType,
@@ -1862,10 +1888,15 @@ func (h *Handler) writeNotOurPayment(w http.ResponseWriter, _ *http.Request, eve
 // supersede fix, and races). Such an order is completed as usual and revived
 // by FulfillCompletedCheckoutTx.
 //
+// Two more payments must not complete the checkout as it stands, and go to
+// settleLatePaymentTx (recovered_payment.go): one whose order has expired
+// while the checkout is open, and one started before the checkout's present
+// hold was taken (POST .../recover re-priced it in between).
+//
 // Every other state answers false and leaves the decision to the existing
 // completion logic. A read error is returned: the transaction is aborted and
 // the caller answers 500 so the provider redelivers.
-func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow) (bool, error) {
+func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, pi gen.PaymentIntentRow, cs gen.CheckoutSessionRow, hold gen.HoldCheckoutRow) (bool, error) {
 	ord, err := txQ.GetOrderByCheckoutSession(ctx, cs.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -1880,7 +1911,23 @@ func orderClosedForPayment(ctx context.Context, txQ *gen.Queries, cs gen.Checkou
 	if err != nil {
 		return false, fmt.Errorf("lock order: %w", err)
 	}
-	if cs.State != "pricing_confirmed" || ord.Status != ordering.StatusCancelled {
+	if cs.State != "pricing_confirmed" {
+		return false, nil
+	}
+	switch ord.Status {
+	case ordering.StatusCancelled:
+	case ordering.StatusExpired:
+		return true, nil
+	case ordering.StatusPendingPayment:
+		if hold.State != "draft" && hold.State != "active" {
+			return false, nil
+		}
+		res, err := txQ.GetReservationByID(ctx, hold.ID)
+		if err != nil {
+			return false, fmt.Errorf("hold lookup: %w", err)
+		}
+		return res.CreatedAt.After(pi.CreatedAt), nil
+	default:
 		return false, nil
 	}
 	events, err := txQ.ListOrderEventsByOrder(ctx, ord.ID)

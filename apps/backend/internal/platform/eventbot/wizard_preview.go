@@ -94,6 +94,9 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 		case s.Dirty:
 			lines = append(lines, "• "+t("bot.wz.preview_date_tickets", map[string]any{"When": label, "List": w.ticketsText(loc, d.dateCurrency(i), tk)}))
 			warns = append(warns, w.closedCategories(loc, d, i)...)
+			if note := w.renameNote(loc, d, i); note != "" {
+				warns = append(warns, note)
+			}
 			warns = append(warns, w.swapNotes(loc, d, i)...)
 		default:
 			lines = append(lines, "• "+t("bot.wz.preview_date_currency", map[string]any{"When": label, "Currency": d.dateCurrency(i)}))

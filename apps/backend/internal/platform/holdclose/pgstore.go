@@ -69,7 +69,7 @@ func (s *PGStore) OpenIntents(ctx context.Context, reservationID uuid.UUID, prov
 // attempt that is not in intentIDs: a page recorded after OpenIntents was
 // read is open at the provider and must be closed first. It refuses the same
 // way when a checkout of the hold is in manual_review or a payment attempt of
-// it succeeded: those seats belong to a payment.
+// it succeeded: those seats belong to a payment (paymentOwnsHold).
 func (s *PGStore) Release(ctx context.Context, reservationID uuid.UUID, mark time.Time, intentIDs []uuid.UUID) (bool, error) {
 	var released bool
 	err := txretry.Do(ctx, txretry.DefaultAttempts, func() error {
@@ -204,8 +204,10 @@ func (s *PGStore) releaseOnce(ctx context.Context, reservationID uuid.UUID, mark
 }
 
 // paymentOwnsHold reports whether a checkout of the reservation is in
-// manual_review or one of its payment attempts succeeded. Read inside the
-// release transaction, after the checkouts are locked.
+// manual_review or one of its payment attempts succeeded. A payment settled as
+// a late payment (late_payments) without taking places again, of an abandoned or
+// expired checkout, owns nothing. Read inside the release transaction, after the
+// checkouts are locked. GetExpiredReservationsHoldAware has the same guard.
 func paymentOwnsHold(ctx context.Context, tx pgx.Tx, reservationID uuid.UUID, checkouts []gen.LockedCheckoutOfHold) (bool, error) {
 	for _, c := range checkouts {
 		if c.State == "manual_review" {
@@ -220,6 +222,9 @@ func paymentOwnsHold(ctx context.Context, tx pgx.Tx, reservationID uuid.UUID, ch
 		    JOIN   payment_intents pi ON pi.checkout_session_id = cs.id
 		    WHERE  cs.reservation_id = $1
 		      AND  pi.state = 'succeeded'
+		      AND  NOT (cs.state IN ('abandoned', 'expired')
+		                AND EXISTS (SELECT 1 FROM late_payments lp
+		                            WHERE lp.payment_intent_id = pi.id AND lp.outcome <> 'reacquired'))
 		)`, reservationID).Scan(&succeeded); err != nil {
 		return false, fmt.Errorf("holdclose: succeeded payment lookup: %w", err)
 	}

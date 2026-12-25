@@ -152,6 +152,14 @@ func arenaCurrency(ctx context.Context, q *gen.Queries, plan importPlan, m arena
 	return m.Ctx.Currency, nil
 }
 
+// changedCurrency is the currency to write to a session, nil when it has it.
+func changedCurrency(want, stored string) *string {
+	if want == stored {
+		return nil
+	}
+	return &want
+}
+
 // executeArenaImport is the source=arena counterpart of executeImport.
 func (h *Handler) executeArenaImport(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importPlan, warnings *warningSink) (importResult, error) {
 	match, err := h.matchArenaSession(ctx, q, tx, plan)
@@ -786,7 +794,7 @@ func (h *Handler) upsertArenaSession(
 	if plan.Request.Publish && m.Ctx.Status == "draft" {
 		status = "scheduled"
 	}
-	if _, err := q.UpdateSession(ctx, m.SessionID, eventID, &venueID, &startAt, &endAt, capacityPtr, nil, status, nil, &plan.Currency, "override"); err != nil {
+	if _, err := q.UpdateSession(ctx, m.SessionID, eventID, &venueID, &startAt, &endAt, capacityPtr, nil, status, nil, changedCurrency(plan.Currency, m.Ctx.Currency), "override"); err != nil {
 		return uuid.Nil, false, fmt.Errorf("update session: %w", err)
 	}
 	if err := applyImportSaleTimes(ctx, q, plan, m.SessionID, eventID, startAt); err != nil {

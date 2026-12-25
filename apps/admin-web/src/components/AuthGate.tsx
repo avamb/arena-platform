@@ -35,8 +35,11 @@ interface AuthGateProps {
 // email-link alias /reset-password MUST be reachable without a session —
 // the reset email lands in a browser that has never signed in (AB-23/#409:
 // gating them on /login stranded the operator on an eternal
-// "Redirecting to sign-in" spinner).
+// "Redirecting to sign-in" spinner). The same holds for every other page a
+// letter links to: /verify-email and /accept-invite.
 const PUBLIC_PATHS: ReadonlySet<string> = new Set([
+  "/accept-invite",
+  "/verify-email",
   "/login",
   "/password-reset",
   "/reset-password",

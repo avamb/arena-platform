@@ -523,6 +523,8 @@ func TestRefresh_CategoriesChangedElsewhere(t *testing.T) {
 
 func TestRefresh_ACancelledOrDeletedDateIsNotSent(t *testing.T) {
 	x := loadTwoDates(t)
+	x.f.tiers[x.s2.Id][0].Name = x.f.tiers[x.s1.Id][0].Name
+	reload(t, x)
 	r, d := x.r, x.d
 	r.press("e:tickets", stTDate)
 	r.press("td:all", stTCatName)

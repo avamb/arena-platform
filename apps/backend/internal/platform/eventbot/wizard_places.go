@@ -2,11 +2,12 @@ package eventbot
 
 // wizard_places.go — the places of the categories that replace others.
 //
-// A category left out of a date's new list is closed, never deleted: the
-// places sold or held in it stay taken. The category that comes in its place
-// therefore gets the places of the date less the ones already taken, so the
-// date never offers more places than it has. The numbers come from the last
-// read of the date (wizard_fresh.go), which runs right before every save.
+// Only categories sold at once are replaced here; one category and a line keep
+// their categories and their places (wizard_shape.go). A category left out of
+// a date's new list is closed, never deleted: the places sold or held in it
+// stay taken. The category that comes in its place therefore gets the places
+// entered less the ones already taken. The numbers come from the last read of
+// the date (wizard_fresh.go), which runs right before every save.
 
 import (
 	"strconv"
@@ -16,10 +17,7 @@ import (
 // placeSwap is what closing categories of an existing date means for its places.
 type placeSwap struct {
 	Taken int // sold or held in the categories this save closes
-	// Head is the number of places of a single category or of a whole line, 0
-	// to leave the places of the date as they are.
-	Head int
-	// Places are the places of categories sold at once, by index.
+	// Places are the places of the entered categories, by index.
 	Places []int
 	// Refused is the text key of a set that cannot be saved without offering
 	// too many places or leaving the date with nothing on sale.
@@ -41,6 +39,9 @@ func (d *Draft) placeSwapOf(i int) (placeSwap, bool) {
 		return placeSwap{}, false
 	}
 	site, tk := loaded.Tickets, *d.ticketsOf(i)
+	if tk.Mode != ModeParallel {
+		return placeSwap{}, false
+	}
 	carried := map[string]bool{}
 	for _, c := range tk.Categories {
 		if c.TierID != "" {
@@ -52,7 +53,7 @@ func (d *Draft) placeSwapOf(i int) (placeSwap, bool) {
 		anyOpen = anyOpen || !c.Closed
 	}
 	var sw placeSwap
-	total, closing, keptClosed := 0, 0, false
+	closing, keptClosed := 0, false
 	taken := map[int]int{} // by the position on the site
 	for p, c := range site.Categories {
 		if c.Closed && anyOpen {
@@ -60,7 +61,6 @@ func (d *Draft) placeSwapOf(i int) (placeSwap, bool) {
 			keptClosed = keptClosed || carried[c.TierID]
 			continue
 		}
-		total += c.Quantity
 		if carried[c.TierID] {
 			keptClosed = keptClosed || c.Closed
 			continue
@@ -74,16 +74,6 @@ func (d *Draft) placeSwapOf(i int) (placeSwap, bool) {
 	}
 	if keptClosed {
 		sw.Refused = "refuse_closed_name"
-		return sw, true
-	}
-	if site.Advanced && len(carried) > 0 {
-		sw.Refused = "refuse_line_part"
-		return sw, true
-	}
-	if tk.Mode != ModeParallel {
-		if sw.Head = total - sw.Taken; sw.Head < 1 {
-			sw.Refused = "refuse_no_places"
-		}
 		return sw, true
 	}
 	sw.Places = make([]int, len(tk.Categories))
@@ -123,25 +113,95 @@ func (d *Draft) placeSwapOf(i int) (placeSwap, bool) {
 	return sw, true
 }
 
+// leavesNothing reports that date i has free places on sale now and would
+// have none after the save. An add-on is not sold on its own.
+func (d *Draft) leavesNothing(i int) bool {
+	site, tk := d.siteTickets(i), *d.ticketsOf(i)
+	if tk.Mode != ModeParallel {
+		return false // the places stay where they are
+	}
+	now := map[string]DraftCategory{}
+	before := false
+	for _, c := range site.Categories {
+		if !c.Closed {
+			now[c.TierID] = c
+			before = before || (!c.Addon && c.Quantity > c.Used)
+		}
+	}
+	for _, c := range tk.Categories {
+		x, open := now[c.TierID]
+		if c.Addon || (c.TierID != "" && !open) {
+			continue // a closed category stays closed
+		}
+		// A number below the places taken is not applied: the old one stays.
+		if c.TierID == "" || c.Places > x.Used || (c.Places < x.Used && x.Quantity > x.Used) {
+			return false
+		}
+	}
+	return before
+}
+
+// grownNote names the categories of date i that stay and get more places than
+// they have, "" for none.
+func (w *Wizard) grownNote(loc string, d *Draft, i int) string {
+	tk := d.ticketsOf(i)
+	if d.Sessions[i].seated() || tk.Mode != ModeParallel {
+		return ""
+	}
+	had := map[string]int{}
+	for _, c := range d.siteTickets(i).Categories {
+		had[c.TierID] = c.Quantity
+	}
+	var parts []string
+	for _, c := range tk.Categories {
+		if n, ok := had[c.TierID]; ok && c.TierID != "" && c.Places > n {
+			parts = append(parts, quoted(loc, c.Name)+": "+strconv.Itoa(n)+" → "+strconv.Itoa(c.Places))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return w.texts.T(loc, "bot.wz.preview_warn_grows", map[string]any{"When": dateLabel(d.Sessions[i]), "List": strings.Join(parts, ", ")})
+}
+
+// renameNote names the categories of date i that keep their id under a new
+// name, with the tickets sold in them: those show the new name too.
+func (w *Wizard) renameNote(loc string, d *Draft, i int) string {
+	was := map[string]DraftCategory{}
+	for _, c := range d.siteTickets(i).Categories {
+		was[c.TierID] = c
+	}
+	var parts []string
+	for _, c := range d.ticketsOf(i).Categories {
+		old, ok := was[c.TierID]
+		if ok && c.TierID != "" && strings.TrimSpace(old.Name) != strings.TrimSpace(c.Name) {
+			parts = append(parts, w.texts.T(loc, "bot.wz.preview_rename_item", map[string]any{"Old": quoted(loc, old.Name), "New": quoted(loc, c.Name), "Count": old.Sold}))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return w.texts.T(loc, "bot.wz.preview_warn_rename", map[string]any{"When": dateLabel(d.Sessions[i]), "List": strings.Join(parts, "; ")})
+}
+
 // swapNotes tells what a save does with the places of date i.
 func (w *Wizard) swapNotes(loc string, d *Draft, i int) []string {
 	when := dateLabel(d.Sessions[i])
 	sw, ok := d.placeSwapOf(i)
 	var out []string
 	if ok && sw.Refused == "" && sw.Taken > 0 {
-		list := strconv.Itoa(sw.Head)
-		if sw.Places != nil {
-			var parts []string
-			for j, c := range d.ticketsOf(i).Categories {
-				if c.TierID == "" {
-					parts = append(parts, quoted(loc, c.Name)+" — "+strconv.Itoa(sw.Places[j]))
-				}
+		var parts []string
+		for j, c := range d.ticketsOf(i).Categories {
+			if c.TierID == "" {
+				parts = append(parts, quoted(loc, c.Name)+" — "+strconv.Itoa(sw.Places[j]))
 			}
-			list = strings.Join(parts, ", ")
 		}
-		if list != "" {
-			out = append(out, w.texts.T(loc, "bot.wz.preview_warn_taken", map[string]any{"When": when, "Count": sw.Taken, "List": list}))
+		if len(parts) > 0 {
+			out = append(out, w.texts.T(loc, "bot.wz.preview_warn_taken", map[string]any{"When": when, "Count": sw.Taken, "List": strings.Join(parts, ", ")}))
 		}
+	}
+	if note := w.grownNote(loc, d, i); note != "" {
+		out = append(out, note)
 	}
 	if n := d.takenInClosed(i); n > 0 && d.newCategories(i) {
 		out = append(out, w.texts.T(loc, "bot.wz.preview_warn_taken_before", map[string]any{"When": when, "Count": n}))
@@ -180,8 +240,18 @@ func (d *Draft) newCategories(i int) bool {
 // refusal is why date i cannot be saved as it stands, "" when it can.
 func (w *Wizard) refusal(loc string, d *Draft, i int) string {
 	s := d.Sessions[i]
+	entered := s.SessionID != "" && s.Dirty && s.External == nil && !s.seated()
+	if entered {
+		zone, _ := zoneOf(VenueRef{Timezone: s.Timezone})
+		if why, name := setProblem(*d.ticketsOf(i), d.siteTickets(i), zone); why != "" {
+			return w.texts.T(loc, "bot.wz."+why, map[string]any{"When": dateLabel(s), "Name": Esc(name)})
+		}
+	}
 	if sw, ok := d.placeSwapOf(i); ok && sw.Refused != "" {
 		return w.texts.T(loc, "bot.wz."+sw.Refused, map[string]any{"When": dateLabel(s), "Count": sw.Taken})
+	}
+	if entered && d.leavesNothing(i) {
+		return w.texts.T(loc, "bot.wz.refuse_nothing_free", map[string]any{"When": dateLabel(s)})
 	}
 	if s.SessionID == "" && s.External == nil && !s.zoneKnown() && (d.ticketsOf(i).dayBound() || s.SalesEndMin != 0 || s.DoorsMin != 0) {
 		return w.texts.T(loc, "bot.wz.no_zone_steps", nil)

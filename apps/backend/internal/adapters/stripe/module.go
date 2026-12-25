@@ -431,7 +431,7 @@ func (a *Adapter) RefundStatus(ctx context.Context, providerRefundID string) (pa
 		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
 			return payments.RefundResult{}, fmt.Errorf("stripe: RefundStatus: %w: %w", payments.ErrRefundNotFound, err)
 		}
-		return payments.RefundResult{}, fmt.Errorf("stripe: RefundStatus: %w", err)
+		return payments.RefundResult{}, markRefusedKey(err, fmt.Errorf("stripe: RefundStatus: %w", err))
 	}
 	var refund refundObject
 	if err := json.Unmarshal(rawBody, &refund); err != nil {
@@ -460,7 +460,7 @@ func (a *Adapter) ResolveChargeRef(ctx context.Context, providerPaymentID string
 	}
 	rawBody, _, err := a.doRequest(ctx, http.MethodGet, a.cfg.BaseURL+"/checkout/sessions/"+url.PathEscape(id), nil, "")
 	if err != nil {
-		return "", fmt.Errorf("stripe: ResolveChargeRef: %w", declinedError(err))
+		return "", markRefusedKey(err, fmt.Errorf("stripe: ResolveChargeRef: %w", declinedError(err)))
 	}
 	var session struct {
 		PaymentIntent json.RawMessage `json:"payment_intent"`

@@ -14,8 +14,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/bil24compat"
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/gaquota"
 )
 
 // take marks places of a category as sold and held.
@@ -53,13 +51,6 @@ func (w *keepWorld) edit(ev uuid.UUID) {
 	w.press("wz:e:tickets", "")
 }
 
-func (w *keepWorld) line() (ev, ses uuid.UUID) {
-	next, limit := 1, int32(10)
-	early := keepCat("Early", 15, 40)
-	early.NextCategoryIndex, early.SellLimit = &next, &limit
-	return w.event("Line "+uuid.NewString()[:4], "17.12.2099", "12:00", "18:00", []bil24compat.ImportSessionCategory{early, keepCat("Regular", 20, 0)})
-}
-
 func (w *keepWorld) wantOffered(label string, ses uuid.UUID, all int) {
 	w.t.Helper()
 	if got, free := w.offered(ses); got != all || free == 0 {
@@ -70,83 +61,9 @@ func (w *keepWorld) wantOffered(label string, ses uuid.UUID, all int) {
 func TestBotE2E_WizardReplacedCategoriesKeepTheNumberOfPlaces(t *testing.T) {
 	w := newKeepWorld(t, 9211)
 
-	// One category: the new name stays with it.
-	ev, ses := w.event("One", "14.12.2099", "12:00", "18:00", []bil24compat.ImportSessionCategory{keepCat("Entry", 20, 40)})
-	w.take(ses, "Entry", 4, 2)
-	w.edit(ev)
-	w.say("Admission", "")
-	w.say("25", "")
-	w.press("wz:no", "Правка мероприятия")
-	w.publish()
-	w.wantOffered("one category", ses, 40)
-
-	// Every category of a line.
-	ev, ses = w.line()
-	w.take(ses, "Early", 4, 2)
-	w.edit(ev)
-	w.say("First", "")
-	w.say("15", "")
-	w.say("10", "")
-	w.say("Second", "")
-	w.say("20", "")
-	w.press("wz:last", "Правка мероприятия")
-	if preview := w.publish(); !strings.Contains(preview, "заняты места: 6. Новые категории получат мест: 34.") {
-		t.Errorf("a line, the preview:\n%s", preview)
-	}
-	w.wantOffered("a line", ses, 40)
-
-	// Only the first category of a line, which ends on a day.
-	next := 1
-	early := keepCat("Early", 15, 40)
-	early.NextCategoryIndex, early.SellEndTime = &next, "2099-12-02T00:00:00+02:00"
-	ev, ses = w.event("Line by date", "18.12.2099", "12:00", "18:00", []bil24compat.ImportSessionCategory{early, keepCat("Regular", 20, 0)})
-	w.take(ses, "Early", 4, 2)
-	w.edit(ev)
-	w.say("First", "")
-	w.say("15", "")
-	w.say("01.12.2099", "Вы написали")
-	w.press("wz:dc:2099-12-01", "")
-	w.say("Regular", "")
-	w.say("20", "")
-	w.press("wz:last", "Правка мероприятия")
-	w.publish()
-	w.wantOffered("the head of a line", ses, 40)
-	// The end of the first period hands the places on, once.
-	if _, err := w.pool.Exec(context.Background(), `UPDATE ticket_tiers SET sale_window_end = now() - interval '1 minute' WHERE session_id = $1 AND sale_window_end < '2099-12-10'`, ses); err != nil {
-		t.Fatal(err)
-	}
-	q := gen.New(w.pool)
-	due, err := q.ListDueTierHandOvers(context.Background(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, l := range due {
-		if l.SessionID != ses {
-			continue
-		}
-		if _, err := gaquota.HandOver(context.Background(), q, l); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w.wantOffered("a line after its first period", ses, 40)
-
-	// Only the second category of a line with a limit: it holds the places
-	// that wait.
-	ev, ses = w.line()
-	w.take(ses, "Early", 4, 2)
-	w.edit(ev)
-	w.say("Early", "")
-	w.say("15", "")
-	w.say("10", "")
-	w.say("Second", "")
-	w.say("20", "")
-	w.press("wz:last", "Правка мероприятия")
-	w.publish()
-	w.wantOffered("the tail of a line", ses, 40)
-
 	// Categories sold at once.
 	two := []bil24compat.ImportSessionCategory{keepCat("Adult", 20, 40), keepCat("Child", 10, 20)}
-	ev, ses = w.event("At once", "19.12.2099", "12:00", "18:00", two)
+	ev, ses := w.event("At once", "19.12.2099", "12:00", "18:00", two)
 	w.take(ses, "Adult", 4, 2)
 	parallel := func(first, places string) {
 		w.edit(ev)
@@ -176,30 +93,6 @@ func TestBotE2E_WizardReplacedCategoriesKeepTheNumberOfPlaces(t *testing.T) {
 	w.sameDates("a refused set", ses, before, true)
 	w.press("wz:cancel", "")
 	w.press("wz:cancel:drop", "")
-
-	// "For all sessions" gives the second date the first date's shape.
-	ev, ses = w.event("All dates", "21.12.2099", "12:00", "18:00", []bil24compat.ImportSessionCategory{keepCat("Entry", 20, 40)})
-	res, err := w.direct.ImportEventBundle(context.Background(), w.jwt, w.org, bil24compat.ImportSessionRequest{
-		Source: bil24compat.SourceArena, ExternalRef: "keep-" + uuid.NewString()[:8],
-		Action:       bil24compat.ImportSessionAction{ArenaEventID: ev.String(), ActionName: "All dates"},
-		ActionEvent:  bil24compat.ImportSessionActionEvent{Day: "22.12.2099", Time: "12:00", Currency: "EUR"},
-		Venue:        bil24compat.ImportSessionVenue{ArenaVenueID: w.venue},
-		CategoryList: two, Publish: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := uuid.MustParse(res.SessionID)
-	w.take(ses, "Entry", 3, 0)
-	w.take(other, "Adult", 4, 2)
-	w.take(other, "Child", 1, 0)
-	w.edit(ev)
-	w.press("wz:td:all", "")
-	w.say("Admission", "")
-	w.say("25", "")
-	w.press("wz:no", "Правка мероприятия")
-	w.publish()
-	w.wantOffered("for all sessions, the first", ses, 40)
-	w.wantOffered("for all sessions, the second", other, 60)
 }
 
 // An archived venue still has its time zone, and the date is shown in it.

@@ -488,8 +488,13 @@ func sameName(a, b string) bool {
 
 // bindTierIDs gives the person's categories the ids the site has now: an id
 // that still exists stays, a category without one takes its namesake's, an id
-// that is gone is dropped (the category is then a new one).
+// that is gone is dropped (the category is then a new one). One category and a
+// line take the site's ids by position (carryOwnTierIDs).
 func bindTierIDs(mine *DraftTickets, site DraftTickets) {
+	if mine.Mode != ModeParallel {
+		carryOwnTierIDs(mine, &site)
+		return
+	}
 	free := map[string]bool{}
 	for _, c := range site.Categories {
 		free[c.TierID] = true
