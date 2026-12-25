@@ -398,6 +398,8 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A new checkout never cancels a payable order; a payment for a cancelled order never answers 500 (supersede)
 * The Stripe publishable key is pasted by the organizer and probed at save (only 401 refuses; a real pk answers 403)
 * AllPay on api16: a live config is judged by the test_mode AllPay reports; unpaid links are closed by payment.allpay_cancel_links, never by a release path (migration 0262)
+* A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
+* An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409); /checkout/{id}/complete needs a succeeded payment of that checkout
 
 ### [Meta integration](docs/agents/meta-integration.md)
 
@@ -434,6 +436,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * An automatic-refund cancel writes its refund in the cancel transaction; a lost budget race is 422 (task 30)
 * v1.ticket.cancelled and v1.ticket.refunded are written in the transaction of their step (task 27)
 * External refunds count against the payment; external-refund is 409 refund.in_flight over a live provider refund; REFUND_TICKET stops unsent ones, caps refundPrice, watchdog external_refund_overlap (task 19)
+* A full refund closes a ticket payment under review (checkout, order, hold); a part refund is refused
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -531,6 +534,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A category colour is #rrggbb or empty on write (category_color_invalid) and the widget re-checks it before SVG
 * Goods sold as an add-on (ticket_tiers.admits=false, 0238): never an entry in MACS, guest list or SCAN_TICKET; filter only in macs, copy with is_addon everywhere
 * A shrink of a hold with an open order may not leave add-ons only (ShrinkHoldTx); before the order the gateway cart may hold them for a moment
+* DELETE /v1/reservations/{id} refuses a hold with an open order or a payable attempt; a completed checkout without its hold is an error of the convert job
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -553,6 +557,7 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A VERIFIED venue is open to every organization (mi…
 * A city is found before it is created: citymatch.FindInCountry (any name, any language, slug, alias of its own country)
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
+* A draft date inside a published event is neither shown nor sold (409 session.not_scheduled); PATCH the session to scheduled
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
@@ -693,6 +698,7 @@ Platform promo codes: validation path, answers, attempts, bot and web promo scre
 * Web promo codes (4-3, apps/event-center) reuse the…
 * A promo code's answers carry sessions and warnings…
 * Every check of a promo code leaves a row in promo_…
+* A code limited to categories discounts only its own lines (ordering.SplitMoney), a late payment keeps the stored lines
 
 ### [Hosted pages, widget and buyer-facing pages](docs/agents/public-pages-widget.md)
 

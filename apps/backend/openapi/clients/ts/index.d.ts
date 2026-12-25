@@ -7076,8 +7076,10 @@ export interface paths {
          *     modes are supported:
          *
          *     * **Paid path** (`total > 0`): `payment_intent_id` and
-         *       `payment_provider` are both required. Transitions
-         *       `pricing_confirmed` → `completed`.
+         *       `payment_provider` are both required, and the payment must be a
+         *       succeeded payment of this checkout. Transitions
+         *       `pricing_confirmed` → `completed`, marks the order paid and
+         *       queues its tickets.
          *     * **Free path** (`total = 0`): body may be empty. Tickets are
          *       issued immediately and email delivery jobs are enqueued.
          *
@@ -7284,6 +7286,14 @@ export interface paths {
          *     from a terminal state returns 409 `payment_intent.terminal_state`;
          *     invalid transitions return 409 `payment_intent.invalid_transition`.
          *
+         *     A ticket payment under review is settled together with its order.
+         *     `succeeded` completes the checkout, marks the order paid and queues
+         *     the tickets when the places are held or can all be taken again;
+         *     otherwise the answer is 409 and nothing changes. `failed` closes the
+         *     checkout and the order and frees the places. A repeat of the same
+         *     decision changes nothing. To return the money, create and approve a
+         *     refund of the full amount: its approval closes the review.
+         *
          *     Requires JWT + the `payment_intent.update` permission.
          */
         post: operations["transitionPaymentIntent"];
@@ -7475,6 +7485,9 @@ export interface paths {
          *     A refund of a shipped shop order is capped at the remaining amount
          *     paid for the products. The delivery fee stays with the shop.
          *
+         *     A ticket payment under review (`manual_review`) is refunded in full
+         *     only.
+         *
          *     A payment with a ticket that was already scanned at the gate (a scan
          *     recorded in arena) is refused with 409 `refund.ticket_scanned`: no
          *     refund is written, the attempt is journaled and the organization's
@@ -7542,6 +7555,9 @@ export interface paths {
          *     transitions directly to `manual_review` for admin resolution.
          *     Approving a refund that is not in `requested` returns 409
          *     `refund.invalid_state`.
+         *
+         *     The approval of a refund of a ticket payment under review closes
+         *     its checkout and its order and frees the places.
          *
          *     Requires JWT + the `refund.approve` permission.
          */
@@ -37551,7 +37567,8 @@ export interface components {
          *     modes:
          *
          *     * **Paid path** (`total > 0`): body MUST carry both
-         *       `payment_intent_id` and `payment_provider`. Transitions
+         *       `payment_intent_id` and `payment_provider`. The payment must be a
+         *       succeeded payment of this checkout. Transitions
          *       `pricing_confirmed` → `completed`.
          *     * **Free path** (`total = 0`, i.e. free tier or 100 %-off promo):
          *       body may be empty or omit payment fields. Tickets are issued
@@ -37562,8 +37579,9 @@ export interface components {
          */
         CompleteCheckoutRequest: {
             /**
-             * @description Provider-side payment intent identifier. Required for the
-             *     paid path; omit / empty for the free path.
+             * @description Payment identifier: the id of the payment intent, or the
+             *     provider's own. Required for the paid path; omit / empty for
+             *     the free path.
              */
             payment_intent_id?: string;
             /**
@@ -72379,7 +72397,8 @@ export interface operations {
             };
             /**
              * @description Insufficient capacity available for the requested quantity
-             *     (`reservation.over_capacity`).
+             *     (`reservation.over_capacity`), or the session is a draft date of
+             *     a published event (`session.not_scheduled`).
              */
             409: {
                 headers: {
@@ -72554,6 +72573,20 @@ export interface operations {
                 };
             };
             /**
+             * @description The reservation belongs to an order that is paid, open or being
+             *     paid (`reservation.payment_in_progress`): cancel the order
+             *     instead. Or it changed at the same moment
+             *     (`reservation.state_changed`): read it again.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
              * @description Current state does not permit cancellation
              *     (`reservation.invalid_transition`).
              */
@@ -72567,8 +72600,7 @@ export interface operations {
             };
             /**
              * @description Internal server error. Possible codes:
-             *     `reservation.get_failed`, `reservation.cancel_failed`,
-             *     `reservation.commit_failed`.
+             *     `reservation.get_failed`, `reservation.cancel_failed`.
              */
             500: {
                 headers: {
@@ -72651,7 +72683,8 @@ export interface operations {
             };
             /**
              * @description Reservation has already expired and cannot be activated
-             *     (`reservation.expired`).
+             *     (`reservation.expired`), or it changed at the same moment
+             *     (`reservation.state_changed`): read it again.
              */
             409: {
                 headers: {
@@ -74540,8 +74573,13 @@ export interface operations {
             /**
              * @description State machine rejected the transition. Possible codes:
              *     `checkout.invalid_transition` (session not in
-             *     `pricing_confirmed`), `checkout.payment_required`
-             *     (free path attempted on a session with `total > 0`).
+             *     `pricing_confirmed` with a live reservation and an open order),
+             *     `checkout.payment_required`
+             *     (free path attempted on a session with `total > 0`),
+             *     `checkout.payment_not_settled` (the payment named is not a
+             *     succeeded payment of this checkout),
+             *     `payment_intent.amount_differs`, `payment_intent.refund_exists`,
+             *     `payment_intent.another_payment`, `payment_intent.busy`.
              */
             409: {
                 headers: {
@@ -75185,7 +75223,17 @@ export interface operations {
              * @description Transition not valid from the current state, or the intent
              *     is already in a terminal state
              *     (`payment_intent.invalid_transition`,
-             *     `payment_intent.terminal_state`).
+             *     `payment_intent.terminal_state`). For a ticket payment under
+             *     review: `payment_intent.places_unavailable`,
+             *     `payment_intent.session_closed`, `payment_intent.order_closed`,
+             *     `payment_intent.refund_only`, `payment_intent.amount_differs`,
+             *     `payment_intent.second_payment`,
+             *     `payment_intent.already_refunded`,
+             *     `payment_intent.refund_exists`,
+             *     `payment_intent.another_payment`,
+             *     `payment_intent.another_open_order`,
+             *     `payment_intent.provider_confirms`,
+             *     `payment_intent.operator_required`, `payment_intent.busy`.
              */
             409: {
                 headers: {
@@ -75609,6 +75657,23 @@ export interface operations {
                 };
             };
             /**
+             * @description The payment cannot be refunded now. Codes include
+             *     `refund.intent_not_succeeded`, `refund.currency_mismatch`,
+             *     `refund.ticket_scanned`; for a payment under review
+             *     `payment_intent.full_refund_only`,
+             *     `payment_intent.already_refunded` (the provider has returned the
+             *     money) or `payment_intent.second_payment` (another payment paid
+             *     the checkout: return this one at the provider).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /**
              * @description Internal server error (`refund.pi_lookup_failed`,
              *     `refund.create_failed`).
              */
@@ -75802,7 +75867,11 @@ export interface operations {
              * @description Refund is not in the `requested` state
              *     (`refund.invalid_state`), or a ticket it would return money for
              *     was already scanned at the gate (`refund.ticket_scanned`, see
-             *     `error.details.owners_notice`).
+             *     `error.details.owners_notice`), or the payment under review
+             *     cannot be returned this way (`payment_intent.already_refunded`,
+             *     `payment_intent.second_payment`,
+             *     `payment_intent.full_refund_only`,
+             *     `payment_intent.another_payment`, `payment_intent.busy`).
              */
             409: {
                 headers: {

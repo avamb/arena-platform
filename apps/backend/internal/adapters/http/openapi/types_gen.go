@@ -6542,7 +6542,8 @@ type CheckoutTrackingConsentResponse struct {
 // modes:
 //
 //   - **Paid path** (`total > 0`): body MUST carry both
-//     `payment_intent_id` and `payment_provider`. Transitions
+//     `payment_intent_id` and `payment_provider`. The payment must be a
+//     succeeded payment of this checkout. Transitions
 //     `pricing_confirmed` → `completed`.
 //   - **Free path** (`total = 0`, i.e. free tier or 100 %-off promo):
 //     body may be empty or omit payment fields. Tickets are issued
@@ -6551,8 +6552,9 @@ type CheckoutTrackingConsentResponse struct {
 // Sending `payment_provider` without `payment_intent_id` is a 400
 // (`checkout.missing_payment_intent`).
 type CompleteCheckoutRequest struct {
-	// PaymentIntentId Provider-side payment intent identifier. Required for the
-	// paid path; omit / empty for the free path.
+	// PaymentIntentId Payment identifier: the id of the payment intent, or the
+	// provider's own. Required for the paid path; omit / empty for
+	// the free path.
 	PaymentIntentId *string `json:"payment_intent_id,omitempty"`
 
 	// PaymentProvider Payment provider name (e.g. `stripe`, `tinkoff`). Required
