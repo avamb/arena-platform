@@ -381,6 +381,15 @@ func (w *Wizard) Save(ctx context.Context, io SaveIO, ws WizSession, d *Draft, d
 		ref := ""
 		if d.Sessions[i].SessionID == "" {
 			ref = d.refOf(ws.OrgID, draftID, i)
+			turned, err := w.readStatus(ctx, io, ws, d)
+			if err != nil || turned {
+				d.Saved.LastReason = w.texts.T(ws.Locale, "bot.wz.published_meanwhile", nil)
+				if err != nil {
+					d.Saved.LastReason = w.saveReason(ws.Locale, err)
+				}
+				d.refreshChanged()
+				return SaveOutcome{FailedIdx: i, Reason: d.Saved.LastReason}
+			}
 		}
 		req := BuildBundle(d, i, d.Saved.ActionID, posterURL, ref)
 		if ref != "" {
@@ -455,6 +464,8 @@ func (w *Wizard) warningText(loc, code string) string {
 		return w.texts.T(loc, "bot.wz.warn_venue_timezone_kept", nil)
 	case "category_sold_out":
 		return w.texts.T(loc, "bot.wz.warn_category_sold_out", nil)
+	case "session_left_draft":
+		return w.texts.T(loc, "bot.wz.warn_session_left_draft", nil)
 	case "publish_skipped":
 		return w.texts.T(loc, "bot.wz.warn_publish_skipped", nil)
 	case "poster_skipped":

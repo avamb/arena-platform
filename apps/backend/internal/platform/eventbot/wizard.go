@@ -1624,8 +1624,12 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			return d.reject("err_cat_end", t("bot.wz.err_cat_end", nil)), nil
 		}
 		if end := d.savedEnd(); until == "" && end != "" {
-			example := max(end, lastUntil(d.tk().Categories)) // a day the next check accepts
-			return d.reject("end_kept", t("bot.wz.end_kept", map[string]any{"Name": Esc(d.Scratch.Cat.Name), "Date": DisplayDate(end), "Example": DisplayDate(example), "Count": limit})), nil
+			data := map[string]any{"Name": Esc(d.Scratch.Cat.Name), "Date": DisplayDate(end), "Count": limit}
+			if example := d.exampleEnd(end); example != "" {
+				data["Example"] = DisplayDate(example)
+				return d.reject("end_kept", t("bot.wz.end_kept", data)), nil
+			}
+			return d.reject("end_kept", t("bot.wz.end_kept_plain", data)), nil
 		}
 		if until != "" && !d.workZonesKnown() {
 			return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil

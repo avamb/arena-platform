@@ -186,7 +186,7 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 				t.Errorf("no refusal:\n%s", got)
 			}
 			w.sameDates(c.name, ses, before, true)
-			w.step("menu", e2eMessageAs(w.user, "/menu"), "Что будем делать")
+			w.step(e2eMessageAs(w.user, "/menu"), "Что будем делать")
 		})
 	}
 }

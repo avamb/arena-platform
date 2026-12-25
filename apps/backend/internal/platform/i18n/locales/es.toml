@@ -479,6 +479,15 @@ other = "Una parte de «{{.Name}}» puede estar ya en la web, pero ahora no pued
 ["bot.wz.created_deleted"]
 other = "Este evento se ha eliminado en la web. El borrador vuelve a ser un evento nuevo."
 
+["bot.wz.preview_on_sale"]
+other = "El evento está publicado, así que los compradores verán las fechas nuevas en cuanto guarde: {{.List}}."
+
+["bot.wz.published_meanwhile"]
+other = "Mientras tanto alguien publicó el evento. Los compradores verán esta fecha en cuanto la guarde. Si es lo que quiere, pulse «Reintentar»."
+
+["bot.wz.warn_session_left_draft"]
+other = "La fecha sigue siendo un borrador: el evento está publicado, pero los compradores no ven esta fecha. Revísela en la lista de fechas."
+
 ["bot.wz.created_all_cancelled"]
 other = "El evento «{{.Name}}» está creado, pero todas sus fechas están canceladas en la web. Añade una fecha nueva o abre el evento."
 
@@ -4054,6 +4063,9 @@ other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la cat
 
 ["bot.wz.end_kept"]
 other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Example}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+
+["bot.wz.end_kept_plain"]
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número. Para quitar la fecha, abre el centro de eventos web."
 
 ["bot.wz.preview_warn_rename"]
 other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."

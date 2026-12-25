@@ -653,6 +653,15 @@ other = "A part of “{{.Name}}” can be on the site, but I cannot read it now.
 ["bot.wz.created_deleted"]
 other = "This event was deleted on the site. The draft is a new event again."
 
+["bot.wz.preview_on_sale"]
+other = "The event is on sale, so buyers see the new dates as soon as you save: {{.List}}."
+
+["bot.wz.published_meanwhile"]
+other = "Someone published the event in the meantime. Buyers will see this date as soon as you save it. If this is what you want, press “Retry”."
+
+["bot.wz.warn_session_left_draft"]
+other = "The date is still a draft. The event is published, but buyers do not see this date. Check it in the list of dates."
+
 ["bot.wz.created_all_cancelled"]
 other = "The event “{{.Name}}” is created, but all its dates are canceled on the site. Add a new date or open the event."
 
@@ -4229,6 +4238,9 @@ other = "We did not change session {{.When}}. With these dates the sales of the 
 
 ["bot.wz.end_kept"]
 other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Example}} {{.Count}}”. To remove the date, open the web event center."
+
+["bot.wz.end_kept_plain"]
+other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number. To remove the date, open the web event center."
 
 ["bot.wz.preview_warn_rename"]
 other = "Session {{.When}}: these categories get a new name: {{.List}}. The tickets sold in them get the new name too."

@@ -152,6 +152,8 @@ type settled struct {
 	// Refused: the stored bundle was sent again and refused, with this reason.
 	Refused string
 	Notes   []string
+	// Warned is what the server said about the bundle sent again.
+	Warned []string
 }
 
 // settle finds out what became of the dates the draft has no answer about.
@@ -204,7 +206,9 @@ func (w *Wizard) settle(ctx context.Context, io SaveIO, ws WizSession, d *Draft,
 				// Time has passed since the save checked the event: a change
 				// somebody else made is not taken for this write (takeStamp).
 				d.recordSent(p.Ref, res.EventID, res.SessionID, res.CompatIDs.ActionID)
+				told := len(d.Saved.Warnings)
 				w.keepWarnings(ws.Locale, d, res)
+				out.Warned = d.Saved.Warnings[told:]
 				w.takeStamp(ctx, io, ws, d)
 				out.Found = true
 			case refusedByServer(err):
@@ -463,7 +467,7 @@ func (b *Bot) settleDraft(ctx context.Context, chatID int64, msgID *int, from *m
 		b.wizardSave(ctx, chatID, msgID, from, ws, d, d.Key, false)
 		return false
 	}
-	b.wizardRender(ctx, chatID, msgID, ws, d, newsNote(res.Notes))
+	b.wizardRender(ctx, chatID, msgID, ws, d, newsNote(append(res.Notes, res.Warned...)))
 	return false
 }
 
