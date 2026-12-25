@@ -57,6 +57,7 @@
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
   import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
+  import { createStartAttempts } from './lib/startAttempt.js';
   import { createMarketingQuoter, sheetQuote, initialMarketingQuoteState, type MarketingQuoteState } from './lib/marketingQuote.js';
   import type { PromoState } from './lib/promoController.js';
   import { getPromoStrings } from './lib/promoI18n.js';
@@ -246,6 +247,10 @@
     saveDurableCheckoutToken(token, normFeedToken, tokenScope);
   }
 
+  // One press of "Pay" whose answer got lost is repeated with the same key and
+  // body, so the next press replays that order instead of creating another.
+  const startAttempts = createStartAttempts();
+
   /**
    * @param owner The order being forgotten. The localStorage copy is shared
    *              by every tab of the page, so it goes only while it still
@@ -253,6 +258,7 @@
    *              with no order nothing is taken from it.
    */
   function forgetCheckoutToken(owner: string | null): void {
+    startAttempts.drop();
     clearCheckoutToken(undefined, tokenScope);
     if (owner) clearDurableCheckoutToken(normFeedToken, tokenScope, undefined, owner);
   }
@@ -1758,7 +1764,7 @@
       if (consent) payload.consent = consent;
       // The sheet may have been skipped (a restored cart): InitiateCheckout is still owed.
       sendInitiateCheckout();
-      const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase);
+      const response = await postCheckoutStart(normFeedToken, payload, resolvedApiBase, startAttempts);
       // The checkout started: the next cart is a new one for AddToCart.
       addToCartScheduler.cancel();
       addToCart = initialAddToCartState();
@@ -1792,6 +1798,15 @@
         paymentCurrency = response.shop?.currency ?? response.pricing?.currency ?? '';
         cartSheetOpen = false;
         stage = 'paying';
+        return;
+      }
+      if (embedded?.mode === 'elements' && !embedded.client_secret) {
+        // A replayed answer: the platform never stores the secret, the order's
+        // status hands it out and opens the payment screen.
+        cartSheetOpen = false;
+        orderUnpaidAfterMs = 0;
+        stage = 'order-status';
+        await loadOrderStatus(response.checkout_token, true);
         return;
       }
       const redirectUrl = (response.redirect_url ?? '').trim();
@@ -2248,6 +2263,7 @@
       });
       return;
     }
+    startAttempts.drop();
     clearPaymentBlock();
     checkoutError = null;
     stage = 'selecting';
