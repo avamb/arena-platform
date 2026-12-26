@@ -3,13 +3,15 @@
 //
 //   - succeeded: the money is there. The tickets are issued when the places
 //     are still held, or can all be taken again at the prices the buyer paid.
-//     Otherwise nothing changes.
+//     Otherwise nothing changes. A date or an event that is cancelled, deleted
+//     or over is refused first (date_still_on.go).
 //   - failed: there is no money (the provider declined it, or returned it on
 //     its own side). The checkout and the order are closed, the hold is freed.
 //   - a full refund through POST /v1/refunds closes them the same way when it
 //     is approved (closeReviewForRefundTx).
 //
-// Locks, as the webhook takes them: payment, checkout, reservation, order.
+// Locks, as the webhook takes them: payment, checkout, reservation, order, then
+// the sessions row.
 package hcheckout
 
 import (
@@ -291,6 +293,11 @@ var errAnotherPayment = reviewConflict("another_payment",
 func (h *Handler) issueReviewedTicketsTx(ctx context.Context, tx pgx.Tx, t ticketReview, pi gen.PaymentIntentRow, eventType string) error {
 	q := gen.New(tx)
 	ord := t.ord
+	if ord != nil {
+		if err := refuseClosedDateTx(ctx, tx, ord.SessionID); err != nil {
+			return err
+		}
+	}
 	if ord != nil && ord.Status == ordering.StatusManualReview {
 		err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 			moved, uerr := gen.New(sp).UpdateOrderStatus(ctx, ord.ID, pi.OrgID, ordering.StatusPendingPayment, nil, nil)
@@ -334,19 +341,6 @@ func (h *Handler) issueReviewedTicketsTx(ctx context.Context, tx pgx.Tx, t ticke
 func (h *Handler) reholdReviewedTx(ctx context.Context, tx pgx.Tx, t ticketReview, pi gen.PaymentIntentRow, ord gen.OrderRow) error {
 	if ord.Status != ordering.StatusPendingPayment && ord.Status != ordering.StatusExpired {
 		return reviewConflict("order_closed", "the order is closed, the payment can only be returned")
-	}
-	// The lock comes first and the check second, so that a cancellation which
-	// is being written is waited for and seen.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, ord.SessionID); err != nil {
-		return fmt.Errorf("lock session: %w", err)
-	}
-	var open bool
-	if err := tx.QueryRow(ctx, `SELECT s.status <> 'cancelled' AND s.deleted_at IS NULL AND e.deleted_at IS NULL
-		FROM sessions s JOIN events e ON e.id = s.event_id WHERE s.id = $1`, ord.SessionID).Scan(&open); err != nil {
-		return fmt.Errorf("load session: %w", err)
-	}
-	if !open {
-		return reviewConflict("session_closed", "the session is cancelled, the payment can only be returned")
 	}
 	err := savepoint(ctx, tx, func(sp pgx.Tx) error {
 		return h.reholdForLatePaymentTx(ctx, sp, pi, t.cs, ord, false)

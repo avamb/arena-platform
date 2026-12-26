@@ -2019,6 +2019,9 @@ other = "\n\n🎟 <b>Entradas: {{.N}}</b>"
 ["bot.ord.tickets_more"]
 other = "… y {{.N}} más"
 
+["bot.ord.not_issued_date_cancelled"]
+other = "\n\n⚠️ Sin entradas: el pago llegó después de cancelar la fecha. El dinero no se devuelve solo, tú decides."
+
 ["bot.ord.no_tickets"]
 other = "\n\n🎟 No se han emitido entradas."
 

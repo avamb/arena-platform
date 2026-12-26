@@ -1,5 +1,5 @@
 // Package latepayment names a payment that arrived after its order stopped
-// waiting for it (spec 62 §5.4 п. 4, П-15): the three cases, the three
+// waiting for it (spec 62 §5.4 п. 4, П-15): the cases, the
 // outcomes and the buyer's letter job. The decision itself is made by the
 // payment webhook (hcheckout late_payment.go) on its own transaction; the
 // letter is written by the delivery worker. This package is the vocabulary
@@ -23,6 +23,10 @@ const (
 	// CaseAfterWindow: paid after the window closed (the provider states
 	// when it was paid). Refunded in full.
 	CaseAfterWindow = "after_window"
+	// CaseDateCancelled: the date was cancelled, or the event or the date was
+	// deleted, before the payment arrived (migration 0266, package dategone).
+	// The payment is recorded as received and no ticket is issued.
+	CaseDateCancelled = "date_cancelled"
 )
 
 // Outcomes (late_payments.outcome).
@@ -37,6 +41,10 @@ const (
 	// order is parked in manual_review for the organizer to return the
 	// money by hand.
 	OutcomeOperatorReview = "operator_review"
+	// OutcomeOrganizerDecides: the order is paid, has no tickets and waits
+	// for the organizer, who refunds it with the usual button or does not.
+	// arena returns nothing by itself.
+	OutcomeOrganizerDecides = "organizer_decides"
 )
 
 // ReasonProviderRefundUnavailable is shared by the late payment and its
@@ -47,7 +55,18 @@ const ReasonProviderRefundUnavailable = "provider_refund_unavailable"
 // late payment. Payload: {"payment_intent_id": "<uuid>"}.
 const JobTypeEmail = "checkout.late_payment_email"
 
-// JobPayload is the letter job's payload.
+// JobTypeDateCancelledEmail is the same letter for a payment for a cancelled
+// date (OutcomeOrganizerDecides). It is a type of its own so that a worker of
+// the version before it, after a rollback of the image, has no handler for it:
+// the job waits and fails there instead of sending the old letter, which
+// promises a refund nobody makes. Payload: JobPayload.
+const JobTypeDateCancelledEmail = "checkout.payment_after_cancel_email"
+
+// JobTypeOrganizerNotice is the worker job that tells the owners of the
+// organization about a payment for a cancelled date, once. Payload: JobPayload.
+const JobTypeOrganizerNotice = "checkout.payment_after_cancel_notice"
+
+// JobPayload is the payload of these jobs.
 type JobPayload struct {
 	PaymentIntentID string `json:"payment_intent_id"`
 }

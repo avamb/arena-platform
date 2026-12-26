@@ -60,6 +60,7 @@ import {
   scannedTickets,
   selectAll,
   setPart,
+  NOT_ISSUED,
   ticketLabel,
   toggleTicket,
   wholeOrder,
@@ -364,10 +365,17 @@ interface BodyProps {
   money: (minor: number, currency: string) => string;
 }
 
-function ticketText(tk: OrderRefundTicketOption): string {
+type Translate = ReturnType<typeof useI18n>["t"];
+
+/** A ticket's number, or words for an order paid after its date was cancelled: it has no tickets. */
+function unitLabel(tk: OrderRefundTicketOption, t: Translate): string {
+  return tk.status === NOT_ISSUED ? t("refund.notIssued") : ticketLabel(tk);
+}
+
+function ticketText(tk: OrderRefundTicketOption, t: Translate): string {
   return tk.seat_label !== null && tk.seat_label !== undefined && tk.seat_label !== ""
-    ? `${ticketLabel(tk)} · ${tk.seat_label}`
-    : ticketLabel(tk);
+    ? `${unitLabel(tk, t)} · ${tk.seat_label}`
+    : unitLabel(tk, t);
 }
 
 function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprove, onContinue, onBack, onGo, sending, money }: BodyProps) {
@@ -392,7 +400,7 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
       {cashbackPlate}
       {busy.length > 0 && (
         <p className="notice" role="status" data-testid="refund-in-progress">
-          {t("refund.inProgressNote", { tickets: busy.map(ticketLabel).join(", ") })}
+          {t("refund.inProgressNote", { tickets: busy.map((x) => unitLabel(x, t)).join(", ") })}
         </p>
       )}
       {scannedList.length > 0 && entry === "pick" && (
@@ -437,7 +445,7 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
             <ul className="facts">
               {plan.tickets.map((x) => (
                 <li key={x.ticket.ticket_id} data-testid="refund-final-ticket">
-                  {ticketText(x.ticket)} · {money(x.amount, plan.currency)}
+                  {ticketText(x.ticket, t)} · {money(x.amount, plan.currency)}
                 </li>
               ))}
             </ul>
@@ -452,7 +460,7 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
           <dd data-testid="refund-final-letter">{t(plan.notifyBuyer ? "refund.final.letterYes" : "refund.final.letterNo")}</dd>
         </dl>
         <p className="notice notice-bad" role="note">
-          {t("refund.final.warning")}
+          {t(plan.tickets.some((x) => x.ticket.status === NOT_ISSUED) ? "refund.final.warningNotIssued" : "refund.final.warning")}
         </p>
         {!canApprove && (
           <p className="notice" role="note" data-testid="refund-needs-approval">
@@ -499,7 +507,7 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
                   data-ticket={tk.ticket_id}
                 />
                 <span>
-                  {ticketText(tk)} · {t("refund.refundable", { amount: money(tk.refundable, o.currency) })}
+                  {ticketText(tk, t)} · {t("refund.refundable", { amount: money(tk.refundable, o.currency) })}
                 </span>
               </label>
             </li>
@@ -529,7 +537,7 @@ function RefundBody({ o, number, step, draft, setDraft, problem, plan, canApprov
           {chosen.map((tk) => (
             <TextField
               key={tk.ticket_id}
-              label={t("refund.partTicket", { ticket: ticketText(tk), amount: money(tk.refundable, o.currency) })}
+              label={t("refund.partTicket", { ticket: ticketText(tk, t), amount: money(tk.refundable, o.currency) })}
               value={draft.parts[tk.ticket_id] ?? ""}
               onChange={(v) => setDraft(setPart(draft, tk.ticket_id, v))}
               testId={`refund-part-${tk.ticket_id}`}
@@ -610,8 +618,9 @@ function RefundResult({
   const { t, locale } = useI18n();
   const provider = providerName(options?.provider ?? "");
   const label = (ticketId: string | null | undefined) => {
+    if (ticketId === null || ticketId === undefined) return t("refund.notIssued");
     const tk = options?.tickets.find((x) => x.ticket_id === ticketId);
-    return tk !== undefined ? ticketLabel(tk) : (ticketId ?? "").slice(0, 8);
+    return tk !== undefined ? ticketLabel(tk) : ticketId.slice(0, 8);
   };
   return (
     <div className="notice" role="status" data-testid="refund-result">

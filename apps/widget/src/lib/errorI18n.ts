@@ -33,6 +33,9 @@ export interface ErrorStrings {
   check_again: string;
   /** The platform prices the cart otherwise than the sheet did; {total} is the new total. */
   price_changed: string;
+  /** The payment came after the date was cancelled: final, no refund is promised. */
+  date_cancelled_title: string;
+  date_cancelled_text: string;
 }
 
 export const ERROR_I18N: Record<string, ErrorStrings> = {
@@ -46,6 +49,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Try again a little later.',
     check_again: 'Check again',
     price_changed: 'The price has changed. The new total is {total}. Check it before you continue.',
+    date_cancelled_title: 'Payment received, but the date was cancelled',
+    date_cancelled_text: 'We did not issue tickets for this order. The organizer will contact you about your payment.',
   },
   ru: {
     payment_unavailable:
@@ -57,6 +62,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Попробуйте снова чуть позже.',
     check_again: 'Проверить ещё раз',
     price_changed: 'Цена изменилась. Новая сумма: {total}. Проверьте её, прежде чем продолжить.',
+    date_cancelled_title: 'Оплата получена, но сеанс отменён',
+    date_cancelled_text: 'Мы не выпустили билеты по этому заказу. Организатор свяжется с вами по поводу оплаты.',
   },
   cs: {
     payment_unavailable:
@@ -68,6 +75,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Zkuste to znovu o chvíli později.',
     check_again: 'Zkontrolovat znovu',
     price_changed: 'Cena se změnila. Nová celková částka: {total}. Než budete pokračovat, zkontrolujte ji.',
+    date_cancelled_title: 'Platbu jsme přijali, ale termín byl zrušen',
+    date_cancelled_text: 'Vstupenky k této objednávce jsme nevystavili. Pořadatel vás bude kontaktovat ohledně platby.',
   },
   he: {
     payment_unavailable:
@@ -79,6 +88,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'נסו שוב קצת מאוחר יותר.',
     check_again: 'בדיקה חוזרת',
     price_changed: 'המחיר השתנה. הסכום החדש: {total}. בדקו אותו לפני שתמשיכו.',
+    date_cancelled_title: 'התשלום התקבל, אך המועד בוטל',
+    date_cancelled_text: 'לא הנפקנו כרטיסים להזמנה הזאת. המארגן ייצור איתכם קשר בנוגע לתשלום.',
   },
   es: {
     payment_unavailable:
@@ -90,6 +101,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Inténtalo de nuevo un poco más tarde.',
     check_again: 'Comprobar de nuevo',
     price_changed: 'El precio ha cambiado. El nuevo total es {total}. Compruébalo antes de continuar.',
+    date_cancelled_title: 'Hemos recibido el pago, pero la fecha se ha cancelado',
+    date_cancelled_text: 'No hemos emitido entradas para este pedido. El organizador se pondrá en contacto contigo sobre el pago.',
   },
   de: {
     payment_unavailable:
@@ -101,6 +114,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Versuchen Sie es etwas später noch einmal.',
     check_again: 'Erneut prüfen',
     price_changed: 'Der Preis hat sich geändert. Der neue Gesamtbetrag ist {total}. Prüfen Sie ihn, bevor Sie fortfahren.',
+    date_cancelled_title: 'Zahlung erhalten, aber der Termin wurde abgesagt',
+    date_cancelled_text: 'Für diese Bestellung haben wir keine Tickets ausgestellt. Der Veranstalter meldet sich bei Ihnen wegen der Zahlung.',
   },
   fr: {
     payment_unavailable:
@@ -112,6 +127,8 @@ export const ERROR_I18N: Record<string, ErrorStrings> = {
     try_later: 'Réessayez un peu plus tard.',
     check_again: 'Vérifier à nouveau',
     price_changed: 'Le prix a changé. Le nouveau total est {total}. Vérifiez-le avant de continuer.',
+    date_cancelled_title: "Paiement reçu, mais la date a été annulée",
+    date_cancelled_text: "Nous n'avons pas émis de billets pour cette commande. L'organisateur vous contactera au sujet du paiement.",
   },
 };
 

@@ -396,6 +396,9 @@ func (h *refundEmail) buildMessage(ctx context.Context, orderID, orgID uuid.UUID
 		Refund: &templates.RefundData{Total: formatMoney(total, currency),
 			TicketsCancelled: allVoid, SomeTicketsCancelled: anyCancel && !allVoid},
 	}
+	if len(ticketIDs) == 0 {
+		data.Refund.OrderNumber = data.Contact.OrderNumber
+	}
 	if orderEvents != uuid.Nil {
 		data.WhiteLabel = whiteLabelForEvent(ctx, whiteLabelResolver(h.opts.DB), h.logger, orderEvents)
 	} else {

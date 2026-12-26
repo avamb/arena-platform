@@ -402,9 +402,33 @@ func TestAllPayPaidClosed_RefundWaitsForADispute(t *testing.T) {
 	})
 }
 
+// leftToOrganizer: the date or the event is cancelled or deleted, so the order
+// is paid without tickets, nothing goes back by itself and the goods of the cart
+// are sold. Nothing that comes later changes it.
+func (o *closedOrder) leftToOrganizer(t *testing.T, hook []byte) {
+	t.Helper()
+	for _, when := range []string{"settled", "after a repeat"} {
+		runIssueJobs(t, t.Context(), o.srv, o.cs)
+		if s := lsRead(t, o.allpayFixture, o.cs); s.Order != "paid" || s.Checkout != "completed" || s.Outcome != "organizer_decides" ||
+			s.Late != 1 || s.Letters != 1 || s.Refunds != 0 || s.Tickets != 0 || s.PlacesHeld != 0 || s.PlacesSold != 0 {
+			t.Errorf("%s: %+v; want a paid order without tickets that waits for the organizer", when, s)
+		}
+		if o.cart != nil {
+			if g := o.cart.goods(t); g.shelf() != (lcGoods{Order: "paid", Stock: 3, Sold: 1}) {
+				t.Errorf("%s: goods = %+v; want one sale", when, g)
+			}
+		}
+		if code, body := postAllPayWebhook(t, o.srv, o.configWebhookPath(), hook); code != http.StatusOK {
+			t.Fatalf("a notice after it = %d %s", code, body)
+		}
+		o.pass(t)
+	}
+}
+
 // The payment is found when nobody can go to the date any more: its places are
-// free, but they are not taken again and the money goes back once. A date that
-// has begun still sells.
+// free, but they are not taken again. After a cancellation or a deletion, of the
+// date or of the event, the organizer decides (package dategone); after the end
+// of the date the money goes back once. A date that has begun still sells.
 func TestAllPayPaidClosed_DateCancelledOrOver(t *testing.T) {
 	dates := map[string]string{
 		"cancelled":       `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
@@ -433,13 +457,15 @@ func TestAllPayPaidClosed_DateCancelledOrOver(t *testing.T) {
 					} else if code, body := postAllPayWebhook(t, o.srv, o.configWebhookPath(), hook); code != http.StatusOK {
 						t.Fatalf("notice = %d %s", code, body)
 					}
-					o.settledOnce(t, date != "begun", hook)
-					want := "date_cancelled"
+					want := ""
 					switch date {
-					case "over":
-						want = "date_over"
-					case "begun":
-						want = ""
+					case "over", "begun":
+						if date == "over" {
+							want = "date_over"
+						}
+						o.settledOnce(t, date == "over", hook)
+					default:
+						o.leftToOrganizer(t, hook)
 					}
 					if got := lsRead(t, o.allpayFixture, o.cs).Reason; got != want {
 						t.Errorf("reason = %q; want %q", got, want)

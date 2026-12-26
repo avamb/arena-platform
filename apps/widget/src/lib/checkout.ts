@@ -431,15 +431,19 @@ export interface CheckoutStatusTicketItem {
  * Public-facing order status as the widget handles it. The platform also
  * answers needs_help and refunded; getCheckoutStatus folds those into pending
  * and failed. cancelled (the buyer cancelled through POST .../cancel, or an
- * operator did) is final and shows the closed-order screen.
+ * operator did) is final and shows the closed-order screen. date_cancelled is
+ * a needs_help order paid after its date was cancelled: final, no tickets, the
+ * organizer decides about the money.
  */
-export type CheckoutPublicStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'cancelled';
+export type CheckoutPublicStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'cancelled' | 'date_cancelled';
 
 /** Response from GET /v1/public/checkout/{token}. */
 export interface CheckoutStatusResponse {
   status: CheckoutPublicStatus;
   checkout_token: string;
   checkout_session_id: string;
+  /** What became of a payment that came late; organizer_decides makes status date_cancelled. */
+  late_payment?: string | null;
   /**
    * The order number the ticket e-mail and the PDF print (orders.system_id).
    * Present once the order exists; the success screen shows it.

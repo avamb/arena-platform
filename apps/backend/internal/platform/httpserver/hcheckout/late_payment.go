@@ -17,7 +17,9 @@
 //	                             never a partial delivery
 //	after_window                 full refund
 //
-// Places of a date that is cancelled, deleted or over are never taken again
+// A payment for a date or an event that was cancelled or deleted normally never
+// gets here: it is recorded and the organizer decides (date_gone.go). Places of
+// such a date, and of one that is over, are never taken again whoever asks
 // (date_still_on.go).
 //
 // The seat links of a closed hold are gone, so the numbered seats are read
@@ -56,6 +58,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // lateReholdMinTTL is the shortest life of a re-acquired hold. The hold only
@@ -538,6 +541,6 @@ func recordLatePayment(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, 
 	if out.outcome == latepayment.OutcomeReacquired {
 		return nil
 	}
-	_, err = tx.Exec(ctx, insertWorkerJobSQL, latepayment.JobTypeEmail, payload, 5)
+	_, err = tx.Exec(ctx, insertWorkerJobSQL, latepayment.JobTypeEmail, payload, worker.LetterMaxAttempts)
 	return err
 }

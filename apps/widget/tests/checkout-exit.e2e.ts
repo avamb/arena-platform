@@ -207,7 +207,8 @@ async function mockPlatform(target: Page | BrowserContext, start: 'elements' | '
         tickets: [],
         expires_at: new Date(Date.now() + 20 * 60 * 1000).toISOString(),
         payment_url: s === 'pending' ? `${HOSTED}?cs=${t}` : null,
-        order_number: s === 'paid' ? 4242 : null,
+        order_number: s === 'paid' || s === 'needs_help' ? 4242 : null,
+        ...(s === 'needs_help' ? { late_payment: 'organizer_decides' } : {}),
       }),
     );
   });
@@ -597,6 +598,27 @@ for (const [label, device] of [
       await expect(widget.getByText('Payment successful!')).toBeVisible({ timeout: 10_000 });
       expect(p.statusCalls).toEqual(['ck-lost', 'ck-lost', 'ck-lost', 'ck-lost']);
       expect(p.starts).toBe(0);
+    });
+
+    test('paid after the date was cancelled: a final screen, nothing to pay or retry, no more reads', async ({ page }) => {
+      const p = await mockPlatform(page, 'hosted', 'ck-gone');
+      await page.addInitScript(recordEvents);
+      await page.goto(`${DEMO}?checkout_token=ck-gone`);
+      const widget = page.locator('#widget-exit');
+      await expect.poll(() => p.statusCalls.length).toBeGreaterThan(0);
+      p.status.set('ck-gone', 'needs_help');
+      const final = widget.getByTestId('order-date-cancelled');
+      await expect(final).toBeVisible({ timeout: 20_000 });
+      await expect(final).toContainText('Payment received, but the date was cancelled');
+      await expect(final).toContainText('The organizer will contact you');
+      await expect(final.getByTestId('order-ref')).toHaveText('4242');
+      await expect(final).not.toContainText(/refund/i);
+      await expect(widget.locator('.order-status').locator('button, a')).toHaveCount(0);
+      const reads = p.statusCalls.length;
+      await page.waitForTimeout(8_000);
+      expect(p.statusCalls.length).toBe(reads);
+      expect(await page.evaluate(() => (window as unknown as Record<string, unknown>)['__arenaEvents'])).toEqual([]);
+      expect(await page.evaluate((k) => sessionStorage.getItem(k), STORAGE_KEY)).toBeNull();
     });
 
     test('"Check again" asks at once', async ({ page }) => {

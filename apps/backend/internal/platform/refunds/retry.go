@@ -42,7 +42,7 @@ type RetryInput struct {
 
 // Retryable reports whether r may be sent again.
 func Retryable(r Refund) bool {
-	if r.Settlement != "provider" || r.Provider == nil || r.TicketID == nil || r.OrderID == nil || r.ProviderRefundID != nil {
+	if r.Settlement != "provider" || r.Provider == nil || r.refundUnit() == nil || r.OrderID == nil || r.ProviderRefundID != nil {
 		return false
 	}
 	if r.Origin == OriginReferralCashback {
@@ -130,7 +130,7 @@ func (e *Engine) Retry(ctx context.Context, in RetryInput) (BatchResult, error) 
 	payID := cur.PaymentIntentID
 	in2 := BatchInput{
 		OrgID: cur.OrgID, OrderID: *cur.OrderID,
-		Items:          []Item{{TicketID: *cur.TicketID, Amount: &amount}},
+		Items:          []Item{{TicketID: *cur.refundUnit(), Amount: &amount}},
 		Reason:         reason,
 		Origin:         cur.Origin,
 		CancelTickets:  cancelTickets,

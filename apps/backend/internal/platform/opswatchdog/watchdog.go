@@ -263,6 +263,7 @@ func (r *runner) runAll(ctx context.Context) {
 		{"payment_unconfirmed", r.checkPaymentUnconfirmed},
 		{"cancel_refund_missing", r.checkCancelRefundMissing},
 		{"external_refund_overlap", r.checkExternalRefundOverlap},
+		{"organizer_unreachable", r.checkOrganizerUnreachable},
 		{"dead_letters", r.checkDeadLetters},
 		{"lag", r.checkLag},
 		{"outbox_stalled", r.checkOutboxStalled},

@@ -417,6 +417,9 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* Rolling back only the image: the letter of a payment for a cancelled date has its own job type, the old worker never sends the old promise (0266)
+* A cancelled event (events.cancelled_at) is a cancelled date for a payment: LockEventSessions first, no letters, earliest known time decides, unknown time never voids an issued order
+* A payment after its date was cancelled or its event deleted: order paid, no tickets, no automatic refund, the organizer decides (dategone, late_payments organizer_decides, 0266)
 * The buyer's cancel closes an order only when the provider said nobody paid; silence is 409 with details.reason provider_unreachable (checkout_cancel_ask.go)
 * A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
 * An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409), two payments under review do not block each other; /checkout/{id}/complete needs a succeeded payment of that checkout
@@ -466,6 +469,8 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The old refund webhook applies an event in one transaction, a failure answers 500 and keeps nothing
 * A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
+* An order without tickets is refunded as one unit whose ticket_id is the order's id (status not_issued, refunds/unissued.go)
+* A refund of an order without tickets obeys disputes; the accounting workbook lists the order as not_issued, orderexport stays ticket-only
 * A full refund closes a ticket payment under review (checkout, order, hold); a part refund is refused
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
@@ -490,6 +495,7 @@ Billing tables, rating, collect, reconcile, credits, invoices and the price-list
 * Platform invoices, credit packs and how their mone…
 * Organizer credit packs and platform invoices are c…
 * White label of a brand (spec 08_architecture/53, m…
+* An order paid after its date was cancelled costs no fee: collect and reconcile leave it out together
 
 ### [Ticket delivery, e-mail letters and PDF](docs/agents/delivery-email-pdf.md)
 
@@ -592,6 +598,7 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
 * An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
 * The bulk price keeps the planned price steps unless windows is sent
+* A cancellation also reaches an order paid a moment ago whose tickets are still being issued (AffectedOrders, TicketsPending)
 * A draft date inside a published event is neither shown nor sold (409 session.not_scheduled); PATCH the session to scheduled
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
@@ -774,6 +781,7 @@ Public page materials, seller block, terms, consent, statistics beacon, widget l
 * The organizer's page /{org} shows poster cards only; an old payment return goes to the event page or shows the order status
 * A hidden public phone (public_contact.phone_hidden) is honored by every buyer-facing reader: seller block, sale terms, move/cancel letters
 * The widget asks for an unread order status again (statusRetry) and sends the shown total as expected_total; only the root component is compiled with customElement
+* The widget shows a final screen for needs_help with late_payment organizer_decides (its status date_cancelled), other needs_help stays pending
 
 ### [Posters, formatted text and the Telegram mini app](docs/agents/posters-rich-text-miniapp.md)
 

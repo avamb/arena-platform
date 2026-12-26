@@ -42,6 +42,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/dategone"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
@@ -291,6 +292,18 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	if err != nil {
 		return nil, fmt.Errorf("IssueTicketsForCheckout: decide on %s: %w", cs.ID, err)
 	}
+	var gone dateGoneIssuance
+	if decision.voidReason == "" {
+		if gone, err = decideDateGoneTx(ctx, tx, order, payments); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: decide on the date of %s: %w", cs.ID, err)
+		}
+		if gone.payment != nil {
+			decision.voidReason = dategone.VoidReason
+			if err := dategone.RecordTx(ctx, tx, *gone.payment); err != nil {
+				return nil, fmt.Errorf("IssueTicketsForCheckout: %s: %w", cs.ID, err)
+			}
+		}
+	}
 	if decision.voidReason != "" {
 		if !decision.alreadyVoided {
 			if err := h.voidIssuanceTx(ctx, tx, cs, order, decision.voidReason, len(existing), expectedCount-len(existing)); err != nil {
@@ -468,6 +481,12 @@ func (h *Handler) IssueTicketsForCheckoutWithOptions(ctx context.Context, cs gen
 	switch {
 	case len(newTickets) == 0:
 		// nothing to deliver
+	case gone.tellInstead:
+		if err := tellAboutCancellationTx(ctx, tx, gone.state, order.ID); err != nil {
+			return nil, fmt.Errorf("IssueTicketsForCheckout: tell the buyer of %s about the cancellation: %w", cs.ID, err)
+		}
+		h.logger.Info("tickets: the date is cancelled, the buyer gets that letter instead of the tickets",
+			slog.String("checkout_session_id", cs.ID.String()), slog.Int("new_tickets_issued", len(newTickets)))
 	case opts.SuppressDelivery:
 		h.logger.Info("tickets: delivery suppressed by caller",
 			slog.String("checkout_session_id", cs.ID.String()),
