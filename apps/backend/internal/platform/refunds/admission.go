@@ -3,8 +3,9 @@ package refunds
 import (
 	"context"
 
-	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/google/uuid"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // AdmissionPending runs in a fresh statement after the scanner locks the ticket.
