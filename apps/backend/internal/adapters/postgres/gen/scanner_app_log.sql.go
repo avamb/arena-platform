@@ -35,11 +35,11 @@ type ScanLogRow struct {
 const listScanLogRows = `-- name: ListScanLogRows :many
 WITH app AS (
     SELECT x.effective_at AS at, x.kind, x.verdict, COALESCE(x.reason, '') AS reason,
-           t.system_ticket_id AS ticket_number, o.system_id AS order_number, tt.name AS category,
+           t.system_ticket_id AS ticket_number, CASE WHEN EXISTS (SELECT 1 FROM sessions ps JOIN events pe ON pe.id=ps.event_id WHERE ps.id=t.session_id AND NOT pe.scanner_privacy AND pe.org_id=$1) THEN o.system_id END AS order_number, tt.name AS category,
            t.seat_sector, t.seat_row, t.seat_number,
            x.gate, x.controller_name, d.label AS device_label, 'arena_app'::text AS source,
            x.offline, x.conflict,
-           CASE WHEN $3::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END AS holder_name,
+           CASE WHEN $3::boolean AND EXISTS (SELECT 1 FROM sessions ps JOIN events pe ON pe.id=ps.event_id WHERE ps.id=t.session_id AND NOT pe.scanner_privacy AND pe.org_id=$1) THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END AS holder_name,
            x.id AS sort_id
     FROM   scanner_scans x
     LEFT   JOIN tickets t ON t.id = x.ticket_id
@@ -50,11 +50,11 @@ WITH app AS (
 ), outside AS (
     SELECT DISTINCT ON (se.ticket_id)
            se.scanned_at AS at, 'entry'::text AS kind, 'admitted'::text AS verdict, ''::text AS reason,
-           t.system_ticket_id AS ticket_number, o.system_id AS order_number, tt.name AS category,
+           t.system_ticket_id AS ticket_number, CASE WHEN EXISTS (SELECT 1 FROM sessions ps JOIN events pe ON pe.id=ps.event_id WHERE ps.id=t.session_id AND NOT pe.scanner_privacy AND pe.org_id=$1) THEN o.system_id END AS order_number, tt.name AS category,
            t.seat_sector, t.seat_row, t.seat_number,
            btrim(se.gate) AS gate, se.scanner_label AS controller_name, NULL::text AS device_label, se.source,
            false AS offline, false AS conflict,
-           CASE WHEN $3::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END AS holder_name,
+           CASE WHEN $3::boolean AND EXISTS (SELECT 1 FROM sessions ps JOIN events pe ON pe.id=ps.event_id WHERE ps.id=t.session_id AND NOT pe.scanner_privacy AND pe.org_id=$1) THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END AS holder_name,
            se.id AS sort_id
     FROM   scan_events se
     JOIN   tickets t ON t.id = se.ticket_id

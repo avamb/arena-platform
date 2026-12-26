@@ -44,8 +44,9 @@ type SessionRow struct {
 	// SalesEndAt is when ticket sales close (migration 0128, always set:
 	// defaults to StartAt). DoorsOpenAt is the optional, display-only
 	// "doors open" time, never after StartAt.
-	SalesEndAt  time.Time  `json:"sales_end_at"`
-	DoorsOpenAt *time.Time `json:"doors_open_at"`
+	SalesEndAt      time.Time  `json:"sales_end_at"`
+	DoorsOpenAt     *time.Time `json:"doors_open_at"`
+	ScanExitEnabled bool       `json:"scan_exit_enabled"`
 	// SalesMode is who sells the tickets (migration 0221): "platform" or
 	// "external". An external session carries the partner's box office URL
 	// and name, and optionally a display price "from" with its currency;
@@ -87,6 +88,7 @@ func scanSessionRow(row interface {
 		&s.DeletedAt,
 		&s.SalesEndAt,
 		&s.DoorsOpenAt,
+		&s.ScanExitEnabled,
 		&s.SalesMode,
 		&s.ExternalTicketURL,
 		&s.ExternalSellerName,
@@ -98,7 +100,7 @@ func scanSessionRow(row interface {
 
 // sessionColumns is the canonical RETURNING / SELECT column list shared by
 // every query that yields a full SessionRow.
-const sessionColumns = `id, event_id, venue_id, start_at, end_at, capacity_total, capacity_override, status, admission_mode, seating_plan_version_id, poster_media_id, currency, currency_source, created_at, updated_at, deleted_at, sales_end_at, doors_open_at, sales_mode, external_ticket_url, external_seller_name, display_price_from_minor, trim(display_currency)::text AS display_currency`
+const sessionColumns = `id, event_id, venue_id, start_at, end_at, capacity_total, capacity_override, status, admission_mode, seating_plan_version_id, poster_media_id, currency, currency_source, created_at, updated_at, deleted_at, sales_end_at, doors_open_at, scan_exit_enabled, sales_mode, external_ticket_url, external_seller_name, display_price_from_minor, trim(display_currency)::text AS display_currency`
 
 // ─────────────────────────────────────────────────────────────────────────────
 // InsertSession

@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
 
 // Row is one raw row of the export query: one ticket plus its order,
@@ -165,7 +167,7 @@ LEFT JOIN LATERAL (
     ORDER  BY oi.ordinal
     LIMIT  1
 ) sold ON ss.id IS NULL
-LEFT JOIN ticket_credentials tc ON tc.ticket_id = t.id AND tc.type = 'ean13'
+` + gen.TicketDisplayJoin + `
 LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
 LEFT JOIN reservations r ON r.id = cs.reservation_id
 LEFT JOIN reservation_ga_items gi ON gi.reservation_id = r.id AND gi.tier_id = t.tier_id

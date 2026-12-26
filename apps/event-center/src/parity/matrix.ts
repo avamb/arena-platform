@@ -594,6 +594,17 @@ export const PARITY: readonly ParityRow[] = [
     note: "Отметка видна только команде организации: её нет на PDF-билете и в письмах покупателю. Кнопка видна по праву `ticket.update` в `GET …/me`. Приглашение можно выдать сразу с отметкой (поле `vip` при выдаче).",
   },
   {
+    area: "Мероприятия",
+    fn: "Конфиденциальность на входе",
+    bot: "scanner_passes.go, кнопка в разделе «Контролёры»",
+    web: "R4",
+    routes: [
+      `GET ${O}/scanner/events/{event_id}/privacy`,
+      `PUT ${O}/scanner/events/{event_id}/privacy`,
+    ],
+    note: "Организатор может скрыть имена и контакты посетителей на всех сеансах мероприятия. Право `scanner_pass.manage`.",
+  },
+  {
     area: "Заказы",
     fn: "Сообщение контролёру",
     bot: "order_scanner_message.go, `or:m:`",

@@ -246,6 +246,8 @@ FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 JOIN   events   e ON e.id = s.event_id
 WHERE  t.system_ticket_id = ANY($1::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))
   AND  e.org_id = $2
 ORDER  BY t.system_ticket_id
 LIMIT  1
@@ -331,6 +333,7 @@ func (q *Queries) KeyShareScannerSession(ctx context.Context, sessionID uuid.UUI
 
 // ScannerLockedTicketRow is a ticket read under its row lock.
 type ScannerLockedTicketRow struct {
+	NonAdmitting   bool
 	ID             uuid.UUID  `json:"id"`
 	SessionID      uuid.UUID  `json:"session_id"`
 	EventID        uuid.UUID  `json:"event_id"`
@@ -343,7 +346,7 @@ type ScannerLockedTicketRow struct {
 }
 
 const lockScannerTicket = `-- name: LockScannerTicket :one
-SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip
+SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip, NOT NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits) AS non_admitting
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 WHERE  t.id = $1
@@ -355,7 +358,7 @@ FOR    NO KEY UPDATE OF t
 func (q *Queries) LockScannerTicket(ctx context.Context, ticketID uuid.UUID) (ScannerLockedTicketRow, error) {
 	var r ScannerLockedTicketRow
 	err := q.db.QueryRow(ctx, lockScannerTicket, ticketID).Scan(&r.ID, &r.SessionID, &r.EventID, &r.Status,
-		&r.Refunded, &r.TierID, &r.UsedAt, &r.SystemTicketID, &r.VIP)
+		&r.Refunded, &r.TierID, &r.UsedAt, &r.SystemTicketID, &r.VIP, &r.NonAdmitting)
 	return r, err
 }
 
@@ -490,6 +493,7 @@ func (q *Queries) FirstAdmittedScanEventOfTicket(ctx context.Context, ticketID, 
 // ticket: the doors, the exit mode and, for a pass, whether the pass takes
 // the category.
 type ScannerSessionRulesRow struct {
+	Cancelled       bool
 	DoorsOpenAt     *time.Time `json:"doors_open_at"`
 	ScanExitEnabled bool       `json:"scan_exit_enabled"`
 	// PassAllTiers is NULL without a pass (or when the pass has no such date).
@@ -500,7 +504,7 @@ type ScannerSessionRulesRow struct {
 }
 
 const scannerSessionRules = `-- name: ScannerSessionRules :one
-SELECT s.doors_open_at, s.scan_exit_enabled,
+SELECT COALESCE(s.doors_open_at, s.start_at - interval '1 hour') AS doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
        (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
        scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
@@ -511,7 +515,7 @@ WHERE  s.id = $1
 // tierID, as seen by the pass passID (nil for an organizer device).
 func (q *Queries) ScannerSessionRules(ctx context.Context, sessionID uuid.UUID, passID, tierID *uuid.UUID, ticketID uuid.UUID) (ScannerSessionRulesRow, error) {
 	var r ScannerSessionRulesRow
-	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID, ticketID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled,
+	err := q.db.QueryRow(ctx, scannerSessionRules, sessionID, passID, tierID, ticketID).Scan(&r.DoorsOpenAt, &r.ScanExitEnabled, &r.Cancelled,
 		&r.PassAllTiers, &r.TierInPass)
 	return r, err
 }
@@ -551,6 +555,7 @@ func (q *Queries) ScannerAllowedGates(ctx context.Context, orgID, sessionID uuid
 
 // ScannerTicketCardRow is the ticket card of a scan answer.
 type ScannerTicketCardRow struct {
+	RefundedAt      *time.Time `json:"refunded_at"`
 	TicketID        uuid.UUID  `json:"ticket_id"`
 	SystemTicketID  int64      `json:"system_ticket_id"`
 	OrderSystemID   *int64     `json:"order_system_id"`
@@ -571,16 +576,16 @@ type ScannerTicketCardRow struct {
 }
 
 const getScannerTicketCard = `-- name: GetScannerTicketCard :one
-SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
-       COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
+SELECT t.id, t.system_ticket_id, CASE WHEN NOT ev.scanner_privacy THEN o.system_id END, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN NOT ev.scanner_privacy AND $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
+       CASE WHEN NOT ev.scanner_privacy THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END,
        t.order_id,
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id) AND x.system_ticket_id <= t.system_ticket_id),
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND (x.status = 'active' OR x.id = t.id) AND x.system_ticket_id <= t.system_ticket_id),
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id)),
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND (x.status = 'active' OR x.id = t.id)),
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND x.status = 'active' AND x.used_at IS NULL),
-       t.tier_id, t.seat_key
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND x.status = 'active' AND x.used_at IS NULL),
+       t.tier_id, t.seat_key, (SELECT COALESCE(r.settled_at, t.refund_date) FROM refunds r WHERE r.id=t.refund_id AND r.org_id=ev.org_id AND r.state='succeeded')
 FROM   tickets t
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
@@ -599,7 +604,7 @@ func (q *Queries) GetScannerTicketCard(ctx context.Context, ticketID uuid.UUID, 
 	var r ScannerTicketCardRow
 	err := q.db.QueryRow(ctx, getScannerTicketCard, ticketID, messageAllowed, passID).Scan(&r.TicketID, &r.SystemTicketID, &r.OrderSystemID,
 		&r.SessionID, &r.Category, &r.SeatSector, &r.SeatRow, &r.SeatNumber, &r.VIP, &r.Message, &r.HolderName, &r.OrderID,
-		&r.OrderIndex, &r.OrderTotal, &r.OrderNotEntered, &r.TierID, &r.SeatKey)
+		&r.OrderIndex, &r.OrderTotal, &r.OrderNotEntered, &r.TierID, &r.SeatKey, &r.RefundedAt)
 	return r, err
 }
 
@@ -615,7 +620,7 @@ SELECT x.id,
        count(t.id) FILTER (WHERE t.status = 'active')::bigint,
        count(t.id) FILTER (WHERE t.status = 'active' AND t.used_at IS NOT NULL)::bigint
 FROM   unnest($1::uuid[]) AS x(id)
-LEFT   JOIN tickets t ON t.session_id = x.id
+LEFT   JOIN tickets t ON t.session_id = x.id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
 GROUP  BY x.id
 `
 
@@ -642,6 +647,7 @@ func (q *Queries) ScannerSessionCounters(ctx context.Context, sessionIDs []uuid.
 
 // ScannerAppSessionRow is one date as the app lists it.
 type ScannerAppSessionRow struct {
+	ScannerPrivacy  bool       `json:"scanner_privacy"`
 	SessionID       uuid.UUID  `json:"session_id"`
 	EventID         uuid.UUID  `json:"event_id"`
 	Title           string     `json:"title"`
@@ -671,12 +677,12 @@ WHERE  s.deleted_at IS NULL
             SELECT 1 FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id)))`
 
 const scannerAppSessionColumns = `s.id, s.event_id, e.name, v.name, v.timezone, s.start_at, s.end_at, s.doors_open_at, s.status,
-       s.sales_mode, s.scan_exit_enabled`
+       s.sales_mode, s.scan_exit_enabled, e.scanner_privacy`
 
 func scanScannerAppSessionRow(row pgx.Row) (ScannerAppSessionRow, error) {
 	var r ScannerAppSessionRow
 	err := row.Scan(&r.SessionID, &r.EventID, &r.Title, &r.VenueName, &r.VenueTimezone, &r.StartAt, &r.EndAt,
-		&r.DoorsOpenAt, &r.Status, &r.SalesMode, &r.ScanExitEnabled)
+		&r.DoorsOpenAt, &r.Status, &r.SalesMode, &r.ScanExitEnabled, &r.ScannerPrivacy)
 	return r, err
 }
 

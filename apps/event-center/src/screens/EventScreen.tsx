@@ -10,6 +10,7 @@ import { SECTION_TITLE } from "@/lib/screenHelp";
 import { statusActions } from "@/lib/eventStatus";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { ScannerPrivacy } from "@/components/ScannerPrivacy";
 import { ApiError } from "@/lib/api/http";
 import { downloadCsv, downloadEventGuestListXlsx, downloadSampleTicket, fetchEventSummary, listSessions } from "@/lib/api/endpoints";
 import type { EventSummary } from "@/lib/api/types";
@@ -179,6 +180,7 @@ export function EventScreen() {
     poster: true,
     sessions: canSales || canSessions,
     salesSwitch: canSessions,
+    scannerPrivacy: access.can("scanner_pass.manage"),
     materials: true,
     emailNote: access.can("event.update"),
     referral: canViewReferral(access.can),
@@ -344,6 +346,8 @@ export function EventScreen() {
             </ul>
           </section>
         );
+      case "scannerPrivacy":
+        return <ScannerPrivacy key={`scannerPrivacy:${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />;
       case "salesSwitch":
         // Sales state of the sessions: Open / Coming soon / Sold out.
         return (

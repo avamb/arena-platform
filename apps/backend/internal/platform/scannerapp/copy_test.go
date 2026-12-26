@@ -400,6 +400,7 @@ func TestBuildCopyTicket(t *testing.T) {
 				t.Fatalf("code %d = %+v, want %+v", i, got[i], want[i])
 			}
 		}
+		base.UseNumber = true
 		plain := buildCopyTicket(base, nil, nil, false).Codes
 		if len(plain) != 1 || plain[0] != (CopyCode{Code: number, Source: CodeSourceNumber}) {
 			t.Fatalf("codes of a ticket without stored codes = %+v", plain)
@@ -432,5 +433,12 @@ func TestLagThrottle_OneWarningPerMinutePerDate(t *testing.T) {
 	}
 	if th.allow(a, t0.Add(time.Minute+time.Second)) {
 		t.Fatal("the count restarts from the last warning")
+	}
+}
+
+func TestSnapshotGeneration(t *testing.T) {
+	got := scopeFingerprint("organizer", nil, uuid.Nil, true, nil, true)
+	if got == "9bfc48ca7014768da26e90a4c0cad7f0cee2963d08e9b351d834f897acf7d700"[:len(got)] {
+		t.Fatal("expected new snapshot generation")
 	}
 }

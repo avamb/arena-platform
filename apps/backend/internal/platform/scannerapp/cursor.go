@@ -232,7 +232,7 @@ func scopeFingerprint(kind string, passID *uuid.UUID, sessionID uuid.UUID, allTi
 		pass = passID.String()
 	}
 	in := strings.Join([]string{
-		kind, pass, sessionID.String(), strconv.FormatBool(allTiers), strings.Join(ids, ","), strconv.FormatBool(names),
+		"snapshot-v2", kind, pass, sessionID.String(), strconv.FormatBool(allTiers), strings.Join(ids, ","), strconv.FormatBool(names),
 	}, "|")
 	sum := sha256.Sum256([]byte(in))
 	return hex.EncodeToString(sum[:scopeLen/2])

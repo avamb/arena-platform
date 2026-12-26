@@ -15,6 +15,23 @@ import (
 // Guest list rows
 // ─────────────────────────────────────────────────────────────────────────────
 
+// TicketDisplayJoin selects one printable value per ticket. NULL means
+// unassigned, an empty string means assigned without a current value.
+const TicketDisplayJoin = `LEFT JOIN LATERAL (
+    SELECT v.payload FROM (
+        SELECT c.payload, 1 AS priority, c.issued_at AS at, c.id
+        FROM ticket_credentials c
+        WHERE c.ticket_id = t.id AND c.type = 'ean13' AND c.revoked_at IS NULL
+        UNION ALL
+        SELECT b.external_ref, 2, b.created_at, b.id
+        FROM barcodes b WHERE b.ticket_id = t.id AND b.status = 'active'
+        UNION ALL
+        SELECT '', 4, NULL, NULL
+        WHERE EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id=t.id)
+           OR EXISTS (SELECT 1 FROM ticket_credentials c WHERE c.ticket_id=t.id AND c.type IN ('ean13','static_qr'))
+    ) v ORDER BY v.priority, v.at DESC, v.id LIMIT 1
+) tc ON true`
+
 // guestListFrom is EVERY ticket of one session ($1) or of every session of
 // one event ($3) whose event belongs to organization $2 — active and not, so
 // the organizer can filter (owner decision 2026-11-08, spec 63 follow-up). A
@@ -29,12 +46,7 @@ JOIN      events   e ON e.id = s.event_id AND e.org_id = $2
 LEFT JOIN venues   v ON v.id = s.venue_id
 LEFT JOIN orders   o ON o.id = t.order_id
 LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
-LEFT JOIN LATERAL (
-    SELECT c.payload FROM ticket_credentials c
-    WHERE  c.ticket_id = t.id AND c.type = 'ean13'
-    ORDER  BY c.issued_at DESC
-    LIMIT  1
-) tc ON true
+` + TicketDisplayJoin + `
 WHERE  ($1::uuid IS NULL OR t.session_id = $1::uuid)
   AND  ($3::uuid IS NULL OR s.event_id   = $3::uuid)
   AND  s.deleted_at IS NULL

@@ -19,7 +19,7 @@ func (s *PGStore) VIPEntry(ctx context.Context, ticketID string) (VIPEntry, erro
 	err = s.pool.QueryRow(ctx, `
 		SELECT ev.org_id::text, org.name, ev.name, COALESCE(v.name, ''), s.start_at, COALESCE(v.timezone, ''),
 		       t.system_ticket_id, COALESCE(tt.name, ''), t.vip,
-		       COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), ''), NULLIF(btrim(c.display_name), ''), '')
+		       CASE WHEN ev.scanner_privacy THEN '' ELSE COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), ''), NULLIF(btrim(c.display_name), ''), '') END
 		  FROM tickets t
 		  JOIN sessions s ON s.id = t.session_id
 		  JOIN events ev ON ev.id = s.event_id

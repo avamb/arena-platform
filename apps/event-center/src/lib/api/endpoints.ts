@@ -1544,6 +1544,15 @@ export function setTicketVip(orgId: string, ticketId: string, vip: boolean): Pro
 // ─── The message for the door controller ──────────────────────────────────────
 
 /** Whose message: an order or one ticket. The ticket's message replaces the order's one at the door. */
+export async function scannerPrivacy(orgId: string, eventId: string, enabled?: boolean): Promise<boolean> {
+  const params = { org_id: orgId, event_id: eventId };
+  const result = await call<{enabled: boolean}>(enabled === undefined
+    ? {route: API.scannerPrivacy, params}
+    : {route: API.scannerPrivacySave, params, body: {enabled}});
+  if (typeof result?.enabled !== "boolean") throw new Error("Missing privacy setting");
+  return result.enabled;
+}
+
 export type ScannerMessageTarget = { kind: "order"; id: string } | { kind: "ticket"; id: string };
 
 /** Reads the message (`ticket.update`, the same right as the write). */

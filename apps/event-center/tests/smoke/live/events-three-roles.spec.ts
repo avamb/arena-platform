@@ -126,6 +126,7 @@ test.describe("events list on the three roles (live)", () => {
       const inside = (section: string, testId: string) => page.getByTestId(`event-section-panel-${section}`).getByTestId(testId);
       await expect(inside("edit", "event-edit-link")).toHaveCount(can("event.update") ? 1 : 0);
       await expect(inside("edit", "event-poster")).toHaveCount(1);
+      await expect(inside("edit", "scanner-privacy")).toHaveCount(can("scanner_pass.manage") ? 1 : 0);
       // The sessions list needs order.read or session.read (the agent has neither: it reads the explanation instead).
       await expect(inside("edit", "session-list")).toHaveCount(can("order.read") || can("session.read") ? 1 : 0);
       await expect(page.getByTestId("event-sales-switch")).toHaveCount(can("session.read") ? 1 : 0);

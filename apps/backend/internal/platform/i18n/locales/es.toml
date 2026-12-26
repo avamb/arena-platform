@@ -1567,7 +1567,7 @@ other = "¿Cuándo cerrar la venta de entradas? Escribe la hora como HH:MM, por 
 other = "No entendí la hora. Escríbela como HH:MM, por ejemplo 21:00."
 
 ["bot.wz.ask_doors"]
-other = "¿A qué hora se abren las puertas? (opcional)\nSi indicas la hora, el público llega un poco antes: no hay cola en el escaneo de entradas y puedes empezar tu evento a tiempo. Escribe la hora como HH:MM o pulsa un botón."
+other = "¿Cuándo se abren las puertas? Por defecto, una hora antes del inicio. Antes no se permite el acceso. Elige una opción o escribe la hora local en formato HH:MM."
 
 ["bot.wz.doors_before_btn"]
 other = "{{.Min}} min antes · {{.Time}}"
@@ -1576,7 +1576,7 @@ other = "{{.Min}} min antes · {{.Time}}"
 other = "{{.Hours}} h antes · {{.Time}}"
 
 ["bot.wz.doors_none_btn"]
-other = "No indicar"
+other = "Una hora antes (por defecto)"
 
 ["bot.wz.err_doors"]
 other = "Las puertas deben abrirse antes del inicio, como mucho 12 horas antes. Escribe la hora como HH:MM, por ejemplo 19:00."
@@ -1591,13 +1591,28 @@ other = "el inicio, {{.Time}}"
 other = "Puertas"
 
 ["bot.wz.ack_doors_none"]
-other = "no indicadas"
+other = "una hora antes por defecto"
 
 ["bot.ses.sale_times_line"]
 other = "Venta hasta: {{.SalesEnd}} · Puertas: {{.Doors}}"
 
 ["bot.ses.sales_end_btn"]
 other = "⏱ Fin de la venta"
+
+["bot.ses.move_scanner"]
+other = "Los pases de control activos se ajustarán a la nueva fecha. Hay que volver a emitir los pases cerrados."
+
+["bot.ses.enable_exit"]
+other = "Activar salida y reingreso"
+
+["bot.ses.disable_exit"]
+other = "Desactivar salida y reingreso"
+
+["bot.ses.exit_on"]
+other = "Salida activada. Vuelve a abrir la sesión y elige Salida. Se necesita conexión. Tras registrar la salida, la entrada permite volver a entrar."
+
+["bot.ses.exit_off"]
+other = "Salida desactivada. Cada entrada permite un solo acceso."
 
 ["bot.ses.doors_btn"]
 other = "🚪 Apertura de puertas"
@@ -1609,10 +1624,10 @@ other = "La venta de entradas de esta sesión se cierra ahora: <b>{{.Now}}</b>. 
 other = "Al empezar · {{.Time}}"
 
 ["bot.ses.doors_q"]
-other = "Puertas ahora: <b>{{.Now}}</b>. La sesión empieza a las {{.Start}}.\n\nSi indicas la hora, el público llega un poco antes: no hay cola en el escaneo de entradas y puedes empezar a tiempo. Pulsa un botón o escribe la hora como HH:MM."
+other = "Entrada desde las <b>{{.Now}}</b>. Inicio a las {{.Start}}. Antes de la apertura no se permite entrar. Elige una opción o escribe la hora local en formato HH:MM. Actualiza los escáneres después del cambio."
 
 ["bot.ses.doors_clear_btn"]
-other = "No indicar la apertura de puertas"
+other = "Una hora antes (por defecto)"
 
 ["bot.ses.no_zone"]
 other = "No se pudo leer la zona horaria del recinto. Sin ella no se puede fijar una hora para esta fecha. No se ha cambiado nada. Pulsa «Actualizar»."
@@ -8281,6 +8296,30 @@ other = "Todavía no hay pases. Pulsa «Nuevo pase»."
 ["bot.scan.list_more"]
 other = "No se muestran {{.Count}} pases más antiguos."
 
+["bot.scan.privacy_title"]
+other = "Privacidad de asistentes"
+
+["bot.scan.privacy_on"]
+other = "Nombres y notas ocultos en todas las sesiones."
+
+["bot.scan.privacy_off"]
+other = "Los permisos del pase controlan los nombres."
+
+["bot.scan.privacy_hide"]
+other = "Ocultar datos"
+
+["bot.scan.privacy_show"]
+other = "Usar permisos del pase"
+
+["bot.scan.privacy_confirm"]
+other = "¿Permitir nombres y notas en los escáneres de todas las sesiones del evento?"
+
+["bot.scan.privacy_error"]
+other = "No se pudo verificar el ajuste. Inténtalo de nuevo."
+
+["bot.scan.privacy_retry"]
+other = "Reintentar"
+
 ["bot.scan.new_btn"]
 other = "➕ Nuevo pase"
 
@@ -8365,6 +8404,18 @@ other = "<b>{{.Label}}</b>\n\nEnlace para el controlador:\n<code>{{.URL}}</code>
 ["bot.scan.link_done"]
 other = "El nuevo enlace está listo. El enlace anterior ya no funciona."
 
+["bot.scan.confirm_off"]
+other = "¿Desactivar el pase? Los teléfonos vinculados perderán el acceso a nuevas entradas."
+
+["bot.scan.confirm_remove"]
+other = "¿Quitar este teléfono? Podrían perderse los registros pendientes. Sincroniza el teléfono primero."
+
+["bot.scan.confirm_no"]
+other = "Volver"
+
+["bot.scan.confirm_yes"]
+other = "Confirmar"
+
 ["bot.scan.off_done"]
 other = "El pase está desactivado. Los teléfonos pueden enviar sus escaneos durante 24 horas. Para activarlo de nuevo, pulsa «Nuevo enlace»."
 
@@ -8393,7 +8444,7 @@ other = "Teléfono"
 other = "Quitar: {{.Name}}"
 
 ["bot.scan.dev_removed"]
-other = "El teléfono se ha quitado. Ya no puede escanear."
+other = "Teléfono eliminado. El enlace anterior del pase ha caducado. Crea otro para conectar más teléfonos."
 
 ["bot.scan.err_revoked"]
 other = "El pase está desactivado. Pulsa «Nuevo enlace» para activarlo de nuevo."
@@ -8438,7 +8489,7 @@ other = "<b>Tus teléfonos en la app de control</b>"
 other = "Todavía no hay ningún teléfono vinculado."
 
 ["bot.scan.mydev_removed"]
-other = "El teléfono se ha quitado. Ya no puede escanear."
+other = "Teléfono eliminado. El acceso terminará cuando vuelva a conectarse al servidor."
 
 ["bot.scan.entry_all"]
 other = "Acceso: todas las categorías"

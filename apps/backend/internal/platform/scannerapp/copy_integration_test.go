@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 )
@@ -40,6 +42,8 @@ type cpFix struct {
 func newCopyFix(t *testing.T, pool *pgxpool.Pool) *cpFix {
 	t.Helper()
 	f := &cpFix{orgFix: newOrg(t, pool), pool: pool}
+	// These fixtures exercise live entry, except tests that override the schedule.
+	mustExec(t, pool, "UPDATE sessions SET doors_open_at=now()-interval '1 hour' WHERE id IN ($1,$2)", f.session, f.session2)
 	t.Cleanup(func() {
 		ctx := context.Background()
 		sessions := `(SELECT s.id FROM sessions s JOIN events e ON e.id = s.event_id WHERE e.org_id = $1)`
@@ -556,8 +560,8 @@ func TestCopy_ScopePagesAndChanges_LiveDB(t *testing.T) {
 			codes[1].Source != scannerapp.CodeSourceQR || codes[2].Code != "K7M2Q9TX" || codes[2].Source != scannerapp.CodeSourceHuman {
 			t.Fatalf("codes of t1 %+v", codes)
 		}
-		if last := codes[len(codes)-1]; last.Source != scannerapp.CodeSourceNumber {
-			t.Fatalf("no number code: %+v", codes)
+		if len(codes) != 3 {
+			t.Fatalf("unexpected codes: %+v", codes)
 		}
 		if got[t3].TierID != nil || got[t3].Codes[0].Code != c3 {
 			t.Fatalf("ticket without a category %+v", got[t3])
@@ -790,7 +794,7 @@ func TestScan_TicketWithoutCategoryPassesAPassOfOneCategory_LiveDB(t *testing.T)
 	f := newCopyFix(t, pool)
 	tier2 := f.addTier(t, f.session, "Balcony")
 	_, plain := f.ticket(t, f.session, nil, "")
-	_, balcony := f.ticket(t, f.session, &tier2, "")
+	balconyID, balcony := f.ticket(t, f.session, &tier2, "")
 	_, d := f.passDev(t, "Parterre only", f.session, []uuid.UUID{f.tier}, now)
 	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{
 		{ScanID: uuid.New(), Kind: scannerapp.ScanEntry, SessionIDs: []uuid.UUID{f.session}, Code: plain, ScannedAt: testNow(), ClockSynced: true},
@@ -804,6 +808,24 @@ func TestScan_TicketWithoutCategoryPassesAPassOfOneCategory_LiveDB(t *testing.T)
 	}
 	if res[1].Verdict != scannerapp.VerdictRefused || res[1].Reason != scannerapp.ScanReasonWrongGate {
 		t.Fatalf("ticket of another category: %+v", res[1])
+	}
+	q := gen.New(pool)
+	history, err := q.ListTicketScans(ctx, f.org, []uuid.UUID{balconyID}, 1)
+	if err != nil || len(history) != 1 || history[0].Result != "denied" || history[0].Source != "arena_scanner" {
+		t.Errorf("ticket history: %+v, %v", history, err)
+	}
+	other, err := q.ListTicketScans(ctx, uuid.New(), []uuid.UUID{balconyID}, 1)
+	if err != nil || len(other) != 0 {
+		t.Fatalf("unexpected result outside organization: %v", err)
+	}
+	page, err := q.ListSessionTicketsForEntry(ctx, f.session, f.org, nil, 10, 0)
+	if err != nil || len(page) != 2 {
+		t.Fatalf("session page: %d tickets, %v", len(page), err)
+	}
+	for _, ticket := range page {
+		if ticket.LastResult == nil || ticket.LastSource == nil || *ticket.LastSource != "arena_scanner" {
+			t.Error("session page is missing the latest scan")
+		}
 	}
 }
 
@@ -1006,4 +1028,129 @@ func TestCopyJournal_SavepointRollback_LiveDB(t *testing.T) {
 	if got := journalSince(t, pool, f.session, mark); len(got) != 1 || got[0] != ticket {
 		t.Fatalf("committed rows %v, want one row of %s", got, ticket)
 	}
+}
+
+func TestCopySelection_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	id, _ := f.ticket(t, f.session, nil, "")
+	var num int64
+	if err := pool.QueryRow(ctx, "SELECT system_ticket_id FROM tickets WHERE id=$1", id).Scan(&num); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		got, err := gen.New(pool).ResolveScannerCodeBySystemID(ctx, []int64{num}, f.org)
+		if want && (err != nil || got != id) || !want && !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("selection %v: %v", want, err)
+		}
+		cp, err := scannerapp.CopyPage(ctx, pool, copyKey, d, f.session, "", 0, now, scannerapp.ScanSinks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cp.Tickets) != 1 {
+			t.Fatal("unexpected ticket count")
+		}
+		found := false
+		for _, c := range cp.Tickets[0].Codes {
+			if c.Source == scannerapp.CodeSourceNumber {
+				found = true
+			}
+		}
+		if found != want {
+			t.Errorf("copy selection %v, want %v", found, want)
+		}
+	}
+	check(false)
+	mustExec(t, pool, "UPDATE barcodes SET status='revoked' WHERE ticket_id=$1", id)
+	check(false)
+	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
+	check(true)
+}
+
+func TestDefaultOpening_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	d := f.organizerDev(t, now)
+	id, _ := f.ticket(t, f.session, nil, "")
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2, doors_open_at=NULL WHERE id=$3", now.Add(2*time.Hour), now.Add(3*time.Hour), f.session)
+	mark := func() scannerapp.ScanInput {
+		return scannerapp.ScanInput{ScanID: uuid.New(), Kind: scannerapp.ScanManual, SessionIDs: []uuid.UUID{f.session}, TicketID: &id, ScannedAt: now, ClockSynced: true}
+	}
+	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{mark()}, scannerapp.ScanSinks{}, nil)
+	if err != nil || len(res) != 1 || res[0].Reason != scannerapp.ScanReasonDoorsNotOpen || res[0].Marked {
+		t.Fatalf("default opening: %+v %v", res, err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET doors_open_at=$1 WHERE id=$2", now.Add(-time.Minute), f.session)
+	res, err = scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{mark()}, scannerapp.ScanSinks{}, nil)
+	if err != nil || len(res) != 1 || !res[0].Marked {
+		t.Fatalf("edited opening: %+v %v", res, err)
+	}
+}
+
+func TestSessionBoundaries_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	now := testNow()
+	f := newCopyFix(t, pool)
+	_, code := f.ticket(t, f.session, nil, "Guest")
+	d := f.organizerDev(t, now)
+	pass, pd := f.passDev(t, "Shift", f.session, nil, now)
+	mustExec(t, pool, "UPDATE scanner_passes SET valid_from=$1, valid_until=$2 WHERE id=$3", now.Add(25*time.Hour), now.Add(32*time.Hour), pass)
+	if _, err := scannerapp.CopyPage(ctx, pool, copyKey, pd, f.session, "", 0, now, scannerapp.ScanSinks{}); !errors.Is(err, scannerapp.ErrSessionNotFound) {
+		t.Errorf("early copy: %v", err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2 WHERE id=$3", now.Add(time.Hour), now.Add(10*time.Hour), f.session)
+	_, until, err := scannerapp.DefaultPassWindow(ctx, pool, f.org, []uuid.UUID{f.session})
+	if err != nil || !until.Equal(now.Add(12*time.Hour).Truncate(time.Microsecond)) {
+		t.Errorf("end %v: %v", until, err)
+	}
+	mustExec(t, pool, "UPDATE sessions SET start_at=$1, end_at=$2 WHERE id=$3", now.Add(-4*time.Hour), now.Add(-3*time.Hour), f.session)
+	answers, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{{ScanID: uuid.New(), Kind: scannerapp.ScanCheck, SessionIDs: []uuid.UUID{f.session}, Code: code, ScannedAt: now, ClockSynced: true}}, scannerapp.ScanSinks{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answers[0].Ticket == nil || answers[0].Ticket.HolderName != nil {
+		t.Error("name retention boundary")
+	}
+	mustExec(t, pool, "UPDATE sessions SET status='cancelled' WHERE id=$1", f.session)
+	res, err := scannerapp.RecordScans(ctx, pool, d, []scannerapp.ScanInput{{ScanID: uuid.New(), Kind: scannerapp.ScanEntry, SessionIDs: []uuid.UUID{f.session}, Code: code, ScannedAt: now, ClockSynced: true}}, scannerapp.ScanSinks{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Verdict != scannerapp.VerdictRefused || res[0].Reason != scannerapp.ScanReasonCancelled {
+		t.Errorf("session result %v %v", res[0].Verdict, res[0].Reason)
+	}
+}
+
+func TestSessionDisplayValue_LiveDB(t *testing.T) {
+	pool := livePool(t)
+	ctx := context.Background()
+	f := newCopyFix(t, pool)
+	id, code := f.ticket(t, f.session, nil, "")
+	check := func(expected *string) {
+		t.Helper()
+		rows, err := gen.New(pool).ListGuestListRows(ctx, f.session, f.org, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatal("expected one row")
+		}
+		value := rows[0].Barcode
+		if (value == nil) != (expected == nil) || value != nil && *value != *expected {
+			t.Errorf("unexpected display value")
+		}
+	}
+	check(&code)
+	mustExec(t, pool, "UPDATE barcodes SET status='revoked' WHERE ticket_id=$1", id)
+	empty := ""
+	check(&empty)
+	mustExec(t, pool, "DELETE FROM barcodes WHERE ticket_id=$1", id)
+	check(nil)
 }

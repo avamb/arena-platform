@@ -3,7 +3,7 @@ import { eventCardLayout, isPastEvent, sectionForAnchor, sectionOf, type ItemId,
 
 const IDS: ItemId[] = [
   "edit", "translations", "sample", "orders", "csv", "guests", "funnel", "qr", "promo", "invitations", "links",
-  "totals", "pageStats", "poster", "sessions", "salesSwitch", "materials", "emailNote", "referral", "shopOffers", "status",
+  "totals", "pageStats", "poster", "sessions", "salesSwitch", "scannerPrivacy", "materials", "emailNote", "referral", "shopOffers", "status",
 ];
 const ALL = Object.fromEntries(IDS.map((i) => [i, true])) as ItemRights;
 const NONE = Object.fromEntries(IDS.map((i) => [i, false])) as ItemRights;
@@ -20,7 +20,7 @@ describe("eventCardLayout", () => {
     expect(l.sections.map((s) => s.items)).toEqual([
       ["qr"],
       ["orders", "csv", "guests", "funnel", "totals", "pageStats", "shopOffers"],
-      ["edit", "translations", "poster", "sessions", "salesSwitch", "materials", "sample", "emailNote"],
+      ["edit", "translations", "poster", "sessions", "salesSwitch", "scannerPrivacy", "materials", "sample", "emailNote"],
       ["promo", "invitations", "links", "referral"],
       ["status"],
     ]);

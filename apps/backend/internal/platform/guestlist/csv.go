@@ -213,7 +213,7 @@ func buildXLSX(locale string, header []string, columns []csvexport.Column, rows 
 // Text cell: a number would lose digits in Excel.
 func Cells(r gen.GuestListRow, locale string, loc *time.Location) []csvexport.Cell {
 	barcode := ean13.PlatformCode(r.SystemTicketID)
-	if r.Barcode != nil && *r.Barcode != "" {
+	if r.Barcode != nil {
 		barcode = *r.Barcode
 	}
 	var order csvexport.Cell

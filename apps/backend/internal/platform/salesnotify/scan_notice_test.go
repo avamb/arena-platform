@@ -56,7 +56,7 @@ func TestScanNotice_OnlyOwnOrganizationAndSwitches(t *testing.T) {
 	if len(snd.sent) != 2 || snd.sent[0].chat != "-2" || snd.sent[1].chat != "-3" {
 		t.Fatalf("sent = %+v, want one VIP message to -2 and one conflict message to -3", snd.sent)
 	}
-	if !strings.Contains(snd.sent[0].text, "Dana") || !strings.Contains(snd.sent[0].text, "G, Ann") {
+	if !strings.Contains(snd.sent[0].text, "Dana") || !strings.Contains(snd.sent[0].text, " · G") || !strings.Contains(snd.sent[0].text, "Controller: Ann") {
 		t.Errorf("VIP text: %s", snd.sent[0].text)
 	}
 	// A ticket that is not VIP (any more) says nothing.

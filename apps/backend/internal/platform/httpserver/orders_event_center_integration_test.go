@@ -48,7 +48,7 @@ type ecOrdersFixture struct {
 	expiredSystemID    int64
 	ticket1, ticket2   uuid.UUID
 	ticket1Code        string // stored EAN-13 credential of ticket 1
-	ticket2SystemID    int64  // ticket 2 has no credential: legacy PlatformCode
+	ticket2SystemID    int64  // ticket 2 has a scanned barcode
 	accountEmail       string // the customer's identity e-mail, not the buyer_email
 	phoneDigits        string // "34" + 9 national digits
 	phoneNational      string
@@ -315,8 +315,16 @@ func TestEventCenterOrders_SearchTabsAndPaging(t *testing.T) {
 	}
 
 	// q precedence.
-	f.expectOnly("q="+f.ticket1Code, paid)                                       // stored EAN-13
-	f.expectOnly("q="+ean13.PlatformCode(f.ticket2SystemID), paid)               // legacy code of a credential-less ticket
+	f.expectOnly("q="+f.ticket1Code, paid) // stored EAN-13
+	legacy := "q=" + ean13.PlatformCode(f.ticket2SystemID)
+	if ids, total, _ := f.listIDs(legacy); len(ids) != 0 || total != 0 {
+		t.Fatal("legacy number matched a ticket with a scanned barcode")
+	}
+	// Simulate a genuinely unassigned ticket in this isolated fixture.
+	if _, err := f.pool.Exec(context.Background(), `DELETE FROM barcodes WHERE ticket_id=$1`, f.ticket2); err != nil {
+		t.Fatal(err)
+	}
+	f.expectOnly(legacy, paid)
 	f.expectOnly(fmt.Sprintf("q=%d", f.expiredSystemID), expired)                // order number
 	f.expectOnly(fmt.Sprintf("q=%%23%d", f.paidSystemID), paid)                  // #number
 	f.expectOnly("q="+f.accountEmail, paid)                                      // customer identity, not buyer_email
@@ -383,7 +391,7 @@ func TestEventCenterOrders_DetailBlocks(t *testing.T) {
 		t1["price"] != float64(2500) || t1["currency"] != "EUR" || t1["used_at"] != nil || t1["seat_label"] != "A / 3 / 12" {
 		t.Fatalf("ticket 1: %v", t1)
 	}
-	if t2["id"] != f.ticket2.String() || t2["barcode"] != ean13.PlatformCode(f.ticket2SystemID) || t2["used_at"] == nil || t2["seat_label"] != nil {
+	if t2["id"] != f.ticket2.String() || t2["barcode"] != "" || t2["used_at"] == nil || t2["seat_label"] != nil {
 		t.Fatalf("ticket 2: %v", t2)
 	}
 	delivery := body["delivery"].([]any)

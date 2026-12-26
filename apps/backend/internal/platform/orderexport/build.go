@@ -122,7 +122,7 @@ func newTicket(row Row, orderID int64) Ticket {
 	// (never one that would make a WordPress site fall back from EAN13 to
 	// Code128, spec §10 M4 / §11) without minting or persisting anything.
 	barcode := ean13.PlatformCode(row.SystemTicketID)
-	if row.BarcodeStr != nil && *row.BarcodeStr != "" {
+	if row.BarcodeStr != nil {
 		barcode = *row.BarcodeStr
 	}
 

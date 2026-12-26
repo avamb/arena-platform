@@ -31,6 +31,15 @@ type ma13Env struct {
 	tickets []uuid.UUID
 }
 
+// These scan scenarios require an open gate. The shared catalog fixture
+// schedules dates ten days ahead, which now implies a closed gate.
+func (e *ma13Env) fixture(t *testing.T, label string) ma10Fixture {
+	t.Helper()
+	f := e.ma11Env.fixture(t, label)
+	e.exec(t, `UPDATE sessions SET doors_open_at=now()-interval '1 day' WHERE event_id=$1`, f.event)
+	return f
+}
+
 func newMA13Env(t *testing.T) *ma13Env {
 	t.Helper()
 	e := &ma13Env{ma11Env: newMA11Env(t)}
@@ -777,6 +786,8 @@ func TestScannerAppMA13_ETag(t *testing.T) {
 func TestScannerAppMA13_Exit(t *testing.T) {
 	e := newMA13Env(t)
 	a := e.fixture(t, "A")
+	// The shared fixture starts ten days from now. Exercise a live entrance.
+	e.exec(t, `UPDATE sessions SET start_at=now()+interval '20 minutes', end_at=now()+interval '2 hours' WHERE id=$1`, a.session)
 	_, _, tok := e.passDeviceFor(t, a.org, "Gate X", a.session)
 	ticket, code := e.ticket(t, a.org, a.session, a.tier, "X")
 	exit := func() ma13Result {
@@ -991,6 +1002,9 @@ func TestScannerAppMA13_RefundGuard(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"re_ma13","status":"succeeded"}`)
 	}
 	f := newPay03Order(t, srv.pgxPool, org, "stripe")
+	if _, err := srv.pgxPool.Exec(ctx, `UPDATE sessions SET doors_open_at=now()-interval '1 hour' WHERE id=$1`, f.session); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		c := context.Background()
 		for _, stmt := range []string{

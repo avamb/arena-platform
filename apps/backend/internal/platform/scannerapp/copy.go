@@ -156,6 +156,7 @@ type CopyTicket struct {
 	VIP         bool
 	// Message is the ticket's message, falling back to its order's message.
 	Message    *string
+	RefundedAt *time.Time
 	State      string // CopyStateActive | CopyStateRefunded | CopyStateCancelled
 	EnteredAt  *time.Time
 	Inside     bool
@@ -214,12 +215,20 @@ type copyScope struct {
 	namesAllowed bool
 	// passUntil is the end of a standard pass window (nil for demo and
 	// organizer devices).
+	passFrom    *time.Time
 	passUntil   *time.Time
 	fingerprint string
 }
 
-// loadCopyScope reads the scope of d on the date: the date must be one d
-// sees (GetSession), else ErrSessionNotFound.
+// loadDownloadScope applies the preparation window only to downloads.
+func loadDownloadScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) (copyScope, error) {
+	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	if err == nil && sc.passFrom != nil && now.Before(sc.passFrom.Add(-24*time.Hour)) {
+		return copyScope{}, ErrSessionNotFound
+	}
+	return sc, err
+}
+
 func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UUID, now time.Time) (copyScope, error) {
 	q := gen.New(db)
 	pass := devicePass(d)
@@ -253,9 +262,16 @@ func loadCopyScope(ctx context.Context, db gen.DBTX, d Device, sessionID uuid.UU
 		sc.namesAllowed = p.ShowGuestNames
 		if p.Kind == PassKindStandard {
 			sc.passUntil = p.ValidUntil
+			sc.passFrom = p.ValidFrom
 		}
 	}
+	if r.ScannerPrivacy {
+		sc.namesAllowed = false
+	}
 	sc.fingerprint = scopeFingerprint(d.Kind, sc.passID, sessionID, sc.allTiers, sc.tierIDs, sc.namesAllowed)
+	if r.ScannerPrivacy {
+		sc.fingerprint = scopeFingerprint("private-"+d.Kind, sc.passID, sessionID, sc.allTiers, sc.tierIDs, false)
+	}
 	if sectorVersion != nil {
 		sc.sectorPassID = sc.passID
 		sc.fingerprint = sectorScopeFingerprint(sc.fingerprint, sectorVersion, currentVersion, sectorKeys)
@@ -276,8 +292,13 @@ func (s copyScope) namesIncluded(now time.Time) bool {
 }
 
 func (s copyScope) session() CopySession {
+	opens := s.sess.DoorsOpenAt
+	if opens == nil {
+		t := s.sess.StartAt.Add(-time.Hour)
+		opens = &t
+	}
 	return CopySession{
-		StartAt: s.sess.StartAt.UTC(), EndAt: s.sess.EndAt.UTC(), DoorsOpenAt: utcPtr(s.sess.DoorsOpenAt),
+		StartAt: s.sess.StartAt.UTC(), EndAt: s.sess.EndAt.UTC(), DoorsOpenAt: utcPtr(opens),
 		Status: s.sess.Status, ExitEnabled: s.sess.ScanExitEnabled,
 	}
 }
@@ -348,7 +369,7 @@ func CopyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 			return Copy{}, errNoCursorKey
 		}
 		now = now.UTC().Truncate(time.Microsecond)
-		sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+		sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 		if err != nil {
 			return Copy{}, err
 		}
@@ -406,7 +427,7 @@ func copyPage(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid
 			return Copy{}, err
 		}
 	}
-	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 	if err != nil {
 		return Copy{}, err
 	}
@@ -572,7 +593,7 @@ func changes(ctx context.Context, db TxDB, key []byte, d Device, sessionID uuid.
 	}
 	// A date the device does not see is ErrSessionNotFound whatever the
 	// cursor is.
-	sc, err := loadCopyScope(ctx, db, d, sessionID, now)
+	sc, err := loadDownloadScope(ctx, db, d, sessionID, now)
 	if err != nil {
 		return ChangeSet{}, err
 	}
@@ -775,7 +796,7 @@ func buildCopyTicket(r gen.ScannerCopyTicketRow, codes []gen.ScannerCopyCodeRow,
 	t := CopyTicket{
 		TicketID: r.TicketID, Number: strconv.FormatInt(r.SystemTicketID, 10), TierID: r.TierID,
 		Seat: seatLine(r.SeatSector, r.SeatRow, r.SeatNumber), VIP: r.VIP, Message: r.Message, HolderName: r.HolderName,
-		State: copyState(r.Status, r.Refunded), EnteredAt: utcPtr(r.UsedAt),
+		RefundedAt: utcPtr(r.RefundedAt), State: copyState(r.Status, r.Refunded), EnteredAt: utcPtr(r.UsedAt),
 	}
 	if r.OrderSystemID != nil {
 		s := strconv.FormatInt(*r.OrderSystemID, 10)
@@ -794,7 +815,11 @@ func buildCopyTicket(r gen.ScannerCopyTicketRow, codes []gen.ScannerCopyCodeRow,
 	if exitMode && r.Inside != nil {
 		t.Inside = *r.Inside
 	}
-	t.Codes = copyCodes(codes, r.SystemTicketID)
+	var number int64
+	if r.UseNumber {
+		number = r.SystemTicketID
+	}
+	t.Codes = copyCodes(codes, number)
 	return t
 }
 
@@ -811,7 +836,7 @@ func copyState(status string, refunded bool) string {
 }
 
 // copyCodes lists the codes of a ticket: the stored ones in their order,
-// then the code of the retired formula by ticket number (when the number
+// or the fallback by ticket number for unassigned tickets (when the number
 // fits it, the same rule as legacySystemID); a code already listed is not
 // listed again. Never nil.
 func copyCodes(stored []gen.ScannerCopyCodeRow, systemTicketID int64) []CopyCode {
@@ -827,7 +852,8 @@ func copyCodes(stored []gen.ScannerCopyCodeRow, systemTicketID int64) []CopyCode
 	for _, c := range stored {
 		add(c.Code, c.Source, c.Revoked)
 	}
-	if code := ean13.PlatformCode(systemTicketID); systemTicketID > 0 {
+	if systemTicketID > 0 && len(stored) == 0 {
+		code := ean13.PlatformCode(systemTicketID)
 		if id, ok := legacySystemID(code); ok && id == systemTicketID {
 			add(code, CodeSourceNumber, false)
 		}

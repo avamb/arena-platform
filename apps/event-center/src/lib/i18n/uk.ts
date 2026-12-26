@@ -5,6 +5,15 @@ import type { MessageKey } from "@/lib/i18n/en";
  * категорія, майданчик, бронь, повернення коштів. Ніколи «подія», «білет».
  */
 export const uk: Record<MessageKey, string> = {
+  "scannerPrivacy.help": "Приховайте імена й нотатки у сканері для всіх сеансів. Контролери зможуть знайти квиток за номером або штрихкодом.",
+  "scannerPrivacy.title": "Конфіденційність відвідувачів",
+  "scannerPrivacy.on": "Імена та нотатки приховано на всіх сеансах.",
+  "scannerPrivacy.off": "Доступ до імен залежить від прав перепустки.",
+  "scannerPrivacy.hide": "Приховати дані",
+  "scannerPrivacy.show": "За правами перепустки",
+  "scannerPrivacy.confirm": "Дозволити імена та нотатки у сканері на всіх сеансах заходу?",
+  "scannerPrivacy.error": "Не вдалося перевірити налаштування. Спробуйте ще раз.",
+  "scannerPrivacy.retry": "Повторити",
   "app.name": "Івент-центр Arena",
   "nav.skip": "Перейти до вмісту",
   "nav.events": "Заходи",

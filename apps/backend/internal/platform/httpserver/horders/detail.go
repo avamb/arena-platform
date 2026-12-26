@@ -53,13 +53,11 @@ const (
 )
 
 // ticketEntry shapes one ListOrderTicketDetails row for the `tickets` array.
-// The barcode is the stored EAN-13 credential; a ticket that predates the
-// stored credential (feature #502) gets the legacy deterministic
-// ean13.PlatformCode — the same fallback orderexport prints, so the number
-// here equals the one on every export and PDF of that ticket.
+// Only an unassigned ticket gets the legacy PlatformCode. A blank display
+// value means the assigned code is no longer active.
 func ticketEntry(r gen.OrderTicketDetailRow, currency string) map[string]any {
 	barcode := ean13.PlatformCode(r.SystemTicketID)
-	if r.BarcodeStr != nil && *r.BarcodeStr != "" {
+	if r.BarcodeStr != nil {
 		barcode = *r.BarcodeStr
 	}
 	m := map[string]any{

@@ -28,7 +28,9 @@ const scanPairCSS = `body{font-family:system-ui,sans-serif;margin:0;padding:24px
 // scanPairScript is served from /scan/pair.js (script-src 'self').
 const scanPairScript = `(function(){
 var d=document,h=d.documentElement.dataset;
-var code=(location.hash||"").replace(/^#/,"").replace(/[^A-Za-z0-9]/g,"").toUpperCase().slice(0,16);
+var code="";
+try{code=decodeURIComponent(location.hash.slice(1)).replace(/[\s-]/g,"").toUpperCase();}catch(e){}
+if(!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/.test(code)||location.search){code="";}
 var codeEl=d.getElementById("code"),copy=d.getElementById("copy"),app=d.getElementById("open"),nocode=d.getElementById("nocode");
 if(code){codeEl.textContent=code;codeEl.hidden=false;copy.hidden=false;}else{nocode.hidden=false;}
 copy.addEventListener("click",function(){
@@ -36,9 +38,9 @@ var done=function(){copy.textContent=h.copied;};
 if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code).then(done,function(){});}
 else{var r=d.createRange();r.selectNodeContents(codeEl);var s=getSelection();s.removeAllRanges();s.addRange(r);}
 });
-if(/Android/i.test(navigator.userAgent)){
+if(code&&/Android/i.test(navigator.userAgent)){
 app.href="intent://"+location.host+"/scan/pair#Intent;scheme=https;package="+h.pkg+
-";S.browser_fallback_url="+encodeURIComponent(h.play)+(code?";S.code="+encodeURIComponent(code):"")+";end";
+";S.browser_fallback_url="+encodeURIComponent(h.play)+";S.code="+encodeURIComponent(code)+";end";
 app.hidden=false;
 }
 })();
@@ -144,7 +146,7 @@ func appleAppSiteAssociationHandler(teamID string) http.HandlerFunc {
 				"apps": []string{},
 				"details": []any{map[string]any{
 					"appIDs":     []string{teamID + "." + scannerapp.AndroidPackage},
-					"components": []any{map[string]string{"/": scanPairPath + "*"}},
+					"components": []map[string]string{{"/": scanPairPath}, {"/": scanPairPath + "/"}},
 				}},
 			},
 		}

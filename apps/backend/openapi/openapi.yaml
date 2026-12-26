@@ -15138,12 +15138,16 @@ components:
             moment. No new hold is taken after it on any surface; a category's
             own sale_window_end can only close that category sooner.
           example: "2026-08-15T18:00:00Z"
+        scan_exit_enabled:
+          type: boolean
+          description: Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+          example: false
         doors_open_at:
           type: [string, "null"]
           format: date-time
           description: |
             When the venue opens its doors (RFC 3339, UTC), or null when the
-            organizer did not say. Display only; never after start_at.
+            organizer did not specify a time. Admission defaults to one hour before start_at.
           example: "2026-08-15T17:30:00Z"
         sales_state:
           type: string
@@ -15501,6 +15505,10 @@ components:
             end along by the same amount. Some events sell after the start,
             for those who come late — the organizer decides.
           example: "2026-08-15T18:00:00Z"
+        scan_exit_enabled:
+          type: boolean
+          description: Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+          example: false
         doors_open_at:
           type: [string, "null"]
           format: date-time
@@ -24793,6 +24801,10 @@ components:
         inside:
           type: boolean
           description: True when the person is inside now (with the exit mode; without it, the same as "passed").
+        refunded_at:
+          type: string
+          format: date-time
+          description: UTC time of the completed refund, omitted if unknown or not refunded.
         first_entry:
           description: The first pass; null before it.
           oneOf:
@@ -25100,7 +25112,7 @@ components:
           description: |
             Null when admitted. Otherwise one of `not_found`, `already_used`,
             `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
-            `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+            `not_admission_ticket`, `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
             `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
         marked:
           type: boolean
@@ -25119,6 +25131,10 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ScannerAppScanTicket"
             - type: "null"
+        refunded_at:
+          type: string
+          format: date-time
+          description: UTC time of the completed refund, omitted if unknown or not refunded.
         first_entry:
           description: For `already_used`, the first pass; otherwise null.
           oneOf:
@@ -25401,6 +25417,14 @@ components:
           items:
             type: string
 
+    ScannerEventPrivacy:
+      type: object
+      description: Event-wide scanner privacy. Disabled until explicitly enabled by the organizer.
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: Hide visitor names and private notes on all scanner devices and hide visitor names in VIP arrival alerts.
     ScannerPassCreateRequest:
       type: object
       required: [label, sessions]
@@ -66803,58 +66827,9 @@ paths:
   /v1/scanner/scan-events:
     post:
       operationId: postScannerScanEvents
-      summary: Scanner — ingest a batch of scan reports
-      description: |
-        **INTERNAL / TESTING-ONLY** — The production door-admission gate
-        is MACS (see AB-50). This endpoint exists for development and
-        integration testing only; do not build scanner hardware against it.
-
-        Accepts up to 500 scan attempts uploaded by an external
-        scanner device. The handler:
-
-          1. Validates the `Authorization: Bearer <agent_feed_token>`
-             credential against `agent_feed_tokens` and resolves
-             the scanner scope (organization + sales channel).
-          2. For each entry:
-             - resolves `credential_code` to a `tickets` row of the
-               token's organization when possible (unresolved
-               credentials, and credentials of a ticket of another
-               organization, still produce an audit-only `scan_events`
-               row with no event, session or ticket);
-             - inserts a `scan_events` row scoped to the token's
-               organization, idempotent on
-               `(credential_code, scanned_at)`;
-             - on a fresh `admitted` insert, flips
-               `tickets.used_at` if it was previously NULL and
-               emits a `v1.ticket.scanned` outbox event so
-               downstream consumers (analytics, reporting
-               fan-out) can react.
-          3. Touches `agent_feed_tokens.last_used_at` so operators
-             can see which scanners are active.
-
-        Permissions: this endpoint is NOT gated by the standard
-        JWT / RBAC stack. Authentication is performed solely via
-        the `agentFeedTokenAuth` bearer scheme — the token is a
-        long-lived credential bound to a single sales channel and
-        treated as the scanner's "scope of authority". An invalid
-        or revoked token returns `401 scanner.invalid_token` with
-        a `WWW-Authenticate: Bearer realm="arena-scanner"`
-        challenge.
-
-        Idempotency: the `(credential_code, scanned_at)` unique
-        constraint declared in `0055_scan_events.sql` collapses
-        retried requests to a no-op. The handler still returns 200
-        with the original row identifiers so the scanner side can
-        acknowledge the batch; side effects
-        (`tickets.used_at` update, outbox emit) are suppressed on
-        the replay path.
-
-        Partial-success: per-scan validation errors (bad timestamp,
-        bad result enum, missing credential_code) surface on the
-        per-entry `ScannerScanResult.error` field rather than
-        failing the whole batch. Only request-level failures
-        (missing token, invalid JSON, empty batch, oversized
-        batch) return a non-200 status with an `ErrorEnvelope` body.
+      summary: Retired scanner callback
+      deprecated: true
+      description: This retired endpoint always returns HTTP 410. Historical request and success schemas are retained for client compatibility.
       tags: [v1, scanner]
       security:
         - agentFeedTokenAuth: []
@@ -66889,6 +66864,12 @@ paths:
                       device_id: "scanner-007"
                       result: "denied"
       responses:
+        '410':
+          description: The legacy callback is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         "200":
           description: |
             Batch ingested. The `results` array carries one entry
@@ -68241,6 +68222,143 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
 
+  /v1/organizations/{org_id}/scanner/events/{event_id}/privacy:
+    get:
+      operationId: readScannerEventPrivacy
+      summary: Read visitor privacy for all event sessions
+      description: Requires scanner_pass.manage in this organization. Privacy overrides all scanner name permissions and hides private messages.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Identifier of the org.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Identifier of the event.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Current privacy setting for this event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerEventPrivacy"
+        "400":
+          description: Invalid identifier or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Insufficient permissions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Storage error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      operationId: setScannerEventPrivacy
+      summary: Set visitor privacy for all event sessions
+      description: Requires scanner_pass.manage in this organization. Privacy overrides all scanner name permissions and hides private messages.
+      tags: [v1, scanner]
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: org_id
+          in: path
+          required: true
+          description: Identifier of the org.
+          schema:
+            type: string
+            format: uuid
+        - name: event_id
+          in: path
+          required: true
+          description: Identifier of the event.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScannerEventPrivacy"
+      responses:
+        "200":
+          description: Current privacy setting for this event.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScannerEventPrivacy"
+        "400":
+          description: Invalid identifier or body.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: Insufficient permissions.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: Event not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "500":
+          description: Storage error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Database unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /v1/organizations/{org_id}/scanner/passes:
     post:
       operationId: createScannerPass
