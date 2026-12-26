@@ -4,11 +4,12 @@ package scannerapp_test
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/scannerapp"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
 	"github.com/google/uuid"
-	"testing"
-	"time"
 )
 
 func TestExitCycle201_LiveDB(t *testing.T) {

@@ -910,3 +910,4 @@ Spec 64: intake states, private plan sources, approve, superadmin verification a
 * A generated draft names its category through the worker's target_profile, never the generator's PLACEHOLDER
 * The live twin harness runs no worker: a PDF intake stays received there; re-run live specs after merging a change of states
 * Before building Event Center in a fresh worktree, run npm --prefix apps/rich-editor ci and npm --prefix apps/rich-editor run build. The local package exports files from dist.
+* Go treats filenames ending in _windows.go as Windows-only. Use neutral names for time windows and check GOOS=linux go list before pushing.
