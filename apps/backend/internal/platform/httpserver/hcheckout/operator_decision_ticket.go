@@ -210,7 +210,7 @@ func recordOperatorDecisionTx(ctx context.Context, q *gen.Queries, before gen.Pa
 	}
 	payload, err := json.Marshal(map[string]string{
 		"operator_id": operatorID.String(), "from": before.State,
-		"failure_code": derefStr(before.FailureCode), "outcome": strings.TrimPrefix(eventType, "operator.ticket."),
+		"failure_code": derefStr(before.FailureCode), "outcome": eventType[strings.LastIndex(eventType, ".")+1:],
 	})
 	if err != nil {
 		return err

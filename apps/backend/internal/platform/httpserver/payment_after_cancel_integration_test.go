@@ -891,13 +891,11 @@ func TestPaymentAfterCancel_FailedFirst(t *testing.T) {
 // succeeded payment it could be returned a second time.
 func TestPaymentAfterCancel_OperatorClosedIt(t *testing.T) {
 	srv := newRBIServer(t)
-	for _, goods := range []bool{false, true} {
-		t.Run(fmt.Sprintf("goods %v", goods), func(t *testing.T) {
+	for _, parked := range []bool{true, false} {
+		t.Run(fmt.Sprintf("parked before %v", parked), func(t *testing.T) {
 			e := pacEnv(t, srv)
-			s, _ := e.pacStart(t, goods)
-			if !goods { // an operator closes a cart with goods only before its hold ends
-				expireHold(t, t.Context(), e.pool, s.cs)
-			}
+			s, _ := e.pacStart(t, false)
+			expireHold(t, t.Context(), e.pool, s.cs)
 			e.exec(t, `UPDATE payment_intents SET state = 'failed', failed_at = now() WHERE id = $1`, s.pay)
 			state := func(want string) {
 				t.Helper()
@@ -905,8 +903,12 @@ func TestPaymentAfterCancel_OperatorClosedIt(t *testing.T) {
 					t.Fatalf("payment = %s, want %s", got, want)
 				}
 			}
-			e.mustPacPay(t, s)
-			state("manual_review paid_after_failure")
+			if parked {
+				e.mustPacPay(t, s)
+				state("manual_review paid_after_failure")
+			} else { // the ordinary transition of a payment nobody parked
+				e.exec(t, `UPDATE payment_intents SET state = 'processing', failed_at = NULL WHERE id = $1`, s.pay)
+			}
 			if code, out := e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": "failed"}); code != http.StatusOK {
 				t.Fatalf("operator's decision = %d %v", code, out)
 			}

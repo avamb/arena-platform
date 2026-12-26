@@ -701,13 +701,7 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	if h.shopPayments != nil && current.CheckoutSessionID == nil {
 		updated, err = h.transitionShopPayment(ctx, id, current, req)
 	} else {
-		updated, err = h.paymentIntentQueries.UpdatePaymentIntentStateGuarded(ctx,
-			id, current.State, req.State,
-			req.ScaRedirectURL, req.ClientSecret,
-			req.FailureCode, req.FailureMessage,
-			req.ProviderPaymentID,
-			nil, // provider_charge_ref is learned from provider webhooks only
-		)
+		updated, err = h.transitionByOperator(ctx, id, current, req)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
