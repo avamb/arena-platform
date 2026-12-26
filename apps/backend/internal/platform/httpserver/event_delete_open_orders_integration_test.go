@@ -239,6 +239,12 @@ func TestSessionDeleteHTTP_PurchasesUnderWay(t *testing.T) {
 		t.Errorf("open order: %d %s", st, code)
 	}
 	f.exec(`UPDATE orders SET status = 'paid' WHERE session_id = $1`, sess)
+	// Its tickets are not issued yet, but the buyer has paid and gets a letter:
+	// somebody must be there to answer it.
+	if st, code := del(ev, sess); st != http.StatusUnprocessableEntity || code != "organization.contact_missing" {
+		t.Errorf("a paid order and no contact of the organizer: %d %s", st, code)
+	}
+	f.exec(`UPDATE organizations SET contact_email = 'organizer@example.test' WHERE id = $1`, f.orgID)
 	if st, code := del(ev, sess); st != http.StatusOK {
 		t.Errorf("a paid order must not stop the delete: %d %s", st, code)
 	}
