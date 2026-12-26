@@ -48,6 +48,7 @@ type importFailer struct {
 	mu     sync.Mutex
 	failAt int
 	seen   int
+	refuse bool // a 422 instead of a 500, which says nothing of the outcome
 }
 
 func (f *importFailer) arm(n int) {
@@ -64,7 +65,11 @@ func (f *importFailer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		if refuse {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
+			if f.refuse {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+			} else {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
 			_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"the second date failed"}}`))
 			return
 		}
@@ -216,7 +221,7 @@ func TestBotE2E_WizardRetryAfterAPartialSave(t *testing.T) {
 	}
 	// partialSave changes the age, adds two dates and saves with the second
 	// post refused: the first one is on the site, the rest is not.
-	partialSave := func(age string, first int, days [2][2]string) {
+	partialSave := func(age string, first int, days [2][2]string, outcome string) {
 		t.Helper()
 		press("wz:edit:"+eventID.String(), "Правим")
 		press("wz:e:age", "Сейчас")
@@ -225,7 +230,7 @@ func TestBotE2E_WizardRetryAfterAPartialSave(t *testing.T) {
 		addDate(first+1, days[1][0], days[1][1])
 		press("wz:publish", "Что уйдёт на сайт")
 		failer.arm(2)
-		press("wz:publish:go", "не сохранён")
+		press("wz:publish:go", outcome)
 		failer.arm(0)
 	}
 	dates := func() int {
@@ -239,7 +244,7 @@ func TestBotE2E_WizardRetryAfterAPartialSave(t *testing.T) {
 
 	// ── 1: the bot's own first post is no edit made elsewhere. «Retry» sends
 	// what is left and says nothing about a change made elsewhere.
-	partialSave("6+", 2, [2][2]string{{"17.12.2099", "2099-12-17"}, {"18.12.2099", "2099-12-18"}})
+	partialSave("6+", 2, [2][2]string{{"17.12.2099", "2099-12-17"}, {"18.12.2099", "2099-12-18"}}, "Не знаю, сохранился ли сеанс 18.12.2099")
 	if got := dates(); got != 2 {
 		t.Fatalf("after the partial save: %d dates, want 2 (one written, one refused)", got)
 	}
@@ -260,7 +265,8 @@ func TestBotE2E_WizardRetryAfterAPartialSave(t *testing.T) {
 	}
 
 	// ── 2: an edit made by somebody else AFTER a partial save is still caught.
-	partialSave("12+", 4, [2][2]string{{"19.12.2099", "2099-12-19"}, {"20.12.2099", "2099-12-20"}})
+	failer.refuse = true
+	partialSave("12+", 4, [2][2]string{{"19.12.2099", "2099-12-19"}, {"20.12.2099", "2099-12-20"}}, "не сохранён")
 	const outside = "Переименовали между попытками"
 	if _, err := pool.Exec(ctx, `UPDATE events SET name = $2, updated_at = now() + interval '1 minute' WHERE id = $1`, eventID, outside); err != nil {
 		t.Fatalf("outside edit: %v", err)

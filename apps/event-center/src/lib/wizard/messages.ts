@@ -27,6 +27,8 @@ const ERROR_KEYS: Record<string, MessageKey> = {
   "import.invalid_price_schedule": "wizard.err.invalid_price_schedule",
   "import.capacity_required": "wizard.err.capacity_required",
   "import.duplicate_category": "wizard.err.duplicate_category",
+  // A key whose session, or its event, is deleted.
+  "import.session_deleted": "wizard.err.session_deleted",
   // A date sold by a partner box office (spec 63, L-3).
   "import.invalid_external_sale": "wizard.err.invalid_external_sale",
   "session.sold_externally": "wizard.err.sold_externally",

@@ -553,7 +553,7 @@ func TestRefresh_ACancelledOrDeletedDateIsNotSent(t *testing.T) {
 	if !d.Sessions[0].Gone || len(d.Sessions) != 3 {
 		t.Fatalf("sessions = %+v", d.Sessions)
 	}
-	if out := r.w.Save(context.Background(), io, r.ws, d, "d"); !out.Done || len(io.posts) != 2 || !strings.HasSuffix(io.posts[1].ExternalRef, ":d:3") {
+	if out := r.w.Save(context.Background(), io, r.ws, d, "d"); !out.Done || len(io.posts) != 2 || io.posts[1].ExternalRef != d.Sessions[2].Ref || io.posts[1].ExternalRef == "" {
 		t.Fatalf("save = %+v, posts %d", out, len(io.posts))
 	}
 }

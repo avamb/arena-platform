@@ -97,14 +97,14 @@ func keepLine3(first, second string) []bil24compat.ImportSessionCategory {
 }
 
 func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
-	w := newKeepWorld(t, 9213)
+	var w *keepWorld // one account a case: the bot limits the messages of a minute
 	const byDay = "2099-12-02T00:00:00+02:00"
 	one := []bil24compat.ImportSessionCategory{keepCat("Entry", 20, 40)}
 	two := []bil24compat.ImportSessionCategory{keepCat("Adult", 20, 40), keepCat("Child", 10, 20)}
 	sell := func(category string, sold, held int) func(uuid.UUID) {
 		return func(ses uuid.UUID) { w.take(ses, category, sold, held) }
 	}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		name    string
 		cats    []bil24compat.ImportSessionCategory
 		before  func(ses uuid.UUID)
@@ -130,7 +130,7 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 			answers: []string{"Adult", "20", "45", "!more", "Child", "10", "20", "!done"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w.t = t
+			w = newKeepWorld(t, int64(92130+i))
 			ev, ses := w.event(c.name, "17.12.2099", "12:00", "18:00", c.cats)
 			c.before(ses)
 			all, _ := w.offered(ses)
@@ -157,9 +157,8 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 			check("after the first period")
 		})
 	}
-	w.t = t
 
-	for _, c := range []struct {
+	for i, c := range []struct {
 		name, says string
 		cats       []bil24compat.ImportSessionCategory
 		before     func(ses uuid.UUID)
@@ -174,7 +173,7 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 			answers: []string{"Adult", "20", "40", "!more", "Child", "10", "19", "!done", "!publish"}},
 	} {
 		t.Run("refused: "+c.name, func(t *testing.T) {
-			w.t = t
+			w = newKeepWorld(t, int64(92150+i))
 			ev, ses := w.event(c.name, "17.12.2099", "12:00", "18:00", c.cats)
 			if c.before != nil {
 				c.before(ses)
@@ -186,7 +185,7 @@ func TestBotE2E_WizardEditKeepsADateOnSale(t *testing.T) {
 				t.Errorf("no refusal:\n%s", got)
 			}
 			w.sameDates(c.name, ses, before, true)
-			w.step("menu", e2eMessageAs(w.user, "/menu"), "Что будем делать")
+			w.step(e2eMessageAs(w.user, "/menu"), "Что будем делать")
 		})
 	}
 }

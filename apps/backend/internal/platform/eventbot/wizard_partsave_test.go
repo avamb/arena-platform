@@ -48,8 +48,7 @@ func TestPartSave_ChangedSavedNewDateIsNotHidden(t *testing.T) {
 	r, d := x.r, x.d
 	addDateAt(r, "18.12.2026", "18:00")
 	addDateAt(r, "19.12.2026", "18:00")
-	ref4 := "tg:" + r.ws.OrgID.String() + ":d9:4"
-	io := &fakeSave{failRef: map[string]error{ref4: errors.New("boom")}}
+	io := &fakeSave{failDay: map[string]error{"19.12.2026": &APIError{Status: 422, Code: "import.invalid_venue", Message: "boom"}}}
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); out.Done || out.FailedIdx != 3 {
 		t.Fatalf("first save = %+v", out)
 	}
@@ -87,7 +86,7 @@ func TestPartSave_ChangedSavedNewDateIsNotHidden(t *testing.T) {
 		t.Fatalf("preview:\n%s", text)
 	}
 
-	io.failRef = nil
+	io.failDay = nil
 	if out := r.w.Save(context.Background(), io, r.ws, d, "d9"); !out.Done {
 		t.Fatalf("second save = %+v", out)
 	}

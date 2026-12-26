@@ -109,7 +109,7 @@ export interface SaveHooks {
   onVenue?: (venue: VenueChoice) => void;
   /** Called at each step of a date, before the next one: it is sent, refused or written. */
   onStep?: (action: Extract<DraftAction, { type: "dateSent" | "dateRefused" | "dateWritten" }>) => void;
-  /** The event of the draft is deleted: the draft goes on with these new keys. Called BEFORE anything is sent. */
+  /** The event of the draft is deleted: the draft goes on with these new keys. Called BEFORE anything of it is sent under them. */
   onRekey?: (action: Extract<DraftAction, { type: "rekey" }>) => void;
   /** The person was told that the event is published and the new dates go on sale at once. */
   shownPublished?: boolean;
@@ -202,6 +202,9 @@ async function ensureVenue(
     return fail(classifySaveError(err));
   }
 }
+
+/** The answer to a key whose session, or the event of it, is deleted. */
+export const SESSION_DELETED = "import.session_deleted";
 
 /** The status of an event that is not there any more: the save then makes a new one. */
 export const EVENT_GONE = "gone";
@@ -311,6 +314,11 @@ export function createSaver(deps: PostBundle | SaveDeps): Saver {
             if (i === 0) created = res.created !== false;
           } catch (err) {
             const failure = sent ? classifySaveError(err) : unreadStatus(err);
+            if (sent && eventId === "" && failure.kind === "rejected" && failure.code === SESSION_DELETED) {
+              // The key belongs to an event that an earlier press made and somebody deleted: the draft is a new event again.
+              hooks?.onRekey?.(rekeyOf(d));
+              return withProgress({ ...failure, code: "wizard.event_deleted" }, progress());
+            }
             // A refusal says nothing of an earlier attempt whose answer was lost.
             if (sent && known === "no" && failure.kind !== "unknown") hooks?.onStep?.({ type: "dateRefused", ref });
             return withProgress(failure, progress());

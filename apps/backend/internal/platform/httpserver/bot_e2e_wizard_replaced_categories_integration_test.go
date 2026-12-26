@@ -47,7 +47,10 @@ func (w *keepWorld) offered(ses uuid.UUID) (all, free int) {
 
 func (w *keepWorld) edit(ev uuid.UUID) {
 	w.t.Helper()
-	w.open("wz:edit:"+ev.String(), "Правка мероприятия")
+	if text := w.open("wz:edit:"+ev.String(), ""); strings.Contains(text, "неопубликованные изменения") {
+		// The categories entered before are work too: they are given up.
+		w.press("wz:edit!:"+ev.String(), "Правка мероприятия")
+	}
 	w.press("wz:e:tickets", "")
 }
 

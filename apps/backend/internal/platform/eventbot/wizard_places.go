@@ -256,7 +256,7 @@ func (w *Wizard) refusal(loc string, d *Draft, i int) string {
 	if s.SessionID == "" && s.External == nil && !s.zoneKnown() && (d.ticketsOf(i).dayBound() || s.SalesEndMin != 0 || s.DoorsMin != 0) {
 		return w.texts.T(loc, "bot.wz.no_zone_steps", nil)
 	}
-	return ""
+	return w.unfilledRefusal(loc, d, i)
 }
 
 // refusals is every reason the dates of the plan cannot be saved.
