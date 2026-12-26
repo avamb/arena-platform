@@ -47,3 +47,28 @@ func checkDateStillOnTx(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID) err
 	}
 	return nil
 }
+
+// lockDateStillOnTx takes the lock of the sessions row and then checks the
+// date, so that a cancellation which is being written is waited for and seen.
+// The caller holds the payment, the checkout, the reservation and the order;
+// goods are locked after it.
+func lockDateStillOnTx(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, sessionID); err != nil {
+		return fmt.Errorf("lock session: %w", err)
+	}
+	return checkDateStillOnTx(ctx, tx, sessionID)
+}
+
+// refuseClosedDateTx is the check of an operator who says "paid": nobody can go
+// to the date any more, so neither tickets nor goods are sold, whether the hold
+// still lives or not. The money can only be returned.
+func refuseClosedDateTx(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID) error {
+	err := lockDateStillOnTx(ctx, tx, sessionID)
+	switch {
+	case errors.Is(err, errDateCancelled):
+		return reviewConflict("session_closed", "the session or its event is cancelled, the payment can only be returned")
+	case errors.Is(err, errDateOver):
+		return reviewConflict("session_closed", "the session is over, the payment can only be returned")
+	}
+	return err
+}

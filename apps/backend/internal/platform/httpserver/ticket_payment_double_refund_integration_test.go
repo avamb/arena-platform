@@ -324,12 +324,16 @@ func TestTicketPaymentReview_SessionCancelledMeanwhile(t *testing.T) {
 }
 
 // An operator says "paid" for a date nobody can go to, whether the date or the
-// whole event was cancelled and whether the hold still lives: 409, nothing
+// whole event was cancelled, or the date is over, and whether the hold still
+// lives: 409, nothing
 // changes and the money can go back.
 func TestTicketPaymentReview_DateOrEventGone(t *testing.T) {
 	for name, sql := range map[string]string{
 		"date cancelled":           `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
 		"event cancelled":          `UPDATE events SET status = 'cancelled' WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date deleted":             `UPDATE sessions SET deleted_at = now() WHERE id = $1`,
+		"event deleted":            `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date over":                `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
 		"cancelled event archived": `UPDATE events SET status = 'archived', cancelled_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
 	} {
 		for _, live := range []bool{true, false} {

@@ -14,23 +14,30 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/adminnotify"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/delivery"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/opswatchdog"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/sessionchange"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/xlsxexport/xlsxtest"
 )
 
@@ -536,6 +543,105 @@ func TestPaymentAfterCancel_WholeEvent(t *testing.T) {
 				e.pacIssued(t, s, 1)
 			} else {
 				e.pacRecorded(t, s)
+			}
+		})
+	}
+}
+
+// The hold ended, the buyer took the places again with /recover, and then the
+// date or the event went: the payment of the first page finds a live hold. A
+// date that is over sends the money back.
+func TestPaymentAfterCancel_RecoveredHold(t *testing.T) {
+	for name, sql := range map[string]string{
+		"date cancelled":  `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
+		"event cancelled": `UPDATE events SET status = 'cancelled' WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"event deleted":   `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date over":       `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newLiveCart(t)
+			c.recovered(t)
+			lsExec(t, c.allpayFixture, sql, c.sessionID)
+			c.paid(t)
+			s, g := lsRead(t, c.allpayFixture, c.cs), c.goods(t)
+			if s.Late != 1 || s.Letters != 1 || s.Tickets != 0 || s.LiveHolds != 0 || s.PlacesHeld != 0 || s.PlacesSold != 0 {
+				t.Errorf("%+v; want no tickets, the hold closed and one letter", s)
+			}
+			if name == "date over" {
+				if s.Outcome != "refund_requested" || s.Reason != "date_over" || s.Refunded != s.Paid || g.Sold != 0 || g.Stock != 4 {
+					t.Errorf("%+v, goods %+v; want the whole payment on its way back", s, g)
+				}
+				return
+			}
+			if s.Order != "paid" || s.Outcome != latepayment.OutcomeOrganizerDecides || s.Refunds != 0 || g.shelf() != (lcGoods{Order: "paid", Stock: 3, Sold: 1}) {
+				t.Errorf("%+v, goods %+v; want the organizer to decide about the tickets and the goods sold", s, g)
+			}
+		})
+	}
+}
+
+// An operator decides about a cart of tickets and goods that waits for review
+// with a live hold, and nobody can go to its date: 409, neither the tickets nor
+// the goods are sold. After the money went back at the provider "failed" closes
+// the whole cart.
+func TestPaymentAfterCancel_OperatorCart(t *testing.T) {
+	for name, sql := range map[string]string{
+		"date cancelled":  `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
+		"event cancelled": `UPDATE events SET status = 'cancelled' WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date over":       `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
+		"still on":        `SELECT $1::uuid`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newLiveCart(t)
+			lsExec(t, c.allpayFixture, `UPDATE payment_intents SET state = 'failed' WHERE checkout_session_id = $1`, c.cs)
+			// Only an active hold lets an operator sell the cart.
+			lsExec(t, c.allpayFixture, `UPDATE reservations SET state = 'active' WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, c.cs)
+			if code, body := postAllPayWebhook(t, c.srv, c.configWebhookPath(), lsNotice(t, c.allpayFixture, c.stub, c.cs.String())); code != http.StatusOK {
+				t.Fatalf("notice = %d %s", code, body)
+			}
+			before, goods := lsRead(t, c.allpayFixture, c.cs), c.goods(t)
+			if before.Checkout != "manual_review" || before.Order != "manual_review" || goods.Order != "manual_review" || before.LiveHolds != 1 {
+				t.Fatalf("parked: %+v, goods %+v", before, goods)
+			}
+			lsExec(t, c.allpayFixture, sql, c.sessionID)
+
+			q := gen.New(c.pool)
+			h := hcheckout.New(q, q, q, q, q, q, q, q, q, q, c.pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
+				hcheckout.PricingRules{}, "", "", nil, nil, nil).WithShopPayments(shop.New(c.pool, nil)).
+				WithRowOrgAccess(func(_ http.ResponseWriter, _ *http.Request, id uuid.UUID, _ bool, _, _ string) bool {
+					return id == c.orgID
+				})
+			r := chi.NewRouter()
+			r.Post("/{id}", h.HandleTransitionPaymentIntent)
+			var pay string
+			if err := c.pool.QueryRow(t.Context(), `SELECT id::text FROM payment_intents WHERE checkout_session_id = $1`, c.cs).Scan(&pay); err != nil {
+				t.Fatal(err)
+			}
+			decide := func(state string) (int, string) {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequestWithContext(auth.WithActor(t.Context(), auth.Actor{ID: uuid.NewString()}),
+					http.MethodPost, "/"+pay, strings.NewReader(`{"state":"`+state+`"}`)))
+				return w.Code, w.Body.String()
+			}
+			code, body := decide("succeeded")
+			if name == "still on" {
+				if g := c.goods(t); code != http.StatusOK || g.shelf() != (lcGoods{Order: "paid", Stock: 3, Sold: 1}) {
+					t.Fatalf("succeeded = %d %s, goods %+v; want a sale", code, body, g)
+				}
+				return
+			}
+			if code != http.StatusConflict || !strings.Contains(body, "payment_intent.session_closed") {
+				t.Fatalf("succeeded = %d %s; want 409 session_closed", code, body)
+			}
+			if s, g := lsRead(t, c.allpayFixture, c.cs), c.goods(t); !reflect.DeepEqual(s, before) || g != goods {
+				t.Fatalf("a refused decision changed\n%+v %+v to\n%+v %+v", before, goods, s, g)
+			}
+			if code, body := decide("failed"); code != http.StatusOK {
+				t.Fatalf("failed after the refusal = %d %s", code, body)
+			}
+			if s, g := lsRead(t, c.allpayFixture, c.cs), c.goods(t); s.Checkout != "abandoned" || s.Order != "cancelled" || s.LiveHolds != 0 ||
+				s.PlacesHeld != 0 || g.Order != "cancelled" || g.Stock != 4 || g.Held != 0 || g.Sold != 0 {
+				t.Errorf("closed: %+v, goods %+v", s, g)
 			}
 		})
 	}

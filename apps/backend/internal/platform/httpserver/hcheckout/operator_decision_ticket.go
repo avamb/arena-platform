@@ -3,13 +3,15 @@
 //
 //   - succeeded: the money is there. The tickets are issued when the places
 //     are still held, or can all be taken again at the prices the buyer paid.
-//     Otherwise nothing changes.
+//     Otherwise nothing changes. A date or an event that is cancelled, deleted
+//     or over is refused first (date_still_on.go).
 //   - failed: there is no money (the provider declined it, or returned it on
 //     its own side). The checkout and the order are closed, the hold is freed.
 //   - a full refund through POST /v1/refunds closes them the same way when it
 //     is approved (closeReviewForRefundTx).
 //
-// Locks, as the webhook takes them: payment, checkout, reservation, order.
+// Locks, as the webhook takes them: payment, checkout, reservation, order, then
+// the sessions row.
 package hcheckout
 
 import (
@@ -29,7 +31,6 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
-	"github.com/abhteam/arena_new/apps/backend/internal/platform/dategone"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
@@ -293,15 +294,8 @@ func (h *Handler) issueReviewedTicketsTx(ctx context.Context, tx pgx.Tx, t ticke
 	q := gen.New(tx)
 	ord := t.ord
 	if ord != nil {
-		// The lock comes first and the check second, so that a cancellation
-		// which is being written is waited for and seen. A live hold is refused
-		// too: nobody can go to a cancelled date or event (package dategone).
-		state, err := dategone.LoadLocked(ctx, tx, ord.SessionID)
-		if err != nil {
+		if err := refuseClosedDateTx(ctx, tx, ord.SessionID); err != nil {
 			return err
-		}
-		if state.Gone {
-			return reviewConflict("session_closed", "the session is cancelled, the payment can only be returned")
 		}
 	}
 	if ord != nil && ord.Status == ordering.StatusManualReview {

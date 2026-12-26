@@ -638,6 +638,8 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		case errors.Is(decisionErr, errLinkedDecisionConflict), errors.Is(decisionErr, errNotLinkedPurchase):
 			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "check the linked purchase before deciding", r))
 			return
+		case h.writeReviewConflict(w, r, decisionErr):
+			return
 		case decisionErr != nil:
 			h.logger.Error("linked purchase decision failed", slog.String("id", id.String()), slog.Any("error", decisionErr))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("payment_intent.transition_failed", "failed to transition payment intent", r))

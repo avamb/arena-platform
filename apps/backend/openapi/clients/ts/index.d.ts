@@ -75533,6 +75533,9 @@ export interface operations {
              *     `payment_intent.another_open_order`,
              *     `payment_intent.provider_confirms`,
              *     `payment_intent.operator_required`, `payment_intent.busy`.
+             *     `payment_intent.session_closed` means that the date or its event is
+             *     cancelled or deleted, or that the date is over; a cart with goods
+             *     gets it too.
              */
             409: {
                 headers: {
