@@ -611,6 +611,75 @@ other = "I found no usable data on the poster. Please answer the questions."
 ["bot.wz.poster_read_off"]
 other = "I cannot read posters at this time. Please answer the questions. We saved the poster."
 
+["bot.wz.resume_partly"]
+other = "A part of the event “{{.Name}}” is on the site, and the remaining part is not saved. Continue with it, or start a new event? The part on the site stays there. To change it, open the event in the list."
+
+["bot.wz.open_ask"]
+other = "You have a new event that is not finished, “{{.Name}}”. Continue with it, or delete that draft and open the other event?"
+
+["bot.wz.open_ask_noname"]
+other = "You have a new event that is not finished and has no name. Continue with it, or delete that draft and open the other event?"
+
+["bot.wz.open_ask_edit"]
+other = "You have changes to the event “{{.Name}}” that are not on the site. Continue with them, or delete that draft and open the event again?"
+
+["bot.wz.open_ask_partly"]
+other = "A part of the event “{{.Name}}” is on the site, and the remaining part is not saved. Continue with it, or delete that draft and open the event that you selected? The part on the site stays there."
+
+["bot.wz.open_drop_btn"]
+other = "Delete the draft and open"
+
+["bot.wz.save_failed_partly"]
+other = "The event is created, but I cannot save date {{.When}}. {{.Reason}}\n\nThe dates before it are on the site. Press “Retry” and I will save the remaining dates, or press “Correct” to change the event first."
+
+["bot.wz.save_fix_btn"]
+other = "Correct"
+
+["bot.wz.err_cat_unnamed"]
+other = "A category has no name. Enter the tickets again and give each category a name."
+
+["bot.wz.err_step_undated"]
+other = "A price change has no date. Enter the date from which the new price applies."
+
+["bot.wz.price_free"]
+other = "free of charge"
+
+["bot.wz.save_unknown"]
+other = "I do not know if date {{.When}} is saved: no answer came from the site. Press “Retry”. I will look at the site first, and I will not save the date two times."
+
+["bot.wz.save_unknown_event"]
+other = "A part of “{{.Name}}” can be on the site, but I cannot read it now. Press “Retry” in a minute. You can change the draft after that."
+
+["bot.wz.created_deleted"]
+other = "This event was deleted on the site. The draft is a new event again."
+
+["bot.wz.preview_on_sale"]
+other = "The event is on sale, so buyers see the new dates as soon as you save: {{.List}}."
+
+["bot.wz.published_meanwhile"]
+other = "Someone published the event in the meantime. Buyers will see this date as soon as you save it. If this is what you want, press “Retry”."
+
+["bot.wz.unknown_left"]
+other = "I do not know if the site saved the date {{.When}}: it did not answer. The date can be on the site. Check it in “📅 My events”."
+
+["bot.wz.unknown_left_event"]
+other = "I do not know what the site has of “{{.Name}}”: it did not answer. The event can be there. Check it in “📅 My events”."
+
+["bot.wz.unpublished_meanwhile"]
+other = "Someone took the event off sale in the meantime, so I sent nothing. If you press “Retry”, I save the date and the event stays off sale."
+
+["bot.wz.created_all_cancelled"]
+other = "The event “{{.Name}}” is created, but all its dates are canceled on the site. Add a new date or open the event."
+
+["bot.wz.open_event_btn"]
+other = "Open the event"
+
+["bot.wz.cancel_ask_partly"]
+other = "Exit? A part is on the site and stays there. You can keep the remaining part as a draft or delete it."
+
+["bot.wz.cancelled_partly"]
+other = "The draft is deleted. The part that is on the site stays there."
+
 ["bot.wz.resume_btn"]
 other = "Continue"
 
@@ -4193,6 +4262,9 @@ other = "We did not change session {{.When}}. With these dates the sales of the 
 
 ["bot.wz.end_kept"]
 other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number, for example “{{.Example}} {{.Count}}”. To remove the date, open the web event center."
+
+["bot.wz.end_kept_plain"]
+other = "The category “{{.Name}}” has a last day of sale: {{.Date}}. A number of tickets alone does not remove it. Send the date and the number. To remove the date, open the web event center."
 
 ["bot.wz.preview_warn_rename"]
 other = "Session {{.When}}: these categories get a new name: {{.List}}. The tickets sold in them get the new name too."

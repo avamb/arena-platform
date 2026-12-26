@@ -935,13 +935,19 @@ func (b *Bot) planSkipCancel(ctx context.Context, chatID int64, msgID *int, from
 				return
 			}
 			// Cancelled, rejected: nothing is open any more, the draft goes on.
-		case IsAPIError(err, http.StatusNotFound):
+		case intakeGone(err):
 		default:
 			b.ecError(ctx, chatID, msgID, id, err, "home")
 			return
 		}
 	}
 	b.planSkip(ctx, chatID, msgID, from, id, jwt, intakeID)
+}
+
+// intakeGone reports the server's own word that the intake does not exist; a
+// 404 without its code says nothing, and the draft keeps waiting.
+func intakeGone(err error) bool {
+	return IsAPIError(err, http.StatusNotFound) && APIErrorCode(err) == "venue_plan_intake.not_found"
 }
 
 // syncDraftIntake reads the real state of the intake a draft waits for. It
@@ -963,7 +969,7 @@ func (b *Bot) syncDraftIntake(ctx context.Context, tg int64, ws WizSession, d *D
 			}
 		}
 		return true
-	case err == nil, IsAPIError(err, http.StatusNotFound), IsAPIError(err, http.StatusBadRequest):
+	case err == nil, intakeGone(err), IsAPIError(err, http.StatusBadRequest):
 		d.PlanIntakeID, d.PlanIntakeState, d.Paused = "", "", false
 		if _, serr := b.storeDraft(ctx, tg, ws, d); serr != nil {
 			b.logger.Warn("eventbot: wizard draft not freed from the intake", slog.String("error", serr.Error()))

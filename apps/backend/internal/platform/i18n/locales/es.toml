@@ -437,6 +437,75 @@ other = "No he podido leer nada útil del cartel, así que responde tú a las pr
 ["bot.wz.poster_read_off"]
 other = "Ahora mismo no puedo leer carteles, así que responde tú a las preguntas. El cartel queda guardado."
 
+["bot.wz.resume_partly"]
+other = "Una parte del evento «{{.Name}}» ya está en la web y el resto no se ha guardado. ¿Continúas con él o empiezas uno nuevo? Lo que ya está en la web se queda: puedes cambiarlo desde la lista de eventos."
+
+["bot.wz.open_ask"]
+other = "Tienes un evento nuevo sin terminar, «{{.Name}}». ¿Continúas con él o descartas ese borrador y abres el otro evento?"
+
+["bot.wz.open_ask_noname"]
+other = "Tienes un evento nuevo sin terminar que aún no tiene nombre. ¿Continúas con él o descartas ese borrador y abres el otro evento?"
+
+["bot.wz.open_ask_edit"]
+other = "Tienes cambios del evento «{{.Name}}» que aún no están en la web. ¿Continúas con ellos o descartas ese borrador y abres el evento elegido?"
+
+["bot.wz.open_ask_partly"]
+other = "Una parte del evento «{{.Name}}» ya está en la web y el resto no se ha guardado. ¿Continúas con él o descartas ese borrador y abres el evento elegido? Lo que ya está en la web se queda."
+
+["bot.wz.open_drop_btn"]
+other = "Descartar y abrir"
+
+["bot.wz.save_failed_partly"]
+other = "El evento está creado, pero la fecha {{.When}} no se guardó. {{.Reason}}\n\nLas fechas anteriores ya están en la web. Pulsa «Reintentar» y guardaré el resto, o «Corregir» para cambiar algo antes."
+
+["bot.wz.save_fix_btn"]
+other = "Corregir"
+
+["bot.wz.err_cat_unnamed"]
+other = "Hay una categoría sin nombre. Introduce de nuevo las entradas y pon nombre a cada categoría."
+
+["bot.wz.err_step_undated"]
+other = "Hay un cambio de precio sin fecha. Indica desde qué día vale el nuevo precio."
+
+["bot.wz.price_free"]
+other = "gratis"
+
+["bot.wz.save_unknown"]
+other = "No sé si la fecha {{.When}} se ha guardado: la web no ha respondido. Pulsa «Reintentar»: primero miraré qué hay en la web y no crearé la fecha dos veces."
+
+["bot.wz.save_unknown_event"]
+other = "Una parte de «{{.Name}}» puede estar ya en la web, pero ahora no puedo leerla. Pulsa «Reintentar» dentro de un minuto; después podrás cambiar el borrador."
+
+["bot.wz.created_deleted"]
+other = "Este evento se ha eliminado en la web. El borrador vuelve a ser un evento nuevo."
+
+["bot.wz.preview_on_sale"]
+other = "El evento está publicado, así que los compradores verán las fechas nuevas en cuanto guardes: {{.List}}."
+
+["bot.wz.published_meanwhile"]
+other = "Mientras tanto alguien publicó el evento. Los compradores verán esta fecha en cuanto la guardes. Si es lo que quieres, pulsa «Reintentar»."
+
+["bot.wz.unknown_left"]
+other = "No sé si la fecha {{.When}} se ha guardado: la web no ha respondido. Puede que esté en la web. Compruébalo en «📅 Mis eventos»."
+
+["bot.wz.unknown_left_event"]
+other = "No sé qué parte de «{{.Name}}» está ya en la web: no ha respondido. Puede que el evento esté allí. Compruébalo en «📅 Mis eventos»."
+
+["bot.wz.unpublished_meanwhile"]
+other = "Mientras tanto alguien retiró el evento de la venta, así que no he enviado nada. Si pulsas «Reintentar», guardaré la fecha y el evento seguirá sin venderse."
+
+["bot.wz.created_all_cancelled"]
+other = "El evento «{{.Name}}» está creado, pero todas sus fechas están canceladas en la web. Añade una fecha nueva o abre el evento."
+
+["bot.wz.open_event_btn"]
+other = "Abrir el evento"
+
+["bot.wz.cancel_ask_partly"]
+other = "¿Salir? Una parte ya está en la web y se queda allí. El resto puedes conservarlo como borrador o eliminarlo."
+
+["bot.wz.cancelled_partly"]
+other = "Borrador eliminado. Lo que ya está en la web se queda."
+
 ["bot.wz.resume_btn"]
 other = "Continuar"
 
@@ -828,7 +897,7 @@ other = "🔗 Enlace al evento para los compradores:\n{{.URL}}"
 other = "Te enviaré el enlace de venta en cuanto esté listo."
 
 ["bot.wz.save_failed"]
-other = "La fecha {{.When}} no se guardó. {{.Reason}}\n\nHe conservado las fechas que sí se guardaron: pulsa “Reintentar” y guardaré el resto."
+other = "La fecha {{.When}} no se guardó. {{.Reason}}\n\nHe conservado las fechas que sí se guardaron: pulsa «Reintentar» y guardaré el resto."
 
 ["bot.wz.retry_btn"]
 other = "Reintentar"
@@ -3966,7 +4035,7 @@ other = "Las categorías de la sesión {{.When}} también se han modificado en o
 other = "Una copia de «{{.Name}}»: se mantiene la descripción, las fechas son nuevas. Te preguntaré de nuevo por las entradas y los precios. ¿Cuándo es la primera fecha?"
 
 ["bot.wz.save_event_failed"]
-other = "Los cambios del evento no se han guardado. {{.Reason}}\n\nPulsa “Reintentar” y enviaré lo que aún no está en la web."
+other = "Los cambios del evento no se han guardado. {{.Reason}}\n\nPulsa «Reintentar» y enviaré lo que aún no está en la web."
 
 ["bot.wz.preview_unchanged"]
 other = "Sin cambios: {{.List}}."
@@ -4018,6 +4087,9 @@ other = "La sesión {{.When}} no se cambió: con estas fechas la venta de la cat
 
 ["bot.wz.end_kept"]
 other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número, por ejemplo «{{.Example}} {{.Count}}». Para quitar la fecha, abre el centro de eventos web."
+
+["bot.wz.end_kept_plain"]
+other = "La categoría «{{.Name}}» tiene un último día de venta: {{.Date}}. Un número de entradas solo no lo quita. Envía la fecha con el número. Para quitar la fecha, abre el centro de eventos web."
 
 ["bot.wz.preview_warn_rename"]
 other = "Sesión {{.When}}: estas categorías cambian de nombre: {{.List}}. Las entradas vendidas en ellas también reciben el nombre nuevo."

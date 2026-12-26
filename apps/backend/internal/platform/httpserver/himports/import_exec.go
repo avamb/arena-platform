@@ -503,6 +503,12 @@ func findBil24Event(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan importP
 		return uuid.Nil, nil
 	}
 	existing, getErr := q.GetEventRaw(ctx, eventID)
+	if errors.Is(getErr, pgx.ErrNoRows) {
+		// The mapping outlived the event, as one may outlive a session
+		// (findBil24Session): the sessions of a deleted event are gone with it.
+		return uuid.Nil, failImportAt(http.StatusConflict, "import.session_deleted", "/action/actionId",
+			"action "+ext+" maps to a deleted arena event")
+	}
 	if getErr != nil {
 		return uuid.Nil, fmt.Errorf("read event %s: %w", eventID, getErr)
 	}

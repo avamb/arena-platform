@@ -63,8 +63,8 @@ func TestCIWorkflowPR10_IntegrationJobHasPostgresService(t *testing.T) {
 func TestCIWorkflowPR10_IntegrationJobHasTimeout(t *testing.T) {
 	content := ciWorkflowContent(t)
 	// The integration job must have a timeout long enough for Testcontainers
-	if !strings.Contains(content, "timeout-minutes: 30") {
-		t.Error("ci.yml integration job missing timeout-minutes: 30 (Testcontainers need time)")
+	if !strings.Contains(content, "timeout-minutes: 50") {
+		t.Error("ci.yml integration job missing timeout-minutes: 50 (Testcontainers need time)")
 	}
 }
 

@@ -4762,6 +4762,8 @@ export const es: Record<MessageKey, string> = {
   "wizard.tickets.partner": "Un socio vende las entradas de esta sesión. La plataforma no vende nada para ella, así que no hay categorías ni plazas que rellenar.",
   "wizard.err.invalid_external_sale": "No se acepta la taquilla de esta sesión. Revisa el enlace, el nombre y el precio.",
   "wizard.err.sold_externally": "Un socio vende esta sesión, así que no puede tener categorías. Quítalas y guarda de nuevo.",
+  "wizard.err.session_deleted": "Esta fecha o su evento se eliminó. Quita la fecha del formulario y añádela otra vez.",
+  "wizard.err.event_deleted": "El evento que creó el guardado anterior se eliminó. Ahora no hay nada guardado. Pulsa el botón otra vez para crear un evento nuevo.",
   "wizard.err.duplicate_category": "Dos categorías tienen el mismo nombre. Da a cada categoría un nombre propio.",
   "wizard.err.sales_mode_locked": "No se puede cambiar quién vende esta sesión. Ya tiene pedidos, reservas, asientos o categorías.",
   "apiError.externalInvalid.title": "No podemos aceptar los datos de la taquilla.",
