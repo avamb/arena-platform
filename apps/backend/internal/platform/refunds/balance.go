@@ -10,8 +10,8 @@ import (
 )
 
 // AvailableBalance reads what orgID's own provider account can spend now in
-// currency, through the same module (and so the same key) the refund would go
-// through. supported is false when the provider offers no balance call (only
+// currency, through the same module (and so the same key) the refund of the
+// payment ctx names (WithPayment) would go through. supported is false when the provider offers no balance call (only
 // Stripe does), and when the module cannot be built: the caller then sends
 // the refund without asking, and the refund itself meets whatever is wrong
 // with the configuration, exactly as before the balance check existed. An

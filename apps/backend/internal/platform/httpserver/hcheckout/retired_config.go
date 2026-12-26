@@ -117,13 +117,19 @@ func (h *Handler) namesForeignPayment(ctx context.Context, route WebhookRoute, r
 }
 
 // readBackModule is everything a verified event is read back with. Only a
-// module that implements all of it gets a second key.
+// module that implements all of it gets a second key. The second group moves
+// money or changes the payment: retiredModule passes it on to its own key only.
 type readBackModule interface {
 	payments.Module
 	payments.RefundLookup
 	payments.ChargeRefResolver
 	payments.DisputeResponder
 	payments.ReceiptFetcher
+
+	payments.Refunder
+	payments.HostedCheckoutExpirer
+	payments.BalanceReader
+	payments.ReceiptEmailUpdater
 }
 
 // retiredModule reads back with a retired configuration, and with the ones of

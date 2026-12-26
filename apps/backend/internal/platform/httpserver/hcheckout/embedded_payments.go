@@ -111,10 +111,10 @@ func (h *Handler) expireOtherPaymentPages(ctx context.Context, checkoutSessionID
 }
 
 // expireProviderSession closes one provider session through the module of
-// the organization's config: an embedded session through
+// the config it was opened with: an embedded session through
 // EmbeddedCheckoutProvider, a hosted one through HostedCheckoutExpirer.
 func (h *Handler) expireProviderSession(ctx context.Context, pi gen.PaymentIntentRow) error {
-	cfg, cfgErr := ResolveProviderConfig(ctx, h.orgQueries, pi.OrgID, pi.Provider)
+	cfg, cfgErr := ResolvePaymentAccount(ctx, h.orgQueries, h.moduleOptions, pi.ID)
 	if cfgErr != nil {
 		return cfgErr
 	}

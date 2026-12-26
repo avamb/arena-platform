@@ -212,6 +212,7 @@ var terminalNonPurchase = map[string]string{
 	"hcheckout.issueReviewedTicketsTx": "подтверждение платежа, корзина без товаров",
 	"hcheckout.expireProviderSession":  "закрытие страницы провайдера",
 	"hcheckout.releaseHoldIfNotKept":   "внутренний шаг CancelUnpaidCheckoutTx",
+	"hcheckout.settleDateGoneTx":       "платёж уже succeeded (сеанс отменён): оплаченные им товары той же транзакцией проводит applyLinkedShopTx",
 	"hcheckout.releaseHoldTx":          "низкоуровневая запись, места вызова проверяются",
 	"httpserver.ExpireHostedPage":      "закрытие страницы провайдера",
 	"hbilling.closeStripePayment":      "закрытие страницы оплаты счёта",

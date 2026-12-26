@@ -56,7 +56,7 @@
     type CheckoutErrorChange,
   } from './lib/checkoutError.js';
   import { createPromoController, initialPromoState, promoPayBlocked } from './lib/promoController.js';
-  import { cancelUnpaidOrder, leavePaymentScreen } from './lib/leavePayment.js';
+  import { cancelUnpaidOrder, leavePaymentScreen, type CancelAnswer } from './lib/leavePayment.js';
   import { createStartAttempts } from './lib/startAttempt.js';
   import { CHECK_AGAIN_AFTER, STATUS_READ_TIMEOUT_MS, isLostAnswer, retryPauseMs, retryWhenVisible } from './lib/statusRetry.js';
   import { withTimeout } from './lib/timeout.js';
@@ -1728,7 +1728,9 @@
    * Another cart or buyer than the order an earlier press left waiting: that
    * order is cancelled first. True when it is paid (or anything but over): its
    * status is shown and nothing new starts. Expired is as good as cancelled.
-   * After a refusal or no answer the new order goes on without it.
+   * True as well when nobody can say yet whether it is paid: nothing new starts
+   * next to an order that may be paid, and the next press asks again. After
+   * another refusal or no answer the new order goes on without it.
    */
   async function leftOrderSettled(payload: CheckoutStartPayload): Promise<boolean> {
     const left = startAttempts.leftOrder(payload);
@@ -1740,6 +1742,10 @@
       }),
     ).catch(() => 'error');
     if (answer === 'cancelled') forgetCheckoutToken(left);
+    if (answer === 'checking') {
+      checkoutError = makeCheckoutError('other', cancelRefusedText(answer));
+      return true;
+    }
     if (answer !== 'status') return false;
     startAttempts.drop();
     checkoutToken = left;
@@ -2023,8 +2029,7 @@
     statusBusy = true;
     // Nothing is known about the order: keep the token and ask again. The view
     // says "checking" and has no way to a new order, however long it takes: the
-    // buyer may have paid, and the page cannot know it. Not even through the
-    // cancel route: with a provider that does not answer it cancels a paid order.
+    // buyer may have paid, and the page cannot know it.
     const askLater = (): void => {
       orderStatus = null;
       statusRetry = {
@@ -2074,7 +2079,7 @@
       // the old order instead of the ticket picker, so a buyer could not buy
       // a second master class (first production events, 2026-09-20). The
       // return page itself keeps working: its token is in the URL.
-      if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled') {
+      if (status === 'paid' || status === 'failed' || status === 'expired' || status === 'cancelled' || status === 'date_cancelled') {
         forgetCheckoutToken(token);
       }
       if (status === 'paid') {
@@ -2196,6 +2201,14 @@
     await loadOrderStatus(token, true, false);
   }
 
+  /** Why the order could not be left; the buyer stays on it. */
+  function cancelRefusedText(answer: CancelAnswer): string {
+    if (answer === 'in_progress') return t.unpaid_payment_open;
+    if (answer !== 'checking') return t.error_generic;
+    const s = getErrorStrings(normLocale);
+    return `${s.status_checking} ${s.try_later}`;
+  }
+
   /**
    * "Cancel and choose seats" on the not-paid-yet view. With a hold the order
    * goes and the seats stay (keep_hold); without one the order is closed. The
@@ -2203,7 +2216,8 @@
    *  - cancelled: the picker (the hold's seats come back with it);
    *  - any other status (paid above all): that status, never the picker;
    *  - 409: the payment page is still open (a Stripe hosted page always
-   *    answers so until it expires): keep the token, stay, say so;
+   *    answers so until it expires), or nobody could say whether the
+   *    order was paid: keep the token, stay, say so;
    *  - an unknown failure: stay with a generic error.
    */
   function leaveUnpaidOrder(): void {
@@ -2230,7 +2244,7 @@
         void loadOrderStatus(leaving);
         return;
       }
-      orderActionError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+      orderActionError = cancelRefusedText(answer);
     });
   }
 
@@ -2441,7 +2455,7 @@
         void finishPayment();
       },
       stay: (answer) => {
-        paymentBackError = answer === 'in_progress' ? t.unpaid_payment_open : t.error_generic;
+        paymentBackError = cancelRefusedText(answer);
       },
     }).finally(() => {
       paymentBackBusy = false;

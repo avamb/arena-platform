@@ -7,6 +7,7 @@ package stripe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -22,6 +23,8 @@ type stripeSessionWithPayment struct {
 	ID               string          `json:"id"`
 	Status           string          `json:"status"`
 	PaymentStatus    string          `json:"payment_status"`
+	AmountTotal      int64           `json:"amount_total"`
+	Currency         string          `json:"currency"`
 	RawPaymentIntent json.RawMessage `json:"payment_intent"`
 }
 
@@ -39,13 +42,19 @@ func (a *Adapter) ReadCheckoutSessionPayment(ctx context.Context, sessionID stri
 	endpoint := a.cfg.BaseURL + "/checkout/sessions/" + url.PathEscape(id) + "?" + url.Values{"expand[]": {"payment_intent"}}.Encode()
 	rawBody, _, err := a.doRequestVersion(ctx, http.MethodGet, endpoint, nil, "", stripeElementsAPIVersion)
 	if err != nil {
-		return payments.CheckoutSessionPayment{}, fmt.Errorf("stripe: ReadCheckoutSessionPayment: %w", err)
+		out := fmt.Errorf("stripe: ReadCheckoutSessionPayment: %w", err)
+		var apiErr *apiError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.definitive() {
+			out = fmt.Errorf("%w: %w", payments.ErrPaymentOrderNotFound, out)
+		}
+		return payments.CheckoutSessionPayment{}, markRefusedKey(err, out)
 	}
 	var cs stripeSessionWithPayment
 	if err := json.Unmarshal(rawBody, &cs); err != nil {
 		return payments.CheckoutSessionPayment{}, fmt.Errorf("stripe: ReadCheckoutSessionPayment: unmarshal response: %w", err)
 	}
-	out := payments.CheckoutSessionPayment{ID: cs.ID, Status: cs.Status, Settlement: cs.PaymentStatus}
+	out := payments.CheckoutSessionPayment{ID: cs.ID, Status: cs.Status, Settlement: cs.PaymentStatus,
+		AmountMinor: cs.AmountTotal, Currency: strings.ToUpper(strings.TrimSpace(cs.Currency))}
 	pi := strings.TrimSpace(string(cs.RawPaymentIntent))
 	switch {
 	case pi == "" || pi == "null":

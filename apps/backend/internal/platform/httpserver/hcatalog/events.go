@@ -888,11 +888,13 @@ func (h *Handler) HandleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 
 	// With a letter text in the request the event row, the metadata and the
 	// text are written in ONE transaction: a failure of any of them rolls the
-	// others back, so the event is never left half edited (EC-31). Without it
-	// the request keeps its old, untransacted shape.
+	// others back, so the event is never left half edited (EC-31). Clearing the
+	// posters of the dates is one too: it writes the sessions, and those are
+	// locked before the event. Without any of them the request keeps its old,
+	// untransacted shape.
 	q := h.eventQueries
 	var tx pgx.Tx
-	if emailNoteSet || description != nil || len(descTranslations) > 0 || req.SeriesID.Present {
+	if emailNoteSet || description != nil || len(descTranslations) > 0 || req.SeriesID.Present || req.ClearSessionOverrides {
 		var beginErr error
 		if tx, beginErr = h.pool.BeginTx(ctx, pgx.TxOptions{}); beginErr != nil {
 			h.logger.Error("event: update begin failed", slog.String("error", beginErr.Error()))
@@ -903,6 +905,18 @@ func (h *Handler) HandleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		q = h.eventQueries.WithTx(tx)
+	}
+	if req.ClearSessionOverrides {
+		// The dates before the event, like a cancellation, a deletion and every
+		// write of a session (its trigger writes the event): the other order
+		// deadlocks with them.
+		if err := q.LockEventSessions(ctx, eventID); err != nil {
+			h.logger.Error("event: lock sessions for update failed", slog.String("error", err.Error()))
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"event.update_failed", "failed to update event", r,
+			))
+			return
+		}
 	}
 
 	// The flag of an event covers its translations: a description written
@@ -965,24 +979,16 @@ func (h *Handler) HandleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 
 	// clear_session_overrides (AB-47): when requested, null out the session-level
 	// poster overrides so the event-level poster becomes effective for all sessions.
-	if req.ClearSessionOverrides && h.eventQueries != nil {
+	if req.ClearSessionOverrides {
 		if err := q.ClearSessionPosterOverrides(ctx, eventID); err != nil {
-			if tx != nil {
-				// A failed statement aborts the open transaction, so it
-				// cannot be "non-fatal" here.
-				h.logger.Error("event: clear session poster overrides failed",
-					slog.String("event_id", eventID.String()),
-					slog.String("error", err.Error()),
-				)
-				httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
-					"event.update_failed", "failed to update event", r,
-				))
-				return
-			}
-			h.logger.Warn("event: clear session poster overrides failed (non-fatal)",
+			h.logger.Error("event: clear session poster overrides failed",
 				slog.String("event_id", eventID.String()),
 				slog.String("error", err.Error()),
 			)
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope(
+				"event.update_failed", "failed to update event", r,
+			))
+			return
 		}
 	}
 

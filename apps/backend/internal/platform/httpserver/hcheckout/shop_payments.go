@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shop"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/shopsub"
@@ -269,6 +270,37 @@ func (h *Handler) applyShopPayment(ctx context.Context, tx pgx.Tx, paymentIntent
 	default:
 		return false, nil
 	}
+}
+
+// transitionByOperator is the ordinary transition of a payment. A final state
+// leaves the same trace as a decision about a parked payment: an
+// "operator.transition.<state>" event, so that no later notice of the provider
+// overrides a person (dateGoneAfterFailureTx).
+func (h *Handler) transitionByOperator(ctx context.Context, id uuid.UUID, current gen.PaymentIntentRow, req transitionPaymentIntentRequest) (gen.PaymentIntentRow, error) {
+	move := func(q *gen.Queries) (gen.PaymentIntentRow, error) {
+		return q.UpdatePaymentIntentStateGuarded(ctx, id, current.State, req.State,
+			req.ScaRedirectURL, req.ClientSecret, req.FailureCode, req.FailureMessage, req.ProviderPaymentID,
+			nil) // provider_charge_ref is learned from provider webhooks only
+	}
+	if !isTerminalPaymentIntentState(req.State) {
+		return move(h.paymentIntentQueries)
+	}
+	tx, err := h.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return gen.PaymentIntentRow{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	q := h.paymentIntentQueries.WithTx(tx)
+	updated, err := move(q)
+	if err != nil {
+		return updated, err
+	}
+	actor, _ := auth.ActorFromContext(ctx)
+	operatorID, _ := uuid.Parse(actor.ID)
+	if err := recordOperatorDecisionTx(ctx, q, current, updated.State, "operator.transition."+updated.State, operatorID); err != nil {
+		return updated, err
+	}
+	return updated, tx.Commit(ctx)
 }
 
 // transitionShopPayment is the operator's transition of a payment intent that

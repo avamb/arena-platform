@@ -12,9 +12,9 @@
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">Your refund is on its way</h1>
   <p style="margin:0 0 12px 0;">Hello{{with .HolderName}} {{.}}{{end}},</p>
   <p style="margin:0 0 12px 0;">We have sent a refund of <strong>{{.Refund.Total}}</strong> for your tickets to <strong>{{.EventName}}</strong>{{with .SessionStart}} ({{.}}){{end}}.</p>
-  <p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Refunded tickets</p>
+  {{if not .Refund.OrderNumber}}<p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Refunded tickets</p>{{end}}
   <table cellpadding="4" style="border-collapse:collapse;font-size:14px;">
-    {{range .Tickets}}<tr><td>Ticket {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>no longer valid</strong>{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
+    {{range .Tickets}}<tr><td>{{if $.Refund.OrderNumber}}Order {{$.Refund.OrderNumber}}{{else}}Ticket {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>no longer valid</strong>{{end}}{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
     <tr><td style="border-top:1px solid #eceff1;"><strong>Total refunded</strong></td><td style="border-top:1px solid #eceff1;text-align:right;"><strong>{{.Refund.Total}}</strong></td></tr>
   </table>
   <p style="margin:16px 0 12px 0;">The money returns to the payment method you used. Your bank usually needs 5–10 business days to show it.</p>
@@ -48,8 +48,8 @@ Hello{{with .HolderName}} {{.}}{{end}},
 
 We have sent a refund of {{.Refund.Total}} for your tickets to {{.EventName}}{{with .SessionStart}} ({{.}}){{end}}.
 
-Refunded tickets:
-{{range .Tickets}}- Ticket {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · no longer valid{{end}}: {{.Price}}
+{{if not .Refund.OrderNumber}}Refunded tickets:
+{{end}}{{range .Tickets}}- {{if $.Refund.OrderNumber}}Order {{$.Refund.OrderNumber}}{{else}}Ticket {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · no longer valid{{end}}{{end}}: {{.Price}}
 {{end}}Total refunded: {{.Refund.Total}}
 
 The money returns to the payment method you used. Your bank usually needs 5–10 business days to show it.

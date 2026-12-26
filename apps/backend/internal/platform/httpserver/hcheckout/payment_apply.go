@@ -83,6 +83,8 @@ type ApplyResult struct {
 	CheckoutCompleted bool
 	// ShopOrderUpdated: a shop order of this payment was moved.
 	ShopOrderUpdated bool
+	// dateGone: the payment is recorded for a cancelled date (date_gone.go).
+	dateGone bool
 	// metric replaces the outcome label of a not-ours result; empty keeps it.
 	metric string
 }
@@ -350,7 +352,8 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	// A paid event for an intent an earlier event already failed (D3,
 	// money-checks 2026-12): Stripe does not guarantee event order, and the
 	// money is captured. It is not dropped: it parks the payment, the
-	// checkout and the order in manual_review below, and issues nothing.
+	// checkout and the order in manual_review below, and issues nothing
+	// (applyPlanTx has the exception: a date that is cancelled).
 	paidAfterFailure := currentState == "failed" && targetState == "succeeded"
 	// The original verdict of the event, before any guard below parks it.
 	paidEvent := targetState == "succeeded"
@@ -404,7 +407,7 @@ func (h *Handler) planProviderEvent(ctx context.Context, q *gen.Queries, route W
 	if paidAfterFailure {
 		parkCheckout = true
 		if targetState == "succeeded" {
-			h.logger.Error("PAYMENT AFTER FAILURE: a paid event arrived for a failed payment intent; parked in manual_review",
+			h.logger.Error("PAYMENT AFTER FAILURE: a paid event arrived for a failed payment intent; it goes to manual_review unless its date is cancelled",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("provider", pi.Provider),
 				slog.String("event_type", req.EventType),

@@ -12,9 +12,9 @@
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">Jūsu atmaksa ir ceļā</h1>
   <p style="margin:0 0 12px 0;">Labdien{{with .HolderName}} {{.}}{{end}},</p>
   <p style="margin:0 0 12px 0;">Mēs esam nosūtījuši atmaksu <strong>{{.Refund.Total}}</strong> apmērā par jūsu biļetēm uz pasākumu <strong>{{.EventName}}</strong>{{with .SessionStart}} ({{.}}){{end}}.</p>
-  <p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Atmaksātās biļetes</p>
+  {{if not .Refund.OrderNumber}}<p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Atmaksātās biļetes</p>{{end}}
   <table cellpadding="4" style="border-collapse:collapse;font-size:14px;">
-    {{range .Tickets}}<tr><td>Biļete {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>vairs nav derīga</strong>{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
+    {{range .Tickets}}<tr><td>{{if $.Refund.OrderNumber}}Pasūtījums {{$.Refund.OrderNumber}}{{else}}Biļete {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>vairs nav derīga</strong>{{end}}{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
     <tr><td style="border-top:1px solid #eceff1;"><strong>Kopā atmaksāts</strong></td><td style="border-top:1px solid #eceff1;text-align:right;"><strong>{{.Refund.Total}}</strong></td></tr>
   </table>
   <p style="margin:16px 0 12px 0;">Nauda atgriežas uz maksājuma veidu, ko izmantojāt. Bankai parasti vajag 5–10 darba dienas, lai atmaksa būtu redzama.</p>
@@ -48,8 +48,8 @@ Labdien{{with .HolderName}} {{.}}{{end}},
 
 Mēs esam nosūtījuši atmaksu {{.Refund.Total}} apmērā par jūsu biļetēm uz pasākumu {{.EventName}}{{with .SessionStart}} ({{.}}){{end}}.
 
-Atmaksātās biļetes:
-{{range .Tickets}}- Biļete {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · vairs nav derīga{{end}}: {{.Price}}
+{{if not .Refund.OrderNumber}}Atmaksātās biļetes:
+{{end}}{{range .Tickets}}- {{if $.Refund.OrderNumber}}Pasūtījums {{$.Refund.OrderNumber}}{{else}}Biļete {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · vairs nav derīga{{end}}{{end}}: {{.Price}}
 {{end}}Kopā atmaksāts: {{.Refund.Total}}
 
 Nauda atgriežas uz maksājuma veidu, ko izmantojāt. Bankai parasti vajag 5–10 darba dienas, lai atmaksa būtu redzama.

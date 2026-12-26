@@ -92,6 +92,9 @@ const (
 type Candidate struct {
 	PaymentID uuid.UUID
 	OrgID     uuid.UUID
+	// Account names the configuration and the mode the payment was started
+	// with, " " when nobody recorded them.
+	Account string
 }
 
 // Store lists the candidates with an id above after, in id order.
@@ -205,19 +208,25 @@ func (s *Sweeper) Run(ctx context.Context, after uuid.UUID) (rep Report, next uu
 	}
 	next = after
 	done := 0
-	// One module per organization and pass: the configuration is read once.
-	readers := map[uuid.UUID]TotalReader{}
+	// One module per account and pass: the configuration is read once.
+	type account struct {
+		org     uuid.UUID
+		started string
+	}
+	readers := map[account]TotalReader{}
 	for _, c := range cands {
 		if ctx.Err() != nil {
 			break
 		}
-		reader, ok := readers[c.OrgID]
+		key := account{c.OrgID, c.Account}
+		reader, ok := readers[key]
 		if !ok {
-			reader = s.reader(ctx, c.OrgID)
-			readers[c.OrgID] = reader
+			reader = s.reader(refunds.WithPayment(ctx, c.PaymentID), c.OrgID)
+			readers[key] = reader
 		}
 		if reader != nil {
-			s.one(ctx, c, reader, &rep)
+			// The engine reads a refund it records back from the same account.
+			s.one(refunds.WithPayment(ctx, c.PaymentID), c, reader, &rep)
 		}
 		next = c.PaymentID
 		done++
@@ -228,7 +237,8 @@ func (s *Sweeper) Run(ctx context.Context, after uuid.UUID) (rep Report, next uu
 	return rep, next, nil
 }
 
-// reader builds the organization's AllPay module, or nil when it cannot.
+// reader builds the AllPay module of the payment ctx names, or nil when it
+// cannot.
 func (s *Sweeper) reader(ctx context.Context, orgID uuid.UUID) TotalReader {
 	callCtx, cancel := context.WithTimeout(ctx, s.o.CallTimeout)
 	defer cancel()
@@ -479,7 +489,8 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 // order's session (or a ticket's session) starts or ends at or after it, with
 // an id above after, in id order.
 func (s *PGStore) Candidates(ctx context.Context, since time.Time, after uuid.UUID, limit int) ([]Candidate, error) {
-	rows, err := s.pool.Query(ctx, `SELECT pi.id, pi.org_id FROM payment_intents pi
+	rows, err := s.pool.Query(ctx, `SELECT pi.id, pi.org_id, COALESCE(pi.provider_config_id::text, '') || ' ' || COALESCE(pi.provider_mode, '')
+		FROM payment_intents pi
 		WHERE pi.provider = $1 AND pi.state = 'succeeded' AND pi.id > $3
 		  AND COALESCE(pi.provider_charge_ref, pi.provider_payment_id, '') <> ''
 		  AND (pi.created_at > $2
@@ -497,7 +508,7 @@ func (s *PGStore) Candidates(ctx context.Context, since time.Time, after uuid.UU
 	var out []Candidate
 	for rows.Next() {
 		var c Candidate
-		if err := rows.Scan(&c.PaymentID, &c.OrgID); err != nil {
+		if err := rows.Scan(&c.PaymentID, &c.OrgID, &c.Account); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

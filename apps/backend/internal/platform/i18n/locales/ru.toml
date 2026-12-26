@@ -2203,6 +2203,9 @@ other = "\n\n🎟 <b>Билетов: {{.N}}</b>"
 ["bot.ord.tickets_more"]
 other = "… и ещё {{.N}}"
 
+["bot.ord.not_issued_date_cancelled"]
+other = "\n\n⚠️ Билетов нет: оплата пришла после отмены сеанса. Деньги сами не вернутся, решение за вами."
+
 ["bot.ord.no_tickets"]
 other = "\n\n🎟 Билеты не выпущены."
 

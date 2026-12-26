@@ -116,7 +116,8 @@ const (
 	// LossOtherPayment: the payment did not buy the order's tickets, or
 	// another payment may still pay for them.
 	LossOtherPayment = "kept_other_payment"
-	// LossNoOrder: the payment paid for no tickets (a shop order, a renewal).
+	// LossNoOrder: the payment paid for no tickets (a shop order, a renewal, an
+	// order paid after its date was cancelled).
 	LossNoOrder = "no_ticket_order"
 	// LossNotFinal: the dispute is not lost any more; nothing is journaled.
 	LossNotFinal = "not_final"
@@ -205,8 +206,15 @@ func (s *Service) applyLossTx(ctx context.Context, tx pgx.Tx, d Dispute) (res Lo
 			return res, nil, err
 		}
 	}
+	// Paid after its date was cancelled: no ticket exists or is owed.
+	unissued := false
+	if orderID != nil {
+		if unissued, err = refunds.IsUnissuedOrder(ctx, tx, *orderID); err != nil {
+			return res, nil, err
+		}
+	}
 	switch {
-	case checkoutID == nil:
+	case checkoutID == nil || unissued:
 		res.Decision = LossNoOrder
 	case other || len(payers) > 1:
 		res.Decision = LossOtherPayment

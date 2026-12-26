@@ -364,7 +364,7 @@ func (p *PaymentRecoverer) recreateHostedPage(ctx context.Context, q recoverAtte
 
 // LookupHostedPayment implements PaymentRecoverProvider: it reads one
 // recorded attempt back from the provider it is filed under, with the
-// organization's usable configuration of that provider.
+// configuration the attempt was started with.
 func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uuid.UUID, provider, reference string) (HostedPaymentLookup, error) {
 	if s == nil || s.orgQueries == nil {
 		return HostedPaymentLookup{}, errors.New("hfeed: payment lookup is not configured")
@@ -373,21 +373,41 @@ func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uu
 	if !ok || !entry.Descriptor.Capabilities.ReferenceIsPaymentID {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s payments cannot be read back by reference", provider)
 	}
-	cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, s.orgQueries, orgID, entry.Descriptor.Name)
-	if cfgErr != nil {
-		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %s", provider, orgID, cfgErr.Message)
+	pi, err := s.orgQueries.GetPaymentIntentByProviderID(ctx, reference)
+	if err != nil {
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: load the %s attempt %s: %w", provider, reference, err)
 	}
+	if pi.OrgID != orgID {
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: attempt %s is not one of org %s", reference, orgID)
+	}
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
+	if cfgErr != nil {
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %w", provider, orgID, cfgErr)
+	}
+	return s.lookupWithConfig(ctx, entry, cfg.PaymentProviderConfigRow, reference)
+}
+
+// lookupWithConfig asks the provider about reference with one configuration.
+func (s *StripePaymentStarter) lookupWithConfig(ctx context.Context, entry payments.Entry, cfg gen.PaymentProviderConfigRow, reference string) (HostedPaymentLookup, error) {
+	provider := entry.Descriptor.Name
 	opts := s.opts
 	opts.Mode = cfg.Mode
 	module, err := entry.Build(payments.SecretsFromJSON(cfg.Secrets), opts)
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}
-	lookup, ok := module.(payments.HostedPaymentLookup)
-	if !ok {
-		return HostedPaymentLookup{}, fmt.Errorf("%s lookup: module %T cannot read a payment back", provider, module)
+	var res payments.HostedPaymentLookupResult
+	switch m := module.(type) {
+	case payments.HostedPaymentLookup:
+		res, err = m.LookupHostedPayment(ctx, reference)
+	case payments.PaymentPageReader:
+		var page payments.PaymentPage
+		if page, err = m.ReadPaymentPage(ctx, reference); err == nil {
+			res = pageAnswer(reference, page)
+		}
+	default:
+		err = fmt.Errorf("module %T cannot read a payment back", module)
 	}
-	res, err := lookup.LookupHostedPayment(ctx, reference)
 	if err != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("%s lookup (config %s, mode %s): %w", provider, cfg.ID, cfg.Mode, err)
 	}

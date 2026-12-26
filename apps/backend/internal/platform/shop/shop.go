@@ -177,6 +177,7 @@ type Service struct {
 // nil; an error is logged, never surfaced: a payment that still arrives is a
 // late payment and FulfillPaidOrderTx handles it without overselling.
 type PageExpirer interface {
+	// ctx names the payment (refunds.WithPayment).
 	ExpireHostedPage(ctx context.Context, orgID uuid.UUID, provider, providerPaymentID string) error
 }
 

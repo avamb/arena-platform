@@ -373,12 +373,16 @@ func startLinkedShopForCloseTest(t *testing.T, f *allpayFixture, srv *Server, va
 }
 
 func TestCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T) {
-	for _, state := range []string{"created", "requires_action", "authorized", "processing"} {
-		t.Run(state, func(t *testing.T) { testCloseLinkedShopOpenPaymentOutlivesHold(t, state) })
+	// An attempt nobody paid keeps the cart until its page has certainly ended
+	// (gen.LinkedPaymentHoldsStockSQL), a payment under way without a limit.
+	for state, ended := range map[string]string{
+		"created": "40 minutes", "requires_action": "40 minutes", "authorized": "3 days", "processing": "3 days", "manual_review": "3 days",
+	} {
+		t.Run(state, func(t *testing.T) { testCloseLinkedShopOpenPaymentOutlivesHold(t, state, ended) })
 	}
 }
 
-func testCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T, state string) {
+func testCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T, state, ended string) {
 	pool := integrationPool(t)
 	f, variant, srv := newCheckoutShopItemsFixture(t, pool)
 	id, _ := startLinkedShopForCloseTest(t, f, srv, variant, 1)
@@ -386,9 +390,9 @@ func testCloseLinkedShopOpenPaymentOutlivesHold(t *testing.T, state string) {
 	q := gen.New(pool)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	shopCartExec(t, pool, `UPDATE payment_intents SET state = $2, page_expires_at = NULL WHERE checkout_session_id = $1`, id, state)
-	shopCartExec(t, pool, `UPDATE orders SET expires_at = now() - interval '1 hour' WHERE checkout_session_id = $1`, id)
-	shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - interval '1 hour'
-		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, id)
+	shopCartExec(t, pool, `UPDATE orders SET expires_at = now() - $2::text::interval WHERE checkout_session_id = $1`, id, ended)
+	shopCartExec(t, pool, `UPDATE reservations SET expires_at = now() - $2::text::interval
+		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, id, ended)
 	if _, err := ordering.RunExpireSweep(ctx, q, time.Now(), 200, logger); err != nil {
 		t.Fatal(err)
 	}

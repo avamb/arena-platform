@@ -41,6 +41,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/dategone"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/observability"
@@ -637,6 +638,8 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		case errors.Is(decisionErr, errLinkedDecisionConflict), errors.Is(decisionErr, errNotLinkedPurchase):
 			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "check the linked purchase before deciding", r))
 			return
+		case h.writeReviewConflict(w, r, decisionErr):
+			return
 		case decisionErr != nil:
 			h.logger.Error("linked purchase decision failed", slog.String("id", id.String()), slog.Any("error", decisionErr))
 			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("payment_intent.transition_failed", "failed to transition payment intent", r))
@@ -698,13 +701,7 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	if h.shopPayments != nil && current.CheckoutSessionID == nil {
 		updated, err = h.transitionShopPayment(ctx, id, current, req)
 	} else {
-		updated, err = h.paymentIntentQueries.UpdatePaymentIntentStateGuarded(ctx,
-			id, current.State, req.State,
-			req.ScaRedirectURL, req.ClientSecret,
-			req.FailureCode, req.FailureMessage,
-			req.ProviderPaymentID,
-			nil, // provider_charge_ref is learned from provider webhooks only
-		)
+		updated, err = h.transitionByOperator(ctx, id, current, req)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1376,6 +1373,23 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 		}
 	}
 
+	// Step 0a: a payment that had failed and is paid after all (its amount
+	// agrees) does not wait for an operator when its date is cancelled: it is
+	// a succeeded payment, and settleDateGoneTx below leaves it to the
+	// organizer like every other one.
+	if targetState == "manual_review" && derefStr(req.FailureCode) == failureCodePaidAfterFailure && pi.CheckoutSessionID != nil {
+		gone, goneErr := dateGoneAfterFailureTx(ctx, tx, txQ, lockedIntent, route)
+		if goneErr != nil {
+			h.logger.Error("webhook: date check of a payment after its failure failed",
+				slog.String("payment_intent_id", pi.ID.String()), slog.String("error", goneErr.Error()))
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to check the date of the payment", "")
+		}
+		if gone {
+			targetState, parkCheckout = "succeeded", false
+			req.FailureCode, req.FailureMessage = nil, nil
+		}
+	}
+
 	// Step 1: Idempotency check within the transaction.
 	// InsertPaymentIntentEvent uses ON CONFLICT (provider_payment_id, event_type)
 	// DO NOTHING. If the event was already committed by a prior successful run,
@@ -1556,7 +1570,13 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 	// The same path settles an order that expired under an open checkout and
 	// a payment that is older than the checkout's hold (recovered_payment.go).
 	checkoutCompleted := false
+	paidPayload := map[string]any{
+		"payment_intent_id":   pi.ID.String(),
+		"provider_payment_id": req.ProviderPaymentID,
+		"event_type":          req.EventType,
+	}
 	var late lateSettlement
+	var dateGone dateGoneResult
 	if updated.State == "succeeded" && updated.CheckoutSessionID != nil {
 		csID := *updated.CheckoutSessionID
 		closed, closedErr := orderClosedForPayment(ctx, txQ, updated, lockedCheckout, lockedHold)
@@ -1567,8 +1587,27 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 			)
 			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to complete checkout session", "")
 		}
+		var paidAt *time.Time
+		if route.Event != nil {
+			paidAt = route.Event.PaidAt
+		}
+		// A date that does not take place any more comes before every other
+		// answer: no tickets, no automatic refund (date_gone.go).
+		var goneErr error
+		if dateGone, goneErr = h.settleDateGoneTx(ctx, tx, txQ, updated, lockedCheckout, lockedHold, paidAt, paidPayload); goneErr != nil {
+			h.logger.Error("webhook: payment for a cancelled date failed; rolling back so the provider redelivers",
+				slog.String("checkout_session_id", csID.String()), slog.String("error", goneErr.Error()))
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to complete checkout session", "")
+		}
+		if dateGone.paidBefore {
+			paidPayload[dategone.PaidBeforeKey] = true
+		}
 		var compErr error
-		if closed {
+		if dateGone.settled {
+			// The goods of the cart are settled as for any paid cart, closed
+			// ones of an ended hold included.
+			outcome = ticketsReacquired
+		} else if closed {
 			// Same branch as a guard miss: the checkout is re-read and the
 			// late-payment classification sees the cancelled order.
 			compErr = pgx.ErrNoRows
@@ -1576,6 +1615,7 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 			_, compErr = txQ.CompleteCheckoutSession(ctx, csID, pi.ID.String(), pi.Provider)
 		}
 		switch {
+		case dateGone.settled:
 		case compErr == nil:
 			checkoutCompleted = true
 		case errors.Is(compErr, pgx.ErrNoRows):
@@ -1630,10 +1670,6 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 				// SAVEPOINT (AGENTS.md): a failing statement would otherwise abort
 				// the whole tx and the COMMIT would silently roll back the
 				// succeeded payment intent.
-				var paidAt *time.Time
-				if route.Event != nil {
-					paidAt = route.Event.PaidAt
-				}
 				var lateErr error
 				late, lateErr = h.settleLatePaymentTx(ctx, tx, txQ, updated, cur, paidAt, linkedShop)
 				if lateErr != nil {
@@ -1706,11 +1742,7 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 	// so the later COMMIT came back 25P02 and the payment vanished anyway —
 	// the swallow only hid which statement did it.
 	if checkoutCompleted {
-		if _, fulErr := FulfillCompletedCheckoutTx(ctx, tx, txQ, *updated.CheckoutSessionID, map[string]any{
-			"payment_intent_id":   pi.ID.String(),
-			"provider_payment_id": req.ProviderPaymentID,
-			"event_type":          req.EventType,
-		}); fulErr != nil {
+		if _, fulErr := FulfillCompletedCheckoutTx(ctx, tx, txQ, *updated.CheckoutSessionID, paidPayload); fulErr != nil {
 			h.logger.Error("webhook: fulfilment writes failed; rolling back so the provider redelivers",
 				slog.String("payment_intent_id", pi.ID.String()),
 				slog.String("checkout_session_id", updated.CheckoutSessionID.String()),
@@ -1748,6 +1780,7 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 		PaymentIntent:     updated,
 		CheckoutCompleted: checkoutCompleted,
 		ShopOrderUpdated:  shopOrderHandled,
+		dateGone:          dateGone.settled,
 	}, nil
 }
 
@@ -1796,7 +1829,7 @@ func (h *Handler) AfterProviderEventCommit(ctx context.Context, res ApplyResult)
 	// open (an embedded session and its hosted fallback, spec 65 §3.5) is
 	// closed at once, so the buyer cannot pay a second time. Best effort and
 	// after the commit; a second payment that still lands is parked above.
-	if res.CheckoutCompleted {
+	if res.CheckoutCompleted || res.dateGone {
 		h.expireOtherPaymentPages(ctx, *updated.CheckoutSessionID, updated.ID)
 	}
 	// NOTE: Ticket issuance is handled exclusively by the checkout.issue_tickets

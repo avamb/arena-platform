@@ -15,6 +15,7 @@
 package paymentunconfirmed
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -85,6 +86,9 @@ type Candidate struct {
 	Attempts int
 	// ConfigID is the configuration that answered last time, if any.
 	ConfigID *uuid.UUID
+	// StartedWith is the configuration the payment was started with, nil when
+	// nobody recorded it. Only its account can say that nobody paid.
+	StartedWith *uuid.UUID
 	// Mode is the payment's mode (paymentmode), empty when it is not known.
 	Mode string
 }
@@ -326,8 +330,9 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 	configs = ofMode(configs, row.Mode)
 	var firstErr error
 	var noPayment, sellingNoPayment, called bool
-	// The configuration the organization sells with: the first one in use in
-	// the order of the store, live before test.
+	// The configuration the payment was started with, else the one the
+	// organization sells with: the first one in use in the order of the store,
+	// live before test.
 	selling := uuid.Nil
 	for _, cfg := range configs {
 		if cfg.InUse {
@@ -335,13 +340,19 @@ func (c *checker) ask(ctx context.Context, row Candidate, down *unreachable) (Re
 			break
 		}
 	}
-	for _, cfg := range answeredFirst(configs, row.ConfigID) {
+	if row.StartedWith != nil {
+		selling = *row.StartedWith
+	}
+	for _, cfg := range answeredFirst(configs, cmp.Or(row.StartedWith, row.ConfigID)) {
 		reader, err := c.reader(row.Provider, cfg)
 		if err != nil {
 			firstErr = cmpErr(firstErr, err)
 			continue
 		}
 		if reader == nil {
+			if row.StartedWith != nil && cfg.ID == selling {
+				firstErr = cmpErr(firstErr, errors.New("the configuration the payment was started with has no keys"))
+			}
 			continue
 		}
 		if down.is(row.Provider) {

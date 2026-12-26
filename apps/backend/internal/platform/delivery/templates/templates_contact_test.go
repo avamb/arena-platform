@@ -48,7 +48,7 @@ func isSiteLocale(loc string) bool {
 var buyerKinds = []string{
 	TemplateKindTicket, TemplateKindInvitation, TemplateKindChange, TemplateKindCancel,
 	TemplateKindRefund, TemplateKindCheckoutReminder, TemplateKindMyTicketsLink,
-	TemplateKindLatePayment, TemplateKindMarketingConfirm,
+	TemplateKindLatePayment, TemplateKindPaymentDateCancelled, TemplateKindMarketingConfirm,
 	TemplateKindSaleSubscribeConfirm, TemplateKindSaleOpen,
 	TemplateKindShopOrderReceived, TemplateKindShopOrderShipped,
 	TemplateKindShopOrderDelivered, TemplateKindShopOrderRefunded,

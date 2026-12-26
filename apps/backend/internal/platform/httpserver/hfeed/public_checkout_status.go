@@ -37,6 +37,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/httputil"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -177,7 +178,9 @@ type checkoutStatusResponse struct {
 	// LatePayment is set when a payment arrived after the order stopped
 	// waiting for it (spec 62 П-15): refund_requested (the money goes back),
 	// operator_review (the organizer returns it) or reacquired (the places
-	// were taken again and the order is paid).
+	// were taken again and the order is paid) or organizer_decides (the date
+	// was cancelled before the payment: no tickets, the organizer contacts the
+	// buyer; status is then needs_help until a refund).
 	LatePayment *string                        `json:"late_payment,omitempty"`
 	Items       []checkoutStatusItemResponse   `json:"items"`
 	Tickets     []checkoutStatusTicketResponse `json:"tickets"`
@@ -306,6 +309,11 @@ func (h *Handler) HandleGetPublicCheckoutStatus(w http.ResponseWriter, r *http.R
 				)
 			}
 			publicStatus = publicOrderStatus(publicStatus, ord.Status)
+			if publicStatus == publicStatusPaid && h.latePaymentOutcome(ctx, cs.ID) == latepayment.OutcomeOrganizerDecides {
+				// Paid after the date was cancelled: no tickets will come, the
+				// organizer contacts the buyer. "Paid" would promise tickets.
+				publicStatus = publicStatusNeedsHelp
+			}
 			if publicStatus == publicStatusPaid {
 				marketingOffer = h.checkoutMarketingOffer(ctx, cs.OrgID, ord.BuyerEmail)
 			}

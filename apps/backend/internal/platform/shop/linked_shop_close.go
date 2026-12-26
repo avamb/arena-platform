@@ -14,10 +14,12 @@ type linkedShopRelease struct {
 	id, orgID uuid.UUID
 }
 
+// linkedPaymentsOfStockSQL finds the payments that keep a cart's goods
+// (gen.LinkedPaymentHoldsStockSQL).
 const linkedPaymentsOfStockSQL = `
 	SELECT 1 FROM payment_intents pi
 	WHERE pi.checkout_session_id = %s
-	  AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')`
+	  AND ` + gen.LinkedPaymentHoldsStockSQL
 
 const linkedPaymentOwnsStockSQL = `EXISTS (` + linkedPaymentsOfStockSQL + `
 )`

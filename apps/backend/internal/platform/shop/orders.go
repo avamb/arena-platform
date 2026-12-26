@@ -317,7 +317,7 @@ func (s *Service) expirePage(ctx context.Context, orgID, orderID uuid.UUID, pi *
 	if s.pages == nil || pi == nil || pi.ProviderPaymentID == nil || *pi.ProviderPaymentID == "" {
 		return
 	}
-	if err := s.pages.ExpireHostedPage(ctx, orgID, pi.Provider, *pi.ProviderPaymentID); err != nil {
+	if err := s.pages.ExpireHostedPage(refunds.WithPayment(ctx, pi.ID), orgID, pi.Provider, *pi.ProviderPaymentID); err != nil {
 		s.logger.Warn("shop: could not close the cancelled order's payment page; a late payment is parked or paid by the webhook",
 			"order_id", orderID.String(), "provider", pi.Provider, "error", err.Error())
 	}

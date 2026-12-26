@@ -95,6 +95,11 @@ func completeOnLiveHoldTx(ctx context.Context, sp pgx.Tx, pi gen.PaymentIntentRo
 	if !sameCurrency(*cs.Currency, pi.Currency) {
 		return errLateAmountMismatch
 	}
+	// A cancelled date never gets here (date_gone.go); one that is over is not
+	// sold by a payment that comes late.
+	if err := lockDateStillOnTx(ctx, sp, ord.SessionID); err != nil {
+		return err
+	}
 	if ord.Status == ordering.StatusExpired {
 		if err := ReopenExpiredOrderTx(ctx, sp, ord, live.reservationID); err != nil {
 			return err

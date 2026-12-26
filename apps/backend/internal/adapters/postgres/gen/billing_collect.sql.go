@@ -82,6 +82,7 @@ LEFT   JOIN venues v ON v.id = s.venue_id
 WHERE  o.paid_at IS NOT NULL
   AND  o.status IN ('paid', 'partially_refunded', 'refunded')
   AND  o.source <> 'legacy_import'
+  AND  NOT EXISTS (SELECT 1 FROM late_payments lp WHERE lp.order_id = o.id AND lp.outcome = 'organizer_decides')
   AND  (o.source = 'complimentary') = $4
   AND  o.paid_at >= $1
   AND  (o.paid_at, oi.id) > ($1, $2)
@@ -92,7 +93,9 @@ LIMIT  $3`
 // (afterAt, afterID): ticket_sold lines, or - with complimentary - the
 // ticket_complimentary lines of orders whose source is complimentary. An order
 // filed by arena-legacy-tickets-import (source legacy_import, sold in Bil24
-// before the platform) is never billed. occurred_at is orders.paid_at. attributes carries order_source and, for a
+// before the platform) is never billed, and neither is an order paid after its
+// date was cancelled (package dategone): it has no tickets and never will, so
+// there is no fee, whatever the organizer decides on the refund. occurred_at is orders.paid_at. attributes carries order_source and, for a
 // staff invitation, issued_via (staff or staff_bulk, migration 0174): the
 // rate job reads a staff_bulk invitation as Bulk (spec 46, section 3.6). A
 // purchase has no issued_via key at all.

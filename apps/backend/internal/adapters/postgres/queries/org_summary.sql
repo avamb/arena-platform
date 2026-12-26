@@ -134,3 +134,43 @@ WHERE  t.session_id = ANY($1::uuid[])
   AND  t.system_ticket_id > $2
 ORDER  BY t.system_ticket_id
 LIMIT  $3;
+
+-- name: ListAccountingUnissuedOrders :many
+SELECT o.system_id AS order_number, o.paid_at, lp.late_case AS reason,
+       s.start_at AS session_start, v.timezone AS venue_timezone, e.name AS event_name,
+       o.buyer_name, o.buyer_email, o.buyer_phone, o.currency, o.total,
+       rs.returned AS refund_amount, rf.settlement AS refund_settlement, rf.ref AS refund_ref
+FROM      late_payments lp
+JOIN      orders   o ON o.id = lp.order_id
+JOIN      sessions s ON s.id = o.session_id
+JOIN      events   e ON e.id = s.event_id
+LEFT JOIN venues   v ON v.id = s.venue_id
+LEFT JOIN LATERAL (
+    SELECT sum(r.amount)::bigint AS returned
+    FROM   refunds r
+    LEFT   JOIN payment_intents pi ON pi.id = r.payment_intent_id
+    WHERE  (r.order_id = o.id OR (r.order_id IS NULL AND pi.checkout_session_id = o.checkout_session_id))
+      AND  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+) rs ON true
+LEFT JOIN LATERAL (
+    SELECT r.settlement,
+           COALESCE(NULLIF(r.provider_refund_id, ''),
+                    CASE WHEN r.settlement = 'external' THEN NULLIF(r.reason, '') END) AS ref
+    FROM   refunds r
+    LEFT   JOIN payment_intents pi ON pi.id = r.payment_intent_id
+    WHERE  (r.order_id = o.id OR (r.order_id IS NULL AND pi.checkout_session_id = o.checkout_session_id))
+      AND  r.state = 'succeeded'
+      AND  r.shop_order_id IS NULL
+      AND  r.origin <> 'referral_cashback'
+    ORDER  BY r.succeeded_at DESC NULLS LAST, r.id
+    LIMIT  1
+) rf ON true
+WHERE  o.session_id = ANY($1::uuid[])
+  AND  lp.outcome = 'organizer_decides'
+  AND  NOT o.is_test
+  AND  o.status IN ('paid', 'partially_refunded', 'refunded')
+  AND  NOT EXISTS (SELECT 1 FROM tickets t WHERE t.order_id = o.id)
+ORDER  BY o.system_id
+LIMIT  $2;

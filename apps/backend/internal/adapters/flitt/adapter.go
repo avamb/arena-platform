@@ -307,6 +307,10 @@ type apiResponse struct {
 		CheckoutURL    string     `json:"checkout_url"`
 		PaymentID      flexString `json:"payment_id"`
 		OrderStatus    string     `json:"order_status"`
+		OrderID        flexString `json:"order_id"`
+		Amount         flexString `json:"amount"`
+		Currency       string     `json:"currency"`
+		ReversalAmount flexString `json:"reversal_amount"`
 		ErrorCode      flexString `json:"error_code"`
 		ErrorMessage   string     `json:"error_message"`
 	} `json:"response"`

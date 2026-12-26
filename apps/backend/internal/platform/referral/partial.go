@@ -32,16 +32,22 @@ func CanPartialRefund(reg *payments.Registry, provider string) bool {
 // providerOfOrder is the provider of the succeeded payment of a ticket order.
 // found is false when the order has no payment arena took.
 func providerOfOrder(ctx context.Context, db gen.DBTX, orderID uuid.UUID) (provider string, found bool, err error) {
+	provider, _, found, err = paymentOfOrder(ctx, db, orderID)
+	return provider, found, err
+}
+
+// paymentOfOrder is the order's succeeded payment and its provider.
+func paymentOfOrder(ctx context.Context, db gen.DBTX, orderID uuid.UUID) (provider string, paymentID uuid.UUID, found bool, err error) {
 	err = db.QueryRow(ctx, `
-		SELECT pi.provider
+		SELECT pi.provider, pi.id
 		FROM   orders o
 		JOIN   payment_intents pi ON pi.checkout_session_id = o.checkout_session_id AND pi.org_id = o.org_id
 		WHERE  o.id = $1 AND pi.state = 'succeeded'
-		ORDER  BY pi.succeeded_at DESC NULLS LAST, pi.created_at DESC LIMIT 1`, orderID).Scan(&provider)
+		ORDER  BY pi.succeeded_at DESC NULLS LAST, pi.created_at DESC LIMIT 1`, orderID).Scan(&provider, &paymentID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return "", uuid.Nil, false, nil
 	}
-	return provider, err == nil, err
+	return provider, paymentID, err == nil, err
 }
 
 // providerOfShopPayment is the provider of a shop order's succeeded payment.
