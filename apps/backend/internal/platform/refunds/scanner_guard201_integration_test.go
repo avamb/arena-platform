@@ -104,3 +104,28 @@ func TestAdmissionRefundCheckoutOwner(t *testing.T) {
 		t.Fatalf("other payment owns tickets: pending=%v err=%v", pending, err)
 	}
 }
+
+// The checkout's explicit owner takes precedence over the fallback for old
+// checkouts, even if a duplicate charge also succeeded.
+func TestAdmissionExplicitPaymentOwner201(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, testPool(t), "pay03fake")
+	m := &fakeModule{partial: true}
+	res, err := f.engine(m, false).CreateBatch(ctx, f.batch("explicit-owner", true, refunds.Item{TicketID: f.tickets[0]}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Refunds[0].ID
+	f.exec(t, "UPDATE refunds SET ticket_id=NULL, cancelled_ticket_id=NULL WHERE id=$1", id)
+	ref := "extra_" + uuid.NewString()
+	if _, err := gen.New(f.pool).InsertPaymentIntent(ctx, &f.cs, f.org, "pay03fake", &ref, 5000, "EUR", "succeeded", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []bool{true, false, true} {
+		f.exec(t, "UPDATE checkout_sessions SET payment_intent_id=(SELECT pi.id::text FROM payment_intents pi JOIN refunds r ON r.id=$2 WHERE pi.checkout_session_id=$1 AND (pi.id=r.payment_intent_id)=$3 LIMIT 1) WHERE id=$1", f.cs, id, owner)
+		blocked, err := refunds.AdmissionPending(ctx, f.pool, f.tickets[1])
+		if err != nil || blocked != owner {
+			t.Fatalf("refund belongs to checkout payment=%v: pending=%v err=%v", owner, blocked, err)
+		}
+	}
+}
