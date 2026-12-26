@@ -208,6 +208,10 @@ func TestDecide(t *testing.T) {
 		{name: "exit mode turned off: the old exit does not let in again", v: verdictInput{kind: ScanEntry, facts: active, gate: open, h: enteredAndOut, at: foldAt(10)},
 			w: want{verdict: VerdictRefused, reason: ScanReasonAlreadyUsed, inside: true, firstGate: "Gate entry"}},
 
+		{name: "online entry waits for refund", v: verdictInput{kind: ScanEntry, facts: TicketFacts{Status: "active", RefundPending: true}, gate: open},
+			w: want{verdict: VerdictRefused, reason: "refund_pending"}},
+		{name: "manual mark waits for refund", v: verdictInput{kind: ScanManual, facts: TicketFacts{Status: "active", RefundPending: true}, gate: open},
+			w: want{verdict: VerdictRefused, reason: "refund_pending"}},
 		// Facts from the queue.
 		{name: "entry fact admitted while the server would refuse the gate", v: verdictInput{kind: ScanEntry, offlineVerdict: OfflineAdmitted, facts: active, gate: wrongGate},
 			w: want{verdict: VerdictRefused, reason: ScanReasonWrongGate, marked: true, counts: true, inside: true}},

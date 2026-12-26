@@ -32,6 +32,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/audit"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/humancode"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/outbox"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ticketreissue"
 )
 
@@ -459,6 +460,10 @@ func decide(v verdictInput) verdictOutput {
 		admit(true)
 	}
 
+	if v.facts.RefundPending && v.kind != ScanUndo && v.kind != ScanExit && v.offlineVerdict == "" {
+		refuse("refund_pending")
+		return o
+	}
 	// A merchandise code must never become an admission, even on offline replay.
 	if v.facts.NonAdmitting && v.kind != ScanUndo {
 		refuse(ScanReasonNonAdmitting)
@@ -590,6 +595,12 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 		exitMode: rules.ScanExitEnabled,
 		isPass:   dc.d.Kind == KindPass,
 		h:        h,
+	}
+	if !rec.Offline && in.Kind != ScanUndo && in.Kind != ScanExit && t.Status == "active" {
+		v.facts.RefundPending, err = refunds.AdmissionPending(ctx, tx, t.ID)
+		if err != nil {
+			return out, fmt.Errorf("scannerapp: read refund state: %w", err)
+		}
 	}
 	if rec.Offline {
 		v.offlineVerdict = in.Offline.Verdict
