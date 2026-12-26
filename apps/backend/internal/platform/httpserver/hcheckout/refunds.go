@@ -200,7 +200,6 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
-	ctx := r.Context()
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
@@ -275,7 +274,7 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 	if r, asked = h.askUnknownOrder(w, r, paymentIntentID, unknownOrderRefund); !asked {
 		return
 	}
-	ctx = r.Context()
+	ctx := r.Context()
 
 	// ── Transactional protection (feature #361) ───────────────────────────────
 	// Begin a transaction and lock the payment intent row with FOR UPDATE.
