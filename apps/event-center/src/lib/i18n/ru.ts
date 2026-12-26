@@ -6,6 +6,7 @@ import type { MessageKey } from "@/lib/i18n/en";
  * «ивент-центр»), «сессия» для сеанса.
  */
 export const ru: Record<MessageKey, string> = {
+  "scannerPrivacy.help": "Скройте имена и заметки в сканере для всех сеансов. Контролёры по-прежнему смогут найти билет по номеру или штрихкоду.",
   "scannerPrivacy.title": "Конфиденциальность посетителей",
   "scannerPrivacy.on": "Имена и заметки скрыты во всех сеансах.",
   "scannerPrivacy.off": "Имена доступны по правам пропуска.",
