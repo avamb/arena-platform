@@ -213,3 +213,49 @@ func TestTicketPaymentReview_StaleFailureNeverOverwritesTheDecision(t *testing.T
 		t.Fatalf("the event sent again = %d %s; want 200 processed:false", code, body)
 	}
 }
+
+// A payment no money stands behind can only be closed as failed: neither sold
+// nor returned, so it never blocks the other payment of the checkout.
+func TestTicketPaymentReview_NoMoneyBehindIt(t *testing.T) {
+	f, ctx := newReviewFixture(t, "revnom", 40), t.Context()
+	calls := f.acceptRefunds()
+	for _, code := range []string{"allpay_order_not_found", "allpay_test_payment_on_live_config"} {
+		t.Run(code, func(t *testing.T) {
+			empty := f.parked(t, ctx, 0)
+			paid := f.addReview(t, ctx, empty, "manual_review")
+			mustExec(t, ctx, f.pool, `UPDATE payment_intents SET failure_code = $2 WHERE id = $1`, empty.intent, code)
+			var old uuid.UUID // a request written before this rule
+			if err := f.pool.QueryRow(ctx, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'EUR') RETURNING id`,
+				empty.intent, f.orgID, empty.total).Scan(&old); err != nil {
+				t.Fatal(err)
+			}
+			for what, do := range map[string]func() (int, map[string]any){
+				"succeeded": func() (int, map[string]any) { return f.decide(empty.intent, "succeeded") },
+				"a refund":  func() (int, map[string]any) { return f.closeBy("refund", empty) },
+				"its approval": func() (int, map[string]any) {
+					return f.staff(http.MethodPost, "/v1/refunds/"+old.String()+"/approve", "{}")
+				},
+			} {
+				if st, out := do(); st != http.StatusConflict || prom0113Code(out) != "payment_intent.no_money" {
+					t.Errorf("%s = %d %v; want 409 payment_intent.no_money", what, st, out)
+				}
+			}
+			f.mustClose(t, "failed", empty)
+			f.sell(t, ctx, paid)
+			f.mustStand(t, ctx, "the other payment was sold", paid.cs)
+			// Sold after a failure: the order card does not repeat the old reason.
+			var order uuid.UUID
+			if err := f.pool.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1`, paid.cs).Scan(&order); err != nil {
+				t.Fatal(err)
+			}
+			st, card := f.staff(http.MethodGet, "/v1/organizations/"+f.orgID.String()+"/orders/"+order.String(), "")
+			p, _ := card["payment"].(map[string]any)
+			if st != http.StatusOK || p["state"] != "succeeded" || p["failure_code"] != nil || p["failure_message"] != nil {
+				t.Errorf("order card = %d, payment %v; want a succeeded one without a failure", st, p)
+			}
+		})
+	}
+	if *calls != 0 {
+		t.Errorf("%d refunds were sent", *calls)
+	}
+}

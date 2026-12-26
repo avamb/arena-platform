@@ -857,8 +857,7 @@ func loadOtherPayments(ctx context.Context, db gen.DBTX, checkouts []uuid.UUID, 
 		              COALESCE(sum(amount) FILTER (WHERE state = 'succeeded' AND (provider IS NULL OR settled_at IS NOT NULL)), 0) AS finished
 		         FROM refunds WHERE payment_intent_id = pi.id) r
 		 CROSS JOIN LATERAL (
-		       SELECT COALESCE(sum(d.amount_minor), 0) AS lost FROM payment_disputes d
-		        WHERE d.payment_intent_id = pi.id AND upper(btrim(d.currency)) = upper(btrim(pi.currency)) AND `+refunds.FinalLossSQL+`) l
+		       SELECT `+refunds.LostToDisputesSQL("pi.id")+` AS lost) l
 		 WHERE pi.checkout_session_id = ANY($1::uuid[]) AND pi.id <> $2 AND COALESCE(pi.failure_code, '') <> $3`,
 		checkouts, except, gen.PaymentIntentFailureSuperseded).Scan(&o.canPay, &o.returning, &o.inReview)
 	return o, err

@@ -233,7 +233,7 @@ func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent, 
 		ev.Kind = payments.EventPaymentManualReview
 		ev.AmountMinor, ev.Currency = 0, ""
 		ev.Attempt = nil // nothing confirms that anybody paid
-		ev.FailureCode = "allpay_order_not_found"
+		ev.FailureCode = FailureOrderNotFound
 		ev.FailureMessage = "AllPay has no such order under this API login"
 		return ev, nil
 	}

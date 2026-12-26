@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/abhteam/arena_new/apps/backend/internal/adapters/allpay"
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/auth"
@@ -58,6 +59,25 @@ const (
 	reasonOperatorPaymentFailed   = "operator_payment_failed"
 	reasonOperatorPaymentRefunded = "operator_payment_refunded"
 )
+
+// errNoMoney refuses every way out but "failed" for a payment with no money
+// behind it. As a succeeded one, or with a refund the provider can only
+// refuse, it would block the other payment of its checkout for good.
+var errNoMoney = reviewConflict("no_money",
+	"no money was charged for this payment, there is nothing to sell or to return: set the payment to failed")
+
+// noMoneyBehind reports a parked payment the provider took no money for: a
+// test card on a live account, or an order the provider does not know.
+func noMoneyBehind(pi gen.PaymentIntentRow) bool {
+	if pi.State != "manual_review" {
+		return false
+	}
+	switch derefStr(pi.FailureCode) {
+	case allpay.FailureOrderNotFound, allpay.FailureTestPayment:
+		return true
+	}
+	return false
+}
 
 // ticketReview is a ticket payment with everything its decision touches,
 // locked.
@@ -230,6 +250,9 @@ func recordOperatorDecisionTx(ctx context.Context, q *gen.Queries, before gen.Pa
 // canIssueTx refuses "succeeded" for a payment that did not bring exactly the
 // order's money, or whose money is on its way back.
 func (h *Handler) canIssueTx(ctx context.Context, tx pgx.Tx, t ticketReview) error {
+	if noMoneyBehind(t.pi) {
+		return errNoMoney
+	}
 	if t.second() {
 		return reviewConflict("second_payment", "another payment paid this checkout, this one can only be returned")
 	}
@@ -428,6 +451,9 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 // The second payment of a paid checkout is returned like any other: only the
 // payment that bought the tickets decides about them (refunds.PaidByAnother).
 func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, amount int64) (inReview bool, err error) {
+	if noMoneyBehind(pi) {
+		return false, errNoMoney
+	}
 	if pi.CheckoutSessionID == nil || (pi.State != "manual_review" && pi.State != "succeeded") {
 		return false, nil
 	}

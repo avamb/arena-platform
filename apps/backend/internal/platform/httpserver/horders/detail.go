@@ -187,6 +187,13 @@ func paymentEntry(pi *gen.PaymentIntentRow) map[string]any {
 	if pi == nil {
 		return nil
 	}
+	// A payment that failed or was parked first and succeeded later keeps the
+	// old reason in its row (the review and the refund rules read it). It
+	// explains nothing about a succeeded payment.
+	failureCode, failureMessage := pi.FailureCode, pi.FailureMessage
+	if pi.State == "succeeded" {
+		failureCode, failureMessage = nil, nil
+	}
 	return map[string]any{
 		"id":                  pi.ID.String(),
 		"provider":            pi.Provider,
@@ -195,8 +202,8 @@ func paymentEntry(pi *gen.PaymentIntentRow) map[string]any {
 		"provider_charge_ref": pi.ProviderChargeRef,
 		"amount":              pi.Amount,
 		"currency":            pi.Currency,
-		"failure_code":        pi.FailureCode,
-		"failure_message":     pi.FailureMessage,
+		"failure_code":        failureCode,
+		"failure_message":     failureMessage,
 		"hosted_checkout_url": pi.HostedCheckoutURL,
 		"created_at":          pi.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":          pi.UpdatedAt.UTC().Format(time.RFC3339),

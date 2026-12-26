@@ -635,6 +635,14 @@ func TestPaymentAfterCancel_OperatorCart(t *testing.T) {
 					http.MethodPost, "/"+pay, strings.NewReader(`{"state":"`+state+`"}`)))
 				return w.Code, w.Body.String()
 			}
+			if name == "still on" {
+				// A cart nobody charged for is not sold.
+				lsExec(t, c.allpayFixture, `UPDATE payment_intents SET failure_code = 'allpay_test_payment_on_live_config' WHERE checkout_session_id = $1`, c.cs)
+				if code, body := decide("succeeded"); code != http.StatusConflict || !strings.Contains(body, "payment_intent.no_money") {
+					t.Fatalf("succeeded without money = %d %s; want 409 no_money", code, body)
+				}
+				lsExec(t, c.allpayFixture, `UPDATE payment_intents SET failure_code = 'paid_after_failure' WHERE checkout_session_id = $1`, c.cs)
+			}
 			code, body := decide("succeeded")
 			if name == "still on" {
 				if g := c.goods(t); code != http.StatusOK || g.shelf() != (lcGoods{Order: "paid", Stock: 3, Sold: 1}) {
