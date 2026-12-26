@@ -20,7 +20,7 @@ import (
 // RefundModuleSource builds payment modules for the refund engine from the
 // module registry: from the configuration that verified the event ctx names,
 // else from the one the payment ctx names was started with
-// (ResolvePaymentConfig), else from what the organization uses now.
+// (ResolvePaymentAccount), else from what the organization uses now.
 type RefundModuleSource struct {
 	queries *gen.Queries
 	opts    payments.Options
@@ -60,10 +60,14 @@ func (s *RefundModuleSource) Build(ctx context.Context, orgID uuid.UUID, provide
 	paymentID, ofPayment := refunds.PaymentFromContext(ctx)
 	if ofPayment {
 		var own PaymentConfig
-		own, cfgErr = ResolvePaymentConfig(ctx, s.queries, paymentID)
+		own, cfgErr = ResolvePaymentAccount(ctx, s.queries, s.opts, paymentID)
 		cfg = own.PaymentProviderConfigRow
 		if cfgErr == nil && (cfg.OrgID != orgID || !strings.EqualFold(cfg.Provider, provider)) {
 			return nil, configGone()
+		}
+		if own.Replaced && refunds.EarlierAttempt(ctx) && !refundChecksBooks(cfg.Provider) {
+			return nil, &refunds.ConfigError{Code: ErrCodeProviderKeyRefused,
+				Message: "the key of the deleted payment config the payment was made with does not work any more, and an earlier attempt without an answer may have returned the money"}
 		}
 	} else {
 		cfg, cfgErr = ResolveProviderConfig(ctx, s.queries, orgID, provider)

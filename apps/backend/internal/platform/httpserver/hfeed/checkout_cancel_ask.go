@@ -125,7 +125,7 @@ func (s *StripePaymentStarter) LookupPaymentAttempt(ctx context.Context, pi gen.
 	if !ok {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s payments cannot be read back", pi.Provider)
 	}
-	cfg, cfgErr := hcheckout.ResolvePaymentConfig(ctx, s.orgQueries, pi.ID)
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
 	if cfgErr != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration of attempt %s: %w", pi.ID, cfgErr)
 	}

@@ -96,7 +96,7 @@ func (m SubscriptionTokenModules) CurrentTokenModule(ctx context.Context, orgID 
 // is closed through: the one it was made with, switched off or deleted
 // included.
 func (m SubscriptionTokenModules) IssuedLinkModule(ctx context.Context, orgID, paymentIntentID uuid.UUID) (shopsub.TokenModule, error) {
-	cfg, perr := hcheckout.ResolvePaymentConfig(ctx, m.q, paymentIntentID)
+	cfg, perr := hcheckout.ResolvePaymentAccount(ctx, m.q, m.opts, paymentIntentID)
 	if perr != nil {
 		return shopsub.TokenModule{}, noTokenModule(perr)
 	}

@@ -586,6 +586,9 @@ func (a *Adapter) PaymentStatus(ctx context.Context, orderID string) (*PaymentSt
 		if errors.As(err, &apiErr) && apiErr.Code == ErrCodeOrderNotFound {
 			return nil, fmt.Errorf("%w: %s", ErrOrderNotFound, orderID)
 		}
+		if apiErr != nil && (apiErr.Code == ErrCodeBadSignature || apiErr.Code == ErrCodeUnknownLogin) {
+			return nil, fmt.Errorf("allpay: PaymentStatus: %w: %w", payments.ErrCredentialRefused, err)
+		}
 		return nil, fmt.Errorf("allpay: PaymentStatus: %w", err)
 	}
 	str := func(k string) string { s, _ := scalarValue(out[k]); return s }

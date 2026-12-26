@@ -10,7 +10,23 @@ import (
 
 type providerConfigKey struct{}
 
-type paymentKey struct{}
+type (
+	paymentKey        struct{}
+	earlierAttemptKey struct{}
+)
+
+// withEarlierAttempt marks a refund call an earlier one of which had no
+// answer: a ModuleSource must not send it through another configuration unless
+// the module itself finds out whether the earlier one went through.
+func withEarlierAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, earlierAttemptKey{}, true)
+}
+
+// EarlierAttempt reports whether an earlier call of the refund had no answer.
+func EarlierAttempt(ctx context.Context) bool {
+	earlier, _ := ctx.Value(earlierAttemptKey{}).(bool)
+	return earlier
+}
 
 // WithPayment names the payment a provider call is about: a ModuleSource then
 // builds from the configuration the payment was started with, never from the

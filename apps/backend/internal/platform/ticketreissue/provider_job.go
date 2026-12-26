@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // ModuleSource builds the payment module of an organization (the refund
@@ -59,7 +60,7 @@ func NewProviderEmailHandler(opts ProviderJobOptions) func(ctx context.Context, 
 		record := func(state, text string) error {
 			return SetProviderEmailState(ctx, opts.DB, id, state, text)
 		}
-		module, err := opts.Modules.Build(ctx, t.OrgID, t.Provider)
+		module, err := opts.Modules.Build(refunds.WithPayment(ctx, t.PaymentID), t.OrgID, t.Provider)
 		if err != nil {
 			_ = record("failed", "the payment configuration could not be used")
 			return fmt.Errorf("%s: build %s module: %w", ProviderEmailJobType, t.Provider, err)

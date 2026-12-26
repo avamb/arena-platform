@@ -7,6 +7,7 @@ package stripe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -41,7 +42,12 @@ func (a *Adapter) ReadCheckoutSessionPayment(ctx context.Context, sessionID stri
 	endpoint := a.cfg.BaseURL + "/checkout/sessions/" + url.PathEscape(id) + "?" + url.Values{"expand[]": {"payment_intent"}}.Encode()
 	rawBody, _, err := a.doRequestVersion(ctx, http.MethodGet, endpoint, nil, "", stripeElementsAPIVersion)
 	if err != nil {
-		return payments.CheckoutSessionPayment{}, fmt.Errorf("stripe: ReadCheckoutSessionPayment: %w", err)
+		out := fmt.Errorf("stripe: ReadCheckoutSessionPayment: %w", err)
+		var apiErr *apiError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.definitive() {
+			out = fmt.Errorf("%w: %w", payments.ErrPaymentOrderNotFound, out)
+		}
+		return payments.CheckoutSessionPayment{}, markRefusedKey(err, out)
 	}
 	var cs stripeSessionWithPayment
 	if err := json.Unmarshal(rawBody, &cs); err != nil {

@@ -456,7 +456,7 @@ func (s *StripePaymentStarter) resolveConfig(ctx context.Context, orgID, channel
 }
 
 // resolveExistingConfig is the configuration of a payment page that is already
-// open: the one it was opened with (hcheckout.ResolvePaymentConfig). A page
+// open: the one it was opened with (hcheckout.ResolvePaymentAccount). A page
 // arena has not recorded was opened a moment ago with what the channel uses.
 func (s *StripePaymentStarter) resolveExistingConfig(ctx context.Context, orgID, channelID uuid.UUID, reference string) (hostedPaymentConfig, error) {
 	if s == nil || s.orgQueries == nil {
@@ -473,7 +473,7 @@ func (s *StripePaymentStarter) resolveExistingConfig(ctx context.Context, orgID,
 	if !ok || pi.OrgID != orgID {
 		return hostedPaymentConfig{}, fmt.Errorf("hfeed: page %s is not a hosted payment of org %s", reference, orgID)
 	}
-	cfg, cfgErr := hcheckout.ResolvePaymentConfig(ctx, s.orgQueries, pi.ID)
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
 	if cfgErr != nil {
 		return hostedPaymentConfig{}, fmt.Errorf("hfeed: configuration of payment %s: %w", pi.ID, cfgErr)
 	}

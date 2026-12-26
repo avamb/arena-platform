@@ -19,12 +19,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	"github.com/abhteam/arena_new/apps/backend/internal/domain/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/allpayrefundsweep"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/config"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/disputes"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hcheckout"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/httpserver/hfeed"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
@@ -34,39 +38,67 @@ import (
 // configChange is what happened to the configurations after a payment.
 type configChange struct {
 	name string
-	// apply gets the payment's configuration and a function that adds an
-	// active configuration of ANOTHER merchant account.
-	apply func(t *testing.T, pool *pgxpool.Pool, pay, own uuid.UUID, other func(mode string))
-	// refused: no account is asked, the refund waits for a person.
-	refused bool
+	// apply gets the payment, its configuration and what can happen to them.
+	apply func(t *testing.T, pool *pgxpool.Pool, pay, own uuid.UUID, acc accounts)
+	// refused: the money is not asked for anywhere, the refund waits for a
+	// person with this failure code.
+	refused string
+	// again: the new configuration of the same account serves the payment.
+	again bool
 	// stripeOnly: only a Stripe reference names the mode of an old payment.
 	stripeOnly bool
 }
 
+// accounts changes what the provider and the organization have.
+type accounts struct {
+	// other adds an active configuration of ANOTHER merchant account.
+	other func(mode string)
+	// revoke makes the provider refuse the payment's own key.
+	revoke func()
+	// again adds an active configuration of the SAME account with a new key.
+	again func()
+}
+
 func configChanges() []configChange {
 	return []configChange{
-		{name: "unchanged", apply: func(*testing.T, *pgxpool.Pool, uuid.UUID, uuid.UUID, func(string)) {}},
-		{name: "another account instead", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, other func(string)) {
+		{name: "unchanged", apply: func(*testing.T, *pgxpool.Pool, uuid.UUID, uuid.UUID, accounts) {}},
+		{name: "another account instead", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, acc accounts) {
 			retiredExec(t, pool, retirements["deleted"], own)
-			other("test")
+			acc.other("test")
 		}},
-		{name: "switched off", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, _ func(string)) {
+		{name: "switched off", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, _ accounts) {
 			retiredExec(t, pool, retirements["switched off"], own)
 		}},
-		{name: "deleted", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, _ func(string)) {
+		{name: "deleted", apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, _ accounts) {
 			retiredExec(t, pool, retirements["deleted"], own)
 		}},
-		{name: "went live", apply: func(_ *testing.T, _ *pgxpool.Pool, _, _ uuid.UUID, other func(string)) { other("live") }},
-		{name: "old payment", apply: func(t *testing.T, pool *pgxpool.Pool, pay, _ uuid.UUID, _ func(string)) {
+		{name: "went live", apply: func(_ *testing.T, _ *pgxpool.Pool, _, _ uuid.UUID, acc accounts) { acc.other("live") }},
+		// Payments made before migration 0265, all of production today: with one
+		// configuration of the provider everything is as it always was.
+		{name: "old payment", apply: func(t *testing.T, pool *pgxpool.Pool, pay, _ uuid.UUID, _ accounts) {
 			retiredExec(t, pool, `UPDATE payment_intents SET provider_config_id = NULL, provider_mode = NULL WHERE id = $1`, pay)
 		}},
-		{name: "old test payment, went live", stripeOnly: true, apply: func(t *testing.T, pool *pgxpool.Pool, pay, _ uuid.UUID, other func(string)) {
+		{name: "old test payment, went live", stripeOnly: true, apply: func(t *testing.T, pool *pgxpool.Pool, pay, _ uuid.UUID, acc accounts) {
 			retiredExec(t, pool, `UPDATE payment_intents SET provider_config_id = NULL, provider_mode = NULL WHERE id = $1`, pay)
-			other("live")
+			acc.other("live")
 		}},
-		{name: "without keys", refused: true, apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, other func(string)) {
+		{name: "same account again, old key revoked", again: true, apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, acc accounts) {
+			retiredExec(t, pool, retirements["deleted"], own)
+			acc.revoke()
+			acc.again()
+		}},
+		{name: "same account again, old key removed", again: true, apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, acc accounts) {
 			retiredExec(t, pool, `UPDATE payment_provider_configs SET secrets = '{}', deleted_at = now() WHERE id = $1`, own)
-			other("test")
+			acc.again()
+		}},
+		{name: "another account, old key revoked", refused: hcheckout.ErrCodeProviderKeyRefused, apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, acc accounts) {
+			retiredExec(t, pool, retirements["deleted"], own)
+			acc.revoke()
+			acc.other("test")
+		}},
+		{name: "without keys", refused: hcheckout.ErrCodeProviderMissingFields, apply: func(t *testing.T, pool *pgxpool.Pool, _, own uuid.UUID, acc accounts) {
+			retiredExec(t, pool, `UPDATE payment_provider_configs SET secrets = '{}', deleted_at = now() WHERE id = $1`, own)
+			acc.other("test")
 		}},
 	}
 }
@@ -91,26 +123,33 @@ func TestExistingPaymentConfig_AllPay(t *testing.T) {
 			e.mustIssue(t, s)
 			otherLogin := "exc-" + uuid.NewString()[:8]
 			e.stub.account(otherLogin, "exc-key")
-			tc.apply(t, e.pool, s.pay, e.f.configID, func(mode string) {
+			want := e.f.configID
+			tc.apply(t, e.pool, s.pay, e.f.configID, accounts{other: func(mode string) {
 				e.exec(t, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
 					SELECT org_id, provider, $2, (SELECT jsonb_object_agg(k, CASE k WHEN 'merchant_id' THEN $3 ELSE 'exc-key' END)
 					       FROM unnest(ARRAY['merchant_id', 'secret_key']) k), 'configured', true
 					  FROM payment_provider_configs WHERE id = $1`, e.f.configID, mode, otherLogin)
-			})
+			}, revoke: func() { e.stub.account(e.f.login, "exc-new-key") }, again: func() {
+				e.stub.account(e.f.login, "exc-new-key")
+				want = uuid.New()
+				e.exec(t, `INSERT INTO payment_provider_configs (id, org_id, provider, mode, secrets, status, is_active)
+					SELECT $2, org_id, provider, mode, jsonb_build_object('merchant_id', $3::text, 'secret_key', 'exc-new-key'), 'configured', true
+					  FROM payment_provider_configs WHERE id = $1`, e.f.configID, want, e.f.login)
+			}})
 			calls := func() int { e.stub.mu.Lock(); defer e.stub.mu.Unlock(); return e.stub.refundCalls }
 			before := calls()
 
 			lk, err := testPaymentRecoverer(e.pool, e.srv, e.stub).Provider.LookupHostedPayment(t.Context(), e.f.orgID, "allpay", s.cs.String())
-			if tc.refused {
+			if tc.refused != "" {
 				if err == nil {
 					t.Errorf("lookup = %+v; want a refusal", lk)
 				}
-			} else if err != nil || lk.Result.State != payments.HostedPaymentSettled || lk.ConfigID != e.f.configID {
+			} else if err != nil || lk.Result.State != payments.HostedPaymentSettled || lk.ConfigID != want {
 				t.Errorf("lookup = %+v %v; want the paid answer of the payment's own account", lk, err)
 			}
 
 			link, err := NewSubscriptionTokenModules(gen.New(e.pool), e.srv.cfg).IssuedLinkModule(t.Context(), e.f.orgID, s.pay)
-			if tc.refused != errors.Is(err, shopsub.ErrNoTokenModule) || (!tc.refused && (err != nil || link.ConfigID != e.f.configID)) {
+			if (tc.refused != "") != errors.Is(err, shopsub.ErrNoTokenModule) || (tc.refused == "" && (err != nil || link.ConfigID != want)) {
 				t.Errorf("account that closes the payment's link = %s %v", link.ConfigID, err)
 			}
 
@@ -123,8 +162,8 @@ func TestExistingPaymentConfig_AllPay(t *testing.T) {
 			}
 			state, code := refundOutcome(t, e.pool, id)
 			back := e.stub.refundsOf(s.cs.String())
-			if tc.refused {
-				if state != "manual_review" || code != hcheckout.ErrCodeProviderMissingFields || calls() != before {
+			if tc.refused != "" {
+				if state != "manual_review" || code != tc.refused || calls() != before {
 					t.Errorf("refund = %s %s after %d calls; want a refusal that asks nobody", state, code, calls()-before)
 				}
 				return
@@ -160,7 +199,8 @@ func TestExistingPaymentConfig_Stripe(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"id":%q,"object":"refund","status":"succeeded","amount":1,"currency":"eur"}`, re)
 			}
 			// The stub is the account of ownKey, sk_other is another merchant's.
-			srv := buildHostedCheckoutServer(t, pool, keyGate(t, stub.server.Config.Handler, "", ownKey))
+			good := []string{ownKey}
+			srv := buildHostedCheckoutServer(t, pool, keyGate(t, stub.server.Config.Handler, "", good...))
 			csID, total, pid := startHostedCheckout(t, ctx, srv, f)
 			var pay uuid.UUID
 			if err := pool.QueryRow(ctx, `SELECT id FROM payment_intents WHERE provider_payment_id = $1`, pid).Scan(&pay); err != nil {
@@ -175,18 +215,24 @@ func TestExistingPaymentConfig_Stripe(t *testing.T) {
 				  FROM payment_intents WHERE id = $1 RETURNING id`, pay, second).Scan(&secondPay); err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []uuid.UUID{secondPay, pay} { // the last call adds nothing twice
-				own := p == pay
-				tc.apply(t, pool, p, f.configID, func(mode string) {
-					if own {
-						retiredExec(t, pool, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
-							VALUES ($1, 'stripe', $2, '{"api_key":"sk_other","webhook_secret":"whsec_other"}', 'configured', true)`, f.orgID, mode)
-					}
+			stub.setPage(pid, "paid")
+			stub.setPage(second, "open")
+			add := func(key, mode string) {
+				retiredExec(t, pool, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
+					VALUES ($1, 'stripe', $2, jsonb_build_object('api_key', $3::text, 'webhook_secret', 'whsec_other'), 'configured', true)
+					ON CONFLICT DO NOTHING`, f.orgID, mode, key)
+			}
+			for _, p := range []uuid.UUID{secondPay, pay} {
+				tc.apply(t, pool, p, f.configID, accounts{
+					other:  func(mode string) { add("sk_other", mode) },
+					revoke: func() { good[0] = "sk_again" },
+					again:  func() { good[0] = "sk_again"; add("sk_again", "test") },
 				})
 			}
+			ownKey = good[0]
 
 			// The buyer pays the first page: arena closes the second one.
-			if tc.refused { // its notices cannot be verified any more
+			if tc.refused != "" || strings.Contains(tc.name, "removed") { // its notices cannot be verified any more
 				retiredExec(t, pool, `UPDATE payment_intents SET state = 'succeeded', succeeded_at = now(), provider_charge_ref = 'pi_exc' WHERE id = $1`, pay)
 			} else {
 				if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(),
@@ -211,7 +257,7 @@ func TestExistingPaymentConfig_Stripe(t *testing.T) {
 				},
 			} {
 				n := len(stub.expired())
-				if err := closePage(); (err != nil) != tc.refused || (!tc.refused && len(stub.expired()) != n+1) {
+				if err := closePage(); (err != nil) != (tc.refused != "") || (tc.refused == "" && len(stub.expired()) != n+1) {
 					t.Errorf("%s: %v, %d pages closed", name, err, len(stub.expired())-n)
 				}
 			}
@@ -224,12 +270,223 @@ func TestExistingPaymentConfig_Stripe(t *testing.T) {
 				t.Fatal(err)
 			}
 			state, code := refundOutcome(t, pool, id.String())
-			if tc.refused {
-				if state != "manual_review" || code != hcheckout.ErrCodeProviderMissingFields || len(asked) != 0 {
+			if tc.refused != "" {
+				if state != "manual_review" || code != tc.refused || len(asked) != 0 {
 					t.Errorf("refund = %s %s, keys asked %v; want a refusal that asks nobody", state, code, asked)
+				}
+				if reason := refundReason(t, pool, id); !strings.Contains(reason, f.configID.String()) || !strings.Contains(reason, "dashboard") {
+					t.Errorf("reason %q; want the config and the way out", reason)
 				}
 			} else if state != "succeeded" || !slices.Equal(asked, []string{"Bearer " + ownKey}) {
 				t.Errorf("refund = %s %s, keys asked %v; want one refund in the payment's own account (checkout %s)", state, code, asked, csID)
+			}
+		})
+	}
+}
+
+func refundReason(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) (reason string) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT COALESCE(failure_reason, '') FROM refunds WHERE id = $1`, id).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	return reason
+}
+
+// The first refund call has no answer and may have returned the money. It is
+// repeated on the same key with the same idempotency key. Through a new key of
+// the account only AllPay is asked again: its own books are read first, Stripe
+// has only the idempotency key.
+func TestExistingPaymentConfig_RetryAfterNoAnswer(t *testing.T) {
+	pool := integrationPool(t)
+	for _, tc := range []struct {
+		name, page string
+		fail       int  // refund calls that end without an answer
+		rotate     bool // the account is set up again before the retry
+		state      string
+		calls      int
+	}{
+		{"the same key", "paid", 1, false, "succeeded", 2},
+		{"a new key", "paid", 1, true, "manual_review", 1},
+		{"no answer to the check only", "down", 0, true, "succeeded", 1},
+	} {
+		t.Run("stripe, "+tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newHostedOrgFixture(t, ctx, pool, "excr")
+			defer f.cleanup()
+			defer moneyChecksCleanup(pool, f.orgID)()
+			stub := newStubStripe(t)
+			var keys []string // idempotency keys
+			fail := tc.fail
+			stub.refundHandler = func(w http.ResponseWriter, r *http.Request) {
+				keys = append(keys, r.Header.Get("Idempotency-Key"))
+				if fail > 0 {
+					fail--
+					w.WriteHeader(http.StatusGatewayTimeout)
+					return
+				}
+				_, _ = fmt.Fprint(w, `{"id":"re_exc_`+uuid.NewString()[:8]+`","object":"refund","status":"succeeded","amount":1,"currency":"eur"}`)
+			}
+			good := []string{"sk_test_" + f.orgID.String()[:8]}
+			srv := buildHostedCheckoutServer(t, pool, keyGate(t, stub.server.Config.Handler, "", good...))
+			_, total, pid := startHostedCheckout(t, ctx, srv, f)
+			if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(),
+				stripeSessionCompletedWithAmount(pid, "pi_excr_"+uuid.NewString()[:8], total, "eur"), f.webhookSecret); code != http.StatusOK || !processed(t, body) {
+				t.Fatalf("paid event = %d %s", code, body)
+			}
+			rotate := func() {
+				replaceConfig(t, pool, f.orgID, f.configID, "sk_again", "whsec_again")
+				good[0] = "sk_again"
+			}
+			stub.setPage(pid, tc.page)
+			if tc.page == "down" {
+				rotate()
+			}
+			id := uuid.New()
+			retiredExec(t, pool, `INSERT INTO refunds (id, payment_intent_id, org_id, order_id, amount, currency, reason, state, settlement, provider)
+				SELECT $1, p.id, p.org_id, o.id, p.amount, p.currency, 'exc', 'provider_pending', 'provider', 'stripe'
+				  FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.provider_payment_id = $2`, id, pid)
+			drive := func() string {
+				t.Helper()
+				retiredExec(t, pool, `UPDATE refunds SET provider_attempted_at = provider_attempted_at - interval '10 minutes' WHERE id = $1`, id)
+				if _, err := srv.refundEngine().Drive(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+				state, _ := refundOutcome(t, pool, id.String())
+				return state
+			}
+			if st := drive(); st != "provider_pending" || len(keys) != tc.fail {
+				t.Fatalf("first attempt = %s after %d calls; want it to wait", st, len(keys))
+			}
+			if tc.rotate && tc.page != "down" {
+				rotate()
+			}
+			stub.setPage(pid, "paid")
+			st := drive()
+			if st != tc.state || len(keys) != tc.calls {
+				t.Fatalf("retry = %s after %d calls; want %s after %d", st, len(keys), tc.state, tc.calls)
+			}
+			for _, k := range keys {
+				if k != id.String() {
+					t.Errorf("idempotency key %q, want the refund's id", k)
+				}
+			}
+		})
+	}
+	t.Run("allpay, a new key", func(t *testing.T) {
+		e := newRBIServer(t).env(t)
+		s := e.sale(t, false, false)
+		e.mustIssue(t, s)
+		id, err := e.requestRefund(s, s.paid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.stub.set(func(st *stubAllPayServer) { st.loseRefundAnswers = 1 })
+		if err := e.approveRefund(id); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := refundOutcome(t, e.pool, id); st != "provider_pending" {
+			t.Fatalf("refund without an answer = %s", st)
+		}
+		e.exec(t, retirements["deleted"], e.f.configID)
+		e.stub.account(e.f.login, "exc-new-key")
+		e.exec(t, `INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
+			SELECT org_id, provider, mode, jsonb_build_object('merchant_id', $2::text, 'secret_key', 'exc-new-key'), 'configured', true
+			  FROM payment_provider_configs WHERE id = $1`, e.f.configID, e.f.login)
+		// AllPay's books are compared once the first call had time to settle.
+		e.exec(t, `UPDATE refunds SET provider_attempted_at = now() - interval '10 minutes', first_attempted_at = now() - interval '10 minutes' WHERE id = $1`, id)
+		e.refundSweep(t)
+		if st, code := refundOutcome(t, e.pool, id); st != "succeeded" || len(e.stub.refundsOf(s.cs.String())) != 1 {
+			t.Fatalf("retry = %s %s, AllPay returned %v; want the one refund found", st, code, e.stub.refundsOf(s.cs.String()))
+		}
+	})
+}
+
+// The sweep reads an accepted refund back through the account set up again.
+func TestExistingPaymentConfig_StatusSweep(t *testing.T) {
+	pool, ctx := integrationPool(t), t.Context()
+	f := newHostedOrgFixture(t, ctx, pool, "excs")
+	defer f.cleanup()
+	defer moneyChecksCleanup(pool, f.orgID)()
+	stub := newStubStripe(t)
+	good := []string{"sk_test_" + f.orgID.String()[:8]}
+	srv := buildHostedCheckoutServer(t, pool, keyGate(t, stub.server.Config.Handler, "", good...))
+	_, total, pid := startHostedCheckout(t, ctx, srv, f)
+	if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(),
+		stripeSessionCompletedWithAmount(pid, "pi_excs_"+uuid.NewString()[:8], total, "eur"), f.webhookSecret); code != http.StatusOK || !processed(t, body) {
+		t.Fatalf("paid event = %d %s", code, body)
+	}
+	id, re := uuid.New(), "re_excs_"+uuid.NewString()[:8]
+	retiredExec(t, pool, `INSERT INTO refunds (id, payment_intent_id, org_id, order_id, amount, currency, reason, state, settlement, provider,
+			provider_refund_id, provider_attempts, provider_attempted_at, approved_at, updated_at)
+		SELECT $1, p.id, p.org_id, o.id, p.amount, p.currency, 'exc', 'provider_pending', 'provider', 'stripe', $3, 1, now() - interval '1 hour', now() - interval '1 hour', now() - interval '1 hour'
+		  FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.provider_payment_id = $2`, id, pid, re)
+	stub.setPage(pid, "paid")
+	stub.setRefund(re, "succeeded", int(total), "eur", "pi_excs")
+	replaceConfig(t, pool, f.orgID, f.configID, "sk_again", "whsec_again")
+	good[0] = "sk_again"
+	if _, err := srv.refundEngine().Sweep(ctx, time.Now().Add(5*time.Minute), &embeddedRecordingNotifier{}); err != nil {
+		t.Fatal(err)
+	}
+	if st, code := refundOutcome(t, pool, id.String()); st != "succeeded" || stub.refundReadKey(re) != "sk_again" {
+		t.Fatalf("refund = %s %s, read with %q", st, code, stub.refundReadKey(re))
+	}
+}
+
+// Two payments of one organization in two AllPay accounts: one pass of the
+// dashboard sweep reads each in its own.
+func TestExistingPaymentConfig_AllPaySweepOfTwoAccounts(t *testing.T) {
+	srv := newRBIServer(t)
+	e := srv.env(t)
+	first := e.sale(t, false, false)
+	e.mustIssue(t, first)
+	e.exec(t, retirements["deleted"], e.f.configID)
+	login := "exc-" + uuid.NewString()[:8]
+	e.stub.account(login, "exc-key")
+	second := "exc-" + uuid.NewString()
+	e.exec(t, `WITH c AS (INSERT INTO payment_provider_configs (org_id, provider, mode, secrets, status, is_active)
+			SELECT org_id, provider, mode, jsonb_build_object('merchant_id', $2::text, 'secret_key', 'exc-key'), 'configured', true
+			  FROM payment_provider_configs WHERE id = $1 RETURNING id, org_id, mode)
+		INSERT INTO payment_intents (org_id, provider, provider_payment_id, provider_charge_ref, amount, currency, state, provider_config_id, provider_mode)
+		SELECT org_id, 'allpay', $3, $3, 5000, 'ILS', 'succeeded', id, mode FROM c`, e.f.configID, login, second)
+	e.stub.paidOrder(login, second, 5000, "ILS")
+	e.stub.set(func(st *stubAllPayServer) {
+		st.ledger[first.cs.String()].refunded, st.ledger[second].refunded = first.paid, 5000
+	})
+	if _, _, err := allpayrefundsweep.New(allpayrefundsweep.Options{
+		Store: allpayrefundsweep.NewPGStore(e.pool), Engine: e.srv.refundEngine(),
+		Modules: hcheckout.NewRefundModuleSource(gen.New(e.pool), payments.Options{AllPayAPIBaseURL: e.stub.baseURL()}),
+		Apply:   e.srv.checkoutHandler().DashboardApply(),
+	}).Run(t.Context(), uuid.Nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.n(t, `SELECT count(DISTINCT payment_intent_id) FROM refunds WHERE org_id = $1 AND state = 'succeeded'`, e.f.orgID); n != 2 {
+		t.Fatalf("refunds of %d payments were recorded, want both", n)
+	}
+}
+
+// A dispute recorded without its configuration is answered through the account
+// of its payment, set up again or not at all.
+func TestExistingPaymentConfig_Dispute(t *testing.T) {
+	for key, saved := range map[string]bool{"sk_rolled": true, "sk_other": false} {
+		t.Run(key, func(t *testing.T) {
+			ref := "pi_excd_" + uuid.NewString()[:8]
+			stub := newStubStripeDisputes(t, ref)
+			srv, _ := productionIntegrationServerCfg(t, func(c *config.Config) {
+				c.StripeAPIBaseURL = keyGate(t, stub.server.Config.Handler, ref, "sk_rolled")
+			})
+			pool := srv.pgxPool
+			org, own := disputeOrg(t, srv, ref)
+			retiredExec(t, pool, `UPDATE payment_intents SET provider_config_id = $2, provider_mode = 'test', provider_payment_id = 'cs_test_' || id WHERE org_id = $1`, org, own)
+			retiredExec(t, pool, `UPDATE payment_provider_configs SET mode = 'test' WHERE id = $1`, own)
+			replaceConfig(t, pool, org, own, key, "whsec_new")
+			var id uuid.UUID
+			if err := pool.QueryRow(t.Context(), `INSERT INTO payment_disputes (org_id, provider, provider_dispute_id, channel, payment_intent_id, amount_minor, currency, state)
+				SELECT org_id, 'stripe', $2, 'api', id, amount, currency, 'needs_response' FROM payment_intents WHERE org_id = $1 RETURNING id`, org, stub.disputeID).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			res, err := srv.disputeService().Build(t.Context(), org, id, disputes.Actor{Label: "system"})
+			if saved && (err != nil || !res.DraftSaved) || !saved && (res.DraftSaved || stub.uploads != 0) {
+				t.Fatalf("draft = %+v %v, %d uploads; want saved %v", res, err, stub.uploads, saved)
 			}
 		})
 	}

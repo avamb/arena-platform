@@ -380,7 +380,7 @@ func (s *StripePaymentStarter) LookupHostedPayment(ctx context.Context, orgID uu
 	if pi.OrgID != orgID {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: attempt %s is not one of org %s", reference, orgID)
 	}
-	cfg, cfgErr := hcheckout.ResolvePaymentConfig(ctx, s.orgQueries, pi.ID)
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
 	if cfgErr != nil {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %w", provider, orgID, cfgErr)
 	}

@@ -114,7 +114,7 @@ func (h *Handler) expireOtherPaymentPages(ctx context.Context, checkoutSessionID
 // the config it was opened with: an embedded session through
 // EmbeddedCheckoutProvider, a hosted one through HostedCheckoutExpirer.
 func (h *Handler) expireProviderSession(ctx context.Context, pi gen.PaymentIntentRow) error {
-	cfg, cfgErr := ResolvePaymentConfig(ctx, h.orgQueries, pi.ID)
+	cfg, cfgErr := ResolvePaymentAccount(ctx, h.orgQueries, h.moduleOptions, pi.ID)
 	if cfgErr != nil {
 		return cfgErr
 	}

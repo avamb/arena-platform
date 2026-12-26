@@ -355,7 +355,11 @@ func (e *Engine) call(ctx context.Context, r Refund, pay Payment) callOutcome {
 	defer cancel()
 
 	provider := deref(r.Provider)
-	module, err := e.modules.Build(WithPayment(callCtx, pay.ID), r.OrgID, provider)
+	buildCtx := WithPayment(callCtx, pay.ID)
+	if hadUnknownOutcome(r) {
+		buildCtx = withEarlierAttempt(buildCtx)
+	}
+	module, err := e.modules.Build(buildCtx, r.OrgID, provider)
 	if err != nil {
 		var cfg *ConfigError
 		switch {
@@ -366,7 +370,7 @@ func (e *Engine) call(ctx context.Context, r Refund, pay Payment) callOutcome {
 		case deterministicModuleError(err):
 			return callOutcome{kind: outcomeDeclined, review: true, neverReached: true, code: "payment_module_unavailable", message: err.Error()}
 		}
-		return callOutcome{kind: outcomeUnknown, code: "module_unavailable", message: err.Error()}
+		return callOutcome{kind: outcomeUnknown, neverReached: true, code: "module_unavailable", message: err.Error()}
 	}
 	refunder, ok := module.(payments.Refunder)
 	if !ok {
@@ -660,7 +664,13 @@ func recordOutcome(ctx context.Context, tx pgx.Tx, cur Refund, out callOutcome, 
 		// Unknown: nothing is known about the money. Stay provider_pending
 		// without a provider refund id; refund.sweep calls again with the
 		// same idempotency key once the claim goes stale.
-		sql = `UPDATE refunds SET provider_status = '` + providerStatusUnknown + `', failure_code = $2, failure_reason = $3,
+		status := `provider_status = '` + providerStatusUnknown + `', `
+		if out.neverReached {
+			// No request was made: it is not an earlier attempt of the next one.
+			status = `provider_attempts = GREATEST(provider_attempts - 1, 0),
+			       first_attempted_at = CASE WHEN provider_attempts <= 1 THEN NULL ELSE first_attempted_at END, `
+		}
+		sql = `UPDATE refunds SET ` + status + `failure_code = $2, failure_reason = $3,
 		       updated_at = now() WHERE id = $1 RETURNING ` + refundColumns
 		args = []any{cur.ID, truncate(out.code, 100), truncate(out.message, 500)}
 	}

@@ -43,7 +43,7 @@ func keyGate(t *testing.T, inner http.Handler, sessionPI string, good ...string)
 				continue
 			}
 			if sessionPI != "" && strings.Contains(r.URL.Path, "/checkout/sessions/") {
-				_, _ = fmt.Fprintf(w, `{"id":"cs_x","payment_intent":%q}`, sessionPI)
+				_, _ = fmt.Fprintf(w, `{"id":"cs_x","status":"complete","payment_status":"paid","payment_intent":{"id":%q,"status":"succeeded"}}`, sessionPI)
 				return
 			}
 			inner.ServeHTTP(w, r)

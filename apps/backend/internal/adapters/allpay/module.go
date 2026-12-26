@@ -126,6 +126,8 @@ func ProviderDescriptor() payments.Descriptor {
 			// PAY-14b: the refund is answered synchronously (refund.go).
 			Refund:        true,
 			PartialRefund: true,
+			// refund.go reads the order's refunded total first.
+			RefundChecksTotal: true,
 			// Only the ids of refunds made in the AllPay dashboard
 			// (DashboardRefundID) can be read back, from the order's
 			// refunded total (dashboard_refund.go); AllPay has no refund ids.

@@ -172,14 +172,18 @@ type PaymentConfig struct {
 	// Recorded: it is the one the payment was started with. false: nobody
 	// recorded it, this is what the organization uses now.
 	Recorded bool
+	// Replaced: another configuration of the same provider account, because
+	// the payment's own one has no working key (ResolvePaymentAccount).
+	Replaced bool
 }
 
 // ResolvePaymentConfig is the configuration everything about ONE existing
 // payment goes through: its refund, a read-back, a lookup, closing its page.
 // It is the configuration the payment was started with
 // (payment_intents.provider_config_id), switched off or deleted included: only
-// that merchant account has the money. One without keys is refused, another
-// account is never asked instead. A payment recorded before migration 0265
+// that merchant account has the money. One without keys is refused (and
+// returned with the error); a call to the provider goes through
+// ResolvePaymentAccount. A payment recorded before migration 0265
 // keeps ResolveProviderConfig, among the configurations of its mode when the
 // mode is known (paymentmode).
 func ResolvePaymentConfig(ctx context.Context, q *gen.Queries, paymentID uuid.UUID) (PaymentConfig, *ProviderConfigError) {
@@ -222,9 +226,9 @@ func ResolvePaymentConfig(ctx context.Context, q *gen.Queries, paymentID uuid.UU
 	if e, ok := paymodules.Registry().Get(cfg.Provider); ok {
 		for _, key := range e.Descriptor.CredentialKeys() {
 			if SecretFieldFromConfig(cfg, key) == "" {
-				return refuse(ErrCodeProviderMissingFields,
-					"the payment provider config the payment was made with ("+cfg.ID.String()+") has no "+key+
-						"; no other account is used for this payment, settle it in the provider's dashboard", provider, false)
+				_, err := refuse(ErrCodeProviderMissingFields,
+					"the payment provider config the payment was made with ("+cfg.ID.String()+") has no "+key, provider, false)
+				return PaymentConfig{PaymentProviderConfigRow: cfg, Recorded: true}, err
 			}
 		}
 	}
