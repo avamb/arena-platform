@@ -261,3 +261,29 @@ func TestHandler_AccountInUseDecides(t *testing.T) {
 		}
 	}
 }
+
+// TestHandler_StartedWithDecides: only the account a payment was started with
+// can say that nobody paid; another merchant's does not know the payment.
+func TestHandler_StartedWithDecides(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("api-key") == "dead" {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = fmt.Fprint(w, `{"message":"MISSING API_KEY"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"results":{"status":"success","code":0},"data":[]}`)
+	}))
+	defer srv.Close()
+	for _, tc := range []struct{ own, want string }{{"good", OutcomeOpen}, {"dead", OutcomeError}, {"", OutcomeError}} {
+		config := func(key string, inUse bool) Config {
+			return Config{ID: uuid.New(), Mode: "live", InUse: inUse, Secrets: map[string]string{"api_key": key, "secret_key": "s", "payment_page_uid": "p"}}
+		}
+		own, now := config(tc.own, false), config("another", true)
+		row := Candidate{PaymentIntentID: uuid.New(), Provider: "payplus", Reference: "page-1", StartedWith: &own.ID, ConfigID: &now.ID}
+		st := &fakeStore{due: []Candidate{row}, configs: []Config{now, own}}
+		_ = NewHandler(Options{Store: st, Modules: payments.Options{PayPlusAPIBaseURL: srv.URL}})(t.Context(), nil)
+		if got := st.saved[row.PaymentIntentID]; got.Outcome != tc.want {
+			t.Errorf("own key %q: %+v, want %s", tc.own, got, tc.want)
+		}
+	}
+}

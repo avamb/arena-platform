@@ -823,7 +823,7 @@ func (e *Engine) lookup(ctx context.Context, id uuid.UUID) error {
 	defer cancel()
 	var looker payments.RefundLookup
 	if hasModule && desc.Capabilities.RefundLookup {
-		if module, berr := e.modules.Build(callCtx, r.OrgID, deref(r.Provider)); berr == nil {
+		if module, berr := e.modules.Build(WithPayment(callCtx, pay.ID), r.OrgID, deref(r.Provider)); berr == nil {
 			looker, _ = module.(payments.RefundLookup)
 		}
 	}

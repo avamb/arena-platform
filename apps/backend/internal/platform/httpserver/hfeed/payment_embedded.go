@@ -133,18 +133,21 @@ func channelForcesHostedCheckout(settings []byte) bool {
 	return ui == checkoutUIHosted
 }
 
-// embeddedModule resolves the channel's provider and the organization's
-// config exactly as the hosted page does (resolveConfig) and returns the
-// provider's embedded-checkout module with the public browser key. forNew
-// is true for a NEW session: the channel's stripe_ui setting then applies;
-// reading or closing an existing session ignores it and may still use a
-// test config a new sale would refuse.
-func (s *StripePaymentStarter) embeddedModule(ctx context.Context, orgID, channelID uuid.UUID, forNew bool) (payments.EmbeddedCheckoutProvider, hostedPaymentConfig, string, error) {
-	resolve := s.resolveExistingConfig
+// embeddedModule returns the provider's embedded-checkout module with the
+// public browser key. For a NEW session (sessionID "") the channel's provider
+// and the organization's config are resolved exactly as for the hosted page
+// (resolveConfig) and the channel's stripe_ui setting applies; reading or
+// closing the existing session sessionID ignores the setting and uses the
+// config it was opened with.
+func (s *StripePaymentStarter) embeddedModule(ctx context.Context, orgID, channelID uuid.UUID, sessionID string) (payments.EmbeddedCheckoutProvider, hostedPaymentConfig, string, error) {
+	forNew := sessionID == ""
+	var cfg hostedPaymentConfig
+	var err error
 	if forNew {
-		resolve = s.resolveConfig
+		cfg, err = s.resolveConfig(ctx, orgID, channelID)
+	} else {
+		cfg, err = s.resolveExistingConfig(ctx, orgID, channelID, sessionID)
 	}
-	cfg, err := resolve(ctx, orgID, channelID)
 	if err != nil {
 		return nil, hostedPaymentConfig{}, "", err
 	}
@@ -178,7 +181,7 @@ func (s *StripePaymentStarter) StartEmbeddedCheckout(ctx context.Context, req Ho
 		// The shop keeps the hosted page (spec 65: out of scope).
 		return nil, ErrEmbeddedCheckoutUnavailable
 	}
-	emb, cfg, key, err := s.embeddedModule(ctx, req.OrgID, req.ChannelID, true)
+	emb, cfg, key, err := s.embeddedModule(ctx, req.OrgID, req.ChannelID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -231,13 +234,13 @@ func (s *StripePaymentStarter) StartEmbeddedCheckout(ctx context.Context, req Ho
 // config error otherwise. The prepared order (spec 65) asks it before any
 // hold, because it never falls back to the hosted page.
 func (s *StripePaymentStarter) EmbeddedCheckoutAvailable(ctx context.Context, orgID, channelID uuid.UUID) error {
-	_, _, _, err := s.embeddedModule(ctx, orgID, channelID, true)
+	_, _, _, err := s.embeddedModule(ctx, orgID, channelID, "")
 	return err
 }
 
 // ReadEmbeddedCheckout implements EmbeddedPaymentStarter.
 func (s *StripePaymentStarter) ReadEmbeddedCheckout(ctx context.Context, orgID, channelID uuid.UUID, provider, sessionID string) (payments.EmbeddedCheckoutSession, EmbeddedPaymentBlock, error) {
-	emb, cfg, key, err := s.embeddedModule(ctx, orgID, channelID, false)
+	emb, cfg, key, err := s.embeddedModule(ctx, orgID, channelID, sessionID)
 	if err != nil {
 		return payments.EmbeddedCheckoutSession{}, EmbeddedPaymentBlock{}, err
 	}
@@ -259,7 +262,7 @@ func (s *StripePaymentStarter) ReadEmbeddedCheckout(ctx context.Context, orgID, 
 
 // ExpireEmbeddedCheckout implements EmbeddedPaymentStarter.
 func (s *StripePaymentStarter) ExpireEmbeddedCheckout(ctx context.Context, orgID, channelID uuid.UUID, provider, sessionID string) error {
-	emb, cfg, _, err := s.embeddedModule(ctx, orgID, channelID, false)
+	emb, cfg, _, err := s.embeddedModule(ctx, orgID, channelID, sessionID)
 	if err != nil {
 		return err
 	}

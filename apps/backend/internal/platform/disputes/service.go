@@ -82,6 +82,8 @@ func (s *Service) responder(ctx context.Context, d Dispute) (payments.DisputeRes
 	}
 	if d.ConfigID != nil {
 		ctx = refunds.WithProviderConfig(ctx, *d.ConfigID)
+	} else if d.PaymentIntentID != nil {
+		ctx = refunds.WithPayment(ctx, *d.PaymentIntentID)
 	}
 	m, err := s.modules.Build(ctx, d.OrgID, d.Provider)
 	if err != nil {

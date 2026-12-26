@@ -123,7 +123,7 @@ func (w *Sweeper) runLinkClosing(ctx context.Context, st *SweepStats) error {
 // closeLink asks the provider to close one link attempt and records the
 // answer. closed: the attempt was closed now.
 func (w *Sweeper) closeLink(ctx context.Context, ref gen.ShopSubscriptionChargeRef) (bool, error) {
-	mod, err := w.o.Modules.IssuedLinkModule(ctx, ref.OrgID)
+	mod, err := w.o.Modules.IssuedLinkModule(ctx, ref.OrgID, ref.PaymentIntentID)
 	if errors.Is(err, ErrNoTokenModule) {
 		w.o.Logger.Warn("shop subscription: a payment link cannot be closed: the organization has no card configuration",
 			slog.String("charge_id", ref.ChargeID.String()))

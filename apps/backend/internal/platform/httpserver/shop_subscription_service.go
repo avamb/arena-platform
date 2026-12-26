@@ -64,6 +64,10 @@ func (m SubscriptionTokenModules) TokenModule(ctx context.Context, orgID, config
 		return shopsub.TokenModule{}, fmt.Errorf("%w: configuration %s is deleted, inactive or not %s",
 			shopsub.ErrNoTokenModule, configID, shopsub.CardProvider)
 	}
+	return m.build(cfg)
+}
+
+func (m SubscriptionTokenModules) build(cfg gen.PaymentProviderConfigRow) (shopsub.TokenModule, error) {
 	opts := m.opts
 	opts.Mode = cfg.Mode
 	module, err := paymodules.Registry().Build(shopsub.CardProvider, payments.SecretsFromJSON(cfg.Secrets), opts)
@@ -81,26 +85,32 @@ func (m SubscriptionTokenModules) TokenModule(ctx context.Context, orgID, config
 // payments on now: the sale selection, for a new card and for a renewal
 // charge alike, because both sell goods.
 func (m SubscriptionTokenModules) CurrentTokenModule(ctx context.Context, orgID uuid.UUID) (shopsub.TokenModule, error) {
-	return m.resolvedTokenModule(ctx, orgID, hcheckout.ResolveSaleProviderConfig)
-}
-
-// IssuedLinkModule is the AllPay configuration payment links that already
-// exist are closed through.
-func (m SubscriptionTokenModules) IssuedLinkModule(ctx context.Context, orgID uuid.UUID) (shopsub.TokenModule, error) {
-	return m.resolvedTokenModule(ctx, orgID, hcheckout.ResolveProviderConfig)
-}
-
-func (m SubscriptionTokenModules) resolvedTokenModule(ctx context.Context, orgID uuid.UUID,
-	resolve func(context.Context, *gen.Queries, uuid.UUID, string) (gen.PaymentProviderConfigRow, *hcheckout.ProviderConfigError),
-) (shopsub.TokenModule, error) {
-	cfg, perr := resolve(ctx, m.q, orgID, shopsub.CardProvider)
+	cfg, perr := hcheckout.ResolveSaleProviderConfig(ctx, m.q, orgID, shopsub.CardProvider)
 	if perr != nil {
-		if perr.Transient {
-			return shopsub.TokenModule{}, fmt.Errorf("shop subscription: resolve the %s configuration: %s", shopsub.CardProvider, perr.Message)
-		}
-		return shopsub.TokenModule{}, fmt.Errorf("%w: %s", shopsub.ErrNoTokenModule, perr.Code)
+		return shopsub.TokenModule{}, noTokenModule(perr)
 	}
 	return m.TokenModule(ctx, orgID, cfg.ID)
+}
+
+// IssuedLinkModule is the AllPay configuration the link of an existing payment
+// is closed through: the one it was made with, switched off or deleted
+// included.
+func (m SubscriptionTokenModules) IssuedLinkModule(ctx context.Context, orgID, paymentIntentID uuid.UUID) (shopsub.TokenModule, error) {
+	cfg, perr := hcheckout.ResolvePaymentConfig(ctx, m.q, paymentIntentID)
+	if perr != nil {
+		return shopsub.TokenModule{}, noTokenModule(perr)
+	}
+	if cfg.OrgID != orgID || !strings.EqualFold(cfg.Provider, shopsub.CardProvider) {
+		return shopsub.TokenModule{}, fmt.Errorf("%w: configuration %s is not one of the payment", shopsub.ErrNoTokenModule, cfg.ID)
+	}
+	return m.build(cfg.PaymentProviderConfigRow)
+}
+
+func noTokenModule(perr *hcheckout.ProviderConfigError) error {
+	if perr.Transient {
+		return fmt.Errorf("shop subscription: resolve the %s configuration: %s", shopsub.CardProvider, perr.Message)
+	}
+	return fmt.Errorf("%w: %s", shopsub.ErrNoTokenModule, perr.Code)
 }
 
 // SubscriptionWebhookURL is the per-configuration callback a capture page or

@@ -355,7 +355,7 @@ func (e *Engine) call(ctx context.Context, r Refund, pay Payment) callOutcome {
 	defer cancel()
 
 	provider := deref(r.Provider)
-	module, err := e.modules.Build(callCtx, r.OrgID, provider)
+	module, err := e.modules.Build(WithPayment(callCtx, pay.ID), r.OrgID, provider)
 	if err != nil {
 		var cfg *ConfigError
 		switch {

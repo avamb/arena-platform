@@ -10,6 +10,31 @@ import (
 
 type providerConfigKey struct{}
 
+type paymentKey struct{}
+
+// WithPayment names the payment a provider call is about: a ModuleSource then
+// builds from the configuration the payment was started with, never from the
+// one the organization happens to use now. It replaces the configuration of an
+// event (WithProviderConfig).
+func WithPayment(ctx context.Context, paymentID uuid.UUID) context.Context {
+	return context.WithValue(WithProviderConfig(ctx, uuid.Nil), paymentKey{}, paymentID)
+}
+
+// WithPaymentUnlessEvent is WithPayment for a read-back: a configuration that
+// verified an event about the object is kept, it is known to see it.
+func WithPaymentUnlessEvent(ctx context.Context, paymentID uuid.UUID) context.Context {
+	if _, ok := ProviderConfigFromContext(ctx); ok {
+		return ctx
+	}
+	return WithPayment(ctx, paymentID)
+}
+
+// PaymentFromContext returns the payment named by WithPayment, if any.
+func PaymentFromContext(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(paymentKey{}).(uuid.UUID)
+	return id, ok && id != uuid.Nil
+}
+
 // WithProviderConfig names the payment configuration a provider call must be
 // made with. A refund webhook carries the configuration whose URL and secret
 // verified it: reading the refund back with another configuration of the same
