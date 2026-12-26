@@ -15,9 +15,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -308,6 +312,7 @@ func TestExistingPaymentConfig_RetryAfterNoAnswer(t *testing.T) {
 		{"the same key", "paid", 1, false, "succeeded", 2},
 		{"a new key", "paid", 1, true, "manual_review", 1},
 		{"no answer to the check only", "down", 0, true, "succeeded", 1},
+		{"a proxy refuses the check", "proxy", 0, true, "succeeded", 1},
 	} {
 		t.Run("stripe, "+tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -327,7 +332,21 @@ func TestExistingPaymentConfig_RetryAfterNoAnswer(t *testing.T) {
 				_, _ = fmt.Fprint(w, `{"id":"re_exc_`+uuid.NewString()[:8]+`","object":"refund","status":"succeeded","amount":1,"currency":"eur"}`)
 			}
 			good := []string{"sk_test_" + f.orgID.String()[:8]}
-			srv := buildHostedCheckoutServer(t, pool, keyGate(t, stub.server.Config.Handler, "", good...))
+			gate, err := url.Parse(strings.TrimSuffix(keyGate(t, stub.server.Config.Handler, "", good...), "/v1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var blocked atomic.Bool
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if blocked.Load() {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = fmt.Fprint(w, "<html><body>403 Forbidden</body></html>")
+					return
+				}
+				httputil.NewSingleHostReverseProxy(gate).ServeHTTP(w, r)
+			}))
+			t.Cleanup(front.Close)
+			srv := buildHostedCheckoutServer(t, pool, front.URL+"/v1")
 			_, total, pid := startHostedCheckout(t, ctx, srv, f)
 			if code, body := postSignedWebhookTo(t, srv, f.configWebhookPath(),
 				stripeSessionCompletedWithAmount(pid, "pi_excr_"+uuid.NewString()[:8], total, "eur"), f.webhookSecret); code != http.StatusOK || !processed(t, body) {
@@ -337,31 +356,38 @@ func TestExistingPaymentConfig_RetryAfterNoAnswer(t *testing.T) {
 				replaceConfig(t, pool, f.orgID, f.configID, "sk_again", "whsec_again")
 				good[0] = "sk_again"
 			}
-			stub.setPage(pid, tc.page)
-			if tc.page == "down" {
+			if tc.page == "proxy" {
+				blocked.Store(true)
+			} else {
+				stub.setPage(pid, tc.page)
+			}
+			if tc.page != "paid" {
 				rotate()
 			}
 			id := uuid.New()
 			retiredExec(t, pool, `INSERT INTO refunds (id, payment_intent_id, org_id, order_id, amount, currency, reason, state, settlement, provider)
 				SELECT $1, p.id, p.org_id, o.id, p.amount, p.currency, 'exc', 'provider_pending', 'provider', 'stripe'
 				  FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.provider_payment_id = $2`, id, pid)
-			drive := func() string {
-				t.Helper()
-				retiredExec(t, pool, `UPDATE refunds SET provider_attempted_at = provider_attempted_at - interval '10 minutes' WHERE id = $1`, id)
-				if _, err := srv.refundEngine().Drive(ctx, id); err != nil {
-					t.Fatal(err)
-				}
-				state, _ := refundOutcome(t, pool, id.String())
-				return state
+			if _, err := srv.refundEngine().Drive(ctx, id); err != nil {
+				t.Fatal(err)
 			}
-			if st := drive(); st != "provider_pending" || len(keys) != tc.fail {
+			retiredExec(t, pool, `UPDATE refunds SET provider_attempted_at = provider_attempted_at - interval '10 minutes' WHERE id = $1`, id)
+			if st, _ := refundOutcome(t, pool, id.String()); st != "provider_pending" || len(keys) != tc.fail {
 				t.Fatalf("first attempt = %s after %d calls; want it to wait", st, len(keys))
 			}
-			if tc.rotate && tc.page != "down" {
+			if n := retiredCount(t, pool, `SELECT provider_attempts FROM refunds WHERE id = $1`, id); n != tc.fail {
+				t.Fatalf("%d attempts used up, want %d", n, tc.fail)
+			}
+			if tc.rotate && tc.page == "paid" {
 				rotate()
 			}
+			blocked.Store(false)
 			stub.setPage(pid, "paid")
-			st := drive()
+			// The sweep goes on by itself.
+			if _, err := srv.refundEngine().Sweep(ctx, time.Now().Add(15*time.Minute), &embeddedRecordingNotifier{}); err != nil {
+				t.Fatal(err)
+			}
+			st, _ := refundOutcome(t, pool, id.String())
 			if st != tc.state || len(keys) != tc.calls {
 				t.Fatalf("retry = %s after %d calls; want %s after %d", st, len(keys), tc.state, tc.calls)
 			}

@@ -210,7 +210,11 @@ func (a *Adapter) call(ctx context.Context, method, path string, body any) (*env
 		return nil, fmt.Errorf("payplus: HTTP %d: %s", resp.StatusCode, truncate(string(raw), 200))
 	}
 	var env envelope
-	if jsonErr := json.Unmarshal(raw, &env); jsonErr != nil {
+	jsonErr := json.Unmarshal(raw, &env)
+	if edgeRefusal(resp.StatusCode, raw, jsonErr == nil && (env.Message != "" || env.Results.Description != "")) {
+		return nil, fmt.Errorf("payplus: HTTP %d without an answer of PayPlus: %s", resp.StatusCode, truncate(string(raw), 200))
+	}
+	if jsonErr != nil {
 		if resp.StatusCode >= 400 {
 			// A plain-text refusal ("can-not-find-payment-page" is documented
 			// as a bare string for generateLink).
@@ -226,6 +230,17 @@ func (a *Adapter) call(ctx context.Context, method, path string, body any) (*env
 		return &env, &APIError{HTTPStatus: resp.StatusCode, Code: strings.Trim(string(env.Results.Code), `"`), Description: desc}
 	}
 	return &env, nil
+}
+
+// edgeRefusal reports a 4xx of a proxy or an edge and not of PayPlus: an HTML
+// page, or a 401/403 without a message in PayPlus's own JSON (said). It says
+// nothing about the keys nor about the request.
+func edgeRefusal(status int, raw []byte, said bool) bool {
+	if status < 400 {
+		return false
+	}
+	return bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) ||
+		(!said && (status == http.StatusUnauthorized || status == http.StatusForbidden))
 }
 
 func truncate(s string, n int) string {
