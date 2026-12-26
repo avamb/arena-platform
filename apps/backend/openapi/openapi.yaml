@@ -68818,6 +68818,23 @@ paths:
               schema:
                 type: string
 
+  /scan/pair/:
+    get:
+      operationId: getScannerPairPageTrailingSlash
+      summary: Scanner pairing page with a trailing slash
+      description: |
+        Same public fallback as /scan/pair. Serves the page directly without a
+        redirect so the pairing code stays in the browser fragment.
+      tags: [scanner]
+      security: []
+      responses:
+        "200":
+          description: The HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+
   /scan/pair.js:
     get:
       operationId: getScannerPairPageScript

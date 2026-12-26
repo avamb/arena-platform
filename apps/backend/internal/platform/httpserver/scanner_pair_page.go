@@ -196,6 +196,7 @@ func (s *Server) mountScannerPairRoutes() {
 		certs = s.cfg.ScannerAndroidCertSHA256
 	}
 	s.router.Get(scanPairPath, handleScanPairPage)
+	s.router.Get(scanPairPath+"/", handleScanPairPage)
 	s.router.Get(scanPairPath+".js", handleScanPairScript)
 	s.router.Get("/.well-known/apple-app-site-association", appleAppSiteAssociationHandler(team))
 	s.router.Get("/.well-known/assetlinks.json", assetLinksHandler(certs))

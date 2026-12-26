@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func TestScanPair_PageLanguagesAndHeaders(t *testing.T) {
@@ -41,6 +43,26 @@ func TestScanPair_PageLanguagesAndHeaders(t *testing.T) {
 			strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "http") {
 			t.Errorf("accept %q: bad CSP %q", tc.accept, csp)
 		}
+	}
+}
+
+func TestScanPair_ExactRoutes(t *testing.T) {
+	s := &Server{router: chi.NewRouter()}
+	s.mountScannerPairRoutes()
+	var body string
+	for _, path := range []string{"/scan/pair", "/scan/pair/", "/scan/pair/other"} {
+		rec := httptest.NewRecorder()
+		s.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if path == "/scan/pair/other" {
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("unexpected pairing path accepted: %d", rec.Code)
+			}
+			continue
+		}
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), "/scan/pair.js") || (body != "" && rec.Body.String() != body) {
+			t.Fatalf("invalid pairing fallback at %s: %d", path, rec.Code)
+		}
+		body = rec.Body.String()
 	}
 }
 

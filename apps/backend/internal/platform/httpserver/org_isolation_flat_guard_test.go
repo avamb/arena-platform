@@ -487,6 +487,7 @@ var flatRouteFamilies = []flatFamily{
 	{"POST", "/v1/scanner-app/pair", flatPublic, "a pairing code in the body (only its SHA-256 is stored); the new device takes the organization of the code row, never of the request; attempts limited in the database (TestScannerAppMA11_Pair)"},
 	{"POST", "/v1/scanner-app/token/refresh", flatPublic, "a device refresh token in the body (only its SHA-256 is stored); rotates the pair of that one device, answers no organization data (TestScannerAppMA11_Refresh)"},
 	{"GET", "/scan/pair", flatNoOrgData, "static pairing page of the scanner app; the code stays in the URL fragment"},
+	{"GET", "/scan/pair/", flatNoOrgData, "same static pairing page with a trailing slash"},
 	{"GET", "/scan/pair.js", flatNoOrgData, "static script of the pairing page"},
 	{"GET", "/.well-known/apple-app-site-association", flatNoOrgData, "iOS association file built from server config"},
 	{"GET", "/.well-known/assetlinks.json", flatNoOrgData, "Android association file built from server config"},

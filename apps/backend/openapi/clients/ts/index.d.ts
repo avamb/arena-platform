@@ -9319,6 +9319,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan/pair/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner pairing page with a trailing slash
+         * @description Same public fallback as /scan/pair. Serves the page directly without a
+         *     redirect so the pairing code stays in the browser fragment.
+         */
+        get: operations["getScannerPairPageTrailingSlash"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan/pair.js": {
         parameters: {
             query?: never;
@@ -81985,6 +82006,26 @@ export interface operations {
         };
     };
     getScannerPairPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HTML page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    getScannerPairPageTrailingSlash: {
         parameters: {
             query?: never;
             header?: never;
