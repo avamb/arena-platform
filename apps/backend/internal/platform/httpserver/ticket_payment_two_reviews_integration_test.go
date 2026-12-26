@@ -213,3 +213,301 @@ func TestTicketPaymentReview_StaleFailureNeverOverwritesTheDecision(t *testing.T
 		t.Fatalf("the event sent again = %d %s; want 200 processed:false", code, body)
 	}
 }
+
+// A payment no money stands behind can only be closed as failed: neither sold
+// nor returned, so it never blocks the other payment of the checkout.
+func TestTicketPaymentReview_NoMoneyBehindIt(t *testing.T) {
+	f, ctx := newReviewFixture(t, "revnom", 40), t.Context()
+	calls := f.acceptRefunds()
+	for _, code := range []string{"allpay_test_payment_on_live_config"} { // allpay_order_not_found: TestTicketPaymentReview_UnknownOrder
+		t.Run(code, func(t *testing.T) {
+			empty := f.parked(t, ctx, 0)
+			paid := f.addReview(t, ctx, empty, "manual_review")
+			mustExec(t, ctx, f.pool, `UPDATE payment_intents SET failure_code = $2 WHERE id = $1`, empty.intent, code)
+			var old uuid.UUID // a request written before this rule
+			if err := f.pool.QueryRow(ctx, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'EUR') RETURNING id`,
+				empty.intent, f.orgID, empty.total).Scan(&old); err != nil {
+				t.Fatal(err)
+			}
+			for what, do := range map[string]func() (int, map[string]any){
+				"succeeded": func() (int, map[string]any) { return f.decide(empty.intent, "succeeded") },
+				"a refund":  func() (int, map[string]any) { return f.closeBy("refund", empty) },
+				"its approval": func() (int, map[string]any) {
+					return f.staff(http.MethodPost, "/v1/refunds/"+old.String()+"/approve", "{}")
+				},
+			} {
+				if st, out := do(); st != http.StatusConflict || prom0113Code(out) != "payment_intent.no_money" {
+					t.Errorf("%s = %d %v; want 409 payment_intent.no_money", what, st, out)
+				}
+			}
+			f.mustClose(t, "failed", empty)
+			f.sell(t, ctx, paid)
+			f.mustStand(t, ctx, "the other payment was sold", paid.cs)
+			// Sold after a failure: the order card does not repeat the old reason.
+			if p := f.cardPayment(t, ctx, paid.cs); p["state"] != "succeeded" || p["failure_code"] != nil || p["failure_message"] != nil {
+				t.Errorf("order card: payment %v; want a succeeded one without a failure", p)
+			}
+		})
+	}
+	if *calls != 0 {
+		t.Errorf("%d refunds were sent", *calls)
+	}
+}
+
+// cardPayment is the payment the order card shows.
+func (f *reviewFixture) cardPayment(t *testing.T, ctx context.Context, cs uuid.UUID) map[string]any {
+	t.Helper()
+	var order uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1`, cs).Scan(&order); err != nil {
+		t.Fatal(err)
+	}
+	st, card := f.staff(http.MethodGet, "/v1/organizations/"+f.orgID.String()+"/orders/"+order.String(), "")
+	p, _ := card["payment"].(map[string]any)
+	if st != http.StatusOK || p == nil {
+		t.Fatalf("order card = %d %v", st, card)
+	}
+	return p
+}
+
+// A payment that became succeeded only to be returned bought nothing: the
+// order card goes on saying why it was parked.
+func TestTicketPaymentReview_ReturnedPaymentKeepsItsReason(t *testing.T) {
+	f, ctx := newReviewFixture(t, "revwhy", 20), t.Context()
+	f.acceptRefunds()
+	over := f.parked(t, ctx, 100)
+	f.mustClose(t, "refund", over)
+	first, second := f.paidTwice(t, ctx)
+	f.mustClose(t, "refund", second)
+	for what, p := range map[string]parkedPayment{"overpaid": over, "second payment": second} {
+		var code string
+		if err := f.pool.QueryRow(ctx, `SELECT failure_code FROM payment_intents WHERE id = $1`, p.intent).Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		if c := f.cardPayment(t, ctx, p.cs); c["id"] != p.intent.String() || c["state"] != "succeeded" || c["failure_code"] != code {
+			t.Errorf("%s: the card shows %v; want payment %s with %s", what, c, p.intent, code)
+		}
+	}
+	f.mustStand(t, ctx, "the second payment was returned", first.cs)
+}
+
+// AllPay did not know the order when the notice came. Before the payment is
+// sold or returned, the order is read there once more.
+func TestTicketPaymentReview_UnknownOrder(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, tc := range []struct {
+		name  string
+		goods bool
+		way   string // how the payment ends once AllPay knows the order
+	}{{"tickets, sold", false, "succeeded"}, {"tickets, returned", false, "refund"}, {"a cart with goods, sold", true, "succeeded"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rs.env(t)
+			s, _ := e.pacStart(t, tc.goods)
+			id := s.cs.String()
+			e.stub.set(func(st *stubAllPayServer) { delete(st.ledger, id) })
+			if code, body := e.pacPay(t, s); code != http.StatusOK {
+				t.Fatalf("notice = %d %s", code, body)
+			}
+			row := func() string {
+				return e.str(t, `SELECT p.state || ' ' || COALESCE(p.failure_code, '') || ' ' || c.state || ' ' || o.status || ' ' ||
+					(SELECT count(*) FROM refunds WHERE payment_intent_id = p.id AND state <> 'requested') || ' ' || (SELECT count(*) FROM payment_intent_events WHERE payment_intent_id = p.id)
+					FROM payment_intents p JOIN checkout_sessions c ON c.id = p.checkout_session_id JOIN orders o ON o.checkout_session_id = c.id WHERE p.id = $1`, s.pay)
+			}
+			// Only an active hold lets an operator sell a cart with goods.
+			if tc.goods {
+				e.exec(t, `UPDATE reservations SET state = 'active' WHERE id = $1`, s.reservation)
+			}
+			before := row()
+			if !strings.HasPrefix(before, "manual_review allpay_order_not_found ") {
+				t.Fatalf("parked: %s", before)
+			}
+			old := e.str(t, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'ILS') RETURNING id::text`, s.pay, e.f.orgID, s.paid)
+			decide := func(state string) (int, map[string]any) {
+				return e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": state})
+			}
+			refused := func(when, want string) {
+				t.Helper()
+				for what, do := range map[string]func() (int, map[string]any){
+					"succeeded": func() (int, map[string]any) { return decide("succeeded") },
+					"a refund": func() (int, map[string]any) {
+						return e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": s.paid, "currency": "ILS"})
+					},
+					"its approval": func() (int, map[string]any) {
+						return e.call(http.MethodPost, "/v1/refunds/"+old+"/approve", map[string]any{})
+					},
+				} {
+					if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "payment_intent."+want {
+						t.Errorf("%s, %s = %d %v; want 409 %s", when, what, code, out, want)
+					}
+				}
+				if after := row(); after != before {
+					t.Fatalf("%s: a refusal changed %s to %s", when, before, after)
+				}
+			}
+			refused("still unknown", "no_money")
+			e.stub.set(func(st *stubAllPayServer) { st.down = true })
+			refused("no answer", "provider_unreachable")
+			e.stub.set(func(st *stubAllPayServer) { st.down = false })
+			e.stub.paidOrder(e.f.login, id, s.paid-100, "ILS")
+			refused("another amount", "refund_at_provider")
+			if code, out := decide("failed"); code != http.StatusConflict || prom0113Code(out) != "payment_intent.provider_reports_paid" || row() != before {
+				t.Fatalf("failed with another amount paid = %d %v; want 409 provider_reports_paid", code, out)
+			}
+
+			e.stub.paidOrder(e.f.login, id, s.paid, "ILS")
+			if tc.way == "refund" {
+				if err := e.approveRefund(old); err != nil {
+					t.Fatal(err)
+				}
+				if st, code := refundOutcome(t, e.pool, old); st != "succeeded" || len(e.stub.refundsOf(id)) != 1 {
+					t.Fatalf("refund = %s %s, AllPay returned %v", st, code, e.stub.refundsOf(id))
+				}
+				return
+			}
+			e.exec(t, `UPDATE refunds SET state = 'rejected' WHERE id = $1`, old)
+			if code, out := decide("succeeded"); code != http.StatusOK {
+				t.Fatalf("succeeded once AllPay knows the order = %d %v", code, out)
+			}
+			e.mustIssue(t, s)
+			if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, s.cs); n != 2 {
+				t.Errorf("%d tickets; want 2", n)
+			}
+			if tc.goods && e.str(t, `SELECT status FROM shop_orders WHERE checkout_session_id = $1`, s.cs) != "paid" {
+				t.Error("the goods were not sold")
+			}
+		})
+	}
+}
+
+// unknownOrder parks the payment of a new order AllPay does not know.
+func (e *rbiEnv) unknownOrder(t *testing.T) rbiSale {
+	t.Helper()
+	s, _ := e.pacStart(t, false)
+	e.stub.set(func(st *stubAllPayServer) { delete(st.ledger, s.cs.String()) })
+	if code, body := e.pacPay(t, s); code != http.StatusOK {
+		t.Fatalf("notice = %d %s", code, body)
+	}
+	if got := e.payState(t, s); got != "manual_review allpay_order_not_found" {
+		t.Fatalf("parked: %s", got)
+	}
+	return s
+}
+
+func (e *rbiEnv) payState(t *testing.T, s rbiSale) string {
+	return e.str(t, `SELECT state || ' ' || COALESCE(failure_code, '') FROM payment_intents WHERE id = $1`, s.pay)
+}
+
+func (e *rbiEnv) decidePay(s rbiSale, state string) (int, map[string]any) {
+	return e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": state})
+}
+
+func (e *rbiEnv) askRefund(s rbiSale) (int, map[string]any) {
+	return e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": s.paid, "currency": "ILS"})
+}
+
+// Another AllPay account, or a configuration nobody recorded, does not know the
+// order: that is no answer.
+func TestTicketPaymentReview_UnknownOrderAnotherAccount(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, how := range []string{"keys edited in place", "configuration not recorded"} {
+		t.Run(how, func(t *testing.T) {
+			e := rs.env(t)
+			s := e.unknownOrder(t)
+			if how == "keys edited in place" {
+				login := "exc-other-" + uuid.NewString()[:8]
+				e.stub.account(login, "exc-other-key")
+				e.exec(t, `UPDATE payment_provider_configs SET secrets = secrets || jsonb_build_object('merchant_id', $2::text, 'secret_key', 'exc-other-key'),
+					updated_at = clock_timestamp() WHERE id = $1`, e.f.configID, login)
+				e.stub.paidOrder(e.f.login, s.cs.String(), s.paid, "ILS") // in the old account
+			} else {
+				e.exec(t, `UPDATE payment_intents SET provider_config_id = NULL WHERE id = $1`, s.pay)
+			}
+			for what, do := range map[string]func() (int, map[string]any){
+				"succeeded": func() (int, map[string]any) { return e.decidePay(s, "succeeded") },
+				"a refund":  func() (int, map[string]any) { return e.askRefund(s) },
+			} {
+				if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "payment_intent.provider_unreachable" {
+					t.Errorf("%s = %d %v; want 409 provider_unreachable", what, code, out)
+				}
+			}
+			if code, out := e.decidePay(s, "failed"); code != http.StatusOK || !strings.HasPrefix(e.payState(t, s), "failed") {
+				t.Errorf("failed = %d %v; want 200", code, out)
+			}
+		})
+	}
+}
+
+// Nobody is told to return money at the provider next to an open dispute.
+func TestTicketPaymentReview_UnknownOrderDisputed(t *testing.T) {
+	e := newRBIServer(t).env(t)
+	s := e.unknownOrder(t)
+	old := e.str(t, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'ILS') RETURNING id::text`, s.pay, e.f.orgID, s.paid)
+	e.exec(t, `INSERT INTO payment_disputes (org_id, provider, provider_dispute_id, channel, payment_intent_id, config_id,
+			amount_minor, currency, reason, provider_status, state)
+		SELECT org_id, 'allpay', 'dp_' || id::text, 'api', id, $2, amount, currency, 'fraudulent', 'needs_response', 'needs_response'
+		  FROM payment_intents WHERE id = $1`, s.pay, e.f.configID)
+	t.Cleanup(func() { cleanupDisputes(e.pool, e.f.orgID) })
+	refund := map[string]func() (int, map[string]any){
+		"a refund": func() (int, map[string]any) { return e.askRefund(s) },
+		"its approval": func() (int, map[string]any) {
+			return e.call(http.MethodPost, "/v1/refunds/"+old+"/approve", map[string]any{})
+		},
+	}
+	disputed := func(when, what string, do func() (int, map[string]any)) {
+		t.Helper()
+		if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "refund.payment_disputed" {
+			t.Errorf("%s, %s = %d %v; want 409 refund.payment_disputed", when, what, code, out)
+		}
+	}
+	for what, do := range refund {
+		disputed("still unknown", what, do)
+	}
+	e.stub.paidOrder(e.f.login, s.cs.String(), s.paid-100, "ILS")
+	for what, do := range refund {
+		disputed("another amount", what, do)
+	}
+	disputed("another amount", "succeeded", func() (int, map[string]any) { return e.decidePay(s, "succeeded") })
+	if got := e.payState(t, s); got != "manual_review allpay_order_not_found" {
+		t.Fatalf("refusals changed the payment to %s", got)
+	}
+	// The bank took the money: AllPay's status does not keep the payment open.
+	e.exec(t, `UPDATE payment_disputes SET state = 'closed', outcome = 'lost', provider_status = 'lost', closed_at = now() WHERE payment_intent_id = $1`, s.pay)
+	if code, out := e.decidePay(s, "failed"); code != http.StatusOK {
+		t.Errorf("failed after the lost dispute = %d %v; want 200", code, out)
+	}
+}
+
+// "failed" is refused only when AllPay has the order as paid.
+func TestTicketPaymentReview_UnknownOrderClosed(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, tc := range []struct {
+		name string
+		set  func(e *rbiEnv, s rbiSale)
+		want int
+	}{
+		{"paid", func(e *rbiEnv, s rbiSale) { e.stub.paidOrder(e.f.login, s.cs.String(), s.paid, "ILS") }, http.StatusConflict},
+		{"no answer", func(e *rbiEnv, _ rbiSale) { e.stub.set(func(st *stubAllPayServer) { st.down = true }) }, http.StatusOK},
+		{"dead keys", func(e *rbiEnv, _ rbiSale) { e.stub.account(e.f.login, "exc-changed") }, http.StatusOK},
+		{"not found", func(*rbiEnv, rbiSale) {}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rs.env(t)
+			s := e.unknownOrder(t)
+			tc.set(e, s)
+			defer e.stub.set(func(st *stubAllPayServer) { st.down = false })
+			code, out := e.decidePay(s, "failed")
+			if code != tc.want {
+				t.Fatalf("failed = %d %v; want %d", code, out, tc.want)
+			}
+			state := e.str(t, `SELECT p.state || ' ' || o.status FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.id = $1`, s.pay)
+			if tc.want == http.StatusOK {
+				if state != "failed cancelled" {
+					t.Errorf("after failed: %s", state)
+				}
+				return
+			}
+			if prom0113Code(out) != "payment_intent.provider_reports_paid" || !strings.HasPrefix(state, "manual_review ") {
+				t.Errorf("refused with %v, now %s", out, state)
+			}
+		})
+	}
+}

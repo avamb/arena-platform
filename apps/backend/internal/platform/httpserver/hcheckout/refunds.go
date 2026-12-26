@@ -200,7 +200,6 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 		))
 		return
 	}
-	ctx := r.Context()
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
 	if err != nil {
@@ -271,6 +270,11 @@ func (h *Handler) HandleCreateRefund(w http.ResponseWriter, r *http.Request) {
 	if !h.refundRouteAllowed(w, r, paymentIntentID) {
 		return
 	}
+	var asked bool
+	if r, asked = h.askUnknownOrder(w, r, paymentIntentID, unknownOrderRefund); !asked {
+		return
+	}
+	ctx := r.Context()
 
 	// ── Transactional protection (feature #361) ───────────────────────────────
 	// Begin a transaction and lock the payment intent row with FOR UPDATE.
@@ -566,6 +570,13 @@ func (h *Handler) HandleApproveRefund(w http.ResponseWriter, r *http.Request) {
 	pre, preOK := h.approvePrecheck(w, r, id)
 	if !preOK {
 		return
+	}
+	if pre.requested {
+		var asked bool
+		if r, asked = h.askUnknownOrder(w, r, *pre.paymentIntentID, unknownOrderRefund); !asked {
+			return
+		}
+		ctx = r.Context()
 	}
 
 	// ── Transactional protection (feature #361) ───────────────────────────────

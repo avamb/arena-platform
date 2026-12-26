@@ -177,6 +177,32 @@ func TestShopSB04_FailedPaymentEndsTheParkedOrder(t *testing.T) {
 	}
 }
 
+// A test card on a live account pays for no order: only "failed" ends it.
+func TestShopSB04_TestCardNeverPaysTheParkedOrder(t *testing.T) {
+	f := newShopFixture(t)
+	ctx := context.Background()
+	_, variant := f.openShop(4500, 3)
+	o := f.parkUnconfirmed(variant, 1)
+	f.exec(`UPDATE payment_intents SET failure_code = 'allpay_test_payment_on_live_config' WHERE id = $1`, *o.PaymentIntentID)
+	before := f.variant(variant)
+	if code, body := f.transition(*o.PaymentIntentID, "succeeded"); code != http.StatusConflict || shopErrCode(body) != "payment_intent.no_money" {
+		t.Fatalf("succeeded without money = %d %v; want 409 payment_intent.no_money", code, body)
+	}
+	got, _ := f.q.GetShopOrder(ctx, o.ID, f.orgA)
+	pi, err := f.q.GetPaymentIntentByID(ctx, *o.PaymentIntentID)
+	if v := f.variant(variant); err != nil || pi.State != "manual_review" || got.Status != shop.StatusManualReview || got.PaidAt != nil ||
+		v.Stock != before.Stock || v.Held != before.Held || f.outboxCount(shop.EventOrderPaid, o.ID) != 0 {
+		t.Fatalf("after the refusal: payment %s, order %s paid_at %v, stock %d held %d (%v)", pi.State, got.Status, got.PaidAt, v.Stock, v.Held, err)
+	}
+	if code, body := f.transition(*o.PaymentIntentID, "failed"); code != http.StatusOK {
+		t.Fatalf("failed = %d %v", code, body)
+	}
+	got, _ = f.q.GetShopOrder(ctx, o.ID, f.orgA)
+	if v := f.variant(variant); got.Status != shop.StatusExpired || v.Stock != 3 || v.Held != 0 {
+		t.Fatalf("after failed: order %s, stock %d held %d; want expired, 3 and 0", got.Status, v.Stock, v.Held)
+	}
+}
+
 // SB-04: payment succeeds for a parked order whose goods are gone by then: it
 // is parked again as a late payment (money taken, goods gone).
 func TestShopSB04_SettledPaymentWithGoodsGoneIsALatePayment(t *testing.T) {

@@ -181,3 +181,39 @@ func TestTicketPaymentReview_LostDisputeFreesTheOtherPayment(t *testing.T) {
 		})
 	}
 }
+
+// The same for a lost dispute in another currency, which counts as the whole
+// payment, and for one entered by hand with the order only.
+func TestTicketPaymentReview_AnyLostDisputeFreesTheOtherPayment(t *testing.T) {
+	f, _ := newDisputedReview(t, "revdpa")
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, decision, channel, currency string
+	}{
+		{"another currency, sold", "succeeded", "api", "USD"},
+		{"another currency, closed", "failed", "api", "USD"},
+		// Nobody says which payment the hand-made row is about, so the other
+		// one is not sold either.
+		{"by hand", "failed", "manual", "EUR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := f.parked(t, ctx, 0)
+			a := f.addReview(t, ctx, b, "succeeded")
+			code, out := f.decide(b.intent, tc.decision)
+			f.mustRefuse(t, tc.decision+" beside a succeeded payment", code, out, "payment_intent.another_payment")
+			mustExec(t, ctx, f.pool, `INSERT INTO payment_disputes (org_id, provider, provider_dispute_id, channel, payment_intent_id, order_id, amount_minor, currency, state, outcome)
+				SELECT p.org_id, 'stripe', $2, $3::text, CASE WHEN $3::text = 'manual' THEN NULL ELSE p.id END, o.id, p.amount, $4, 'closed', 'lost'
+				  FROM payment_intents p JOIN orders o ON o.checkout_session_id = p.checkout_session_id WHERE p.id = $1`,
+				a.intent, "dp_"+uuid.NewString(), tc.channel, tc.currency)
+			if tc.decision == "succeeded" {
+				f.sell(t, ctx, b)
+				f.mustStand(t, ctx, "sold after the loss", b.cs)
+				return
+			}
+			f.mustClose(t, "failed", b)
+			if m := moneyFootprintOf(t, ctx, f.pool, b.cs, b.provider); m.IntentState != "failed" || m.Checkout != "abandoned" || m.Order != "cancelled" {
+				t.Fatalf("after the decision: %+v", m)
+			}
+		})
+	}
+}

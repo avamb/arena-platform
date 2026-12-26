@@ -625,6 +625,14 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if req.State == unknownOrderSell || req.State == unknownOrderClose {
+		var ok bool
+		if r, ok = h.askUnknownOrder(w, r, id, req.State); !ok {
+			return
+		}
+		ctx = r.Context()
+	}
+
 	if current.CheckoutSessionID != nil && (req.State == "succeeded" || req.State == "failed") {
 		updated, changed, decisionErr := h.transitionLinkedPurchase(ctx, id, current.State, req.State)
 		switch {
@@ -706,6 +714,9 @@ func (h *Handler) HandleTransitionPaymentIntent(w http.ResponseWriter, r *http.R
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteJSON(w, http.StatusConflict, httputil.ErrorEnvelope("payment_intent.invalid_transition", "payment state changed, reload before deciding", r))
+			return
+		}
+		if h.writeReviewConflict(w, r, err) {
 			return
 		}
 		h.logger.Error("payment_intent: transition failed",

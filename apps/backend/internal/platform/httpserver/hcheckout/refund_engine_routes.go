@@ -99,6 +99,7 @@ func (h *Handler) refundRouteAllowed(w http.ResponseWriter, r *http.Request, pay
 type approvePrecheckResult struct {
 	paymentIntentID *uuid.UUID
 	route           refunds.Route
+	requested       bool // the refund still waits for this approval
 }
 
 // approvePrecheck loads the refund and its payment on the pool and decides
@@ -125,6 +126,7 @@ func (h *Handler) approvePrecheck(w http.ResponseWriter, r *http.Request, id uui
 		// The transactional path answers refund.invalid_state.
 		return res, true
 	}
+	res.requested = true
 	if h.refundEngine != nil {
 		ticket, scanned, serr := h.refundEngine.ScannedTicketForRefund(ctx, id)
 		if serr != nil {
