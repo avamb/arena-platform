@@ -178,14 +178,14 @@ func TestLoadEventDraft_SingleCategoryWithSchedule(t *testing.T) {
 
 	// Save re-sends the existing date by id and creates the new one under
 	// a key of its own; a retry after a failure re-sends only the new one.
-	io := &fakeSave{failRef: map[string]error{"tg:" + r.ws.OrgID.String() + ":d9:2": errors.New("boom")}}
+	io := &fakeSave{failDay: map[string]error{"16.12.2026": errors.New("boom")}}
 	out := r.w.Save(context.Background(), io, r.ws, d, "d9")
 	if out.Done || out.FailedIdx != 1 || len(io.posts) != 1 || io.posts[0].ExternalRef != "" || io.posts[0].ActionEvent.ArenaSessionID != s.Id.String() {
 		t.Fatalf("first save = %+v posts=%+v", out, io.posts)
 	}
-	io.failRef = nil
+	io.failDay = nil
 	out = r.w.Save(context.Background(), io, r.ws, d, "d9")
-	if !out.Done || len(io.posts) != 2 || io.posts[1].ExternalRef != "tg:"+r.ws.OrgID.String()+":d9:2" || io.posts[1].ActionEvent.ArenaSessionID != "" || io.posts[1].Action.ArenaEventID != f.event.Id.String() {
+	if !out.Done || len(io.posts) != 2 || io.posts[1].ExternalRef != d.Sessions[1].Ref || !strings.HasPrefix(io.posts[1].ExternalRef, "tg:"+r.ws.OrgID.String()+":d9:") || io.posts[1].ActionEvent.ArenaSessionID != "" || io.posts[1].Action.ArenaEventID != f.event.Id.String() {
 		t.Fatalf("retry = %+v posts=%+v", out, io.posts)
 	}
 	if d.Sessions[1].SessionID != "session-2" {

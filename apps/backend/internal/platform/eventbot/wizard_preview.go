@@ -102,6 +102,9 @@ func (w *Wizard) previewBody(loc, orgName string, d *Draft) string {
 			lines = append(lines, "• "+t("bot.wz.preview_date_currency", map[string]any{"When": label, "Currency": d.dateCurrency(i)}))
 		}
 	}
+	if note := w.onSaleNote(loc, d); note != "" {
+		warns = append(warns, note)
+	}
 	text := t("bot.wz.preview_title", nil) + strings.Join(lines, "\n")
 	if len(same) > 0 {
 		text += "\n• " + t("bot.wz.preview_unchanged", map[string]any{"List": strings.Join(same, ", ")})

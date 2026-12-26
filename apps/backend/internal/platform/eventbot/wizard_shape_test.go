@@ -349,17 +349,46 @@ func TestLine_ANumberAloneDoesNotReplaceAStoredDay(t *testing.T) {
 		t.Errorf("category = %+v", c)
 	}
 
-	// The example names a day the step can end on: not before the end of the step ahead of it.
-	r2, _, _ := loadTiers(t, datedLine(5, 10)...)
-	r2.press("e:tickets", stTCatName)
-	r2.text("A", stTCatPrice)
-	r2.text("10", stTCatUntil)
-	r2.text("12.12.2026", stTCatName)
-	r2.text("B", stTCatPrice)
-	r2.text("20", stTCatLast)
-	r2.press("next", stTCatUntil)
-	if note := r2.text("12", stTCatUntil); !strings.Contains(note, "10.12.2026.") || !strings.Contains(note, "«12.12.2026 12»") {
-		t.Errorf("note = %q", note)
+	// The example is a day the step can end on: the question and the last check
+	// before the save both take it. A step that starts when the one ahead of it
+	// ends sells for a day at least; no day left before the date, no example.
+	for ahead, want := range map[string]string{
+		"08.12.2026":    "10.12.2026", // its own stored day still fits
+		"10.12.2026":    "11.12.2026",
+		"12.12.2026":    "13.12.2026",
+		"12.12.2026 30": "12.12.2026", // it may start earlier, by the number
+		"14.12.2026":    "15.12.2026", // the day of the date itself
+		"15.12.2026":    "",
+	} {
+		r, _, d := loadTiers(t, datedLine(5, 10)...)
+		r.press("e:tickets", stTCatName)
+		r.text("A", stTCatPrice)
+		r.text("10", stTCatUntil)
+		r.text(ahead, stTCatName)
+		r.text("B", stTCatPrice)
+		r.text("20", stTCatLast)
+		r.press("next", stTCatUntil)
+		note := r.text("12", stTCatUntil)
+		if !strings.Contains(note, "10.12.2026.") || !strings.Contains(note, "в веб-ивент-центре") {
+			t.Errorf("%s: note = %q", ahead, note)
+		}
+		if want == "" {
+			if strings.Contains(note, "например") {
+				t.Errorf("%s: an example that cannot be saved: %q", ahead, note)
+			}
+			continue
+		}
+		if !strings.Contains(note, "«"+want+" 12»") {
+			t.Errorf("%s: want the example %s: %q", ahead, want, note)
+			continue
+		}
+		r.text(want+" 12", stTCatName)
+		r.text("C", stTCatPrice)
+		r.text("30", stTCatLast)
+		r.press("last", stEditMenu)
+		if why := r.w.refusals("ru", d); len(why) > 0 {
+			t.Errorf("%s: the example %s is refused before the save: %q", ahead, want, why)
+		}
 	}
 
 	// One entered before the day was set elsewhere.

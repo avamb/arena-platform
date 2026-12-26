@@ -166,6 +166,6 @@ func (d *Draft) adoptEvent(ev openapi.EventItem) {
 	}
 	e.UpdatedAt, l.UpdatedAt = now.UpdatedAt, now.UpdatedAt
 	// A date added now follows what the event is today, not when it was opened.
-	d.Publish = string(ev.Status) == "published"
+	d.followStatus(ev)
 	d.refreshChanged()
 }

@@ -215,6 +215,9 @@ func (b *Bot) renderCheckedPreview(ctx context.Context, chatID int64, editMsgID 
 		b.logger.Warn("eventbot: the dates of an edited event could not be read again", slog.String("error", routeOnly(err)))
 		res = editCheckFailed
 	}
+	if ev.Id != uuid.Nil {
+		d.followStatus(ev)
+	}
 	b.keepDraft(ctx, chatID, ws, d)
 	note = joinNotes(note, newsNote(found.news))
 	if !d.publishable() {
@@ -269,7 +272,9 @@ func (b *Bot) saveGate(ctx context.Context, chatID int64, editMsgID *int, tgID i
 	// "Save anyway" answers the version of the event the person was shown.
 	later := res == editChangedElsewhere && !sameEditStamp(ev.UpdatedAt, d.ShownStamp)
 	ask := later || (!force && (res == editChangedElsewhere || d.anyClash()))
-	if ask || found.anything() || !d.publishable() || len(b.wizard.refusals(loc, d)) > 0 {
+	// The preview said nothing of a new date going on sale at once.
+	turned := d.followStatus(ev) && len(d.datesToAdd()) > 0
+	if ask || turned || found.anything() || !d.publishable() || len(b.wizard.refusals(loc, d)) > 0 {
 		d.Step = stPreview
 		b.keepDraft(ctx, tgID, ws, d)
 		b.wizardRender(ctx, chatID, editMsgID, ws, d, newsNote(found.news))

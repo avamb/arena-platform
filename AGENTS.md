@@ -105,7 +105,7 @@ Rules that bite in every session (details in the items named in the index):
   payments have failed or your spending limit needs to be increased". Run the
   CI recipe on this host (gofmt, build, vet, golangci-lint, unit, migrations
   up/down/up + seed on a FRESH database, integration with `-p 1
-  -timeout=25m`, each touched frontend's type-check/test/build, OpenAPI
+  -timeout=40m`, each touched frontend's type-check/test/build, OpenAPI
   drift), commit locally, and push only when the stage is done. Never push
   just to "see CI", and never poll a run.
 - **What CI runs (`.github/workflows/ci.yml`, job `changes`):** a push to
@@ -270,6 +270,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 * A "writes nothing" test must count rows it can att…
 * runWorkerJob (auth_email_integration_test.go) clos…
 * The httpserver package takes 6 to 10 minutes under the race detector: the CI Unit job runs go test with -timeout=20m
+* The httpserver package takes 20 to 30 minutes in the CI Integration job: -timeout=40m; a bot e2e step waits 0.35 s for silence
 * The Docker VM clock can run ahead of Windows: TestWebLink_...SignOutEverywhere then fails on this host, check it in a golang container
 
 ### [Database, schema and transactions](docs/agents/db-schema-transactions.md)
@@ -381,6 +382,7 @@ The event-bundle import (source=arena) and its dry run, read-back, venue and cha
 * An import locks the sessions of its event by id (LockEventSessions), then writes the events row; never the event row first
 * An import and the status route publish by one rule (eventpublish): drafts go on sale with the event, a new date in a published event is scheduled unless publish is false (absent is not false)
 * Every categoryList entry is a category of its own: a repeated name without an id is 422 import.duplicate_category (tierMatch)
+* A key whose event is deleted answers 409 import.session_deleted, in the dry run and in the import (the sessions of a deleted event are not deleted themselves)
 
 ### [Payments, hosted checkout and payment webhooks](docs/agents/payments-checkout-webhooks.md)
 
@@ -624,6 +626,8 @@ The event-center bot process, dialogs, feed, menu, wizard state machine, edit ca
 * An existing date keeps its way of selling and the number and order of a line's categories; ids of a line go by position, the rest is the web's; "for all" changes only dates with the same category names
 * Categories sold at once: a new one gets its places less those taken in the closed ones, growth is shown, nothing free left is refused; a copy leaves closed categories behind
 * An unknown time zone of a venue is not UTC: prices of such a date are refused, a failed venue read stops the save
+* Every date the wizard adds has its own random key (DraftSession.Ref); a save without an answer (Saved.Pending) is settled by a dry run before the draft changes…
+* A new date of an existing event takes `publish` from the event's status read right before the write (wizard_publish.go), and the preview says it goes on sale at once
 * A Telegram file link carries the bot token, and so…
 * DialogStore.Load reports an expired dialog exactly…
 * The bot wizard takes a hall plan as an SVG FILE (e…

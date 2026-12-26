@@ -651,6 +651,8 @@ func TestPosterCheck(t *testing.T) {
 type fakeSave struct {
 	posts   []bil24compat.ImportSessionRequest
 	failRef map[string]error
+	// failDay fails the post of a new date by its day ("16.12.2026").
+	failDay map[string]error
 	// failSession fails the post of an existing date, addressed by its arena
 	// session id (an existing date carries no external ref).
 	failSession map[string]error
@@ -686,6 +688,9 @@ func (f *fakeSave) MediaSignedURL(context.Context, string, string) (string, erro
 
 func (f *fakeSave) ImportEventBundle(_ context.Context, _ string, _ uuid.UUID, req bil24compat.ImportSessionRequest) (ImportResult, error) {
 	if err := f.failRef[req.ExternalRef]; err != nil {
+		return ImportResult{}, err
+	}
+	if err := f.failDay[req.ActionEvent.Day]; err != nil && req.ActionEvent.ArenaSessionID == "" {
 		return ImportResult{}, err
 	}
 	if err := f.failSession[req.ActionEvent.ArenaSessionID]; err != nil && req.ActionEvent.ArenaSessionID != "" {
@@ -730,7 +735,7 @@ func TestWizard_Save_RetriesOnlyTheMissingDates(t *testing.T) {
 	r.press("pub:now", stSummary)
 
 	org := r.ws.OrgID.String()
-	io := &fakeSave{failRef: map[string]error{"tg:" + org + ":d1:2": &APIError{Status: 422, Code: "import.invalid_venue", Message: "venue gone"}}}
+	io := &fakeSave{failDay: map[string]error{"16.12.2026": &APIError{Status: 422, Code: "import.invalid_venue", Message: "venue gone"}}}
 	out := r.w.Save(context.Background(), io, r.ws, r.d, "d1")
 	if out.Done || out.FailedIdx != 1 || !strings.Contains(out.Reason, "venue gone") {
 		t.Fatalf("first save = %+v", out)
@@ -742,13 +747,13 @@ func TestWizard_Save_RetriesOnlyTheMissingDates(t *testing.T) {
 		t.Fatalf("saved = %+v", r.d.Saved)
 	}
 
-	io.failRef = nil
+	io.failDay = nil
 	out = r.w.Save(context.Background(), io, r.ws, r.d, "d1")
 	if !out.Done || len(io.posts) != 2 {
 		t.Fatalf("retry = %+v posts=%d", out, len(io.posts))
 	}
 	second := io.posts[1]
-	if second.Action.ActionID != 4242 || second.ExternalRef != "tg:"+org+":d1:2" || second.ActionEvent.Day != "16.12.2026" {
+	if second.Action.ActionID != 4242 || second.ExternalRef != r.d.Sessions[1].Ref || !strings.HasPrefix(second.ExternalRef, "tg:"+org+":d1:") || second.ActionEvent.Day != "16.12.2026" {
 		t.Fatalf("second post = %+v", second)
 	}
 	if len(out.Warnings) != 1 || r.d.Saved.LastReason != "" {

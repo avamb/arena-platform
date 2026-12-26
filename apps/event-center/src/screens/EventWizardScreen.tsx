@@ -52,7 +52,7 @@ import {
 } from "@/lib/wizard/draft";
 import { makeId } from "@/lib/wizard/ids";
 import { checkErrorKey, checkWarningKey } from "@/lib/wizard/messages";
-import { EVENT_GONE, createSaver, saveBlockers, statusOrGone, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
+import { EVENT_GONE, SESSION_DELETED, createSaver, saveBlockers, statusOrGone, type SaveOutcome, type SaveProgress } from "@/lib/wizard/save";
 import { keepSavedNotes, savedNotes } from "@/lib/wizard/savedNotes";
 import { wizardVenueApi } from "@/lib/wizard/venueApi";
 import {
@@ -251,6 +251,11 @@ function Wizard() {
   // The answers belong to the dates they were asked about: while the draft has
   // another number of dates, they say nothing about the dates on screen.
   const usable = answers !== undefined && answers.length === draft.dates.length ? answers : undefined;
+  // The answer of the first save was lost and the event it made is deleted: its keys are spent, like those of `eventGone`.
+  const keysSpent = writtenId === "" && fresh && usable !== undefined && usable.some((a) => a.errors.some((e) => e.code === SESSION_DELETED));
+  useEffect(() => {
+    if (keysSpent && !busy) setDraft((d) => (d.written.eventId === "" ? reduceDraft(d, rekeyOf(d)) : d));
+  }, [keysSpent, busy]);
   const splits = useMemo(() => (usable === undefined ? [] : usable.map((a) => splitErrors(a.errors))), [usable]);
   const eventSplit = useMemo(() => mergeEventErrors(splits), [splits]);
 
@@ -473,7 +478,7 @@ function Wizard() {
     // The draft stays whole. A refusal is explained field by field with the platform own check.
     let fields: CheckError[] = [];
     const at = outcome.progress;
-    if (outcome.kind === "rejected" && (at === undefined || at.step === "date")) {
+    if (outcome.kind === "rejected" && outcome.code !== "wizard.event_deleted" && (at === undefined || at.step === "date")) {
       try {
         const index = at === undefined ? 0 : Math.max(at.dateIndex, 0);
         const eventId = at === undefined || at.eventId === "" ? undefined : at.eventId;
@@ -749,7 +754,12 @@ function SaveFailure({
       </div>
     );
   }
-  const key = o.code === "wizard.venue_country_unknown" ? "wizard.create.venueCountryUnknown" : checkErrorKey(o.code);
+  const key =
+    o.code === "wizard.venue_country_unknown"
+      ? "wizard.create.venueCountryUnknown"
+      : o.code === "wizard.event_deleted"
+        ? "wizard.err.event_deleted"
+        : checkErrorKey(o.code);
   return (
     <div className="notice notice-bad" role="alert" data-testid="wizard-save-rejected">
       {partial !== null ? (

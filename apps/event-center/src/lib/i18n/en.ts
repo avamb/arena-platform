@@ -4764,6 +4764,8 @@ export const en = {
   "wizard.tickets.partner": "A partner sells the tickets of this session. The platform sells nothing for it, so there are no categories or places to fill in.",
   "wizard.err.invalid_external_sale": "The box office of this session is not accepted. Check the link, the name and the price.",
   "wizard.err.sold_externally": "A partner sells this session, so it cannot have categories. Remove them and save again.",
+  "wizard.err.session_deleted": "This date, or its event, was deleted. Remove the date from the form and add it again.",
+  "wizard.err.event_deleted": "The event that the last save made was deleted. Nothing is saved now. Press the button again to create a new event.",
   "wizard.err.duplicate_category": "Two categories have the same name. Give each category its own name.",
   "wizard.err.sales_mode_locked": "Who sells this session cannot change. It already has orders, holds, seats or categories.",
   "apiError.externalInvalid.title": "We cannot accept the box office data.",
