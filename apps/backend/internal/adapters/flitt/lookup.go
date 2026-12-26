@@ -34,6 +34,15 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 	orderID := strings.TrimSpace(reference)
 	out, _, err := a.post(ctx, "/status/order_id", map[string]any{"merchant_id": merchantID, "order_id": orderID})
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			switch apiErr.Code {
+			case errCodeOrderNotFound:
+				err = fmt.Errorf("%w: %w", payments.ErrPaymentOrderNotFound, err)
+			case errCodeInvalidSignature, errCodeMerchantNotFound:
+				err = fmt.Errorf("%w: %w", payments.ErrCredentialRefused, err)
+			}
+		}
 		return payments.HostedPaymentLookupResult{}, fmt.Errorf("flitt: LookupHostedPayment: %w", err)
 	}
 	r := out.Response

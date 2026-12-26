@@ -40,6 +40,9 @@ func (a *Adapter) LookupHostedPayment(ctx context.Context, reference string) (pa
 		if errors.As(err, &apiErr) && !apiErr.authRefusal() && apiErr.notFound() {
 			return notFound, nil
 		}
+		if apiErr != nil && apiErr.authRefusal() {
+			err = fmt.Errorf("%w: %w", payments.ErrCredentialRefused, err)
+		}
 		return payments.HostedPaymentLookupResult{}, fmt.Errorf("payplus: LookupHostedPayment: %w", err)
 	}
 	txs := transactionsFromData(env.Data)

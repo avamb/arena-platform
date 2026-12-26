@@ -15,11 +15,11 @@ import (
 )
 
 // ReadCheckoutSessionPayment reads the provider session sessionID (embedded or
-// hosted) of the organization's channel config together with the state of the
+// hosted) with the config it was opened with, together with the state of the
 // payment behind it. ErrEmbeddedCheckoutUnavailable: the channel's provider is
 // not provider or its module cannot read a session.
 func (s *StripePaymentStarter) ReadCheckoutSessionPayment(ctx context.Context, orgID, channelID uuid.UUID, provider, sessionID string) (payments.CheckoutSessionPayment, error) {
-	emb, cfg, _, err := s.embeddedModule(ctx, orgID, channelID, false)
+	emb, cfg, _, err := s.embeddedModule(ctx, orgID, channelID, sessionID)
 	if err != nil {
 		return payments.CheckoutSessionPayment{}, err
 	}

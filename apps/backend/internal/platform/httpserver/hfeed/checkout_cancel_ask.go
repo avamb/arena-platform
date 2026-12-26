@@ -125,46 +125,23 @@ func (s *StripePaymentStarter) LookupPaymentAttempt(ctx context.Context, pi gen.
 	if !ok {
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s payments cannot be read back", pi.Provider)
 	}
-	var configID *uuid.UUID
-	if err := s.orgQueries.DB().QueryRow(ctx, `SELECT provider_config_id FROM payment_intents WHERE id = $1`, pi.ID).Scan(&configID); err != nil {
-		return HostedPaymentLookup{}, fmt.Errorf("hfeed: read the configuration of attempt %s: %w", pi.ID, err)
-	}
-	if configID != nil {
-		cfg, err := s.recordedConfig(ctx, pi, entry, *configID)
-		if err != nil {
-			return HostedPaymentLookup{}, err
-		}
-		lk, err := s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
-		if err == nil && lk.Result.NotFound && cfg.UpdatedAt.After(pi.CreatedAt) {
-			// The keys may be those of another merchant now, who does not know
-			// the payment. updated_at moves with any edit of the configuration:
-			// asking once too often is the safe side.
-			return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration %s was changed after attempt %s and does not know its payment", cfg.ID, pi.ID)
-		}
-		return lk, err
-	}
-	cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, s.orgQueries, pi.OrgID, entry.Descriptor.Name)
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
 	if cfgErr != nil {
-		return HostedPaymentLookup{}, fmt.Errorf("hfeed: %s config of org %s: %s", pi.Provider, pi.OrgID, cfgErr.Message)
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration of attempt %s: %w", pi.ID, cfgErr)
 	}
-	lk, err := s.lookupWithConfig(ctx, entry, cfg, *pi.ProviderPaymentID)
-	if err == nil && lk.Result.NotFound {
+	lk, err := s.lookupWithConfig(ctx, entry, cfg.PaymentProviderConfigRow, *pi.ProviderPaymentID)
+	switch {
+	case err != nil || !lk.Result.NotFound:
+		return lk, err
+	case !cfg.Recorded:
 		return HostedPaymentLookup{}, fmt.Errorf("hfeed: nobody recorded whose attempt %s is, and configuration %s does not know its payment", pi.ID, cfg.ID)
+	case cfg.UpdatedAt.After(pi.CreatedAt):
+		// The keys may be those of another merchant now, who does not know the
+		// payment. updated_at moves with any edit of the configuration: asking
+		// once too often is the safe side.
+		return HostedPaymentLookup{}, fmt.Errorf("hfeed: configuration %s was changed after attempt %s and does not know its payment", cfg.ID, pi.ID)
 	}
-	return lk, err
-}
-
-// recordedConfig loads the configuration attempt pi was started with, switched
-// off or deleted included.
-func (s *StripePaymentStarter) recordedConfig(ctx context.Context, pi gen.PaymentIntentRow, entry payments.Entry, id uuid.UUID) (gen.PaymentProviderConfigRow, error) {
-	cfg, err := s.orgQueries.GetPaymentProviderConfigByIDUnscoped(ctx, id)
-	if err != nil {
-		return cfg, fmt.Errorf("hfeed: load the configuration of attempt %s: %w", pi.ID, err)
-	}
-	if cfg.OrgID != pi.OrgID || cfg.Provider != entry.Descriptor.Name {
-		return cfg, fmt.Errorf("hfeed: configuration %s is not one of attempt %s", cfg.ID, pi.ID)
-	}
-	return cfg, nil
+	return lk, nil
 }
 
 // attemptAnswer is what the provider said about one attempt.

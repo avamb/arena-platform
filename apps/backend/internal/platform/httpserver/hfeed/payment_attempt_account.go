@@ -50,25 +50,22 @@ func (p *PaymentRecoverer) AttemptAccount(ctx context.Context, paymentIntentID u
 		return nil, fmt.Errorf("hfeed: attempt %s of %s cannot be asked about", pi.ID, pi.Provider)
 	}
 	a := &AttemptAccount{starter: starter, apply: p.Apply, entry: entry, ref: *pi.ProviderPaymentID}
-	var configID *uuid.UUID
-	var mode *string
-	if err := q.DB().QueryRow(ctx, `SELECT provider_config_id, provider_mode FROM payment_intents WHERE id = $1`, pi.ID).Scan(&configID, &mode); err != nil {
-		return nil, fmt.Errorf("hfeed: read the configuration of attempt %s: %w", pi.ID, err)
-	}
-	if current || configID == nil {
-		cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, q, pi.OrgID, entry.Descriptor.Name)
-		switch {
-		case cfgErr == nil && (mode == nil || *mode == cfg.Mode):
+	if current {
+		var mode *string
+		if err := q.DB().QueryRow(ctx, `SELECT provider_mode FROM payment_intents WHERE id = $1`, pi.ID).Scan(&mode); err != nil {
+			return nil, fmt.Errorf("hfeed: read the mode of attempt %s: %w", pi.ID, err)
+		}
+		if cfg, cfgErr := hcheckout.ResolveProviderConfig(ctx, q, pi.OrgID, entry.Descriptor.Name); cfgErr == nil && (mode == nil || *mode == cfg.Mode) {
 			a.cfg = cfg
 			return a, nil
-		case configID == nil && cfgErr != nil:
-			return nil, fmt.Errorf("hfeed: %s config of org %s: %s", pi.Provider, pi.OrgID, cfgErr.Message)
-		case configID == nil:
-			return nil, fmt.Errorf("hfeed: org %s has no %s config of the mode of attempt %s", pi.OrgID, pi.Provider, pi.ID)
 		}
 	}
-	a.cfg, err = starter.recordedConfig(ctx, pi, entry, *configID)
-	return a, err
+	cfg, cfgErr := hcheckout.ResolvePaymentConfig(ctx, q, pi.ID)
+	if cfgErr != nil {
+		return nil, fmt.Errorf("hfeed: configuration of attempt %s: %w", pi.ID, cfgErr)
+	}
+	a.cfg = cfg.PaymentProviderConfigRow
+	return a, nil
 }
 
 // CancelPayment closes the link of the attempt.
