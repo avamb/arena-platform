@@ -20923,6 +20923,9 @@ type ScannerAppCopyTicket struct {
 	// OrderNumber The number of the order; null for an invitation without an order.
 	OrderNumber *string `json:"order_number"`
 
+	// RefundedAt UTC time of the completed refund, omitted if unknown or not refunded.
+	RefundedAt *time.Time `json:"refunded_at,omitempty"`
+
 	// Seat Sector, row and seat joined by a comma; null for a ticket without a seat.
 	Seat *string `json:"seat"`
 
@@ -21212,9 +21215,12 @@ type ScannerAppScanResult struct {
 
 	// Reason Null when admitted. Otherwise one of `not_found`, `already_used`,
 	// `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
-	// `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+	// `not_admission_ticket`, `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
 	// `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
 	Reason *string `json:"reason"`
+
+	// RefundedAt UTC time of the completed refund, omitted if unknown or not refunded.
+	RefundedAt *time.Time `json:"refunded_at,omitempty"`
 
 	// Replayed True when the server already stored this `scan_id` and returned the original verdict.
 	Replayed bool `json:"replayed"`
@@ -21451,6 +21457,12 @@ type ScannerDevice struct {
 type ScannerDeviceList struct {
 	// Devices The devices.
 	Devices []ScannerDevice `json:"devices"`
+}
+
+// ScannerEventPrivacy Event-wide scanner privacy. Disabled until explicitly enabled by the organizer.
+type ScannerEventPrivacy struct {
+	// Enabled Hide visitor names and private notes on all scanner devices and hide visitor names in VIP arrival alerts.
+	Enabled bool `json:"enabled"`
 }
 
 // ScannerPairingLink A pairing code of the scanner app with its link and QR picture. Shown only once.
@@ -23541,7 +23553,7 @@ type SessionItem struct {
 	CurrencySource SessionItemCurrencySource `json:"currency_source"`
 
 	// DoorsOpenAt When the venue opens its doors (RFC 3339, UTC), or null when the
-	// organizer did not say. Display only; never after start_at.
+	// organizer did not specify a time. Admission defaults to one hour before start_at.
 	DoorsOpenAt *time.Time `json:"doors_open_at"`
 
 	// EndAt Session end time (RFC 3339, UTC). Must be strictly after
@@ -23595,6 +23607,9 @@ type SessionItem struct {
 	// session (migration 0221). Present on the session list and the
 	// single read; absent on the create and update answers.
 	SalesState *string `json:"sales_state,omitempty"`
+
+	// ScanExitEnabled Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+	ScanExitEnabled *bool `json:"scan_exit_enabled,omitempty"`
 
 	// SeatingPlanVersionId The bound seating plan version. Null for pure
 	// general-admission sessions; always set for assigned_seats /
@@ -29135,6 +29150,9 @@ type UpdateSessionRequest struct {
 	// `session.invalid_sales_mode`.
 	SalesMode *string `json:"sales_mode,omitempty"`
 
+	// ScanExitEnabled Enable online exit scans and re-entry for this session. Disabled by default. Omit on update to keep the current setting.
+	ScanExitEnabled *bool `json:"scan_exit_enabled,omitempty"`
+
 	// StartAt New session start time (RFC 3339, UTC). Empty leaves unchanged.
 	StartAt *time.Time `json:"start_at"`
 
@@ -33519,6 +33537,9 @@ type CreateSalesLinkJSONRequestBody = SalesLinkCreateRequest
 
 // UpdateSalesLinkJSONRequestBody defines body for UpdateSalesLink for application/json ContentType.
 type UpdateSalesLinkJSONRequestBody = SalesLinkUpdateRequest
+
+// SetScannerEventPrivacyJSONRequestBody defines body for SetScannerEventPrivacy for application/json ContentType.
+type SetScannerEventPrivacyJSONRequestBody = ScannerEventPrivacy
 
 // CreateScannerPassJSONRequestBody defines body for CreateScannerPass for application/json ContentType.
 type CreateScannerPassJSONRequestBody = ScannerPassCreateRequest

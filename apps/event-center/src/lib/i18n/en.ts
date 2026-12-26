@@ -6,6 +6,14 @@
  * keep the same placeholders (catalog.test.ts).
  */
 export const en = {
+  "scannerPrivacy.title": "Visitor privacy",
+  "scannerPrivacy.on": "Names and notes are hidden for all sessions.",
+  "scannerPrivacy.off": "Pass permissions control access to names.",
+  "scannerPrivacy.hide": "Hide visitor data",
+  "scannerPrivacy.show": "Use pass permissions",
+  "scannerPrivacy.confirm": "Allow names and notes on scanners for all sessions of this event?",
+  "scannerPrivacy.error": "Could not verify the setting. Try again.",
+  "scannerPrivacy.retry": "Retry",
   "app.name": "Arena event center",
   "nav.skip": "Go to the content",
   "nav.events": "Events",

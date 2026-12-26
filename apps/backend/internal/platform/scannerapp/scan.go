@@ -107,6 +107,9 @@ func ValidateScan(in ScanInput, deviceKind string) error {
 		return bad("kind")
 	}
 	if o := in.Offline; o != nil {
+		if in.Kind == ScanExit {
+			return bad("offline exit is not supported")
+		}
 		switch o.Verdict {
 		case OfflineAdmitted, OfflineRefused, OfflineNeedsDecision:
 		default:
@@ -131,6 +134,7 @@ type ScanResult struct {
 	TimeSuspect bool
 	Ticket      *TicketCard
 	// FirstEntry is set for already_used.
+	RefundedAt *time.Time
 	FirstEntry *FirstEntry
 	// AllowedGates is set for wrong_gate (never nil then).
 	AllowedGates []string
@@ -233,6 +237,15 @@ func loadDeviceCtx(ctx context.Context, db gen.DBTX, d Device) (deviceCtx, error
 	return dc, nil
 }
 
+// Give the organizer a way to identify an unnamed device without exposing
+// pairing codes, access tokens or the full identifier.
+func (dc deviceCtx) notificationController() string {
+	if name := strings.TrimSpace(dc.controller); name != "" {
+		return name
+	}
+	return "Device " + dc.d.ID.String()[:8]
+}
+
 // RecordScans writes the records of one batch of device d, in request order,
 // each in its own transaction of db, and answers one result per record.
 // now is the server clock (received_at of each record). The records must
@@ -303,7 +316,7 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 	if err != nil {
 		return res, fmt.Errorf("scannerapp: read ticket card: %w", err)
 	}
-	res.Ticket = buildCard(card, dc.showNames)
+
 	// Replays and wrong-gate responses may refer to a ticket outside the
 	// device's current scope. Never expose the private message there.
 	scope, scopeErr := loadCopyScope(ctx, db, dc.d, card.SessionID, now)
@@ -317,6 +330,7 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 			return res, fmt.Errorf("scannerapp: check message scope: %w", err)
 		}
 	}
+	res.Ticket = buildCard(card, dc.showNames && allowed && scope.namesIncluded(now))
 	if !allowed {
 		res.Ticket.Message = nil
 	}
@@ -328,6 +342,10 @@ func finishResult(ctx context.Context, db gen.DBTX, dc deviceCtx, res ScanResult
 	c.SessionID = card.SessionID
 	res.Counters = &c
 	switch res.Reason {
+	case ScanReasonRefunded:
+		if allowed {
+			res.RefundedAt = utcPtr(card.RefundedAt)
+		}
 	case ScanReasonAlreadyUsed:
 		fe, err := currentFirstEntry(ctx, q, ticketID, dc.d.OrgID)
 		if err != nil {

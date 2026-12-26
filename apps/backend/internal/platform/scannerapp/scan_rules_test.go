@@ -243,7 +243,7 @@ func TestGateReason(t *testing.T) {
 		{name: "pass, category not listed", g: GateFacts{IsPass: true}, want: ScanReasonWrongGate},
 		{name: "wrong gate goes before the window", g: GateFacts{IsPass: true, PassValidFrom: p(time.Hour)}, want: ScanReasonWrongGate},
 		{name: "pass before its window", g: GateFacts{IsPass: true, PassAllTiers: true, PassValidFrom: p(time.Hour), DoorsOpenAt: p(2 * time.Hour)},
-			want: ScanReasonDoorsNotOpen, wantOpen: p(time.Hour)},
+			want: ScanReasonDoorsNotOpen, wantOpen: p(2 * time.Hour)},
 		{name: "pass window open, before doors", g: GateFacts{IsPass: true, PassAllTiers: true, PassValidFrom: p(-time.Hour), DoorsOpenAt: p(time.Hour)},
 			want: ScanReasonDoorsNotOpen, wantOpen: p(time.Hour)},
 		{name: "pass window and doors open", g: GateFacts{IsPass: true, PassAllTiers: true, PassValidFrom: p(-time.Hour), DoorsOpenAt: p(-time.Minute)}},

@@ -432,7 +432,11 @@ func TestBotE2E_ScannerPassesAndControlApp(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id FROM scanner_devices WHERE pass_id = $1 AND revoked_at IS NULL`, passID).Scan(&devID); err != nil {
 		t.Fatalf("no live phone on the pass: %v", err)
 	}
-	manager.press("sp:rv:"+devID.String(), "Телефон убран")
+	manager.press("sp:rv:"+devID.String(), "Убрать телефон?")
+	if n := count(`SELECT count(*) FROM scanner_devices WHERE id = $1 AND revoked_at IS NULL`, devID); n != 1 {
+		t.Fatal("phone was removed before confirmation")
+	}
+	manager.press("sp:rvyes:"+devID.String(), "Телефон убран")
 	if n := count(`SELECT count(*) FROM scanner_devices WHERE id = $1 AND revoked_at IS NOT NULL`, devID); n != 1 {
 		t.Fatalf("the phone was not removed")
 	}
@@ -447,8 +451,12 @@ func TestBotE2E_ScannerPassesAndControlApp(t *testing.T) {
 		t.Fatalf("valid_until moved from %s to %s, want +2h", before, after)
 	}
 
-	// ── turn off with one press, turn on with a new link; the old link dies ──
-	off := manager.press("sp:off:"+pid, "Пропуск выключен")
+	// ── turn off after confirmation, turn on with a new link; the old link dies ──
+	manager.press("sp:off:"+pid, "Выключить пропуск?")
+	if n := count(`SELECT count(*) FROM scanner_passes WHERE id = $1 AND revoked_at IS NULL`, passID); n != 1 {
+		t.Fatal("pass was disabled before confirmation")
+	}
+	off := manager.press("sp:offyes:"+pid, "Пропуск выключен")
 	if !strings.Contains(off, "24 часа") || !strings.Contains(off, "Новая ссылка") {
 		t.Errorf("the turn-off text must say the phones still upload for 24 hours and how to turn it on:\n%s", off)
 	}
@@ -499,7 +507,11 @@ func TestBotE2E_ScannerPassesAndControlApp(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id FROM scanner_devices WHERE org_id = $1 AND pass_id IS NULL AND revoked_at IS NULL`, f.orgID).Scan(&ownDev); err != nil {
 		t.Fatalf("no organizer phone: %v", err)
 	}
-	manager.press("sp:rv:"+ownDev.String(), "Телефон убран")
+	manager.press("sp:rv:"+ownDev.String(), "Убрать телефон?")
+	if n := count(`SELECT count(*) FROM scanner_devices WHERE id = $1 AND revoked_at IS NULL`, ownDev); n != 1 {
+		t.Fatal("phone was removed before confirmation")
+	}
+	manager.press("sp:rvyes:"+ownDev.String(), "Телефон убран")
 	if n := count(`SELECT count(*) FROM scanner_devices WHERE id = $1 AND revoked_at IS NOT NULL`, ownDev); n != 1 {
 		t.Fatal("the organizer's phone was not removed")
 	}

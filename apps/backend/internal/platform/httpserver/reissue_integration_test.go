@@ -435,6 +435,9 @@ func TestReissue_Integration(t *testing.T) {
 	var reissueID string
 	var pairs []any
 	t.Run("reissue_whole_order", func(t *testing.T) {
+		if _, err := f.pool.Exec(ctx, `UPDATE tickets SET scanner_message = 'Gate B' WHERE order_id = $1`, order); err != nil {
+			t.Fatal(err)
+		}
 		before := f.reissueSnap(order)
 		code, b := f.reissueDo(http.MethodPost, reissuePath(f.orgA, order, "reissue-tickets"), f.managerTok, "key-"+suffix, body(newEmail))
 		if code != 200 || b["state"] != ticketreissue.StatePending || b["replayed"] != false {
@@ -467,6 +470,9 @@ func TestReissue_Integration(t *testing.T) {
 		for _, p := range pairs {
 			m := p.(map[string]any)
 			newID := uuid.MustParse(m["new_ticket_id"].(string))
+			if n := f.count(`SELECT count(*) FROM tickets WHERE id = $1 AND scanner_message = 'Gate B'`, newID); n != 1 {
+				t.Fatal("replacement did not retain the entry message")
+			}
 			oldID := uuid.MustParse(m["old_ticket_id"].(string))
 			if n := f.count(`SELECT count(*) FROM tickets n JOIN tickets o ON o.id = $2
 				WHERE n.id = $1 AND n.status = 'active' AND n.seat_key IS NOT DISTINCT FROM o.seat_key

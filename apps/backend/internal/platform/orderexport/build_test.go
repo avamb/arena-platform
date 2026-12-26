@@ -269,8 +269,8 @@ func TestBuild_BarcodeCredentialWinsOverDerivedEAN13(t *testing.T) {
 	}
 
 	r.BarcodeStr = sp("")
-	if got := Build([]Row{r})[0].Tickets[0].Barcode; got != want {
-		t.Errorf("Barcode = %q, want the derived fallback for an empty credential", got)
+	if got := Build([]Row{r})[0].Tickets[0].Barcode; got != "" {
+		t.Errorf("Barcode = %q, want blank when the assigned value is unavailable", got)
 	}
 }
 

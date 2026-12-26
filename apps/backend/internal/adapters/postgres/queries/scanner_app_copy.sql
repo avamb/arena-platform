@@ -12,7 +12,7 @@
 -- ── scope of a pass on a date ───────────────────────────────────────────────
 
 -- name: GetScannerCopyPass :one
-SELECT p.kind, p.valid_until, p.show_guest_names, ps.all_tiers,
+SELECT p.kind, p.valid_from, p.valid_until, p.show_guest_names, ps.all_tiers,
        COALESCE((SELECT array_agg(pt.tier_id ORDER BY pt.tier_id) FROM scanner_pass_tiers pt
                  WHERE pt.pass_id = p.id AND pt.session_id = ps.session_id), '{}')::uuid[], ps.sector_plan_version_id, s.seating_plan_version_id, ps.sector_keys
 FROM   scanner_passes p
@@ -83,17 +83,18 @@ LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_
 LEFT JOIN scanner_pass_sessions ps ON ps.pass_id=$4 AND ps.session_id=t.session_id
 LEFT JOIN sessions sector_session ON sector_session.id=t.session_id AND sector_session.seating_plan_version_id=ps.sector_plan_version_id
 LEFT JOIN scanner_pass_sector_seats sx ON sx.pass_id=ps.pass_id AND sx.session_id=t.session_id AND sx.seat_key=t.seat_key
-WHERE  t.session_id = $1
+WHERE  t.session_id = $1 AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
   AND  ($4::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
        ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
         (prov.kind='seat' AND ss.kind='seat' AND sector_session.id IS NOT NULL AND sx.seat_key IS NOT NULL))))));
 
 -- name: ListScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
-       t.status, (t.refund_id IS NOT NULL), t.used_at,
+SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, CASE WHEN NOT ev.scanner_privacy THEN o.system_id END, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN NOT ev.scanner_privacy AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+       t.status, (t.refund_id IS NOT NULL), (SELECT COALESCE(r.settled_at, t.refund_date) FROM refunds r WHERE r.id=t.refund_id AND r.org_id=ev.org_id AND r.state='succeeded'), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
-       CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
+       CASE WHEN NOT ev.scanner_privacy AND $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
 LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
 LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
@@ -107,7 +108,7 @@ LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
 LEFT   JOIN orders o                 ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
-WHERE  t.session_id = $1
+WHERE  t.session_id = $1 AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
   AND  ($7::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
        ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
@@ -117,10 +118,11 @@ ORDER  BY t.id
 LIMIT  $6;
 
 -- name: GetScannerCopyTickets :many
-SELECT t.id, t.system_ticket_id, o.system_id, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
-       t.status, (t.refund_id IS NOT NULL), t.used_at,
+SELECT t.id, t.system_ticket_id, (NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))) AS use_number, CASE WHEN NOT ev.scanner_privacy THEN o.system_id END, t.tier_id, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN NOT ev.scanner_privacy AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id THEN COALESCE(t.scanner_message, o.scanner_message) END,
+       t.status, (t.refund_id IS NOT NULL), (SELECT COALESCE(r.settled_at, t.refund_date) FROM refunds r WHERE r.id=t.refund_id AND r.org_id=ev.org_id AND r.state='succeeded'), t.used_at,
        st.inside, st.first_entry_at, fs.gate, fs.controller_name,
-       CASE WHEN $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
+       CASE WHEN NOT ev.scanner_privacy AND $4::boolean THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END
 FROM   tickets t
 LEFT JOIN scanner_ticket_seat_provenance prov ON prov.ticket_id=t.id AND prov.session_id=t.session_id AND prov.seat_key=t.seat_key
 LEFT JOIN session_seats ss ON ss.session_id=t.session_id AND ss.seat_key=t.seat_key
@@ -134,7 +136,7 @@ LEFT   JOIN complimentary_issuances ci ON ci.id = t.complimentary_issuance_id
 LEFT   JOIN orders o                 ON o.id = t.order_id AND o.org_id = ev.org_id
 LEFT   JOIN scanner_ticket_states st ON st.ticket_id = t.id
 LEFT   JOIN scanner_scans fs         ON fs.id = st.first_entry_scan
-WHERE  t.session_id = $1
+WHERE  t.session_id = $1 AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
   AND  ($2::boolean OR t.tier_id IS NULL OR t.tier_id = ANY($3::uuid[]))
   AND  ($6::uuid IS NULL OR (ps.sector_plan_version_id IS NOT NULL AND (t.seat_key IS NULL OR (prov.ticket_id IS NOT NULL AND
        ((prov.kind='ga_unit' AND (ss.kind IS NULL OR ss.kind='ga_unit')) OR
@@ -171,7 +173,7 @@ ORDER  BY se.ticket_id, se.scanned_at, se.id;
 -- name: ListScannerCopyCategories :many
 SELECT tt.id, tt.name
 FROM   ticket_tiers tt
-WHERE  tt.session_id = $1
+WHERE  tt.session_id = $1 AND tt.admits
   AND  ($2::boolean OR tt.id = ANY($3::uuid[]))
 ORDER  BY tt.name, tt.id;
 

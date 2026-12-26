@@ -472,7 +472,7 @@ var flatRouteFamilies = []flatFamily{
 	// POST /v1/barcodes/authorities and /v1/barcode-batches* are listed with
 	// the platform-only routes above.
 	{"GET", "/v1/barcodes/authorities", flatNoOrgData, "barcode.read; the platform-wide authority list (type and label), no organization data"},
-	{"POST", "/v1/scanner/scan-events", flatPublic, "agent_feed_tokens bearer in Authorization; every stored scan_events row carries the token's organization"},
+	{"POST", "/v1/scanner/scan-events", flatPublic, "retired callback always returns 410 without reading the request"},
 	{"GET", "/v1/scanner-app/me", flatOwnAccount, "scanner device token only (deviceAuthMiddleware, no JWT, no API key); answers the device's own row, its organization from scanner_devices.org_id and a pass's dates re-joined to that organization (TestScannerAppMA10_)"},
 	{"DELETE", "/v1/scanner-app/device", flatOwnAccount, "scanner device token only (deviceAuthMiddleware); revokes the device of the token, its organization from the device row (TestScannerAppMA11_)"},
 	{"GET", "/v1/scanner-app/sessions", flatOwnAccount, "scanner device token only; the organization comes from scanner_devices.org_id and a pass's dates are re-joined to it, other organizations' dates never listed (TestScannerAppMA13_Isolation)"},

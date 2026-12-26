@@ -84,6 +84,7 @@ const (
 	ScanReasonNotFound           = "not_found"
 	ScanReasonAlreadyUsed        = "already_used"
 	ScanReasonRefunded           = "refunded"
+	ScanReasonNonAdmitting       = "not_admission_ticket"
 	ScanReasonCancelled          = "cancelled"
 	ScanReasonWrongGate          = "wrong_gate"
 	ScanReasonDoorsNotOpen       = "doors_not_open"
@@ -226,8 +227,9 @@ func legacySystemIDs(cands []string) []int64 {
 
 // TicketFacts are the facts of a found ticket the rules read.
 type TicketFacts struct {
-	Status   string // tickets.status
-	Refunded bool   // tickets.refund_id is set
+	NonAdmitting bool
+	Status       string // tickets.status
+	Refunded     bool   // tickets.refund_id is set
 	// CodeRevoked: the code that was read was taken back (a replaced or
 	// cancelled ticket's barcode or credential).
 	CodeRevoked bool
@@ -273,7 +275,7 @@ func GateReason(g GateFacts, at time.Time) (reason string, opensAt *time.Time) {
 	if g.IsPass && !g.PassAllTiers && !g.TierInPass {
 		return ScanReasonWrongGate, nil
 	}
-	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) {
+	if g.IsPass && g.PassValidFrom != nil && at.Before(*g.PassValidFrom) && (g.DoorsOpenAt == nil || g.PassValidFrom.After(*g.DoorsOpenAt)) {
 		v := *g.PassValidFrom
 		return ScanReasonDoorsNotOpen, &v
 	}

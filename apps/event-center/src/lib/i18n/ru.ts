@@ -6,6 +6,14 @@ import type { MessageKey } from "@/lib/i18n/en";
  * «ивент-центр»), «сессия» для сеанса.
  */
 export const ru: Record<MessageKey, string> = {
+  "scannerPrivacy.title": "Конфиденциальность посетителей",
+  "scannerPrivacy.on": "Имена и заметки скрыты во всех сеансах.",
+  "scannerPrivacy.off": "Имена доступны по правам пропуска.",
+  "scannerPrivacy.hide": "Скрыть данные",
+  "scannerPrivacy.show": "Разрешить по правам пропуска",
+  "scannerPrivacy.confirm": "Разрешить показ имён и заметок в сканере для всех сеансов этого мероприятия?",
+  "scannerPrivacy.error": "Не удалось проверить настройку. Повторите попытку.",
+  "scannerPrivacy.retry": "Повторить",
   "app.name": "Ивент-центр Arena",
   "nav.skip": "Перейти к содержимому",
   "nav.events": "Мероприятия",

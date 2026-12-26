@@ -10,6 +10,7 @@ import { SECTION_TITLE } from "@/lib/screenHelp";
 import { statusActions } from "@/lib/eventStatus";
 import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { ScannerPrivacy } from "@/components/ScannerPrivacy";
 import { ApiError } from "@/lib/api/http";
 import { downloadCsv, downloadEventGuestListXlsx, downloadSampleTicket, fetchEventSummary, listSessions } from "@/lib/api/endpoints";
 import type { EventSummary } from "@/lib/api/types";
@@ -470,6 +471,7 @@ export function EventScreen() {
 
       <WizardSavedNotes key={`${orgId}:${eventId}`} orgId={orgId} eventId={eventId} />
 
+      {access.can("scanner_pass.manage") && <ScannerPrivacy key={eventId} orgId={orgId} eventId={eventId} />}
       {!canSales && (
         <p className="notice" data-testid="no-sales-note">
           {t(canSessions ? "event.noSales" : "event.noSessions", { org: orgName })}

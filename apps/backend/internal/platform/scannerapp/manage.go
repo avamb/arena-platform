@@ -71,7 +71,28 @@ func ListDevices(ctx context.Context, db gen.DBTX, orgID uuid.UUID, onlyUser *uu
 // organization, or not the person's, is ErrDeviceNotFound; an already
 // revoked one is (false, nil). justRevoked is true when this call revoked
 // it (the caller writes the audit event).
-func RevokeDeviceOf(ctx context.Context, db gen.DBTX, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
+func RevokeDeviceOf(ctx context.Context, db TxDB, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
+	err = inTx(ctx, db, func(tx pgx.Tx) error {
+		q := gen.New(tx)
+		var passID uuid.UUID
+		if onlyUser == nil {
+			id, lockErr := q.LockScannerDevicePass(ctx, deviceID, orgID)
+			if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
+				return fmt.Errorf("scannerapp: lock device pass: %w", lockErr)
+			}
+			passID = id
+		}
+		var e error
+		justRevoked, e = revokeDeviceRow(ctx, tx, orgID, deviceID, onlyUser, by, now)
+		if e != nil || !justRevoked || passID == uuid.Nil {
+			return e
+		}
+		return q.DeleteScannerPassCodes(ctx, passID)
+	})
+	return justRevoked && err == nil, err
+}
+
+func revokeDeviceRow(ctx context.Context, db gen.DBTX, orgID, deviceID uuid.UUID, onlyUser, by *uuid.UUID, now time.Time) (justRevoked bool, err error) {
 	q := gen.New(db)
 	n, err := q.RevokeScannerDeviceOfOrg(ctx, deviceID, orgID, now, onlyUser, by, ReasonRevokedByUser)
 	if err != nil {
@@ -415,7 +436,7 @@ func revokeDevicesIfReopened(ctx context.Context, q *gen.Queries, passID uuid.UU
 
 // DefaultPassWindow is the window of a new standard pass when the request
 // names none: from the earliest doors_open_at (else start_at) of the dates
-// minus PassWindowBefore until the latest start_at plus PassWindowAfter.
+// minus PassWindowBefore until the later of start + 6h and end + 2h.
 // Every date must be a live date of orgID, else ErrForeignSession; no dates
 // is ErrInvalidPass.
 func DefaultPassWindow(ctx context.Context, db gen.DBTX, orgID uuid.UUID, sessionIDs []uuid.UUID) (from, until time.Time, err error) {
@@ -433,5 +454,9 @@ func DefaultPassWindow(ctx context.Context, db gen.DBTX, orgID uuid.UUID, sessio
 	if w.Count != int64(len(distinct)) || w.EarliestIn == nil || w.LatestStart == nil {
 		return time.Time{}, time.Time{}, ErrForeignSession
 	}
-	return w.EarliestIn.Add(-PassWindowBefore), w.LatestStart.Add(PassWindowAfter), nil
+	end := w.LatestStart.Add(PassWindowAfter)
+	if w.LatestEnd != nil && w.LatestEnd.Add(2*time.Hour).After(end) {
+		end = w.LatestEnd.Add(2 * time.Hour)
+	}
+	return w.EarliestIn.Add(-PassWindowBefore), end, nil
 }

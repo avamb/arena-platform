@@ -228,7 +228,7 @@ WHERE  pass_id = ANY($1::uuid[]) AND org_id = $2 AND revoked_at IS NULL
 ORDER  BY pass_id, created_at, id;
 
 -- name: ScannerSessionsWindow :one
-SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at)
+SELECT count(DISTINCT s.id), min(COALESCE(s.doors_open_at, s.start_at)), max(s.start_at), max(s.end_at)
 FROM   sessions s
 JOIN   events e ON e.id = s.event_id
 WHERE  e.org_id = $1
@@ -312,6 +312,12 @@ LEFT   JOIN scanner_passes sp ON sp.id = d.pass_id AND sp.org_id = d.org_id
 WHERE  d.org_id = $1 AND d.revoked_at IS NULL
   AND  ($2::uuid IS NULL OR d.user_id = $2::uuid)
 ORDER  BY d.created_at DESC, d.id;
+
+-- name: LockScannerDevicePass :one
+SELECT p.id FROM scanner_passes p
+JOIN scanner_devices d ON d.pass_id = p.id AND d.org_id = p.org_id
+WHERE d.id = $1 AND d.org_id = $2 AND d.revoked_at IS NULL
+FOR UPDATE OF p;
 
 -- name: RevokeScannerDeviceOfOrg :execrows
 UPDATE scanner_devices

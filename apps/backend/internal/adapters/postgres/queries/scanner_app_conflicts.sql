@@ -3,7 +3,7 @@
 -- name: ListScannerConflicts :many
 SELECT x.id, t.id, t.system_ticket_id,
        x.effective_at, x.gate, x.controller_name, x.device_id, d.label, x.offline, x.time_suspect,
-       COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
+       CASE WHEN EXISTS (SELECT 1 FROM sessions ps JOIN events pe ON pe.id=ps.event_id WHERE ps.id=t.session_id AND NOT pe.scanner_privacy AND pe.org_id=$1) THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END,
        f.effective_at, f.gate, f.controller_name, f.device_id, fd.label, f.offline, f.time_suspect,
        st.legacy_used_at, le.scanned_at, le.gate, le.scanner_label, le.source
 FROM   scanner_scans x

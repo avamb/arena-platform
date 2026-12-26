@@ -81,6 +81,8 @@ FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 JOIN   events   e ON e.id = s.event_id
 WHERE  t.system_ticket_id = ANY($1::bigint[])
+  AND NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)
+  AND NOT EXISTS (SELECT 1 FROM ticket_credentials tc WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))
   AND  e.org_id = $2
 ORDER  BY t.system_ticket_id
 LIMIT  1;
@@ -117,7 +119,7 @@ WHERE  t.id = $1
 SELECT 1 FROM sessions WHERE id = $1 FOR KEY SHARE;
 
 -- name: LockScannerTicket :one
-SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip
+SELECT t.id, t.session_id, s.event_id, t.status, (t.refund_id IS NOT NULL), t.tier_id, t.used_at, t.system_ticket_id, t.vip, NOT NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits) AS non_admitting
 FROM   tickets  t
 JOIN   sessions s ON s.id = t.session_id
 WHERE  t.id = $1
@@ -168,7 +170,7 @@ LIMIT  1;
 -- ── rules of a date ─────────────────────────────────────────────────────────
 
 -- name: ScannerSessionRules :one
-SELECT s.doors_open_at, s.scan_exit_enabled,
+SELECT COALESCE(s.doors_open_at, s.start_at - interval '1 hour') AS doors_open_at, s.scan_exit_enabled, s.status = 'cancelled',
        (SELECT ps.all_tiers AND ps.sector_plan_version_id IS NULL FROM scanner_pass_sessions ps WHERE ps.pass_id = $2::uuid AND ps.session_id = s.id),
        scanner_pass_ticket_allowed($2::uuid, s.id, $3::uuid, (SELECT seat_key FROM tickets WHERE id = $4), $4)
 FROM   sessions s
@@ -188,16 +190,16 @@ ORDER  BY p.label;
 -- ── card and counters ───────────────────────────────────────────────────────
 
 -- name: GetScannerTicketCard :one
-SELECT t.id, t.system_ticket_id, o.system_id, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
-       COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')),
+SELECT t.id, t.system_ticket_id, CASE WHEN NOT ev.scanner_privacy THEN o.system_id END, t.session_id, tt.name, t.seat_sector, t.seat_row, t.seat_number, t.vip, CASE WHEN NOT ev.scanner_privacy AND $2::boolean AND COALESCE(cs.org_id, ci.org_id, ev.org_id) = ev.org_id AND scanner_pass_ticket_allowed($3::uuid, t.session_id, t.tier_id, t.seat_key, t.id) THEN COALESCE(t.scanner_message, o.scanner_message) END,
+       CASE WHEN NOT ev.scanner_privacy THEN COALESCE(NULLIF(btrim(t.holder_name), ''), NULLIF(btrim(o.buyer_name), '')) END,
        t.order_id,
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id) AND x.system_ticket_id <= t.system_ticket_id),
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND (x.status = 'active' OR x.id = t.id) AND x.system_ticket_id <= t.system_ticket_id),
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND (x.status = 'active' OR x.id = t.id)),
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND (x.status = 'active' OR x.id = t.id)),
        (SELECT count(*) FROM tickets x
-        WHERE  x.order_id = t.order_id AND x.status = 'active' AND x.used_at IS NULL),
-       t.tier_id, t.seat_key
+        WHERE  x.order_id = t.order_id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=x.tier_id AND NOT goods.admits) AND x.status = 'active' AND x.used_at IS NULL),
+       t.tier_id, t.seat_key, (SELECT COALESCE(r.settled_at, t.refund_date) FROM refunds r WHERE r.id=t.refund_id AND r.org_id=ev.org_id AND r.state='succeeded')
 FROM   tickets t
 JOIN   sessions sess ON sess.id = t.session_id
 JOIN   events ev ON ev.id = sess.event_id
@@ -212,14 +214,14 @@ SELECT x.id,
        count(t.id) FILTER (WHERE t.status = 'active')::bigint,
        count(t.id) FILTER (WHERE t.status = 'active' AND t.used_at IS NOT NULL)::bigint
 FROM   unnest($1::uuid[]) AS x(id)
-LEFT   JOIN tickets t ON t.session_id = x.id
+LEFT   JOIN tickets t ON t.session_id = x.id AND NOT EXISTS (SELECT 1 FROM ticket_tiers goods WHERE goods.id=t.tier_id AND NOT goods.admits)
 GROUP  BY x.id;
 
 -- ── sessions of a device (MA-13) ────────────────────────────────────────────
 
 -- name: ListScannerAppSessions :many
 SELECT s.id, s.event_id, e.name, v.name, v.timezone, s.start_at, s.end_at, s.doors_open_at, s.status,
-       s.sales_mode, s.scan_exit_enabled
+       s.sales_mode, s.scan_exit_enabled, e.scanner_privacy
 FROM   sessions s
 JOIN   events e ON e.id = s.event_id AND e.org_id = $1 AND e.deleted_at IS NULL
 LEFT   JOIN venues v ON v.id = s.venue_id
@@ -234,7 +236,7 @@ LIMIT  $5;
 
 -- name: GetScannerAppSession :one
 SELECT s.id, s.event_id, e.name, v.name, v.timezone, s.start_at, s.end_at, s.doors_open_at, s.status,
-       s.sales_mode, s.scan_exit_enabled
+       s.sales_mode, s.scan_exit_enabled, e.scanner_privacy
 FROM   sessions s
 JOIN   events e ON e.id = s.event_id AND e.org_id = $1 AND e.deleted_at IS NULL
 LEFT   JOIN venues v ON v.id = s.venue_id

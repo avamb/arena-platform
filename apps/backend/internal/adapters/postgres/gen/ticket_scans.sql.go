@@ -20,8 +20,19 @@ SELECT ticket_id, scanned_at, result, source, scanner_label, gate
 FROM (
     SELECT se.ticket_id, se.scanned_at, se.result, se.source, se.scanner_label, se.gate,
            row_number() OVER (PARTITION BY se.ticket_id ORDER BY se.scanned_at DESC, se.id DESC) AS rn
-    FROM   scan_events se
-    WHERE  se.org_id = $1 AND se.ticket_id = ANY($2::uuid[])
+    FROM (
+        SELECT se.id, se.ticket_id, se.scanned_at, se.result, se.source, se.scanner_label, se.gate
+        FROM scan_events se WHERE se.org_id = $1 AND se.ticket_id = ANY($2::uuid[])
+        UNION ALL
+        SELECT s.id, s.ticket_id, s.effective_at,
+               CASE WHEN s.counts_as_entry THEN 'admitted' ELSE 'denied' END,
+               'arena_scanner', s.controller_name, s.gate
+        FROM scanner_scans s WHERE s.org_id = $1 AND s.ticket_id = ANY($2::uuid[])
+          AND s.kind IN ('entry','manual','override')
+          AND (s.counts_as_entry OR s.verdict = 'refused')
+          AND NOT EXISTS (SELECT 1 FROM scanner_scans u WHERE u.target_id = s.id
+                          AND u.org_id = s.org_id AND u.kind = 'undo' AND u.verdict = 'admitted')
+    ) se
 ) x
 WHERE  rn <= $3
 ORDER  BY ticket_id, scanned_at DESC`
@@ -113,8 +124,19 @@ LEFT JOIN orders o ON o.id = t.order_id
 LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
 LEFT JOIN LATERAL (
     SELECT se.scanned_at, se.result, se.source, se.scanner_label, se.gate
-    FROM   scan_events se
-    WHERE  se.ticket_id = t.id AND se.org_id = $2
+    FROM (
+        SELECT se.id, se.ticket_id, se.scanned_at, se.result, se.source, se.scanner_label, se.gate
+        FROM scan_events se WHERE se.ticket_id = t.id AND se.org_id = $2
+        UNION ALL
+        SELECT s.id, s.ticket_id, s.effective_at,
+               CASE WHEN s.counts_as_entry THEN 'admitted' ELSE 'denied' END,
+               'arena_scanner', s.controller_name, s.gate
+        FROM scanner_scans s WHERE s.ticket_id = t.id AND s.org_id = $2
+          AND s.kind IN ('entry','manual','override')
+          AND (s.counts_as_entry OR s.verdict = 'refused')
+          AND NOT EXISTS (SELECT 1 FROM scanner_scans u WHERE u.target_id = s.id
+                          AND u.org_id = s.org_id AND u.kind = 'undo' AND u.verdict = 'admitted')
+    ) se
     ORDER  BY se.scanned_at DESC, se.id DESC
     LIMIT  1
 ) ls ON true

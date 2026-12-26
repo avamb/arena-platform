@@ -213,7 +213,7 @@ SELECT oi.id AS item_id, oi.ordinal, oi.total AS price, oi.tier_id, tt.name AS t
 FROM   order_items oi
 JOIN   tickets t ON t.id = oi.ticket_id
 LEFT JOIN ticket_tiers tt ON tt.id = oi.tier_id
-LEFT JOIN ticket_credentials tc ON tc.ticket_id = t.id AND tc.type = 'ean13'
+` + TicketDisplayJoin + `
 LEFT JOIN LATERAL (
     SELECT b.scanned_at FROM barcodes b
     WHERE  b.ticket_id = t.id AND b.scanned_at IS NOT NULL

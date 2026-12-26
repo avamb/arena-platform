@@ -144,13 +144,14 @@ func (h *Handler) WithSeatingBinder(b SeatingBinder) *Handler {
 
 // SessionResponse is the JSON representation of a single session.
 type SessionResponse struct {
-	ID          string  `json:"id"`
-	EventID     string  `json:"event_id"`
-	VenueID     string  `json:"venue_id"`
-	StartAt     string  `json:"start_at"`
-	EndAt       string  `json:"end_at"`
-	SalesEndAt  string  `json:"sales_end_at"`
-	DoorsOpenAt *string `json:"doors_open_at"`
+	ID              string  `json:"id"`
+	EventID         string  `json:"event_id"`
+	VenueID         string  `json:"venue_id"`
+	StartAt         string  `json:"start_at"`
+	EndAt           string  `json:"end_at"`
+	SalesEndAt      string  `json:"sales_end_at"`
+	DoorsOpenAt     *string `json:"doors_open_at"`
+	ScanExitEnabled bool    `json:"scan_exit_enabled"`
 	// SalesState / ManualSalesState (migration 0183) are filled by the list
 	// and the single read: the effective state every channel follows, and
 	// the organizer's own state ("soon" / "sold_out", "" when none).
@@ -210,6 +211,7 @@ func SessionFromRow(s gen.SessionRow, hasOverlap bool) SessionResponse {
 	if !s.SalesEndAt.IsZero() {
 		resp.SalesEndAt = s.SalesEndAt.UTC().Format(time.RFC3339)
 	}
+	resp.ScanExitEnabled = s.ScanExitEnabled
 	if s.DoorsOpenAt != nil {
 		v := s.DoorsOpenAt.UTC().Format(time.RFC3339)
 		resp.DoorsOpenAt = &v
@@ -897,8 +899,9 @@ type updateSessionRequest struct {
 	// SalesEndAt moves the session's sales end (absent or "" = keep;
 	// moving start_at alone carries it along). DoorsOpenAt: absent = keep,
 	// null = clear, RFC 3339 = set (migration 0128).
-	SalesEndAt  *string         `json:"sales_end_at"`
-	DoorsOpenAt json.RawMessage `json:"doors_open_at"`
+	SalesEndAt      *string         `json:"sales_end_at"`
+	DoorsOpenAt     json.RawMessage `json:"doors_open_at"`
+	ScanExitEnabled *bool           `json:"scan_exit_enabled"`
 	// Notice carries the organizer's own text for the letter the buyers get
 	// when this save moves or cancels the session (sessionchange package).
 	Notice *sessionNoticeRequest `json:"notice"`
@@ -1319,6 +1322,12 @@ func (h *Handler) HandleUpdateSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.ScanExitEnabled != nil {
+		if err := tx.QueryRow(ctx, `UPDATE sessions SET scan_exit_enabled=$3 WHERE id=$1 AND event_id=$2 AND deleted_at IS NULL RETURNING scan_exit_enabled`, sessionID, eventID, *req.ScanExitEnabled).Scan(&updated.ScanExitEnabled); err != nil {
+			httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorEnvelope("session.update_failed", "failed to update entry settings", r))
+			return
+		}
+	}
 	if req.SalesMode != nil || salesWrite.ExternalPresent || salesWrite.ExternalNull {
 		var done bool
 		updated, done = h.applySalesMode(ctx, w, r, tx, updated, salesWrite)

@@ -216,7 +216,7 @@ func resolve(ctx context.Context, q *gen.Queries, dc deviceCtx, in ScanInput, re
 
 // resolveCode looks for a read code in the organization: a stored barcode
 // of any authority (in its EAN-13 forms), a static QR payload or human code,
-// the retired platform formula, and last a sample code.
+// the fallback for unassigned tickets, and last a sample code.
 func resolveCode(ctx context.Context, q *gen.Queries, orgID uuid.UUID, code string) (ticketID uuid.UUID, revoked, sample, found bool, err error) {
 	code = strings.TrimSpace(code)
 	cands := CodeCandidates(code)
@@ -459,6 +459,11 @@ func decide(v verdictInput) verdictOutput {
 		admit(true)
 	}
 
+	// A merchandise code must never become an admission, even on offline replay.
+	if v.facts.NonAdmitting && v.kind != ScanUndo {
+		refuse(ScanReasonNonAdmitting)
+		return o
+	}
 	switch v.kind {
 	case ScanEntry, ScanManual, ScanCheck:
 		if v.offlineVerdict == OfflineAdmitted && v.kind != ScanCheck {
@@ -575,9 +580,12 @@ func decideLocked(ctx context.Context, tx pgx.Tx, dc deviceCtx, in ScanInput, re
 		return out, fmt.Errorf("scannerapp: read session rules: %w", err)
 	}
 	rec.TicketID, rec.SessionID = &t.ID, &t.SessionID
+	if rules.Cancelled && t.Status == "active" {
+		t.Status = "cancelled"
+	}
 	v := verdictInput{
 		kind: in.Kind, recID: rec.ID, at: rec.EffectiveAt, ruleAt: out.ruleAt, receivedAt: rec.ReceivedAt,
-		facts:    TicketFacts{Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
+		facts:    TicketFacts{NonAdmitting: t.NonAdmitting, Status: t.Status, Refunded: t.Refunded, CodeRevoked: r.codeRevoked},
 		gate:     gateFactsOf(dc, rules),
 		exitMode: rules.ScanExitEnabled,
 		isPass:   dc.d.Kind == KindPass,
@@ -739,7 +747,7 @@ func writeFirstEntry(ctx context.Context, tx pgx.Tx, sinks ScanSinks, dc deviceC
 				"device_id":        dc.d.ID.String(),
 				"scan_record_id":   rec.ID.String(),
 				"source":           ScanSource,
-				"scanner_label":    dc.controller,
+				"scanner_label":    dc.notificationController(),
 				"external_scan_id": rec.ScanID.String(),
 				"system_ticket_id": t.SystemTicketID,
 				"first_admission":  true,

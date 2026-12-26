@@ -216,7 +216,13 @@ func FormatVIPEntry(v VIPEntry, e ScanEntryInfo) string {
 	if v.Category != "" {
 		fmt.Fprintf(&b, " · %s", esc(v.Category))
 	}
-	fmt.Fprintf(&b, "\n🚪 %s · %s", esc(clock(e.At, v.TimeZone)), esc(where(e)))
+	fmt.Fprintf(&b, "\n🚪 %s", esc(clock(e.At, v.TimeZone)))
+	if gate := strings.TrimSpace(e.Gate); gate != "" {
+		fmt.Fprintf(&b, " · %s", esc(gate))
+	}
+	if name := strings.TrimSpace(e.Controller); name != "" {
+		fmt.Fprintf(&b, "\n🪪 Controller: %s", esc(name))
+	}
 	return b.String()
 }
 

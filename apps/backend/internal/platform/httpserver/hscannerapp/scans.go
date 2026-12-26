@@ -97,6 +97,7 @@ type ScanResultBody struct {
 	Conflict     bool            `json:"conflict"`
 	TimeSuspect  bool            `json:"time_suspect"`
 	Ticket       *ScanTicketCard `json:"ticket"`
+	RefundedAt   *time.Time      `json:"refunded_at,omitempty"`
 	FirstEntry   *ScanFirstEntry `json:"first_entry"`
 	AllowedGates []string        `json:"allowed_gates"`
 	OpensAt      *time.Time      `json:"opens_at"`
@@ -169,7 +170,7 @@ func buildScanResult(res scannerapp.ScanResult) ScanResultBody {
 	out := ScanResultBody{
 		ScanID: res.ScanID, Kind: res.Kind, Verdict: res.Verdict, Marked: res.Marked,
 		Replayed: res.Replayed, Conflict: res.Conflict, TimeSuspect: res.TimeSuspect,
-		OpensAt: utcPtr(res.OpensAt),
+		RefundedAt: utcPtr(res.RefundedAt), OpensAt: utcPtr(res.OpensAt),
 	}
 	if res.Reason != "" {
 		reason := res.Reason

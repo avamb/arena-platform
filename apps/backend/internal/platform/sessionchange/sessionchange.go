@@ -510,6 +510,11 @@ func Apply(ctx context.Context, tx DB, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("sessionchange: reload session: %w", err)
 	}
+	if !in.Old.StartAt.IsZero() && !in.Old.StartAt.Equal(sess.State.StartAt) && sess.State.Status != "cancelled" {
+		if err := moveScannerWindows(ctx, tx, sess.ID, in.Old.StartAt); err != nil {
+			return Result{}, err
+		}
+	}
 	kinds := Kinds(in.Old, sess.State)
 	if len(kinds) == 0 {
 		return Result{}, nil

@@ -71,7 +71,7 @@ func (b *Bot) sesSalesEndLabel(loc string, it sesItem) string {
 // sesDoorsLabel is the doors time as the card says it.
 func (b *Bot) sesDoorsLabel(loc string, it sesItem) string {
 	if it.Raw.DoorsOpenAt == nil {
-		return b.sesT(loc, "bot.wz.ack_doors_none", nil)
+		return sesClock(it.Start.Add(-time.Hour), it.Tz) + " · " + b.sesT(loc, "bot.wz.ack_doors_none", nil)
 	}
 	return sesClock(*it.Raw.DoorsOpenAt, it.Tz)
 }

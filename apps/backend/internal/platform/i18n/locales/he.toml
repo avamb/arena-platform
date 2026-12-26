@@ -466,3 +466,28 @@ other = "מכירות בחנות (בלי פרטי הקונה)"
 ["salesnotify.bot.kind.shop_delivery"]
 other = "הזמנות מהחנות למשלוח"
 
+
+["bot.scan.privacy_title"]
+other = "פרטיות המבקרים"
+
+["bot.scan.privacy_on"]
+other = "שמות והערות מוסתרים בכל המועדים."
+
+["bot.scan.privacy_off"]
+other = "הצגת שמות לפי הרשאות הכרטיס."
+
+["bot.scan.privacy_hide"]
+other = "הסתרת פרטים"
+
+["bot.scan.privacy_show"]
+other = "לפי הרשאות הכרטיס"
+
+["bot.scan.privacy_confirm"]
+other = "לאפשר שמות והערות בסורק בכל מועדי האירוע?"
+
+["bot.scan.privacy_error"]
+other = "לא ניתן לאמת את ההגדרה."
+
+["bot.scan.privacy_retry"]
+other = "ניסיון נוסף"
+

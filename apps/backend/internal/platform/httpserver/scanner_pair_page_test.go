@@ -71,7 +71,7 @@ func TestWellKnown_AppleAppSiteAssociation(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := got.Applinks.Details
-	if len(d) != 1 || d[0].AppIDs[0] != "ABCDE12345.com.arenasoldout.macs" || d[0].Components[0]["/"] != "/scan/pair*" {
+	if len(d) != 1 || d[0].AppIDs[0] != "ABCDE12345.com.arenasoldout.macs" || len(d[0].Components) != 2 || d[0].Components[0]["/"] != "/scan/pair" || d[0].Components[1]["/"] != "/scan/pair/" {
 		t.Fatalf("unexpected body %s", rec.Body.String())
 	}
 
