@@ -87,6 +87,13 @@ export function OrderScreen() {
         </section>
       )}
 
+      {o.tickets_not_issued_reason === "date_cancelled" && (
+        <section className="notice notice-warn" aria-labelledby="order-not-issued" data-testid="order-not-issued">
+          <h2 id="order-not-issued">{t("order.notIssued.title")}</h2>
+          <p>{t(o.status === "refunded" ? "order.notIssued.refunded" : "order.notIssued.text")}</p>
+        </section>
+      )}
+
       <section className="ord-card ord-flush" aria-labelledby="order-tickets">
         <div className="ord-card-head">
           <h2 id="order-tickets">{t("order.ticketsCount", { count: o.tickets.length })}</h2>

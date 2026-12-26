@@ -12,9 +12,9 @@
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">Hyvityksenne on matkalla</h1>
   <p style="margin:0 0 12px 0;">Hei{{with .HolderName}} {{.}}{{end}},</p>
   <p style="margin:0 0 12px 0;">Olemme lähettäneet hyvityksen <strong>{{.Refund.Total}}</strong> lipuistanne tapahtumaan <strong>{{.EventName}}</strong>{{with .SessionStart}} ({{.}}){{end}}.</p>
-  <p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Hyvitetyt liput</p>
+  {{if not .Refund.OrderNumber}}<p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Hyvitetyt liput</p>{{end}}
   <table cellpadding="4" style="border-collapse:collapse;font-size:14px;">
-    {{range .Tickets}}<tr><td>Lippu {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>ei enää voimassa</strong>{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
+    {{range .Tickets}}<tr><td>{{if $.Refund.OrderNumber}}Tilaus {{$.Refund.OrderNumber}}{{else}}Lippu {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>ei enää voimassa</strong>{{end}}{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
     <tr><td style="border-top:1px solid #eceff1;"><strong>Hyvitetty yhteensä</strong></td><td style="border-top:1px solid #eceff1;text-align:right;"><strong>{{.Refund.Total}}</strong></td></tr>
   </table>
   <p style="margin:16px 0 12px 0;">Rahat palautuvat käyttämällenne maksutavalle. Pankki tarvitsee yleensä 5–10 arkipäivää, ennen kuin hyvitys näkyy.</p>
@@ -48,8 +48,8 @@ Hei{{with .HolderName}} {{.}}{{end}},
 
 Olemme lähettäneet hyvityksen {{.Refund.Total}} lipuistanne tapahtumaan {{.EventName}}{{with .SessionStart}} ({{.}}){{end}}.
 
-Hyvitetyt liput:
-{{range .Tickets}}- Lippu {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · ei enää voimassa{{end}}: {{.Price}}
+{{if not .Refund.OrderNumber}}Hyvitetyt liput:
+{{end}}{{range .Tickets}}- {{if $.Refund.OrderNumber}}Tilaus {{$.Refund.OrderNumber}}{{else}}Lippu {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · ei enää voimassa{{end}}{{end}}: {{.Price}}
 {{end}}Hyvitetty yhteensä: {{.Refund.Total}}
 
 Rahat palautuvat käyttämällenne maksutavalle. Pankki tarvitsee yleensä 5–10 arkipäivää, ennen kuin hyvitys näkyy.

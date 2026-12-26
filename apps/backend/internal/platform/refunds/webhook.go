@@ -102,7 +102,7 @@ func (e *Engine) readBack(ctx context.Context, r Refund) (payments.RefundResult,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, e.callTimeout)
 	defer cancel()
-	module, err := e.modules.Build(callCtx, r.OrgID, deref(r.Provider))
+	module, err := e.modules.Build(WithPaymentUnlessEvent(callCtx, r.PaymentIntentID), r.OrgID, deref(r.Provider))
 	if err != nil {
 		return payments.RefundResult{}, false, fmt.Errorf("refunds: build %s to read refund back: %w", deref(r.Provider), err)
 	}

@@ -162,7 +162,7 @@ func archive(ctx context.Context, opts Options, logger *slog.Logger, id uuid.UUI
 	if ref == "" {
 		return nil
 	}
-	module, err := opts.Modules.Build(ctx, pi.OrgID, pi.Provider)
+	module, err := opts.Modules.Build(refunds.WithPaymentUnlessEvent(ctx, pi.ID), pi.OrgID, pi.Provider)
 	if err != nil {
 		return fmt.Errorf("%s: build %s module: %w", JobType, pi.Provider, err)
 	}

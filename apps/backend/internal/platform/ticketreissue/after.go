@@ -206,6 +206,7 @@ type ProviderEmailPayload struct {
 type ProviderEmailTarget struct {
 	ReissueID  uuid.UUID
 	OrgID      uuid.UUID
+	PaymentID  uuid.UUID
 	Provider   string
 	PaymentRef string
 	Email      string
@@ -217,14 +218,14 @@ func LoadProviderEmailTarget(ctx context.Context, q Querier, reissueID uuid.UUID
 	var t ProviderEmailTarget
 	t.ReissueID = reissueID
 	err := q.QueryRow(ctx, `
-		SELECT r.org_id, pi.provider, COALESCE(NULLIF(pi.provider_charge_ref, ''), pi.provider_payment_id, ''),
+		SELECT r.org_id, pi.id, pi.provider, COALESCE(NULLIF(pi.provider_charge_ref, ''), pi.provider_payment_id, ''),
 		       r.new_email, COALESCE(r.provider_email_state, '')
 		FROM   ticket_reissues r
 		JOIN   orders o ON o.id = r.order_id
-		JOIN   LATERAL (SELECT provider, provider_charge_ref, provider_payment_id FROM payment_intents
+		JOIN   LATERAL (SELECT id, provider, provider_charge_ref, provider_payment_id FROM payment_intents
 		                WHERE checkout_session_id = o.checkout_session_id AND state = 'succeeded'
 		                ORDER BY created_at DESC LIMIT 1) pi ON true
-		WHERE  r.id = $1`, reissueID).Scan(&t.OrgID, &t.Provider, &t.PaymentRef, &t.Email, &t.State)
+		WHERE  r.id = $1`, reissueID).Scan(&t.OrgID, &t.PaymentID, &t.Provider, &t.PaymentRef, &t.Email, &t.State)
 	if err != nil {
 		return t, err
 	}

@@ -7,6 +7,7 @@ package hcheckout
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -17,9 +18,9 @@ import (
 )
 
 // RefundModuleSource builds payment modules for the refund engine from the
-// module registry and each organization's payment_provider_configs row —
-// the choice for payments that already exist (ResolveProviderConfig), which
-// may still be a test configuration a new sale would refuse.
+// module registry: from the configuration that verified the event ctx names,
+// else from the one the payment ctx names was started with
+// (ResolvePaymentAccount), else from what the organization uses now.
 type RefundModuleSource struct {
 	queries *gen.Queries
 	opts    payments.Options
@@ -54,7 +55,23 @@ func (s *RefundModuleSource) Build(ctx context.Context, orgID uuid.UUID, provide
 	if configID, ok := refunds.ProviderConfigFromContext(ctx); ok {
 		return s.buildFromConfig(ctx, orgID, provider, configID)
 	}
-	cfg, cfgErr := ResolveProviderConfig(ctx, s.queries, orgID, provider)
+	var cfg gen.PaymentProviderConfigRow
+	var cfgErr *ProviderConfigError
+	paymentID, ofPayment := refunds.PaymentFromContext(ctx)
+	if ofPayment {
+		var own PaymentConfig
+		own, cfgErr = ResolvePaymentAccount(ctx, s.queries, s.opts, paymentID)
+		cfg = own.PaymentProviderConfigRow
+		if cfgErr == nil && (cfg.OrgID != orgID || !strings.EqualFold(cfg.Provider, provider)) {
+			return nil, configGone()
+		}
+		if own.Replaced && refunds.EarlierAttempt(ctx) && !refundChecksBooks(cfg.Provider) {
+			return nil, &refunds.ConfigError{Code: ErrCodeProviderKeyRefused,
+				Message: "the key of the deleted payment config the payment was made with does not work any more, and an earlier attempt without an answer may have returned the money"}
+		}
+	} else {
+		cfg, cfgErr = ResolveProviderConfig(ctx, s.queries, orgID, provider)
+	}
 	if cfgErr != nil {
 		if cfgErr.Transient {
 			// The configuration could not be read: an unknown outcome the
@@ -63,7 +80,11 @@ func (s *RefundModuleSource) Build(ctx context.Context, orgID uuid.UUID, provide
 		}
 		return nil, &refunds.ConfigError{Code: cfgErr.Code, Message: cfgErr.Message}
 	}
-	return paymodules.Registry().Build(provider, payments.SecretsFromJSON(cfg.Secrets), s.optsFor(cfg.Mode))
+	module, err := paymodules.Registry().Build(provider, payments.SecretsFromJSON(cfg.Secrets), s.optsFor(cfg.Mode))
+	if err != nil || !ofPayment {
+		return module, err
+	}
+	return s.retiredModuleFor(cfg, module), nil
 }
 
 // configGone: the configuration named by the caller is not this organization's.

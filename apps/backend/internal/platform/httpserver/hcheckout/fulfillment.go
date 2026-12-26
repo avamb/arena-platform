@@ -127,13 +127,7 @@ func FulfillCompletedCheckoutTx(
 		// (hfeed supersedeOpenOrder); once paid it takes the customer of its
 		// hold, so the customer card shows it. Best effort, behind a savepoint.
 		if ord.CustomerID == nil {
-			_ = savepoint(ctx, tx, func(sp pgx.Tx) error {
-				_, err := sp.Exec(ctx, `UPDATE orders o SET customer_id = r.customer_id
-					FROM reservations r
-					WHERE o.id = $1 AND o.customer_id IS NULL
-					  AND r.id = o.reservation_id AND r.customer_id IS NOT NULL`, ord.ID)
-				return err
-			})
+			restoreOrderCustomerTx(ctx, tx, ord.ID)
 		}
 
 		// ── 2b. Promo redemption (bookkeeping) ───────────────────────────────

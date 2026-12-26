@@ -403,7 +403,9 @@ func (q *Queries) ClearSessionPosterOverrides(ctx context.Context, eventID uuid.
 
 const updateEventStatus = `-- name: UpdateEventStatus :one
 UPDATE events
-SET    status     = $3,
+SET    cancelled_at = CASE WHEN $3 = 'cancelled' THEN COALESCE(CASE WHEN status IN ('cancelled', 'archived') THEN cancelled_at END, clock_timestamp())
+                           WHEN $3 = 'archived' THEN CASE WHEN status = 'cancelled' THEN COALESCE(cancelled_at, clock_timestamp()) ELSE cancelled_at END END,
+       status     = $3,
        updated_at = now()
 WHERE  id = $1
   AND  org_id = $2
@@ -415,6 +417,15 @@ RETURNING id, display_number, org_id, name, description, status, first_session_a
 // Status transition invariants are enforced at the application layer before this call.
 // Returns pgx.ErrNoRows when the event does not exist, does not belong to the org,
 // or has been soft-deleted.
+//
+// cancelled_at is the moment of the cancellation and stays when the event is
+// archived afterwards. It is clock_timestamp(), not the start of the
+// transaction: the caller waited for the locks of the sessions, and a payment
+// committed meanwhile was made before the cancellation.
+//
+// A cancelled event without a time (cancelled before the column, or by an older
+// image) gets the moment of its archiving: an archived event counts as
+// cancelled only by this column, and the cancellation was not later than that.
 func (q *Queries) UpdateEventStatus(ctx context.Context, id, orgID uuid.UUID, status string) (EventRow, error) {
 	row := q.db.QueryRow(ctx, updateEventStatus, id, orgID, status)
 	return scanEventRow(row)

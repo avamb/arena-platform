@@ -70,7 +70,7 @@ WHERE  r.state IN ('draft', 'active')
           JOIN payment_intents pi ON pi.checkout_session_id = cs.id
           WHERE cs.reservation_id = r.id AND s.origin = 'ticket_cart'
             AND s.status = 'pending_payment'
-            AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')
+            AND ` + LinkedPaymentHoldsStockSQL + `
       )
 ORDER BY r.expires_at ASC
 LIMIT  $1
@@ -94,7 +94,8 @@ FOR UPDATE OF r SKIP LOCKED`
 // succeeded payment attempt (same guard as holdclose's Release), unless
 // that payment was settled as a late payment without taking places again, of a
 // checkout that is abandoned or expired: it owns no places. They are
-// filtered before the LIMIT, so they cannot fill every batch. Must be
+// filtered before the LIMIT, so they cannot fill every batch. A cart with
+// goods waits by LinkedPaymentHoldsStockSQL instead of the bare grace. Must be
 // called inside a transaction (FOR UPDATE SKIP LOCKED).
 func (q *Queries) GetExpiredReservationsHoldAware(ctx context.Context, limit int32, grace time.Duration, pageClosingProviders []string, minPageLifetime time.Duration) ([]ReservationRow, error) {
 	if pageClosingProviders == nil {

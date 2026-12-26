@@ -10,8 +10,10 @@
 // The job is deliberately not a step of any release path: seats and goods go
 // back first and whatever AllPay answers, also when it does not answer at all.
 // It writes its own table only (payment_link_cancellations, migration 0262).
-// payment_intents.state stays as it is, so a payment that arrives in spite of
-// the cancellation goes through the late-payment path as before.
+// Closing a link leaves payment_intents.state as it is, so a payment that
+// arrives in spite of the cancellation goes through the late-payment path as
+// before. Only when AllPay answers that the order is PAID does the job settle
+// the payment, through the webhook's own state machine.
 //
 // # Which links
 //
@@ -34,14 +36,21 @@
 //
 // # Answers
 //
-// Closed, already closed, already paid and "no such order" are final.
-// A paid ticket order is settled as a late payment by its webhook or, if that is
-// lost, by checkout.payment_recover; a paid shop order without tickets only by
-// its webhook, so that one is logged as a warning.
+// Closed and already closed are final. So is "no such order", but only for an
+// attempt whose page address never reached arena: another merchant's keys get
+// the same answer about a page that exists.
+//
+// Already paid: the notification was lost, and nothing else asks about the
+// payment of an order that is over. The payment is read back and settled here
+// (Account.SettlePaid): tickets and goods when they are still there, else the
+// full refund. The answer is final only when the payment has left its open
+// state; a failed settlement is tried again like a failed call. A notification
+// at the same moment is no problem: the state machine takes a payment once.
 //
 // "The buyer is paying right now" (error 27) is normal and asked again. So is a
-// failed call, with a warning in the log. Both stop after MaxAttempts: by then
-// the page's own expiry time is long past.
+// failed call, with a warning in the log. The money of a buyer may be behind
+// either, so the job outlives an AllPay outage and replaced keys: MaxAttempts
+// questions in about a week.
 package allpaylinkcancel
 
 import (
@@ -69,12 +78,23 @@ const (
 	DefaultPassTimeout = 30 * time.Second
 	// DefaultCallTimeout bounds one AllPay call.
 	DefaultCallTimeout = 5 * time.Second
-	// MaxAttempts is how often AllPay is asked about one link (about two
-	// hours with the back-off below).
-	MaxAttempts = 12
+	// DefaultSettleTimeout bounds the settlement of one paid link: a status
+	// read (8 s at most in the adapter) and one local transaction.
+	DefaultSettleTimeout = 15 * time.Second
+	// MaxAttempts is how often AllPay is asked about one link, in about a week
+	// (backoff). The first 12 take two hours, enough to close a link that is
+	// being paid on; 24 more take a day, an outage of hours; the last 24 take
+	// six days, the time an organizer may need to repair the keys. A whole
+	// week for one link is what AllPay allows in 10 seconds, and an
+	// organization whose calls fail costs a pass one call.
+	MaxAttempts = 60
 
 	firstBackoff = time.Minute
-	maxBackoff   = 15 * time.Minute
+	fastBackoff  = 15 * time.Minute
+	fastAttempts = 12
+	dayBackoff   = time.Hour
+	dayAttempts  = 36
+	maxBackoff   = 6 * time.Hour
 	// passLimit and perOrgLimit bound one pass. AllPay allows 60 calls in 10
 	// seconds per login.
 	passLimit   = 100
@@ -104,6 +124,8 @@ type Link struct {
 	OrderRef string
 	// ShopOnly: a payment of a shop order without tickets.
 	ShopOnly bool
+	// PageKnown: AllPay gave arena the address of the page.
+	PageKnown bool
 	// Attempts is how often AllPay was already asked.
 	Attempts int
 }
@@ -122,13 +144,16 @@ type Store interface {
 	Due(ctx context.Context, limit, perOrg int) ([]Link, error)
 	// StillOver re-reads one link right before the call.
 	StillOver(ctx context.Context, paymentID uuid.UUID) (bool, error)
-	// Record stores an attempt; a final outcome is never overwritten.
+	// Record stores an attempt; a closed link is never overwritten.
 	Record(ctx context.Context, paymentID uuid.UUID, r Result) error
 }
 
-// Canceller is the ONLY thing the job can do with AllPay.
-type Canceller interface {
+// Account is everything the job can do with one payment at AllPay.
+type Account interface {
 	CancelPayment(ctx context.Context, orderRef string) (payments.CancelOutcome, error)
+	// SettlePaid settles the payment AllPay reported paid, as its notification
+	// would have. No transaction is open during its AllPay call.
+	SettlePaid(ctx context.Context) error
 }
 
 // Scheduler queues the next pass.
@@ -139,21 +164,22 @@ type Scheduler interface {
 // Options wires the job.
 type Options struct {
 	Store Store
-	// Canceller is the organization's own AllPay account, the configuration
-	// its payment pages are created with.
-	Canceller   func(ctx context.Context, orgID uuid.UUID) (Canceller, error)
+	// Account opens the organization's own AllPay account for one link.
+	Account     func(ctx context.Context, link Link) (Account, error)
 	Scheduler   Scheduler
 	Logger      *slog.Logger
 	Interval    time.Duration
 	PassTimeout time.Duration
 	CallTimeout time.Duration
-	Now         func() time.Time
+	// SettleTimeout bounds one settlement.
+	SettleTimeout time.Duration
+	Now           func() time.Time
 }
 
 // Report counts what one pass did.
 type Report struct {
 	Closed  int // closed now or before
-	Paid    int // AllPay reports the order paid
+	Paid    int // AllPay reports the order paid; the payment is settled
 	Unknown int // AllPay has no such order
 	Paying  int // the buyer is paying right now
 	Failed  int // no usable answer; asked again later
@@ -178,6 +204,9 @@ func New(o Options) *Job {
 	if o.CallTimeout <= 0 {
 		o.CallTimeout = DefaultCallTimeout
 	}
+	if o.SettleTimeout <= 0 {
+		o.SettleTimeout = DefaultSettleTimeout
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -188,8 +217,8 @@ func New(o Options) *Job {
 // failed call the organization's other links wait for the next pass, so one
 // broken configuration costs a pass one call and never blocks the others.
 func (j *Job) Run(ctx context.Context) (rep Report, err error) {
-	if j.o.Store == nil || j.o.Canceller == nil {
-		return rep, errors.New("allpaylinkcancel: store and canceller are required")
+	if j.o.Store == nil || j.o.Account == nil {
+		return rep, errors.New("allpaylinkcancel: store and account are required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, j.o.PassTimeout)
 	defer cancel()
@@ -219,14 +248,22 @@ func (j *Job) Run(ctx context.Context) (rep Report, err error) {
 			rep.Skipped++
 			continue
 		}
-		outcome, callErr := j.call(ctx, link)
+		account, outcome, callErr := j.call(ctx, link)
 		if callErr != nil && ctx.Err() != nil {
 			rep.Skipped += len(links) - i // the pass ran out of time, not AllPay
 			break
 		}
-		if callErr == nil {
+		if callErr == nil && outcome == payments.CancelAlreadyPaid {
+			// AllPay has just answered, so a failure here never means that it
+			// is down: not a status that does not confirm the payment, nor
+			// arena's own database.
 			unreachable = 0
-		} else {
+			if callErr = j.settle(ctx, account, link); callErr != nil {
+				failedOrgs[link.OrgID] = true
+			}
+		} else if callErr == nil {
+			unreachable = 0
+		} else if !errors.Is(callErr, payments.ErrPaymentOrderNotFound) {
 			failedOrgs[link.OrgID] = true
 			// A 429 is about one login, not about AllPay being down.
 			var limited *payments.RateLimitedError
@@ -245,20 +282,40 @@ func (j *Job) Run(ctx context.Context) (rep Report, err error) {
 	return rep, nil
 }
 
-func (j *Job) call(ctx context.Context, link Link) (payments.CancelOutcome, error) {
+func (j *Job) call(ctx context.Context, link Link) (Account, payments.CancelOutcome, error) {
 	ctx, cancel := context.WithTimeout(ctx, j.o.CallTimeout)
 	defer cancel()
-	c, err := j.o.Canceller(ctx, link.OrgID)
+	a, err := j.o.Account(ctx, link)
 	if err != nil {
-		return "", fmt.Errorf("no usable AllPay configuration: %w", err)
+		return nil, "", fmt.Errorf("no usable AllPay configuration: %w", err)
 	}
-	return c.CancelPayment(ctx, link.OrderRef)
+	outcome, err := a.CancelPayment(ctx, link.OrderRef)
+	return a, outcome, err
+}
+
+// settle takes the payment AllPay reported paid into arena's books. Only the
+// payment itself proves it: whoever moved it, this job or a notification at the
+// same moment, it is no longer an unpaid link. It is not cut off with the pass.
+func (j *Job) settle(ctx context.Context, a Account, link Link) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), j.o.SettleTimeout)
+	defer cancel()
+	settleErr := a.SettlePaid(ctx)
+	over, err := j.o.Store.StillOver(ctx, link.PaymentID)
+	switch {
+	case err == nil && !over:
+		return nil
+	case settleErr != nil:
+		return fmt.Errorf("paid at AllPay, not settled: %w", settleErr)
+	case err != nil:
+		return fmt.Errorf("paid at AllPay, re-reading the payment failed: %w", err)
+	}
+	return errors.New("paid at AllPay, the payment did not take the answer")
 }
 
 // result decides what an answer means.
 func (j *Job) result(link Link, outcome payments.CancelOutcome, callErr error, rep *Report, log *slog.Logger) Result {
 	switch {
-	case errors.Is(callErr, payments.ErrPaymentOrderNotFound):
+	case errors.Is(callErr, payments.ErrPaymentOrderNotFound) && !link.PageKnown:
 		rep.Unknown++
 		return Result{Outcome: OutcomeNotFound}
 	case callErr == nil && outcome == payments.CancelClosed:
@@ -269,18 +326,8 @@ func (j *Job) result(link Link, outcome payments.CancelOutcome, callErr error, r
 		return Result{Outcome: OutcomeAlreadyCancelled}
 	case callErr == nil && outcome == payments.CancelAlreadyPaid:
 		rep.Paid++
-		if link.ShopOnly {
-			// checkout.payment_recover reads back payments of a checkout
-			// session only, so for a shop order without tickets the webhook is
-			// the one thing that brings the money into arena's books. If it was
-			// lost, payment.allpay_reconcile reports "paid at AllPay, not paid
-			// in arena".
-			log.Warn("allpay link cancel: AllPay reports a closed shop order paid; only its webhook settles it, nothing reads it back",
-				"event", "allpay_closed_shop_order_paid")
-			return Result{Outcome: OutcomeAlreadyPaid}
-		}
-		// Its webhook or checkout.payment_recover settles it as a late payment.
-		log.Info("allpay link cancel: AllPay reports the order paid; the payment's own path settles it")
+		log.Warn("allpay link cancel: a payment of a closed order whose notification never arrived was settled",
+			"event", "allpay_closed_order_paid", "shop_only", link.ShopOnly)
 		return Result{Outcome: OutcomeAlreadyPaid}
 	case callErr == nil && outcome != payments.CancelInProgress:
 		callErr = fmt.Errorf("unknown cancellation outcome %q", outcome)
@@ -293,11 +340,13 @@ func (j *Job) result(link Link, outcome payments.CancelOutcome, callErr error, r
 	} else {
 		rep.Failed++
 		lastError = cleanError(callErr)
-		log.Warn("allpay link cancel: AllPay did not close an unpaid link; the seats are already free",
+		log.Warn("allpay link cancel: the link is neither closed nor settled; the seats are already free",
 			"attempt", attempt, "error", lastError)
 	}
 	if attempt >= MaxAttempts {
 		rep.GaveUp++
+		log.Error("allpay link cancel: gave up on a link; check at AllPay whether the order was paid",
+			"event", "allpay_link_gave_up", "attempts", attempt, "error", lastError)
 		return Result{Outcome: OutcomeGaveUp, LastError: lastError}
 	}
 	wait := backoff(attempt)
@@ -308,13 +357,20 @@ func (j *Job) result(link Link, outcome payments.CancelOutcome, callErr error, r
 	return Result{Outcome: OutcomePending, NextAt: j.o.Now().Add(wait), LastError: lastError}
 }
 
-// backoff is the wait after attempt n (from 1): 1, 2, 4, 8, then 15 minutes.
+// backoff is the wait after attempt n (from 1): 1, 2, 4, 8, then 15 minutes
+// for two hours, an hour for a day, then six hours.
 func backoff(attempt int) time.Duration {
+	switch {
+	case attempt >= dayAttempts:
+		return maxBackoff
+	case attempt >= fastAttempts:
+		return dayBackoff
+	}
 	d := firstBackoff
-	for i := 1; i < attempt && d < maxBackoff; i++ {
+	for i := 1; i < attempt && d < fastBackoff; i++ {
 		d *= 2
 	}
-	return min(d, maxBackoff)
+	return min(d, fastBackoff)
 }
 
 // cleanError is the text the column takes: valid UTF-8, no NUL, bounded.

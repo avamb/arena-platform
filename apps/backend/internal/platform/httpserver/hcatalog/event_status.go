@@ -60,8 +60,10 @@ func (h *Handler) applyEventStatus(w http.ResponseWriter, r *http.Request, curre
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Publishing writes the sessions too, so it locks them before the event
-	// row: the order of the event delete and of every hold.
-	if to == "published" {
+	// row: the order of the event delete and of every hold. A cancellation
+	// takes the same locks, so a payment that runs with it is made either
+	// before or after it (package dategone).
+	if to == "published" || to == "cancelled" {
 		if err := h.eventQueries.WithTx(tx).LockEventSessions(ctx, current.ID); err != nil {
 			return fail(err, "event.update_status_failed", "failed to update event status")
 		}

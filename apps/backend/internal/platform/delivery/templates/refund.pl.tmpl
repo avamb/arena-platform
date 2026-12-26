@@ -12,9 +12,9 @@
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">Zwrot środków jest w drodze</h1>
   <p style="margin:0 0 12px 0;">Dzień dobry{{with .HolderName}} {{.}}{{end}},</p>
   <p style="margin:0 0 12px 0;">Wysłaliśmy zwrot środków w kwocie <strong>{{.Refund.Total}}</strong> za bilety na wydarzenie <strong>{{.EventName}}</strong>{{with .SessionStart}} ({{.}}){{end}}.</p>
-  <p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Bilety objęte zwrotem</p>
+  {{if not .Refund.OrderNumber}}<p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Bilety objęte zwrotem</p>{{end}}
   <table cellpadding="4" style="border-collapse:collapse;font-size:14px;">
-    {{range .Tickets}}<tr><td>Bilet {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>już nieważny</strong>{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
+    {{range .Tickets}}<tr><td>{{if $.Refund.OrderNumber}}Zamówienie {{$.Refund.OrderNumber}}{{else}}Bilet {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>już nieważny</strong>{{end}}{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
     <tr><td style="border-top:1px solid #eceff1;"><strong>Razem zwrócono</strong></td><td style="border-top:1px solid #eceff1;text-align:right;"><strong>{{.Refund.Total}}</strong></td></tr>
   </table>
   <p style="margin:16px 0 12px 0;">Pieniądze wracają na użytą formę płatności. Bank zwykle potrzebuje na to od 5 do 10 dni roboczych.</p>
@@ -48,8 +48,8 @@ Dzień dobry{{with .HolderName}} {{.}}{{end}},
 
 Wysłaliśmy zwrot środków w kwocie {{.Refund.Total}} za bilety na wydarzenie {{.EventName}}{{with .SessionStart}} ({{.}}){{end}}.
 
-Bilety objęte zwrotem:
-{{range .Tickets}}- Bilet {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · już nieważny{{end}}: {{.Price}}
+{{if not .Refund.OrderNumber}}Bilety objęte zwrotem:
+{{end}}{{range .Tickets}}- {{if $.Refund.OrderNumber}}Zamówienie {{$.Refund.OrderNumber}}{{else}}Bilet {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · już nieważny{{end}}{{end}}: {{.Price}}
 {{end}}Razem zwrócono: {{.Refund.Total}}
 
 Pieniądze wracają na użytą formę płatności. Bank zwykle potrzebuje na to od 5 do 10 dni roboczych.

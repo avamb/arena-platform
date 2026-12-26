@@ -22,7 +22,8 @@ import (
 )
 
 // Item is one ticket of a batch. A nil Amount refunds what is left of the
-// ticket (order_items.total minus its live refunds).
+// ticket (order_items.total minus its live refunds). For an order without
+// tickets the one item names the order (unissued.go).
 type Item struct {
 	TicketID uuid.UUID
 	Amount   *int64
@@ -362,8 +363,8 @@ func replayMatches(b storedBatch, in BatchInput) *Error {
 	}
 	byTicket := make(map[uuid.UUID]int64, len(b.Refunds))
 	for _, r := range b.Refunds {
-		if r.TicketID != nil {
-			byTicket[*r.TicketID] = r.Amount
+		if unit := r.refundUnit(); unit != nil {
+			byTicket[*unit] = r.Amount
 		}
 	}
 	if len(byTicket) != len(in.Items) {
@@ -401,7 +402,8 @@ func findBatch(ctx context.Context, tx pgx.Tx, orgID uuid.UUID, key string) (sto
 	return res, true, err
 }
 
-// plannedRefund is one row insertBatch writes.
+// plannedRefund is one row insertBatch writes. TicketID is uuid.Nil for the
+// whole of an order without tickets (unissued.go).
 type plannedRefund struct {
 	TicketID uuid.UUID
 	Amount   int64
@@ -410,6 +412,7 @@ type plannedRefund struct {
 // planBatch runs every check of spec §7 step 1 under the lock and returns
 // the rows to write.
 func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Payment, partialOK bool) ([]plannedRefund, error) {
+	whole := wholeOrder(in)
 	ids := make([]uuid.UUID, len(in.Items))
 	for i, it := range in.Items {
 		ids[i] = it.TicketID
@@ -469,6 +472,9 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 	plan := make([]plannedRefund, 0, len(in.Items))
 	var batchTotal int64
 	for _, it := range in.Items {
+		if whole {
+			break
+		}
 		ti, ok := info[it.TicketID]
 		switch {
 		case !ok:
@@ -518,13 +524,20 @@ func planBatch(ctx context.Context, tx pgx.Tx, in BatchInput, ord order, pay Pay
 	if err != nil {
 		return nil, err
 	}
-	if ref := DisputeRefusal(hold, paymentTaken, batchTotal, pay.Amount); ref != nil {
-		return nil, ref
-	}
 	// Match Options: product refunds spend the charge but leave the ticket
 	// allocation available. The charge still caps the sum of all refunds.
 	ticketTaken := paymentTaken - shopTaken
 	remaining := max(0, min(pay.TicketAmount()-ticketTaken, pay.Amount-paymentTaken))
+	if whole {
+		// The amount comes before the dispute check, which needs it.
+		if plan, err = planWholeOrder(ctx, tx, in, remaining); err != nil {
+			return nil, err
+		}
+		batchTotal = plan[0].Amount
+	}
+	if ref := DisputeRefusal(hold, paymentTaken, batchTotal, pay.Amount); ref != nil {
+		return nil, ref
+	}
 	if batchTotal > remaining {
 		return nil, refusal(http.StatusConflict, CodeAmountExceeds, "the refunds would exceed the payment",
 			map[string]any{"requested": batchTotal, "remaining": remaining})
@@ -559,14 +572,18 @@ func insertBatch(ctx context.Context, tx pgx.Tx, in BatchInput, pay Payment, pla
 	requestedBy := strPtr(in.Actor.ID)
 	origin := batchOrigin(in)
 	for _, p := range plan {
+		var ticketID *uuid.UUID
+		if p.TicketID != uuid.Nil {
+			ticketID = &p.TicketID
+		}
 		r, err := scanRefund(tx.QueryRow(ctx, `
 			INSERT INTO refunds (payment_intent_id, org_id, order_id, ticket_id, batch_id, amount, currency, reason,
 			                     requested_by, state, approved_at, settlement, provider, origin, cancel_ticket)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
 			        CASE WHEN $10 = 'provider_pending' THEN now() END, 'provider', $11, $13, $12)
 			RETURNING `+refundColumns,
-			pay.ID, in.OrgID, in.OrderID, p.TicketID, res.BatchID, p.Amount, pay.Currency, in.Reason,
-			requestedBy, state, pay.Provider, in.CancelTickets, origin))
+			pay.ID, in.OrgID, in.OrderID, ticketID, res.BatchID, p.Amount, pay.Currency, in.Reason,
+			requestedBy, state, pay.Provider, in.CancelTickets && ticketID != nil, origin))
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -575,8 +592,8 @@ func insertBatch(ctx context.Context, tx pgx.Tx, in BatchInput, pay Payment, pla
 			}
 			return res, err
 		}
-		if !scanBlocksBatch(in) {
-			// A referral cashback ignores scans: it neither spends nor needs
+		if !scanBlocksBatch(in) || ticketID == nil {
+			// Without a ticket there is no scan. A referral cashback ignores scans: it neither spends nor needs
 			// a superadmin's exception.
 			res.Refunds = append(res.Refunds, r)
 			continue

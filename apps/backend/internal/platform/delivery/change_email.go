@@ -121,6 +121,14 @@ func (h *changeEmail) handle(ctx context.Context, payload []byte) error {
 		return err
 	}
 	if len(tickets) == 0 {
+		pending, err := sessionchange.TicketsPending(ctx, h.opts.DB, orderID)
+		if err != nil {
+			return fmt.Errorf("delivery: look for the tickets of order %s: %w", orderID, err)
+		}
+		if pending {
+			// Paid a moment before the change: the worker tries again.
+			return fmt.Errorf("delivery: the tickets of order %s are not issued yet", orderID)
+		}
 		// Every ticket was cancelled or refunded since the change was saved.
 		return h.finish(ctx, changeID, orderID, sessionchange.StateSkipped, "no active ticket left")
 	}

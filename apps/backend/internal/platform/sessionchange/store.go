@@ -163,3 +163,12 @@ func ActiveTickets(ctx context.Context, db DB, orderID, sessionID uuid.UUID) ([]
 	}
 	return out, rows.Err()
 }
+
+// TicketsPending reports whether the order is paid and its tickets are still
+// being issued: a letter about them waits for that.
+func TicketsPending(ctx context.Context, db DB, orderID uuid.UUID) (bool, error) {
+	var pending bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM orders o
+		WHERE o.id = $1 AND o.status IN ('paid', 'partially_refunded') AND `+ticketsPendingSQL+`)`, orderID).Scan(&pending)
+	return pending, err
+}

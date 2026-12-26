@@ -73,7 +73,23 @@ WHERE  r.state IN ('draft', 'active')
           JOIN payment_intents pi ON pi.checkout_session_id = cs.id
           WHERE cs.reservation_id = r.id AND s.origin = 'ticket_cart'
             AND s.status = 'pending_payment'
-            AND pi.state IN ('created', 'requires_action', 'authorized', 'processing', 'succeeded', 'manual_review')
+            AND (
+              pi.state IN ('authorized', 'processing', 'succeeded', 'manual_review')
+           OR (pi.state IN ('created', 'requires_action')
+               AND COALESCE(
+                       pi.page_expires_at,
+                       (SELECT page_hold.expires_at + make_interval(secs => GREATEST(
+                                   1860,
+                                   COALESCE((page_hold.hold_policy ->> 'payment_seconds')::float8, 0)
+                                   + COALESCE((page_hold.hold_policy ->> 'extend_seconds')::float8, 0)
+                                     * COALESCE((page_hold.hold_policy ->> 'extend_count')::float8, 0)
+                                   + COALESCE((page_hold.hold_policy ->> 'paying_seconds')::float8, 0)))
+                        FROM   checkout_sessions page_cs
+                        JOIN   reservations page_hold ON page_hold.id = page_cs.reservation_id
+                        WHERE  page_cs.id = pi.checkout_session_id),
+                       pi.created_at + interval '24 hours')
+                   + interval '15 minutes' > now())
+          )
       )
 ORDER BY r.expires_at ASC
 LIMIT  $1

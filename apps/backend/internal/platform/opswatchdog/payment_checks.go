@@ -47,8 +47,8 @@ const paymentEndSQL = `CASE
 		           AND er.matched_payment_intent_id IS NULL
 		           AND COALESCE(er.provider_mode = pi.provider_mode, true)
 		           AND upper(COALESCE(er.currency, pi.currency)) = upper(pi.currency)) THEN 'refunded'
-		-- POST /v1/payment-intents/{id}/transition to failed leaves the state and
-		-- failed_at, no event. An event that failed the payment has a row, and a
+		-- POST /v1/payment-intents/{id}/transition to failed leaves the state,
+		-- failed_at and an operator event (none before 2026-12-26). An event that failed the payment has a row, and a
 		-- page arena closed itself has its own code: neither is a decision.
 		WHEN pi.state = 'failed' AND pi.failed_at > c.paid_seen_at
 		     AND COALESCE(pi.failure_code, '') <> 'session_expired'

@@ -106,7 +106,7 @@ func TestTranslationParityWithEnglish(t *testing.T) {
 var buyerKindsForSiteLocales = []string{
 	TemplateKindTicket, TemplateKindInvitation, TemplateKindChange, TemplateKindCancel,
 	TemplateKindRefund, TemplateKindMyTicketsLink, TemplateKindMarketingConfirm,
-	TemplateKindCheckoutReminder, TemplateKindLatePayment,
+	TemplateKindCheckoutReminder, TemplateKindLatePayment, TemplateKindPaymentDateCancelled,
 	TemplateKindSaleSubscribeConfirm, TemplateKindSaleOpen,
 }
 

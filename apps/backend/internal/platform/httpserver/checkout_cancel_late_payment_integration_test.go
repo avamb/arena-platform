@@ -141,9 +141,9 @@ func heldOf(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sessionID uui
 	return held
 }
 
-// expireHold runs the two sweeps a hold and its order go through when the
+// endHold runs the two sweeps a hold and its order go through when the
 // payment window passes.
-func expireHold(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uuid.UUID) {
+func endHold(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uuid.UUID) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `UPDATE reservations SET expires_at = now() - interval '1 minute'
 		WHERE id = (SELECT reservation_id FROM checkout_sessions WHERE id = $1)`, csID); err != nil {
@@ -152,6 +152,12 @@ func expireHold(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uuid
 	if _, err := pool.Exec(ctx, `UPDATE orders SET expires_at = now() - interval '1 minute' WHERE checkout_session_id = $1`, csID); err != nil {
 		t.Fatal(err)
 	}
+	sweepHolds(t, ctx, pool)
+}
+
+// sweepHolds runs the hold sweep and the order sweep once.
+func sweepHolds(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
 	q := gen.New(pool)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if _, err := hcheckout.NewReservationProcessor(pool, q, logger).WithCheckoutQueries(q).ProcessExpiredReservations(ctx, 100); err != nil {
@@ -160,6 +166,12 @@ func expireHold(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uuid
 	if _, err := ordering.RunExpireSweep(ctx, q, time.Now().UTC(), 100, logger); err != nil {
 		t.Fatalf("order sweep: %v", err)
 	}
+}
+
+// expireHold is endHold of an order that waited for its payment until then.
+func expireHold(t *testing.T, ctx context.Context, pool *pgxpool.Pool, csID uuid.UUID) {
+	t.Helper()
+	endHold(t, ctx, pool, csID)
 	var cs, ord string
 	_ = pool.QueryRow(ctx, `SELECT cs.state, o.status FROM checkout_sessions cs JOIN orders o ON o.checkout_session_id = cs.id WHERE cs.id = $1`, csID).Scan(&cs, &ord)
 	if cs != "expired" || ord != "expired" {
