@@ -115,6 +115,9 @@ func (h *Handler) decideLinkedPurchaseTx(ctx context.Context, tx pgx.Tx, intentI
 		return pi, false, errLinkedDecisionConflict
 	}
 	if outcome == "succeeded" {
+		if noMoneyBehind(ctx, pi) {
+			return pi, false, errNoMoney
+		}
 		// Before anything is written: neither the tickets nor the goods of the
 		// cart are sold for a date nobody can go to.
 		if err := refuseClosedDateTx(ctx, tx, ord.SessionID); err != nil {

@@ -295,6 +295,9 @@ func (h *Handler) transitionByOperator(ctx context.Context, id uuid.UUID, curren
 	if err != nil {
 		return updated, err
 	}
+	if updated.State == "succeeded" && noMoneyBehind(ctx, current) {
+		return updated, errNoMoney
+	}
 	actor, _ := auth.ActorFromContext(ctx)
 	operatorID, _ := uuid.Parse(actor.ID)
 	if err := recordOperatorDecisionTx(ctx, q, current, updated.State, "operator.transition."+updated.State, operatorID); err != nil {
@@ -314,7 +317,17 @@ func (h *Handler) transitionShopPayment(ctx context.Context, id uuid.UUID, curre
 		return gen.PaymentIntentRow{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	updated, err := h.paymentIntentQueries.WithTx(tx).UpdatePaymentIntentStateGuarded(ctx,
+	q := h.paymentIntentQueries.WithTx(tx)
+	if req.State == "succeeded" {
+		locked, err := q.GetPaymentIntentByIDForUpdate(ctx, id)
+		if err != nil {
+			return gen.PaymentIntentRow{}, err
+		}
+		if noMoneyBehind(ctx, locked) {
+			return gen.PaymentIntentRow{}, errNoMoney
+		}
+	}
+	updated, err := q.UpdatePaymentIntentStateGuarded(ctx,
 		id, current.State, req.State,
 		req.ScaRedirectURL, req.ClientSecret,
 		req.FailureCode, req.FailureMessage,

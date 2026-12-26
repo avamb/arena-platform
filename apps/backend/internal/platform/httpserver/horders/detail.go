@@ -181,11 +181,35 @@ func pickPaymentIntent(intents []gen.PaymentIntentRow) *gen.PaymentIntentRow {
 	return &intents[0]
 }
 
+// boughtOrder reports whether the payment completed the order's checkout, that
+// is, bought its tickets and goods. Asked only where paymentEntry needs it: for
+// a succeeded payment with an old failure. Unknown is false.
+func (h *Handler) boughtOrder(ctx context.Context, pi *gen.PaymentIntentRow) bool {
+	if pi == nil || pi.State != "succeeded" || pi.CheckoutSessionID == nil || (pi.FailureCode == nil && pi.FailureMessage == nil) {
+		return false
+	}
+	cs, err := h.queries.GetCheckoutSessionByID(ctx, *pi.CheckoutSessionID)
+	if err != nil {
+		h.logger.Warn("horders: checkout lookup failed",
+			slog.String("payment_intent_id", pi.ID.String()), slog.Any("error", err))
+		return false
+	}
+	return cs.State == "completed" && cs.PaymentIntentID != nil && strings.TrimSpace(*cs.PaymentIntentID) == pi.ID.String()
+}
+
 // paymentEntry shapes the chosen intent; nil when the order has none (a
 // gateway order paid on the selling site, an invitation, a free order).
-func paymentEntry(pi *gen.PaymentIntentRow) map[string]any {
+func paymentEntry(pi *gen.PaymentIntentRow, bought bool) map[string]any {
 	if pi == nil {
 		return nil
+	}
+	// A payment that failed or was parked first and succeeded later keeps the
+	// old reason in its row (the review and the refund rules read it). It
+	// explains nothing about a payment that bought the order, and it is the
+	// only explanation of one that became succeeded to be returned.
+	failureCode, failureMessage := pi.FailureCode, pi.FailureMessage
+	if bought {
+		failureCode, failureMessage = nil, nil
 	}
 	return map[string]any{
 		"id":                  pi.ID.String(),
@@ -195,8 +219,8 @@ func paymentEntry(pi *gen.PaymentIntentRow) map[string]any {
 		"provider_charge_ref": pi.ProviderChargeRef,
 		"amount":              pi.Amount,
 		"currency":            pi.Currency,
-		"failure_code":        pi.FailureCode,
-		"failure_message":     pi.FailureMessage,
+		"failure_code":        failureCode,
+		"failure_message":     failureMessage,
 		"hosted_checkout_url": pi.HostedCheckoutURL,
 		"created_at":          pi.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":          pi.UpdatedAt.UTC().Format(time.RFC3339),
@@ -312,7 +336,7 @@ func (h *Handler) loadDetailExtras(ctx context.Context, order gen.OrderRow) (det
 			slog.String("order_id", order.ID.String()), slog.Any("error", err))
 	}
 	pi := pickPaymentIntent(intents)
-	ex.payment = paymentEntry(pi)
+	ex.payment = paymentEntry(pi, h.boughtOrder(ctx, pi))
 	ex.reason = unpaidReason(order.Status, pi)
 
 	ex.letters = h.orderLetters(ctx, order.ID)

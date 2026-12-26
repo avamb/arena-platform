@@ -96,8 +96,14 @@ const finalLossSQL = `(NOT d.is_inquiry AND (COALESCE(d.outcome, '') = 'lost' OR
 // refunds row aliased r (the queue's retry verdict, list.go).
 var (
 	disputeOpenListSQL = `EXISTS (SELECT 1 FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + openDisputeSQL + `)`
-	disputeLostListSQL = `COALESCE((SELECT SUM(d.amount_minor) FROM (` + disputesOfPaymentSQL("r.payment_intent_id") + `) d WHERE ` + finalLossSQL + `), 0)`
+	disputeLostListSQL = LostToDisputesSQL("r.payment_intent_id")
 )
+
+// LostToDisputesSQL is DisputeHold.Lost of the payment named by the SQL
+// expression pay.
+func LostToDisputesSQL(pay string) string {
+	return `COALESCE((SELECT SUM(d.amount_minor) FROM (` + disputesOfPaymentSQL(pay) + `) d WHERE ` + finalLossSQL + `), 0)`
+}
 
 // disputeHoldSQL answers one row (open, lost) for the payment $1.
 var disputeHoldSQL = `SELECT COALESCE(bool_or(` + openDisputeSQL + `), false),

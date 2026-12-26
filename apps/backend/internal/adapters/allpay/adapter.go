@@ -111,10 +111,13 @@ const (
 	ErrCodeOrderCancelled = 28
 )
 
-// Failure codes of a payment AllPay took in test mode on a live config, and of
-// a page asked for under a cancelled order_id.
+// Failure codes of a payment AllPay does not know, of one it took in test mode
+// on a live config, of one it charged in another currency, and of a page asked
+// for under a cancelled order_id.
 const (
+	FailureOrderNotFound  = "allpay_order_not_found"
 	FailureTestPayment    = "allpay_test_payment_on_live_config"
+	FailureChargeCurrency = "allpay_charge_currency_differs"
 	failureTestPage       = "allpay_test_mode_on_live_config"
 	failureOrderCancelled = "allpay_order_cancelled"
 )

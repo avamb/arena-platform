@@ -233,7 +233,7 @@ func (a *Adapter) confirmPaid(ctx context.Context, ev payments.NormalizedEvent, 
 		ev.Kind = payments.EventPaymentManualReview
 		ev.AmountMinor, ev.Currency = 0, ""
 		ev.Attempt = nil // nothing confirms that anybody paid
-		ev.FailureCode = "allpay_order_not_found"
+		ev.FailureCode = FailureOrderNotFound
 		ev.FailureMessage = "AllPay has no such order under this API login"
 		return ev, nil
 	}
@@ -275,7 +275,7 @@ func (a *Adapter) confirmedEvent(ev payments.NormalizedEvent, st *PaymentStatus)
 		// the card paid. A human decides, no tickets.
 		ev.Kind = payments.EventPaymentManualReview
 		ev.AmountMinor, ev.Currency = st.ChargedMinor(), st.Currency
-		ev.FailureCode = "allpay_charge_currency_differs"
+		ev.FailureCode = FailureChargeCurrency
 		ev.FailureMessage = "AllPay charged the card in " + st.ChargeCurrency + ", the order is in " + st.Currency
 		return ev, nil
 	case st.Status == StatusPaid:
