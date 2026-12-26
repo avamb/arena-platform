@@ -129,7 +129,18 @@ func (h *Handler) settleDateGoneTx(ctx context.Context, tx pgx.Tx, q *gen.Querie
 // order and the caller keeps them, so the answer holds until that call. A
 // payment made before the cancellation, its hold still live, is not covered:
 // it would get tickets, and after a failure only a person decides on those.
+// Nor is a payment an operator closed.
 func dateGoneAfterFailureTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, pi gen.PaymentIntentRow, route WebhookRoute) (bool, error) {
+	// A person closed the payment as failed: the money may be back already,
+	// so only a person says what this notice means.
+	var decided bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_intent_events
+		WHERE payment_intent_id = $1 AND event_type LIKE 'operator.%')`, pi.ID).Scan(&decided); err != nil {
+		return false, fmt.Errorf("look for an operator's decision: %w", err)
+	}
+	if decided {
+		return false, nil
+	}
 	cs, err := q.LockCheckoutSessionForPayment(ctx, *pi.CheckoutSessionID)
 	if err != nil {
 		return false, fmt.Errorf("lock checkout: %w", err)

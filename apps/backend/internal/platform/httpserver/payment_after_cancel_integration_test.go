@@ -885,6 +885,43 @@ func TestPaymentAfterCancel_FailedFirst(t *testing.T) {
 	})
 }
 
+// An operator closed the parked payment as failed, because the money went back
+// in the provider's dashboard. The date is cancelled later and the provider
+// sends one more paid notice, of another type: a person decides again. As a
+// succeeded payment it could be returned a second time.
+func TestPaymentAfterCancel_OperatorClosedIt(t *testing.T) {
+	srv := newRBIServer(t)
+	for _, goods := range []bool{false, true} {
+		t.Run(fmt.Sprintf("goods %v", goods), func(t *testing.T) {
+			e := pacEnv(t, srv)
+			s, _ := e.pacStart(t, goods)
+			if !goods { // an operator closes a cart with goods only before its hold ends
+				expireHold(t, t.Context(), e.pool, s.cs)
+			}
+			e.exec(t, `UPDATE payment_intents SET state = 'failed', failed_at = now() WHERE id = $1`, s.pay)
+			state := func(want string) {
+				t.Helper()
+				if got := e.str(t, `SELECT state || ' ' || COALESCE(failure_code, '-') FROM payment_intents WHERE id = $1`, s.pay); got != want {
+					t.Fatalf("payment = %s, want %s", got, want)
+				}
+			}
+			e.mustPacPay(t, s)
+			state("manual_review paid_after_failure")
+			if code, out := e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": "failed"}); code != http.StatusOK {
+				t.Fatalf("operator's decision = %d %v", code, out)
+			}
+			e.mustPacCancel(t)
+			// The first notice was of another type, so the next one is no repeat.
+			e.exec(t, `UPDATE payment_intent_events SET event_type = 'exc.first_paid' WHERE payment_intent_id = $1 AND event_type NOT LIKE 'operator.%'`, s.pay)
+			e.mustPacPay(t, s)
+			state("manual_review paid_after_failure")
+			if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n != 0 {
+				t.Error("the payment was given to the organizer")
+			}
+		})
+	}
+}
+
 // A dispute at the buyer's bank holds the refund of such an order like any
 // other, in the options, in the refund itself and in the queue; a loss looks
 // for no tickets.
