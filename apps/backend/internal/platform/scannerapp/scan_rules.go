@@ -31,11 +31,6 @@ const (
 	// of its pass window: a phone cannot have read a code before any of
 	// them, so an earlier time is a wrong clock.
 	FactMaxAge = 48 * time.Hour
-	// PassUndoWindow: a pass device may undo its own entry for this long
-	// after it, counted to the arrival of the undo at the server (a queued
-	// undo cannot stretch the term by its phone time); an organizer device
-	// has no limit.
-	PassUndoWindow = 15 * time.Minute
 	// PassClosedTolerance: a device of a closed pass uploads the facts it
 	// took while the pass was open; a fact read later than the close plus
 	// this is refused pass_closed like a question and changes nothing.

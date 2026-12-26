@@ -8972,11 +8972,14 @@ export interface paths {
         /**
          * Scanner app - record scans of the door
          * @description Spec 69 appendix C (MA-14). A batch of 1 to 100 records: an entry, an
-         *     exit, a check without a mark, a manual mark, an undo of a mark or the
-         *     decision of a controller. A record without `offline` is a question:
+         *     exit, a check without a mark, a manual mark, a legacy undo request or
+         *     the decision of a controller. New `undo` requests (including queued
+         *     ones from older clients) are refused for both device roles. A valid
+         *     in-scope target yields `nothing_to_undo`. The admission stays recorded.
+         *     Use an online `exit` when enabled for the session. A record without `offline` is a question:
          *     the server decides. A record with `offline` is a fact the phone took
          *     without the server: it is stored always and answered with the server's
-         *     own verdict, but a refusal after the fact is impossible. The key of a
+         *     own verdict, but a recorded admission cannot be erased by a refusal. The key of a
          *     record is the device plus `scan_id`; a repeat of a stored `scan_id`
          *     returns the original verdict with `replayed: true`.
          *
@@ -39286,7 +39289,7 @@ export interface components {
              * @description Made by the phone before the first send and never changed; with the device it is the key of the record.
              */
             scan_id: string;
-            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`. */
+            /** @description `entry`, `exit`, `check` (no mark), `manual`, `undo` (legacy, always refused for new records) or `override`. */
             kind: string;
             /** @description The dates the screen scans now; a ticket is looked up only among them and inside the dates of the device. */
             session_ids: string[];

@@ -21188,7 +21188,7 @@ type ScannerAppScanRecord struct {
 	// Decision For `override`, `admit` or `deny`.
 	Decision *string `json:"decision,omitempty"`
 
-	// Kind `entry`, `exit`, `check` (no mark), `manual`, `undo` or `override`.
+	// Kind `entry`, `exit`, `check` (no mark), `manual`, `undo` (legacy, always refused for new records) or `override`.
 	Kind string `json:"kind"`
 
 	// Offline Present on a record from the offline queue.
