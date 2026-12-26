@@ -17,6 +17,9 @@ func (w *Wizard) Apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 	d.rejected = ""
 	note, err := w.apply(ctx, ws, d, in)
 	if err == nil {
+		if in := strings.TrimSpace(in.Data); d.Step != before && in != "cancel" && in != "back" {
+			d.Untouched = false
+		}
 		// What the edit card lists is the draft against the loaded event,
 		// worked out after every answer (wizard_undo.go).
 		d.refreshChanged()
@@ -159,17 +162,17 @@ func (w *Wizard) ack(ws WizSession, step string, d *Draft) string {
 		}
 	case stTPrice:
 		if c := lastCat(); c != nil {
-			return line("bot.wz.ack_price", FormatMoney(c.PriceMinor, cur, loc))
+			return line("bot.wz.ack_price", w.priceText(loc, c.PriceMinor, cur))
 		}
 	case stTChangePrice:
 		if sched := d.tk().Schedule; len(sched) > 0 {
 			st := sched[len(sched)-1]
-			return line("bot.wz.ack_step", t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(st.From), "Price": FormatMoney(st.PriceMinor, cur, loc)}))
+			return line("bot.wz.ack_step", t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(st.From), "Price": w.priceText(loc, st.PriceMinor, cur)}))
 		}
 	case stTCatName:
 		return line("bot.wz.ack_category", Esc(d.Scratch.Cat.Name))
 	case stTCatPrice:
-		return line("bot.wz.ack_price", FormatMoney(d.Scratch.Cat.PriceMinor, cur, loc))
+		return line("bot.wz.ack_price", w.priceText(loc, d.Scratch.Cat.PriceMinor, cur))
 	case stTCatPlaces:
 		if c := lastCat(); c != nil && c.Places > 0 {
 			return line("bot.wz.ack_places", itoa(c.Places))

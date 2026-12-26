@@ -348,7 +348,7 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 	case stTChangeMore:
 		items := []string{}
 		for _, s := range d.tk().Schedule {
-			items = append(items, t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": FormatMoney(s.PriceMinor, d.currencyOrGuess(), loc)}))
+			items = append(items, t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": w.priceText(loc, s.PriceMinor, d.currencyOrGuess())}))
 		}
 		return Screen{Text: header(3, "bot.wz.title_tickets") + t("bot.wz.ask_t_change_more", map[string]any{"List": strings.Join(items, ", ")}),
 			Buttons: nav([]Button{btn("bot.wz.t_change_more_btn", "more"), btn("bot.wz.t_change_done_btn", "done")})}, nil
@@ -452,6 +452,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 			Buttons: nav([]Button{btn("bot.wz.publish_now_btn", "pub:now")}, []Button{btn("bot.wz.publish_later_btn", "pub:later")})}, nil
 
 	case stEditMenu:
+		if d.Created && len(d.liveDates()) == 0 {
+			// Every saved date was cancelled on the site and none is left to send.
+			return Screen{Text: t("bot.wz.created_all_cancelled", map[string]any{"Name": Esc(d.Event.Name)}), Buttons: [][]Button{
+				{btn("bot.wz.edit_b_date", "e:date")},
+				{btn("bot.wz.open_event_btn", openEventData+d.Event.EventID+":1")},
+				{btn("bot.wz.edit_exit_btn", "cancel")},
+			}}, nil
+		}
 		text := t("bot.wz.edit_card_title", nil) + w.Summary(loc, d)
 		changes := d.changes()
 		marked := map[string]bool{}
@@ -484,6 +492,14 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 					label := t("bot.wz.edit_undo_btn", map[string]any{"What": w.undoLabel(loc, d, c.Key)})
 					rows = append(rows, []Button{{Label: truncate(label, 56), Data: "e:undo:" + c.Key}})
 				}
+			} else if d.Created {
+				for _, c := range changes {
+					if c.Field != "dates" {
+						continue
+					}
+					label := t("bot.wz.edit_undo_btn", map[string]any{"What": w.undoLabel(loc, d, c.Key)})
+					rows = append(rows, []Button{{Label: truncate(label, 56), Data: "e:drop:" + itoa(c.Idx+1)}})
+				}
 			}
 		} else {
 			text += "\n\n" + t("bot.wz.edit_card_clean", nil)
@@ -514,17 +530,22 @@ func (w *Wizard) render(ctx context.Context, ws WizSession, d *Draft) (Screen, e
 		if d.Mode == ModeEdit {
 			// Leaving an edit says what the draft holds, so "keep" and
 			// "delete" are about something the person can see.
-			text := t("bot.wz.cancel_ask_edit", nil) + "\n\n" + t("bot.wz.cancel_draft_empty", nil)
-			if lines := w.changeLines(loc, ws.OrgName, d); len(lines) > 0 {
-				text = t("bot.wz.cancel_ask_edit", nil) + "\n\n" + t("bot.wz.cancel_draft_has", map[string]any{"List": strings.Join(lines, "\n")})
+			ask := "bot.wz.cancel_ask_edit"
+			if d.partlySaved() {
+				ask = "bot.wz.cancel_ask_partly"
 			}
+			text := t(ask, nil) + "\n\n" + t("bot.wz.cancel_draft_empty", nil)
+			if lines := w.changeLines(loc, ws.OrgName, d); len(lines) > 0 {
+				text = t(ask, nil) + "\n\n" + t("bot.wz.cancel_draft_has", map[string]any{"List": strings.Join(lines, "\n")})
+			}
+			text = joinNotes(w.unknownLeft(loc, d), text)
 			return Screen{Text: clipMessage(text, maxMessageRunes), Buttons: [][]Button{
 				{btn("bot.wz.cancel_keep_btn", "cancel:keep")},
 				{btn("bot.wz.cancel_drop_edit_btn", "cancel:drop")},
 				{btn("bot.wz.cancel_continue_btn", "cancel:no")},
 			}}, nil
 		}
-		return Screen{Text: t("bot.wz.cancel_ask_create", nil), Buttons: [][]Button{
+		return Screen{Text: joinNotes(w.unknownLeft(loc, d), t("bot.wz.cancel_ask_create", nil)), Buttons: [][]Button{
 			{btn("bot.wz.cancel_continue_btn", "cancel:no")},
 			{btn("bot.wz.cancel_keep_btn", "cancel:keep")},
 			{btn("bot.wz.cancel_drop_btn", "cancel:drop")},
@@ -639,9 +660,9 @@ func (w *Wizard) ticketsText(loc, cur string, tk *DraftTickets) string {
 			c := tk.Categories[0]
 			sched := ""
 			for _, s := range tk.Schedule {
-				sched += ", " + t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": FormatMoney(s.PriceMinor, cur, loc)})
+				sched += ", " + t("bot.wz.summary_schedule_item", map[string]any{"Date": DisplayDate(s.From), "Price": w.priceText(loc, s.PriceMinor, cur)})
 			}
-			return t("bot.wz.summary_single", map[string]any{"Name": Esc(c.Name), "Price": FormatMoney(c.PriceMinor, cur, loc), "Schedule": sched})
+			return t("bot.wz.summary_single", map[string]any{"Name": Esc(c.Name), "Price": w.priceText(loc, c.PriceMinor, cur), "Schedule": sched})
 		}
 	case ModeParallel:
 		return t("bot.wz.summary_parallel", map[string]any{"List": w.categoriesList(loc, cur, tk)})
@@ -742,7 +763,7 @@ func isTicketStep(step string) bool {
 func (w *Wizard) categoriesList(loc, cur string, tk *DraftTickets) string {
 	parts := []string{}
 	for _, c := range tk.Categories {
-		p := Esc(c.Name) + " " + FormatMoney(c.PriceMinor, cur, loc)
+		p := Esc(c.Name) + " " + w.priceText(loc, c.PriceMinor, cur)
 		if sq := colorEmoji(c.Color); sq != "" {
 			p = sq + " " + p
 		}

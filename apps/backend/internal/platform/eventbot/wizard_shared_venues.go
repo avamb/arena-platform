@@ -87,7 +87,7 @@ func (w *Wizard) venuesOf(ctx context.Context, ws WizSession, ids []string) (map
 	if io, ok := w.refs.(VenueByIDIO); ok {
 		for _, id := range missing() {
 			v, err := io.VenueByID(ctx, ws.JWT, id)
-			if IsAPIError(err, http.StatusNotFound) || IsAPIError(err, http.StatusForbidden) {
+			if (IsAPIError(err, http.StatusNotFound) && APIErrorCode(err) == "venue.not_found") || IsAPIError(err, http.StatusForbidden) {
 				continue
 			}
 			if err != nil {

@@ -101518,7 +101518,8 @@ export interface operations {
              *     different `externalRef` (`import.external_ref_conflict`), or the
              *     session resolved by `externalRef`/`actionEventId` belongs to a
              *     different event than the supplied `actionId`
-             *     (`import.action_mismatch`), or a source=arena bundle names
+             *     (`import.action_mismatch`), or that session or its event is deleted
+             *     (`import.session_deleted`), or a source=arena bundle names
              *     another seating plan version than the existing session's
              *     (`import.seating_plan_version_conflict`).
              */

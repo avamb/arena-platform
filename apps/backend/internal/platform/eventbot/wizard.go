@@ -122,7 +122,19 @@ var AgeOptions = []string{"0+", "6+", "12+", "16+", "18+"}
 
 // Draft is the wizard state, stored as bot_drafts.state.
 type Draft struct {
-	Version  int            `json:"version"`
+	Version int `json:"version"`
+	// Key names the draft in the idempotency keys of its save; empty in a draft
+	// stored before it existed (adoptRow, wizard_unknown.go).
+	Key string `json:"key,omitempty"`
+	// Untouched is a draft the person has not answered anything in yet.
+	Untouched bool `json:"untouched,omitempty"`
+	// Created marks the edit of an event this draft itself created and saved
+	// only in part (followCreated).
+	Created bool `json:"created,omitempty"`
+	// Old marks a draft stored before the keys, OldRefs the keys its row may
+	// have sent dates under (wizard_unknown.go).
+	Old      bool           `json:"old,omitempty"`
+	OldRefs  []string       `json:"old_refs,omitempty"`
 	Mode     string         `json:"mode"` // ModeCreate or ModeEdit
 	Step     string         `json:"step"`
 	History  []string       `json:"history"`
@@ -213,7 +225,10 @@ type DraftSession struct {
 	// SessionID is the arena id of an existing session (ModeEdit); "" for a
 	// date the draft adds. An existing date is re-sent by id and keeps the
 	// key it was created under.
-	SessionID   string `json:"session_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Ref is the key a date the draft adds is saved under. It is given at the
+	// first save and never passes to another date (wizard_unknown.go).
+	Ref         string `json:"ref,omitempty"`
 	Date        string `json:"date"` // YYYY-MM-DD
 	Time        string `json:"time"` // HH:MM
 	CountryID   string `json:"country_id"`
@@ -427,6 +442,8 @@ type DraftSaved struct {
 	Sessions   []SavedSession `json:"sessions"`
 	Warnings   []string       `json:"warnings"`
 	LastReason string         `json:"last_reason"`
+	// Pending is the date that was sent and whose answer did not come.
+	Pending *PendingSend `json:"pending,omitempty"`
 	// SeriesDone is set once the new event's tour bind was tried (L-2).
 	SeriesDone bool `json:"series_done,omitempty"`
 }
@@ -534,6 +551,8 @@ type WizSession struct {
 	// sign-in code, so the bot draws no «Править в редакторе» button for them.
 	// The wizard itself never reads it.
 	Superadmin bool
+	// keep stores the draft in the middle of a save; nil outside the bot.
+	keep func(ctx context.Context, d *Draft) error
 }
 
 // WizInput is one answer: a typed text, a button, or an accepted poster.
@@ -629,7 +648,7 @@ func (w *Wizard) WithEventCenter(url string) *Wizard {
 // NewDraft starts a draft at the first question, seeded with the remembered
 // defaults where the question has one.
 func NewDraft() *Draft {
-	return &Draft{Version: draftSchemaVersion, Mode: ModeCreate, Step: stEvSeller, Publish: true}
+	return &Draft{Version: draftSchemaVersion, Key: newDraftKey(), Untouched: true, Mode: ModeCreate, Step: stEvSeller, Publish: true}
 }
 
 // ─── parsing helpers ──────────────────────────────────────────────────────────
@@ -939,9 +958,11 @@ func (d *Draft) back() bool {
 	if len(d.History) == 0 {
 		return false
 	}
+	from := d.Step
 	d.Step = d.History[len(d.History)-1]
 	d.History = d.History[:len(d.History)-1]
 	d.clearDateDialog()
+	d.takeBack(from, d.Step)
 	return true
 }
 
@@ -1489,6 +1510,10 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		d.goTo(stTChangePrice)
 
 	case stTChangePrice:
+		if !d.stepInHand() {
+			d.Step = stTChangeDate
+			return d.reject("err_step_undated", t("bot.wz.err_step_undated", nil)), nil
+		}
 		p, ok := ParsePriceMinor(text)
 		if !ok {
 			return d.reject("err_price", t("bot.wz.err_price", nil)), nil
@@ -1534,10 +1559,16 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		if line := d.siteLine(); outOfTurn(line, len(d.tk().Categories), text) {
 			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
 		}
-		d.Scratch.Cat = DraftCategory{Name: text}
+		// A renamed category keeps what it is; a new one starts empty.
+		c := d.Scratch.Cat
+		d.Scratch.Cat = DraftCategory{Name: text, Addon: c.Addon, Goods: c.Goods, Color: c.Color}
 		d.goTo(stTCatPrice)
 
 	case stTCatPrice:
+		if !d.catInHand() {
+			d.Step = stTCatName
+			return d.reject("err_cat_unnamed", t("bot.wz.err_cat_unnamed", nil)), nil
+		}
 		p, ok := ParsePriceMinor(text)
 		if !ok {
 			return d.reject("err_price", t("bot.wz.err_price", nil)), nil
@@ -1553,6 +1584,10 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		}
 
 	case stTCatLast:
+		if !d.catInHand() {
+			d.Step = stTCatName
+			return d.reject("err_cat_unnamed", t("bot.wz.err_cat_unnamed", nil)), nil
+		}
 		if line, n := d.siteLine(), len(d.tk().Categories)+1; line != nil && ((data == "last" && n != len(line)) || (data == "next" && n >= len(line))) {
 			return d.reject("line_fixed", t("bot.wz.line_fixed", map[string]any{"Count": len(line)})), nil
 		}
@@ -1560,33 +1595,41 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 		case "last":
 			// The last category sells until the session starts: it has no end.
 			d.Scratch.Cat.SellUntil, d.Scratch.Cat.SellLimit = "", 0
-			d.carryTierID(&d.Scratch.Cat)
-			d.tk().Categories = append(d.tk().Categories, d.Scratch.Cat)
-			d.Scratch.Cat = DraftCategory{}
+			d.closeCategory()
 			note = w.endTickets(loc, d)
 		case "next":
 			d.goTo(stTCatUntil)
 		}
 
 	case stTCatPlaces:
+		if !d.catInHand() {
+			d.Step = stTCatName
+			return d.reject("err_cat_unnamed", t("bot.wz.err_cat_unnamed", nil)), nil
+		}
 		n, ok := ParseCount(text)
 		if !ok {
 			return d.reject("err_places", t("bot.wz.err_places", nil)), nil
 		}
 		d.Scratch.Cat.Places = n
-		d.carryTierID(&d.Scratch.Cat)
-		d.tk().Categories = append(d.tk().Categories, d.Scratch.Cat)
-		d.Scratch.Cat = DraftCategory{}
+		d.closeCategory()
 		d.goTo(stTCatMore)
 
 	case stTCatUntil:
+		if !d.catInHand() {
+			d.Step = stTCatName
+			return d.reject("err_cat_unnamed", t("bot.wz.err_cat_unnamed", nil)), nil
+		}
 		until, limit, ok := ParseCategoryEnd(text)
 		if !ok {
 			return d.reject("err_cat_end", t("bot.wz.err_cat_end", nil)), nil
 		}
 		if end := d.savedEnd(); until == "" && end != "" {
-			example := max(end, lastUntil(d.tk().Categories)) // a day the next check accepts
-			return d.reject("end_kept", t("bot.wz.end_kept", map[string]any{"Name": Esc(d.Scratch.Cat.Name), "Date": DisplayDate(end), "Example": DisplayDate(example), "Count": limit})), nil
+			data := map[string]any{"Name": Esc(d.Scratch.Cat.Name), "Date": DisplayDate(end), "Count": limit}
+			if example := d.exampleEnd(end); example != "" {
+				data["Example"] = DisplayDate(example)
+				return d.reject("end_kept", t("bot.wz.end_kept", data)), nil
+			}
+			return d.reject("end_kept", t("bot.wz.end_kept_plain", data)), nil
 		}
 		if until != "" && !d.workZonesKnown() {
 			return d.reject("no_zone_steps", t("bot.wz.no_zone_steps", nil)), nil
@@ -1595,14 +1638,13 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 			return d.reject("err_until_order", t("bot.wz.err_until_order", map[string]any{"Name": Esc(d.Scratch.Cat.Name)})), nil
 		}
 		d.Scratch.Cat.SellUntil, d.Scratch.Cat.SellLimit = until, limit
-		d.carryTierID(&d.Scratch.Cat)
-		d.tk().Categories = append(d.tk().Categories, d.Scratch.Cat)
-		d.Scratch.Cat = DraftCategory{}
+		d.closeCategory()
 		d.goTo(stTCatName) // it ends, so another follows
 
 	case stTCatMore:
 		switch data {
 		case "more":
+			d.Scratch.Cat = DraftCategory{}
 			d.goTo(stTCatName)
 		case "addon":
 			if tk := d.tk(); tk.Mode == ModeParallel && len(tk.Categories) >= 2 {
@@ -1738,6 +1780,18 @@ func (w *Wizard) apply(ctx context.Context, ws WizSession, d *Draft, in WizInput
 				return t("bot.wz.edit_undone", map[string]any{"What": what}), nil
 			}
 			return "", nil
+		}
+		if raw, ok := strings.CutPrefix(data, "e:drop:"); ok {
+			// A date of an event created in part that is not on the site yet.
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > len(d.Sessions) {
+				return "", nil
+			}
+			when := dateLabel(d.Sessions[n-1])
+			if !d.dropUnsent(n - 1) {
+				return "", nil
+			}
+			return t("bot.wz.s_removed", map[string]any{"When": when}), nil
 		}
 		switch data {
 		case "publish":

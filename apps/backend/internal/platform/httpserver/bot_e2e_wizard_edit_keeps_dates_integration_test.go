@@ -38,15 +38,50 @@ type keepWorld struct {
 	country string
 	city    string
 	base    string
+	sent    []sentUpdate
+}
+
+type sentUpdate struct {
+	at    time.Time
+	press bool
+}
+
+// withinLimits fails a test that comes near the bot's limits for one account
+// (120 presses and 30 messages a minute): on a faster machine it would meet
+// them. Such a test is split, one account each.
+func (w *keepWorld) withinLimits(upd string) {
+	w.t.Helper()
+	now := time.Now()
+	w.sent = append(w.sent, sentUpdate{at: now, press: strings.Contains(upd, `"callback_query"`)})
+	presses, messages := 0, 0
+	for _, s := range w.sent {
+		switch {
+		case now.Sub(s.at) > time.Minute:
+		case s.press:
+			presses++
+		default:
+			messages++
+		}
+	}
+	if presses > 100 || messages > 25 {
+		w.t.Fatalf("%d presses and %d messages in a minute from one account: split the test", presses, messages)
+	}
 }
 
 func newKeepWorld(t *testing.T, user int64) *keepWorld {
+	return newKeepWorldVia(t, user, func(h http.Handler) http.Handler { return h })
+}
+
+// newKeepWorldVia is newKeepWorld whose bot reaches the API through front.
+func newKeepWorldVia(t *testing.T, user int64, front func(http.Handler) http.Handler) *keepWorld {
 	pool := onboardingIntegrationPool(t)
 	f := newBotInviteFixture(t, pool)
 	srv := buildBotIntegrationServer(t, pool)
 	api := httptest.NewServer(srv.router)
 	t.Cleanup(api.Close)
 	srv.cfg.AppPublicURL = api.URL
+	proxy := httptest.NewServer(front(srv.router))
+	t.Cleanup(proxy.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	mail := f.newEmail("keep")
 	if rec := f.invite(srv, f.ownerID, fmt.Sprintf(`{"email":%q,"role":"manager","locale":"ru"}`, mail)); rec.Code != http.StatusCreated {
@@ -83,7 +118,7 @@ func newKeepWorld(t *testing.T, user int64) *keepWorld {
 	}
 	w.tg = newStubTelegram(t)
 	bot, err := eventbot.New(eventbot.Options{Token: "123:test-token", Queries: gen.New(pool),
-		Arena:  eventbot.NewArenaClient(api.URL, botTestServiceToken, api.Client()),
+		Arena:  eventbot.NewArenaClient(proxy.URL, botTestServiceToken, proxy.Client()),
 		Minter: eventbot.NewTokenMinter(botTestJWTSecret, botTestJWTIssuer, botTestJWTAudience),
 		Texts:  eventbot.NewTexts(bundle), TelegramServerURL: w.tg.srv.URL, HTTPClient: w.tg.srv.Client(),
 		TicketsBaseURL: "https://tickets.test", MessageRateLimit: -1})
@@ -104,8 +139,9 @@ func (w *keepWorld) row(sql string, args []any, dst ...any) {
 }
 
 // step sends one update, waits until the bot is quiet and returns all it said.
-func (w *keepWorld) step(label, upd string, expect string) string {
+func (w *keepWorld) step(upd string, expect string) string {
 	w.t.Helper()
+	w.withinLimits(upd)
 	m := w.tg.mark()
 	w.tg.push(upd)
 	w.tg.waitSince(w.t, m, expect)
@@ -128,20 +164,22 @@ func (w *keepWorld) step(label, upd string, expect string) string {
 func (w *keepWorld) press(data, expect string) string {
 	w.t.Helper()
 	if !w.tg.waitButton(w.user, data, 3*time.Second) {
-		w.t.Fatalf("no live button %s", data)
+		w.tg.mu.Lock()
+		defer w.tg.mu.Unlock()
+		w.t.Fatalf("no live button %s, the last message:\n%s", data, w.tg.sent[len(w.tg.sent)-1])
 	}
-	return w.step("press "+data, e2eCallbackAs(w.user, data), expect)
+	return w.step(e2eCallbackAs(w.user, data), expect)
 }
 
 // open presses a button of another screen, after /menu.
 func (w *keepWorld) open(data, expect string) string {
 	w.t.Helper()
-	w.step("menu", e2eMessageAs(w.user, "/menu"), "Что будем делать")
-	return w.step("open "+data, e2eCallbackAs(w.user, data), expect)
+	w.step(e2eMessageAs(w.user, "/menu"), "Что будем делать")
+	return w.step(e2eCallbackAs(w.user, data), expect)
 }
 func (w *keepWorld) say(s, expect string) string {
 	w.t.Helper()
-	return w.step("say "+s, e2eMessageAs(w.user, s), expect)
+	return w.step(e2eMessageAs(w.user, s), expect)
 }
 
 func (w *keepWorld) event(name, day, start, end string, cats []bil24compat.ImportSessionCategory) (ev, ses uuid.UUID) {

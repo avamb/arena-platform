@@ -479,6 +479,28 @@ func (d *Draft) savedEnd() string {
 	return site.Categories[n].SellUntil
 }
 
+// exampleEnd is a last day the category being entered can be given, for the
+// hint about its stored one (end): not before the category ahead of it ends,
+// and after that day when this category starts selling only then (setProblem).
+// It is "" when such a day would be after the date itself.
+func (d *Draft) exampleEnd(end string) string {
+	i, ok := d.workDate()
+	if !ok {
+		return ""
+	}
+	cats := d.tk().Categories
+	day := max(end, lastUntil(cats))
+	if n := len(cats); n > d.siteTickets(i).Selling && n > 0 && cats[n-1].SellUntil != "" && cats[n-1].SellLimit == 0 {
+		if prev, err := time.Parse(isoLayout, cats[n-1].SellUntil); err == nil {
+			day = max(day, prev.AddDate(0, 0, 1).Format(isoLayout))
+		}
+	}
+	if day > d.Sessions[i].Date {
+		return ""
+	}
+	return day
+}
+
 // takesClosedName reports a name that belongs to a closed category beside the
 // ones on sale: under that name a category would not be sold, or two could not
 // be told apart.
