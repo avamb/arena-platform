@@ -14,10 +14,21 @@
 -- events.cancelled_at
 --     When the whole event was cancelled (events.status). A payment after it
 --     follows the same rule. NULL for an event cancelled before this column or
---     by an older image: the time is then unknown.
+--     by an older image: the time is then unknown, and is not guessed here.
+--     Archiving such an event sets it (UpdateEventStatus).
+
+--
+-- events comes before late_payments in both directions: a payment writes its
+-- date (the trigger of sessions writes the event) and then late_payments, so
+-- the other order deadlocks with it.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE events ADD COLUMN cancelled_at timestamptz;
+
+COMMENT ON COLUMN events.cancelled_at IS
+    'When the event was cancelled; kept when it is archived afterwards. NULL when it was not, or the time is unknown.';
 
 ALTER TABLE late_payments
     ADD COLUMN organizer_notice text NOT NULL DEFAULT '',
@@ -33,19 +44,14 @@ ALTER TABLE late_payments
 COMMENT ON COLUMN late_payments.organizer_notice IS
     'Notice to the organizer about a payment for a cancelled date: empty, sent or unreachable.';
 
-ALTER TABLE events ADD COLUMN cancelled_at timestamptz;
-
-COMMENT ON COLUMN events.cancelled_at IS
-    'When the event was cancelled; kept when it is archived afterwards. NULL when it was not, or the time is unknown.';
-
 CREATE INDEX late_payments_order_idx ON late_payments (order_id) WHERE outcome = 'organizer_decides';
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 
-DROP INDEX IF EXISTS late_payments_order_idx;
-
 ALTER TABLE events DROP COLUMN IF EXISTS cancelled_at;
+
+DROP INDEX IF EXISTS late_payments_order_idx;
 
 -- The older code knows neither value: such a payment reads as one a person
 -- must return.

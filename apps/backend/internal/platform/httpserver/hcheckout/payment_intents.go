@@ -1379,6 +1379,23 @@ func (h *Handler) applyPlanTx(ctx context.Context, tx pgx.Tx, plan applyPlan) (A
 		}
 	}
 
+	// Step 0a: a payment that had failed and is paid after all (its amount
+	// agrees) does not wait for an operator when its date is cancelled: it is
+	// a succeeded payment, and settleDateGoneTx below leaves it to the
+	// organizer like every other one.
+	if targetState == "manual_review" && derefStr(req.FailureCode) == failureCodePaidAfterFailure && pi.CheckoutSessionID != nil {
+		gone, goneErr := dateGoneAfterFailureTx(ctx, tx, txQ, lockedIntent, route)
+		if goneErr != nil {
+			h.logger.Error("webhook: date check of a payment after its failure failed",
+				slog.String("payment_intent_id", pi.ID.String()), slog.String("error", goneErr.Error()))
+			return ApplyResult{}, applyErr(http.StatusInternalServerError, "webhook.checkout_completion_failed", "failed to check the date of the payment", "")
+		}
+		if gone {
+			targetState, parkCheckout = "succeeded", false
+			req.FailureCode, req.FailureMessage = nil, nil
+		}
+	}
+
 	// Step 1: Idempotency check within the transaction.
 	// InsertPaymentIntentEvent uses ON CONFLICT (provider_payment_id, event_type)
 	// DO NOTHING. If the event was already committed by a prior successful run,

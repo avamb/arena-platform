@@ -485,6 +485,18 @@ func TestPaymentAfterCancel_WholeEvent(t *testing.T) {
 		e.mustPacPay(t, s)
 		e.pacRecorded(t, s)
 	})
+	run("cancelled at an unknown time, then archived", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		noTime(t, e)
+		e.mustEventStatus(t, "archived")
+		e.mustPacPay(t, s)
+		e.pacRecorded(t, s)
+	})
+	run("paid, cancelled at an unknown time, then archived", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustPacPay(t, s)
+		noTime(t, e)
+		e.mustEventStatus(t, "archived")
+		e.pacIssued(t, s, 1)
+	})
 	for _, st := range []string{"archived", "draft"} {
 		run("only "+st, func(t *testing.T, e *rbiEnv, s rbiSale) {
 			e.mustEventStatus(t, st)
@@ -751,6 +763,126 @@ func TestPaymentAfterCancel_Races(t *testing.T) {
 		}
 	}
 	t.Logf("paid before the cancellation %d, after %d", before, after)
+}
+
+// A cancellation of the event, edits of the event that also write its dates, a
+// payment and a write of the date, all at once: none of them is refused by a
+// deadlock.
+func TestPaymentAfterCancel_EventEditAtOnce(t *testing.T) {
+	srv := newRBIServer(t)
+	for range 20 {
+		e := pacEnv(t, srv)
+		s, _ := e.pacStart(t, false)
+		e.stub.markPaid(t, s.cs.String())
+		url := "/v1/organizations/" + e.f.orgID.String() + "/events/" + e.f.eventID.String()
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		at := func(what string, f func() (int, any)) {
+			wg.Go(func() {
+				<-start
+				if code, out := f(); code != http.StatusOK {
+					t.Errorf("%s = %d %v", what, code, out)
+				}
+			})
+		}
+		at("cancel the event", func() (int, any) { code, out := e.eventStatus("cancelled"); return code, out })
+		at("pay", func() (int, any) { code, out := e.pacPay(t, s); return code, out })
+		at("write the date", func() (int, any) {
+			if _, err := e.pool.Exec(t.Context(), `UPDATE sessions SET updated_at = now() WHERE id = $1`, e.f.sessionID); err != nil {
+				return 0, err
+			}
+			return http.StatusOK, nil
+		})
+		for _, body := range []map[string]any{
+			{"description": "New text"}, {"email_note": "Come early"}, {"series_id": nil}, {"name": "New name"},
+		} {
+			body["clear_session_overrides"] = true
+			at(fmt.Sprintf("edit %v", body), func() (int, any) { code, out := e.call(http.MethodPatch, url, body); return code, out })
+		}
+		close(start)
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
+		if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n == 1 {
+			e.pacRecorded(t, s)
+		} else {
+			e.pacIssued(t, s, 1)
+		}
+	}
+}
+
+// The provider first says that the payment failed and then that it is paid. For
+// a date that is gone the organizer decides, as on every such payment; for a
+// date that takes place, and for another amount, an operator does.
+func TestPaymentAfterCancel_FailedFirst(t *testing.T) {
+	srv := newRBIServer(t)
+	failed := func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.exec(t, `UPDATE payment_intents SET state = 'failed', failed_at = now(), failure_code = 'session_expired' WHERE id = $1`, s.pay)
+	}
+	states := func(t *testing.T, e *rbiEnv, s rbiSale) string {
+		return e.str(t, `SELECT p.state || ' ' || COALESCE(p.failure_code, '-') || ' ' || cs.state || ' ' || o.status FROM payment_intents p
+			JOIN checkout_sessions cs ON cs.id = p.checkout_session_id JOIN orders o ON o.checkout_session_id = cs.id WHERE p.id = $1`, s.pay)
+	}
+	for name, gone := range map[string]func(t *testing.T, e *rbiEnv, s rbiSale){
+		"date cancelled":  func(t *testing.T, e *rbiEnv, _ rbiSale) { e.mustPacCancel(t) },
+		"event cancelled": func(t *testing.T, e *rbiEnv, _ rbiSale) { e.mustEventStatus(t, "cancelled") },
+		"hold expired": func(t *testing.T, e *rbiEnv, s rbiSale) {
+			e.mustPacCancel(t)
+			expireHold(t, t.Context(), e.pool, s.cs)
+		},
+	} {
+		for _, goods := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, goods %v", name, goods), func(t *testing.T) {
+				e := pacEnv(t, srv)
+				s, _ := e.pacStart(t, goods)
+				failed(t, e, s)
+				gone(t, e, s)
+				e.mustPacPay(t, s)
+				e.pacRecorded(t, s)
+				before := states(t, e, s)
+				if !strings.HasPrefix(before, "succeeded ") {
+					t.Errorf("state = %s, want a succeeded payment", before)
+				}
+				e.mustPacPay(t, s)
+				e.pacRecorded(t, s)
+				if after := states(t, e, s); after != before {
+					t.Errorf("a repeated notice moved %q to %q", before, after)
+				}
+				if goods {
+					if st := e.str(t, `SELECT status FROM shop_orders WHERE checkout_session_id = $1`, s.cs); st != "paid" {
+						t.Errorf("goods order = %s, want paid", st)
+					}
+				}
+				e.pacRefund(t, s)
+			})
+		}
+	}
+	parked := func(name, code string, prepare func(t *testing.T, e *rbiEnv, s rbiSale)) {
+		t.Run(name, func(t *testing.T) {
+			e := pacEnv(t, srv)
+			s, _ := e.pacStart(t, false)
+			failed(t, e, s)
+			prepare(t, e, s)
+			e.mustPacPay(t, s)
+			if got := states(t, e, s); !strings.HasPrefix(got, "manual_review "+code+" ") {
+				t.Errorf("state = %s, want it parked as %s", got, code)
+			}
+			if n := e.n(t, `SELECT count(*) FROM late_payments WHERE order_id = $1`, s.order); n != 0 {
+				t.Error("a parked payment was given to the organizer")
+			}
+		})
+	}
+	parked("the date takes place", "paid_after_failure", func(*testing.T, *rbiEnv, rbiSale) {})
+	parked("another amount", "paid_amount_mismatch", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.mustPacCancel(t)
+		// The provider's own answer still names what the buyer was charged.
+		e.exec(t, `UPDATE payment_intents SET amount = amount + 1 WHERE id = $1`, s.pay)
+	})
+	parked("the buyer cancelled the order", "paid_after_failure", func(t *testing.T, e *rbiEnv, s rbiSale) {
+		e.exec(t, `UPDATE orders SET status = 'cancelled' WHERE id = $1`, s.order)
+		e.mustPacCancel(t)
+	})
 }
 
 // A dispute at the buyer's bank holds the refund of such an order like any

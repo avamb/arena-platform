@@ -190,9 +190,11 @@ RETURNING id, display_number, org_id, name, description, status, first_session_a
 -- name: UpdateEventStatus :one
 -- UpdateEventStatus transitions an event to a new status.
 -- Scoped by org_id. Status invariant is enforced at the application layer.
+-- A cancelled event without a time gets the moment of its archiving: an archived
+-- event counts as cancelled only by cancelled_at.
 UPDATE events
 SET    cancelled_at = CASE WHEN $3 = 'cancelled' THEN COALESCE(CASE WHEN status IN ('cancelled', 'archived') THEN cancelled_at END, clock_timestamp())
-                           WHEN $3 = 'archived' THEN cancelled_at END,
+                           WHEN $3 = 'archived' THEN CASE WHEN status = 'cancelled' THEN COALESCE(cancelled_at, clock_timestamp()) ELSE cancelled_at END END,
        status     = $3,
        updated_at = now()
 WHERE  id = $1

@@ -124,6 +124,36 @@ func (h *Handler) settleDateGoneTx(ctx context.Context, tx pgx.Tx, q *gen.Querie
 	return dateGoneResult{settled: true}, nil
 }
 
+// dateGoneAfterFailureTx reports whether settleDateGoneTx will settle payment
+// pi, which an earlier event had failed. It takes the same locks in the same
+// order and the caller keeps them, so the answer holds until that call. A
+// payment made before the cancellation, its hold still live, is not covered:
+// it would get tickets, and after a failure only a person decides on those.
+func dateGoneAfterFailureTx(ctx context.Context, tx pgx.Tx, q *gen.Queries, pi gen.PaymentIntentRow, route WebhookRoute) (bool, error) {
+	cs, err := q.LockCheckoutSessionForPayment(ctx, *pi.CheckoutSessionID)
+	if err != nil {
+		return false, fmt.Errorf("lock checkout: %w", err)
+	}
+	hold, err := q.LockHoldAfterCheckout(ctx, cs.ReservationID)
+	if err != nil {
+		return false, fmt.Errorf("lock hold: %w", err)
+	}
+	// Locks the order; its answer is for another question.
+	if _, err := orderClosedForPayment(ctx, q, pi, cs, hold); err != nil {
+		return false, err
+	}
+	ord, _, ok, err := dateGoneOrder(ctx, q, cs)
+	if err != nil || !ok {
+		return false, err
+	}
+	state, err := dategone.LoadLocked(ctx, tx, ord.SessionID)
+	if err != nil || !state.Gone {
+		return false, err
+	}
+	live := hold.State == "draft" || hold.State == "active"
+	return !live || route.Event == nil || !state.PaidBefore(route.Event.PaidAt), nil
+}
+
 // dateGoneOrder returns the order of cs when the rule may apply to it: one
 // that waited for the payment, has expired, or was closed only because the
 // buyer started a new checkout. ok is false for an order the buyer cancelled,
