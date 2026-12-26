@@ -75528,7 +75528,11 @@ export interface operations {
              *     `payment_intent.refund_only`, `payment_intent.amount_differs`,
              *     `payment_intent.second_payment`,
              *     `payment_intent.no_money` (nothing was charged: set the payment
-             *     to `failed`),
+             *     to `failed`; also for the payment of a shop order),
+             *     `payment_intent.provider_unreachable` (the provider does not say
+             *     now whether the order was paid: try again later),
+             *     `payment_intent.refund_at_provider` (the provider charged another
+             *     amount: return the money there, then set the payment to `failed`),
              *     `payment_intent.already_refunded`,
              *     `payment_intent.refund_exists`,
              *     `payment_intent.another_payment`,
@@ -75970,8 +75974,10 @@ export interface operations {
              *     through a lost dispute, has returned the money) or `payment_intent.refund_at_provider` (the provider
              *     charged less than the payment is for, or another currency:
              *     return the money at the provider, then set the payment to
-             *     `failed`) or `payment_intent.no_money` (nothing was charged:
-             *     set the payment to `failed`). The second payment of a paid checkout is refunded
+             *     `failed`), `payment_intent.no_money` (nothing was charged:
+             *     set the payment to `failed`) or
+             *     `payment_intent.provider_unreachable` (the provider does not say
+             *     now whether the order was paid: try again later). The second payment of a paid checkout is refunded
              *     like any other and its refund leaves the tickets alone.
              */
             409: {
@@ -76181,6 +76187,7 @@ export interface operations {
              *     `error.details.owners_notice`), or the payment under review
              *     cannot be returned this way (`payment_intent.already_refunded`,
              *     `payment_intent.no_money`,
+             *     `payment_intent.provider_unreachable`,
              *     `payment_intent.refund_at_provider`,
              *     `payment_intent.second_payment` (it is not known which payment
              *     bought the tickets),

@@ -219,7 +219,7 @@ func TestTicketPaymentReview_StaleFailureNeverOverwritesTheDecision(t *testing.T
 func TestTicketPaymentReview_NoMoneyBehindIt(t *testing.T) {
 	f, ctx := newReviewFixture(t, "revnom", 40), t.Context()
 	calls := f.acceptRefunds()
-	for _, code := range []string{"allpay_order_not_found", "allpay_test_payment_on_live_config"} {
+	for _, code := range []string{"allpay_test_payment_on_live_config"} { // allpay_order_not_found: TestTicketPaymentReview_UnknownOrder
 		t.Run(code, func(t *testing.T) {
 			empty := f.parked(t, ctx, 0)
 			paid := f.addReview(t, ctx, empty, "manual_review")
@@ -244,18 +244,133 @@ func TestTicketPaymentReview_NoMoneyBehindIt(t *testing.T) {
 			f.sell(t, ctx, paid)
 			f.mustStand(t, ctx, "the other payment was sold", paid.cs)
 			// Sold after a failure: the order card does not repeat the old reason.
-			var order uuid.UUID
-			if err := f.pool.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1`, paid.cs).Scan(&order); err != nil {
-				t.Fatal(err)
-			}
-			st, card := f.staff(http.MethodGet, "/v1/organizations/"+f.orgID.String()+"/orders/"+order.String(), "")
-			p, _ := card["payment"].(map[string]any)
-			if st != http.StatusOK || p["state"] != "succeeded" || p["failure_code"] != nil || p["failure_message"] != nil {
-				t.Errorf("order card = %d, payment %v; want a succeeded one without a failure", st, p)
+			if p := f.cardPayment(t, ctx, paid.cs); p["state"] != "succeeded" || p["failure_code"] != nil || p["failure_message"] != nil {
+				t.Errorf("order card: payment %v; want a succeeded one without a failure", p)
 			}
 		})
 	}
 	if *calls != 0 {
 		t.Errorf("%d refunds were sent", *calls)
+	}
+}
+
+// cardPayment is the payment the order card shows.
+func (f *reviewFixture) cardPayment(t *testing.T, ctx context.Context, cs uuid.UUID) map[string]any {
+	t.Helper()
+	var order uuid.UUID
+	if err := f.pool.QueryRow(ctx, `SELECT id FROM orders WHERE checkout_session_id = $1`, cs).Scan(&order); err != nil {
+		t.Fatal(err)
+	}
+	st, card := f.staff(http.MethodGet, "/v1/organizations/"+f.orgID.String()+"/orders/"+order.String(), "")
+	p, _ := card["payment"].(map[string]any)
+	if st != http.StatusOK || p == nil {
+		t.Fatalf("order card = %d %v", st, card)
+	}
+	return p
+}
+
+// A payment that became succeeded only to be returned bought nothing: the
+// order card goes on saying why it was parked.
+func TestTicketPaymentReview_ReturnedPaymentKeepsItsReason(t *testing.T) {
+	f, ctx := newReviewFixture(t, "revwhy", 20), t.Context()
+	f.acceptRefunds()
+	over := f.parked(t, ctx, 100)
+	f.mustClose(t, "refund", over)
+	first, second := f.paidTwice(t, ctx)
+	f.mustClose(t, "refund", second)
+	for what, p := range map[string]parkedPayment{"overpaid": over, "second payment": second} {
+		var code string
+		if err := f.pool.QueryRow(ctx, `SELECT failure_code FROM payment_intents WHERE id = $1`, p.intent).Scan(&code); err != nil {
+			t.Fatal(err)
+		}
+		if c := f.cardPayment(t, ctx, p.cs); c["id"] != p.intent.String() || c["state"] != "succeeded" || c["failure_code"] != code {
+			t.Errorf("%s: the card shows %v; want payment %s with %s", what, c, p.intent, code)
+		}
+	}
+	f.mustStand(t, ctx, "the second payment was returned", first.cs)
+}
+
+// AllPay did not know the order when the notice came. Before the payment is
+// sold or returned, the order is read there once more.
+func TestTicketPaymentReview_UnknownOrder(t *testing.T) {
+	rs := newRBIServer(t)
+	for _, tc := range []struct {
+		name  string
+		goods bool
+		way   string // how the payment ends once AllPay knows the order
+	}{{"tickets, sold", false, "succeeded"}, {"tickets, returned", false, "refund"}, {"a cart with goods, sold", true, "succeeded"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rs.env(t)
+			s, _ := e.pacStart(t, tc.goods)
+			id := s.cs.String()
+			e.stub.set(func(st *stubAllPayServer) { delete(st.ledger, id) })
+			if code, body := e.pacPay(t, s); code != http.StatusOK {
+				t.Fatalf("notice = %d %s", code, body)
+			}
+			row := func() string {
+				return e.str(t, `SELECT p.state || ' ' || COALESCE(p.failure_code, '') || ' ' || c.state || ' ' || o.status || ' ' ||
+					(SELECT count(*) FROM refunds WHERE payment_intent_id = p.id AND state <> 'requested') || ' ' || (SELECT count(*) FROM payment_intent_events WHERE payment_intent_id = p.id)
+					FROM payment_intents p JOIN checkout_sessions c ON c.id = p.checkout_session_id JOIN orders o ON o.checkout_session_id = c.id WHERE p.id = $1`, s.pay)
+			}
+			// Only an active hold lets an operator sell a cart with goods.
+			if tc.goods {
+				e.exec(t, `UPDATE reservations SET state = 'active' WHERE id = $1`, s.reservation)
+			}
+			before := row()
+			if !strings.HasPrefix(before, "manual_review allpay_order_not_found ") {
+				t.Fatalf("parked: %s", before)
+			}
+			old := e.str(t, `INSERT INTO refunds (payment_intent_id, org_id, amount, currency) VALUES ($1, $2, $3, 'ILS') RETURNING id::text`, s.pay, e.f.orgID, s.paid)
+			decide := func(state string) (int, map[string]any) {
+				return e.call(http.MethodPost, "/v1/payment-intents/"+s.pay.String()+"/transition", map[string]any{"state": state})
+			}
+			refused := func(when, want string) {
+				t.Helper()
+				for what, do := range map[string]func() (int, map[string]any){
+					"succeeded": func() (int, map[string]any) { return decide("succeeded") },
+					"a refund": func() (int, map[string]any) {
+						return e.call(http.MethodPost, "/v1/refunds", map[string]any{"payment_intent_id": s.pay, "amount": s.paid, "currency": "ILS"})
+					},
+					"its approval": func() (int, map[string]any) {
+						return e.call(http.MethodPost, "/v1/refunds/"+old+"/approve", map[string]any{})
+					},
+				} {
+					if code, out := do(); code != http.StatusConflict || prom0113Code(out) != "payment_intent."+want {
+						t.Errorf("%s, %s = %d %v; want 409 %s", when, what, code, out, want)
+					}
+				}
+				if after := row(); after != before {
+					t.Fatalf("%s: a refusal changed %s to %s", when, before, after)
+				}
+			}
+			refused("still unknown", "no_money")
+			e.stub.set(func(st *stubAllPayServer) { st.down = true })
+			refused("no answer", "provider_unreachable")
+			e.stub.set(func(st *stubAllPayServer) { st.down = false })
+			e.stub.paidOrder(e.f.login, id, s.paid-100, "ILS")
+			refused("another amount", "refund_at_provider")
+
+			e.stub.paidOrder(e.f.login, id, s.paid, "ILS")
+			if tc.way == "refund" {
+				if err := e.approveRefund(old); err != nil {
+					t.Fatal(err)
+				}
+				if st, code := refundOutcome(t, e.pool, old); st != "succeeded" || len(e.stub.refundsOf(id)) != 1 {
+					t.Fatalf("refund = %s %s, AllPay returned %v", st, code, e.stub.refundsOf(id))
+				}
+				return
+			}
+			e.exec(t, `UPDATE refunds SET state = 'rejected' WHERE id = $1`, old)
+			if code, out := decide("succeeded"); code != http.StatusOK {
+				t.Fatalf("succeeded once AllPay knows the order = %d %v", code, out)
+			}
+			e.mustIssue(t, s)
+			if n := e.n(t, `SELECT count(*) FROM tickets WHERE checkout_session_id = $1 AND status = 'active'`, s.cs); n != 2 {
+				t.Errorf("%d tickets; want 2", n)
+			}
+			if tc.goods && e.str(t, `SELECT status FROM shop_orders WHERE checkout_session_id = $1`, s.cs) != "paid" {
+				t.Error("the goods were not sold")
+			}
+		})
 	}
 }

@@ -67,14 +67,17 @@ var errNoMoney = reviewConflict("no_money",
 	"no money was charged for this payment, there is nothing to sell or to return: set the payment to failed")
 
 // noMoneyBehind reports a parked payment the provider took no money for: a
-// test card on a live account, or an order the provider does not know.
-func noMoneyBehind(pi gen.PaymentIntentRow) bool {
+// test card on a live account, or an order the provider did not know and has
+// not just reported paid (askUnknownOrder).
+func noMoneyBehind(ctx context.Context, pi gen.PaymentIntentRow) bool {
 	if pi.State != "manual_review" {
 		return false
 	}
 	switch derefStr(pi.FailureCode) {
-	case allpay.FailureOrderNotFound, allpay.FailureTestPayment:
+	case allpay.FailureTestPayment:
 		return true
+	case allpay.FailureOrderNotFound:
+		return !foundPaid(ctx, pi.ID)
 	}
 	return false
 }
@@ -250,14 +253,14 @@ func recordOperatorDecisionTx(ctx context.Context, q *gen.Queries, before gen.Pa
 // canIssueTx refuses "succeeded" for a payment that did not bring exactly the
 // order's money, or whose money is on its way back.
 func (h *Handler) canIssueTx(ctx context.Context, tx pgx.Tx, t ticketReview) error {
-	if noMoneyBehind(t.pi) {
+	if noMoneyBehind(ctx, t.pi) {
 		return errNoMoney
 	}
 	if t.second() {
 		return reviewConflict("second_payment", "another payment paid this checkout, this one can only be returned")
 	}
 	switch derefStr(t.pi.FailureCode) {
-	case "", failureCodePaidAfterFailure:
+	case "", failureCodePaidAfterFailure, allpay.FailureOrderNotFound: // the last one is found by now
 	case failureCodeRefundedBeforePayment:
 		return reviewConflict("already_refunded", "the provider has returned this money, set the payment to failed")
 	default:
@@ -451,7 +454,7 @@ func closeTicketReviewTx(ctx context.Context, tx pgx.Tx, t ticketReview, reason 
 // The second payment of a paid checkout is returned like any other: only the
 // payment that bought the tickets decides about them (refunds.PaidByAnother).
 func (h *Handler) refundReview(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, amount int64) (inReview bool, err error) {
-	if noMoneyBehind(pi) {
+	if noMoneyBehind(ctx, pi) {
 		return false, errNoMoney
 	}
 	if pi.CheckoutSessionID == nil || (pi.State != "manual_review" && pi.State != "succeeded") {
