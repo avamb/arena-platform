@@ -103,7 +103,7 @@ Rules that bite in every session (details in the items named in the index):
   payments have failed or your spending limit needs to be increased". Run the
   CI recipe on this host (gofmt, build, vet, golangci-lint, unit, migrations
   up/down/up + seed on a FRESH database, integration with `-p 1
-  -timeout=25m`, each touched frontend's type-check/test/build, OpenAPI
+  -timeout=40m`, each touched frontend's type-check/test/build, OpenAPI
   drift), commit locally, and push only when the stage is done. Never push
   just to "see CI", and never poll a run.
 - **What CI runs (`.github/workflows/ci.yml`, job `changes`):** a push to
@@ -268,6 +268,7 @@ Integration-test traps: fixtures, shared databases, outbox draining, worker jobs
 * A "writes nothing" test must count rows it can att…
 * runWorkerJob (auth_email_integration_test.go) clos…
 * The httpserver package takes 6 to 10 minutes under the race detector: the CI Unit job runs go test with -timeout=20m
+* The httpserver package takes 20 to 30 minutes in the CI Integration job: -timeout=40m; a bot e2e step waits 0.35 s for silence
 * The Docker VM clock can run ahead of Windows: TestWebLink_...SignOutEverywhere then fails on this host, check it in a golang container
 
 ### [Database, schema and transactions](docs/agents/db-schema-transactions.md)
