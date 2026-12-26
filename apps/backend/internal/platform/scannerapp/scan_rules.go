@@ -227,9 +227,10 @@ func legacySystemIDs(cands []string) []int64 {
 
 // TicketFacts are the facts of a found ticket the rules read.
 type TicketFacts struct {
-	NonAdmitting bool
-	Status       string // tickets.status
-	Refunded     bool   // tickets.refund_id is set
+	RefundPending bool
+	NonAdmitting  bool
+	Status        string // tickets.status
+	Refunded      bool   // tickets.refund_id is set
 	// CodeRevoked: the code that was read was taken back (a replaced or
 	// cancelled ticket's barcode or credential).
 	CodeRevoked bool

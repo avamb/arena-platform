@@ -21235,7 +21235,7 @@ type ScannerAppScanResult struct {
 
 	// Reason Null when admitted. Otherwise one of `not_found`, `already_used`,
 	// `refunded`, `cancelled`, `wrong_gate`, `doors_not_open`, `sample`,
-	// `not_admission_ticket`, `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
+	// `not_admission_ticket`, `refund_pending`, `exit_disabled`, `not_inside`, `undo_too_late`, `undo_not_yours`,
 	// `nothing_to_undo`, `override_not_allowed`, `pass_closed`.
 	Reason *string `json:"reason"`
 
