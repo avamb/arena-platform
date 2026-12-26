@@ -93,6 +93,8 @@ describe('the view', () => {
       expect(w.status_checking, lang).toMatch(mail);
       expect(w.status_checking, lang).not.toMatch(/fail|error|ошибк|не прош|selh|chyb|fehl|échou|נכשל|שגיאה/i);
       expect(w.check_again, lang).toBeTruthy();
+      expect(w.try_later, lang).toBeTruthy();
+      if (lang !== 'en') expect(w.try_later).not.toBe(ERROR_I18N.en!.try_later);
       if (lang !== 'en') expect(w.status_checking).not.toBe(ERROR_I18N.en!.status_checking);
     }
   });

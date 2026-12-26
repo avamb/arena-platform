@@ -5354,10 +5354,10 @@ components:
         ticket_id:
           type: string
           format: uuid
-          description: UUID of the ticket.
+          description: UUID of the ticket; the UUID of the order when `status` is `not_issued`.
         status:
           type: string
-          description: Ticket status; only an active ticket can be refunded.
+          description: "Ticket status; only an active ticket can be refunded. `not_issued`: the order has no tickets and this entry is its whole ticket money."
         paid:
           type: [integer, "null"]
           format: int64
@@ -5420,7 +5420,12 @@ components:
           description: True when the provider can return less than the whole payment.
         tickets:
           type: array
-          description: Every ticket of the order with what can still be returned.
+          description: |
+            Every ticket of the order with what can still be returned. An order
+            paid after its date was cancelled has no tickets: it has one entry
+            with `status` `not_issued` for its whole ticket money, whose
+            `ticket_id` is the order's id (it is sent back in the create call
+            like any other).
           items:
             $ref: "#/components/schemas/OrderRefundTicketOption"
         active_refunds:
@@ -6299,7 +6304,7 @@ components:
               ticket_id:
                 type: string
                 format: uuid
-                description: UUID of the ticket.
+                description: UUID of the ticket, or of the order itself for an order without tickets (refund-options status `not_issued`).
               amount:
                 type: [integer, "null"]
                 format: int64
@@ -6991,6 +6996,14 @@ components:
             session_timezone:
               type: string
               description: IANA zone of the session's venue — render session_start_at in it.
+            tickets_not_issued_reason:
+              type: [string, "null"]
+              description: |
+                Why a paid order has no tickets: `date_cancelled`, the payment
+                arrived after the date was cancelled or the event was deleted.
+                No tickets were issued and none will be, and the money goes
+                back only when the organizer refunds the order. Null for every
+                other order.
             delivery_state:
               type: string
               description: |
@@ -7682,6 +7695,14 @@ components:
                 buyer opened the payment page and left); `hold_expired` —
                 expired or abandoned with no intent at all (the buyer never
                 started paying).
+            tickets_not_issued_reason:
+              type: [string, "null"]
+              description: |
+                Why a paid order has no tickets: `date_cancelled`, the payment
+                arrived after the date was cancelled or the event was deleted.
+                No tickets were issued and none will be, and the money goes
+                back only when the organizer refunds the order. Null for every
+                other order.
             channel:
               description: The sales channel of the order and how the buyer reached the checkout.
               allOf:
@@ -22853,9 +22874,11 @@ components:
           description: |
             Set when a payment arrived after the order stopped waiting for it
             (spec 62 П-15): `refund_requested` (the full amount goes back to
-            the buyer's card), `operator_review` (the organizer returns it)
-            or `reacquired` (the places were taken again and the order is
-            paid). Omitted otherwise.
+            the buyer's card), `operator_review` (the organizer returns it),
+            `reacquired` (the places were taken again and the order is
+            paid) or `organizer_decides` (the date was cancelled before the
+            payment: no tickets are issued, the organizer contacts the buyer,
+            and `status` is `needs_help` until a refund). Omitted otherwise.
         payment_url:
           type: string
           description: |
@@ -62328,6 +62351,9 @@ paths:
             `payment_intent.another_open_order`,
             `payment_intent.provider_confirms`,
             `payment_intent.operator_required`, `payment_intent.busy`.
+            `payment_intent.session_closed` means that the date or its event is
+            cancelled or deleted, or that the date is over; a cart with goods
+            gets it too.
           content:
             application/json:
               schema:
@@ -72378,23 +72404,36 @@ paths:
         provider's page, or the site's cancel button: an order that is not
         paid is closed and its places go back on sale at once.
 
-        Before anything is written, every open payment attempt of the
-        checkout is read back from the provider (AllPay `paymentstatus`):
+        Before anything is written, the payment provider is asked about every
+        open payment attempt of the checkout (AllPay, Flitt, PayPlus). The
+        order is cancelled only when the provider says that nobody paid. The
+        questions of one call take at most 10 seconds:
 
         * paid: the order is completed as paid and the answer is `paid`;
         * still processing: 409 `checkout.payment_in_progress`, nothing is
           cancelled;
-        * unpaid, unknown, or no answer from the provider: the order is
-          cancelled. A payment the provider confirms later is refunded in
-          full (`late_payment: refund_requested` on the order status);
-        * a provider whose hosted page cannot be read back (Stripe) and was
-          handed out: 409 `checkout.payment_in_progress` until its page has
-          ended, then the order is cancelled;
+        * unpaid: the order is cancelled. A payment the provider confirms
+          later is refunded in full (`late_payment: refund_requested` on the
+          order status);
+        * not known (no answer, an error, an answer that says nothing
+          definite, no usable payment configuration): 409
+          `checkout.payment_in_progress` with `details.reason`
+          `provider_unreachable`. Nothing is cancelled and no place is
+          released, with `keep_hold` too. Ask again later. The order ends
+          by itself: with its hold, and an order with goods 15 minutes after
+          its payment page has ended;
+        * already expired: the provider is asked too, for 15 minutes after
+          the order ended. Paid: the places are taken again when they are
+          free and the answer is `paid`, else the money goes back and the
+          answer is `expired`;
+        * a Stripe hosted page: 409 `checkout.payment_in_progress` while it
+          is open. When it has ended, Stripe is asked in the same way;
         * an open embedded payment (spec 65, also a prepared order the
           widget cancels when its sheet closes): it is expired at the
           provider first. Expired: the cancel goes on (order cancelled,
           places released). The provider refuses because it is paid or a
-          payment is being processed, or does not answer: 409
+          payment is being processed, or does not answer (then with
+          `details.reason` `provider_unreachable`): 409
           `checkout.payment_in_progress`, nothing is cancelled.
 
         Idempotent: a repeat answers `cancelled: true` again and writes
@@ -72444,7 +72483,10 @@ paths:
         "409":
           description: |
             A payment may still land (`checkout.payment_in_progress`); show
-            the order status and ask again later.
+            the order status and ask again later. `details.reason`
+            `provider_unreachable` means that nobody could say whether the
+            order was paid: tell the buyer not to pay a second time and do
+            not start a new order.
           content:
             application/json:
               schema:

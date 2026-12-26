@@ -23,6 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 	paymodules "github.com/abhteam/arena_new/apps/backend/internal/app/payments"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/paymentmode"
 )
 
 // Provider-config error codes (422).
@@ -149,17 +151,88 @@ func SelectSaleProviderConfig(rows []gen.PaymentProviderConfigRow, provider, kyb
 // staff-created intent, a subscription capture or charge. Everything about a
 // payment that already exists (refund, read-back, page expiry, webhook
 // secret, a staff completion with a succeeded payment) uses
-// ResolveProviderConfig.
+// ResolvePaymentConfig or ResolveProviderConfig.
 func ResolveSaleProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
 	return resolveProviderConfig(ctx, q, orgID, provider, SelectSaleProviderConfig)
 }
 
-// ResolveProviderConfig is the configuration an EXISTING payment is served
-// with: the org's configs + kyb_status through SelectProviderConfig. A new
-// sale uses ResolveSaleProviderConfig. A nil queries handle yields a
-// not-configured error — the caller must never fall through to a default.
+// ResolveProviderConfig is the configuration the organization works with now:
+// the org's configs + kyb_status through SelectProviderConfig. It is for money
+// that exists when no single payment is known; one payment is served through
+// ResolvePaymentConfig, a new sale through ResolveSaleProviderConfig. A nil
+// queries handle yields a not-configured error — the caller must never fall
+// through to a default.
 func ResolveProviderConfig(ctx context.Context, q *gen.Queries, orgID uuid.UUID, provider string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
 	return resolveProviderConfig(ctx, q, orgID, provider, SelectProviderConfig)
+}
+
+// PaymentConfig is the configuration one existing payment is served with.
+type PaymentConfig struct {
+	gen.PaymentProviderConfigRow
+	// Recorded: it is the one the payment was started with. false: nobody
+	// recorded it, this is what the organization uses now.
+	Recorded bool
+	// Replaced: another configuration of the same provider account, because
+	// the payment's own one has no working key (ResolvePaymentAccount).
+	Replaced bool
+}
+
+// ResolvePaymentConfig is the configuration everything about ONE existing
+// payment goes through: its refund, a read-back, a lookup, closing its page.
+// It is the configuration the payment was started with
+// (payment_intents.provider_config_id), switched off or deleted included: only
+// that merchant account has the money. One without keys is refused (and
+// returned with the error); a call to the provider goes through
+// ResolvePaymentAccount. A payment recorded before migration 0265
+// keeps ResolveProviderConfig, among the configurations of its mode when the
+// mode is known (paymentmode).
+func ResolvePaymentConfig(ctx context.Context, q *gen.Queries, paymentID uuid.UUID) (PaymentConfig, *ProviderConfigError) {
+	refuse := func(code, message, provider string, transient bool) (PaymentConfig, *ProviderConfigError) {
+		return PaymentConfig{}, &ProviderConfigError{Code: code, Message: message,
+			Details: map[string]any{"provider": provider}, Transient: transient}
+	}
+	if q == nil {
+		return refuse(ErrCodeProviderNotConfigured, "payment provider configs are not available", "", true)
+	}
+	var orgID uuid.UUID
+	var provider string
+	var configID *uuid.UUID
+	var mode *string
+	err := q.DB().QueryRow(ctx, `SELECT pi.org_id, pi.provider, pi.provider_config_id, `+paymentmode.SQL("pi")+`
+		FROM payment_intents pi WHERE pi.id = $1`, paymentID).Scan(&orgID, &provider, &configID, &mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refuse(ErrCodeProviderNotConfigured, "there is no payment "+paymentID.String(), "", false)
+	}
+	if err != nil {
+		return refuse(ErrCodeProviderNotConfigured, "failed to load the payment", "", true)
+	}
+	if configID == nil {
+		cfg, cfgErr := resolveProviderConfig(ctx, q, orgID, provider,
+			func(rows []gen.PaymentProviderConfigRow, provider, kyb string) (gen.PaymentProviderConfigRow, *ProviderConfigError) {
+				if mode != nil {
+					rows = slices.DeleteFunc(slices.Clone(rows), func(r gen.PaymentProviderConfigRow) bool { return r.Mode != *mode })
+				}
+				return SelectProviderConfig(rows, provider, kyb)
+			})
+		return PaymentConfig{PaymentProviderConfigRow: cfg}, cfgErr
+	}
+	cfg, err := q.GetPaymentProviderConfigByIDUnscoped(ctx, *configID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return refuse(ErrCodeProviderNotConfigured, "failed to load the payment provider config of the payment", provider, true)
+	}
+	if err != nil || cfg.OrgID != orgID || !strings.EqualFold(cfg.Provider, provider) || (mode != nil && cfg.Mode != *mode) {
+		return refuse(ErrCodeProviderNotConfigured, "the payment provider config the payment was made with is gone", provider, false)
+	}
+	if e, ok := paymodules.Registry().Get(cfg.Provider); ok {
+		for _, key := range e.Descriptor.CredentialKeys() {
+			if SecretFieldFromConfig(cfg, key) == "" {
+				_, err := refuse(ErrCodeProviderMissingFields,
+					"the payment provider config the payment was made with ("+cfg.ID.String()+") has no "+key, provider, false)
+				return PaymentConfig{PaymentProviderConfigRow: cfg, Recorded: true}, err
+			}
+		}
+	}
+	return PaymentConfig{PaymentProviderConfigRow: cfg, Recorded: true}, nil
 }
 
 type providerConfigSelector func([]gen.PaymentProviderConfigRow, string, string) (gen.PaymentProviderConfigRow, *ProviderConfigError)

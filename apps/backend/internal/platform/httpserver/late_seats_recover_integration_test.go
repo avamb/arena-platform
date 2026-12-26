@@ -153,7 +153,7 @@ func lsRead(t *testing.T, f *allpayFixture, cs uuid.UUID) lsState {
 		       (SELECT count(*) FROM reservations WHERE session_id = $2 AND state IN ('draft', 'active')),
 		       (SELECT count(*) FROM late_payments WHERE checkout_session_id = cs.id),
 		       (SELECT count(*) FROM worker_jobs w JOIN payment_intents p ON p.id::text = w.payload->>'payment_intent_id'
-		         WHERE w.job_type = 'checkout.late_payment_email' AND p.checkout_session_id = cs.id),
+		         WHERE w.job_type IN ('checkout.late_payment_email', 'checkout.payment_after_cancel_email') AND p.checkout_session_id = cs.id),
 		       (SELECT count(*) FROM refunds r JOIN payment_intents p ON p.id = r.payment_intent_id WHERE p.checkout_session_id = cs.id),
 		       (SELECT COALESCE(sum(r.amount), 0) FROM refunds r JOIN payment_intents p ON p.id = r.payment_intent_id WHERE p.checkout_session_id = cs.id),
 		       (SELECT COALESCE(sum(amount), 0) FROM payment_intents WHERE checkout_session_id = cs.id AND state = 'succeeded'),

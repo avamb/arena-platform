@@ -84,6 +84,10 @@ type Capabilities struct {
 	AsyncRefund bool
 	// RefundLookup: the module can read a refund's status by its id.
 	RefundLookup bool
+	// RefundChecksTotal: Refund compares the provider's own refunded total
+	// before it sends anything, so a repeat after a lost answer is safe
+	// without an idempotency key.
+	RefundChecksTotal bool
 	// ProviderReceipt: the module can read and download the provider's own
 	// receipt of a paid payment (ReceiptFetcher), so arena archives it. Any
 	// hosted-checkout module may honour CreateHostedCheckoutRequest.

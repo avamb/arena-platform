@@ -257,7 +257,7 @@ func TestAccountingXLSX_ThreeSheetsAuditAndAccess(t *testing.T) {
 	if len(tickets) != 4 {
 		t.Fatalf("sheet 3 rows: %d\n%v", len(tickets), tickets)
 	}
-	if h := strings.Join(tickets[0], "|"); !strings.HasPrefix(h, "Билет|Заказ|Дата|Мероприятие|Сеанс|Покупатель") || !strings.HasSuffix(h, "Сумма возврата|Способ возврата|Ссылка на возврат|Тест") {
+	if h := strings.Join(tickets[0], "|"); !strings.HasPrefix(h, "Билет|Заказ|Дата|Мероприятие|Сеанс|Покупатель") || !strings.HasSuffix(h, "Сумма возврата|Способ возврата|Ссылка на возврат|Тест|Причина статуса") {
 		t.Errorf("sheet 3 header: %s", h)
 	}
 	var refunded, invited []string

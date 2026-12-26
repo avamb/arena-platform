@@ -706,7 +706,9 @@ func registerBuiltinHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *conf
 	reg.Register(marketing.JobTypeConfirmEmail, delivery.NewMarketingConfirmHandler(growthLetters))
 	// Spec 62 П-15: the letter about a payment that came after its order
 	// had closed (the money goes back).
-	reg.Register(latepayment.JobTypeEmail, delivery.NewLatePaymentEmailHandler(growthLetters))
+	latePaymentLetter := delivery.NewLatePaymentEmailHandler(growthLetters)
+	reg.Register(latepayment.JobTypeEmail, latePaymentLetter)
+	reg.Register(latepayment.JobTypeDateCancelledEmail, latePaymentLetter)
 
 	// event.email_note_test mails the organizer a sample ticket letter with
 	// the event's own note (EC-31). A preview: never recorded as a buyer letter.
@@ -855,6 +857,11 @@ func registerOnboardingHandlers(reg *worker.Registry, pool *pgxpool.Pool, cfg *c
 	// Legacy type: rows queued before the move to adminnotify have the same payload.
 	reg.Register(onboarding.JobTypeAdminTelegram, tgHandler)
 	reg.Register(adminnotify.JobTypeEmail, adminnotify.NewEmailHandler(buildEmailSender(cfg, logger), logger))
+	// A payment for a cancelled date: the owners of the organization decide.
+	reg.Register(latepayment.JobTypeOrganizerNotice, adminnotify.NewPaymentAfterCancelHandler(pool, adminnotify.PaymentAfterCancelOptions{
+		Options:        adminnotify.Options{Telegram: cfg.EventsTelegramBotToken != "", Logger: logger},
+		EventCenterURL: cfg.EventCenterPublicURL,
+	}))
 	reg.Register(onboarding.JobTypeSweep, onboarding.NewSweepHandler(svc, pool, logger))
 	// Hall plan intake events (spec 64 section 3.2) reach the same administrators
 	// through the same admin_notify jobs.

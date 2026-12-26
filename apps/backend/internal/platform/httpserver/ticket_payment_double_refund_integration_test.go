@@ -322,3 +322,40 @@ func TestTicketPaymentReview_SessionCancelledMeanwhile(t *testing.T) {
 		t.Fatalf("held %d sold %d", held, sold)
 	}
 }
+
+// An operator says "paid" for a date nobody can go to, whether the date or the
+// whole event was cancelled, or the date is over, and whether the hold still
+// lives: 409, nothing
+// changes and the money can go back.
+func TestTicketPaymentReview_DateOrEventGone(t *testing.T) {
+	for name, sql := range map[string]string{
+		"date cancelled":           `UPDATE sessions SET status = 'cancelled' WHERE id = $1`,
+		"event cancelled":          `UPDATE events SET status = 'cancelled' WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date deleted":             `UPDATE sessions SET deleted_at = now() WHERE id = $1`,
+		"event deleted":            `UPDATE events SET deleted_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+		"date over":                `UPDATE sessions SET start_at = now() - interval '3 hours', end_at = now() - interval '1 minute' WHERE id = $1`,
+		"cancelled event archived": `UPDATE events SET status = 'archived', cancelled_at = now() WHERE id = (SELECT event_id FROM sessions WHERE id = $1)`,
+	} {
+		for _, live := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, live hold %v", name, live), func(t *testing.T) {
+				f, ctx := newReviewFixture(t, "revgonedate", 0), t.Context()
+				f.acceptRefunds()
+				var p parkedPayment
+				if live {
+					p = f.parked(t, ctx, 0)
+				} else {
+					late, _, _ := startHostedCheckout(t, ctx, f.srv, f.hostedOrgFixture)
+					p = f.parkLate(t, ctx, late)
+				}
+				mustExec(t, ctx, f.pool, sql, f.sessionID)
+				before := moneyFootprintOf(t, ctx, f.pool, p.cs, p.provider)
+				code, out := f.decide(p.intent, "succeeded")
+				f.mustRefuse(t, "succeeded", code, out, "payment_intent.session_closed")
+				if after := moneyFootprintOf(t, ctx, f.pool, p.cs, p.provider); after != before {
+					t.Fatalf("a refused decision changed %+v to %+v", before, after)
+				}
+				f.refund(t, ctx, p)
+			})
+		}
+	}
+}

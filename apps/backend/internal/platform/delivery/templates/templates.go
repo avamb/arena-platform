@@ -122,6 +122,12 @@ const TemplateKindMyTicketsLink = "my_tickets_link"
 // were taken again gets the ordinary ticket letter instead.
 const TemplateKindLatePayment = "late_payment"
 
+// TemplateKindPaymentDateCancelled tells a buyer that the payment came after
+// the date was cancelled: it is received, no tickets were issued, and the
+// organizer will contact them. It promises no refund. Data.LatePayment
+// carries it.
+const TemplateKindPaymentDateCancelled = "payment_date_cancelled"
+
 // TemplateKindMarketingConfirm asks a buyer who ticked the marketing consent
 // to confirm the address (double opt-in, package marketing). Data.Marketing
 // carries the confirmation and the withdraw links.
@@ -574,6 +580,9 @@ type LatePaymentData struct {
 	OrderNumber string
 	When        string
 	Venue       string
+	// ContactPhone is the organizer's public phone (kind
+	// payment_date_cancelled), empty when there is none or it is hidden.
+	ContactPhone string
 }
 
 // CartReminderData is the content of the unpaid-order reminder.
@@ -645,6 +654,10 @@ type RefundData struct {
 	// longer admit: each of them carries TicketLine.Void, the others stay
 	// valid.
 	SomeTicketsCancelled bool
+	// OrderNumber is set when no refund of the letter names a ticket (an order
+	// paid after its date was cancelled has none): the lines then name the
+	// order instead.
+	OrderNumber string
 }
 
 // EventPickup describes the goods collected at the ticket's session.
@@ -986,7 +999,7 @@ func partialBody(key string) (string, bool) {
 		return "", false
 	}
 	switch key[:dot] {
-	case TemplateKindTicket, TemplateKindChange, TemplateKindLatePayment:
+	case TemplateKindTicket, TemplateKindChange, TemplateKindLatePayment, TemplateKindPaymentDateCancelled:
 		goods, err := partialFS.ReadFile("partials/goods." + key[dot+1:] + ".tmpl")
 		if err != nil {
 			goods, err = partialFS.ReadFile("partials/goods.en.tmpl")

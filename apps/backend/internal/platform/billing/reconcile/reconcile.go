@@ -261,13 +261,15 @@ func (r *Reconciler) examined(ctx context.Context, check, query string, rep *Rep
 
 const paidStatuses = `('paid', 'partially_refunded', 'refunded')`
 
-// 1. Every ticket line of an order paid after X has an event.
+// 1. Every ticket line of an order paid after X has an event. An order paid
+// after its date was cancelled has no tickets and is not billed (collect).
 func (r *Reconciler) orderItemsWithoutEvent(ctx context.Context, rep *Report) error {
 	const base = `
 FROM   orders o
 JOIN   order_items oi ON oi.order_id = o.id AND oi.kind = 'ticket'
 WHERE  o.paid_at IS NOT NULL AND o.status IN ` + paidStatuses + `
   AND  o.source <> 'legacy_import'
+  AND  NOT EXISTS (SELECT 1 FROM late_payments lp WHERE lp.order_id = o.id AND lp.outcome = 'organizer_decides')
   AND  o.paid_at >= $1 AND o.paid_at < $2
   AND  ($3::uuid[] IS NULL OR o.org_id = ANY ($3))`
 	if err := r.examined(ctx, CheckOrderItemsWithoutEvent, `SELECT count(*)::bigint `+base, rep); err != nil {

@@ -40,7 +40,7 @@ func (c chargeModules) CurrentTokenModule(context.Context, uuid.UUID) (TokenModu
 	return c.m, nil
 }
 
-func (c chargeModules) IssuedLinkModule(context.Context, uuid.UUID) (TokenModule, error) {
+func (c chargeModules) IssuedLinkModule(context.Context, uuid.UUID, uuid.UUID) (TokenModule, error) {
 	return c.m, nil
 }
 

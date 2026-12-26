@@ -22,7 +22,7 @@ func (a *Adapter) ReadPaymentPage(ctx context.Context, providerPaymentID string)
 	}
 	switch {
 	case cs.Settlement == payments.SessionSettlementPaid:
-		return payments.PaymentPage{State: payments.PaymentPagePaid, ChargeRef: cs.PaymentID}, nil
+		return payments.PaymentPage{State: payments.PaymentPagePaid, ChargeRef: cs.PaymentID, AmountMinor: cs.AmountMinor, Currency: cs.Currency}, nil
 	case cs.Status == payments.EmbeddedSessionExpired,
 		cs.Settlement == payments.SessionSettlementNotRequired:
 		return payments.PaymentPage{State: payments.PaymentPageClosedUnpaid}, nil

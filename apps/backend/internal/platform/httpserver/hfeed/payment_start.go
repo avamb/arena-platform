@@ -455,10 +455,31 @@ func (s *StripePaymentStarter) resolveConfig(ctx context.Context, orgID, channel
 	return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveSaleProviderConfig)
 }
 
-// resolveExistingConfig is resolveConfig for a payment page that is already
-// open: it may still belong to a test configuration.
-func (s *StripePaymentStarter) resolveExistingConfig(ctx context.Context, orgID, channelID uuid.UUID) (hostedPaymentConfig, error) {
-	return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveProviderConfig)
+// resolveExistingConfig is the configuration of a payment page that is already
+// open: the one it was opened with (hcheckout.ResolvePaymentAccount). A page
+// arena has not recorded was opened a moment ago with what the channel uses.
+func (s *StripePaymentStarter) resolveExistingConfig(ctx context.Context, orgID, channelID uuid.UUID, reference string) (hostedPaymentConfig, error) {
+	if s == nil || s.orgQueries == nil {
+		return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveProviderConfig)
+	}
+	pi, err := s.orgQueries.GetPaymentIntentByProviderID(ctx, reference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.resolveConfigWith(ctx, orgID, channelID, hcheckout.ResolveProviderConfig)
+	}
+	if err != nil {
+		return hostedPaymentConfig{}, fmt.Errorf("hfeed: load the payment of page %s: %w", reference, err)
+	}
+	entry, ok := hostedEntry(pi.Provider)
+	if !ok || pi.OrgID != orgID {
+		return hostedPaymentConfig{}, fmt.Errorf("hfeed: page %s is not a hosted payment of org %s", reference, orgID)
+	}
+	cfg, cfgErr := hcheckout.ResolvePaymentAccount(ctx, s.orgQueries, s.opts, pi.ID)
+	if cfgErr != nil {
+		return hostedPaymentConfig{}, fmt.Errorf("hfeed: configuration of payment %s: %w", pi.ID, cfgErr)
+	}
+	return hostedPaymentConfig{
+		entry: entry, secrets: payments.SecretsFromJSON(cfg.Secrets), configID: cfg.ID.String(), mode: cfg.Mode, ref: cfg.Ref(),
+	}, nil
 }
 
 type providerConfigResolver func(context.Context, *gen.Queries, uuid.UUID, string) (gen.PaymentProviderConfigRow, *hcheckout.ProviderConfigError)

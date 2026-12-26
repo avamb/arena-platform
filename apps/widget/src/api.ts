@@ -392,8 +392,9 @@ export async function postCheckoutPaymentInfo(checkoutToken: string, apiBase = '
  * @returns The order's status after the call (`cancelled`, `paid`, `expired`,
  *          `needs_help`, `refunded`) and whether it is cancelled; null when the
  *          answer has no readable body.
- * @throws ApiError. 409 `checkout.payment_in_progress`: Stripe refused, the
- *         money is going through.
+ * @throws ApiError. 409 `checkout.payment_in_progress`: the money is going
+ *         through; with `details.reason` `provider_unreachable` nobody could say
+ *         whether the order was paid, and nothing was cancelled.
  */
 export async function postCheckoutCancel(
   checkoutToken: string,
@@ -480,11 +481,12 @@ export async function getCheckoutStatus(
   // The platform now also answers needs_help / refunded (spec 62 P-16). This
   // widget has no screen for them: keep its earlier behaviour, where an order
   // parked for review kept spinning and a refunded one showed the generic
-  // final screen. cancelled is kept as it is: it is final, and the host page
+  // final screen. One needs_help has a screen of its own: a payment that came
+  // after the date was cancelled is final, so it must not spin. cancelled is kept as it is: it is final, and the host page
   // gets it as the reason of arena:order_failed. Pages that render the other
   // states read the raw status.
   const raw = body.status as string;
-  if (raw === 'needs_help') body.status = 'pending';
+  if (raw === 'needs_help') body.status = body.late_payment === 'organizer_decides' ? 'date_cancelled' : 'pending';
   else if (raw === 'refunded') body.status = 'failed';
   return body;
 }

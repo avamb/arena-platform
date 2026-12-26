@@ -298,7 +298,7 @@ func disputeError(err error) error {
 	if e.Status == http.StatusNotFound {
 		return fmt.Errorf("%w: %s", payments.ErrDisputeNotFound, err.Error())
 	}
-	if e.Status == http.StatusForbidden || e.Status == http.StatusUnauthorized || e.Type == "permission_error" {
+	if e.refusesKey() {
 		return fmt.Errorf("%w: %s", payments.ErrDisputeNotWritable, err.Error())
 	}
 	if e.definitive() && e.Status == http.StatusBadRequest {

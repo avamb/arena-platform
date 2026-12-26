@@ -38,6 +38,10 @@ type CheckoutSessionPayment struct {
 	// (Stripe's Checkout Session `payment_status`): SessionSettlementPaid,
 	// "unpaid" or SessionSettlementNotRequired.
 	Settlement string
+	// AmountMinor and Currency are the total of the session (Stripe's
+	// `amount_total` and `currency`), zero and empty when not stated.
+	AmountMinor int64
+	Currency    string
 }
 
 // Settlement values of CheckoutSessionPayment that matter here.

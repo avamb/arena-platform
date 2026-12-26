@@ -39,6 +39,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
 )
 
 // Timings of the wait.
@@ -219,14 +220,14 @@ func (s *Service) gateEvent(ctx context.Context, rw gen.ReferralRewardRow, frien
 // gateBalance reads the organizer's balance for the referrer's payment and
 // applies the verdict: true when the reward may be paid now.
 func (s *Service) gateBalance(ctx context.Context, rw gen.ReferralRewardRow, referrerOrderID uuid.UUID) (bool, error) {
-	provider, found, err := providerOfOrder(ctx, s.pool, referrerOrderID)
+	provider, paymentID, found, err := paymentOfOrder(ctx, s.pool, referrerOrderID)
 	if err != nil {
 		return false, s.retryLater(ctx, rw.ID, err)
 	}
 	if !found {
 		return true, nil // the engine says what is wrong with the payment
 	}
-	available, supported, berr := s.engine.AvailableBalance(ctx, rw.OrgID, provider, rw.Currency)
+	available, supported, berr := s.engine.AvailableBalance(refunds.WithPayment(ctx, paymentID), rw.OrgID, provider, rw.Currency)
 	if !supported {
 		return true, nil
 	}

@@ -30,8 +30,7 @@ type HeldSeat struct {
 
 // HeldUnits is what is still known about the units of a closed hold.
 type HeldUnits struct {
-	AdmissionMode    string
-	SessionCancelled bool
+	AdmissionMode string
 	// Items is the number of units of the order, 0 without an order.
 	Items int32
 	// Seats are the order's numbered seats of this session.
@@ -56,14 +55,14 @@ func LoadHeldUnits(ctx context.Context, q *gen.Queries, res gen.ReservationRow, 
 	u := HeldUnits{GAUnits: map[uuid.UUID]int32{}}
 	var snapshot []byte
 	if err := q.DB().QueryRow(ctx, `
-		SELECT s.admission_mode, s.status = 'cancelled', r.hold_policy->'seat_keys',
+		SELECT s.admission_mode, r.hold_policy->'seat_keys',
 		       EXISTS (SELECT 1 FROM reservation_ga_items gi
 		                 JOIN session_seats ss ON ss.session_id = r.session_id
 		                  AND ss.tier_id = gi.tier_id AND ss.kind = 'seat'
 		                WHERE gi.reservation_id = r.id)
 		  FROM reservations r JOIN sessions s ON s.id = r.session_id
 		 WHERE r.id = $1`, res.ID).
-		Scan(&u.AdmissionMode, &u.SessionCancelled, &snapshot, &u.seatTierLines); err != nil {
+		Scan(&u.AdmissionMode, &snapshot, &u.seatTierLines); err != nil {
 		return HeldUnits{}, fmt.Errorf("load the session of the hold: %w", err)
 	}
 	if len(snapshot) > 0 {

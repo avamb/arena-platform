@@ -12,6 +12,8 @@ import (
 
 // TicketOption is one ticket of an order as a refund screen needs it.
 type TicketOption struct {
+	// TicketID is the order's id when Status is StatusNotIssued: the whole
+	// ticket money of an order without tickets (unissued.go).
 	TicketID uuid.UUID
 	Status   string
 	// Paid is what the buyer paid for this ticket (order_items.total), nil
@@ -159,6 +161,15 @@ func (e *Engine) Options(ctx context.Context, orgID, orderID uuid.UUID) (OrderOp
 			return err
 		}
 		rows.Close()
+		if len(out.Tickets) == 0 {
+			whole, err := unissuedOption(ctx, tx, ord.ID, pay, paymentLeft, withoutLost, hold)
+			if err != nil {
+				return err
+			}
+			if whole != nil {
+				out.Tickets = append(out.Tickets, *whole)
+			}
+		}
 
 		arows, err := tx.Query(ctx, `SELECT `+refundColumns+` FROM refunds
 			WHERE order_id = $1 AND org_id = $2 AND state IN ('requested', 'approved', 'provider_pending', 'manual_review')

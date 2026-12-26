@@ -12,9 +12,9 @@
   <h1 style="margin:0 0 12px 0;font-size:20px;line-height:1.3;color:#22333D;">Tu reembolso está en camino</h1>
   <p style="margin:0 0 12px 0;">Hola{{with .HolderName}} {{.}}{{end}},</p>
   <p style="margin:0 0 12px 0;">Hemos enviado un reembolso de <strong>{{.Refund.Total}}</strong> por tus entradas para <strong>{{.EventName}}</strong>{{with .SessionStart}} ({{.}}){{end}}.</p>
-  <p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Entradas reembolsadas</p>
+  {{if not .Refund.OrderNumber}}<p style="margin:0 0 6px 0;font-weight:bold;color:#22333D;">Entradas reembolsadas</p>{{end}}
   <table cellpadding="4" style="border-collapse:collapse;font-size:14px;">
-    {{range .Tickets}}<tr><td>Entrada {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>ya no es válida</strong>{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
+    {{range .Tickets}}<tr><td>{{if $.Refund.OrderNumber}}Pedido {{$.Refund.OrderNumber}}{{else}}Entrada {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · <strong>ya no es válida</strong>{{end}}{{end}}</td><td style="text-align:right;">{{.Price}}</td></tr>{{end}}
     <tr><td style="border-top:1px solid #eceff1;"><strong>Total reembolsado</strong></td><td style="border-top:1px solid #eceff1;text-align:right;"><strong>{{.Refund.Total}}</strong></td></tr>
   </table>
   <p style="margin:16px 0 12px 0;">El dinero vuelve al medio de pago que usaste. Tu banco suele tardar de 5 a 10 días hábiles en mostrarlo.</p>
@@ -48,8 +48,8 @@ Hola{{with .HolderName}} {{.}}{{end}},
 
 Hemos enviado un reembolso de {{.Refund.Total}} por tus entradas para {{.EventName}}{{with .SessionStart}} ({{.}}){{end}}.
 
-Entradas reembolsadas:
-{{range .Tickets}}- Entrada {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · ya no es válida{{end}}: {{.Price}}
+{{if not .Refund.OrderNumber}}Entradas reembolsadas:
+{{end}}{{range .Tickets}}- {{if $.Refund.OrderNumber}}Pedido {{$.Refund.OrderNumber}}{{else}}Entrada {{.Number}}{{with .Tier}} · {{.}}{{end}}{{with .Seat}} · {{.}}{{end}}{{if .Void}} · ya no es válida{{end}}{{end}}: {{.Price}}
 {{end}}Total reembolsado: {{.Refund.Total}}
 
 El dinero vuelve al medio de pago que usaste. Tu banco suele tardar de 5 a 10 días hábiles en mostrarlo.

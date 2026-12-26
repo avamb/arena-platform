@@ -53,6 +53,7 @@ export function OrderListCard({ orgId, order }: { orgId: string; order: OrderLis
         <span className="oc-badges">
           <OrderStatusBadge status={order.status} />
           {order.letter_failed && <Badge tone="bad">{t("orders.letterFailed")}</Badge>}
+          {order.tickets_not_issued_reason === "date_cancelled" && <Badge tone="bad">{t("orders.notIssued")}</Badge>}
           {order.is_test && <Badge tone="wait">{t("orders.testOrder")}</Badge>}
         </span>
         <strong className="oc-total">{goods.length > 0 ? `${t("order.subtotal")}: ${total}` : total}</strong>

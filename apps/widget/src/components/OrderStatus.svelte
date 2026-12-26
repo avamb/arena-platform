@@ -8,6 +8,9 @@
    *   expired → "Your hold expired" panel with "Reclaim seats" CTA (WID-0c)
    *   failed  → "Payment failed" panel with "Try again" CTA
    *
+   *   date_cancelled → paid after the date was cancelled: no tickets, the
+   *             organizer will contact the buyer; no button
+   *
    * And one transient state:
    *   pending → spinner with "Processing…" copy, plus a "Continue to payment"
    *             link back to the hosted payment page while the backend still
@@ -373,6 +376,20 @@
           {#if actionLoading}<span class="spinner small" aria-hidden="true"></span>{/if}
           {t.recover_label}
         </button>
+      {/if}
+    </div>
+
+  {:else if status.status === 'date_cancelled'}
+    <!-- ── Paid after the date was cancelled: final, nothing to pay or retry ── -->
+    <div class="status-expired" role="status" data-testid="order-date-cancelled">
+      <div class="status-icon warning" aria-hidden="true">!</div>
+      <h2 class="status-title">{s.date_cancelled_title}</h2>
+      <p class="status-message">{s.date_cancelled_text}</p>
+      {#if status.order_number != null}
+        <p class="order-ref">
+          <span class="label">{t.order_ref_label}:</span>
+          <span class="value" data-testid="order-ref">{status.order_number}</span>
+        </p>
       {/if}
     </div>
 

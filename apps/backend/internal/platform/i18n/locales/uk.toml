@@ -2554,6 +2554,9 @@ other = "\n\n🎟 <b>Квитків: {{.N}}</b>"
 ["bot.ord.tickets_more"]
 other = "… і ще {{.N}}"
 
+["bot.ord.not_issued_date_cancelled"]
+other = "\n\n⚠️ Квитків немає: оплата надійшла після скасування сеансу. Гроші самі не повернуться, рішення за вами."
+
 ["bot.ord.no_tickets"]
 other = "\n\n🎟 Квитки не випущено."
 

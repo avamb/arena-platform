@@ -194,6 +194,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 	}
 	letters := h.listDeliveryStates(r.Context(), ids) // letters.go
 	failedLetters := h.failedLetterOrders(r.Context(), rows)
+	notIssued := h.ticketsNotIssued(r.Context(), ids...)
 	cards := h.listTicketCards(r.Context(), ids)   // list_cards.go
 	goods := h.orderGoods(r.Context(), orgID, ids) // goods.go
 	out := make([]map[string]any, 0, len(rows))
@@ -204,6 +205,7 @@ func (h *Handler) HandleList(w http.ResponseWriter, r *http.Request) {
 			m["delivery_state"] = st
 		}
 		m["letter_failed"] = failedLetters[o.ID]
+		m["tickets_not_issued_reason"] = notIssued[o.ID]
 		m["tickets"] = cards[o.ID]
 		m["goods"] = goods[o.ID]
 		m["event_name"] = o.EventName
@@ -336,6 +338,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	resp["delivery_state"] = extras.state
 	resp["payment"] = extras.payment
 	resp["unpaid_reason"] = extras.reason
+	resp["tickets_not_issued_reason"] = h.ticketsNotIssued(r.Context(), order.ID)[order.ID]
 	resp["channel"] = extras.channel
 	resp["letters"] = extras.letters
 	resp["letter_failed"] = anyLetterFailed(extras.letters)

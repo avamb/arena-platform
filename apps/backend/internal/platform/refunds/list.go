@@ -111,6 +111,18 @@ const liveAgainstBudget = `o.state NOT IN ('failed', 'rejected')
 // payment (disputed.go) blocks it too: an open one always, a lost one by its
 // amount.
 var retryBlockedColumn = `NOT COALESCE((
+	-- The whole of an order without tickets (unissued.go): only the money counts.
+	SELECT ` + unissuedOrderSQL("r.order_id") + `
+	   AND (SELECT pi.amount - pi.shop_amount FROM payment_intents pi WHERE pi.id = r.payment_intent_id)
+	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
+	                   AND o.shop_order_id IS NULL AND ` + liveAgainstBudget + `), 0)
+	       - ` + externalOnPaymentListSQL + ` >= r.amount
+	   AND (SELECT pi.amount FROM payment_intents pi WHERE pi.id = r.payment_intent_id)
+	       - COALESCE((SELECT SUM(o.amount) FROM refunds o WHERE o.payment_intent_id = r.payment_intent_id AND o.id <> r.id
+	                   AND ` + liveAgainstBudget + `), 0)
+	       - ` + externalOnPaymentListSQL + ` - ` + disputeLostListSQL + ` >= r.amount
+	   AND NOT ` + disputeOpenListSQL + `
+	WHERE r.ticket_id IS NULL AND r.cancelled_ticket_id IS NULL AND r.batch_id IS NOT NULL), (
 	SELECT tk.status = 'active' AND NOT tk.review_hold AND oi.total IS NOT NULL
 	   AND NOT EXISTS (SELECT 1 FROM refunds o WHERE o.ticket_id = tk.id AND o.id <> r.id AND o.cancel_ticket
 	                   AND o.state NOT IN ('failed', 'rejected'))

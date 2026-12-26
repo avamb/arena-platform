@@ -37,6 +37,8 @@
 | unpaid order reminder | нагадування про неоплачене замовлення | przypomnienie o nieopłaconym zamówieniu | emlékeztető a ki nem fizetett rendelésre | meeldetuletus tasumata tellimuse kohta | atgādinājums par neapmaksātu pasūtījumu | priminimas apie neapmokėtą užsakymą | muistutus maksamattomasta tilauksesta |
 | unsubscribe | відписатися | wypisać się | leiratkozás | tellimus lõpetada | atteikties no abonēšanas | atsisakyti prenumeratos | peruuta tilaus |
 
+Письмо `payment_date_cancelled` (оплата пришла после отмены сеанса): слово «cancelled» берём из строки «cancelled (event)», «date» — из строки «session / date». О возврате в нём не говорим ни на одном языке: решает организатор.
+
 ## PDF-билет
 
 Таблица подписей PDF (`delivery/pdf/labels.go`) заполняется теми же словами: Category, Seat, Price, row, seat, Ticket #, Order, Organizer, Holder, Contact, Doors open, Directions, Invitation. Даты: названия месяцев в форме, которая стоит в дате (в uk, pl, lv, lt, fi — родительный или партитив), названия дней недели с маленькой буквы, кроме hu, et, lv, lt, fi — тоже с маленькой.

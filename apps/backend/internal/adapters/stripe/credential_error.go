@@ -19,8 +19,14 @@ func (e *refusedKeyError) Unwrap() []error { return []error{e.err, payments.ErrC
 // the call. Only a read that has another key to try looks at it.
 func markRefusedKey(cause, err error) error {
 	var e *apiError
-	if errors.As(cause, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden || e.Type == "permission_error") {
+	if errors.As(cause, &e) && e.refusesKey() {
 		return &refusedKeyError{err: err}
 	}
 	return err
+}
+
+// refusesKey: Stripe itself says so. A 401 or 403 of a proxy or an edge, which
+// has no Stripe error in its body, says nothing about the key.
+func (e *apiError) refusesKey() bool {
+	return e.definitive() && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden || e.Type == "permission_error")
 }

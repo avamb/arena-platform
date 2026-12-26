@@ -17,6 +17,11 @@
 //	                             never a partial delivery
 //	after_window                 full refund
 //
+// A payment for a date or an event that was cancelled or deleted normally never
+// gets here: it is recorded and the organizer decides (date_gone.go). Places of
+// such a date, and of one that is over, are never taken again whoever asks
+// (date_still_on.go).
+//
 // The seat links of a closed hold are gone, so the numbered seats are read
 // from the order's items (held_units.go) and all of them are taken again, or
 // none: a list that does not describe exactly the old hold is a refund.
@@ -53,6 +58,7 @@ import (
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/latepayment"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/ordering"
 	"github.com/abhteam/arena_new/apps/backend/internal/platform/refunds"
+	"github.com/abhteam/arena_new/apps/backend/internal/platform/worker"
 )
 
 // lateReholdMinTTL is the shortest life of a re-acquired hold. The hold only
@@ -248,6 +254,10 @@ func reholdRefusalReason(err error) string {
 		return "amount_mismatch"
 	case errors.Is(err, errSeatsUnknown):
 		return "seats_unknown"
+	case errors.Is(err, errDateCancelled):
+		return "date_cancelled"
+	case errors.Is(err, errDateOver):
+		return "date_over"
 	}
 	var pgErr interface{ SQLState() string }
 	if errors.As(err, &pgErr) && pgErr.SQLState() == pgUniqueViolation {
@@ -284,11 +294,13 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, sp pgx.Tx, pi gen.
 	if err != nil {
 		return fmt.Errorf("bump seat_status_version: %w", err)
 	}
+	if err := checkDateStillOnTx(ctx, sp, orig.SessionID); err != nil {
+		return err
+	}
 	gaLines, err := q.ListReservationGAItems(ctx, orig.ID)
 	if err != nil {
 		return fmt.Errorf("list GA lines: %w", err)
 	}
-	// Read under the session's lock, so that a cancellation is seen.
 	units, err := LoadHeldUnits(ctx, q, orig, &ord.ID)
 	if err != nil {
 		return err
@@ -300,9 +312,6 @@ func (h *Handler) reholdForLatePaymentTx(ctx context.Context, sp pgx.Tx, pi gen.
 	if units.MayHaveSeats(gaLines, orig.Quantity) {
 		if linkedShop {
 			return errors.New("late payment: numbered seats bought together with goods")
-		}
-		if units.SessionCancelled {
-			return errors.New("late payment: the session is cancelled")
 		}
 		if seats, gaUnits, err = units.seatedComposition(gaLines, orig.Quantity); err != nil {
 			return err
@@ -532,6 +541,6 @@ func recordLatePayment(ctx context.Context, tx pgx.Tx, pi gen.PaymentIntentRow, 
 	if out.outcome == latepayment.OutcomeReacquired {
 		return nil
 	}
-	_, err = tx.Exec(ctx, insertWorkerJobSQL, latepayment.JobTypeEmail, payload, 5)
+	_, err = tx.Exec(ctx, insertWorkerJobSQL, latepayment.JobTypeEmail, payload, worker.LetterMaxAttempts)
 	return err
 }

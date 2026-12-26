@@ -527,3 +527,33 @@ func TestCreateCheckoutSession_SendEmailApprovalFollowsReceiptEmail(t *testing.T
 		t.Fatalf("sendEmailApproval = %q; want true", got)
 	}
 }
+
+// Only PayPlus's own answer speaks about the keys; the page of a proxy does not.
+func TestAuthRefusalIsPayPlusOwnWord(t *testing.T) {
+	const html = "\n<html><body>403 Forbidden, not authorized</body></html>"
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		refused    bool
+	}{
+		{"unknown keys", `{"message":"MISSING API_KEY"}`, 422, true},
+		{"own 403", `{"results":{"status":"error","code":1,"description":"blocked"}}`, 403, true},
+		{"proxy 403", html, 403, false},
+		{"proxy 401", html, 401, false},
+		{"proxy 422", html, 422, false},
+		{"empty 403", ``, 403, false},
+		{"JSON of an edge", `{}`, 403, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := New(Config{APIKey: "k", SecretKey: "s", BaseURL: srv.URL}).LookupHostedPayment(t.Context(), "page-1")
+			if err == nil || errors.Is(err, payments.ErrCredentialRefused) != tc.refused {
+				t.Errorf("read = %v; keys refused must be %v", err, tc.refused)
+			}
+		})
+	}
+}

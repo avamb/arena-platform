@@ -46,7 +46,7 @@ func TestNew_ParsesAllEmbeddedFiles(t *testing.T) {
 		TemplateKindSaleSubscribeConfirm, TemplateKindSaleOpen,
 		TemplateKindReferralCashbackSent, TemplateKindReferralCashbackUnavailable, TemplateKindReferralReversalOrganizer,
 		TemplateKindReferralPayoutOrganizer,
-		TemplateKindCheckoutReminder, TemplateKindMarketingConfirm, TemplateKindMyTicketsLink, TemplateKindLatePayment,
+		TemplateKindCheckoutReminder, TemplateKindMarketingConfirm, TemplateKindMyTicketsLink, TemplateKindLatePayment, TemplateKindPaymentDateCancelled,
 	} {
 		for _, loc := range SupportedLocales {
 			if !hasSiteLocaleTemplate(kind, loc) {
@@ -74,7 +74,7 @@ func TestSupportedLocalesMatchEmbeddedFiles(t *testing.T) {
 			TemplateKindSaleSubscribeConfirm, TemplateKindSaleOpen,
 			TemplateKindReferralCashbackSent, TemplateKindReferralCashbackUnavailable, TemplateKindReferralReversalOrganizer,
 			TemplateKindReferralPayoutOrganizer,
-			TemplateKindCheckoutReminder, TemplateKindMarketingConfirm, TemplateKindMyTicketsLink, TemplateKindLatePayment,
+			TemplateKindCheckoutReminder, TemplateKindMarketingConfirm, TemplateKindMyTicketsLink, TemplateKindLatePayment, TemplateKindPaymentDateCancelled,
 		} {
 			want := loc
 			if !hasSiteLocaleTemplate(kind, loc) {
