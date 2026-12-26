@@ -84,7 +84,24 @@ func lockArenaSession(ctx context.Context, q *gen.Queries, tx pgx.Tx, plan impor
 		return failImportAt(http.StatusConflict, "import.action_mismatch", "/actionEvent/arenaSessionId",
 			"the session was given to another event meanwhile; send the bundle again")
 	}
+	if err := eventOfArenaSession(ctx, q, plan, sctx.EventID); err != nil {
+		return err
+	}
 	m.Before, m.Ctx = before, sctx
+	return nil
+}
+
+// eventOfArenaSession refuses a session whose event is deleted. Deleting an
+// event leaves its sessions as they are, and for a bundle they are as gone as
+// a deleted session.
+func eventOfArenaSession(ctx context.Context, q *gen.Queries, plan importPlan, eventID uuid.UUID) error {
+	_, err := q.GetEventRaw(ctx, eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errArenaSessionDeleted(plan)
+	}
+	if err != nil {
+		return fmt.Errorf("read event %s: %w", eventID, err)
+	}
 	return nil
 }
 
@@ -393,6 +410,9 @@ func (h *Handler) matchArenaSession(ctx context.Context, q *gen.Queries, tx pgx.
 	// conflict: the caller must not learn that the id exists at all.
 	if sctx.OrgID != plan.OrgID {
 		return m, errCompatIDUnknown("actionEvent.actionEventId", ae.ActionEventID)
+	}
+	if err := eventOfArenaSession(ctx, q, plan, sctx.EventID); err != nil {
+		return m, err
 	}
 	m.Ctx = sctx
 

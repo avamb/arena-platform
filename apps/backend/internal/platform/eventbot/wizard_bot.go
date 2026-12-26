@@ -42,7 +42,12 @@ const (
 
 // wizardSession builds the wizard's view of the caller.
 func (b *Bot) wizardSession(id *Identity, jwt string) WizSession {
-	return WizSession{JWT: jwt, OrgID: id.Current.OrgID, OrgName: id.Current.OrgName, Locale: id.Locale(), Defaults: DecodeDefaults(id.Link.Defaults), Superadmin: id.Superadmin}
+	ws := WizSession{JWT: jwt, OrgID: id.Current.OrgID, OrgName: id.Current.OrgName, Locale: id.Locale(), Defaults: DecodeDefaults(id.Link.Defaults), Superadmin: id.Superadmin}
+	ws.keep = func(ctx context.Context, d *Draft) error {
+		_, err := b.storeDraft(ctx, id.Link.TelegramUserID, ws, d)
+		return err
+	}
+	return ws
 }
 
 func (b *Bot) loadDraft(ctx context.Context, tgID int64, ws WizSession) (*Draft, *gen.BotDraftRow, error) {
@@ -60,6 +65,7 @@ func (b *Bot) loadDraft(ctx context.Context, tgID int64, ws WizSession) (*Draft,
 	if d.Mode == "" {
 		d.Mode = row.Mode
 	}
+	d.adoptRow(ws.OrgID, row.ID.String())
 	return &d, &row, nil
 }
 
@@ -90,8 +96,9 @@ func (b *Bot) storeDraft(ctx context.Context, tgID int64, ws WizSession, d *Draf
 
 // wizardOpenEvent starts "Edit" (copy=false) or "Repeat as new" (copy=true)
 // on an existing event: the event is read back from arena and becomes the
-// person's draft for this organization, replacing any draft they had.
-func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int, from *models.User, eventID uuid.UUID, copy bool) {
+// person's draft for this organization. A draft they had is replaced: at once
+// when nothing would be lost, else after a question (force is its answer).
+func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int, from *models.User, eventID uuid.UUID, copy, force bool) {
 	id, jwt, err := b.resolveIdentity(ctx, from.ID)
 	if err != nil {
 		b.replyIdentityError(ctx, chatID, from, err)
@@ -103,6 +110,12 @@ func (b *Bot) wizardOpenEvent(ctx context.Context, chatID int64, editMsgID *int,
 	}
 	ws := b.wizardSession(id, jwt)
 	loc := ws.Locale
+	if asked, err := b.askBeforeOpening(ctx, chatID, editMsgID, from, ws, eventID, copy, force); err != nil {
+		b.wizardFail(ctx, chatID, editMsgID, loc, err)
+		return
+	} else if asked {
+		return
+	}
 	d, notes, err := b.wizard.LoadEventDraft(ctx, b.arena, ws, eventID)
 	if err != nil {
 		if errors.Is(err, ErrNotEditable) {
@@ -158,18 +171,25 @@ func (b *Bot) wizardStart(ctx context.Context, chatID int64, editMsgID *int, fro
 	}
 	ws := b.wizardSession(id, jwt)
 	loc := ws.Locale
-	if !force {
-		d, _, err := b.loadDraft(ctx, from.ID, ws)
-		if err != nil {
-			b.wizardFail(ctx, chatID, editMsgID, loc, err)
-			return
-		}
+	d, _, err := b.loadDraft(ctx, from.ID, ws)
+	if err != nil {
+		b.wizardFail(ctx, chatID, editMsgID, loc, err)
+		return
+	}
+	closed, found := b.settleBefore(ctx, chatID, from, ws, d)
+	if closed {
+		d, editMsgID = nil, nil // its last message says it is saved
+	}
+	if !force || found { // what was found is news to the person
 		if d != nil && d.Step != stDone {
 			resumeKey := "bot.wz.resume"
-			if d.Event.Name == "" {
+			switch {
+			case d.createdPartly():
+				resumeKey = "bot.wz.resume_partly"
+			case d.Event.Name == "":
 				resumeKey = "bot.wz.resume_noname"
 			}
-			b.reply(ctx, chatID, editMsgID, b.texts.T(loc, resumeKey, map[string]any{"Name": Esc(d.Event.Name)}),
+			b.reply(ctx, chatID, editMsgID, joinNotes(b.wizard.unknownLeft(loc, d), b.texts.T(loc, resumeKey, map[string]any{"Name": Esc(d.Event.Name)})),
 				&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
 					{Text: b.texts.T(loc, "bot.wz.resume_btn", nil), CallbackData: "wz:resume"},
 					{Text: b.texts.T(loc, "bot.wz.restart_btn", nil), CallbackData: "wz:restart"},
@@ -177,7 +197,11 @@ func (b *Bot) wizardStart(ctx context.Context, chatID int64, editMsgID *int, fro
 			return
 		}
 	}
-	d := NewDraft()
+	if left := b.wizard.unknownLeft(loc, d); left != "" {
+		b.send(ctx, chatID, left, nil)
+		editMsgID = nil
+	}
+	d = NewDraft()
 	if _, err := b.storeDraft(ctx, from.ID, ws, d); err != nil {
 		b.wizardFail(ctx, chatID, editMsgID, loc, err)
 		return
@@ -194,9 +218,12 @@ func (b *Bot) wizardCallback(ctx context.Context, chatID int64, msgID int, from 
 	case data == "restart":
 		b.wizardStart(ctx, chatID, &msgID, from, true)
 		return
-	case strings.HasPrefix(data, "edit:") || strings.HasPrefix(data, "copy:"):
-		if eventID, err := uuid.Parse(data[len("edit:"):]); err == nil {
-			b.wizardOpenEvent(ctx, chatID, &msgID, from, eventID, strings.HasPrefix(data, "copy:"))
+	case strings.HasPrefix(data, "edit:") || strings.HasPrefix(data, "copy:"),
+		strings.HasPrefix(data, "edit!:") || strings.HasPrefix(data, "copy!:"):
+		// "!" is the answer that the unfinished draft may go.
+		verb, raw, _ := strings.Cut(data, ":")
+		if eventID, err := uuid.Parse(raw); err == nil {
+			b.wizardOpenEvent(ctx, chatID, &msgID, from, eventID, strings.HasPrefix(verb, "copy"), strings.HasSuffix(verb, "!"))
 			return
 		}
 	}
@@ -210,7 +237,7 @@ func (b *Bot) wizardCallback(ctx context.Context, chatID int64, msgID int, from 
 		return
 	}
 	ws := b.wizardSession(id, jwt)
-	d, row, err := b.loadDraft(ctx, from.ID, ws)
+	d, _, err := b.loadDraft(ctx, from.ID, ws)
 	if err != nil {
 		b.wizardFail(ctx, chatID, &msgID, ws.Locale, err)
 		return
@@ -226,6 +253,9 @@ func (b *Bot) wizardCallback(ctx context.Context, chatID int64, msgID int, from 
 			b.wizardFail(ctx, chatID, &msgID, ws.Locale, err)
 			return
 		}
+	}
+	if !b.settleDraft(ctx, chatID, &msgID, from, ws, d, data) {
+		return
 	}
 	if data == "e:sessions" && d.Mode == ModeEdit && d.Event.EventID != "" {
 		// Moving or cancelling a date is not part of the draft: it leaves
@@ -254,18 +284,18 @@ func (b *Bot) wizardCallback(ctx context.Context, chatID int64, msgID int, from 
 			b.wizardApply(ctx, chatID, &msgID, from, ws, d, WizInput{Data: data})
 			return
 		}
-		b.wizardSave(ctx, chatID, &msgID, from, ws, d, row.ID.String(), false)
+		b.wizardSave(ctx, chatID, &msgID, from, ws, d, d.Key, false)
 	case "publish:go":
 		if d.Mode != ModeEdit || d.Step != stPreview {
 			// A button of an older preview: the draft has moved on.
 			b.wizardRender(ctx, chatID, &msgID, ws, d, "")
 			return
 		}
-		b.wizardSave(ctx, chatID, &msgID, from, ws, d, row.ID.String(), false)
+		b.wizardSave(ctx, chatID, &msgID, from, ws, d, d.Key, false)
 	case "retry":
-		b.wizardSave(ctx, chatID, &msgID, from, ws, d, row.ID.String(), false)
+		b.wizardSave(ctx, chatID, &msgID, from, ws, d, d.Key, false)
 	case "publish:force":
-		b.wizardSave(ctx, chatID, &msgID, from, ws, d, row.ID.String(), true)
+		b.wizardSave(ctx, chatID, &msgID, from, ws, d, d.Key, true)
 	case "plan:skip":
 		if d.Step == stSPlanFile && d.PlanIntakeID != "" {
 			// An open request is asked about once before the draft goes on.
@@ -525,7 +555,11 @@ func (b *Bot) wizardApply(ctx context.Context, chatID int64, editMsgID *int, fro
 		if errors.Is(err, ErrCancelled) {
 			_ = b.queries.DeleteBotDraft(ctx, from.ID, ws.OrgID)
 			b.an.clearDraft(from.ID)
-			b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.wz.cancelled", nil), nil)
+			key, left := "bot.wz.cancelled", b.wizard.unknownLeft(loc, d)
+			if d.partlySaved() || left != "" {
+				key = "bot.wz.cancelled_partly"
+			}
+			b.reply(ctx, chatID, editMsgID, joinNotes(b.texts.T(loc, key, nil), left), nil)
 			b.showHome(ctx, chatID, nil, from, "")
 			return
 		}
@@ -638,8 +672,8 @@ func wizardKeyboard(s Screen) *models.InlineKeyboardMarkup {
 		row := make([]models.InlineKeyboardButton, 0, len(r))
 		for _, btn := range r {
 			data := "wz:" + btn.Data
-			if strings.HasPrefix(btn.Data, planDataPrefix) {
-				data = btn.Data // a press of the plan intake, not of the wizard
+			if strings.HasPrefix(btn.Data, planDataPrefix) || strings.HasPrefix(btn.Data, openEventData) {
+				data = btn.Data // a press of the plan intake or of the event card, not of the wizard
 			}
 			if btn.URL != "" {
 				row = append(row, models.InlineKeyboardButton{Text: btn.Label, URL: btn.URL})
@@ -671,26 +705,34 @@ func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from
 		b.wizardRender(ctx, chatID, editMsgID, ws, d, b.texts.T(loc, "bot.wz.err_channels_empty", nil))
 		return
 	}
+	if note := b.wizard.EnsureTickets(loc, d); note != "" {
+		_, _ = b.storeDraft(ctx, from.ID, ws, d)
+		b.wizardRender(ctx, chatID, editMsgID, ws, d, note)
+		return
+	}
 	b.reply(ctx, chatID, editMsgID, b.texts.T(loc, "bot.wz.saving", nil), nil)
+	dates := append([]DraftSession(nil), d.Sessions...)
 	out := b.wizard.Save(ctx, b.arena, ws, d, draftID)
 	if !out.Done {
 		_, _ = b.storeDraft(ctx, from.ID, ws, d)
 		when := ""
-		if out.FailedIdx >= 0 && out.FailedIdx < len(d.Sessions) {
-			s := d.Sessions[out.FailedIdx]
-			when = DisplayDate(s.Date) + " " + s.Time
+		if out.FailedIdx >= 0 && out.FailedIdx < len(dates) {
+			when = dateLabel(dates[out.FailedIdx])
 		}
-		key := "bot.wz.save_failed"
-		if out.FailedIdx == eventFailed {
-			key = "bot.wz.save_event_failed"
+		if out.Unknown {
+			b.showUnknown(ctx, chatID, nil, ws, d, when)
+			return
 		}
-		b.send(ctx, chatID, b.texts.T(loc, key, map[string]any{"When": when, "Reason": out.Reason}),
-			&models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{{
-				{Text: b.texts.T(loc, "bot.wz.retry_btn", nil), CallbackData: "wz:retry"},
-				{Text: b.texts.T(loc, "bot.wz.cancel_btn", nil), CallbackData: "wz:cancel"},
-			}}})
+		b.showNotSaved(ctx, chatID, ws, d, when, out.Reason)
 		return
 	}
+	b.wizardDone(ctx, chatID, from, ws, d, true)
+}
+
+// wizardDone closes a draft that is on the site in full and says so. next
+// shows the screen that follows; without it the caller goes on.
+func (b *Bot) wizardDone(ctx context.Context, chatID int64, from *models.User, ws WizSession, d *Draft, next bool) {
+	loc := ws.Locale
 	_ = b.queries.DeleteBotDraft(ctx, from.ID, ws.OrgID)
 	b.an.clearDraft(from.ID)
 	b.an.track(ctx, from.ID, &ws.OrgID, "wizard_exit", map[string]any{"step": d.Step, "how": "done"})
@@ -706,10 +748,10 @@ func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from
 		published = b.texts.T(loc, "bot.wz.saved_published", nil)
 	}
 	warnings := ""
-	if len(out.Warnings) > 0 {
-		warnings = "\n\n⚠ " + strings.Join(out.Warnings, "\n⚠ ")
+	if len(d.Saved.Warnings) > 0 {
+		warnings = "\n\n⚠ " + strings.Join(d.Saved.Warnings, "\n⚠ ")
 	}
-	if d.Mode == ModeEdit {
+	if d.Mode == ModeEdit && !d.Created {
 		// An edited event shows where buyers find it, the same line as after
 		// creating it; nothing is added for an event that is not published.
 		editLink := ""
@@ -717,6 +759,9 @@ func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from
 			editLink = b.eventLinkLine(ctx, ws.JWT, ws.OrgID, loc, eventID)
 		}
 		b.send(ctx, chatID, b.texts.T(loc, "bot.wz.edit_saved", map[string]any{"Name": Esc(d.Event.Name), "Link": editLink, "Warnings": warnings}), nil)
+		if !next {
+			return
+		}
 		if eventID, err := uuid.Parse(d.Event.EventID); err == nil {
 			b.showEvent(ctx, chatID, nil, from, eventID, 1)
 			return
@@ -736,7 +781,9 @@ func (b *Bot) wizardSave(ctx context.Context, chatID int64, editMsgID *int, from
 		}
 	}
 	b.sendPaintHint(ctx, chatID, loc, ws, d)
-	b.showHome(ctx, chatID, nil, from, "")
+	if next {
+		b.showHome(ctx, chatID, nil, from, "")
+	}
 }
 
 // sendPaintHint follows a new event sold by a seating plan: its seats still

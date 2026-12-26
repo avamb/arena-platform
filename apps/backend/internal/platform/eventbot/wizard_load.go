@@ -80,7 +80,7 @@ func (w *Wizard) LoadEventDraft(ctx context.Context, io EditIO, ws WizSession, e
 		byISO[strings.ToUpper(c.ISO2)] = c
 	}
 
-	d := &Draft{Version: draftSchemaVersion, Mode: ModeEdit, Step: stEditMenu}
+	d := &Draft{Version: draftSchemaVersion, Key: newDraftKey(), Mode: ModeEdit, Step: stEditMenu}
 	d.Event = draftEventOf(ev)
 	d.Publish = string(ev.Status) == "published"
 
@@ -166,6 +166,7 @@ func loadSeatedTickets(tiers []openapi.TicketTierItem) DraftTickets {
 func CopyDraft(src *Draft) *Draft {
 	d := *src
 	d.Mode = ModeCreate
+	d.Key, d.Untouched, d.Created, d.Old, d.OldRefs = newDraftKey(), true, false, false, nil
 	d.Step = stSDate
 	d.History = nil
 	d.Event.EventID, d.Event.UpdatedAt = "", ""

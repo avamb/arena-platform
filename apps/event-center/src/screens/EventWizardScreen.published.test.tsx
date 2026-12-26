@@ -303,6 +303,41 @@ describe("the keys of the dates", { timeout: 30_000 }, () => {
     expect(localStorage.getItem(draftStorageKey("org"))).toBeNull();
   });
 
+  it("the first answer was lost and the event is deleted: a form opened again makes a new one", async () => {
+    store(0);
+    server.loseAnswerOnce = true;
+    const first = await open();
+    await press(first);
+    await until(() => expect(at(first, "wizard-save-unknown")).not.toBeNull());
+    closeTab();
+    server.deleted = "web:org:draft-1:";
+    server.days.clear();
+    server.posts = [];
+    const box = await open();
+    await until(() => expect((at(box, "wizard-create") as HTMLButtonElement).disabled).toBe(false));
+    await press(box);
+    await until(() => expect(at(box, "card")).not.toBeNull());
+    expect(server.posts.every((b) => !b.externalRef.startsWith("web:org:draft-1:"))).toBe(true);
+    expect(server.days.size).toBe(2);
+  });
+
+  it("the first answer was lost and the event is deleted before the repeat: it says so, and the next press makes a new one", async () => {
+    store(0);
+    server.loseAnswerOnce = true;
+    const box = await open();
+    await press(box);
+    await until(() => expect(at(box, "wizard-save-unknown")).not.toBeNull());
+    server.deleted = "web:org:draft-1:";
+    server.days.clear();
+    await press(box);
+    await until(() => expect(at(box, "wizard-save-rejected")).not.toBeNull());
+    expect(at(box, "wizard-save-rejected")?.textContent).toContain("was deleted");
+    expect(server.days.size).toBe(0);
+    await press(box);
+    await until(() => expect(at(box, "card")).not.toBeNull());
+    expect(server.days.size).toBe(2);
+  });
+
   it("an event deleted while the form was open: the press makes a new one", async () => {
     store(1);
     const box = await open();
