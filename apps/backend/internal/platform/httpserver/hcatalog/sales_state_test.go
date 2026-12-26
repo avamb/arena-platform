@@ -17,6 +17,12 @@ func TestSalesStateFor(t *testing.T) {
 		ok     bool
 		want   string
 	}{
+		{"published, every future date is a draft", "published",
+			gen.EventSalesFacts{SessionCount: 1, FutureSessions: 1, FutureDraftSessions: 1}, true, SalesStateDraft},
+		{"a draft date next to a sold-out one", "published",
+			gen.EventSalesFacts{SessionCount: 2, FutureSessions: 2, FutureDraftSessions: 1}, true, SalesStateSoldOut},
+		{"a draft date next to a partner's", "published",
+			gen.EventSalesFacts{SessionCount: 2, FutureSessions: 2, FutureDraftSessions: 1, FutureExternalSessions: 1}, true, SalesStateExternal},
 		{"no sessions at all", "published", gen.EventSalesFacts{}, false, SalesStateArchived},
 		{"every session ended", "published", gen.EventSalesFacts{SessionCount: 2, FutureSessions: 0}, true, SalesStateArchived},
 		{"cancelled event still has future sessions", "cancelled",

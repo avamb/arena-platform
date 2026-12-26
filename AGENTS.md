@@ -417,6 +417,8 @@ Stripe, Flitt and AllPay hosted checkout, payment modules, webhook state machine
 * A switched off, incomplete or deleted payment config still processes events its own secret verifies; otherwise the 404 of an unknown id
 * A paid page without a notification: payment.unconfirmed_check only observes (payment_provider_checks, 0265), ops.watchdog alerts; readers implement PaymentPageReader, not AllPay
 * A payment config speaks only for payments of its own mode, test or live (paymentmode, payment_intents.provider_mode, 0265); every path that starts a payment writes gen.PaymentConfigRef
+* A new sale and an existing payment choose their payment configuration by two functions; a test config never replaces a live one
+* An operator settles a parked ticket payment with its checkout, order and hold (transition route: tickets or 409), two payments under review do not block each other; /checkout/{id}/complete needs a succeeded payment of that checkout
 * Every handler that applies a payment is built with the shop (httpserver.NewPaymentRecoverer in the worker); goods closed before a payment never answer 500
 
 ### [Meta integration](docs/agents/meta-integration.md)
@@ -463,6 +465,7 @@ The refund engine, provider refund events, organizer refund API, refund retry an
 * The old refund webhook applies an event in one transaction, a failure answers 500 and keeps nothing
 * A decision over several payments of one checkout locks all of them first (LockPaymentGroupTx)
 * The accounting workbook shows the sum of a ticket's succeeded refunds, not tickets.refund_price
+* A full refund closes a ticket payment under review (checkout, order, hold); a part refund is refused
 
 ### [Billing, credits and invoices](docs/agents/billing.md)
 
@@ -563,6 +566,7 @@ Places, categories, hold and quota lock order, plan geometry, seat layouts, venu
 * A closed hold keeps no seat links: its seats are read from the order's items (LoadHeldUnits), taken again whole or refunded, and /recover refuses them
 * A finished reservation does not hold a free place back in a category chain; an old ticket finds a moved place through order_items
 * What goes back to the session counter is what was released: revoking an invitation batch locks session, issuance, tickets
+* DELETE /v1/reservations/{id} refuses a hold with an open order or a payable attempt; a completed checkout without its hold is an error of the convert job
 
 ### [Events, sessions, promoters and sales channels](docs/agents/catalog-sessions-channels.md)
 
@@ -587,6 +591,7 @@ Session lifecycle and times, event status and sales state, promoters, sales chan
 * A partner session (sales_mode external, migration 0221) is never sold by arena: CheckSessionSellable on every sale path, LockSessionSalesMode before tier/seat/plan writes
 * An event or a session is not deleted while buyers are paying (event.has_open_orders, session.has_open_orders); a hold that waited for the delete is refused
 * The bulk price keeps the planned price steps unless windows is sent
+* A draft date inside a published event is neither shown nor sold (409 session.not_scheduled); PATCH the session to scheduled
 
 ### [Telegram bot: core, wizard and screens](docs/agents/bot-core-wizard.md)
 
@@ -735,6 +740,7 @@ Platform promo codes: validation path, answers, attempts, bot and web promo scre
 * Web promo codes (4-3, apps/event-center) reuse the…
 * A promo code's answers carry sessions and warnings…
 * Every check of a promo code leaves a row in promo_…
+* A code limited to categories discounts only its own lines (ordering.SplitMoney), a late payment keeps the stored lines
 
 ### [Hosted pages, widget and buyer-facing pages](docs/agents/public-pages-widget.md)
 

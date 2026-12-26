@@ -921,7 +921,7 @@ func (h *Handler) orderWriteAggregate(
 		// section 4.4); a re-send without one keeps what the order has.
 		in.SalesLinkID, in.Attribution = ga.forUpdate(existing)
 		out, err := ordering.UpdateOrderFromCheckout(ctx, txq, ordering.UpdateInput{
-			OrderID: existing.ID, OrgID: existing.OrgID, CreateInput: in,
+			OrderID: existing.ID, OrgID: existing.OrgID, Repriced: true, CreateInput: in,
 		})
 		return out.Order, uuid.Nil, err
 	case ferr == nil:

@@ -843,8 +843,9 @@ func (h *Handler) HandlePublicCheckoutRecover(w http.ResponseWriter, r *http.Req
 			}
 		}
 		if _, err := ordering.UpdateOrderFromCheckout(ctx, csTxQ, ordering.UpdateInput{
-			OrderID: openOrder.ID,
-			OrgID:   openOrder.OrgID,
+			OrderID:  openOrder.ID,
+			OrgID:    openOrder.OrgID,
+			Repriced: true,
 			CreateInput: ordering.CreateInput{
 				CheckoutSessionID: cs.ID,
 				EventID:           openOrder.EventID,

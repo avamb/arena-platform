@@ -411,7 +411,8 @@ func (h *Handler) writeHoldError(ctx context.Context, w http.ResponseWriter, com
 		// catalog's own vocabulary.
 		writeBil24JSON(w, http.StatusOK, salesStateRefusal(command,
 			h.localizeDesc("", "", salesStateDescKey(err), salesStateDescFallback(err), nil), err))
-	case errors.Is(err, hcheckout.ErrSessionCancelled):
+	case errors.Is(err, hcheckout.ErrSessionCancelled),
+		errors.Is(err, hcheckout.ErrSessionNotScheduled):
 		// A cancelled session keeps its categories, so the hold gate refuses
 		// it on the session's status. Same wording CREATE_ORDER_EXT uses for
 		// a session that is not on sale: 101 bil24.sales_closed.

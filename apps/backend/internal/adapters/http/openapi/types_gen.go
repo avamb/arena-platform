@@ -6562,7 +6562,8 @@ type CheckoutTrackingConsentResponse struct {
 // modes:
 //
 //   - **Paid path** (`total > 0`): body MUST carry both
-//     `payment_intent_id` and `payment_provider`. Transitions
+//     `payment_intent_id` and `payment_provider`. The payment must be a
+//     succeeded payment of this checkout. Transitions
 //     `pricing_confirmed` → `completed`.
 //   - **Free path** (`total = 0`, i.e. free tier or 100 %-off promo):
 //     body may be empty or omit payment fields. Tickets are issued
@@ -6571,8 +6572,9 @@ type CheckoutTrackingConsentResponse struct {
 // Sending `payment_provider` without `payment_intent_id` is a 400
 // (`checkout.missing_payment_intent`).
 type CompleteCheckoutRequest struct {
-	// PaymentIntentId Provider-side payment intent identifier. Required for the
-	// paid path; omit / empty for the free path.
+	// PaymentIntentId Payment identifier: the id of the payment intent, or the
+	// provider's own. Required for the paid path; omit / empty for
+	// the free path.
 	PaymentIntentId *string `json:"payment_intent_id,omitempty"`
 
 	// PaymentProvider Payment provider name (e.g. `stripe`, `tinkoff`). Required
@@ -9322,9 +9324,10 @@ type EventItem struct {
 	// place is left in any live category of any of them), `upcoming`
 	// (future sessions exist but none is selling: the sale has not
 	// opened yet, only a closed category has places, or sales ended
-	// before the start), `draft` (future sessions exist but the event
-	// is not published, so nobody can buy, whatever its sessions
-	// say), `external` (every future session is sold by a partner box
+	// before the start), `draft` (future sessions exist but nobody can
+	// buy: the event is not published, whatever its sessions say, or
+	// it is published and every future session is still a draft),
+	// `external` (every future session is sold by a partner box
 	// office, `sales_mode` `external`, migration 0221; such sessions
 	// own no places here, so an event with platform sessions as well
 	// follows the rules above over those) and `archived` (every

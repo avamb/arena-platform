@@ -73,6 +73,13 @@ type Row struct {
 	// without a category; TierAdmitsChangedAt is when it last changed.
 	TierAdmits          bool
 	TierAdmitsChangedAt *time.Time
+	// PromoLimited: the order's code applies to some categories only, so its
+	// discount and charge per ticket are the ones on the order's items.
+	PromoLimited bool
+	// ItemDiscount and ItemCharge are the ticket's order_items money (nil for
+	// a ticket without an order line).
+	ItemDiscount *int64
+	ItemCharge   *int64
 }
 
 const sessionQuery = `
@@ -132,7 +139,10 @@ SELECT
     ord.source AS order_source,
     COALESCE(ord.is_test, false) AS order_is_test,
     COALESCE(tt.admits, true) AS tier_admits,
-    tt.admits_changed_at AS tier_admits_changed_at
+    tt.admits_changed_at AS tier_admits_changed_at,
+    (ord.promo_code_id IS NOT NULL AND COALESCE(cardinality(pc.applies_to_tier_ids), 0) > 0) AS promo_limited,
+    oi.discount AS item_discount,
+    oi.charge AS item_charge
 FROM tickets t
 LEFT JOIN orders ord ON ord.id = t.order_id
 JOIN checkout_sessions cs ON cs.id = t.checkout_session_id
@@ -160,6 +170,8 @@ LEFT JOIN ticket_tiers tt ON tt.id = t.tier_id
 LEFT JOIN reservations r ON r.id = cs.reservation_id
 LEFT JOIN reservation_ga_items gi ON gi.reservation_id = r.id AND gi.tier_id = t.tier_id
 LEFT JOIN promo_codes pc ON pc.id = cs.promo_code_id
+LEFT JOIN LATERAL (SELECT i.discount, i.charge FROM order_items i
+                    WHERE i.ticket_id = t.id AND i.order_id = t.order_id LIMIT 1) oi ON true
 WHERE t.session_id = $1
   AND t.status IN ('active', 'cancelled', 'revoked')
   AND cs.state = 'completed'
@@ -306,6 +318,9 @@ func query(ctx context.Context, pool *pgxpool.Pool, sql string, id uuid.UUID) ([
 			&r.OrderIsTest,
 			&r.TierAdmits,
 			&r.TierAdmitsChangedAt,
+			&r.PromoLimited,
+			&r.ItemDiscount,
+			&r.ItemCharge,
 		); err != nil {
 			return nil, fmt.Errorf("orderexport scan: %w", err)
 		}

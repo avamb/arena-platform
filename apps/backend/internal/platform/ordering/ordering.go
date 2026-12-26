@@ -145,6 +145,7 @@ type CreateStore interface {
 	GetReservationByID(ctx context.Context, id uuid.UUID) (gen.ReservationRow, error)
 	ListReservationGAItems(ctx context.Context, reservationID uuid.UUID) ([]gen.ReservationGAItemRow, error)
 	ListReservationSeats(ctx context.Context, reservationID uuid.UUID) ([]gen.SessionSeatRow, error)
+	GetPromoCodeByID(ctx context.Context, id, orgID uuid.UUID) (gen.PromoCodeRow, error)
 	InsertOrder(
 		ctx context.Context,
 		orgID, channelID, eventID, sessionID uuid.UUID,

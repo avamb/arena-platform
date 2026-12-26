@@ -137,9 +137,14 @@ func channelForcesHostedCheckout(settings []byte) bool {
 // config exactly as the hosted page does (resolveConfig) and returns the
 // provider's embedded-checkout module with the public browser key. forNew
 // is true for a NEW session: the channel's stripe_ui setting then applies;
-// reading or closing an existing session ignores it.
+// reading or closing an existing session ignores it and may still use a
+// test config a new sale would refuse.
 func (s *StripePaymentStarter) embeddedModule(ctx context.Context, orgID, channelID uuid.UUID, forNew bool) (payments.EmbeddedCheckoutProvider, hostedPaymentConfig, string, error) {
-	cfg, err := s.resolveConfig(ctx, orgID, channelID)
+	resolve := s.resolveExistingConfig
+	if forNew {
+		resolve = s.resolveConfig
+	}
+	cfg, err := resolve(ctx, orgID, channelID)
 	if err != nil {
 		return nil, hostedPaymentConfig{}, "", err
 	}

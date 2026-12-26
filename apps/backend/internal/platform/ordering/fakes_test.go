@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abhteam/arena_new/apps/backend/internal/adapters/postgres/gen"
 )
@@ -38,6 +39,8 @@ type fakeStore struct {
 	expirable   []gen.OrderRow
 	expireErrOn map[uuid.UUID]error
 
+	promo *gen.PromoCodeRow
+
 	insertOrderErr error
 	insertItemErr  error
 	insertEventErr error
@@ -60,6 +63,13 @@ func (f *fakeStore) GetReservationByID(_ context.Context, _ uuid.UUID) (gen.Rese
 
 func (f *fakeStore) ListReservationGAItems(_ context.Context, _ uuid.UUID) ([]gen.ReservationGAItemRow, error) {
 	return f.gaItems, f.gaItemsErr
+}
+
+func (f *fakeStore) GetPromoCodeByID(_ context.Context, id, _ uuid.UUID) (gen.PromoCodeRow, error) {
+	if f.promo == nil || f.promo.ID != id {
+		return gen.PromoCodeRow{}, pgx.ErrNoRows
+	}
+	return *f.promo, nil
 }
 
 func (f *fakeStore) ListReservationSeats(_ context.Context, _ uuid.UUID) ([]gen.SessionSeatRow, error) {

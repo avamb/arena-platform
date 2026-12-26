@@ -54,6 +54,9 @@ var (
 	// through the session-change flow). Its row and categories stay, so the
 	// gate has to refuse the hold on the session's status.
 	ErrSessionCancelled = errors.New("hcheckout: session is cancelled")
+	// ErrSessionNotScheduled — the event is published, this date of it is
+	// still a draft: no surface shows it and nobody can buy it.
+	ErrSessionNotScheduled = errors.New("hcheckout: session is still a draft")
 	// ErrSessionSalesSoon — the organizer set the session to "coming soon"
 	// (session_sales_states, migration 0183). Every channel refuses a new
 	// hold until the state is lifted.
@@ -108,6 +111,8 @@ func (e *CategoryNotSellableError) Error() string {
 		return fmt.Sprintf("hcheckout: category %s not found in this session", e.TierID)
 	case errors.Is(e.Reason, ErrSessionCancelled):
 		return "hcheckout: session is cancelled"
+	case errors.Is(e.Reason, ErrSessionNotScheduled):
+		return "hcheckout: session is still a draft"
 	case errors.Is(e.Reason, ErrSessionSalesSoon):
 		return "hcheckout: session sales have not started"
 	case errors.Is(e.Reason, ErrSessionSoldOut):
@@ -196,9 +201,10 @@ func CapSaleWindow(t gen.TicketTierRow, salesEnd time.Time) gen.TicketTierRow {
 // tickets must still see it), so the status is the only thing that stops a
 // new hold on it: ErrSessionCancelled.
 //
-// Only 'cancelled' is refused (owner decision): 'draft' sessions belong to
-// events that are not published (imported sessions stay drafts until the
-// event is) and 'completed' ones are already closed by sessions.sales_end_at.
+// Only 'cancelled' is refused by the status alone (owner decision): a 'draft'
+// session usually belongs to an event that is not published either, and
+// 'completed' ones are already closed by sessions.sales_end_at. A draft date
+// of a PUBLISHED event is refused by CheckSessionSalesOpen.
 func SessionStatusRefusal(status string, tierID uuid.UUID, now time.Time) error {
 	if status == "cancelled" {
 		return &CategoryNotSellableError{TierID: tierID, Reason: ErrSessionCancelled, Now: now}
@@ -225,7 +231,8 @@ func ManualSalesStateRefusal(manual string, tierID uuid.UUID, now time.Time) err
 
 // CheckSessionSalesOpen refuses a NEW hold on a session a partner box office
 // sells (SalesModeRefusal, checked first), on a cancelled session
-// (SessionStatusRefusal), on a session the organizer set to "coming soon" or
+// (SessionStatusRefusal), on a draft date of a published event
+// (ErrSessionNotScheduled), on a session the organizer set to "coming soon" or
 // "sold out" (ManualSalesStateRefusal) and once the session's sales end has
 // passed. A session it cannot find (unknown, deleted, or of a deleted event)
 // is refused with ErrCategoryNotFound. Every hold runs the gate after the
@@ -243,6 +250,16 @@ func CheckSessionSalesOpen(ctx context.Context, txq *gen.Queries, sessionID, tie
 	}
 	if err := SessionStatusRefusal(status, tierID, now); err != nil {
 		return err
+	}
+	if status == "draft" {
+		var published bool
+		if err := txq.DB().QueryRow(ctx, `SELECT e.status = 'published' FROM sessions s
+			JOIN events e ON e.id = s.event_id WHERE s.id = $1`, sessionID).Scan(&published); err != nil {
+			return fmt.Errorf("hcheckout: load the event of a draft session: %w", err)
+		}
+		if published {
+			return &CategoryNotSellableError{TierID: tierID, Reason: ErrSessionNotScheduled, Now: now}
+		}
 	}
 	if err := ManualSalesStateRefusal(manual, tierID, now); err != nil {
 		return err
@@ -461,6 +478,8 @@ func CategoryGateErrorCode(err error) string {
 		return "session.sold_externally"
 	case errors.Is(err, ErrSessionCancelled):
 		return "session.cancelled"
+	case errors.Is(err, ErrSessionNotScheduled):
+		return "session.not_scheduled"
 	case errors.Is(err, ErrSessionSalesSoon):
 		return "session.sales_not_started"
 	case errors.Is(err, ErrSessionSoldOut):
@@ -485,6 +504,8 @@ func CategoryGateMessage(err error) string {
 		return "tickets for this session are sold by a partner box office"
 	case errors.Is(err, ErrSessionCancelled):
 		return "this session has been cancelled"
+	case errors.Is(err, ErrSessionNotScheduled):
+		return "this session is still a draft"
 	case errors.Is(err, ErrSessionSalesSoon):
 		return "tickets for this session are not on sale yet"
 	case errors.Is(err, ErrSessionSoldOut):
