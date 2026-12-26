@@ -97,7 +97,8 @@ WHERE  o.org_id = $1
             JOIN   order_items oi ON oi.ticket_id = t.id
             WHERE  t.system_ticket_id = $9
               AND  NOT EXISTS (SELECT 1 FROM ticket_credentials tc
-                               WHERE tc.ticket_id = t.id AND tc.type = 'ean13')))
+                               WHERE tc.ticket_id = t.id AND tc.type IN ('ean13','static_qr'))
+              AND  NOT EXISTS (SELECT 1 FROM barcodes b WHERE b.ticket_id = t.id)))
      OR ($10::bigint IS NOT NULL AND o.system_id = $10)
      OR ($11 <> '' AND (lower(o.buyer_email) = $11 OR o.customer_id IN (
             SELECT ci.customer_id FROM customer_identities ci

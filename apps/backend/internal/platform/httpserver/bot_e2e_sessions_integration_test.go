@@ -231,7 +231,10 @@ func TestBotE2E_SessionsMoveKeepsTheSessionAndWritesToBuyers(t *testing.T) {
 	}
 	press("ses:se", "продажа билетов на этот сеанс закрывается")
 	press("ses:se:60", "Сохранено")
-	press("ses:dr", "Вход сейчас")
+	prompt := press("ses:dr", "До открытия сканер не пропускает гостей")
+	if !strings.Contains(prompt, "за час до начала по умолчанию") {
+		t.Fatalf("missing default door time: %s", prompt)
+	}
 	press("ses:dr:30", "Сохранено")
 	var salesEnd time.Time
 	var doors *time.Time
